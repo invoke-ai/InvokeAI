@@ -461,8 +461,9 @@ class UserService(UserServiceBase):
         try:
             return self._sign_in_external(identity, auto_create)
         except UniqueViolation:
-            # A concurrent first sign-in of the same person inserted the account or the identity after we read
-            # that neither existed. Resolve again: it is there now.
+            # A concurrent first sign-in inserted a row after we read that none existed. Of the same person, the
+            # account or the identity is there now and resolves. Of another person who took the name first, the
+            # second run finds the name taken: the account is made without it (or, with no email either, refused).
             return self._sign_in_external(identity, auto_create)
 
     def _sign_in_external(self, identity: ExternalIdentity, auto_create: bool) -> UserDTO:
@@ -480,7 +481,7 @@ class UserService(UserServiceBase):
                 raise refused("email_conflict")
             if not auto_create:
                 raise refused("no_account")
-            return self._create_external_account(identity, identity.subject)
+            return self._create_external_account(identity, identity.subject, self._new_username(identity))
 
         linked = self._queries.user_identities.get_by_subject(identity.provider, identity.subject)
         if linked is not None:
@@ -490,13 +491,28 @@ class UserService(UserServiceBase):
             return self._complete_sign_in(identity, user, linked.identity_id)
         if not auto_create:
             raise refused("not_linked")
+        username = self._new_username(identity)
         if identity.email is None:
-            raise refused("email_missing")
-        if not identity.email_verified:
-            raise refused("email_unverified")
-        if self._candidates(identity.email):
-            raise refused("email_conflict")
-        return self._create_external_account(identity, identity.email, link=True)
+            # A name alone names the account: without a usable one there is nothing to sign in to it by.
+            if username is None:
+                raise refused("no_identifier")
+        else:
+            if not identity.email_verified:
+                raise refused("email_unverified")
+            if self._candidates(identity.email):
+                raise refused("email_conflict")
+        return self._create_external_account(identity, identity.email, username, link=True)
+
+    def _new_username(self, identity: ExternalIdentity) -> str | None:
+        """The provider's name as the new account's username, if it is a valid one that no account has (ignoring
+        case); None otherwise. The name is used only to create an account: a later sign-in never renames one."""
+        if identity.name is None:
+            return None
+        try:
+            username = normalize_username(identity.name)
+        except ValueError:
+            return None
+        return None if self._queries.users.get_by_username(username) is not None else username
 
     def _candidates(self, email: str) -> list[UserDTO]:
         """The accounts whose email equals this one ignoring ASCII case, on every backend."""
@@ -520,13 +536,15 @@ class UserService(UserServiceBase):
         self._queries.run(record)
         return user.model_copy(update={"last_login_at": at})
 
-    def _create_external_account(self, identity: ExternalIdentity, email: str, link: bool = False) -> UserDTO:
+    def _create_external_account(
+        self, identity: ExternalIdentity, email: str | None, username: str | None, link: bool = False
+    ) -> UserDTO:
         """An account without a password, never an administrator, and its identity if `link`, in one transaction."""
         user_id = str(uuid4())
         at = datetime.now(timezone.utc)
 
         def create(q: Queries) -> UserDTO | None:
-            q.users.insert(user_id=user_id, email=email, username=None, password_hash="", is_admin=False)
+            q.users.insert(user_id=user_id, email=email, username=username, password_hash="", is_admin=False)
             q.users.record_login(user_id, at)
             if link:
                 self._link_in_transaction(q, user_id, identity, at)

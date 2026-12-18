@@ -96,7 +96,7 @@ Ein Benutzerobjekt hat einen `username`, eine `email` oder beides: Was einem Kon
 - `422 Unprocessable Entity` — Ungültiges Anfrageformat
 
 :::note[Server mit Proxy-Anmeldung]
-Skripte melden sich weiterhin mit E-Mail-Adresse und Passwort bei `POST /api/v1/auth/login` an. Durch die [Proxy-Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) angelegte Konten haben kein Passwort (`has_password` ist im Benutzerobjekt `false`) und können sich so nicht anmelden, bis ein Administrator eines setzt. Fragen Sie nach einem eigenen Konto mit Passwort für Skripte. Eine Anfrage, die den Server über den Proxy erreicht, trägt die Identität des Proxys, und `login` lehnt sie mit `403` ab, wenn sie ein anderes Konto nennt.
+Skripte melden sich weiterhin mit Benutzername oder E-Mail-Adresse und Passwort bei `POST /api/v1/auth/login` an. Durch die [Proxy-Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) angelegte Konten haben kein Passwort (`has_password` ist im Benutzerobjekt `false`) und können sich so nicht anmelden, bis ein Administrator eines setzt. Fragen Sie nach einem eigenen Konto mit Passwort für Skripte. Eine Anfrage, die den Server über den Proxy erreicht, trägt die Identität des Proxys, und `login` lehnt sie mit `403` ab, wenn sie ein anderes Konto nennt.
 :::
 
 ### Das Token verwenden
@@ -754,8 +754,8 @@ Diese bedienen die Weboberfläche, wenn der Server die [Proxy-Anmeldung](/config
 
 | Endpunkt | Zweck |
 | --- | --- |
-| `POST /api/v1/auth/external/session` (Body `{}`) | Meldet die Proxy-Identität der Anfrage an und gibt dieselbe Antwort zurück wie `login`. Ablehnungen: `401` `no_identity`; `409` `setup_required`; `403` mit dem Code `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` oder `inactive`, der Identität und der Angabe, ob sie verknüpft werden kann. |
-| `POST /api/v1/auth/external/link` (`email`, `password`) | Verknüpft die Identität der Anfrage mit dem Konto, das diese Anmeldedaten öffnen, und meldet dann an. Ablehnungen: `401` `no_identity` oder `invalid_credentials`; `400` `not_linkable`; `403` `inactive`; `409` `already_linked`. |
+| `POST /api/v1/auth/external/session` (Body `{}`) | Meldet die Proxy-Identität der Anfrage an und gibt dieselbe Antwort zurück wie `login`. Ablehnungen: `401` `no_identity`; `409` `setup_required`; `403` mit dem Code `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`, `email_conflict` oder `inactive`, der Identität und der Angabe, ob sie verknüpft werden kann. |
+| `POST /api/v1/auth/external/link` (`identifier`, `password`) | Verknüpft die Identität der Anfrage mit dem Konto, das diese Anmeldedaten öffnen, und meldet dann an. Ablehnungen: `401` `no_identity` oder `invalid_credentials`; `400` `not_linkable`; `403` `inactive`; `409` `already_linked`. |
 
 Beide Routen antworten mit `403` `cross_site` auf eine Anfrage, deren Header `Sec-Fetch-Site` weder `same-origin` noch `none` ist. `GET /api/v1/auth/status` meldet außerdem `proxy_auth_enabled` und `proxy_logout_url` sowie, solange die Einrichtung erforderlich ist und die Anfrage eine Identität trägt, `setup_identity`. `POST /api/v1/auth/setup` verknüpft diese Identität im ID-Modus mit dem neuen Administrator und lehnt im E-Mail-Modus eine andere E-Mail-Adresse mit `403` `identity_mismatch` ab.
 

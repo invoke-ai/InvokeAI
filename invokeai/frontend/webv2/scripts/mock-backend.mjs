@@ -88,7 +88,7 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
  * listed while `/full` and `/thumbnail` answer 410; default none) and calibration (mock-working-memory.mjs).
  *
  * `proxyAuth` simulates a trusted auth proxy and turns multi-user auth on: `off` (default), `signed-in` (the exchange
- * signs in), `no-identity`, the sign-in refusals `not_linked`, `no_account`, `email_missing`, `email_unverified`,
+ * signs in), `no-identity`, the sign-in refusals `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`,
  * `email_conflict`, `inactive`, `cross_site`, and `setup-id` / `setup-email` (no administrator yet; the status carries
  * the identity). A refusal with a link form (`can_link`) becomes `signed-in` once /auth/external/link succeeds with any
  * password but "wrong"; setup becomes `signed-in` after /auth/setup. `proxyLogoutUrl` (string or null) sets where
@@ -107,6 +107,7 @@ const PROXY_AUTH_FAULTS = new Set([
   'not_linked',
   'no_account',
   'email_missing',
+  'no_identifier',
   'email_unverified',
   'email_conflict',
   'inactive',
@@ -118,6 +119,7 @@ const PROXY_REFUSAL_FAULTS = new Set([
   'not_linked',
   'no_account',
   'email_missing',
+  'no_identifier',
   'email_unverified',
   'email_conflict',
   'inactive',
@@ -134,6 +136,8 @@ const PROXY_REFUSAL_MESSAGES = {
   email_missing: 'The sign-in proxy did not send a usable email address.',
   email_unverified: 'The email address of this sign-in is not verified.',
   inactive: 'This account is disabled.',
+  no_identifier:
+    'The sign-in proxy sent no valid email address, and its name cannot be used as a username (it is invalid or already taken).',
   no_account: 'There is no account for this email.',
   not_linked: 'This sign-in is not linked to an account.',
 };

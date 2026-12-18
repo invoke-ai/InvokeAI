@@ -38,7 +38,7 @@ Multi-user mode is on by default. See [Upgrading from single-user mode](#upgradi
 
 3. **Create the first administrator.** On **Set up Invoke**, enter:
    - **Username**: the sign-in name, shown to other users. It has 1 to 64 characters, cannot contain `@`, and is unique ignoring case.
-   - **Email** (optional): a second way to sign in. Nothing is ever sent to it. It must look like an email address, though `admin@localhost` also works. An account needs a username, an email, or both. An administrator can change it later on the **Users** page or with `invoke-usermod --new-email`; with [proxy sign-in in email mode](#choose-a-mode), an administrator cannot change their own email to one the proxy does not send.
+   - **Email** (optional): a second way to sign in. Nothing is ever sent to it. It must look like an email address, though `admin@localhost` also works. An account needs a username, an email, or both. An administrator can change it later on the **Users** page or with `invoke-usermod --new-email`; with [proxy sign-in in email mode](#choose-a-mode), nobody can change or clear their own email in the web interface to one the proxy does not send.
    - **Password** and **Confirm password**.
 
    Select **Create administrator account**, then sign in. If an administrator already exists, sign in with that account. If the installation has work from single-user mode, a **Your earlier work comes with you** notice above the button says that the account you create receives it. See [Earlier work from single-user mode](#earlier-work-from-single-user-mode).
@@ -383,14 +383,14 @@ Anyone who can send these headers to InvokeAI can sign in as anyone. See [Securi
 
 | Mode | You set | InvokeAI matches the person by |
 | --- | --- | --- |
-| **ID mode** | `proxy_auth_user_header` | A stable ID, through an identity linked to the account. The email header, if set, only supplies the email of new accounts. |
+| **ID mode** | `proxy_auth_user_header` | A stable ID, through an identity linked to the account. The email header and the name header, if set, only supply the email and the username of new accounts. |
 | **Email mode** | Only `proxy_auth_email_header` | The account's email, ignoring upper and lower case of the letters A to Z. |
 
 Prefer ID mode when the proxy has an ID that never changes: it keeps working when someone's email changes. Email mode needs no linking, but whoever controls an email address at the identity provider controls the account with that address.
 
-`proxy_auth_name_header` names a header with a display name for new accounts. The user header and the email header may be the same header, for a proxy that sends one value such as an email address.
+`proxy_auth_name_header` names a header with a name for new accounts. The name becomes the new account's username if it is a valid username that no other account has, ignoring case: 1 to 64 characters, no `@`, no control or invisible characters. Otherwise the account has no username and is identified by its email. The name is only read when the account is created; later sign-ins never change a username. The user header and the email header may be the same header, for a proxy that sends one value such as an email address.
 
-**In email mode the email is the sign-in key.** When a person's address changes at the identity provider, change the account's email in InvokeAI at the same time, in **Users** or with `invoke-usermod --new-email`. If the provider changes first, the next sign-in creates a new, empty account (auto-create on) or is refused (auto-create off). To repair it, delete the new account if one was created (`invoke-userdel`), then change the old account's email. An administrator signed in through the proxy cannot change their own email in the web interface so that it no longer matches what the proxy sends; the command line or another administrator can.
+**In email mode the email is the sign-in key.** When a person's address changes at the identity provider, change the account's email in InvokeAI at the same time, in **Users** or with `invoke-usermod --new-email`. If the provider changes first, the next sign-in creates a new, empty account (auto-create on) or is refused (auto-create off). To repair it, delete the new account if one was created (`invoke-userdel`), then change the old account's email. Nobody signed in through the proxy can change or clear their own email in the web interface so that it no longer matches what the proxy sends; an administrator can do it for another account, and the command line can do it for any.
 
 **Before you switch from email mode to ID mode,** link every account that email-mode sign-in created. Those accounts have no password and no linked ID, so each person would get an email conflict and could not link themselves. Link each person's proxy ID in **Users** or with `invoke-usermod --link-proxy-id`, or set them a password so they can link themselves on the sign-in screen.
 
@@ -413,7 +413,7 @@ As environment variables, the list takes JSON: `INVOKEAI_PROXY_AUTH_TRUSTED_NETW
 | --- | --- | --- |
 | `proxy_auth_user_header` | none | Header with the person's stable ID. Setting it selects ID mode. |
 | `proxy_auth_email_header` | none | Header with the email. In email mode it is the account key; in ID mode it is the email of new accounts. |
-| `proxy_auth_name_header` | none | Header with a display name for new accounts. |
+| `proxy_auth_name_header` | none | Header with a name for new accounts, used as their username when it is valid and free. |
 | `proxy_auth_trusted_networks` | empty | IP addresses or CIDR networks of the proxy. Only headers from these peers count. |
 | `proxy_auth_auto_create` | `true` | Create an account on a person's first sign-in. |
 | `proxy_auth_logout_url` | none | Where **Sign out** sends people afterwards: an absolute http(s) URL or a path starting with `/`. |
@@ -456,7 +456,7 @@ In this layout the proxy reaches InvokeAI by its service name (`http://invokeai:
 
 #### First sign-in
 
-A person who signs in for the first time with `proxy_auth_auto_create: true` (the default) gets a new account without a password and without administrator rights. In ID mode, creating the account needs an email from the proxy (`proxy_auth_email_header`). If an account already has that email, the sign-in is refused instead of creating a second one or taking the account over: the person [links the identity](#link-and-repair-accounts) to the existing account.
+A person who signs in for the first time with `proxy_auth_auto_create: true` (the default) gets a new account without a password and without administrator rights; it signs in only through the proxy, until an administrator sets a password. In ID mode, creating the account needs an email from the proxy (`proxy_auth_email_header`) or a name (`proxy_auth_name_header`) that can be its username (see above). With neither, the sign-in is refused and the sign-in screen says that the proxy must send an email or a name; the person can still [link the identity](#link-and-repair-accounts) to an account of theirs. If an account already has that email, the sign-in is refused instead of creating a second one or taking the account over: the person [links the identity](#link-and-repair-accounts) to the existing account.
 
 With `proxy_auth_auto_create: false`, only people with an existing account can sign in. In email mode, create their account first with their proxy email. In ID mode, link their ID first (see [Link and repair accounts](#link-and-repair-accounts)). Anyone else is refused, and the sign-in screen says that no account exists for them.
 
@@ -474,7 +474,7 @@ Names verified in each product's documentation:
 | --- | --- | --- | --- | --- |
 | Authelia | `Remote-User` | `Remote-Email` | `Remote-Name` | The proxy copies them from Authelia's response. |
 | authentik (proxy outpost) | `X-authentik-uid` (hashed ID) or `X-authentik-username` | `X-authentik-email` | `X-authentik-name` | |
-| oauth2-proxy, as upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, on by default. `X-Forwarded-Preferred-Username` is the username, not a display name. |
+| oauth2-proxy, as upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, on by default. `X-Forwarded-Preferred-Username` can serve as the name header: it becomes the username if it is valid and free. |
 | oauth2-proxy with nginx `auth_request` | `X-Auth-Request-User` | `X-Auth-Request-Email` | | With `--set-xauthrequest`, these are headers of oauth2-proxy's response to nginx. nginx must copy them to headers you name. |
 | Cloudflare Access | | `Cf-Access-Authenticated-User-Email` | | Email mode. See the Cloudflare note below. |
 | Tailscale Serve | `Tailscale-User-Login` | `Tailscale-User-Login` (the same header) | `Tailscale-User-Name` | Set only for traffic inside the tailnet, not for Funnel or tagged devices. See the Tailscale note below. |
@@ -485,7 +485,7 @@ Cloudflare documents that your origin must validate the signed token in `Cf-Acce
 
 For Tailscale Serve, Tailscale's documentation says Serve removes these headers when an incoming request already has them, and recommends that the service listens on localhost only so no other device can call it directly.
 
-Tailscale sends no separate email header. Set `Tailscale-User-Login` as both `proxy_auth_user_header` and `proxy_auth_email_header`: logins that are email addresses then get an account on first sign-in. Logins that are not email addresses, such as `alice@github` or passkey logins, cannot create an account. For those people an administrator creates the account and links the login as the proxy ID.
+Tailscale sends no separate email header. Set `Tailscale-User-Login` as both `proxy_auth_user_header` and `proxy_auth_email_header`: logins that are email addresses then get an account on first sign-in. Logins that are not email addresses, such as `alice@github` or passkey logins, cannot create an account from the login alone. They can if `proxy_auth_name_header` is `Tailscale-User-Name` and that name is a free username (the account then has a username and no email). Otherwise an administrator creates the account and links the login as the proxy ID.
 
 With one header as both the ID and the email header, the login itself is the linked ID. When a person's login changes, link the new login to the account and unlink the old one. Otherwise the person gets a new, empty account (auto-create on), or an email conflict if an administrator already changed the account's email. A login that the identity provider later gives to someone else opens the linked account, as in email mode.
 
@@ -585,7 +585,7 @@ When the proxy reports a different person than the open session belongs to, Invo
 
 InvokeAI never links an external identity to an existing account on its own: a match on a name or an email could hand someone else's account to a stranger.
 
-- **The person links it.** If the proxy's identity is not linked and the account exists, the sign-in screen offers to link it. The person enters the existing account's email and password once. Accounts without a password cannot be linked this way.
+- **The person links it.** If the proxy's identity is not linked and the account exists, the sign-in screen offers to link it. The person enters the existing account's username or email, and its password, once. Accounts without a password cannot be linked this way.
 - **An administrator links it.** On **Users**, open the account's pencil button to see its identities and to link a proxy ID (type the value the proxy sends in `proxy_auth_user_header`) or unlink one. The same from a terminal:
 
 | Command | Does |

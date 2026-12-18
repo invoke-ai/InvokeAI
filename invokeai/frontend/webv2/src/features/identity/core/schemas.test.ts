@@ -8,6 +8,7 @@ import {
   getPasswordStrength,
   getUserLabel,
   loginSchema,
+  usableUsername,
 } from './schemas';
 
 describe('password strength', () => {
@@ -254,5 +255,15 @@ describe('getUserLabel', () => {
     expect(getUserLabel({ email: 'ada@example.com', username: null })).toBe('ada@example.com');
     expect(getUserLabel({ email: 'ada@example.com', username: '  ' })).toBe('ada@example.com');
     expect(getUserLabel({ email: null, username: 'Ada' })).toBe('Ada');
+  });
+});
+
+describe('usableUsername', () => {
+  it('keeps a proxy name that is a valid username, and drops one that is not', () => {
+    expect(usableUsername(' Ada  Lovelace ')).toBe('Ada Lovelace');
+    expect(usableUsername('ada@example.com')).toBe('');
+    expect(usableUsername('x'.repeat(65))).toBe('');
+    expect(usableUsername('  ')).toBe('');
+    expect(usableUsername(null)).toBe('');
   });
 });

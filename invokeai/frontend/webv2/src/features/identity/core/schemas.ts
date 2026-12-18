@@ -57,7 +57,7 @@ const optionalUsernameSchema = z
 
 /** A name an identity provider reports, as a username to prefill: itself when it passes the username rule, else none. */
 export const usableUsername = (name: string | null): string =>
-  name !== null && name.trim() !== '' && optionalUsernameSchema.safeParse(name).success ? name.trim() : '';
+  name !== null && name.trim() !== '' && optionalUsernameSchema.safeParse(name).success ? normalizeUsername(name) : '';
 
 const NEEDS_IDENTIFIER_MESSAGE = 'Enter a username, an email, or both.';
 

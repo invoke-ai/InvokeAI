@@ -285,6 +285,9 @@ _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
 _RECORD_LOGIN = update(users).where(users.c.user_id == bindparam("target_user_id"))
 _DELETE = delete(users).where(users.c.user_id == bindparam("user_id"))
+_RAISE_TOKEN_EPOCH = (
+    update(users).where(users.c.user_id == bindparam("target_user_id")).values(token_epoch=users.c.token_epoch + 1)
+)
 
 
 def _user(row: Sequence[Any]) -> UserDTO:
@@ -513,7 +516,7 @@ class UserQueries(QueryModule):
     @write
     def raise_token_epoch(self, conn: Connection, user_id: str) -> None:
         """Revokes every token issued to the account so far."""
-        conn.execute(update(users).where(users.c.user_id == user_id).values(token_epoch=users.c.token_epoch + 1))
+        conn.execute(_RAISE_TOKEN_EPOCH, {"target_user_id": user_id})
 
     @write
     def record_login(self, conn: Connection, user_id: str, at: datetime) -> None:

@@ -154,7 +154,7 @@
       "patch": {
         "tags": ["authentication"],
         "summary": "Update Current User",
-        "description": "Update the current user's own profile.\n\nTo change the password, both ``current_password`` and ``new_password`` must\nbe provided. Changing the username or email (setting a different value, or\nclearing one) also needs ``current_password``; resending the stored value does\nnot. The current password is verified before the change is applied.\n\nA password change signs out the account's *other* sessions: it bumps the\nrevocation epoch, invalidating every previously issued token. This response\ncarries a replacement token in ``X-Refreshed-Token`` so the caller stays\nsigned in.\n\nArgs:\n    request: Profile fields to update\n    current_user: The authenticated user\n    http_request: The HTTP request, used to scope the replacement media cookie\n    response: The HTTP response, used to return the replacement token\n\nReturns:\n    The updated user\n\nRaises:\n    HTTPException: 400 if current password is incorrect or new password is weak\n    HTTPException: 404 if user not found",
+        "description": "Update the current user's own profile.\n\nTo change the password, both ``current_password`` and ``new_password`` must\nbe provided. Changing the username or email (setting a different value, or\nclearing one) also needs ``current_password``; resending the stored value does\nnot. The current password is verified before the change is applied.\n\nA password change, or a change of the email, signs out the account's *other* sessions: it bumps the\nrevocation epoch, invalidating every previously issued token. This response\ncarries a replacement token in ``X-Refreshed-Token`` so the caller stays\nsigned in.\n\nArgs:\n    request: Profile fields to update\n    current_user: The authenticated user\n    http_request: The HTTP request, used to scope the replacement media cookie\n    response: The HTTP response, used to return the replacement token\n\nReturns:\n    The updated user\n\nRaises:\n    HTTPException: 400 if current password is incorrect or new password is weak\n    HTTPException: 404 if user not found\n    HTTPException: 409 if a sign-in proxy names the account by its email and the change would end that match",
         "operationId": "update_current_user_api_v1_auth_me_patch",
         "requestBody": {
           "content": {
@@ -38992,7 +38992,15 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["not_linked", "no_account", "email_missing", "email_unverified", "email_conflict", "inactive"],
+            "enum": [
+              "not_linked",
+              "no_account",
+              "email_missing",
+              "no_identifier",
+              "email_unverified",
+              "email_conflict",
+              "inactive"
+            ],
             "title": "Code",
             "description": "Machine-readable reason"
           },

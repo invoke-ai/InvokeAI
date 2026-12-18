@@ -57,6 +57,8 @@ const describeExternalCode = (t: TFunction, code: string | null, fallback: strin
       return t('auth.external.noAccount');
     case 'email_missing':
       return t('auth.external.emailMissing');
+    case 'no_identifier':
+      return t('auth.external.noIdentifier');
     case 'email_unverified':
       return t('auth.external.emailUnverified');
     case 'email_conflict':

@@ -211,6 +211,7 @@ const UserRow = ({
   user: UserDTO;
 }) => {
   const { t } = useTranslation();
+  const { proxyAuthEnabled } = useAuthSession();
   const handleDelete = useCallback(() => setDeleteTarget(user), [setDeleteTarget, user]);
   const handleEdit = useCallback(() => setFormTarget({ mode: 'edit', user }), [setFormTarget, user]);
   const handleIntermediates = useCallback(
@@ -238,12 +239,17 @@ const UserRow = ({
                 {t('users.you')}
               </Badge>
             ) : null}
+            {proxyAuthEnabled && !user.has_password ? (
+              <Badge fontSize="xs" variant="outline">
+                {t('users.signIns.onlySso')}
+              </Badge>
+            ) : null}
           </HStack>
         </HStack>
       </Table.Cell>
       <Table.Cell borderColor="border.subtle">
         <Text color="fg.muted" fontSize="md">
-          {user.has_password ? (user.email ?? '—') : `${user.email ?? '—'} · ${t('users.signIns.onlySso')}`}
+          {user.email ?? '—'}
         </Text>
       </Table.Cell>
       <Table.Cell borderColor="border.subtle">

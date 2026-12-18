@@ -297,6 +297,23 @@ describe('login screen', () => {
       await expect.poll(() => identity.linkExternalAccount.mock.calls).toEqual([['ada@example.com', 'secret']]);
     });
 
+    it('says the proxy sent no email and no usable name, and still offers to link an account', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: {
+            canLink: true,
+            code: 'no_identifier',
+            identity: { ...identityInfo, email: null, name: null },
+          },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.noIdentifier'))).toBeVisible();
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') })).toBeVisible();
+    });
+
     it('shows a refusal that cannot be linked without a password form, and retries the exchange on request', async () => {
       await act(() =>
         sessionStore.patchSnapshot({

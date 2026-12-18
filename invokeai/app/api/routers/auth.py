@@ -119,7 +119,7 @@ def _identifier_changes(request: BaseModel, current: UserDTO | None = None) -> d
     return changes
 
 
-def _assert_proxy_still_names(request: Request, user: UserDTO, new_email: str | None) -> None:
+def _assert_proxy_still_names(request: Request, user: UserDTO, new_email: str | None, *, is_admin: bool) -> None:
     """Refuse changing one's own email while the proxy names the account by the old one: the session would end in the
     account's loss, as the next sign-in finds no account for the proxy's email and creates a new, non-admin one."""
     identity = proxy_identity_of(request.scope)
@@ -130,10 +130,15 @@ def _assert_proxy_still_names(request: Request, user: UserDTO, new_email: str | 
             identity, user.model_copy(update={"email": new_email}), ApiDependencies.invoker.services.users
         )
     ):
+        how = (
+            "Change it with invoke-usermod --new-email together with the address at your identity provider."
+            if is_admin
+            else "Ask an administrator to change it, together with the address at your identity provider."
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Single sign-on identifies you by this email, so changing it here would lock you out of this "
-            "account. Change it with invoke-usermod --new-email together with the address at your identity provider.",
+            detail=f"Single sign-on identifies you by this email, so changing it here would lock you out of this "
+            f"account. {how}",
         )
 
 
@@ -798,7 +803,7 @@ def update_user(
         )
 
     if "email" in request.model_fields_set and user_id == current_user.user_id:
-        _assert_proxy_still_names(http_request, before, request.email)
+        _assert_proxy_still_names(http_request, before, request.email, is_admin=True)
 
     try:
         changes = UserUpdateRequest(
@@ -959,7 +964,11 @@ def link_user_proxy_identity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found") from e
     except IdentityAlreadyLinkedError as e:
         owner = user_service.get(e.owner_id) if e.owner_id else None
-        detail = f"This ID is already linked to {owner.email}" if owner is not None else str(e)
+        detail = (
+            f"This ID is already linked to {owner.username or owner.email or owner.user_id}"
+            if owner is not None
+            else str(e)
+        )
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from e
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
@@ -1017,7 +1026,7 @@ def update_current_user(
     clearing one) also needs ``current_password``; resending the stored value does
     not. The current password is verified before the change is applied.
 
-    A password change signs out the account's *other* sessions: it bumps the
+    A password change, or a change of the email, signs out the account's *other* sessions: it bumps the
     revocation epoch, invalidating every previously issued token. This response
     carries a replacement token in ``X-Refreshed-Token`` so the caller stays
     signed in.
@@ -1034,6 +1043,7 @@ def update_current_user(
     Raises:
         HTTPException: 400 if current password is incorrect or new password is weak
         HTTPException: 404 if user not found
+        HTTPException: 409 if a sign-in proxy names the account by its email and the change would end that match
     """
     user_service = ApiDependencies.invoker.services.users
     config = ApiDependencies.invoker.services.configuration
@@ -1044,7 +1054,7 @@ def update_current_user(
     # Only what differs from the stored values (after normalization) is a change.
     identifier_changes = _identifier_changes(request, user)
     if "email" in identifier_changes or "clear_email" in identifier_changes:
-        _assert_proxy_still_names(http_request, user, identifier_changes.get("email"))
+        _assert_proxy_still_names(http_request, user, identifier_changes.get("email"), is_admin=current_user.is_admin)
 
     # The current password proves the caller holds the account, not just a token, for what signs in or recovers it.
     if request.new_password is not None or identifier_changes:

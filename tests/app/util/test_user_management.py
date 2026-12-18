@@ -1342,7 +1342,7 @@ def test_usermod_changes_email_and_manages_proxy_identities(
     renamed = users.get(person.user_id)
     assert renamed is not None and renamed.email == "Renamed@test.com"
     assert renamed.token_epoch > after_unlink.token_epoch
-    # Duplicate emails, and identity flags without --email, are refused.
+    # Duplicate emails, and identity flags without --user, are refused.
     capsys.readouterr()
     assert (
         _run(monkeypatch, user_management.usermod, "-u", "Renamed@test.com", "--new-email", "mod-admin@test.com") == 1

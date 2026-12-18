@@ -44,10 +44,10 @@ def _by_email(email: str) -> ExternalIdentity:
     return ExternalIdentity(provider=PROXY_PROVIDER, subject=email, email=email, email_verified=True, by_email=True)
 
 
-def _by_id(subject: str = "u-1", email: str | None = "alice@example.com", verified: bool = True) -> ExternalIdentity:
-    return ExternalIdentity(
-        provider=PROXY_PROVIDER, subject=subject, email=email, email_verified=verified, name="Alice"
-    )
+def _by_id(
+    subject: str = "u-1", email: str | None = "alice@example.com", verified: bool = True, name: str | None = "Alice"
+) -> ExternalIdentity:
+    return ExternalIdentity(provider=PROXY_PROVIDER, subject=subject, email=email, email_verified=verified, name=name)
 
 
 def _refusal(service: UserService, identity: ExternalIdentity, auto_create: bool = True) -> ExternalSignInRefused:
@@ -108,7 +108,7 @@ def test_email_mode_creates_a_passwordless_non_admin_account(service: UserServic
 
     created = service.sign_in_external(identity, auto_create=True)
 
-    assert (created.email, created.username) == ("new@example.com", None)
+    assert (created.email, created.username) == ("new@example.com", "New Person")
     assert (created.is_admin, created.is_active, created.has_password) == (False, True, False)
     assert created.last_login_at is not None
     assert service.get_by_email("new@example.com") == service.get(created.user_id)
@@ -130,7 +130,7 @@ def test_email_mode_without_auto_create_refuses_an_unknown_email(service: UserSe
 def test_id_mode_creates_the_account_and_its_identity_together(service: UserService) -> None:
     created = service.sign_in_external(_by_id(), auto_create=True)
 
-    assert (created.email, created.username) == ("alice@example.com", None)
+    assert (created.email, created.username) == ("alice@example.com", "Alice")
     assert (created.is_admin, created.has_password) == (False, False)
     [linked] = service.list_identities(created.user_id)
     assert (linked.provider, linked.subject, linked.email) == (PROXY_PROVIDER, "u-1", "alice@example.com")
@@ -186,7 +186,6 @@ def test_id_mode_without_auto_create_refuses_an_unlinked_identity(
 @pytest.mark.parametrize(
     ("identity", "code"),
     [
-        (_by_id(email=None), "email_missing"),
         (_by_id(verified=False), "email_unverified"),
     ],
 )
@@ -279,6 +278,123 @@ def test_a_concurrent_first_sign_in_resolves_to_the_account_the_other_created(
     assert signed_in.user_id == winner[0].user_id
     assert _count(database, users_table) == 2  # `system` and the one account
     assert _count(database, user_identities) == 1
+
+
+# --- the username of an account the provider's name creates ------------------------------------------------------------
+
+
+def test_email_mode_signs_in_again_without_changing_the_username(service: UserService) -> None:
+    first = service.sign_in_external(
+        _by_email("new@example.com").model_copy(update={"name": "New Person"}), auto_create=True
+    )
+    again = service.sign_in_external(
+        _by_email("new@example.com").model_copy(update={"name": "Someone Else"}), auto_create=True
+    )
+
+    assert again.user_id == first.user_id
+    assert service.get(first.user_id).username == "New Person"  # type: ignore[union-attr]
+
+
+def test_the_name_is_normalized_before_it_becomes_the_username(service: UserService) -> None:
+    created = service.sign_in_external(_by_id(name="  \uff21lice   Liddell "), auto_create=True)
+
+    assert created.username == "Alice Liddell"
+    assert service.get_by_username("alice liddell") == created
+
+
+def test_a_name_another_account_has_in_another_case_gives_no_username(service: UserService) -> None:
+    service.create(UserCreateRequest(username="ALICE", password=PASSWORD))
+    identity = _by_email("alice@example.com").model_copy(update={"name": "alice"})
+
+    created = service.sign_in_external(identity, auto_create=True)
+
+    assert (created.email, created.username) == ("alice@example.com", None)
+    assert service.sign_in_external(identity, auto_create=True).user_id == created.user_id
+    assert service.get_by_username("alice").username == "ALICE"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a@example.com", "x" * 65, "\u200b\u200b", "\ufe0f", "   ", "line\nbreak", None],
+    ids=["at-sign", "too-long", "invisible", "variation-selector", "blank", "control", "none"],
+)
+def test_a_name_that_is_no_username_gives_no_username(service: UserService, name: str | None) -> None:
+    by_email = service.sign_in_external(
+        _by_email("one@example.com").model_copy(update={"name": name}), auto_create=True
+    )
+    by_id = service.sign_in_external(_by_id("u-2", "two@example.com", name=name), auto_create=True)
+
+    assert (by_email.username, by_id.username) == (None, None)
+    assert (by_email.email, by_id.email) == ("one@example.com", "two@example.com")
+
+
+def test_id_mode_without_an_email_creates_an_account_with_the_name_as_its_username(service: UserService) -> None:
+    created = service.sign_in_external(_by_id(email=None), auto_create=True)
+
+    assert (created.username, created.email) == ("Alice", None)
+    assert (created.is_admin, created.has_password, created.is_active) == (False, False, True)
+    assert service.identity_owner(PROXY_PROVIDER, "u-1") == created.user_id
+    assert service.get_by_username("alice") == service.get(created.user_id)
+    # Signing in again resolves the account through its identity; a changed name renames nothing.
+    again = service.sign_in_external(_by_id(email=None, name="Other"), auto_create=True)
+    assert again.user_id == created.user_id
+    assert service.get(created.user_id).username == "Alice"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("name", [None, "a@example.com", "\u200b", "x" * 65, "Taken", "TAKEN"])
+def test_id_mode_without_an_email_and_without_a_usable_name_is_refused(
+    service: UserService, database: Database, name: str | None
+) -> None:
+    service.create(UserCreateRequest(username="Taken", password=PASSWORD))
+
+    refused = _refusal(service, _by_id(email=None, name=name))
+
+    assert refused.code == "no_identifier"
+    assert refused.can_link is True
+    assert _count(database, users_table) == 2  # `system` and the taken one
+    assert _count(database, user_identities) == 0
+
+
+def _rival_takes_the_name_after_we_checked(
+    monkeypatch: pytest.MonkeyPatch, database: Database, name: str, **rival: Any
+) -> None:
+    """The first lookup of the username finds nobody; then another request creates an account with it."""
+    real = UserQueries.get_by_username
+    raced: list[bool] = []
+
+    def lookup_then_lose_the_race(self: UserQueries, username: str) -> Any:
+        found = real(self, username)
+        if not raced and username == name:
+            raced.append(True)
+            UserService(database).create(UserCreateRequest(username=name, password=PASSWORD, **rival))
+        return found
+
+    monkeypatch.setattr(UserQueries, "get_by_username", lookup_then_lose_the_race)
+
+
+def test_a_username_taken_while_the_account_is_made_falls_back_to_the_email(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice")
+
+    created = service.sign_in_external(_by_id(), auto_create=True)
+
+    assert (created.email, created.username) == ("alice@example.com", None)
+    assert service.identity_owner(PROXY_PROVIDER, "u-1") == created.user_id
+    assert service.get_by_username("alice").user_id != created.user_id  # type: ignore[union-attr]
+    assert _count(database, users_table) == 3  # `system`, the rival and this account
+
+
+def test_a_username_taken_while_the_account_is_made_refuses_an_identity_without_an_email(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _rival_takes_the_name_after_we_checked(monkeypatch, database, "Alice")
+
+    refused = _refusal(service, _by_id(email=None))
+
+    assert refused.code == "no_identifier"
+    assert _count(database, user_identities) == 0
+    assert _count(database, users_table) == 2  # `system` and the rival
 
 
 # --- link_external --------------------------------------------------------------------------------------------------

@@ -38,7 +38,7 @@ El modo multiusuario está activado de forma predeterminada. Consulta [Actualiza
 
 3. **Crea el primer administrador.** En **Set up Invoke**, introduce:
    - **Username**: el nombre de inicio de sesión, que se muestra a los demás usuarios. Tiene de 1 a 64 caracteres, no puede contener `@` y es único sin distinguir mayúsculas de minúsculas.
-   - **Email** (opcional): otra forma de iniciar sesión. Nunca se envía nada a esa dirección. Debe tener formato de dirección de correo electrónico, aunque `admin@localhost` también funciona. Una cuenta necesita un nombre de usuario, un correo electrónico o ambos. Un administrador puede cambiarlo después en la página **Users** o con `invoke-usermod --new-email`; con el [inicio de sesión mediante proxy en modo email](#choose-a-mode), un administrador no puede cambiar su propio correo por uno que el proxy no envía.
+   - **Email** (opcional): otra forma de iniciar sesión. Nunca se envía nada a esa dirección. Debe tener formato de dirección de correo electrónico, aunque `admin@localhost` también funciona. Una cuenta necesita un nombre de usuario, un correo electrónico o ambos. Un administrador puede cambiarlo después en la página **Users** o con `invoke-usermod --new-email`; con el [inicio de sesión mediante proxy en modo email](#choose-a-mode), nadie puede cambiar ni borrar su propio correo en la interfaz web por uno que el proxy no envía.
    - **Password** y **Confirm password**.
 
    Selecciona **Create administrator account** e inicia sesión. Si ya existe un administrador, inicia sesión con esa cuenta. Si la instalación tiene trabajo del modo de un solo usuario, un aviso **Your earlier work comes with you** encima del botón indica que la cuenta que crees lo recibe. Consulta [Trabajo anterior del modo de un solo usuario](#earlier-work-from-single-user-mode).
@@ -383,14 +383,14 @@ Cualquiera que pueda enviar estas cabeceras a InvokeAI puede iniciar sesión com
 
 | Modo | Tú configuras | InvokeAI asocia a la persona por |
 | --- | --- | --- |
-| **Modo ID** | `proxy_auth_user_header` | Un ID estable, mediante una identidad vinculada a la cuenta. La cabecera de correo electrónico, si está configurada, solo aporta el correo de las cuentas nuevas. |
+| **Modo ID** | `proxy_auth_user_header` | Un ID estable, mediante una identidad vinculada a la cuenta. La cabecera de correo electrónico y la de nombre, si están configuradas, solo aportan el correo y el nombre de usuario de las cuentas nuevas. |
 | **Modo email** | Solo `proxy_auth_email_header` | El correo electrónico de la cuenta, sin distinguir mayúsculas de minúsculas en las letras de la A a la Z. |
 
 Prefiere el modo ID cuando el proxy tenga un ID que nunca cambia: sigue funcionando cuando cambia el correo de alguien. El modo email no necesita vinculación, pero quien controle una dirección de correo en el proveedor de identidad controla la cuenta con esa dirección.
 
-`proxy_auth_name_header` indica una cabecera con un nombre visible para las cuentas nuevas. La cabecera de usuario y la de correo pueden ser la misma, para un proxy que envía un solo valor, como una dirección de correo.
+`proxy_auth_name_header` indica una cabecera con un nombre para las cuentas nuevas. El nombre pasa a ser el nombre de usuario de la cuenta nueva si es un nombre de usuario válido que ninguna otra cuenta tiene, sin distinguir mayúsculas de minúsculas: de 1 a 64 caracteres, sin `@`, sin caracteres de control ni invisibles. Si no, la cuenta no tiene nombre de usuario y se identifica por su correo. El nombre solo se lee al crear la cuenta; los inicios de sesión posteriores nunca cambian un nombre de usuario. La cabecera de usuario y la de correo pueden ser la misma, para un proxy que envía un solo valor, como una dirección de correo.
 
-**En el modo email, el correo es la clave de inicio de sesión.** Cuando la dirección de una persona cambia en el proveedor de identidad, cambia a la vez el correo de la cuenta en InvokeAI, en **Users** o con `invoke-usermod --new-email`. Si el proveedor cambia primero, el siguiente inicio de sesión crea una cuenta nueva y vacía (con la creación automática activada) o se rechaza (con ella desactivada). Para repararlo, elimina la cuenta nueva si se creó una (`invoke-userdel`) y después cambia el correo de la cuenta anterior. Un administrador que haya iniciado sesión a través del proxy no puede cambiar su propio correo en la interfaz web de modo que deje de coincidir con lo que envía el proxy; la línea de comandos u otro administrador sí pueden.
+**En el modo email, el correo es la clave de inicio de sesión.** Cuando la dirección de una persona cambia en el proveedor de identidad, cambia a la vez el correo de la cuenta en InvokeAI, en **Users** o con `invoke-usermod --new-email`. Si el proveedor cambia primero, el siguiente inicio de sesión crea una cuenta nueva y vacía (con la creación automática activada) o se rechaza (con ella desactivada). Para repararlo, elimina la cuenta nueva si se creó una (`invoke-userdel`) y después cambia el correo de la cuenta anterior. Quien haya iniciado sesión a través del proxy no puede cambiar ni borrar su propio correo en la interfaz web de modo que deje de coincidir con lo que envía el proxy; un administrador puede hacerlo en otra cuenta, y la línea de comandos en cualquiera.
 
 **Antes de pasar del modo email al modo ID,** vincula todas las cuentas que creó el inicio de sesión en modo email. Esas cuentas no tienen contraseña ni ID vinculado, así que cada persona recibiría un conflicto de correo y no podría vincularse por sí misma. Vincula el ID de proxy de cada persona en **Users** o con `invoke-usermod --link-proxy-id`, o asígnale una contraseña para que pueda vincularse ella misma en la pantalla de inicio de sesión.
 
@@ -413,7 +413,7 @@ Como variables de entorno, la lista toma JSON: `INVOKEAI_PROXY_AUTH_TRUSTED_NETW
 | --- | --- | --- |
 | `proxy_auth_user_header` | ninguno | Cabecera con el ID estable de la persona. Configurarla selecciona el modo ID. |
 | `proxy_auth_email_header` | ninguno | Cabecera con el correo electrónico. En el modo email es la clave de la cuenta; en el modo ID es el correo de las cuentas nuevas. |
-| `proxy_auth_name_header` | ninguno | Cabecera con un nombre visible para las cuentas nuevas. |
+| `proxy_auth_name_header` | ninguno | Cabecera con un nombre para las cuentas nuevas, que sirve de nombre de usuario si es válido y está libre. |
 | `proxy_auth_trusted_networks` | vacío | Direcciones IP o redes CIDR del proxy. Solo cuentan las cabeceras de estos pares. |
 | `proxy_auth_auto_create` | `true` | Crea una cuenta en el primer inicio de sesión de una persona. |
 | `proxy_auth_logout_url` | ninguno | Adónde envía **Sign out** a las personas después: una URL http(s) absoluta o una ruta que empieza por `/`. |
@@ -456,7 +456,7 @@ En esta disposición el proxy llega a InvokeAI por el nombre de su servicio (`ht
 
 #### Primer inicio de sesión
 
-Una persona que inicia sesión por primera vez con `proxy_auth_auto_create: true` (el valor predeterminado) recibe una cuenta nueva sin contraseña y sin derechos de administrador. En el modo ID, crear la cuenta necesita un correo del proxy (`proxy_auth_email_header`). Si una cuenta ya tiene ese correo, el inicio de sesión se rechaza en lugar de crear una segunda o de apoderarse de la cuenta: la persona [vincula la identidad](#link-and-repair-accounts) a la cuenta existente.
+Una persona que inicia sesión por primera vez con `proxy_auth_auto_create: true` (el valor predeterminado) recibe una cuenta nueva sin contraseña y sin derechos de administrador; inicia sesión solo a través del proxy, hasta que un administrador ponga una contraseña. En el modo ID, crear la cuenta necesita un correo del proxy (`proxy_auth_email_header`) o un nombre (`proxy_auth_name_header`) que pueda ser su nombre de usuario (véase arriba). Sin ninguno de los dos, el inicio de sesión se rechaza y la pantalla de inicio de sesión dice que el proxy debe enviar un correo o un nombre; la persona aún puede [vincular la identidad](#link-and-repair-accounts) a una cuenta suya. Si una cuenta ya tiene ese correo, el inicio de sesión se rechaza en lugar de crear una segunda o de apoderarse de la cuenta: la persona [vincula la identidad](#link-and-repair-accounts) a la cuenta existente.
 
 Con `proxy_auth_auto_create: false`, solo pueden iniciar sesión las personas que ya tienen una cuenta. En el modo email, crea primero su cuenta con su correo del proxy. En el modo ID, vincula primero su ID (consulta [Vincular y reparar cuentas](#link-and-repair-accounts)). Cualquier otra persona se rechaza, y la pantalla de inicio de sesión indica que no existe ninguna cuenta para ella.
 
@@ -474,7 +474,7 @@ Nombres verificados en la documentación de cada producto:
 | --- | --- | --- | --- | --- |
 | Authelia | `Remote-User` | `Remote-Email` | `Remote-Name` | El proxy las copia de la respuesta de Authelia. |
 | authentik (proxy outpost) | `X-authentik-uid` (ID con hash) o `X-authentik-username` | `X-authentik-email` | `X-authentik-name` | |
-| oauth2-proxy, como upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, activado de forma predeterminada. `X-Forwarded-Preferred-Username` es el nombre de usuario, no un nombre visible. |
+| oauth2-proxy, como upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, activado de forma predeterminada. `X-Forwarded-Preferred-Username` puede servir de cabecera de nombre: pasa a ser el nombre de usuario si es válido y está libre. |
 | oauth2-proxy con nginx `auth_request` | `X-Auth-Request-User` | `X-Auth-Request-Email` | | Con `--set-xauthrequest`, son cabeceras de la respuesta de oauth2-proxy a nginx. nginx debe copiarlas a las cabeceras que indiques. |
 | Cloudflare Access | | `Cf-Access-Authenticated-User-Email` | | Modo email. Consulta la nota de Cloudflare más abajo. |
 | Tailscale Serve | `Tailscale-User-Login` | `Tailscale-User-Login` (la misma cabecera) | `Tailscale-User-Name` | Se establece solo para el tráfico dentro de la tailnet, no para Funnel ni para dispositivos con etiqueta. Consulta la nota de Tailscale más abajo. |
@@ -485,7 +485,7 @@ Cloudflare documenta que tu origen debe validar el token firmado de `Cf-Access-J
 
 Para Tailscale Serve, la documentación de Tailscale dice que Serve elimina estas cabeceras cuando una solicitud entrante ya las trae, y recomienda que el servicio escuche solo en localhost para que ningún otro dispositivo pueda llamarlo directamente.
 
-Tailscale no envía una cabecera de correo aparte. Configura `Tailscale-User-Login` como `proxy_auth_user_header` y como `proxy_auth_email_header`: los logins que son direcciones de correo reciben entonces una cuenta en su primer inicio de sesión. Los logins que no son direcciones de correo, como `alice@github` o los logins con passkey, no pueden crear una cuenta. Para esas personas, un administrador crea la cuenta y vincula el login como ID de proxy.
+Tailscale no envía una cabecera de correo aparte. Configura `Tailscale-User-Login` como `proxy_auth_user_header` y como `proxy_auth_email_header`: los logins que son direcciones de correo reciben entonces una cuenta en su primer inicio de sesión. Los logins que no son direcciones de correo, como `alice@github` o los logins con passkey, no pueden crear una cuenta solo con el login. Sí pueden si `proxy_auth_name_header` es `Tailscale-User-Name` y ese nombre es un nombre de usuario libre (la cuenta tiene entonces un nombre de usuario y ningún correo). Si no, un administrador crea la cuenta y vincula el login como ID de proxy.
 
 Con una sola cabecera como cabecera de ID y de correo, el propio login es el ID vinculado. Cuando el login de una persona cambia, vincula el nuevo login a la cuenta y desvincula el anterior. Si no, la persona recibe una cuenta nueva y vacía (con la creación automática activada), o un conflicto de correo si un administrador ya cambió el correo de la cuenta. Un login que el proveedor de identidad asigna más tarde a otra persona abre la cuenta vinculada, como en el modo email.
 
@@ -585,7 +585,7 @@ Cuando el proxy informa de una persona distinta de aquella a la que pertenece la
 
 InvokeAI nunca vincula por su cuenta una identidad externa a una cuenta existente: una coincidencia de nombre o de correo podría entregar la cuenta de otra persona a un desconocido.
 
-- **La persona la vincula.** Si la identidad del proxy no está vinculada y la cuenta existe, la pantalla de inicio de sesión ofrece vincularla. La persona introduce una vez el correo y la contraseña de la cuenta existente. Las cuentas sin contraseña no se pueden vincular así.
+- **La persona la vincula.** Si la identidad del proxy no está vinculada y la cuenta existe, la pantalla de inicio de sesión ofrece vincularla. La persona introduce una vez el nombre de usuario o el correo y la contraseña de la cuenta existente. Las cuentas sin contraseña no se pueden vincular así.
 - **Un administrador la vincula.** En **Users**, abre el botón del lápiz de la cuenta para ver sus identidades y para vincular un ID de proxy (escribe el valor que el proxy envía en `proxy_auth_user_header`) o desvincular uno. Lo mismo desde un terminal:
 
 | Comando | Qué hace |

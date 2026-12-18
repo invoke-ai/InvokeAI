@@ -624,6 +624,7 @@ def test_every_way_to_fail_a_sign_in_checks_one_password_hash(
     pat = user_service.create(UserCreateRequest(username="Pat", email="pat@example.com", password="TestPassword123"))
     real_hash = user_service._queries.users.get_password_hash(pat.user_id)
     assert real_hash is not None
+    user_service.create(UserCreateRequest(username="Ext", password=None))
     users_default._dummy_hash.cache_clear()
     checks: list[str] = []
     real_verify = users_default.verify_password
@@ -641,6 +642,7 @@ def test_every_way_to_fail_a_sign_in_checks_one_password_hash(
         "invalid username": ("\u200b", "TestPassword123"),
         "invalid email": ("not an email@", "TestPassword123"),
         "blank": ("   ", "TestPassword123"),
+        "account without a password": ("Ext", "TestPassword123"),
         "system username": ("System", "x"),
         "system email": ("system@system.invokeai", "x"),
     }

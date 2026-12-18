@@ -184,6 +184,15 @@ describe('ProfileDialog sign-ins', () => {
     expect(document.body.textContent).not.toContain('auth.currentPassword');
   });
 
+  it('shows the username and email of a single sign-on account as read-only, with the reason, and nothing to save', async () => {
+    await renderDialog({ ...user, has_password: false });
+
+    await expect.element(username()).toHaveAttribute('readonly');
+    await expect.element(email()).toHaveAttribute('readonly');
+    expect(page.getByText('auth.managedBySso').elements()).toHaveLength(2);
+    await expect.element(save()).toBeDisabled();
+  });
+
   it('lists the linked sign-ins read-only, with no way to unlink them', async () => {
     account.identities = [identity];
     await renderDialog(user);

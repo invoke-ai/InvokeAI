@@ -182,7 +182,12 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
       <Dialog.Body>
         <Stack gap="5">
           {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-          <Field disabled={!user.has_password} error={form.errors.username} label={t('users.username')}>
+          <Field
+            error={form.errors.username}
+            helpText={user.has_password ? undefined : t('auth.managedBySso')}
+            label={t('users.username')}
+            readOnly={!user.has_password}
+          >
             <Input
               aria-invalid={form.errors.username ? true : undefined}
               autoComplete="username"
@@ -190,7 +195,12 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
               onChange={handleUsernameChange}
             />
           </Field>
-          <Field disabled={!user.has_password} error={form.errors.email} label={t('users.emailOptional')}>
+          <Field
+            error={form.errors.email}
+            helpText={user.has_password ? undefined : t('auth.managedBySso')}
+            label={t('users.emailOptional')}
+            readOnly={!user.has_password}
+          >
             <Input
               aria-invalid={form.errors.email ? true : undefined}
               autoComplete="email"
@@ -253,7 +263,7 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button loading={form.isSubmitting} variant="solid" onClick={handleSave}>
+        <Button disabled={!user.has_password} loading={form.isSubmitting} variant="solid" onClick={handleSave}>
           {t('users.saveChanges')}
         </Button>
       </Dialog.Footer>

@@ -159,7 +159,7 @@ export type paths = {
          *     clearing one) also needs ``current_password``; resending the stored value does
          *     not. The current password is verified before the change is applied.
          *
-         *     A password change signs out the account's *other* sessions: it bumps the
+         *     A password change, or a change of the email, signs out the account's *other* sessions: it bumps the
          *     revocation epoch, invalidating every previously issued token. This response
          *     carries a replacement token in ``X-Refreshed-Token`` so the caller stays
          *     signed in.
@@ -176,6 +176,7 @@ export type paths = {
          *     Raises:
          *         HTTPException: 400 if current password is incorrect or new password is weak
          *         HTTPException: 404 if user not found
+         *         HTTPException: 409 if a sign-in proxy names the account by its email and the change would end that match
          */
         patch: operations["update_current_user_api_v1_auth_me_patch"];
         trace?: never;
@@ -14625,7 +14626,7 @@ export type components = {
              * @description Machine-readable reason
              * @enum {string}
              */
-            code: "not_linked" | "no_account" | "email_missing" | "email_unverified" | "email_conflict" | "inactive";
+            code: "not_linked" | "no_account" | "email_missing" | "no_identifier" | "email_unverified" | "email_conflict" | "inactive";
             /**
              * Message
              * @description English sentence for logs and API users

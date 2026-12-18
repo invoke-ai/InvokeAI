@@ -382,6 +382,7 @@
       "unavailable": "Single sign-on could not be reached. Try again.",
       "orPassword": "or sign in with a password",
       "noAccountYet": "No InvokeAI account yet? Ask your administrator.",
+      "noIdentifier": "Your single sign-on sent no valid email address, and its name cannot be used as a username (it is invalid or already taken), so InvokeAI cannot create your account. Ask an administrator to link this sign-in to an account, or to have the proxy send an email address.",
       "noPassword": "This account signs in with single sign-on, so it has no password.",
       "noIdentity": "Your single sign-on did not identify you. Sign in there first, then try again.",
       "notLinkable": "Your single sign-on already identifies you by email, so there is nothing to link.",
@@ -396,6 +397,7 @@
     "hidePassword": "Hide password",
     "keepSignedIn": "Keep me signed in for a week",
     "leaveBlankKeepPassword": "Leave blank to keep your password.",
+    "managedBySso": "Managed by single sign-on. Ask an administrator to change it.",
     "password": "Password",
     "passwordGeneratedDescription": "Reveal it with the eye icon and store it somewhere safe.",
     "passwordStrength": {

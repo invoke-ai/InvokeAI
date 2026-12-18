@@ -23,7 +23,7 @@ const admin = vi.hoisted(() => ({
   username: 'Ada',
 }));
 
-const signedIn = vi.hoisted(() => ({ user: null as SessionModule.AuthSession['user'] }));
+const signedIn = vi.hoisted(() => ({ proxy: false, user: null as SessionModule.AuthSession['user'] }));
 vi.mock('@features/identity/session', async (importOriginal) => {
   const original = await importOriginal<typeof SessionModule>();
   const session = (): SessionModule.AuthSession => ({
@@ -39,7 +39,7 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     externalRefusal: null,
     externalSignInPaused: false,
     signingOut: false,
-    proxyAuthEnabled: false,
+    proxyAuthEnabled: signedIn.proxy,
     proxyLogoutUrl: null,
     proxySignInRequired: false,
     setupIdentity: null,
@@ -94,6 +94,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  signedIn.proxy = false;
   signedIn.user = admin;
   accounts.createUser.mockReset().mockResolvedValue({});
   accounts.updateUser.mockReset().mockResolvedValue({ refreshedToken: null, user: {} });
@@ -124,6 +125,27 @@ const renderPage = (other?: ReactNode) =>
   );
 
 describe('UsersPage', () => {
+  it('marks an account that only signs in through single sign-on beside its name, not under its email', async () => {
+    const bob = { ...admin, email: null, has_password: false, is_admin: false, user_id: 'bob', username: 'Bob' };
+    directory.loads.push(() => Promise.resolve([admin, bob]));
+    signedIn.proxy = true;
+    await renderPage();
+
+    const row = page.getByRole('row').filter({ hasText: 'Bob' });
+    await expect.element(row.getByText('users.signIns.onlySso')).toBeVisible();
+    await expect.element(row.getByRole('cell').nth(1)).toHaveTextContent('—');
+    expect(page.getByRole('row').filter({ hasText: 'Ada' }).getByText('users.signIns.onlySso').query()).toBeNull();
+  });
+
+  it('shows no single sign-on marker while sign-in through a proxy is off', async () => {
+    const bob = { ...admin, email: null, has_password: false, is_admin: false, user_id: 'bob', username: 'Bob' };
+    directory.loads.push(() => Promise.resolve([admin, bob]));
+    await renderPage();
+
+    await expect.element(page.getByText('Bob')).toBeVisible();
+    expect(page.getByText('users.signIns.onlySso').query()).toBeNull();
+  });
+
   it('names the page once, with the account count above the directory', async () => {
     await renderPage();
 

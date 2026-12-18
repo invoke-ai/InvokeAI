@@ -354,13 +354,13 @@ class ExternalIdentity(BaseModel):
     email: str | None = Field(default=None, description="Normalized email, or None when absent or invalid")
     email_verified: bool = Field(default=False, description="Whether the provider vouches for the email")
     name: str | None = Field(
-        default=None, description="The name the provider reports; a candidate for a new account's username"
+        default=None, description="The name the provider reports; the new account's username if it is a free, valid one"
     )
     by_email: bool = Field(default=False, description="The email names the account; there is no identity row")
 
 
 ExternalSignInCode = Literal[
-    "not_linked", "no_account", "email_missing", "email_unverified", "email_conflict", "inactive"
+    "not_linked", "no_account", "email_missing", "no_identifier", "email_unverified", "email_conflict", "inactive"
 ]
 
 
@@ -374,7 +374,7 @@ class ExternalSignInRefused(Exception):
 
     @property
     def can_link(self) -> bool:
-        """Whether the person can link the identity to an account of theirs with its email and password."""
+        """Whether the person can link the identity to an account of theirs with its username or email and password."""
         return not self.identity.by_email and self.code != "inactive"
 
 

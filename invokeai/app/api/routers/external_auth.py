@@ -125,6 +125,8 @@ _SIGN_IN_MESSAGES: dict[str, str] = {
     "not_linked": "This sign-in is not linked to an account.",
     "no_account": "There is no account for this email.",
     "email_missing": "The sign-in proxy did not send a usable email address.",
+    "no_identifier": "The sign-in proxy sent no valid email address, and its name cannot be used as a username "
+    "(it is invalid or already taken).",
     "email_unverified": "The email address of this sign-in is not verified.",
     "email_conflict": "An account with this email exists that this sign-in is not linked to.",
     "inactive": "This account is disabled.",

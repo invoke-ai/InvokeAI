@@ -275,7 +275,10 @@ class UserServiceBase(ABC):
 
         An identity that names its account by email (`by_email`) matches `users.email` ignoring ASCII case. Any
         other is matched through its linked identity; it is never linked to an existing account automatically. With
-        `auto_create`, an identity that has no account gets one: no password, never an administrator.
+        `auto_create`, an identity that has no account gets one: no password, never an administrator. Its
+        username is the identity's `name` if that is a valid username that no account has (ignoring case), and
+        none otherwise; a later sign-in never changes it. An ID-mode identity with neither a usable email nor such
+        a name is refused (`no_identifier`); an email-mode one without a usable email, `email_missing`.
 
         Raises:
             ExternalSignInRefused: If no account can be signed in to; its `code` says why

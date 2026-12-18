@@ -242,6 +242,13 @@ describe('setup screen', () => {
     await expect.element(email).toHaveValue('alice@example.com');
     await expect.element(email).toBeDisabled();
     await expect.element(page.getByText(i18n.t('auth.external.setupByEmail'))).toBeVisible();
+    await expect.element(page.getByRole('textbox', { name: i18n.t('users.username') })).toHaveValue('Alice');
+  });
+
+  it('does not prefill a proxy name that cannot be a username', async () => {
+    await remountWithIdentity({ by_email: false, name: 'ada@example.com', email: null, subject: 'alice' });
+
+    await expect.element(page.getByRole('textbox', { name: i18n.t('users.username') })).toHaveValue('');
   });
 
   it('prefills but leaves the email editable when the proxy identity is an ID', async () => {

@@ -38,7 +38,7 @@ Der Mehrbenutzermodus ist standardmäßig eingeschaltet. Siehe [Upgrade aus dem 
 
 3. **Legen Sie den ersten Administrator an.** Geben Sie unter **Set up Invoke** Folgendes ein:
    - **Username**: der Anmeldename, der anderen Benutzern angezeigt wird. Er hat 1 bis 64 Zeichen, darf kein `@` enthalten und ist ohne Beachtung der Groß- und Kleinschreibung eindeutig.
-   - **Email** (optional): eine zweite Möglichkeit, sich anzumelden. An diese Adresse wird nie etwas gesendet. Sie muss wie eine E-Mail-Adresse aussehen, wobei auch `admin@localhost` funktioniert. Ein Konto braucht einen Benutzernamen, eine E-Mail-Adresse oder beides. Ein Administrator kann sie später auf der Seite **Users** oder mit `invoke-usermod --new-email` ändern; bei der [Proxy-Anmeldung im E-Mail-Modus](#choose-a-mode) kann ein Administrator seine eigene E-Mail-Adresse nicht in eine ändern, die der Proxy nicht sendet.
+   - **Email** (optional): eine zweite Möglichkeit, sich anzumelden. An diese Adresse wird nie etwas gesendet. Sie muss wie eine E-Mail-Adresse aussehen, wobei auch `admin@localhost` funktioniert. Ein Konto braucht einen Benutzernamen, eine E-Mail-Adresse oder beides. Ein Administrator kann sie später auf der Seite **Users** oder mit `invoke-usermod --new-email` ändern; bei der [Proxy-Anmeldung im E-Mail-Modus](#choose-a-mode) kann niemand seine eigene E-Mail-Adresse in der Weboberfläche in eine ändern oder löschen, die der Proxy nicht sendet.
    - **Password** und **Confirm password**.
 
    Wählen Sie **Create administrator account** und melden Sie sich dann an. Existiert bereits ein Administrator, melden Sie sich mit diesem Konto an. Enthält die Installation Arbeit aus dem Einzelbenutzermodus, meldet ein Hinweis **Your earlier work comes with you** über der Schaltfläche, dass das Konto, das Sie anlegen, sie erhält. Siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode).
@@ -383,14 +383,14 @@ Jeder, der diese Header an InvokeAI senden kann, kann sich als beliebige Person 
 
 | Modus | Sie setzen | InvokeAI ordnet die Person zu über |
 | --- | --- | --- |
-| **ID-Modus** | `proxy_auth_user_header` | Eine stabile ID, über eine mit dem Konto verknüpfte Identität. Der E-Mail-Header, falls gesetzt, liefert nur die E-Mail-Adresse neuer Konten. |
+| **ID-Modus** | `proxy_auth_user_header` | Eine stabile ID, über eine mit dem Konto verknüpfte Identität. Der E-Mail-Header und der Name-Header, falls gesetzt, liefern nur die E-Mail-Adresse und den Benutzernamen neuer Konten. |
 | **E-Mail-Modus** | Nur `proxy_auth_email_header` | Die E-Mail-Adresse des Kontos, ohne Beachtung der Groß- und Kleinschreibung der Buchstaben A bis Z. |
 
 Bevorzugen Sie den ID-Modus, wenn der Proxy eine ID hat, die sich nie ändert: Er funktioniert weiter, wenn sich die E-Mail-Adresse einer Person ändert. Der E-Mail-Modus braucht kein Verknüpfen, aber wer beim Identitätsanbieter eine E-Mail-Adresse kontrolliert, kontrolliert das Konto mit dieser Adresse.
 
-`proxy_auth_name_header` nennt einen Header mit einem Anzeigenamen für neue Konten. Der Benutzer-Header und der E-Mail-Header dürfen derselbe Header sein, für einen Proxy, der nur einen Wert wie eine E-Mail-Adresse sendet.
+`proxy_auth_name_header` nennt einen Header mit einem Namen für neue Konten. Der Name wird der Benutzername des neuen Kontos, wenn er ein gültiger Benutzername ist, den kein anderes Konto hat (ohne Beachtung der Groß- und Kleinschreibung): 1 bis 64 Zeichen, kein `@`, keine Steuer- oder unsichtbaren Zeichen. Andernfalls hat das Konto keinen Benutzernamen und wird über seine E-Mail-Adresse identifiziert. Der Name wird nur beim Anlegen des Kontos gelesen; spätere Anmeldungen ändern einen Benutzernamen nie. Der Benutzer-Header und der E-Mail-Header dürfen derselbe Header sein, für einen Proxy, der nur einen Wert wie eine E-Mail-Adresse sendet.
 
-**Im E-Mail-Modus ist die E-Mail-Adresse der Anmeldeschlüssel.** Ändert sich die Adresse einer Person beim Identitätsanbieter, ändern Sie gleichzeitig die E-Mail-Adresse des Kontos in InvokeAI, unter **Users** oder mit `invoke-usermod --new-email`. Ändert zuerst der Anbieter, legt die nächste Anmeldung ein neues, leeres Konto an (automatisches Anlegen an) oder wird abgelehnt (automatisches Anlegen aus). Zur Reparatur löschen Sie das neue Konto, falls eines angelegt wurde (`invoke-userdel`), und ändern dann die E-Mail-Adresse des alten Kontos. Ein über den Proxy angemeldeter Administrator kann seine eigene E-Mail-Adresse in der Weboberfläche nicht so ändern, dass sie nicht mehr mit dem übereinstimmt, was der Proxy sendet; die Befehlszeile oder ein anderer Administrator kann das.
+**Im E-Mail-Modus ist die E-Mail-Adresse der Anmeldeschlüssel.** Ändert sich die Adresse einer Person beim Identitätsanbieter, ändern Sie gleichzeitig die E-Mail-Adresse des Kontos in InvokeAI, unter **Users** oder mit `invoke-usermod --new-email`. Ändert zuerst der Anbieter, legt die nächste Anmeldung ein neues, leeres Konto an (automatisches Anlegen an) oder wird abgelehnt (automatisches Anlegen aus). Zur Reparatur löschen Sie das neue Konto, falls eines angelegt wurde (`invoke-userdel`), und ändern dann die E-Mail-Adresse des alten Kontos. Wer über den Proxy angemeldet ist, kann die eigene E-Mail-Adresse in der Weboberfläche nicht so ändern oder löschen, dass sie nicht mehr mit dem übereinstimmt, was der Proxy sendet; ein Administrator kann das für ein anderes Konto, die Befehlszeile für jedes.
 
 **Bevor Sie vom E-Mail-Modus zum ID-Modus wechseln,** verknüpfen Sie jedes Konto, das die Anmeldung im E-Mail-Modus angelegt hat. Diese Konten haben kein Passwort und keine verknüpfte ID, daher bekäme jede Person einen E-Mail-Konflikt und könnte sich nicht selbst verknüpfen. Verknüpfen Sie die Proxy-ID jeder Person unter **Users** oder mit `invoke-usermod --link-proxy-id`, oder setzen Sie ein Passwort, damit sie sich auf dem Anmeldebildschirm selbst verknüpfen können.
 
@@ -413,7 +413,7 @@ Als Umgebungsvariable nimmt die Liste JSON: `INVOKEAI_PROXY_AUTH_TRUSTED_NETWORK
 | --- | --- | --- |
 | `proxy_auth_user_header` | keiner | Header mit der stabilen ID der Person. Das Setzen wählt den ID-Modus. |
 | `proxy_auth_email_header` | keiner | Header mit der E-Mail-Adresse. Im E-Mail-Modus ist er der Kontoschlüssel; im ID-Modus ist er die E-Mail-Adresse neuer Konten. |
-| `proxy_auth_name_header` | keiner | Header mit einem Anzeigenamen für neue Konten. |
+| `proxy_auth_name_header` | keiner | Header mit einem Namen für neue Konten, der als Benutzername dient, wenn er gültig und frei ist. |
 | `proxy_auth_trusted_networks` | leer | IP-Adressen oder CIDR-Netzwerke des Proxys. Nur Header dieser Gegenstellen zählen. |
 | `proxy_auth_auto_create` | `true` | Legt bei der ersten Anmeldung einer Person ein Konto an. |
 | `proxy_auth_logout_url` | keiner | Wohin **Sign out** die Personen danach schickt: eine absolute http(s)-URL oder ein Pfad, der mit `/` beginnt. |
@@ -456,7 +456,7 @@ In diesem Aufbau erreicht der Proxy InvokeAI über seinen Dienstnamen (`http://i
 
 #### Erste Anmeldung
 
-Eine Person, die sich mit `proxy_auth_auto_create: true` (Standard) zum ersten Mal anmeldet, erhält ein neues Konto ohne Passwort und ohne Administratorrechte. Im ID-Modus braucht das Anlegen des Kontos eine E-Mail-Adresse vom Proxy (`proxy_auth_email_header`). Hat bereits ein Konto diese E-Mail-Adresse, wird die Anmeldung abgelehnt, statt ein zweites Konto anzulegen oder das Konto zu übernehmen: Die Person [verknüpft die Identität](#link-and-repair-accounts) mit dem vorhandenen Konto.
+Eine Person, die sich mit `proxy_auth_auto_create: true` (Standard) zum ersten Mal anmeldet, erhält ein neues Konto ohne Passwort und ohne Administratorrechte; es meldet sich nur über den Proxy an, bis ein Administrator ein Passwort setzt. Im ID-Modus braucht das Anlegen des Kontos eine E-Mail-Adresse vom Proxy (`proxy_auth_email_header`) oder einen Namen (`proxy_auth_name_header`), der sein Benutzername sein kann (siehe oben). Ohne beides wird die Anmeldung abgelehnt, und der Anmeldebildschirm sagt, dass der Proxy eine E-Mail-Adresse oder einen Namen senden muss; die Person kann die Identität trotzdem [mit einem Konto von ihr verknüpfen](#link-and-repair-accounts). Hat bereits ein Konto diese E-Mail-Adresse, wird die Anmeldung abgelehnt, statt ein zweites Konto anzulegen oder das Konto zu übernehmen: Die Person [verknüpft die Identität](#link-and-repair-accounts) mit dem vorhandenen Konto.
 
 Mit `proxy_auth_auto_create: false` können sich nur Personen mit einem vorhandenen Konto anmelden. Legen Sie im E-Mail-Modus zuerst ihr Konto mit ihrer Proxy-E-Mail-Adresse an. Verknüpfen Sie im ID-Modus zuerst ihre ID (siehe [Konten verknüpfen und reparieren](#link-and-repair-accounts)). Alle anderen werden abgelehnt, und der Anmeldebildschirm sagt, dass für sie kein Konto existiert.
 
@@ -474,7 +474,7 @@ In der Dokumentation jedes Produkts geprüfte Namen:
 | --- | --- | --- | --- | --- |
 | Authelia | `Remote-User` | `Remote-Email` | `Remote-Name` | Der Proxy kopiert sie aus der Antwort von Authelia. |
 | authentik (Proxy-Outpost) | `X-authentik-uid` (gehashte ID) oder `X-authentik-username` | `X-authentik-email` | `X-authentik-name` | |
-| oauth2-proxy als Upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, standardmäßig an. `X-Forwarded-Preferred-Username` ist der Benutzername, kein Anzeigename. |
+| oauth2-proxy als Upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, standardmäßig an. `X-Forwarded-Preferred-Username` kann als Name-Header dienen: Er wird zum Benutzernamen, wenn er gültig und frei ist. |
 | oauth2-proxy mit nginx `auth_request` | `X-Auth-Request-User` | `X-Auth-Request-Email` | | Mit `--set-xauthrequest` sind das Header der Antwort von oauth2-proxy an nginx. nginx muss sie in Header kopieren, die Sie benennen. |
 | Cloudflare Access | | `Cf-Access-Authenticated-User-Email` | | E-Mail-Modus. Siehe den Cloudflare-Hinweis unten. |
 | Tailscale Serve | `Tailscale-User-Login` | `Tailscale-User-Login` (derselbe Header) | `Tailscale-User-Name` | Nur für Verkehr innerhalb des Tailnets gesetzt, nicht für Funnel oder getaggte Geräte. Siehe den Tailscale-Hinweis unten. |
@@ -485,7 +485,7 @@ Cloudflare dokumentiert, dass Ihr Origin das signierte Token in `Cf-Access-Jwt-A
 
 Für Tailscale Serve sagt die Dokumentation von Tailscale, dass Serve diese Header entfernt, wenn eine eingehende Anfrage sie bereits hat, und empfiehlt, dass der Dienst nur auf localhost lauscht, damit kein anderes Gerät ihn direkt aufrufen kann.
 
-Tailscale sendet keinen eigenen E-Mail-Header. Setzen Sie `Tailscale-User-Login` sowohl als `proxy_auth_user_header` als auch als `proxy_auth_email_header`: Logins, die E-Mail-Adressen sind, erhalten dann bei der ersten Anmeldung ein Konto. Logins, die keine E-Mail-Adressen sind, wie `alice@github` oder Passkey-Logins, können kein Konto anlegen. Für diese Personen legt ein Administrator das Konto an und verknüpft den Login als Proxy-ID.
+Tailscale sendet keinen eigenen E-Mail-Header. Setzen Sie `Tailscale-User-Login` sowohl als `proxy_auth_user_header` als auch als `proxy_auth_email_header`: Logins, die E-Mail-Adressen sind, erhalten dann bei der ersten Anmeldung ein Konto. Logins, die keine E-Mail-Adressen sind, wie `alice@github` oder Passkey-Logins, können allein mit dem Login kein Konto anlegen. Sie können es, wenn `proxy_auth_name_header` `Tailscale-User-Name` ist und dieser Name ein freier Benutzername ist (das Konto hat dann einen Benutzernamen und keine E-Mail-Adresse). Andernfalls legt ein Administrator das Konto an und verknüpft den Login als Proxy-ID.
 
 Wenn ein Header zugleich ID- und E-Mail-Header ist, ist der Login selbst die verknüpfte ID. Ändert sich der Login einer Person, verknüpfen Sie den neuen Login mit dem Konto und lösen Sie den alten. Sonst erhält die Person ein neues, leeres Konto (automatisches Anlegen an) oder einen E-Mail-Konflikt, wenn ein Administrator die E-Mail-Adresse des Kontos bereits geändert hat. Ein Login, den der Identitätsanbieter später jemand anderem gibt, öffnet das verknüpfte Konto, wie im E-Mail-Modus.
 
@@ -585,7 +585,7 @@ Meldet der Proxy eine andere Person, als zu der offenen Sitzung gehört, wechsel
 
 InvokeAI verknüpft nie von sich aus eine externe Identität mit einem vorhandenen Konto: Eine Übereinstimmung bei Name oder E-Mail-Adresse könnte das Konto einer anderen Person einem Fremden übergeben.
 
-- **Die Person verknüpft selbst.** Ist die Identität des Proxys nicht verknüpft und das Konto vorhanden, bietet der Anmeldebildschirm an, sie zu verknüpfen. Die Person gibt einmal E-Mail-Adresse und Passwort des vorhandenen Kontos ein. Konten ohne Passwort lassen sich so nicht verknüpfen.
+- **Die Person verknüpft selbst.** Ist die Identität des Proxys nicht verknüpft und das Konto vorhanden, bietet der Anmeldebildschirm an, sie zu verknüpfen. Die Person gibt einmal Benutzername oder E-Mail-Adresse und Passwort des vorhandenen Kontos ein. Konten ohne Passwort lassen sich so nicht verknüpfen.
 - **Ein Administrator verknüpft.** Öffnen Sie unter **Users** die Stift-Schaltfläche des Kontos, um seine Identitäten zu sehen und eine Proxy-ID zu verknüpfen (geben Sie den Wert ein, den der Proxy in `proxy_auth_user_header` sendet) oder eine zu lösen. Dasselbe im Terminal:
 
 | Befehl | Bewirkt |
