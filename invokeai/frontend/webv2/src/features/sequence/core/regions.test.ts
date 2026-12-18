@@ -14,6 +14,7 @@ const gridOf = (fps: number, multiple: number, offset: number, maxFrames: number
   maxFrames,
   snap: (frames) => Math.max(1, Math.round((frames - offset) / multiple)) * multiple + offset,
 });
+
 const LTX_LIKE = gridOf(24, 8, 1, 121);
 const WAN_LIKE = gridOf(16, 4, 1, 81);
 

@@ -1256,7 +1256,6 @@ const newSegment = (): Region['segments'][number] => ({
   candidates: [],
   id: createItemId('segment'),
   outOfDate: false,
-  prompt: null,
 });
 
 /** One segment per keyframe gap; segments survive while their count does. */
