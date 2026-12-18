@@ -76,9 +76,20 @@ def test_pipeline_preserves_automatic_and_explicit_slicing_rules(
     assert changes == expected
 
 
-@pytest.mark.parametrize(("free", "slice_size"), [(4607, 1), (4608, 4)])
-def test_detected_slice_sizes_are_accepted_by_diffusers(monkeypatch, free, slice_size):
-    settings = SimpleNamespace(attention_type="sliced", attention_slice_size="auto")
+@pytest.mark.parametrize(
+    ("setting", "free", "slice_size"),
+    [
+        # Detected sizes: "max" below the threshold, "balanced" at it.
+        ("auto", 4607, 1),
+        ("auto", 4608, 4),
+        # Explicit sizes do not depend on free memory.
+        ("balanced", 0, 4),
+        ("max", 65536, 1),
+        (2, 0, 2),
+    ],
+)
+def test_slice_sizes_are_accepted_by_diffusers(monkeypatch, setting, free, slice_size):
+    settings = SimpleNamespace(attention_type="sliced", attention_slice_size=setting)
     monkeypatch.setattr(diffusers_pipeline, "get_config", lambda: settings)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(free=free, available=65536))
