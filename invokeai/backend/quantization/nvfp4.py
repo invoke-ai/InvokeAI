@@ -131,7 +131,8 @@ def dequantize_nvfp4_weight(
 
 
 # The decode walks the weight in chunks of this many rows -- a whole scale-tile band, so no chunk boundary
-# splits a tile -- and a layer of one tile row or fewer decodes in a single pass. No byte of the result
+# splits a tile. A valid payload always has whole tile rows (`check_tile_layout`), so every chunk is full and
+# the `min` in `_decode` is defensive; a one-tile-row layer decodes in a single pass. No byte of the result
 # depends on it: every chunk is the same row-slice arithmetic, and the chunk only bounds the scratch.
 _DECODE_ROW_CHUNK = TILE_ROWS
 

@@ -46,7 +46,9 @@ def sidecar_residual_bytes(
     such a patch. For the largest layer such a patch targets: the layer's streamed copy (unless resident), its
     dequantization or fp8 cast transient, and its weight's elements at float32 plus the compute dtype. Once, since the
     layers run one after another. A packed nvfp4 weight counts half its logical elements, so the residual reads low
-    there; its dequantization transient covers that in practice. Layer keys start with `prefix` and are resolved as
+    there; its dequantization transient covers that gap for fp32 compute and, at bf16/fp16 compute, for layers up to
+    about 1024 rows — wider nvfp4 sidecar layers are not covered yet (the seam is measured at the DoRA working-memory
+    milestone). Layer keys start with `prefix` and are resolved as
     `LayerPatcher` resolves them. A caller can supply row counts for selected DoRA linears. On those modules,
     the dense sidecar workspace includes one sidecar output and uses the logical weight dimensions.
     """
