@@ -6,10 +6,15 @@ though, and community repacks store the table bf16: `torch.lerp` then refuses th
 the first denoise step ("expected dtype c10::BFloat16 for `weight` but got dtype float").
 """
 
+import sys
+
 import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
 from tests.backend.model_manager.load.test_minimax_h3_int8_loading import (  # noqa: F401 (autouse fixture)
     HIDDEN,
     _load,
@@ -17,6 +22,9 @@ from tests.backend.model_manager.load.test_minimax_h3_int8_loading import (  # n
     _tiny_remote_code_state_dict,
 )
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
+
+# torch's CPU bf16 GEMM faults with an illegal instruction on part of the Windows CI fleet (tests/AGENTS.md).
+_WIN32_BF16_REASON = "torch CPU bf16 matmul faults on some Windows CI runners (illegal instruction)"
 
 
 @pytest.mark.parametrize("table_dtype", [torch.float32, torch.bfloat16, torch.float16])
@@ -162,7 +170,28 @@ def _quantize_rotated(sd: dict[str, torch.Tensor], source_key: str, group_size: 
     return payload.dequantized
 
 
-@pytest.mark.parametrize("stream_dtype", [torch.bfloat16, torch.float16])
+_FORWARD_INPUTS = {
+    "hidden_states": torch.randn(1, 2, 4),
+    "audio_hidden_states": torch.randn(1, 1, 4),
+    "encoder_hidden_states": torch.randn(1, 2, 6),
+    "timestep": torch.tensor([0.4]),
+    "timestep_indices": torch.zeros(5, dtype=torch.long),
+    "position_ids": torch.arange(5)[:, None].expand(5, 3),
+    "token_tags": torch.tensor([1, 1, 0, 0, 2]),
+    "text_indices": torch.tensor([0, 1]),
+    "video_indices": torch.tensor([2, 3]),
+    "audio_indices": torch.tensor([4]),
+    "return_dict": False,
+}
+
+
+@pytest.mark.parametrize(
+    "stream_dtype",
+    [
+        pytest.param(torch.bfloat16, marks=pytest.mark.skipif(sys.platform == "win32", reason=_WIN32_BF16_REASON)),
+        torch.float16,
+    ],
+)
 @pytest.mark.parametrize(
     ("source_key", "pruned"),
     [
@@ -192,22 +221,9 @@ def test_a_forward_with_an_int8_layer_matches_the_dense_one(
     save_file(sd, str(tmp_path / "dense.safetensors"))
 
     quantized, dense = (_load(tmp_path / f"{name}.safetensors", pruned=pruned) for name in ("int8", "dense"))
-    inputs = {
-        "hidden_states": torch.randn(1, 2, 4),
-        "audio_hidden_states": torch.randn(1, 1, 4),
-        "encoder_hidden_states": torch.randn(1, 2, 6),
-        "timestep": torch.tensor([0.4]),
-        "timestep_indices": torch.zeros(5, dtype=torch.long),
-        "position_ids": torch.arange(5)[:, None].expand(5, 3),
-        "token_tags": torch.tensor([1, 1, 0, 0, 2]),
-        "text_indices": torch.tensor([0, 1]),
-        "video_indices": torch.tensor([2, 3]),
-        "audio_indices": torch.tensor([4]),
-        "return_dict": False,
-    }
     with torch.no_grad():
-        expected = dense(**inputs)
-        outputs = [quantized(**inputs) for _ in range(2)]
+        expected = dense(**_FORWARD_INPUTS)
+        outputs = [quantized(**_FORWARD_INPUTS) for _ in range(2)]
     for output, repeated, reference in zip(*outputs, expected, strict=True):
         assert torch.equal(output, repeated)
         # A packed layer dequantizes in the stream's precision, so it rounds differently from the dense weight.
@@ -218,7 +234,8 @@ def test_a_forward_with_an_int8_layer_matches_the_dense_one(
 def test_the_full_model_keeps_int8_block_adaln_packed(tmp_path) -> None:
     """It is 13 GB of the released full int8 files, and twice that decoded to bf16."""
     torch.manual_seed(0)
-    sd = _tiny_full_state_dict()
+    # A float32 stack, so the forward stays off CPU bf16 matmul.
+    sd = {key: tensor.float() for key, tensor in _tiny_full_state_dict().items()}
     _quantize_rotated(sd, "blocks.0.adaln_proj.linear", group_size=64)
     path = tmp_path / "minimax_h3_full_int8.safetensors"
     save_file(sd, str(path))
@@ -226,6 +243,66 @@ def test_the_full_model_keeps_int8_block_adaln_packed(tmp_path) -> None:
     model = _load(path, pruned=False)
     model.transformer_blocks[0].adaln_proj(torch.randn(1, 2688))
 
-    assert torch.equal(
-        model.state_dict()["transformer_blocks.0.adaln_proj.linear.weight"], sd["blocks.0.adaln_proj.linear.weight"]
+    torch.testing.assert_close(
+        model.state_dict()["transformer_blocks.0.adaln_proj.linear.weight"],
+        sd["blocks.0.adaln_proj.linear.weight"],
+        rtol=0,
+        atol=0,
     )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason=_WIN32_BF16_REASON)
+@pytest.mark.parametrize("wide_bias", ["blocks.0.adaln_proj.linear.bias", "condition_proj.bias"])
+def test_a_wider_bias_does_not_widen_the_stack(tmp_path, wide_bias: str) -> None:
+    """The working-memory estimate prices the dequantized weights at the stack's 16-bit width. A repack storing one
+    quantized layer's bias float32 made that layer, and from `condition_proj` the whole stream, compute float32."""
+    torch.manual_seed(0)
+    sd = _tiny_full_state_dict()
+    _quantize_rotated(sd, "blocks.0.adaln_proj.linear", group_size=64)
+    _quantize_unrotated(sd, "condition_proj")
+    sd[wide_bias] = sd[wide_bias].to(torch.float32)
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+    model = _load(tmp_path / "int8.safetensors", pruned=False)
+    apply_custom_layers_to_model(model)
+
+    seen: dict[str, torch.dtype] = {}
+    block = model.transformer_blocks[0]
+    for name, module in (("adaln", block.adaln_proj.linear), ("attention", block.attn)):
+        module.register_forward_pre_hook(lambda _m, args, name=name: seen.update({name: args[0].dtype}))
+    with torch.no_grad():
+        model(**_FORWARD_INPUTS)
+
+    assert seen == {"adaln": torch.bfloat16, "attention": torch.bfloat16}
+
+
+def test_a_quantized_condition_proj_without_its_bias_names_it(tmp_path) -> None:
+    sd = _tiny_full_state_dict()
+    _quantize_unrotated(sd, "condition_proj")
+    del sd["condition_proj.bias"]
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+
+    with pytest.raises(RuntimeError, match='Missing key\\(s\\) in state_dict: "context_embedder.bias"'):
+        _load(tmp_path / "int8.safetensors", pruned=False)
+
+
+def test_the_pruned_releases_f16_adaln_does_not_set_the_stack_dtype(tmp_path) -> None:
+    """The released pruned files store the float32-island `adaln_proj` f16 in a bf16 stack. Counted as the stack, it
+    decoded an int8 `condition_proj` to f16, which the bf16 token refiner then refused."""
+    torch.manual_seed(0)
+    sd = {
+        key: tensor.to(torch.float16 if ".adaln_proj." in key else torch.bfloat16)
+        for key, tensor in _tiny_remote_code_state_dict().items()
+    }
+    # As released, every block linear but the AdaLN is int8, so the f16 AdaLN outweighs the bf16 norms.
+    block_linears = [
+        key.removesuffix(".weight")
+        for key, tensor in sd.items()
+        if key.startswith("blocks.") and key.endswith(".weight") and tensor.dim() == 2 and ".adaln_proj." not in key
+    ]
+    for layer in [*block_linears, "condition_proj"]:
+        _quantize_unrotated(sd, layer)
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+
+    model = _load(tmp_path / "int8.safetensors")
+
+    assert model.context_embedder.weight.dtype == torch.bfloat16

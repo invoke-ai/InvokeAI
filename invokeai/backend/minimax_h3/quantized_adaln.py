@@ -19,20 +19,21 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 class MiniMaxH3QuantizedAdaLayerNormModulation(nn.Module):
     """Stands in for ``MiniMaxH3AdaLayerNormModulation``, whose ``linear`` it takes over under the same path."""
 
-    def __init__(self, modulation: MiniMaxH3AdaLayerNormModulation) -> None:
+    def __init__(self, modulation: MiniMaxH3AdaLayerNormModulation, compute_dtype: torch.dtype) -> None:
         super().__init__()
         self.hidden_size = modulation.hidden_size
         self.linear = modulation.linear
+        self.compute_dtype = compute_dtype
 
     def forward(self, temb: torch.Tensor) -> tuple[torch.Tensor, ...]:
-        # As upstream, except that the dtype is read off the bias, which stays dense at the dtype the layer had
-        # before its weight was quantized.
-        temb = self.linear(nn.functional.silu(temb).to(self.linear.bias.dtype))
+        # As upstream, except that the dtype is the stack's, not the packed weight's int8.
+        temb = self.linear(nn.functional.silu(temb).to(self.compute_dtype))
         return temb.view(-1, 6 * self.hidden_size).chunk(6, dim=-1)
 
 
-def replace_quantized_adaln(model: MiniMaxH3Transformer3DModel) -> None:
-    """Swap the modulation of every block whose AdaLN projection was installed quantized."""
+def replace_quantized_adaln(model: MiniMaxH3Transformer3DModel, compute_dtype: torch.dtype) -> None:
+    """Swap the modulation of every block whose AdaLN projection was installed quantized, to compute in
+    ``compute_dtype``."""
     for block in model.transformer_blocks:
         if isinstance(block.adaln_proj.linear, DequantizingLinear):
-            block.adaln_proj = MiniMaxH3QuantizedAdaLayerNormModulation(block.adaln_proj)
+            block.adaln_proj = MiniMaxH3QuantizedAdaLayerNormModulation(block.adaln_proj, compute_dtype)
