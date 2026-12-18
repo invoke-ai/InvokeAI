@@ -184,7 +184,7 @@ export const TimelineRegion = ({
         return;
       }
       const step = event.key === 'ArrowLeft' ? -frame : event.key === 'ArrowRight' ? frame : 0;
-      if (event.key === 'Enter' || event.key === ' ') {
+      if (event.key === 'Enter') {
         store.select(region.id);
       } else if (step !== 0 && event.altKey && event.shiftKey) {
         // As for clips: Alt+Shift trims the end. A region's start is not trimmed; it moves.
