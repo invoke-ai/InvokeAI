@@ -282,7 +282,7 @@ export const TimelineClip = ({
       const vertical = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
       if (event.key === 'Escape' && gesture.current) {
         endGesture();
-      } else if (event.key === 'Enter' || event.key === ' ') {
+      } else if (event.key === 'Enter') {
         store.select(clip.id);
       } else if (step !== 0 && event.altKey) {
         const edge = event.shiftKey ? 'out' : 'in';

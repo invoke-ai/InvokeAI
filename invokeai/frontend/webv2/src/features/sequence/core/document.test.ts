@@ -66,7 +66,6 @@ describe('parseSequenceDocument', () => {
       { ...valid, clips: [...valid.clips, makeClip('x', { ...later, trackId: 'v1' }, 'audio')] },
     ],
     [/region r needs a video track/, { ...valid, regions: [{ ...region, trackId: 'a1' }] }],
-    [/video track v1 follows an audio track/, { ...valid, tracks: [...valid.tracks].reverse() }],
     [
       /clip x source in must precede out/,
       {

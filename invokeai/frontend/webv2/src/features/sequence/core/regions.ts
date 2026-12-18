@@ -6,8 +6,8 @@ import { floorToFrame, TICKS_PER_SECOND } from './ticks';
 
 export type RegionMode = 'txt2vid' | 'first-frame' | 'last-frame' | 'first-last' | 'extend';
 
-/** A model's frame rate and the frame counts it accepts: `multiple * k + offset` (LTX-2 8k+1, Wan 4k+1). */
-export type ModelFrameGrid = { fps: number; frameGrid: { multiple: number; offset: number }; maxFrames: number };
+/** A model's frame rate, longest run, and its frame-count rule: `snap` returns the accepted count nearest a request. */
+export type ModelFrameGrid = { fps: number; maxFrames: number; snap: (frames: number) => number };
 
 export const regionMode = (region: Region): RegionMode => {
   if (region.kind !== 'free') {
@@ -27,13 +27,11 @@ export const regionMode = (region: Region): RegionMode => {
 const segmentBounds = (region: Region): number[] =>
   segmentCount(region) > 1 ? region.keyframes.map((keyframe) => keyframe.at) : [0, region.duration];
 
-// At least one grid step, so no segment asks the model for a still image.
-const gridFrames = (ticks: number, { fps, frameGrid: { multiple, offset } }: ModelFrameGrid): number =>
-  Math.max(1, Math.round(((ticks / TICKS_PER_SECOND) * fps - offset) / multiple)) * multiple + offset;
-
 export const segmentFrameCounts = (region: Region, grid: ModelFrameGrid): number[] => {
   const bounds = segmentBounds(region);
-  return bounds.slice(1).map((end, index) => Math.min(gridFrames(end - bounds[index]!, grid), grid.maxFrames));
+  return bounds
+    .slice(1)
+    .map((end, index) => Math.min(grid.snap(((end - bounds[index]!) / TICKS_PER_SECOND) * grid.fps), grid.maxFrames));
 };
 
 /**
