@@ -61,8 +61,8 @@ const zSegment = z.object({
   candidates: z.array(
     z.object({
       id: zId,
-      // Ticks into the video where the take starts: an extension's video holds its source first. Optional without a
-      // schema version raise: a build that strips it plays the source again before the new frames.
+      // Ticks into the video where the take starts: an extension's video holds its source first. Absent, the take
+      // starts at the video's first frame.
       in: zTicks.optional(),
       queueItemId: z.string(),
       // An extension's: the out point of the clip it continued, so a take made before the clip changed reads as stale.
