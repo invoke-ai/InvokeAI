@@ -75,8 +75,8 @@ def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp
     A quantized text projection is decoded, so the dtype is chosen here, from what would refuse any other: the
     dense linears of the token refiner, which reads the text projection's output first, and of the block stack.
     They need their input in their own dtype; the cache's wrappers would cast them on every forward instead.
-    Norms return their input's dtype and
-    quantized layers cast their bias to it, so neither has a say; a float32 island casts its own input. With
+    Norms return their input's dtype, block AdaLN modulation is cast to it (see stream_adaln), and
+    quantized layers cast their bias to it, so none has a say; a float32 island casts its own input. With
     every such linear quantized nothing constrains it, and it is bfloat16, the width the working-memory estimate
     prices the dequantized weights at.
     """
@@ -90,6 +90,7 @@ def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp
             and tensor.dim() == 2
             and tensor.is_floating_point()
             and key.rsplit(".", 1)[0] not in quant_markers
+            and "adaln_proj" not in parts
             and not any(module in parts for module in fp32_modules)
         ):
             stored[tensor.dtype] += tensor.nelement() * tensor.element_size()
@@ -273,7 +274,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         from invokeai.backend.minimax_h3.contiguous_attention import (
             patch_minimax_h3_attention_contiguous_qkv,
         )
-        from invokeai.backend.minimax_h3.quantized_adaln import replace_quantized_adaln
+        from invokeai.backend.minimax_h3.stream_adaln import replace_block_adaln
         from invokeai.backend.minimax_h3.transformer_minimax_h3_pruned import (
             MiniMaxH3PrunedTransformer3DModel,
             set_curve_modulation_dtype,
@@ -367,7 +368,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         # The vendored forwards cast the input of these modules, and of the float32 islands below, to the weight's
         # dtype. Kept packed that is int8, so a marked one is decoded, at the packed sequence's dtype. They are
         # ~60 MB each in bf16. The full model's block AdaLN has the same problem but is 13 GB, so it stays packed
-        # behind its own forward (see quantized_adaln).
+        # behind its own forward (see stream_adaln).
         fp32_modules = model._keep_in_fp32_modules
         stream_dtype = _stream_dtype(sd, quant_markers, fp32_modules)
         stream_modules = [m for m in ("context_embedder", "norm_out") if m not in fp32_modules]
@@ -381,7 +382,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         install_dense(fp32_modules, torch.float32, [key for key in sd if in_modules(key, fp32_modules)])
 
         swap_in_int8_linears(model, sd, quant_markers)
-        replace_quantized_adaln(model, stream_dtype)
+        replace_block_adaln(model, stream_dtype)
 
         model.load_state_dict(sd, strict=True, assign=True)
 

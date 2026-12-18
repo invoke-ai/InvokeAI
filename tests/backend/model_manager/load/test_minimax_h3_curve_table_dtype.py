@@ -479,3 +479,34 @@ def test_a_dense_token_refiner_sets_the_dtype_of_a_decoded_text_projection(tmp_p
 
     assert model.context_embedder.weight.dtype == torch.float16
     assert mismatched == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason=_WIN32_BF16_REASON)
+@pytest.mark.parametrize("int8_text", [False, True], ids=["dense-text", "int8-text"])
+@pytest.mark.parametrize("adaln_dtype", [torch.float16, torch.float32])
+def test_a_dense_block_adaln_in_another_dtype_keeps_the_stream(
+    tmp_path, monkeypatch, adaln_dtype: torch.dtype, int8_text: bool
+) -> None:
+    """A full-model repack that keeps the block AdaLN dense, in another dtype than the bf16 stream: its modulation
+    promoted every block's activations, and the quantized linears' dequantized weights, to fp32."""
+    torch.manual_seed(0)
+    sd = _tiny_full_state_dict()
+    for layer in [*_block_linears(sd, adaln=False), *(["condition_proj"] if int8_text else [])]:
+        _quantize_unrotated(sd, layer)
+    for key in [key for key in sd if key.startswith("blocks.0.adaln_proj.")]:
+        sd[key] = sd[key].to(adaln_dtype)
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+    model = _load(tmp_path / "int8.safetensors", pruned=False)
+
+    materialized: list[torch.Tensor] = []
+    dequantized_weight = Int8ConvrotLinear._dequantized_weight
+    monkeypatch.setattr(
+        Int8ConvrotLinear,
+        "_dequantized_weight",
+        lambda self, device, dtype: materialized.append(dequantized_weight(self, device, dtype)) or materialized[-1],
+    )
+    dtypes = _block_input_dtypes(model)
+
+    assert dtypes == {"adaln": adaln_dtype, "attention": torch.bfloat16, "ffn": torch.bfloat16}
+    assert {weight.dtype for weight in materialized} == {torch.bfloat16}
+    assert dequant_reservation_bytes(model) == max(2 * w.nelement() * w.element_size() for w in materialized)
