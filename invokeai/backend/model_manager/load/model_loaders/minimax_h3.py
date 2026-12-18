@@ -73,9 +73,11 @@ def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp
     """The dtype of the packed sequence, which the vendored forward takes from the text projection's weight.
 
     A quantized text projection is decoded, so the dtype is chosen here, from what would refuse any other: the
-    block stack's dense linears, which need their input in their own dtype. Norms return their input's dtype and
+    dense linears of the token refiner, which reads the text projection's output first, and of the block stack.
+    They need their input in their own dtype; the cache's wrappers would cast them on every forward instead.
+    Norms return their input's dtype and
     quantized layers cast their bias to it, so neither has a say; a float32 island casts its own input. With
-    every block linear quantized nothing constrains it, and it is bfloat16, the width the working-memory estimate
+    every such linear quantized nothing constrains it, and it is bfloat16, the width the working-memory estimate
     prices the dequantized weights at.
     """
     if "context_embedder" not in quant_markers:
@@ -84,7 +86,7 @@ def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp
     for key, tensor in sd.items():
         parts = key.split(".")
         if (
-            parts[0] == "transformer_blocks"
+            parts[0] in ("token_refiner", "transformer_blocks")
             and tensor.dim() == 2
             and tensor.is_floating_point()
             and key.rsplit(".", 1)[0] not in quant_markers

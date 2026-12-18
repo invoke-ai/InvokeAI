@@ -13,10 +13,12 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.app.invocations.minimax_h3.minimax_h3_denoise import dequant_reservation_bytes
 from invokeai.backend.minimax_h3.adaln_overlay import MiniMaxH3AdaLNOverlay, apply_minimax_h3_adaln_overlay
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
+from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from tests.backend.model_manager.load.test_minimax_h3_int8_loading import (  # noqa: F401 (autouse fixture)
     HIDDEN,
     _load,
@@ -415,3 +417,65 @@ def test_a_full_int8_base_takes_only_a_final_layer_overlay(tmp_path) -> None:
     with pytest.raises(ValueError, match="A full int8 base keeps its AdaLN projections quantized"):
         with apply_minimax_h3_adaln_overlay(base, overlay(0, final=False)):
             pass
+
+
+@pytest.mark.parametrize("int8_text", [False, True], ids=["dense-fp32-text", "int8-text-fp32-ffn"])
+def test_the_dequant_reservation_covers_the_widths_a_forward_materializes(
+    tmp_path, monkeypatch, int8_text: bool
+) -> None:
+    """The denoise node reserved the dequantized weights at bf16 whatever the stream's dtype. An fp32 stream, from
+    a dense fp32 text projection or from an fp32 FFN projection as the only dense block linear, materializes them
+    at twice that."""
+    torch.manual_seed(0)
+    sd = {key: tensor.float() for key, tensor in _tiny_full_state_dict().items()}
+    _quantize_rotated(sd, "blocks.0.adaln_proj.linear", group_size=64)
+    for layer in _block_linears(sd, adaln=False):
+        if not (int8_text and layer == "blocks.0.mlp.fc1"):
+            _quantize_unrotated(sd, layer)
+    if int8_text:
+        _quantize_unrotated(sd, "condition_proj")
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+    model = _load(tmp_path / "int8.safetensors", pruned=False)
+
+    materialized: list[torch.Tensor] = []
+    dequantized_weight = Int8ConvrotLinear._dequantized_weight
+
+    def record(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+        weight = dequantized_weight(self, device, dtype)
+        materialized.append(weight)
+        return weight
+
+    monkeypatch.setattr(Int8ConvrotLinear, "_dequantized_weight", record)
+    _block_input_dtypes(model)
+
+    assert {weight.dtype for weight in materialized} == {torch.float32}
+    # The rotated AdaLN is the widest: its derotation holds two weight-sized tensors.
+    peak = max(2 * weight.nelement() * weight.element_size() for weight in materialized)
+    assert dequant_reservation_bytes(model) == peak
+
+
+def test_a_dense_token_refiner_sets_the_dtype_of_a_decoded_text_projection(tmp_path) -> None:
+    """It reads the text projection's output before any block. Left out, a bf16 fallback fed its fp16 linears a
+    bf16 stream, which the cache's wrappers cast the weights for on every forward."""
+    torch.manual_seed(0)
+    sd = _tiny_full_state_dict()
+    for layer in [*_block_linears(sd, adaln=True), "condition_proj"]:
+        _quantize_unrotated(sd, layer)
+    for key in [key for key in sd if key.startswith("token_refiner.")]:
+        sd[key] = sd[key].to(torch.float16)
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+    model = _load(tmp_path / "int8.safetensors", pruned=False)
+    apply_custom_layers_to_model(model)
+
+    mismatched: list[str] = []
+    for name, module in model.token_refiner.named_modules():
+        if isinstance(module, torch.nn.Linear):
+            module.register_forward_pre_hook(
+                lambda m, args, name=name: mismatched.extend([name] if args[0].dtype != m.weight.dtype else [])
+            )
+    torch.manual_seed(0)
+    with torch.no_grad():
+        model(**_forward_inputs())
+
+    assert model.context_embedder.weight.dtype == torch.float16
+    assert mismatched == []
