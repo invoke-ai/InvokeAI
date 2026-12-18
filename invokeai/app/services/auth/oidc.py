@@ -621,7 +621,7 @@ class OidcService:
             subject=subject,
             email=email,
             email_verified=email is not None and email_source.get("email_verified") is True,
-            display_name=next((n.strip() for n in names if isinstance(n, str) and n.strip()), None),
+            name=next((n.strip() for n in names if isinstance(n, str) and n.strip()), None),
         )
 
     def _userinfo(self, endpoint: str, access_token: str, subject: str) -> dict[str, Any] | None:

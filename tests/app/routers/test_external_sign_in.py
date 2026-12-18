@@ -69,7 +69,7 @@ class Env:
         return self.users.create(UserCreateRequest(email=email, password=password, is_admin=admin))
 
     def login_token(self, email: str, password: str = "UserPass123") -> str:
-        r = TestClient(app).post("/api/v1/auth/login", json={"email": email, "password": password})
+        r = TestClient(app).post("/api/v1/auth/login", json={"identifier": email, "password": password})
         assert r.status_code == 200, r.text
         return r.json()["token"]
 
@@ -137,7 +137,7 @@ def test_id_mode_creates_an_account_without_password_and_signs_in(env: Env) -> N
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["user"]["email"] == "Alice@example.com"
-    assert body["user"]["display_name"] == "Alice"
+    assert body["user"]["username"] == "Alice"
     assert body["user"]["has_password"] is False and body["user"]["is_admin"] is False
     assert r.cookies.get("invokeai_media_token") == body["token"]
     assert client.get("/api/v1/auth/me", headers={**bearer(body["token"]), **id_headers("alice")}).status_code == 200
@@ -164,20 +164,33 @@ def test_without_auto_create_an_unknown_identity_can_link(env: Env) -> None:
         "provider": "proxy",
         "subject": "alice",
         "email": "a@example.com",
-        "display_name": "Alice",
+        "name": "Alice",
     }
     assert isinstance(detail["message"], str)
 
 
-def test_id_mode_without_email_is_email_missing_and_conflicting_email_is_email_conflict(env: Env) -> None:
+def test_id_mode_without_email_or_a_usable_name_is_refused_and_conflicting_email_is_email_conflict(env: Env) -> None:
     env.configure("id")
     env.account("admin@example.com", admin=True)
     env.account("taken@example.com")
     client = env.client()
     detail = refusal(session(client, id_headers("bob")))
-    assert (detail["code"], detail["can_link"]) == ("email_missing", True)
+    assert (detail["code"], detail["can_link"]) == ("no_identifier", True)
+    assert "no valid email address" in detail["message"]
+    detail = refusal(session(client, id_headers("bob", name="not@a-username")))
+    assert detail["code"] == "no_identifier"
     detail = refusal(session(client, id_headers("carol", "TAKEN@example.com")))
     assert (detail["code"], detail["can_link"]) == ("email_conflict", True)
+
+
+def test_id_mode_without_email_signs_in_by_a_free_name_and_not_by_a_taken_one(env: Env) -> None:
+    env.configure("id")
+    env.account("admin@example.com", admin=True)
+    client = env.client()
+    user = session(client, id_headers("bob", name="Bob")).json()["user"]
+    assert (user["username"], user["email"], user["has_password"]) == ("Bob", None, False)
+    assert session(client, id_headers("bob")).json()["user"]["user_id"] == user["user_id"]
+    assert refusal(session(client, id_headers("rob", name="BOB")))["code"] == "no_identifier"
 
 
 def test_inactive_account_is_refused_without_a_way_to_link(env: Env) -> None:
@@ -231,7 +244,7 @@ def test_cross_site_requests_and_non_json_bodies_are_refused(env: Env) -> None:
     assert r.status_code == 422
     r = client.post(
         "/api/v1/auth/external/link",
-        json={"email": "a@example.com", "password": "x"},
+        json={"identifier": "a@example.com", "password": "x"},
         headers={**id_headers("alice"), "Sec-Fetch-Site": "cross-site"},
     )
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "cross_site")
@@ -248,13 +261,13 @@ def test_link_flow(env: Env) -> None:
     headers = id_headers("alice", "alice@example.com")
 
     def link(email: str, password: str, h: dict[str, str] = headers) -> Any:
-        return client.post("/api/v1/auth/external/link", json={"email": email, "password": password}, headers=h)
+        return client.post("/api/v1/auth/external/link", json={"identifier": email, "password": password}, headers=h)
 
     assert link("owner@example.com", "x").json()["detail"]["code"] == "invalid_credentials"
     assert link("owner@example.com", "x").status_code == 401
     unknown = link("nobody@example.com", "x")
     assert (unknown.status_code, unknown.json()["detail"]["code"]) == (401, "invalid_credentials")
-    no_identity = client.post("/api/v1/auth/external/link", json={"email": "owner@example.com", "password": "x"})
+    no_identity = client.post("/api/v1/auth/external/link", json={"identifier": "owner@example.com", "password": "x"})
     assert (no_identity.status_code, no_identity.json()["detail"]["code"]) == (401, "no_identity")
 
     ok = link("owner@example.com", "OwnerPass123")
@@ -272,12 +285,49 @@ def test_link_flow(env: Env) -> None:
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "inactive")
 
 
+def test_link_by_username_ignores_its_case_and_checks_the_password(env: Env) -> None:
+    env.configure("id", auto_create=False)
+    env.account("admin@example.com", admin=True)
+    pat = env.users.create(UserCreateRequest(username="Pat", password="PatPass12345"))
+    client = env.client()
+    headers = id_headers("alice")
+
+    def link(identifier: str, password: str) -> Any:
+        return client.post(
+            "/api/v1/auth/external/link", json={"identifier": identifier, "password": password}, headers=headers
+        )
+
+    wrong = link("pat", "WrongPass123")
+    assert (wrong.status_code, wrong.json()["detail"]["code"]) == (401, "invalid_credentials")
+    assert env.users.identity_owner(PROXY_PROVIDER, "alice") is None
+    ok = link("pat", "PatPass12345")
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["user"]["user_id"] == pat.user_id
+    assert env.users.identity_owner(PROXY_PROVIDER, "alice") == pat.user_id
+
+
+def test_an_id_taken_by_a_username_only_account_names_its_username(env: Env) -> None:
+    env.configure("id")
+    env.account("admin@example.com", "AdminPass123", admin=True)
+    client = env.client()
+    created = session(client, id_headers("bob", name="Bob")).json()["user"]
+    assert created["email"] is None
+    other = env.account("other@example.com")
+    admin_token = env.login_token("admin@example.com", "AdminPass123")
+
+    r = TestClient(app).post(
+        f"/api/v1/auth/users/{other.user_id}/identities", json={"subject": "bob"}, headers=bearer(admin_token)
+    )
+
+    assert (r.status_code, r.json()["detail"]) == (409, "This ID is already linked to Bob")
+
+
 def test_email_mode_has_nothing_to_link(env: Env) -> None:
     env.configure("email")
     env.account("admin@example.com", admin=True, password="AdminPass123")
     r = env.client().post(
         "/api/v1/auth/external/link",
-        json={"email": "admin@example.com", "password": "AdminPass123"},
+        json={"identifier": "admin@example.com", "password": "AdminPass123"},
         headers={"x-auth-email": "someone@example.com"},
     )
     assert (r.status_code, r.json()["detail"]["code"]) == (400, "not_linkable")
@@ -338,7 +388,7 @@ def test_login_checks_the_binding(env: Env) -> None:
     env.users.link_identity(a.user_id, PROXY_PROVIDER, "id-a")
     env.users.link_identity(b.user_id, PROXY_PROVIDER, "id-b")
     client = env.client()
-    creds = {"email": "a@example.com", "password": "UserPass123"}
+    creds = {"identifier": "a@example.com", "password": "UserPass123"}
     r = client.post("/api/v1/auth/login", json=creds, headers=id_headers("id-b"))
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "identity_mismatch")
     assert client.post("/api/v1/auth/login", json=creds, headers=id_headers("id-a")).status_code == 200
@@ -391,7 +441,7 @@ def test_status_exposes_only_what_the_login_screen_needs(env: Env) -> None:
     assert body["setup_identity"] == {
         "subject": "alice",
         "email": "a@example.com",
-        "display_name": "Alice",
+        "name": "Alice",
         "by_email": False,
     }
     assert client.get("/api/v1/auth/status").json()["setup_identity"] is None
@@ -559,6 +609,33 @@ def _accounts(env: Env) -> int:
     return len(env.users.list_users())
 
 
+@pytest.mark.parametrize("change", [{"email": "person@example.org"}, {"email": None}])
+def test_a_user_cannot_change_or_clear_their_own_email_in_email_mode_and_is_told_to_ask_an_administrator(
+    env: Env, change: dict[str, Any]
+) -> None:
+    env.configure("email")
+    env.account("admin@example.com", "AdminPass123", admin=True)
+    person = env.users.create(UserCreateRequest(username="Per", email="person@example.com", password="UserPass123"))
+    client = env.client()
+    proxy = {"x-auth-email": "person@example.com"}
+    token = session(client, proxy).json()["token"]
+
+    r = client.patch(
+        "/api/v1/auth/me", json={**change, "current_password": "UserPass123"}, headers={**bearer(token), **proxy}
+    )
+
+    assert r.status_code == 409
+    assert "Ask an administrator" in r.json()["detail"] and "invoke-usermod" not in r.json()["detail"]
+    assert env.users.get(person.user_id).email == "person@example.com"  # type: ignore[union-attr]
+    # A change the proxy still names (case only) goes through, with the replacement token.
+    ok = client.patch(
+        "/api/v1/auth/me",
+        json={"email": "Person@example.com", "current_password": "UserPass123"},
+        headers={**bearer(token), **proxy},
+    )
+    assert ok.status_code == 200 and "x-refreshed-token" in ok.headers
+
+
 def test_own_email_change_in_email_mode_is_refused_when_the_proxy_would_no_longer_name_the_account(env: Env) -> None:
     env.configure("email")
     admin = env.account("admin@example.com", "AdminPass123", admin=True)
@@ -675,9 +752,9 @@ def test_one_header_as_id_and_email_like_tailscale(env: Env) -> None:
     client = env.client()
     created = session(client, {"x-auth-user": "alice@example.com"})
     assert created.status_code == 200 and created.json()["user"]["email"] == "alice@example.com"
-    # A login name that is not an email: refused for lack of an email, and an administrator can link it.
+    # A login name that is no email, and no name to use: refused for lack of an identifier; an administrator can link it.
     detail = refusal(session(client, {"x-auth-user": "bob@github"}))
-    assert detail["code"] == "email_missing" and detail["can_link"] is True
+    assert detail["code"] == "no_identifier" and detail["can_link"] is True
     person = env.account("bob@example.com")
     admin_token = env.login_token("admin@example.com", "UserPass123")
     r = TestClient(app).post(

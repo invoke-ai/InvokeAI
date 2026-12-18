@@ -33,7 +33,7 @@ const session = (overrides: Partial<AuthSession> = {}): AuthSession => ({
   switchingAccount: false,
   user: {
     created_at: '',
-    display_name: null,
+    username: null,
     email: '',
     is_active: true,
     is_admin: false,
@@ -48,7 +48,7 @@ const session = (overrides: Partial<AuthSession> = {}): AuthSession => ({
 const admin = session({
   user: {
     created_at: '',
-    display_name: null,
+    username: null,
     email: '',
     is_active: true,
     is_admin: true,

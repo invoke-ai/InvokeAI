@@ -1,5 +1,10 @@
 import { HStack, Input, Portal, Stack, Text } from '@chakra-ui/react';
-import { createProfileSchema, PASSWORD_RULES_HINT, type ProfileFormValues } from '@features/identity/core/schemas';
+import {
+  createProfileSchema,
+  getUserLabel,
+  PASSWORD_RULES_HINT,
+  type ProfileFormValues,
+} from '@features/identity/core/schemas';
 import { generatePassword, type ProfileUpdateRequest, type UserDTO } from '@features/identity/data/api';
 import { updateOwnProfile, useAuthSession } from '@features/identity/session';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
@@ -18,7 +23,7 @@ import { PasswordInput, PasswordStrengthMeter } from './PasswordInput';
 const OwnSignIns = lazy(() => import('./LinkedSignIns').then((module) => ({ default: module.OwnSignIns })));
 
 /**
- * Account settings: display name and password change for the signed-in user. Openers from a menu name `finalFocusEl`,
+ * Account settings: username, email and password change for the signed-in user. Openers from a menu name `finalFocusEl`,
  * since the menu item that opened the dialog is gone by the time it closes.
  */
 export const ProfileDialog = ({
@@ -59,7 +64,7 @@ export const ProfileDialog = ({
             <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle">
               <Stack gap="0.5">
                 <Dialog.Title>{t('auth.account')}</Dialog.Title>
-                <Dialog.Description>{t('auth.signedInAs', { email: user.email })}</Dialog.Description>
+                <Dialog.Description>{t('auth.signedInAs', { name: getUserLabel(user) })}</Dialog.Description>
               </Stack>
             </Dialog.Header>
             <ProfileForm user={user} onClose={onClose} />
@@ -78,10 +83,20 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
   const session = useAuthSession();
   const notify = useIdentityNotify();
   const [isGenerating, setIsGenerating] = useState(false);
-  const schema = useMemo(() => createProfileSchema(session.strictPasswordChecking), [session.strictPasswordChecking]);
+  const schema = useMemo(
+    () =>
+      createProfileSchema(session.strictPasswordChecking, { email: user.email ?? '', username: user.username ?? '' }),
+    [session.strictPasswordChecking, user.email, user.username]
+  );
   const initialValues: ProfileFormValues = useMemo(
-    () => ({ confirmPassword: '', currentPassword: '', displayName: user.display_name ?? '', newPassword: '' }),
-    [user.display_name]
+    () => ({
+      confirmPassword: '',
+      currentPassword: '',
+      email: user.email ?? '',
+      newPassword: '',
+      username: user.username ?? '',
+    }),
+    [user.email, user.username]
   );
   const form = useZodForm(schema, initialValues);
 
@@ -105,15 +120,22 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
     () =>
       form.handleSubmit(async (values) => {
         const changes: ProfileUpdateRequest = {};
-        const displayName = values.displayName.trim();
 
-        if (displayName !== (user.display_name ?? '')) {
-          changes.display_name = displayName;
+        if (values.username !== (user.username ?? '')) {
+          changes.username = values.username || null;
+        }
+
+        if (values.email !== (user.email ?? '')) {
+          changes.email = values.email || null;
         }
 
         if (values.newPassword !== '') {
-          changes.current_password = values.currentPassword;
           changes.new_password = values.newPassword;
+        }
+
+        // A new password, and a changed username or email, are confirmed with the current password.
+        if (values.newPassword !== '' || changes.username !== undefined || changes.email !== undefined) {
+          changes.current_password = values.currentPassword;
         }
 
         if (Object.keys(changes).length === 0) {
@@ -130,10 +152,14 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
         notify.success(t('auth.accountUpdated'));
         onClose();
       }),
-    [form, notify, onClose, t, user.display_name]
+    [form, notify, onClose, t, user.email, user.username]
   );
-  const handleDisplayNameChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('displayName', event.target.value),
+  const handleUsernameChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('username', event.target.value),
+    [form]
+  );
+  const handleEmailChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
     [form]
   );
   const handleCurrentPasswordChange = useCallback(
@@ -156,12 +182,30 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
       <Dialog.Body>
         <Stack gap="5">
           {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-          <Field helpText={t('auth.profileDisplayNameHelp')} label={t('users.displayName')}>
+          <Field
+            error={form.errors.username}
+            helpText={user.has_password ? undefined : t('auth.managedBySso')}
+            label={t('users.username')}
+            readOnly={!user.has_password}
+          >
             <Input
-              autoComplete="name"
-              placeholder={user.email}
-              value={form.values.displayName}
-              onChange={handleDisplayNameChange}
+              aria-invalid={form.errors.username ? true : undefined}
+              autoComplete="username"
+              value={form.values.username}
+              onChange={handleUsernameChange}
+            />
+          </Field>
+          <Field
+            error={form.errors.email}
+            helpText={user.has_password ? undefined : t('auth.managedBySso')}
+            label={t('users.emailOptional')}
+            readOnly={!user.has_password}
+          >
+            <Input
+              aria-invalid={form.errors.email ? true : undefined}
+              autoComplete="email"
+              value={form.values.email}
+              onChange={handleEmailChange}
             />
           </Field>
           {user.has_password ? (
@@ -222,7 +266,7 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button loading={form.isSubmitting} variant="solid" onClick={handleSave}>
+        <Button disabled={!user.has_password} loading={form.isSubmitting} variant="solid" onClick={handleSave}>
           {t('users.saveChanges')}
         </Button>
       </Dialog.Footer>

@@ -51,11 +51,13 @@ Im Einzelbenutzermodus meldet `GET /api/v1/auth/status` den Wert `multiuser_enab
 
 ```json
 {
-  "email": "user@example.com",
+  "identifier": "john",
   "password": "SecurePassword123",
   "remember_me": false
 }
 ```
+
+`identifier` ist erforderlich: ein Benutzername oder eine E-Mail-Adresse, und der Server unterscheidet sie am `@`: Ein Identifier mit `@` ist eine E-Mail-Adresse, jeder andere ein Benutzername. Ein Benutzername wird ohne Beachtung der Groß- und Kleinschreibung abgeglichen. Ein leerer Identifier erhält `422`. Ein Body mit dem alten Feld `email` an seiner Stelle wird weiterhin akzeptiert, senden Sie aber `identifier`.
 
 **Antwort (Erfolg):**
 
@@ -65,7 +67,7 @@ Im Einzelbenutzermodus meldet `GET /api/v1/auth/status` den Wert `multiuser_enab
   "user": {
     "user_id": "abc123",
     "email": "user@example.com",
-    "display_name": "John Doe",
+    "username": "john",
     "is_admin": false,
     "is_active": true,
     "created_at": "2024-01-15T10:00:00Z",
@@ -80,9 +82,11 @@ Im Einzelbenutzermodus meldet `GET /api/v1/auth/status` den Wert `multiuser_enab
 
 ```json
 {
-  "detail": "Incorrect email or password"
+  "detail": "Incorrect username, email or password"
 }
 ```
+
+Ein Benutzerobjekt hat einen `username`, eine `email` oder beides: Was einem Konto fehlt, ist `null`.
 
 **Statuscodes:**
 
@@ -92,7 +96,7 @@ Im Einzelbenutzermodus meldet `GET /api/v1/auth/status` den Wert `multiuser_enab
 - `422 Unprocessable Entity` — Ungültiges Anfrageformat
 
 :::note[Server mit Proxy-Anmeldung]
-Skripte melden sich weiterhin mit E-Mail-Adresse und Passwort bei `POST /api/v1/auth/login` an. Durch die [Proxy-Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) angelegte Konten haben kein Passwort (`has_password` ist im Benutzerobjekt `false`) und können sich so nicht anmelden, bis ein Administrator eines setzt. Fragen Sie nach einem eigenen Konto mit Passwort für Skripte. Eine Anfrage, die den Server über den Proxy erreicht, trägt die Identität des Proxys, und `login` lehnt sie mit `403` ab, wenn sie ein anderes Konto nennt.
+Skripte melden sich weiterhin mit Benutzername oder E-Mail-Adresse und Passwort bei `POST /api/v1/auth/login` an. Durch die [Proxy-Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) angelegte Konten haben kein Passwort (`has_password` ist im Benutzerobjekt `false`) und können sich so nicht anmelden, bis ein Administrator eines setzt. Fragen Sie nach einem eigenen Konto mit Passwort für Skripte. Eine Anfrage, die den Server über den Proxy erreicht, trägt die Identität des Proxys, und `login` lehnt sie mit `403` ab, wenn sie ein anderes Konto nennt.
 :::
 
 ### Das Token verwenden
@@ -176,11 +180,11 @@ class InvokeAIClient:
         self.base_url = base_url
         self.token = None
 
-    def login(self, email, password, remember_me=False):
+    def login(self, identifier, password, remember_me=False):
         """Authenticate and store token."""
         url = f"{self.base_url}/api/v1/auth/login"
         payload = {
-            "email": email,
+            "identifier": identifier,
             "password": password,
             "remember_me": remember_me
         }
@@ -229,8 +233,8 @@ class InvokeAIClient:
 
 # Usage
 client = InvokeAIClient()
-user = client.login("user@example.com", "SecurePassword123")
-print(f"Logged in as: {user['display_name']}")
+user = client.login("john", "SecurePassword123")
+print(f"Logged in as: {user['username'] or user['email']}")
 
 boards = client.get_boards()
 print(f"User has {len(boards['items'])} boards")
@@ -257,7 +261,7 @@ def safe_api_call(client, method, *args, **kwargs):
         if e.response.status_code == 401:
             print("Authentication failed or token expired")
             # Re-authenticate
-            client.login(email, password)
+            client.login(identifier, password)
             # Retry
             return func(*args, **kwargs)
         elif e.response.status_code == 403:
@@ -288,14 +292,14 @@ class InvokeAIClient {
     this.token = null;
   }
 
-  async login(email, password, rememberMe = false) {
+  async login(identifier, password, rememberMe = false) {
     const response = await fetch(`${this.baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        email,
+        identifier,
         password,
         remember_me: rememberMe,
       }),
@@ -370,8 +374,8 @@ class InvokeAIClient {
   const client = new InvokeAIClient();
 
   try {
-    const user = await client.login('user@example.com', 'SecurePassword123');
-    console.log(`Logged in as: ${user.display_name}`);
+    const user = await client.login('john', 'SecurePassword123');
+    console.log(`Logged in as: ${user.username ?? user.email}`);
 
     const boards = await client.getBoards();
     console.log(`User has ${boards.items.length} boards`);
@@ -390,15 +394,15 @@ class InvokeAIClient {
 
 ```typescript
 interface LoginRequest {
-  email: string;
+  identifier: string; // a username or an email
   password: string;
   remember_me?: boolean;
 }
 
 interface User {
   user_id: string;
-  email: string;
-  display_name: string;
+  email: string | null;
+  username: string | null;
   is_admin: boolean;
   is_active: boolean;
   created_at: string;
@@ -428,14 +432,14 @@ class InvokeAIClient {
   }
 
   async login(
-    email: string,
+    identifier: string,
     password: string,
     rememberMe: boolean = false
   ): Promise<User> {
     const response = await fetch(`${this.baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, remember_me: rememberMe }),
+      body: JSON.stringify({ identifier, password, remember_me: rememberMe }),
     });
 
     if (!response.ok) {
@@ -481,7 +485,7 @@ class InvokeAIClient {
 TOKEN=$(curl -X POST http://localhost:9090/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
-    "email": "user@example.com",
+    "identifier": "john",
     "password": "SecurePassword123",
     "remember_me": false
   }' | jq -r '.token')
@@ -692,11 +696,13 @@ Oberflächenzustand verschoben; der Rest wartet auf die [Übertragung](#single-u
 
 ```json
 {
+  "username": "admin",
   "email": "admin@example.com",
-  "display_name": "Administrator",
   "password": "SecureAdminPass123"
 }
 ```
+
+Das Konto braucht einen `username`, eine `email` oder beides. Eine Anfrage mit keinem von beiden erhält `400` mit dem Detail `An account needs a username or an email`, und ein bereits vergebener Benutzername oder eine bereits vergebene E-Mail-Adresse erhält `400` mit dem Detail `... already exists`. Ein ungültiger Benutzername oder eine ungültige E-Mail-Adresse erhält `422` mit einem strukturierten Detail, das das Feld nennt, zum Beispiel `loc` `["body", "username"]` und die Meldung `Username cannot contain @`. Die [Regeln für Benutzernamen](/configuration/multi-user-mode/admin-guide/#usernames) stehen im Administratorhandbuch. Der Body darf keine unbekannten Felder enthalten: Eines erhält `422`.
 
 **Antwort:**
 
@@ -706,7 +712,7 @@ Oberflächenzustand verschoben; der Rest wartet auf die [Übertragung](#single-u
   "user": {
     "user_id": "abc123",
     "email": "admin@example.com",
-    "display_name": "Administrator",
+    "username": "admin",
     "is_admin": true,
     "is_active": true
   }
@@ -733,7 +739,7 @@ Authorization: Bearer <token>
 {
   "user_id": "abc123",
   "email": "user@example.com",
-  "display_name": "John Doe",
+  "username": "john",
   "is_admin": false,
   "is_active": true,
   "created_at": "2024-01-15T10:00:00Z",
@@ -752,8 +758,8 @@ Diese bedienen die Weboberfläche, wenn der Server die [Proxy-Anmeldung](/config
 
 | Endpunkt | Zweck |
 | --- | --- |
-| `POST /api/v1/auth/external/session` (`source`, Standard `"proxy"`) | Meldet die Proxy-Identität der Anfrage (`source: "proxy"`) oder die ausstehende OIDC-Anmeldung (`source: "oidc"`) an und gibt dieselbe Antwort zurück wie `login`. Ablehnungen: `401` `no_identity`; `409` `setup_required`; `403` mit dem Code `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` oder `inactive`, der Identität und der Angabe, ob sie verknüpft werden kann; `403` `identity_mismatch`, nur mit `code` und `message`. |
-| `POST /api/v1/auth/external/link` (`email`, `password`, `source`) | Verknüpft die Identität der Anfrage mit dem Konto, das diese Anmeldedaten öffnen, und meldet dann an. Ablehnungen: `401` `no_identity` oder `invalid_credentials`; `400` `not_linkable`; `403` `inactive` oder `identity_mismatch`; `409` `already_linked`. |
+| `POST /api/v1/auth/external/session` (`source`, Standard `"proxy"`) | Meldet die Proxy-Identität der Anfrage (`source: "proxy"`) oder die ausstehende OIDC-Anmeldung (`source: "oidc"`) an und gibt dieselbe Antwort zurück wie `login`. Ablehnungen: `401` `no_identity`; `409` `setup_required`; `403` mit dem Code `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`, `email_conflict` oder `inactive`, der Identität und der Angabe, ob sie verknüpft werden kann; `403` `identity_mismatch`, nur mit `code` und `message`. |
+| `POST /api/v1/auth/external/link` (`identifier`, `password`, `source`) | Verknüpft die Identität der Anfrage mit dem Konto, das diese Anmeldedaten öffnen, und meldet dann an. Ablehnungen: `401` `no_identity` oder `invalid_credentials`; `400` `not_linkable`; `403` `inactive` oder `identity_mismatch`; `409` `already_linked`. |
 
 Beide Routen antworten mit `403` `cross_site` auf eine Anfrage, deren Header `Sec-Fetch-Site` weder `same-origin` noch `none` ist. `GET /api/v1/auth/status` meldet außerdem `proxy_auth_enabled`, `proxy_logout_url`, `oidc_enabled` und `oidc_display_name` sowie, solange die Einrichtung erforderlich ist und die Anfrage eine Identität trägt, `setup_identity`. `POST /api/v1/auth/setup` verknüpft diese Identität im ID-Modus mit dem neuen Administrator und lehnt im E-Mail-Modus eine andere E-Mail-Adresse mit `403` `identity_mismatch` ab.
 
@@ -788,7 +794,7 @@ Authorization: Bearer <admin_token>
   {
     "user_id": "abc123",
     "email": "user@example.com",
-    "display_name": "John Doe",
+    "username": "john",
     "is_admin": false,
     "is_active": true,
     "created_at": "2024-01-15T10:00:00Z",
@@ -825,7 +831,7 @@ Zeilen, deren Schlüssel der Administrator bereits verwendet, werden nicht gezä
 
 **Endpunkt:** `POST /api/v1/auth/single-user-work/transfer`
 
-**Beschreibung:** Verschiebt diese Arbeit zum aufrufenden Administrator. `invoke-usermod --email <email> --return-to-single-user`
+**Beschreibung:** Verschiebt diese Arbeit zum aufrufenden Administrator. `invoke-usermod --user <username or email> --return-to-single-user`
 verschiebt die Arbeit eines Kontos vor einem Wechsel in den Einzelbenutzermodus zurück an `system`. Eine Wiederholung verschiebt nur, was `system`
 seitdem erhalten hat. Die Antwort nennt, was verschoben wurde, in der obigen Form, und was bei `system` geblieben ist, weil der Administrator
 dessen Schlüssel bereits verwendet: einen Wildcard-Namen oder die Datei einer privaten Schriftart. Der gespeicherte Oberflächenzustand bleibt bei `system`.
@@ -862,12 +868,14 @@ läuft (versuchen Sie es erneut, wenn er fertig ist) oder wenn der Administrator
 
 ```json
 {
+  "username": "newuser",
   "email": "newuser@example.com",
-  "display_name": "New User",
   "password": "TempPassword123",
   "is_admin": false
 }
 ```
+
+Wie bei der Einrichtung sind `username` und `email` jeweils optional, aber eines von beiden ist erforderlich (sonst `400`); ein bereits vergebenes erhält `400` mit dem Detail `... already exists`, ein ungültiges `422`, und ein unbekanntes Feld `422`. Ein Konto nur mit Benutzernamen sendet `{"username": "newuser", "password": "TempPassword123"}`.
 
 **Antwort:**
 
@@ -875,7 +883,7 @@ läuft (versuchen Sie es erneut, wenn er fertig ist) oder wenn der Administrator
 {
   "user_id": "xyz789",
   "email": "newuser@example.com",
-  "display_name": "New User",
+  "username": "newuser",
   "is_admin": false,
   "is_active": true,
   "created_at": "2024-01-15T16:00:00Z"
@@ -890,19 +898,22 @@ läuft (versuchen Sie es erneut, wenn er fertig ist) oder wenn der Administrator
 
 ```json
 {
-  "display_name": "Updated Name",
+  "username": "renamed",
+  "email": null,
   "is_active": true,
   "is_admin": false
 }
 ```
+
+Nur die Felder im Body ändern sich: Senden Sie nur, was Sie ändern. `username` und `email` mit dem Wert `null` (oder `""`) werden gelöscht, was funktioniert, solange das Konto das jeweils andere behält (sonst `400`). Ungültige Werte und unbekannte Felder erhalten `422`. `PATCH /api/v1/auth/me` nimmt `username`, `email`, `current_password` und `new_password` genauso an, für den angemeldeten Benutzer. Wer darüber den Benutzernamen oder die E-Mail-Adresse ändert, auch durch Löschen, braucht `current_password`: Fehlt es oder ist es falsch, lautet die Antwort `400`.
 
 **Antwort:**
 
 ```json
 {
   "user_id": "xyz789",
-  "email": "newuser@example.com",
-  "display_name": "Updated Name",
+  "email": null,
+  "username": "renamed",
   "is_admin": false,
   "is_active": true
 }
@@ -978,7 +989,7 @@ Jedes Board beschreibt den Zugriff des Aufrufers darauf:
 - `my_role` -- die eigene Rolle des Aufrufers: `viewer`, `contributor`, `editor` oder `owner`; `null`, wenn nur Administratorrechte Zugriff gewähren.
 - `allowed_actions` -- die Board-Aktionen, die der Aufrufer ausführen darf. Clients sollten anhand dieser Liste entscheiden, was sie anbieten, und nicht anhand von `my_role`.
 - `admin_override` -- `true`, wenn Administratorrechte dem Aufrufer mehr gewähren als `my_role`.
-- `owner_username` -- der Anzeigename des Eigentümers. Administratoren sehen die E-Mail-Adresse eines Eigentümers ohne Anzeigenamen; andere Benutzer sehen `Unknown user`.
+- `owner_username` -- der Benutzername des Eigentümers. Administratoren und der Eigentümer selbst sehen die E-Mail-Adresse eines Eigentümers ohne Benutzernamen; andere Benutzer sehen `Unknown user`.
 - `project_id` -- wird nur dem Eigentümer des Boards und Administratoren angezeigt. Ebenso nennt die `project_id` eines Bild- oder Video-DTO das Projekt, in dem es erstellt wurde, nur dem Eigentümer dieses Projekts und Administratoren; alle anderen lesen `null`.
 
 Nur ein Board, das nicht existiert, antwortet mit `404`. Ein Board, das der Aufrufer nicht öffnen kann, antwortet mit `403` und dem Detail `{"code": "board_unreadable", "message": "Not authorized to access this board"}`, und eine Aktion, die die Rolle des Aufrufers nicht erlaubt, antwortet mit `403`, dem Code `board_action_denied` und der Meldung `Not authorized to change this board`: Eine Ablehnung kann vom Eigentümer des Boards rückgängig gemacht werden, daher dürfen Clients sie nicht so behandeln, als wäre das Board verschwunden, und der Code unterscheidet verlorenen Zugriff von einer veralteten Rolle, ohne dass die Meldung abgeglichen werden muss. Die Inbox eines Projekts lehnt Umbenennen, Archivieren, Verschieben, Löschen und eine Änderung des allgemeinen Zugriffs mit `409` ab; diese folgen ihrem Projekt.
@@ -1067,7 +1078,7 @@ def make_request(client, func, *args, **kwargs):
             if retry_count >= max_retries - 1:
                 raise
             # Re-authenticate
-            client.login(email, password)
+            client.login(identifier, password)
             retry_count += 1
         except Exception as e:
             logger.error(f"Request failed: {e}")
@@ -1130,10 +1141,10 @@ class APIClient:
     def __init__(self):
         self.token = None
 
-    def login(self, email, password):
+    def login(self, identifier, password):
         response = requests.post(
             "http://localhost:9090/api/v1/auth/login",
-            json={"email": email, "password": password}
+            json={"identifier": identifier, "password": password}
         )
         self.token = response.json()["token"]
 
@@ -1196,7 +1207,7 @@ class AdaptiveInvokeAIClient:
         except:
             return False
 
-    def login(self, email, password):
+    def login(self, identifier, password):
         """Login (only needed in multi-user mode)."""
         if not self.multiuser_mode:
             print("Single-user mode: login not required")
@@ -1204,7 +1215,7 @@ class AdaptiveInvokeAIClient:
 
         response = requests.post(
             f"{self.base_url}/api/v1/auth/login",
-            json={"email": email, "password": password}
+            json={"identifier": identifier, "password": password}
         )
         self.token = response.json()["token"]
 
@@ -1288,7 +1299,7 @@ logger.info(f"Token: {token}")  # Bad!
 
 # Use environment variables for credentials
 import os
-email = os.environ.get("INVOKEAI_EMAIL")
+identifier = os.environ.get("INVOKEAI_USERNAME")
 password = os.environ.get("INVOKEAI_PASSWORD")
 ```
 
@@ -1297,11 +1308,9 @@ password = os.environ.get("INVOKEAI_PASSWORD")
 Validieren Sie Benutzereingaben immer:
 
 ```python
-import re
-
-def validate_email(email):
-    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-    return re.match(pattern, email) is not None
+def validate_username(username):
+    """A username has 1 to 64 characters and no @."""
+    return 1 <= len(username.strip()) <= 64 and "@" not in username
 
 def validate_password(password):
     """Check password meets requirements."""

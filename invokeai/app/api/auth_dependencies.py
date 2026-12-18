@@ -53,7 +53,7 @@ def resolve_authorized_user(token_data: TokenData, *, proxy_identity: ProxyIdent
     Raises whatever the user service raises; callers that must fail closed should catch.
     """
     # `system` owns everything carried over from before multiuser support, and is not a
-    # login account: `UserService.authenticate` refuses it and the migration clears any
+    # login account: `UserService.verify_credentials` refuses it and the migration clears any
     # password left on the row. Neither of those reaches a token that was *already issued*
     # — on an instance that set a password through the old `PATCH /auth/users/system` hole
     # and logged in before it was closed, the JWT survives the upgrade, and nothing else

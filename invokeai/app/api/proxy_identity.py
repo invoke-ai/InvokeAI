@@ -78,7 +78,7 @@ def external_identity_of(identity: ProxyIdentity) -> ExternalIdentity:
             subject=email or identity.subject,
             email=email,
             email_verified=True,
-            display_name=identity.name,
+            name=identity.name,
             by_email=True,
         )
     return ExternalIdentity(
@@ -86,18 +86,20 @@ def external_identity_of(identity: ProxyIdentity) -> ExternalIdentity:
         subject=identity.subject,
         email=_normalized_email(identity.email),
         email_verified=True,
-        display_name=identity.name,
+        name=identity.name,
     )
 
 
 def proxy_identity_names_account(
-    identity: ProxyIdentity, *, user_id: str | None, email: str, users: "UserServiceBase"
+    identity: ProxyIdentity, *, user_id: str | None, email: str | None, users: "UserServiceBase"
 ) -> bool:
     """Whether the proxy says this request is the account `user_id` with `email`; `user_id` is None for an account that
     does not exist yet, which an identity named by id can never be."""
     external = external_identity_of(identity)
     if external.by_email:
-        return external.email is not None and emails_equal_ignoring_ascii_case(external.email, email)
+        return (
+            external.email is not None and email is not None and emails_equal_ignoring_ascii_case(external.email, email)
+        )
     return user_id is not None and users.identity_owner(PROXY_PROVIDER, external.subject) == user_id
 
 

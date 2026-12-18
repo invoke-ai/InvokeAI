@@ -88,7 +88,7 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
  * listed while `/full` and `/thumbnail` answer 410; default none) and calibration (mock-working-memory.mjs).
  *
  * `proxyAuth` simulates a trusted auth proxy and turns multi-user auth on: `off` (default), `signed-in` (the exchange
- * signs in), `no-identity`, the sign-in refusals `not_linked`, `no_account`, `email_missing`, `email_unverified`,
+ * signs in), `no-identity`, the sign-in refusals `not_linked`, `no_account`, `email_missing`, `no_identifier`, `email_unverified`,
  * `email_conflict`, `inactive`, `cross_site`, and `setup-id` / `setup-email` (no administrator yet; the status carries
  * the identity). A refusal with a link form (`can_link`) becomes `signed-in` once /auth/external/link succeeds with any
  * password but "wrong"; setup becomes `signed-in` after /auth/setup. `proxyLogoutUrl` (string or null) sets where
@@ -114,6 +114,7 @@ const PROXY_AUTH_FAULTS = new Set([
   'not_linked',
   'no_account',
   'email_missing',
+  'no_identifier',
   'email_unverified',
   'email_conflict',
   'inactive',
@@ -125,13 +126,14 @@ const PROXY_REFUSAL_FAULTS = new Set([
   'not_linked',
   'no_account',
   'email_missing',
+  'no_identifier',
   'email_unverified',
   'email_conflict',
   'inactive',
 ]);
-const PROXY_IDENTITY_BY_ID = { display_name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
+const PROXY_IDENTITY_BY_ID = { name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
 const PROXY_IDENTITY_BY_EMAIL = {
-  display_name: 'Alice',
+  name: 'Alice',
   email: 'alice@example.com',
   provider: 'proxy',
   subject: 'alice@example.com',
@@ -141,6 +143,8 @@ const PROXY_REFUSAL_MESSAGES = {
   email_missing: 'The sign-in proxy did not send a usable email address.',
   email_unverified: 'The email address of this sign-in is not verified.',
   inactive: 'This account is disabled.',
+  no_identifier:
+    'The sign-in provider sent no valid email address, and its name cannot be used as a username (it is invalid or already taken).',
   no_account: 'There is no account for this email.',
   not_linked: 'This sign-in is not linked to an account.',
 };
@@ -158,7 +162,7 @@ const OIDC_ERROR_CODES = new Set([
 ]);
 const OIDC_ISSUER = 'https://sso.example.com/realms/home';
 const OIDC_IDENTITY = {
-  display_name: 'Alice',
+  name: 'Alice',
   email: 'alice@example.com',
   provider: OIDC_ISSUER,
   subject: 'oidc-alice',
@@ -398,7 +402,7 @@ const matchingIntermediates = (rows, { isAdmin, ownerFilter, projectId, search }
     .filter(
       (row) =>
         !needle ||
-        [row.project_name, ...(isAdmin ? [row.user_display_name, row.user_email] : [])].some((value) =>
+        [row.project_name, ...(isAdmin ? [row.user_username, row.user_email] : [])].some((value) =>
           (value ?? '').toLowerCase().includes(needle)
         )
     );
@@ -407,7 +411,6 @@ const MOCK_USER_TOKEN = 'mock-user-token';
 
 const mockNonAdminUser = () => ({
   created_at: '2026-01-01T00:00:00Z',
-  display_name: 'Fixture User',
   email: 'fixture-user@example.com',
   has_password: true,
   is_active: true,
@@ -415,6 +418,7 @@ const mockNonAdminUser = () => ({
   last_login_at: null,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: MOCK_USER_ID,
+  username: 'Fixture User',
 });
 
 const clone = (value) => structuredClone(value);
@@ -442,7 +446,7 @@ const authDirectoryOf = (state, faults) => {
         MOCK_SSO_USER_ID,
         {
           ...mockNonAdminUser(),
-          display_name: 'Bob (single sign-on)',
+          username: 'Bob (single sign-on)',
           email: 'bob@example.com',
           has_password: false,
           user_id: MOCK_SSO_USER_ID,
@@ -1686,7 +1690,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           setup_identity: setupRequired
             ? {
                 by_email: faults.proxyAuth === 'setup-email',
-                display_name: 'Alice',
+                name: 'Alice',
                 email: 'alice@example.com',
                 subject: faults.proxyAuth === 'setup-email' ? 'alice@example.com' : 'alice',
               }
@@ -1749,7 +1753,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             });
           }
           if (path.endsWith('/link') && externalBody.password === 'wrong') {
-            return proxyError(401, 'invalid_credentials', 'Incorrect email or password.');
+            return proxyError(401, 'invalid_credentials', 'Incorrect username, email or password.');
           }
           faults.oidcTicket = false;
           if (path.endsWith('/link')) {
@@ -1785,7 +1789,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
           }
           if (body.password === 'wrong') {
-            return proxyError(401, 'invalid_credentials', 'Incorrect email or password.');
+            return proxyError(401, 'invalid_credentials', 'Incorrect username, email or password.');
           }
           faults.proxyAuth = 'signed-in';
           return signedInResponse();
@@ -1804,6 +1808,10 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'POST' && path === '/api/v1/auth/login') {
           faults.oidcTicket = false;
+          const { identifier } = await readJsonBody(request);
+          if (typeof identifier !== 'string' || identifier.trim() === '') {
+            return json(422, { detail: [{ loc: ['body', 'identifier'], msg: 'identifier is required' }] });
+          }
           if (PROXY_REFUSAL_FAULTS.has(proxyMode)) {
             return proxyError(
               403,
@@ -1834,8 +1842,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           if (body.new_password !== undefined && !me.has_password) {
             return json(400, { detail: 'This account has no password; ask an administrator to set one' });
           }
-          if (body.display_name !== undefined) {
-            me.display_name = body.display_name;
+          if (body.username !== undefined) {
+            me.username = body.username;
           }
           if (body.new_password !== undefined) {
             response.setHeader('x-refreshed-token', MOCK_USER_TOKEN);
@@ -1867,11 +1875,11 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             }
             const created = {
               ...mockNonAdminUser(),
-              display_name: body.display_name ?? null,
-              email: body.email,
+              email: body.email ?? null,
               has_password: Boolean(body.password),
               is_admin: body.is_admin === true,
               user_id: `fixture-user-${directory.users.size + 1}`,
+              username: body.username ?? null,
             };
             directory.users.set(created.user_id, created);
             return json(201, created);
@@ -1895,7 +1903,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               if (holder !== undefined) {
                 return json(409, {
                   detail: directory.users.has(holder.user_id)
-                    ? `This ID is already linked to ${directory.users.get(holder.user_id).email}`
+                    ? `This ID is already linked to ${directory.users.get(holder.user_id).email ?? directory.users.get(holder.user_id).username}`
                     : 'This identity is already linked to an account',
                 });
               }
@@ -1951,7 +1959,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             ) {
               return json(400, { detail: 'A user with this email already exists' });
             }
-            for (const key of ['display_name', 'email', 'is_active', 'is_admin']) {
+            for (const key of ['username', 'email', 'is_active', 'is_admin']) {
               if (body[key] !== undefined) {
                 stored[key] = body[key];
               }
@@ -2642,7 +2650,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               started_at: null,
               status: 'pending',
               updated_at: now,
-              user_display_name: 'Fixture User',
+              user_username: 'Fixture User',
               user_email: 'fixture@example.test',
               user_id: MOCK_USER_ID,
             });
@@ -2707,7 +2715,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
                     'destination',
                     'batch_id',
                     'user_id',
-                    'user_display_name',
+                    'user_username',
                     'user_email',
                     'field_values',
                     'parent_item_id',
@@ -3117,7 +3125,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               .map((row) => ({
                 kind: 'project',
                 user_id: row.user_id,
-                user_display_name: row.user_display_name,
+                user_username: row.user_username,
                 user_email: row.user_email,
                 owner_id: row.project_id ?? 'unassigned',
                 name: row.project_name,

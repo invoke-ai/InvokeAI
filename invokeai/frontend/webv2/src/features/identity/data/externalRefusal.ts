@@ -11,11 +11,11 @@ const readIdentity = (value: unknown): ExternalIdentityInfo | null => {
     return null;
   }
 
-  const { display_name, email, provider, subject } = value as Record<string, unknown>;
+  const { name, email, provider, subject } = value as Record<string, unknown>;
 
   return typeof subject === 'string'
     ? {
-        display_name: typeof display_name === 'string' ? display_name : null,
+        name: typeof name === 'string' ? name : null,
         email: typeof email === 'string' ? email : null,
         provider: typeof provider === 'string' ? provider : '',
         subject,

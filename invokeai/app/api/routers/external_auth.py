@@ -7,7 +7,7 @@ from typing import Annotated, Callable, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.proxy_identity import external_identity_of, proxy_identity_of
@@ -26,8 +26,9 @@ from invokeai.app.services.users.users_common import (
     ExternalLinkRefused,
     ExternalSignInCode,
     ExternalSignInRefused,
+    LoginIdentifier,
+    PlainText,
     UserDTO,
-    validate_email_with_special_domains,
 )
 
 external_auth_router = APIRouter(prefix="/v1/auth/external", tags=["authentication"])
@@ -58,7 +59,7 @@ class ExternalIdentityInfo(BaseModel):
     provider: str
     subject: str
     email: str | None = None
-    display_name: str | None = None
+    name: str | None = None
 
 
 class ExternalSignInRefusalDetail(BaseModel):
@@ -66,7 +67,7 @@ class ExternalSignInRefusalDetail(BaseModel):
     message: str = Field(description="English sentence for logs and API users")
     identity: ExternalIdentityInfo
     can_link: bool = Field(
-        description="Whether the person can link the identity to their account with email and password"
+        description="Whether the person can link the identity to their account with username or email and password"
     )
 
 
@@ -97,13 +98,8 @@ class ExternalLinkRequest(BaseModel):
         description="Whose identity to link: the trusted proxy's, or the OpenID Connect sign-in this browser just "
         "completed",
     )
-    email: str = Field(description="Email of the existing account")
-    password: str = Field(description="Password of the existing account")
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        return validate_email_with_special_domains(v)
+    identifier: LoginIdentifier = Field(description="Username or email of the existing account")
+    password: PlainText = Field(description="Password of the existing account")
 
 
 def _error(status_code: int, code: str, message: str) -> HTTPException:
@@ -210,6 +206,8 @@ _SIGN_IN_MESSAGES: dict[str, str] = {
     "not_linked": "This sign-in is not linked to an account.",
     "no_account": "There is no account for this email.",
     "email_missing": "The sign-in provider did not send a usable email address.",
+    "no_identifier": "The sign-in provider sent no valid email address, and its name cannot be used as a username "
+    "(it is invalid or already taken).",
     "email_unverified": "The email address of this sign-in is not verified.",
     "email_conflict": "An account with this email exists that this sign-in is not linked to.",
     "inactive": "This account is disabled.",
@@ -226,7 +224,7 @@ def _refusal(code: ExternalSignInCode, identity: ExternalIdentity, can_link: boo
                 "provider": identity.provider,
                 "subject": identity.subject,
                 "email": identity.email,
-                "display_name": identity.display_name,
+                "name": identity.name,
             },
             "can_link": can_link,
         },
@@ -301,7 +299,7 @@ def link_external_identity(
 
     def resolve(authorize: ExternalAuthorize | None) -> UserDTO:
         try:
-            return users.link_external(who.identity, body.email, body.password, authorize=authorize)
+            return users.link_external(who.identity, body.identifier, body.password, authorize=authorize)
         except ExternalLinkRefused as e:
             if e.code == "not_linkable":
                 raise _error(
@@ -310,7 +308,7 @@ def link_external_identity(
                     "The sign-in provider names accounts by email; there is nothing to link.",
                 ) from e
             if e.code == "invalid_credentials":
-                raise _error(status.HTTP_401_UNAUTHORIZED, e.code, "Incorrect email or password.") from e
+                raise _error(status.HTTP_401_UNAUTHORIZED, e.code, "Incorrect username, email or password.") from e
             if e.code == "inactive":
                 raise _error(status.HTTP_403_FORBIDDEN, e.code, "This account is disabled.") from e
             raise _error(status.HTTP_409_CONFLICT, e.code, "This sign-in is already linked to another account.") from e

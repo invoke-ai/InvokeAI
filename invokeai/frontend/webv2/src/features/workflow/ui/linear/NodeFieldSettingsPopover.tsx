@@ -333,7 +333,7 @@ export const NodeFieldSettingsPopover = ({
   const label = t('widgets.workflow.formBuilder.fieldSettings');
 
   return (
-    <Popover.Root ids={triggerIds} lazyMount positioning={POPOVER_POSITIONING}>
+    <Popover.Root ids={triggerIds} lazyMount positioning={POPOVER_POSITIONING} unmountOnExit>
       <Tooltip content={label} ids={triggerIds}>
         <Popover.Trigger asChild>
           <IconButton

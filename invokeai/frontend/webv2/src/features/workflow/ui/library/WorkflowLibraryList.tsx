@@ -9,6 +9,7 @@ import type { FocusEvent, MouseEvent, UIEvent } from 'react';
 import { Badge, Box, HStack, Icon, type SystemStyleObject, Text } from '@chakra-ui/react';
 import {
   getWorkflowLibraryBrowseSnapshot,
+  getWorkflowLibraryScrollAnchor,
   loadWorkflowLibraryRange,
   refreshWorkflowLibraryBrowse,
   rememberWorkflowLibraryScroll,
@@ -198,6 +199,11 @@ export const WorkflowLibraryList = ({
     [isWindowed]
   );
 
+  // Rows whose position and entry are unchanged keep their objects, so an enrichment tick reallocates only its rows.
+  const [rowCache] = useState(() => ({
+    byEntry: new WeakMap<WorkflowLibraryEntry, ListRow<WorkflowLibraryListItem>>(),
+    placeholders: [] as ListRow<WorkflowLibraryListItem>[],
+  }));
   const rows = useMemo((): ListRow<WorkflowLibraryListItem>[] => {
     if (!isWindowed) {
       return visibleEntries.map((entry, index) => ({
@@ -218,12 +224,29 @@ export const WorkflowLibraryList = ({
     }
 
     // Keyed by position, so a placeholder and its arriving entry are one row and keep focus.
-    return Array.from({ length: total }, (_, index): ListRow<WorkflowLibraryListItem> => ({
-      item: { entry: visibleEntries[index - startIndex] ?? keptRows.get(index) ?? null, index },
-      key: positionKey(index),
-      kind: 'item',
-    }));
-  }, [focusedRow, isWindowed, selectedRow, startIndex, total, visibleEntries]);
+    return Array.from({ length: total }, (_, index): ListRow<WorkflowLibraryListItem> => {
+      const entry = visibleEntries[index - startIndex] ?? keptRows.get(index) ?? null;
+
+      if (entry === null) {
+        return (rowCache.placeholders[index] ??= {
+          item: { entry: null, index },
+          key: positionKey(index),
+          kind: 'item',
+        });
+      }
+
+      const cached = rowCache.byEntry.get(entry);
+
+      if (cached?.kind === 'item' && cached.item.index === index) {
+        return cached;
+      }
+
+      const row: ListRow<WorkflowLibraryListItem> = { item: { entry, index }, key: positionKey(index), kind: 'item' };
+      rowCache.byEntry.set(entry, row);
+
+      return row;
+    });
+  }, [focusedRow, isWindowed, rowCache, selectedRow, startIndex, total, visibleEntries]);
 
   // A kept position another workflow now holds marks nothing, so the tab stop falls back rather than mislead.
   const selectedIndex =
@@ -274,8 +297,7 @@ export const WorkflowLibraryList = ({
   }, [filter]);
   // Shares the grid's anchor for this filter; its position converts to a row offset, close enough across layouts.
   const [initialScrollOffset] = useState(() => {
-    const snapshot = getWorkflowLibraryBrowseSnapshot();
-    const anchor = filter !== undefined && filter === snapshot.filter ? snapshot.scrollAnchor : null;
+    const anchor = filter !== undefined ? getWorkflowLibraryScrollAnchor(filter) : null;
 
     return anchor ? (anchor.index + anchor.fraction) * ROW_PITCH : undefined;
   });
@@ -510,6 +532,9 @@ const WorkflowLibraryListRow = memo(function WorkflowLibraryListRow({
   const item = entry?.item ?? null;
   const id = item?.workflow_id ?? null;
   const dataTime = useDataTimeSnapshot(item);
+  // Preview is pointer-only (no tab stop), so its tooltip mounts once the pointer first reaches the row's actions.
+  const [isPointerArmed, setIsPointerArmed] = useState(false);
+  const armPointer = useCallback(() => setIsPointerArmed(true), []);
 
   // With the date column showing the last run, the facts line leads with the node count rather than repeat it.
   const lastRun =
@@ -547,7 +572,12 @@ const WorkflowLibraryListRow = memo(function WorkflowLibraryListRow({
       {...rowProps}
       actions={
         // A placeholder keeps the same controls, hidden, so the row's width does not change when its page arrives.
-        <HStack aria-hidden={entry === null || undefined} gap="1" visibility={entry === null ? 'hidden' : undefined}>
+        <HStack
+          aria-hidden={entry === null || undefined}
+          gap="1"
+          visibility={entry === null ? 'hidden' : undefined}
+          onPointerEnter={isPointerArmed || entry === null ? undefined : armPointer}
+        >
           <Button
             aria-hidden
             css={ROW_ACTION_CSS}
@@ -563,7 +593,7 @@ const WorkflowLibraryListRow = memo(function WorkflowLibraryListRow({
             {isInProject ? t('workflowLibrary.openWithEllipsis') : t('workflowLibrary.open')}
           </Button>
           {canPreview ? (
-            <Tooltip content={t('workflowLibrary.preview.actionHint')}>
+            <Tooltip content={t('workflowLibrary.preview.actionHint')} disabled={entry === null || !isPointerArmed}>
               <IconButton
                 aria-hidden
                 aria-label={t('workflowLibrary.preview.action')}
@@ -581,7 +611,8 @@ const WorkflowLibraryListRow = memo(function WorkflowLibraryListRow({
             </Tooltip>
           ) : null}
           {/* The row's keyboard control after its button: it shares the row's roving tab stop. */}
-          <Tooltip content={t('workflowLibrary.moreActions')}>
+          {/* A placeholder's More takes no focus; the tooltip mounts once its entry arrives. */}
+          <Tooltip content={t('workflowLibrary.moreActions')} disabled={entry === null}>
             <IconButton
               aria-controls={menuOpenedBy === 'button' ? menuContentId : undefined}
               aria-expanded={menuOpenedBy === 'button'}

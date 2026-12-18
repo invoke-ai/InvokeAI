@@ -1,5 +1,6 @@
 export * from './capabilities';
 export { captureOidcReturn, readLoginReturnPath } from './core/externalSignIn';
+export { getUserLabel } from './core/schemas';
 export {
   AuthSessionUnavailableError,
   clearPostSignInPath,

@@ -428,7 +428,7 @@ def test_linking_keeps_the_ticket_until_it_succeeds(env: Env) -> None:
 
     wrong = env.client.post(
         "/api/v1/auth/external/link",
-        json={"source": "oidc", "email": "alice@example.com", "password": "Wrong1234"},
+        json={"source": "oidc", "identifier": "alice@example.com", "password": "Wrong1234"},
     )
     assert wrong.status_code == 401
     assert wrong.json()["detail"]["code"] == "invalid_credentials"
@@ -437,7 +437,7 @@ def test_linking_keeps_the_ticket_until_it_succeeds(env: Env) -> None:
     ticket = env.client.cookies.get(OIDC_TICKET_COOKIE, path="/")
     linked = env.client.post(
         "/api/v1/auth/external/link",
-        json={"source": "oidc", "email": "alice@example.com", "password": "UserPass123"},
+        json={"source": "oidc", "identifier": "alice@example.com", "password": "UserPass123"},
     )
     assert linked.status_code == 200, linked.text
     assert linked.json()["user"]["user_id"] == alice.user_id
@@ -487,7 +487,7 @@ def test_auto_create_makes_a_passwordless_non_admin_account(env: Env) -> None:
     response = exchange(env.client)
     assert response.status_code == 200, response.text
     user = response.json()["user"]
-    assert (user["email"], user["display_name"], user["is_admin"]) == ("New@example.com", "Newcomer", False)
+    assert (user["email"], user["username"], user["is_admin"]) == ("New@example.com", "Newcomer", False)
     assert env.users.get_by_email("New@example.com") is not None
     assert env.users.verify_credentials("New@example.com", "") is None
 
@@ -556,7 +556,7 @@ def test_a_ticket_left_in_the_browser_is_not_the_proxys_identity(env: Env) -> No
 
     linked = client.post(
         "/api/v1/auth/external/link",
-        json={"source": "proxy", "email": "bob@example.com", "password": "UserPass123"},
+        json={"source": "proxy", "identifier": "bob@example.com", "password": "UserPass123"},
         headers={"x-auth-user": "bob-proxy"},
     )
     assert linked.status_code == 200, linked.text
@@ -586,7 +586,7 @@ def test_the_oidc_source_never_falls_back_to_the_proxy(env: Env) -> None:
         exchange(client, "oidc", headers={"x-auth-user": "bob-proxy"}),
         client.post(
             "/api/v1/auth/external/link",
-            json={"source": "oidc", "email": "bob@example.com", "password": "UserPass123"},
+            json={"source": "oidc", "identifier": "bob@example.com", "password": "UserPass123"},
             headers={"x-auth-user": "bob-proxy"},
         ),
     ):
@@ -614,7 +614,7 @@ def test_password_login_and_logout_clear_the_ticket_cookie(env: Env) -> None:
     env.account("admin@example.com", admin=True)
     env.sign_in(sub="x-sub")
 
-    login = env.client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "UserPass123"})
+    login = env.client.post("/api/v1/auth/login", json={"identifier": "admin@example.com", "password": "UserPass123"})
     assert login.status_code == 200
     assert [cookie_attributes(line)["max-age"] for line in cookie_lines(login, OIDC_TICKET_COOKIE)] == ["0"]
     assert cookie_attributes(cookie_lines(login, OIDC_TICKET_COOKIE)[0])["path"] == "/"
@@ -629,7 +629,7 @@ def test_login_does_not_touch_the_ticket_cookie_without_oidc(env: Env) -> None:
     env.config.oidc_issuer = None
     env.config.oidc_redirect_url = None
     env.account("admin@example.com", admin=True)
-    login = env.client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "UserPass123"})
+    login = env.client.post("/api/v1/auth/login", json={"identifier": "admin@example.com", "password": "UserPass123"})
     assert login.status_code == 200
     assert not any("oidc" in line for line in login.headers.get_list("set-cookie"))
 
@@ -649,7 +649,7 @@ def test_a_refused_link_writes_nothing(env: Env) -> None:
 
     response = client.post(
         "/api/v1/auth/external/link",
-        json={"source": "oidc", "email": "alice@example.com", "password": "UserPass123"},
+        json={"source": "oidc", "identifier": "alice@example.com", "password": "UserPass123"},
         headers={"x-auth-user": "bob-proxy"},
     )
     assert (response.status_code, response.json()["detail"]["code"]) == (403, "identity_mismatch")
@@ -804,7 +804,7 @@ def test_oidc_alone_still_requires_a_password_for_new_accounts(env: Env) -> None
     # account created without one could never sign in.
     env.account("admin@example.com", admin=True)
     token = env.client.post(
-        "/api/v1/auth/login", json={"email": "admin@example.com", "password": "UserPass123"}
+        "/api/v1/auth/login", json={"identifier": "admin@example.com", "password": "UserPass123"}
     ).json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
 

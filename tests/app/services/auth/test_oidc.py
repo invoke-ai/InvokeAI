@@ -413,7 +413,7 @@ def test_valid_token_yields_the_identity(service: OidcService, idp: FakeOidcProv
     assert identity.subject == "abc-123"
     assert identity.email == "Alice@example.com"
     assert identity.email_verified is True
-    assert identity.display_name == "Alice"
+    assert identity.name == "Alice"
     assert identity.by_email is False
 
 
@@ -659,7 +659,7 @@ def test_token_endpoint_failure_is_a_failed_exchange(
 def test_userinfo_supplies_email_and_name_the_token_lacks(service: OidcService, idp: FakeOidcProvider) -> None:
     idp.userinfo_body = {"sub": "user-1", "email": "bob@example.com", "email_verified": True, "name": "Bob"}
     identity = sign_in(service, idp, email=None, email_verified=None, name=None)
-    assert (identity.email, identity.email_verified, identity.display_name) == ("bob@example.com", True, "Bob")
+    assert (identity.email, identity.email_verified, identity.name) == ("bob@example.com", True, "Bob")
     assert idp.last("/userinfo").headers["Authorization"] == "Bearer access-1"
 
 
@@ -700,7 +700,7 @@ def test_an_invalid_email_is_dropped(service: OidcService, idp: FakeOidcProvider
 def test_preferred_username_names_the_account_when_there_is_no_name(
     service: OidcService, idp: FakeOidcProvider
 ) -> None:
-    assert sign_in(service, idp, name=None, preferred_username="alice").display_name == "alice"
+    assert sign_in(service, idp, name=None, preferred_username="alice").name == "alice"
 
 
 # --- tickets ----------------------------------------------------------------------------------------------------

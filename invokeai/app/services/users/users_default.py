@@ -1,5 +1,6 @@
 """Default implementation of the user service."""
 
+import functools
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -11,9 +12,12 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import UniqueViolation
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.queries.users import UNCHANGED, Unchanged
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.services.users.users_common import (
+    ACCOUNT_EXISTS_DETAIL,
     LAST_ADMIN_DETAIL,
+    NEEDS_IDENTIFIER_DETAIL,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
     ClientStateTransfer,
@@ -34,6 +38,7 @@ from invokeai.app.services.users.users_common import (
     UserNotFoundError,
     UserUpdateRequest,
     fold_email,
+    normalize_username,
     validate_email_with_special_domains,
 )
 from invokeai.backend.util.logging import InvokeAILogger
@@ -78,9 +83,12 @@ class UserService(UserServiceBase):
         if link is not None and link.by_email:
             raise ValueError("An identity that names its account by email has nothing to link")
 
-        # Check if email already exists
-        if self._queries.users.get_by_email(user_data.email) is not None:
+        if user_data.email is None and user_data.username is None:
+            raise ValueError(NEEDS_IDENTIFIER_DETAIL)
+        if user_data.email is not None and self._queries.users.get_by_email(user_data.email) is not None:
             raise ValueError(f"User with email {user_data.email} already exists")
+        if user_data.username is not None and self._queries.users.get_by_username(user_data.username) is not None:
+            raise ValueError(f"User with username {user_data.username} already exists")
 
         user_id = str(uuid4())
         # Hash before opening the transaction: hashing is deliberately slow, and on SQLite a transaction holds
@@ -99,12 +107,12 @@ class UserService(UserServiceBase):
                 q.users.insert(
                     user_id=user_id,
                     email=user_data.email,
-                    display_name=user_data.display_name,
+                    username=user_data.username,
                     password_hash=password_hash,
                     is_admin=user_data.is_admin,
                 )
             except UniqueViolation as e:
-                raise ValueError(f"Failed to create user: {e}") from e
+                raise ValueError(ACCOUNT_EXISTS_DETAIL) from e
             if link is not None:
                 try:
                     self._link_in_transaction(q, user_id, link)
@@ -147,8 +155,20 @@ class UserService(UserServiceBase):
         return self._queries.users.get_many(user_ids)
 
     def get_by_email(self, email: str) -> UserDTO | None:
-        """Get user by email."""
+        """Get user by email; the email is normalized as a stored one is."""
+        try:
+            email = validate_email_with_special_domains(email.strip())
+        except ValueError:
+            return None
         return self._queries.users.get_by_email(email)
+
+    def get_by_username(self, username: str) -> UserDTO | None:
+        """Get user by username, ignoring case; the username is normalized as a stored one is."""
+        try:
+            username = normalize_username(username)
+        except ValueError:
+            return None
+        return self._queries.users.get_by_username(username)
 
     def update(self, user_id: str, changes: UserUpdateRequest, strict_password_checking: bool = True) -> UserDTO:
         """Update user."""
@@ -162,7 +182,7 @@ class UserService(UserServiceBase):
             is_admin=changes.is_admin,
             is_active=changes.is_active,
             password=changes.password,
-            email=changes.email,
+            changes_identifier=bool(changes.username or changes.email or changes.clear_username or changes.clear_email),
         )
 
         # Validate password if provided
@@ -174,13 +194,14 @@ class UserService(UserServiceBase):
             elif not changes.password:
                 raise ValueError("Password cannot be empty")
 
-        new_email = changes.email if changes.email != user.email else None
-        if (changes.display_name, changes.password, changes.is_admin, changes.is_active, new_email) == (
-            None,
-            None,
-            None,
-            None,
-            None,
+        # An email the account has already is no change: it must not revoke the account's tokens.
+        email_change = _change(changes.email, changes.clear_email)
+        if email_change == user.email:
+            email_change = UNCHANGED
+        sets_username = changes.username is not None or changes.clear_username
+        sets_email = email_change is not UNCHANGED
+        if (changes.password, changes.is_admin, changes.is_active) == (None, None, None) and not (
+            sets_username or sets_email
         ):
             return user
 
@@ -193,23 +214,47 @@ class UserService(UserServiceBase):
             if changes.is_admin is not None or changes.is_active is not None:
                 q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
                 self._assert_not_last_admin(q, user_id, is_admin=changes.is_admin, is_active=changes.is_active)
-            q.users.update(
-                user_id,
-                display_name=changes.display_name,
-                password_hash=password_hash,
-                is_admin=changes.is_admin,
-                is_active=changes.is_active,
-                email=new_email,
-            )
+            if sets_username or sets_email:
+                # What the account keeps is decided from its row: two requests that each clear one of its two
+                # identifiers must not both pass.
+                q.users.lock(user_id)
+                self._assert_identifiers(q, user_id, changes)
+            try:
+                q.users.update(
+                    user_id,
+                    username=_change(changes.username, changes.clear_username),
+                    email=email_change,
+                    password_hash=password_hash,
+                    is_admin=changes.is_admin,
+                    is_active=changes.is_active,
+                )
+            except UniqueViolation as e:
+                raise ValueError(ACCOUNT_EXISTS_DETAIL) from e
             return q.users.get(user_id)
 
-        try:
-            updated_user = self._queries.run(apply_changes)
-        except UniqueViolation as e:
-            raise ValueError(f"User with email {new_email} already exists") from e
+        updated_user = self._queries.run(apply_changes)
         if updated_user is None:
             raise RuntimeError("Failed to retrieve updated user")
         return updated_user
+
+    @staticmethod
+    def _assert_identifiers(q: Queries, user_id: str, changes: UserUpdateRequest) -> None:
+        """Reject a change that leaves the account without a username and an email, or takes one another account has."""
+        current = q.users.get(user_id)
+        if current is None:
+            raise ValueError(f"User {user_id} not found")
+        username = None if changes.clear_username else changes.username or current.username
+        email = None if changes.clear_email else changes.email or current.email
+        if username is None and email is None:
+            raise ValueError(NEEDS_IDENTIFIER_DETAIL)
+        if changes.username is not None:
+            holder = q.users.get_by_username(changes.username)
+            if holder is not None and holder.user_id != user_id:
+                raise ValueError(f"User with username {username} already exists")
+        if changes.email is not None:
+            holder = q.users.get_by_email(email)
+            if holder is not None and holder.user_id != user_id:
+                raise ValueError(f"User with email {email} already exists")
 
     def delete(self, user_id: str) -> None:
         """Delete user."""
@@ -245,10 +290,24 @@ class UserService(UserServiceBase):
             raise UserNotFoundError(f"User {user_id} not found")
         return user
 
-    def verify_credentials(self, email: str, password: str) -> UserDTO | None:
-        """The account these credentials sign in to, without recording a login."""
-        credentials = self._queries.users.get_credentials(email)
+    def verify_password(self, user_id: str, password: str) -> bool:
+        """Whether this is the account's password. Looks the account up by id and records no login."""
+        password_hash = self._queries.users.get_password_hash(user_id)
+        if password_hash is None or user_id == SYSTEM_USER_ID:
+            return False
+        return verify_password(password, password_hash)
+
+    def verify_credentials(self, identifier: str, password: str) -> UserDTO | None:
+        """The account these credentials sign in to, by username or email, without recording a login. An identifier
+        with an `@` is an email, any other a username.
+
+        Every way to fail runs one bcrypt verification (an unknown or invalid identifier, the system account and an
+        account without a password against a dummy hash), so that what a failure costs does not say which accounts
+        exist.
+        """
+        credentials = self._credentials(identifier.strip())
         if credentials is None:
+            _verify_against_dummy(password)
             return None
         user, password_hash = credentials
 
@@ -260,13 +319,30 @@ class UserService(UserServiceBase):
         # direct SQL afterwards. Refusing here makes "system cannot authenticate" hold
         # regardless of what the row contains.
         if user.user_id == SYSTEM_USER_ID:
+            _verify_against_dummy(password)
             return None
 
         # An account made at an external sign-in has no password to match.
-        if not password_hash or not verify_password(password, password_hash):
+        if not password_hash:
+            _verify_against_dummy(password)
+            return None
+        if not verify_password(password, password_hash):
             return None
 
         return user
+
+    def _credentials(self, identifier: str) -> tuple[UserDTO, str] | None:
+        if "@" in identifier:
+            try:
+                email = validate_email_with_special_domains(identifier)
+            except ValueError:
+                return None
+            return self._queries.users.get_credentials(email)
+        try:
+            username = normalize_username(identifier)
+        except ValueError:
+            return None
+        return self._queries.users.get_credentials_by_username(username)
 
     def has_admin(self) -> bool:
         """Check if any admin user exists."""
@@ -291,7 +367,7 @@ class UserService(UserServiceBase):
         # Force is_admin to True
         admin_data = UserCreateRequest(
             email=user_data.email,
-            display_name=user_data.display_name,
+            username=user_data.username,
             password=user_data.password,
             is_admin=True,
         )
@@ -303,9 +379,9 @@ class UserService(UserServiceBase):
         """List all users."""
         return self._queries.users.page(limit, offset)
 
-    def get_admin_email(self) -> str | None:
-        """Get the email address of the first active admin user."""
-        return self._queries.users.first_active_admin_email()
+    def get_first_admin(self) -> UserDTO | None:
+        """The first active administrator, by creation; None if there is none."""
+        return self._queries.users.first_active_admin()
 
     def has_single_user_work(self) -> bool:
         """Whether work made in single-user mode exists that no signed-in account sees."""
@@ -388,8 +464,9 @@ class UserService(UserServiceBase):
         try:
             return self._sign_in_external(identity, auto_create, authorize)
         except UniqueViolation:
-            # A concurrent first sign-in of the same person inserted the account or the identity after we read
-            # that neither existed. Resolve again: it is there now.
+            # A concurrent first sign-in inserted a row after we read that none existed. Of the same person, the
+            # account or the identity is there now and resolves. Of another person who took the name first, the
+            # second run finds the name taken: the account is made without it (or, with no email either, refused).
             return self._sign_in_external(identity, auto_create, authorize)
 
     def _sign_in_external(
@@ -398,10 +475,10 @@ class UserService(UserServiceBase):
         def refused(code: ExternalSignInCode) -> ExternalSignInRefused:
             return ExternalSignInRefused(code, identity)
 
-        def create(email: str, link: bool) -> UserDTO:
+        def create(email: str | None, username: str | None, link: bool) -> UserDTO:
             if authorize is not None:
                 authorize(None, email)
-            return self._create_external_account(identity, email, link=link)
+            return self._create_external_account(identity, email, username, link=link)
 
         if identity.by_email:
             if identity.email is None:
@@ -414,7 +491,7 @@ class UserService(UserServiceBase):
                 raise refused("email_conflict")
             if not auto_create:
                 raise refused("no_account")
-            return create(identity.subject, False)
+            return create(identity.subject, self._new_username(identity), False)
 
         linked = self._queries.user_identities.get_by_subject(identity.provider, identity.subject)
         if linked is not None:
@@ -424,19 +501,36 @@ class UserService(UserServiceBase):
             return self._complete_sign_in(identity, user, linked.identity_id, authorize)
         if not auto_create:
             raise refused("not_linked")
+        username = self._new_username(identity)
         if identity.email is None:
-            raise refused("email_missing")
-        if not identity.email_verified:
-            raise refused("email_unverified")
-        if self._candidates(identity.email):
-            raise refused("email_conflict")
-        return create(identity.email, True)
+            # A name alone names the account: without a usable one there is nothing to sign in to it by.
+            if username is None:
+                raise refused("no_identifier")
+        else:
+            if not identity.email_verified:
+                raise refused("email_unverified")
+            if self._candidates(identity.email):
+                raise refused("email_conflict")
+        return create(identity.email, username, True)
+
+    def _new_username(self, identity: ExternalIdentity) -> str | None:
+        """The provider's name as the new account's username, if it is a valid one that no account has (ignoring
+        case); None otherwise. The name is used only to create an account: a later sign-in never renames one."""
+        if identity.name is None:
+            return None
+        try:
+            username = normalize_username(identity.name)
+        except ValueError:
+            return None
+        return None if self._queries.users.get_by_username(username) is not None else username
 
     def _candidates(self, email: str) -> list[UserDTO]:
         """The accounts whose email equals this one ignoring ASCII case, on every backend."""
         folded = fold_email(email)
         return [
-            user for user in self._queries.users.find_by_email_ignoring_case(email) if fold_email(user.email) == folded
+            user
+            for user in self._queries.users.find_by_email_ignoring_case(email)
+            if user.email is not None and fold_email(user.email) == folded
         ]
 
     def _complete_sign_in(
@@ -456,15 +550,15 @@ class UserService(UserServiceBase):
         self._queries.run(record)
         return user.model_copy(update={"last_login_at": at})
 
-    def _create_external_account(self, identity: ExternalIdentity, email: str, link: bool = False) -> UserDTO:
+    def _create_external_account(
+        self, identity: ExternalIdentity, email: str | None, username: str | None, link: bool = False
+    ) -> UserDTO:
         """An account without a password, never an administrator, and its identity if `link`, in one transaction."""
         user_id = str(uuid4())
         at = datetime.now(timezone.utc)
 
         def create(q: Queries) -> UserDTO | None:
-            q.users.insert(
-                user_id=user_id, email=email, display_name=identity.display_name, password_hash="", is_admin=False
-            )
+            q.users.insert(user_id=user_id, email=email, username=username, password_hash="", is_admin=False)
             q.users.record_login(user_id, at)
             if link:
                 self._link_in_transaction(q, user_id, identity, at)
@@ -476,16 +570,12 @@ class UserService(UserServiceBase):
         return user
 
     def link_external(
-        self, identity: ExternalIdentity, email: str, password: str, *, authorize: ExternalAuthorize | None = None
+        self, identity: ExternalIdentity, identifier: str, password: str, *, authorize: ExternalAuthorize | None = None
     ) -> UserDTO:
-        """Link an external identity to the account whose credentials these are."""
+        """Link an external identity to the account whose credentials these are (username or email, and password)."""
         if identity.by_email:
             raise ExternalLinkRefused("not_linkable")
-        try:
-            normalized = validate_email_with_special_domains(email)
-        except PydanticCustomError:
-            raise ExternalLinkRefused("invalid_credentials") from None
-        user = self.verify_credentials(normalized, password)
+        user = self.verify_credentials(identifier, password)
         if user is None:
             raise ExternalLinkRefused("invalid_credentials")
         if not user.is_active:
@@ -619,7 +709,7 @@ class UserService(UserServiceBase):
         is_admin: bool | None = None,
         is_active: bool | None = None,
         password: str | None = None,
-        email: str | None = None,
+        changes_identifier: bool = False,
         is_linking: bool = False,
     ) -> None:
         """Reject changes to the ``system`` account that no legitimate operation needs.
@@ -650,10 +740,25 @@ class UserService(UserServiceBase):
             or is_active is False
             or is_admin is True
             or password is not None
-            or email is not None
+            or changes_identifier
             or is_linking
         ):
             raise SystemUserProtectedError(SYSTEM_USER_PROTECTED_DETAIL)
+
+
+@functools.cache
+def _dummy_hash() -> str:
+    # Made on first use, with the cost every real hash has.
+    return hash_password("dummy")
+
+
+def _verify_against_dummy(password: str) -> None:
+    verify_password(password, _dummy_hash())
+
+
+def _change(value: str | None, clear: bool) -> str | None | Unchanged:
+    """The value for `UserQueries.update`: cleared, set, or left."""
+    return None if clear else UNCHANGED if value is None else value
 
 
 def _log_transfer(

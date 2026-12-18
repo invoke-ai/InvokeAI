@@ -1,39 +1,48 @@
-/** Why the proxy's identity may not sign in; the `identity_mismatch` and `cross_site` codes carry no identity. */
+import type { components } from '@api/schema';
+
+/** The codes the backend gives a refused sign-in with an identity (its API contract). */
+type SignInRefusalCode = components['schemas']['ExternalSignInRefusalDetail']['code'];
+
+/**
+ * Why the proxy's identity may not sign in; the `identity_mismatch` and `cross_site` codes carry no identity.
+ * `no_identity` and `unavailable` are not refusals from the backend: the exchange failed without an account being
+ * refused.
+ */
 export type ExternalRefusalCode =
+  | SignInRefusalCode
   | 'cross_site'
-  | 'email_conflict'
-  | 'email_missing'
-  | 'email_unverified'
   | 'identity_mismatch'
-  | 'inactive'
-  | 'no_account'
-  | 'not_linked'
-  /** Not refusals from the backend: the exchange failed without an account being refused. */
   | 'no_identity'
   | 'unavailable'
   /** Single sign-on only: the provider answered, but InvokeAI's own exchange failed (5xx, network, a bare 401 or 403). */
   | 'exchange_failed';
 
 export interface ExternalIdentityInfo {
-  display_name: string | null;
+  name: string | null;
   email: string | null;
   provider: string;
   subject: string;
 }
 
-export const EXTERNAL_REFUSAL_CODES: ReadonlySet<string> = new Set<ExternalRefusalCode>([
+/** An exhaustive record, so that a code the API gains or loses is a type error here and not a refusal read as "unavailable". */
+const SIGN_IN_REFUSAL_CODES: Record<SignInRefusalCode, true> = {
+  email_conflict: true,
+  email_missing: true,
+  email_unverified: true,
+  inactive: true,
+  no_account: true,
+  no_identifier: true,
+  not_linked: true,
+};
+
+export const EXTERNAL_REFUSAL_CODES: ReadonlySet<string> = new Set<string>([
+  ...Object.keys(SIGN_IN_REFUSAL_CODES),
   'cross_site',
-  'email_conflict',
-  'email_missing',
-  'email_unverified',
   'identity_mismatch',
-  'inactive',
-  'no_account',
-  'not_linked',
 ]);
 
 export interface ExternalRefusal {
-  /** Whether the person can link the identity to their account with its email and password. */
+  /** Whether the person can link the identity to their account with its username or email and password. */
   canLink: boolean;
   /** A refusal of a single sign-on attempt also carries the codes of a round trip that failed before any identity. */
   code: ExternalRefusalCode | OidcErrorCode;

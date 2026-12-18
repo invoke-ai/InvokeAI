@@ -41,6 +41,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
@@ -179,6 +180,7 @@ const GallerySparseSlot = ({
   const { t } = useTranslation();
   const error = pageState?.error;
   const state = error && showPageStatus ? 'error' : pageState?.isLoading && showPageStatus ? 'loading' : 'empty';
+  const slotStyle = useMemo(() => ({ height: cellSizePx }), [cellSizePx]);
 
   return (
     <Box
@@ -187,7 +189,7 @@ const GallerySparseSlot = ({
       bg={state === 'loading' ? 'bg.subtle' : undefined}
       data-gallery-slot-state={state}
       display="flex"
-      h={`${cellSizePx}px`}
+      style={slotStyle}
       alignItems="center"
       justifyContent="center"
       minW="0"
@@ -347,10 +349,9 @@ const GalleryStarredSection = ({
               data-gallery-section="starred"
               display="grid"
               gap={`${GALLERY_GRID_GAP_PX}px`}
-              gridTemplateColumns={`repeat(${columnCount}, minmax(0, 1fr))`}
-              h={`${cellSizePx}px`}
               mb={`${GALLERY_GRID_GAP_PX}px`}
               role="presentation"
+              style={getGridRowStyle(columnCount, cellSizePx)}
               w="full"
             >
               {row.cells.map(renderCell)}
@@ -363,6 +364,17 @@ const GalleryStarredSection = ({
 };
 
 const TILE_BUTTON_SELECTOR = '[role="listitem"] button[aria-pressed]';
+
+// Row geometry goes inline: each distinct style-prop value would leave a CSS rule behind as rows scroll and resize.
+const getGridRowStyle = (columnCount: number, heightPx?: number): CSSProperties => ({
+  gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+  height: heightPx,
+});
+
+const getVirtualRowStyle = (columnCount: number, offsetPx: number, heightPx?: number): CSSProperties => ({
+  ...getGridRowStyle(columnCount, heightPx),
+  transform: `translateY(${offsetPx}px)`,
+});
 
 const NO_ITEMS: GalleryItem[] = [];
 const GRID_OVERSCAN_ROWS = 4;
@@ -526,7 +538,6 @@ export const GalleryImageGrid = ({
   const {
     actionSelectionRefs,
     activeContextMenuTarget,
-    getDragItems,
     handleCloseContextMenu,
     handleThumbnailClick,
     handleThumbnailContextMenu,
@@ -542,7 +553,7 @@ export const GalleryImageGrid = ({
   const sparseRecentItems = usesSparseListing ? sparseListing.recentItems : EMPTY_GALLERY_ITEMS;
   const sparseRecentRowCount = Math.ceil(sparseRecentItems.length / columnCount);
   const sparseRecentAtTop = usesSparseListing && !isSparsePaginated && gallery.settings.imageOrderDir === 'DESC';
-  const sparseFilterIdentity = JSON.stringify(filter);
+  const sparseFilterIdentity = useMemo(() => JSON.stringify(filter), [filter]);
   const leadingRecentRows = sparseRecentAtTop ? sparseRecentRowCount : 0;
   const sparseBackendItemCount = usesSparseListing
     ? isSparsePaginated
@@ -1808,8 +1819,8 @@ export const GalleryImageGrid = ({
                 ? t('widgets.preview.compare')
                 : null
           }
+          dragSelection={actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey) ? actionSelectionRefs : null}
           fit={thumbnailFit}
-          getDragItems={getDragItems}
           getItemLabel={getReadyItemLabel}
           isPrimary={!isFollowingLive && itemKey === gallery.selectedItemKey}
           isSelected={!isFollowingLive && selectedItemKeys.has(itemKey)}
@@ -1828,9 +1839,9 @@ export const GalleryImageGrid = ({
       );
     },
     [
+      actionSelectionRefs,
       gallery.compareImageKey,
       gallery.selectedItemKey,
-      getDragItems,
       getReadyItemLabel,
       handleOpenItem,
       handleOpenItemInNewTab,
@@ -2048,7 +2059,7 @@ export const GalleryImageGrid = ({
               ) : (
                 <>
                   {/* Fixed pitch: the virtualizer's total trails a row-count change by a commit. */}
-                  <Box h={`${rowCount * rowHeightPx}px`} position="relative" w="full">
+                  <div style={{ height: rowCount * rowHeightPx, position: 'relative', width: '100%' }}>
                     <Box
                       aria-label={t('widgets.gallery.itemsAriaLabel')}
                       h="full"
@@ -2077,13 +2088,11 @@ export const GalleryImageGrid = ({
                                 data-gallery-section="recent"
                                 display="grid"
                                 gap={`${GALLERY_GRID_GAP_PX}px`}
-                                gridTemplateColumns={`repeat(${columnCount}, minmax(0, 1fr))`}
-                                h={`${cellSizePx}px`}
                                 left="0"
                                 position="absolute"
                                 role="presentation"
+                                style={getVirtualRowStyle(columnCount, virtualRow.start - pinnedHeight, cellSizePx)}
                                 top="0"
-                                transform={`translateY(${virtualRow.start - pinnedHeight}px)`}
                                 w="full"
                               >
                                 {recentRowItems.map((item) =>
@@ -2129,13 +2138,11 @@ export const GalleryImageGrid = ({
                               data-gallery-section="regular"
                               display="grid"
                               gap={`${GALLERY_GRID_GAP_PX}px`}
-                              gridTemplateColumns={`repeat(${columnCount}, minmax(0, 1fr))`}
-                              h={`${cellSizePx}px`}
                               left="0"
                               position="absolute"
                               role="presentation"
+                              style={getVirtualRowStyle(columnCount, virtualRow.start - pinnedHeight, cellSizePx)}
                               top="0"
-                              transform={`translateY(${virtualRow.start - pinnedHeight}px)`}
                               w="full"
                             >
                               {cells}
@@ -2155,12 +2162,11 @@ export const GalleryImageGrid = ({
                             data-gallery-section={row.section}
                             display="grid"
                             gap={`${GALLERY_GRID_GAP_PX}px`}
-                            gridTemplateColumns={`repeat(${columnCount}, minmax(0, 1fr))`}
                             left="0"
                             position="absolute"
                             role="presentation"
+                            style={getVirtualRowStyle(columnCount, virtualRow.start - pinnedHeight)}
                             top="0"
-                            transform={`translateY(${virtualRow.start - pinnedHeight}px)`}
                             w="full"
                           >
                             {row.cells.map((item) => renderCell(item))}
@@ -2168,7 +2174,7 @@ export const GalleryImageGrid = ({
                         );
                       })}
                     </Box>
-                  </Box>
+                  </div>
                   {!usesSparseListing && listing.status === 'more-error' ? (
                     <GalleryLoadNotice
                       justify="center"

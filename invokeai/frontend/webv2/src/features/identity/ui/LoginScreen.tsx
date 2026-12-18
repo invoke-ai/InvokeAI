@@ -27,7 +27,7 @@ import { PasswordInput } from './PasswordInput';
 /** Name, email and the ID the administrator links by; the ID is dropped only where it is the email. */
 const describeIdentity = (t: TFunction, identity: ExternalIdentityInfo): string =>
   [
-    identity.display_name,
+    identity.name,
     identity.email,
     identity.subject === identity.email ? null : t('auth.external.identityId', { id: identity.subject }),
   ]
@@ -48,6 +48,8 @@ const describeExternalCode = (
       return t('auth.external.noAccount');
     case 'email_missing':
       return t('auth.external.emailMissing');
+    case 'no_identifier':
+      return t('auth.external.noIdentifier');
     case 'email_unverified':
       return t('auth.external.emailUnverified');
     case 'email_conflict':
@@ -105,14 +107,14 @@ export const LoginScreen = () => {
     ) : (
       <ContinueButton label={t('auth.external.retry')} variant={variant} />
     );
-  const form = useZodForm(loginSchema, { email: '', password: '', rememberMe: false });
+  const form = useZodForm(loginSchema, { identifier: '', password: '', rememberMe: false });
   const navigate = useNavigate();
 
   const submit = useCallback(
     () =>
       form.handleSubmit(async (values) => {
         try {
-          await loginWithCredentials(values.email, values.password, values.rememberMe);
+          await loginWithCredentials(values.identifier, values.password, values.rememberMe);
         } catch (error) {
           // A newer identity transition supersedes this submit; stale completion must neither navigate nor report an
           // error.
@@ -143,8 +145,8 @@ export const LoginScreen = () => {
     [submit]
   );
 
-  const handleEmailChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
+  const handleIdentifierChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('identifier', event.target.value),
     [form]
   );
 
@@ -248,15 +250,14 @@ export const LoginScreen = () => {
       <chakra.form display="flex" flexDirection="column" gap="4" onSubmit={handleSubmit}>
         {session.sessionExpired ? <AuthFormAlert message={t('auth.sessionExpired')} tone="warning" /> : null}
         {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-        <Field error={form.errors.email} label={t('users.email')}>
+        <Field error={form.errors.identifier} label={t('auth.usernameOrEmail')}>
           <Input
-            aria-invalid={form.errors.email ? true : undefined}
-            autoComplete="email"
+            aria-invalid={form.errors.identifier ? true : undefined}
+            autoComplete="username"
             autoFocus
-            placeholder="you@example.com"
             size="lg"
-            value={form.values.email}
-            onChange={handleEmailChange}
+            value={form.values.identifier}
+            onChange={handleIdentifierChange}
           />
         </Field>
         <Field error={form.errors.password} label={t('auth.password')}>
@@ -373,14 +374,14 @@ const ContinueButton = ({ label, variant = 'solid' }: { label: string; variant?:
 /** With the proxy's identity present a password sign-in as another account is refused, so the password links it. */
 const ExternalLinkForm = ({ code, fromOidc }: { code: ExternalRefusal['code']; fromOidc: boolean }) => {
   const { t } = useTranslation();
-  const form = useZodForm(linkSchema, { email: '', password: '' });
+  const form = useZodForm(linkSchema, { identifier: '', password: '' });
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       void form.handleSubmit(async (values) => {
         try {
-          await linkExternalAccount(values.email, values.password);
+          await linkExternalAccount(values.identifier, values.password);
         } catch (error) {
           if (isLoginAttemptSupersededError(error)) {
             return;
@@ -392,8 +393,8 @@ const ExternalLinkForm = ({ code, fromOidc }: { code: ExternalRefusal['code']; f
     },
     [form, fromOidc, t]
   );
-  const handleEmailChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
+  const handleIdentifierChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('identifier', event.target.value),
     [form]
   );
   const handlePasswordChange = useCallback(
@@ -407,15 +408,14 @@ const ExternalLinkForm = ({ code, fromOidc }: { code: ExternalRefusal['code']; f
         {t('auth.external.linkIntro')} {code === 'not_linked' ? t('auth.external.noAccountYet') : null}
       </Text>
       {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-      <Field error={form.errors.email} label={t('users.email')}>
+      <Field error={form.errors.identifier} label={t('auth.usernameOrEmail')}>
         <Input
-          aria-invalid={form.errors.email ? true : undefined}
-          autoComplete="email"
+          aria-invalid={form.errors.identifier ? true : undefined}
+          autoComplete="username"
           autoFocus
-          placeholder="you@example.com"
           size="lg"
-          value={form.values.email}
-          onChange={handleEmailChange}
+          value={form.values.identifier}
+          onChange={handleIdentifierChange}
         />
       </Field>
       <Field error={form.errors.password} label={t('auth.password')}>

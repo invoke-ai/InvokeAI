@@ -28,7 +28,7 @@ describe('Identity user mutations', () => {
   });
 
   it('creates users with the backend DTO shape', async () => {
-    const request = { display_name: 'Ada', email: 'ada@example.com', is_admin: true, password: 'secret' };
+    const request = { email: null, is_admin: true, password: 'secret', username: 'Ada' };
 
     await createUser(request);
 
@@ -106,14 +106,14 @@ describe('external sign-in requests', () => {
 
     await exchangeExternalSession('oidc');
     await exchangeExternalSession('proxy');
-    await linkExternalIdentity({ email: 'a@b.c', password: 'pw', source: 'oidc' });
+    await linkExternalIdentity({ identifier: 'a@b.c', password: 'pw', source: 'oidc' });
 
     expect(mocks.apiFetchRaw.mock.calls.map(([, init]) => init.body)).toEqual([
       '{"source":"oidc"}',
       '{"source":"proxy"}',
     ]);
     expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/auth/external/link', {
-      body: '{"email":"a@b.c","password":"pw","source":"oidc"}',
+      body: '{"identifier":"a@b.c","password":"pw","source":"oidc"}',
       method: 'POST',
       signal: undefined,
     });

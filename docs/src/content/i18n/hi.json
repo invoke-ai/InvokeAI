@@ -226,6 +226,7 @@
   "modelFamilies.qwen-image.tagline": "Reference इमेज से एडिट करें",
   "modelFamilies.krea-2.tagline": "Style reference के साथ text-to-image",
   "modelFamilies.ideogram4.tagline": "तय जगहों वाले हिस्सों के साथ structured prompts",
+  "modelFamilies.minimax-h3-image.tagline": "छह steps में editing, 16 तक reference images के साथ",
   "modelFamilies.ernie-image.tagline": "Prompt enhancer के साथ text-to-image",
   "modelFamilies.cogview4.tagline": "THUDM का सीधा-सादा text-to-image",
   "modelFamilies.anima.tagline": "Regional prompting के साथ एनीमे",

@@ -9,11 +9,10 @@ import { system } from '@theme/system';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 const admin = vi.hoisted(() => ({
   created_at: '2026-01-01T00:00:00Z',
-  display_name: 'Ada',
   email: 'ada@example.com',
   is_active: true,
   is_admin: true,
@@ -21,9 +20,10 @@ const admin = vi.hoisted(() => ({
   has_password: true,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: 'ada',
+  username: 'Ada',
 }));
 
-const signedIn = vi.hoisted(() => ({ user: null as SessionModule.AuthSession['user'] }));
+const signedIn = vi.hoisted(() => ({ proxy: false, user: null as SessionModule.AuthSession['user'] }));
 vi.mock('@features/identity/session', async (importOriginal) => {
   const original = await importOriginal<typeof SessionModule>();
   const session = (): SessionModule.AuthSession => ({
@@ -39,7 +39,7 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     externalRefusal: null,
     externalSignInPaused: false,
     signingOut: false,
-    proxyAuthEnabled: false,
+    proxyAuthEnabled: signedIn.proxy,
     proxyLogoutUrl: null,
     oidc: null,
     postSignInPath: null,
@@ -52,6 +52,7 @@ vi.mock('@features/identity/session', async (importOriginal) => {
 });
 /** Each test answers the directory's loads in turn. */
 const directory = vi.hoisted(() => ({ loads: [] as (() => Promise<unknown>)[] }));
+const accounts = vi.hoisted(() => ({ createUser: vi.fn(), updateUser: vi.fn() }));
 /** What the internal system account owns; a transfer moves all of it. */
 const systemWork = vi.hoisted(() => ({
   boards: 0,
@@ -67,7 +68,9 @@ vi.mock('@features/identity/data/api', async (importOriginal) => ({
     systemWork.reads += 1;
     return Promise.resolve({ boards: systemWork.boards, projects: systemWork.projects });
   },
+  createUser: accounts.createUser,
   listUsers: () => (directory.loads.shift() ?? (() => Promise.resolve([admin])))(),
+  updateUser: accounts.updateUser,
   transferSingleUserWork: () => {
     systemWork.transfers += 1;
     if (systemWork.fails !== null) {
@@ -80,7 +83,8 @@ vi.mock('@features/identity/data/api', async (importOriginal) => ({
 }));
 // A stable `t`, as react-i18next's is: the directory reloads whenever it changes.
 const translation = vi.hoisted(() => ({
-  t: (key: string, values?: { count?: number }) => (values?.count === undefined ? key : `${key}:${values.count}`),
+  t: (key: string, values?: { count?: number; name?: string }) =>
+    values?.count !== undefined ? `${key}:${values.count}` : values?.name !== undefined ? `${key}:${values.name}` : key,
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 
@@ -92,7 +96,10 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  signedIn.proxy = false;
   signedIn.user = admin;
+  accounts.createUser.mockReset().mockResolvedValue({});
+  accounts.updateUser.mockReset().mockResolvedValue({ refreshedToken: null, user: {} });
   Object.assign(systemWork, { boards: 0, fails: null, projects: 0, reads: 0, transfers: 0, wildcardsInUse: 0 });
   host = document.createElement('div');
   document.body.append(host);
@@ -120,6 +127,27 @@ const renderPage = (other?: ReactNode) =>
   );
 
 describe('UsersPage', () => {
+  it('marks an account that only signs in through single sign-on beside its name, not under its email', async () => {
+    const bob = { ...admin, email: null, has_password: false, is_admin: false, user_id: 'bob', username: 'Bob' };
+    directory.loads.push(() => Promise.resolve([admin, bob]));
+    signedIn.proxy = true;
+    await renderPage();
+
+    const row = page.getByRole('row').filter({ hasText: 'Bob' });
+    await expect.element(row.getByText('users.signIns.onlySso')).toBeVisible();
+    await expect.element(row.getByRole('cell').nth(1)).toHaveTextContent('—');
+    expect(page.getByRole('row').filter({ hasText: 'Ada' }).getByText('users.signIns.onlySso').query()).toBeNull();
+  });
+
+  it('shows no single sign-on marker while sign-in through a proxy is off', async () => {
+    const bob = { ...admin, email: null, has_password: false, is_admin: false, user_id: 'bob', username: 'Bob' };
+    directory.loads.push(() => Promise.resolve([admin, bob]));
+    await renderPage();
+
+    await expect.element(page.getByText('Bob')).toBeVisible();
+    expect(page.getByText('users.signIns.onlySso').query()).toBeNull();
+  });
+
   it('names the page once, with the account count above the directory', async () => {
     await renderPage();
 
@@ -256,5 +284,107 @@ describe('UsersPage', () => {
     await expect.element(page.getByText('users.adminOnly')).toBeVisible();
     expect(systemWork.reads).toBe(0);
     expect(host.textContent).not.toContain('users.singleUserWork');
+  });
+
+  describe('usernames and emails', () => {
+    const bob = { ...admin, email: 'bob@example.com', is_admin: false, user_id: 'bob', username: 'Bob' };
+    const eve = { ...admin, email: 'eve@example.com', is_admin: false, user_id: 'eve', username: null };
+    const noEmail = { ...admin, email: null, is_admin: false, user_id: 'kim', username: 'Kim' };
+
+    const openEdit = async (name: string) => {
+      await page.getByRole('button', { name: `users.editUserNamed:${name}` }).click();
+    };
+
+    it('lists both, shows an account without a username by its email, and an empty email as a dash', async () => {
+      directory.loads.push(() => Promise.resolve([admin, eve, noEmail]));
+      await renderPage();
+
+      await expect.element(page.getByText('Kim')).toBeVisible();
+      const table = host.querySelector('table')!;
+      const nameAndEmail = [...table.querySelectorAll('tbody tr')].map((row) => {
+        const cells = row.querySelectorAll('td');
+
+        return [cells[0]?.querySelector('p')?.textContent, cells[1]?.textContent];
+      });
+
+      // A missing username or email is a dash; the account is still named by its email where it needs a name.
+      expect(nameAndEmail).toEqual([
+        ['Ada', 'ada@example.com'],
+        ['—', 'eve@example.com'],
+        ['Kim', '—'],
+      ]);
+      await expect.element(page.getByRole('button', { name: 'users.editUserNamed:eve@example.com' })).toBeVisible();
+      expect([...table.querySelectorAll('thead th')].slice(0, 2).map((header) => header.textContent)).toEqual([
+        'users.username',
+        'users.email',
+      ]);
+    });
+
+    it('sends only what changed when editing, and null for an email that was cleared', async () => {
+      directory.loads.push(() => Promise.resolve([admin, bob]));
+      await renderPage();
+
+      await openEdit('Bob');
+      await expect.element(page.getByRole('textbox', { name: 'users.username' })).toHaveValue('Bob');
+      await expect.element(page.getByRole('textbox', { name: 'users.emailOptional' })).toHaveValue('bob@example.com');
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.emailOptional' }), '');
+      await page.getByRole('button', { name: 'users.saveChanges' }).click();
+
+      await expect.poll(() => accounts.updateUser.mock.calls).toEqual([['bob', { email: null }]]);
+    });
+
+    it.each([
+      { change: 'Robert', expected: { username: 'Robert' }, name: 'a changed username alone' },
+      { change: '', expected: { username: null }, name: 'a cleared username as null' },
+    ])('sends $name', async ({ change, expected }) => {
+      directory.loads.push(() => Promise.resolve([admin, bob]));
+      await renderPage();
+
+      await openEdit('Bob');
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.username' }), change);
+      await page.getByRole('button', { name: 'users.saveChanges' }).click();
+
+      await expect.poll(() => accounts.updateUser.mock.calls).toEqual([['bob', expected]]);
+    });
+
+    it('keeps an account from losing both, and from a username with an @', async () => {
+      directory.loads.push(() => Promise.resolve([admin, bob]));
+      await renderPage();
+
+      await openEdit('Bob');
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.username' }), '');
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.emailOptional' }), '');
+      await page.getByRole('button', { name: 'users.saveChanges' }).click();
+      await expect.element(page.getByText('Enter a username, an email, or both.')).toBeVisible();
+
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.username' }), 'bob@example.com');
+      await page.getByRole('button', { name: 'users.saveChanges' }).click();
+      await expect
+        .element(page.getByText("A username can't contain @. Enter an address as the email instead."))
+        .toBeVisible();
+      expect(accounts.updateUser).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { email: '', expected: { email: null, username: 'Kim' }, name: 'a username alone', username: 'Kim' },
+      {
+        email: 'kim@example.com',
+        expected: { email: 'kim@example.com', username: null },
+        name: 'an email alone',
+        username: '',
+      },
+    ])('creates an account with $name', async ({ email, expected, username }) => {
+      await renderPage();
+
+      await page.getByRole('button', { name: 'users.addUser' }).click();
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.username' }), username);
+      await userEvent.fill(page.getByRole('textbox', { name: 'users.emailOptional' }), email);
+      await userEvent.fill(page.getByLabelText('users.password', { exact: true }), 'pw');
+      await page.getByRole('button', { name: 'users.createUser' }).click();
+
+      await expect
+        .poll(() => accounts.createUser.mock.calls)
+        .toEqual([[{ ...expected, is_admin: false, password: 'pw' }]]);
+    });
   });
 });

@@ -5,9 +5,8 @@ For A14B the high-noise expert handles timesteps ``t >= boundary_timestep`` and
 the low-noise expert handles ``t < boundary_timestep``, where
 ``boundary_timestep = boundary_ratio * num_train_timesteps`` (typically 1000).
 
-To keep VRAM usage manageable both experts are pinned in the model cache
-(system RAM) but only one is GPU-resident at a time. The boundary is normally
-crossed once per denoise, so the swap incurs a single CPU→GPU transfer.
+Only the active expert is held for inference. The boundary is normally
+crossed once per denoise, so the cache sees a single expert switch.
 
 Phase 8 will add inpaint via :class:`RectifiedFlowInpaintExtension`.
 
@@ -50,6 +49,7 @@ from invokeai.app.invocations.metadata import (
 )
 from invokeai.app.invocations.model import LoRAField, WanTransformerField
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, WanVariantType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.wan_lora_constants import WAN_LORA_TRANSFORMER_PREFIX
@@ -58,7 +58,7 @@ from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_p
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import WanConditioningInfo
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.sage_attention import sage_attention_scope
 from invokeai.backend.wan.memory_optimization import wan_memory_optimization
 from invokeai.backend.wan.sampling_utils import get_spatial_scale_factor, make_noise
@@ -159,18 +159,10 @@ def _default_scheduler_for_variant(variant: WanVariantType):
 
 
 class _ExpertSwapper:
-    """Manages GPU residency and LoRA patching of one or two Wan transformer experts.
+    """Hold one Wan expert at a time, with that expert's LoRA patches.
 
-    Both experts are kept in the model cache (system RAM); only one is on
-    device at a time. ``get(label)`` returns the model for the requested label,
-    swapping GPU residency when the label changes and applying that expert's
-    LoRA patches via ``LayerPatcher.apply_smart_model_patches``.
-
-    Ordering on swap: exit the active expert's LoRA context (restores weights)
-    -> exit ``model_on_device`` (returns expert to RAM) -> load the new expert
-    (fresh handle) -> enter its device context -> apply its LoRAs. This
-    mirrors the pattern used by ``flux_denoise``/``anima_denoise`` but adds
-    the extra context layer needed for dual experts.
+    Restore the patches and unlock the outgoing expert before asking the cache
+    to prepare for the switch. Apply the next expert's patches after locking it.
 
     Model handles are obtained lazily inside ``get()`` rather than cached at
     construction. With dual ~9 GB GGUF experts plus a UMT5-XXL encoder
@@ -209,7 +201,7 @@ class _ExpertSwapper:
         self._latent_shape = latent_shape
         self._token_timesteps = token_timesteps
         self._active_label: str | None = None
-        self._active_info: Any | None = None
+        self._active_info: LoadedModel | None = None
         self._active_device_ctx: Any | None = None
         self._active_lora_ctx: Any | None = None
         self._active_model: Any | None = None
@@ -224,93 +216,37 @@ class _ExpertSwapper:
             assert self._active_model is not None
             return self._active_model
 
-        # Capture the outgoing expert's size before _release() drops our handle; it is what the
-        # force-unload below asks for.
-        outgoing_info = self._active_info
-        outgoing_bytes = 0 if outgoing_info is None else outgoing_info.weight_bytes
+        # Pass the handle directly so the cache can drop an evicted expert before reclaiming memory.
+        LoadedModel.prepare_for_switch(self._release())
 
-        # Release current GPU residency before bringing the other expert on device.
-        self._release()
-
-        # Force the outgoing expert off GPU. The model cache's automatic offload
-        # (inside lock() -> _offload_unlocked_models) decides how much to free based on
-        # ``torch.cuda.memory_allocated()`` minus a 3 GB working-memory budget. With Wan
-        # 81-frame video the intermediate activations from the previous denoise step are
-        # still allocated alongside the just-unlocked high-noise expert, so the cache
-        # underestimates how much room the new expert really needs and partial-loads
-        # most of its layers to CPU. The user-visible symptom: log line "Loaded model
-        # ... VRAM: 2381 MB (25.9%)" instead of ~100% for the incoming expert.
-        #
-        # Sidestep the heuristic by explicitly unloading every weight of the outgoing
-        # expert to RAM. This is safe even if the cache evicted the entry between unlock
-        # and now — the cached_model object still owns the tensors.
-        if outgoing_info is not None:
-            try:
-                outgoing_info.unload_from_vram(outgoing_bytes)
-            except Exception:
-                pass
-        # The handle reaches the cache record and the model: while it is alive the outgoing expert's
-        # tensors cannot be freed, and both experts would be resident through the load below.
-        outgoing_info = None
-
-        # Hand the PyTorch allocator a clean slate before partial_load_to_vram measures
-        # free space — the freed blocks stay pinned in the caching allocator until
-        # empty_cache is called.
-        TorchDevice.empty_cache()
-
-        # Load the requested expert lazily so its ``LoadedModel`` handle is
-        # always fresh — see class docstring for the cache-eviction reasoning.
         model_id = self._high_model if label == self.HIGH else self._low_model
         info = self._context.models.load(model_id)
-        supports_partial_loading = getattr(info, "supports_partial_loading", None)
         lora_factory = self._high_lora_factory if label == self.HIGH else self._low_lora_factory
-        device = TorchDevice.choose_torch_device()
-        target_residency = self._optimize_memory and device.type == "cuda"
-        integrated = target_residency and device_is_integrated_cuda(device)
-        residency_reserve = 0
-        if target_residency and not integrated:
-            residency_reserve = (
-                torch.cuda.get_device_properties(device).total_memory - WAN_MAX_RESIDENT_TRANSFORMER_BYTES
-            )
-
-        if residency_reserve > 0 and supports_partial_loading is not False:
-            device_ctx = info.model_on_device(working_mem_bytes=residency_reserve)
+        estimate = estimate_wan_denoise_working_memory(
+            info.model,
+            variant=self._variant,
+            latent_shape=self._latent_shape,
+            token_timesteps=self._token_timesteps,
+            loras=[] if lora_factory is None else [spec[0] for spec in lora_factory()],
+            model_format=info.config.format,
+            device=info.compute_device,
+            dtype=self._inference_dtype,
+        )
+        target = info.residency_target(WAN_MAX_RESIDENT_TRANSFORMER_BYTES) if self._optimize_memory else None
+        if target is None:
+            device_ctx = info.model_on_device(working_memory=estimate)
         else:
-            # This expert's forward, its quantization transients and LoRA sidecars included, read from the unlocked
-            # model; the cache floors it at `device_working_mem_gb`.
-            estimate = estimate_wan_denoise_working_memory(
-                info.model,
-                variant=self._variant,
-                latent_shape=self._latent_shape,
-                token_timesteps=self._token_timesteps,
-                loras=[] if lora_factory is None else [spec[0] for spec in lora_factory()],
-                model_format=info.config.format,
-                device=device,
-                dtype=self._inference_dtype,
-            )
-            if integrated and supports_partial_loading is not False:
-                # Loading the expert and its LoRAs can consume shared RAM. Sample after both loads and reserve
-                # all but the additional weights needed to reach the residency target on this lock.
-                residency_reserve = info.working_mem_for_residency(WAN_MAX_RESIDENT_TRANSFORMER_BYTES)
-            if supports_partial_loading is not False and residency_reserve > estimate.reservation_bytes:
-                device_ctx = info.model_on_device(working_mem_bytes=residency_reserve)
-            else:
-                device_ctx = info.model_on_device(working_memory=estimate)
+            device_ctx = info.model_on_device(working_memory=estimate, max_resident_bytes=target)
         cached_weights, model = device_ctx.__enter__()
 
-        # Stash the device-context state immediately. If anything below fails (most
-        # likely the LoRA patcher), the surrounding ExitStack will eventually call
-        # ``swapper.close() -> _release()`` to clean up, and ``_release`` needs to
-        # see the device context to exit it. Without this early stash the expert's
-        # weights stay GPU-resident (8-9 GB for quantized experts) until the cache's LRU
-        # finally evicts them, masquerading as a memory leak.
+        # The denoise loop's ExitStack must be able to unlock even if applying the LoRAs fails.
         self._active_label = label
         self._active_info = info
         self._active_device_ctx = device_ctx
         self._active_model = model
 
-        if integrated or residency_reserve > 0:
-            if supports_partial_loading is False:
+        if target is not None:
+            if not info.supports_partial_loading:
                 if not self._warned_partial_loading_unavailable:
                     self._context.logger.warning(
                         "Wan memory optimization cannot limit resident transformer weights because "
@@ -319,8 +255,6 @@ class _ExpertSwapper:
                     self._warned_partial_loading_unavailable = True
             else:
                 self._context.logger.debug("Wan memory optimization: targeting 2 GiB of resident transformer weights")
-                if info.hold_resident_bytes(WAN_MAX_RESIDENT_TRANSFORMER_BYTES) > 0:
-                    TorchDevice.empty_cache()
 
         # Apply LoRA patches for this expert. Quantized transformers (GGUF, or an int8 checkpoint whose Linears
         # hold buffers instead of parameters) need sidecar patching since direct patching cannot write into
@@ -340,13 +274,14 @@ class _ExpertSwapper:
         self._active_lora_ctx = lora_ctx
         return model
 
-    def _release(self) -> None:
+    def _release(self) -> LoadedModel | None:
         # LoRA context first so weights are restored before the model leaves GPU. The
         # device context must exit even if weight-restore raises — otherwise the cache
         # record stays locked and the expert is pinned in VRAM for the whole process.
         # The field-clearing sits in its own finally so that a device-exit failure
         # cannot leave stale contexts behind: a later close() would double-exit the
         # already-exited LoRA context, and get() could hand back a stale model.
+        outgoing = self._active_info
         try:
             if self._active_lora_ctx is not None:
                 self._active_lora_ctx.__exit__(None, None, None)
@@ -360,6 +295,7 @@ class _ExpertSwapper:
                 self._active_device_ctx = None
                 self._active_lora_ctx = None
                 self._active_model = None
+        return outgoing
 
     def close(self) -> None:
         self._release()

@@ -1,3 +1,5 @@
+import openapi from '@api/openapi.json';
+import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it } from 'vitest';
 
 import type {
@@ -179,35 +181,7 @@ const templates: InvocationTemplates = {
   },
 };
 
-const loopTemplates: InvocationTemplates = {
-  ...templates,
-  for: {
-    ...templates.number,
-    outputs: {
-      loop_linkage: {
-        ...templates.number.outputs.value,
-        name: 'loop_linkage',
-        title: 'Loop linkage',
-        type: single('AnyField'),
-      },
-    },
-    type: 'for',
-  },
-  for_return: {
-    ...templates.number,
-    inputs: {
-      loop_linkage: {
-        ...templates.number.inputs.value,
-        input: 'connection',
-        name: 'loop_linkage',
-        title: 'Loop linkage',
-        type: single('AnyField'),
-      },
-    },
-    outputs: {},
-    type: 'for_return',
-  },
-};
+const loopTemplates = parseOpenApiToTemplates(openapi);
 
 describe('getCompatibleInputTemplate', () => {
   it('returns the first visible connectable input by UI order', () => {
@@ -277,6 +251,10 @@ describe('getCompatibleOutputTemplate', () => {
   it('returns the first output compatible with the target type', () => {
     expect(getCompatibleOutputTemplate(templates.number, single('IntegerField'))?.name).toBe('value');
     expect(getCompatibleOutputTemplate(templates.number, single('ImageField'))).toBeNull();
+  });
+
+  it('does not offer hidden ForReturn outputs for a collection input', () => {
+    expect(getCompatibleOutputTemplate(loopTemplates.for_return, loopTemplates.for.inputs.collection.type)).toBeNull();
   });
 });
 
@@ -360,6 +338,20 @@ describe('validateConnection', () => {
         { sourceHandle: 'out', sourceNodeId: 'connector-1', targetHandle: 'value', targetNodeId: 'n2' },
         connectorDocument,
         templates
+      )
+    ).toBeNull();
+  });
+
+  it.each([
+    ['collect', 'collection'],
+    ['for', 'output_collection'],
+    ['for', 'index'],
+  ])('accepts %s.%s as ForReturn.output', (sourceType, sourceHandle) => {
+    expect(
+      validateConnection(
+        { sourceHandle, sourceNodeId: 'source', targetHandle: 'output', targetNodeId: 'return' },
+        { edges: [], nodes: [makeNode('source', sourceType), makeNode('return', 'for_return')] },
+        loopTemplates
       )
     ).toBeNull();
   });
