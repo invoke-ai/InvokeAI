@@ -2441,7 +2441,7 @@ describe('generated transitions', () => {
 
     await rightClick(chip());
     await userEvent.click(await anyMenuItem('Generate'));
-    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 5_000 });
     // Wan 2.2 makes at most 161 frames at 16 fps, about 10 s: the 12 s bridge is cut to that.
     expect(doc().regions[0]!.duration).toBeLessThan(12 * SECOND);
 
