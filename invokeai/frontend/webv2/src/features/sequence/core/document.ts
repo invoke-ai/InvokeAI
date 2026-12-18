@@ -23,7 +23,7 @@ export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
 const zClip = z.object({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
-  // View settings, kept without a schema version raise: a build that strips them only shows the timeline defaults.
+  // How the clip draws; absent, the timeline's defaults.
   frames: z.enum(CLIP_FRAMES_MODES).optional(),
   gainDb: z.number().finite().optional(),
   hideName: z.literal(true).optional(),
