@@ -4128,7 +4128,7 @@ class Main_SDNQ_FLUX_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Bas
 
         cls._validate_looks_like_sdnq_quantized(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_raise(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
 
         return cls(**override_fields, variant=variant)
 
@@ -4457,8 +4457,8 @@ class Main_SDNQ_Diffusers_Flux2_Config(Main_Config_Base, Config_Base):
 
         cls._validate_has_sdnq_transformer(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_raise(mod)
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant(mod)
         # Submodels are always rediscovered from disk, never replayed from a serialized config. A
         # persisted map records what existed at install time, so a component deleted since would
         # still be reported present and the pipeline still "self-contained" — and the failure would
@@ -4625,9 +4625,9 @@ class Main_SDNQ_Diffusers_ZImage_Config(Main_Config_Base, Config_Base):
 
         cls._validate_has_sdnq_transformer(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_default(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_default(mod)
 
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant(mod)
 
         # Submodels are always rediscovered from disk, never replayed from a serialized config. A
         # persisted map records what existed at install time, so a component deleted since would
@@ -4784,9 +4784,9 @@ class Main_SDNQ_Diffusers_FLUX_Config(Main_Config_Base, Config_Base):
 
         cls._validate_has_sdnq_transformer(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_raise(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
 
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant(mod)
 
         # Submodels are always rediscovered from disk, never replayed from a serialized config. A
         # persisted map records what existed at install time, so a component deleted since would
@@ -4924,7 +4924,7 @@ class Main_Diffusers_ErnieImage_Config(Diffusers_Config_Base, Main_Config_Base, 
             {"ErnieImagePipeline"},
         )
 
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant_or_raise(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
 
         return cls(
             **override_fields,
