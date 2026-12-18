@@ -23,6 +23,7 @@ import torch
 import torch.nn.functional as F
 
 import invokeai.backend.util.sage_attention as sage
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.sage_attention import install_sage_attention, sage_attention_scope
 from invokeai.backend.util.triton_kernels import MAX_CACHE_FAILURES, TritonKernelHealth
 
@@ -120,6 +121,9 @@ def _cuda_build(
     monkeypatch.setattr(sage, "_cuda_index", lambda q, k, v: 0)
     monkeypatch.setattr(sage, "_health", _health_with_validated(_all_variants(capabilities)))
     monkeypatch.setattr(torch.cuda, "device", lambda index: contextlib.nullcontext())
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda index=None: (2**40, 2**40))
+    monkeypatch.setattr(torch.cuda, "memory_stats", lambda index=None: {})
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", lambda device: torch.cuda.mem_get_info(device.index))
     return module, torch_calls
 
 
@@ -430,6 +434,63 @@ class TestFailures:
         assert any("ran out of memory" in r.message for r in caplog.records if r.levelno == logging.INFO)
         assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
+    def test_a_call_whose_quantized_copies_do_not_fit_runs_on_torch(self, installed, monkeypatch):
+        """Windows spills an allocation that does not fit to system memory instead of raising OOM, so the wrapper has
+        to check first. Memory torch has cached but not allocated counts as free; the next call is checked anew."""
+        module, torch_calls = installed
+        q, k = _q(1, 2, QUERY_LEN, 64), _q(1, 2, KEY_LEN, 64)
+        needed = sage._QUANTIZED_BYTES_PER_ELEMENT * (q.numel() + 2 * k.numel())
+        stats = {"reserved_bytes.all.current": needed // 2 - 1, "allocated_bytes.all.current": 0}
+        monkeypatch.setattr(torch.cuda, "mem_get_info", lambda index=None: (needed // 2, 2**40))
+        monkeypatch.setattr(torch.cuda, "memory_stats", lambda index=None: dict(stats))
+
+        with sage_attention_scope() as usage:
+            F.scaled_dot_product_attention(q, k, k)
+            assert len(module.calls) == 0 and len(torch_calls) == 1
+            assert usage.fell_back["memory"] == 1
+            # Free space inside partly used segments cannot hold a contiguous copy.
+            stats.update(
+                {"reserved_bytes.all.current": needed // 2 - 1 + 4096, "inactive_split_bytes.all.current": 4096}
+            )
+            F.scaled_dot_product_attention(q, k, k)
+            assert len(module.calls) == 0 and usage.fell_back["memory"] == 2
+            stats["inactive_split_bytes.all.current"] = 0
+            F.scaled_dot_product_attention(q, k, k)
+        assert len(module.calls) == 1 and usage.served == 1
+
+    def test_residency_cap_and_only_reusable_cache_count_towards_the_copy_budget(self, installed, monkeypatch):
+        module, torch_calls = installed
+        q, k = _q(1, 2, QUERY_LEN, 64), _q(1, 2, KEY_LEN, 64)
+        needed = 2 * (q.numel() + 2 * k.numel())
+        # The raw driver reading in the fixture is ample. The Windows budget is three bytes short.
+        monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", lambda _: (needed - 3, 2**40))
+        stats = {
+            "reserved_bytes.all.current": 9,
+            "allocated_bytes.all.current": 4,
+            "inactive_split_bytes.all.current": 3,
+        }
+        monkeypatch.setattr(torch.cuda, "memory_stats", lambda _: stats)
+        with sage_attention_scope():
+            F.scaled_dot_product_attention(q, k, k)
+            assert len(torch_calls) == 1 and not module.calls
+            stats["allocated_bytes.all.current"] -= 1
+            F.scaled_dot_product_attention(q, k, k)
+        assert len(torch_calls) == 1 and len(module.calls) == 1
+
+    def test_free_driver_memory_alone_settles_the_check_without_the_allocators_statistics(self, installed, monkeypatch):
+        """`memory_stats` builds a dict of every allocator counter in Python; asking for it on every attention call
+        would eat into what SageAttention saves."""
+        module, _ = installed
+        q, k = _q(1, 2, QUERY_LEN, 64), _q(1, 2, KEY_LEN, 64)
+
+        def no_stats(index=None):
+            raise AssertionError("the allocator's statistics were read although the driver's free memory sufficed")
+
+        monkeypatch.setattr(torch.cuda, "memory_stats", no_stats)
+        with sage_attention_scope():
+            F.scaled_dot_product_attention(q, k, k)
+        assert len(module.calls) == 1
+
     def test_a_triton_cache_failure_falls_back_for_that_call_only(self, installed, caplog):
         """On Windows two GPUs compiling the same kernel can race for its cache file; that says nothing about it."""
         module, torch_calls = installed
@@ -606,7 +667,12 @@ class TestInstall:
         install_sage_attention()
 
         assert F.scaled_dot_product_attention is spy
-        assert any(message in r.message for r in caplog.records), [r.message for r in caplog.records]
+        logged = [r.message for r in caplog.records]
+        assert any(message in text for text in logged), logged
+        # Warnings that send the reader to the docs must name the published page, not the old GitHub Pages path.
+        linked = [text for text in logged if "See " in text]
+        if linked:
+            assert all("https://invoke.ai/configuration/optimization/sage-attention/" in text for text in linked)
 
     def test_a_kernel_that_would_swallow_smooth_k_is_refused(self, monkeypatch, caplog):
         """Every real kernel ends in **kwargs, so a renamed `smooth_k` would be ignored and smoothing come back."""

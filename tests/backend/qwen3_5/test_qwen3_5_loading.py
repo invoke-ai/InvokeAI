@@ -17,13 +17,25 @@ from safetensors.torch import save_file
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
 
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.roles import view_as
+from invokeai.backend.model_manager.load import load_default
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders import qwen3_5_encoder as loader_module
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import (
     Qwen35EncoderCheckpointLoader,
     load_qwen3_5_text_encoder,
 )
-from invokeai.backend.model_manager.taxonomy import Qwen35VariantType, SubModelType
-from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder, qwen3_5_text_config_from_config_json
+from invokeai.backend.model_manager.taxonomy import ModelType, Qwen35VariantType, SubModelType
+from invokeai.backend.quantization import single_file_checkpoint
+from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
+from invokeai.backend.qwen3_5.qwen3_5_encoder import (
+    _TOKENIZER_DIR,
+    Qwen35Encoder,
+    qwen3_5_text_config_from_config_json,
+)
+from tests.fixtures.loader_seams import admission_cache
+from tests.fixtures.model_roles import text_llm_file
+from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
 
 _LAST = 3
 _PROJECTION_HEAD = {"norm.0.weight": [8, 32], "norm.0.bias": [8], "norm.1.weight": [8], "norm.3.weight": [8, 8]}
@@ -81,8 +93,9 @@ def loader(monkeypatch: pytest.MonkeyPatch) -> Qwen35EncoderCheckpointLoader:
         loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
     )
     loader = object.__new__(Qwen35EncoderCheckpointLoader)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = logging.getLogger(__name__)
+    loader._torch_device = torch.device("cpu")
     return loader
 
 
@@ -120,8 +133,17 @@ def _assert_loaded(model: Qwen35Encoder, expected: dict[str, torch.Tensor]) -> N
 
 
 def test_a_multimodal_export_loads_its_language_model_and_never_reads_the_vision_tower(
-    tmp_path: Path, loader, tensors_read: list[str]
+    tmp_path: Path, loader, tensors_read: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    reservations: list[dict[str, object]] = []
+    reserve_for_load = single_file_checkpoint.reserve_for_load
+
+    def record_reservation(*args: object, **kwargs: object) -> None:
+        reservations.append(kwargs)
+        reserve_for_load(*args, **kwargs)
+
+    monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
+
     weights = _reference(final_norm=True).state_dict()
     path = tmp_path / "qwen3_5_9b.safetensors"
     save_file({**{f"language_model.{k}": v for k, v in weights.items()}, **_random(_VISION_TOWER)}, path)
@@ -130,7 +152,12 @@ def test_a_multimodal_export_loads_its_language_model_and_never_reads_the_vision
 
     _assert_loaded(model, weights)
     assert [key for key in tensors_read if not key.startswith("language_model.")] == []
-    loader._ram_cache.make_room.assert_called_once_with(_bytes(weights))
+    loader._ram_cache.make_room.assert_called_once()
+    assert loader._ram_cache.make_room.call_args.args == (_bytes(weights),)
+    # The reader reports the actual mmap-backed storages, rather than claiming that every selected tensor is mapped.
+    mapped_storage_ids = reservations[0]["source_tensors_mapped"]
+    assert isinstance(mapped_storage_ids, set)
+    assert mapped_storage_ids
 
 
 def test_shards_load_as_one_checkpoint(tmp_path: Path, loader, tensors_read: list[str]) -> None:
@@ -148,7 +175,8 @@ def test_shards_load_as_one_checkpoint(tmp_path: Path, loader, tensors_read: lis
 
     _assert_loaded(model, weights)
     assert [key for key in tensors_read if key.startswith("visual.")] == []
-    loader._ram_cache.make_room.assert_called_once_with(_bytes(weights))
+    loader._ram_cache.make_room.assert_called_once()
+    assert loader._ram_cache.make_room.call_args.args == (_bytes(weights),)
 
 
 def test_a_checkpoint_without_its_final_norm_is_refused_when_the_norm_is_read(tmp_path: Path, loader) -> None:
@@ -190,7 +218,8 @@ def test_anima_3_8b_s_encoder_runs_its_last_layer_attention_only(tmp_path: Path,
     (expected,) = reference(input_ids, (_LAST,), last_layer_attention_only=True)
     (output,) = model(input_ids, (_LAST,))
     torch.testing.assert_close(output, expected)
-    loader._ram_cache.make_room.assert_called_once_with(_bytes(weights))
+    loader._ram_cache.make_room.assert_called_once()
+    assert loader._ram_cache.make_room.call_args.args == (_bytes(weights),)
 
 
 @pytest.mark.parametrize(
@@ -212,3 +241,272 @@ def test_the_variant_decides_whether_a_single_file_loads_the_final_norm(
 
     assert isinstance(model, Qwen35Encoder)
     assert ("norm.weight" in model.state_dict()) is loads_the_norm
+
+
+def test_a_text_llm_record_viewed_as_the_encoder_loads_the_same_language_model_as_an_encoder_record(
+    tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("invokeai.backend.qwen3_5.qwen3_5_encoder.qwen3_5_text_config", lambda _variant: _config())
+    loader._keep_fp8_weights = lambda _config, _submodel: False
+    loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
+    weights = _reference(final_norm=True).state_dict()
+    path = tmp_path / "whole.safetensors"
+    save_file({f"{_PREFIX}{k}": v for k, v in weights.items()} | _random({"lm_head.weight": [64, 32]}), path)
+    record = text_llm_file("llm").model_copy(update={"path": str(path)})
+    native = Qwen35Encoder_Checkpoint_Config.model_construct(
+        path=str(path), name="encoder", variant=Qwen35VariantType.Qwen35_9B
+    )
+
+    from_view = loader._load_model(view_as(record, ModelType.Qwen35Encoder), SubModelType.TextEncoder)
+    from_native = loader._load_model(native, SubModelType.TextEncoder)
+
+    _assert_loaded(from_view, weights)
+    _assert_loaded(from_native, weights)
+
+
+def test_a_role_view_caches_each_storage_variant_under_its_record(
+    tmp_path: Path, loader: Qwen35EncoderCheckpointLoader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("invokeai.backend.qwen3_5.qwen3_5_encoder.qwen3_5_text_config", lambda _variant: _config())
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda device: device.type == "cuda")
+    monkeypatch.setattr(
+        loader_module.TorchDevice,
+        "choose_bfloat16_safe_dtype",
+        staticmethod(lambda device: torch.bfloat16 if device.type == "cuda" else torch.float32),
+    )
+    projection = "layers.0.mlp.gate_proj.weight"
+    weights = _reference(final_norm=True).state_dict()
+    weights[projection] = weights[projection].to(torch.float8_e4m3fn)
+    path = tmp_path / "whole.safetensors"
+    save_file({f"{_PREFIX}{key}": tensor for key, tensor in weights.items()}, path)
+    key = "aaaaaaaa-1111-2222-3333-444444444444"
+    record = text_llm_file(key).model_copy(update={"path": str(path)})
+    encoder = view_as(record, ModelType.Qwen35Encoder)
+    loader._app_config = MagicMock(log_memory_usage=False, models_path=tmp_path)
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=loader._logger,
+    )
+    loader._ram_cache = cache
+    try:
+        folded = loader.load_model(encoder, SubModelType.TextEncoder)
+        # Only the capability decision uses the simulated device. Model buffers stay on CPU.
+        loader._torch_device = torch.device("cuda:0")
+        packed = loader.load_model(encoder, SubModelType.TextEncoder)
+
+        with folded.model_in_ram() as model:
+            assert model.state_dict()[projection].dtype is torch.float32
+        with packed.model_in_ram() as model:
+            assert model.state_dict()[projection].dtype is torch.float8_e4m3fn
+            assert model.state_dict()["embed_tokens.weight"].dtype is torch.bfloat16
+        assert folded._cache_record.key == f"{key}:text_encoder:as_qwen3_5_encoder:storage=full-float32"
+        assert packed._cache_record.key == f"{key}:text_encoder:as_qwen3_5_encoder:storage=fp8-bfloat16"
+        assert cache.cached_model_keys() == {key}
+        assert cache.drop_model(key) == 2
+    finally:
+        cache.shutdown()
+
+
+# -- ComfyUI's int8_tensorwise build: the whole vision-language model, of which the encoder reads the language model. --
+
+_PREFIX = "model.language_model."
+_GROUP = 16
+# What the build quantizes in the language model: every decoder Linear but the Gated DeltaNet's `in_proj_a/b`, and the
+# embedding, which is not a Linear.
+_DENSE_LINEARS = ("in_proj_a", "in_proj_b")
+
+
+def _quantizable(reference: Qwen35Encoder) -> list[str]:
+    return ["embed_tokens"] + [
+        name
+        for name, module in reference.named_modules()
+        if name.startswith("layers.") and isinstance(module, torch.nn.Linear) and not name.endswith(_DENSE_LINEARS)
+    ]
+
+
+def _int8_whole_model_file(reference: Qwen35Encoder) -> dict[str, torch.Tensor]:
+    """The reference as the int8 build stores it, with the vision tower, LM head and MTP head beside it.
+
+    The reference is left holding the round trip, which is what a correct load computes.
+    """
+    sd = {f"{_PREFIX}{key}": value.detach().clone() for key, value in reference.state_dict().items()}
+    for path in _quantizable(reference):
+        payload = quantize_convrot(sd[f"{_PREFIX}{path}.weight"], group_size=_GROUP)
+        sd[f"{_PREFIX}{path}.weight"], sd[f"{_PREFIX}{path}.weight_scale"] = payload.codes, payload.scale
+        sd[f"{_PREFIX}{path}.comfy_quant"] = _marker()
+        # W8A8 builds ship an activation scale the dequantizing layers have nothing to apply to.
+        sd[f"{_PREFIX}{path}.input_scale"] = torch.tensor(0.5)
+        with torch.no_grad():
+            reference.get_submodule(path).weight.copy_(payload.dequantized)
+    for path, shape in {"model.visual.blocks.0.attn.qkv": (48, 16), "lm_head": (64, 32), "mtp.fc": (32, 64)}.items():
+        payload = quantize_convrot(torch.randn(shape), group_size=_GROUP)
+        sd[f"{path}.weight"], sd[f"{path}.weight_scale"] = payload.codes, payload.scale
+        sd[f"{path}.comfy_quant"] = _marker()
+    return sd
+
+
+def _marker() -> torch.Tensor:
+    return comfy_quant_marker({"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": _GROUP})
+
+
+@pytest.mark.parametrize("final_norm", [True, False], ids=["9b, final norm", "4b, intermediate layers"])
+def test_an_int8_whole_model_file_computes_what_its_dequantized_weights_compute(
+    tmp_path: Path, loader, tensors_read: list[str], final_norm: bool
+) -> None:
+    reference = _reference(final_norm=final_norm)
+    path = tmp_path / "qwen3.5_int8_convrot.safetensors"
+    save_file(_int8_whole_model_file(reference), path)
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=final_norm, keep_fp8=False, what="test")
+
+    kept = {name for name, module in model.named_modules() if isinstance(module, Int8ConvrotLinear)}
+    assert kept == set(_quantizable(reference)) - {"embed_tokens"}
+    # The embedding is widened: `Qwen35Encoder.dtype` reads it, and an int8 table would hand out codes.
+    assert model.dtype is torch.float32 and not isinstance(model.embed_tokens, Int8ConvrotLinear)
+    # Dense where the file is dense.
+    assert type(model.layers[0].linear_attn.in_proj_a) is torch.nn.Linear
+    assert model.layers[0].linear_attn.conv1d.weight.dtype is torch.float32
+    # Neither the vision tower, the LM head nor the MTP head is read.
+    assert all(key.startswith(_PREFIX) for key in tensors_read)
+
+    input_ids = torch.randint(0, 64, (1, 9))
+    if final_norm:
+        expected = reference.last_hidden_state(input_ids)
+        output = model.last_hidden_state(input_ids)
+    else:
+        (expected,) = reference(input_ids, (_LAST,))
+        (output,) = model(input_ids, (_LAST,))
+    assert expected.abs().max() > 0.1
+    torch.testing.assert_close(output, expected, rtol=1e-4, atol=1e-5)
+    # One reservation, for what the load ends with: marked Linears stay one byte per weight, and the activation
+    # scales are not loaded.
+    loader._ram_cache.make_room.assert_called_once()
+    assert loader._ram_cache.make_room.call_args.args == (
+        sum(t.nelement() * t.element_size() for t in model.state_dict().values()),
+    )
+
+
+def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_export(
+    tmp_path: Path, loader, tensors_read: list[str]
+) -> None:
+    weights = _reference(final_norm=True).state_dict()
+    path = tmp_path / "qwen3.5_9b_bf16.safetensors"
+    save_file(
+        {f"{_PREFIX}{k}": v for k, v in weights.items()}
+        | _random(
+            {"lm_head.weight": [64, 32], "mtp.fc.weight": [32, 64], "model.visual.blocks.0.attn.qkv.weight": [48, 16]}
+        ),
+        path,
+    )
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    _assert_loaded(model, weights)
+    assert all(key.startswith(_PREFIX) for key in tensors_read)
+
+
+def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(tmp_path: Path, loader) -> None:
+    reference = _reference(final_norm=True)
+    file = _int8_whole_model_file(reference)
+    del file[f"{_PREFIX}layers.0.mlp.gate_proj.comfy_quant"]
+    path = tmp_path / "qwen3.5_9b_int8_convrot.safetensors"
+    save_file(file, path)
+
+    with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
+        load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+    loader._ram_cache.make_room.assert_not_called()
+
+
+def test_an_unmarked_int8_weight_for_an_unused_module_is_ignored(tmp_path: Path, loader) -> None:
+    weights = _reference(final_norm=True).state_dict()
+    path = tmp_path / "qwen3.5_9b.safetensors"
+    save_file(
+        {f"{_PREFIX}{key}": value for key, value in weights.items()}
+        | {f"{_PREFIX}layers.0.mlp.training_projection.weight": torch.zeros(32, 32, dtype=torch.int8)},
+        path,
+    )
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    _assert_loaded(model, weights)
+
+
+def test_a_w4a8_layer_is_refused_naming_its_format(tmp_path: Path, loader) -> None:
+    reference = _reference(final_norm=True)
+    file = _int8_whole_model_file(reference)
+    file[f"{_PREFIX}layers.0.mlp.gate_proj.comfy_quant"] = comfy_quant_marker({"format": "asym_w4a8_int8"})
+    path = tmp_path / "qwen3.5_9b_w4a8.safetensors"
+    save_file(file, path)
+
+    with pytest.raises(ValueError, match="asym_w4a8_int8"):
+        load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+    loader._ram_cache.make_room.assert_not_called()
+
+
+def test_a_scaled_fp8_layer_is_refused_before_room_is_reserved(tmp_path: Path, loader) -> None:
+    weights = {f"{_PREFIX}{k}": v for k, v in _reference(final_norm=True).state_dict().items()}
+    gate = f"{_PREFIX}layers.0.mlp.gate_proj"
+    weights[f"{gate}.weight"] = weights[f"{gate}.weight"].to(torch.float8_e4m3fn)
+    weights[f"{gate}.weight_scale"] = torch.tensor(0.01)
+    path = tmp_path / "qwen3.5_9b_fp8_scaled.safetensors"
+    save_file(weights, path)
+
+    with pytest.raises(ValueError, match="quantization side channel"):
+        load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+    loader._ram_cache.make_room.assert_not_called()
+
+
+def test_a_shard_with_float8_weights_is_read_into_owned_storage_and_a_plain_shard_stays_mapped(
+    tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anima-3.8B's encoder ships raw fp8: a view kept through the widening would pin its whole shard."""
+    weights = _reference(final_norm=False).state_dict()
+    fp8_keys = {key for key in weights if key.startswith("layers.0.") and key.endswith("proj.weight")}
+    assert fp8_keys
+    keys = sorted(weights)
+    first, second = keys[: len(keys) // 2], keys[len(keys) // 2 :]
+    fp8_shard, plain_shard = (
+        tmp_path / "model-00001-of-00002.safetensors",
+        tmp_path / "model-00002-of-00002.safetensors",
+    )
+    save_file({k: weights[k].to(torch.float8_e4m3fn) if k in fp8_keys else weights[k] for k in first}, fp8_shard)
+    save_file({k: weights[k] for k in second if k not in fp8_keys}, plain_shard)
+    assert fp8_keys <= set(first)
+
+    backends: dict[Path, str] = {}
+    real_safe_open = loader_module.safe_open
+
+    def recording_safe_open(path, **kwargs):
+        if "backend" in kwargs:
+            backends[Path(path)] = kwargs["backend"]
+        return real_safe_open(path, **kwargs)
+
+    monkeypatch.setattr(loader_module, "safe_open", recording_safe_open)
+
+    load_qwen3_5_text_encoder(
+        loader, [fp8_shard, plain_shard], _config(), final_norm=False, keep_fp8=False, what="test"
+    )
+
+    assert backends == {fp8_shard: "pread", plain_shard: "mmap"}
+
+
+def test_the_bundled_tokenizer_is_not_sized_as_the_whole_file(
+    tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.backend.qwen3_5.qwen3_5_encoder import load_bundled_qwen3_5_tokenizer
+
+    monkeypatch.setattr(load_bundled_qwen3_5_tokenizer, "cache_info", lambda: MagicMock(currsize=0))
+    path = tmp_path / "encoder.safetensors"
+    save_file(_random({"language_model.embed_tokens.weight": [64, 32]}), path)
+    config = Qwen35Encoder_Checkpoint_Config.model_construct(path=str(path), name="encoder")
+
+    tokenizer_bytes = sum(
+        (_TOKENIZER_DIR / name).stat().st_size for name in ("tokenizer.json.gz", "tokenizer_config.json")
+    )
+    assert loader.get_size_fs(config, path, SubModelType.Tokenizer) == tokenizer_bytes
+    assert tokenizer_bytes != path.stat().st_size
+    assert loader.get_size_fs(config, path, SubModelType.TextEncoder) == path.stat().st_size

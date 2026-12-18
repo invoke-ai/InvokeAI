@@ -1,5 +1,6 @@
 """Contracts of the intermediates manager: summaries, previews and cleanup operations."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal, Optional
 
@@ -37,6 +38,16 @@ MAX_AFFECTED_DOCUMENTS = 200
 MAX_ACKNOWLEDGED_DOCUMENTS = 10_000
 
 MediaName = Annotated[str, Field(min_length=1, max_length=255)]
+
+
+@dataclass(frozen=True)
+class ActiveQueueMediaUse:
+    """An active queue item (see `queries/intermediates.py`) whose session names some of the media asked about."""
+
+    # The queue item's account; None for a row stored without one.
+    user_id: Optional[str]
+    images: frozenset[str]
+    videos: frozenset[str]
 
 
 class IntermediatesBrowserHoldRequest(BaseModel):
@@ -100,7 +111,7 @@ class IntermediatesKindCounts(BaseModel):
 
 
 class IntermediatesRow(IntermediatesScopeTarget):
-    user_display_name: Optional[str] = Field(default=None, description="The owner's display name, if known")
+    user_username: Optional[str] = Field(default=None, description="The owner's username, if known")
     user_email: Optional[str] = Field(default=None, description="The owner's email, if known")
     project_name: Optional[str] = Field(default=None, description="The project's name; null for unassigned rows")
     cover_image_name: Optional[str] = Field(
@@ -164,7 +175,7 @@ class IntermediatesAffectedDocument(BaseModel):
         )
     )
     user_id: str
-    user_display_name: Optional[str] = Field(default=None, description="The owner's display name, if known")
+    user_username: Optional[str] = Field(default=None, description="The owner's username, if known")
     user_email: Optional[str] = Field(default=None, description="The owner's email, if known")
     owner_id: str = Field(description="The project or workflow id, or the client state key")
     name: Optional[str] = Field(default=None, description="The document's name, if it still exists")

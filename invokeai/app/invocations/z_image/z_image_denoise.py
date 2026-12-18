@@ -1,6 +1,6 @@
 import math
 from contextlib import ExitStack
-from typing import Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -17,11 +17,18 @@ from invokeai.app.invocations.fields import (
     Input,
     InputField,
     LatentsField,
+    MetadataField,
+    WithMetadata,
     ZImageConditioningField,
 )
 from invokeai.app.invocations.latent_noise import validate_noise_tensor_shape
+from invokeai.app.invocations.metadata import (
+    LatentsMetaOutput,
+    build_denoise_metadata,
+    serialize_adapter_metadata,
+    serialize_lora_metadata,
+)
 from invokeai.app.invocations.model import TransformerField, VAEField
-from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.invocations.vae.z_image_image_to_latents import ZImageImageToLatentsInvocation
 from invokeai.app.invocations.z_image.z_image_control import ZImageControlField
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -30,6 +37,7 @@ from invokeai.backend.flux.schedulers import (
     ZIMAGE_SCHEDULER_MAP,
     ZIMAGE_SCHEDULER_NAME_VALUES,
     set_heun_timesteps_from_sigmas,
+    set_timesteps_from_sigmas,
 )
 from invokeai.backend.fun_controlnet.conditioning import build_fun_control_context
 from invokeai.backend.fun_controlnet.hooks import FunControlHooks, install_fun_control, should_apply
@@ -50,6 +58,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ZImage
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import get_model_compute_dtype
 from invokeai.backend.util.sage_attention import sage_attention_scope
+from invokeai.backend.working_memory import probe
 from invokeai.backend.z_image.denoise_working_memory import estimate_z_image_denoise_working_memory
 from invokeai.backend.z_image.extensions.regional_prompting_extension import ZImageRegionalPromptingExtension
 from invokeai.backend.z_image.text_conditioning import ZImageTextConditioning
@@ -64,15 +73,24 @@ from invokeai.backend.z_image.z_image_transformer_patch import patch_transformer
 Z_IMAGE_SHIFT_FIT = ShiftFit(base_seq_len=256, max_seq_len=4096, base_shift=0.5, max_shift=1.15)
 
 
+def _explicit_shift(shift: float | None) -> float | None:
+    """The shift the user set, or None when the node auto-calculates it from the image size.
+
+    Only a positive shift counts as set: the workflow editor sends 0 for an optional float field the user left alone,
+    and a shift of 0 is no schedule. Both the schedule and the recorded metadata read the shift through here.
+    """
+    return shift if shift is not None and shift > 0 else None
+
+
 @invocation(
     "z_image_denoise",
     title="Denoise - Z-Image",
     tags=["image", "z-image"],
     category="latents",
-    version="1.6.1",
+    version="1.7.1",
     classification=Classification.Prototype,
 )
-class ZImageDenoiseInvocation(BaseInvocation):
+class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
     """Run the denoising process with a Z-Image model.
 
     Supports regional prompting by connecting multiple conditioning inputs with masks.
@@ -131,7 +149,7 @@ class ZImageDenoiseInvocation(BaseInvocation):
         default=None,
         ge=0.0,
         description="Override the timestep shift for the sigma schedule. "
-        "Leave blank to auto-calculate based on image dimensions (recommended). "
+        "Leave blank or set 0 to auto-calculate based on image dimensions (recommended). "
         "This is the shift itself, not the mu it is derived from: the auto-calculated value runs "
         "from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more "
         "of the input image, higher values less.",
@@ -145,13 +163,58 @@ class ZImageDenoiseInvocation(BaseInvocation):
         ui_choice_labels=ZIMAGE_SCHEDULER_LABELS,
     )
 
+    def _build_metadata(self) -> MetadataField:
+        updates: dict[str, Any] = {
+            "generation_mode": (
+                "z_image_inpaint"
+                if getattr(self, "denoise_mask", None) is not None
+                else ("z_image_img2img" if getattr(self, "latents", None) is not None else "z_image_txt2img")
+            ),
+            "width": self.width,
+            "height": self.height,
+            "steps": self.steps,
+            "cfg_scale": self.guidance_scale,
+            "guidance": self.guidance_scale,
+            "z_image_shift": _explicit_shift(self.shift) or "auto",
+            "scheduler": self.scheduler,
+            "denoising_start": self.denoising_start,
+            "denoising_end": self.denoising_end,
+            "add_noise": self.add_noise,
+            "model": self.transformer.transformer,
+        }
+        if self.vae is not None:
+            updates["vae"] = self.vae.vae
+
+        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["controlnets"] = serialize_adapter_metadata(self.control)
+
+        if (
+            self.noise is not None
+            and self.noise.seed is not None
+            and (self.latents is None or getattr(self, "add_noise", True))
+        ):
+            updates["seed"] = self.noise.seed
+        elif self.seed is not None:
+            updates["seed"] = self.seed
+        elif self.latents and self.latents.seed is not None:
+            updates["seed"] = self.latents.seed
+
+        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+
     @torch.no_grad()
-    def invoke(self, context: InvocationContext) -> LatentsOutput:
+    def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         latents = self._run_diffusion(context)
         latents = latents.detach().to("cpu")
 
         name = context.tensors.save(tensor=latents)
-        return LatentsOutput.build(latents_name=name, latents=latents, seed=None)
+        return LatentsMetaOutput.build(
+            latents_name=name,
+            latents=latents,
+            seed=None,
+            metadata=self._build_metadata(),
+            width=self.width,
+            height=self.height,
+        )
 
     def _prep_inpaint_mask(self, context: InvocationContext, latents: torch.Tensor) -> torch.Tensor | None:
         """Prepare the inpaint mask."""
@@ -252,7 +315,7 @@ class ZImageDenoiseInvocation(BaseInvocation):
         sigmas = []
         for i in range(num_steps + 1):
             t = 1.0 - i / num_steps  # Goes from 1.0 to 0.0
-            # The ends are fixed. Evaluated, t = 0 would divide by zero, and so would t = 1 at a shift of 0.
+            # The ends are fixed. Evaluated, t = 0 would divide by zero.
             sigmas.append(1.0 if t >= 1 else 0.0 if t <= 0 else time_shift(shift, t))
         return sigmas
 
@@ -295,13 +358,12 @@ class ZImageDenoiseInvocation(BaseInvocation):
         # At cfg_scale=1.0: pred = pred_cond (no effect, skip uncond computation)
         # This matches FLUX's convention where 1.0 means "no CFG"
         neg_prompt_embeds: torch.Tensor | None = None
+        negative_regional_extension: ZImageRegionalPromptingExtension | None = None
         do_classifier_free_guidance = (
             not math.isclose(self.guidance_scale, 1.0) and self.negative_conditioning is not None
         )
         if do_classifier_free_guidance:
             assert self.negative_conditioning is not None
-            # Load all negative conditionings and concatenate embeddings
-            # Note: We ignore masks for negative conditioning as regional negative prompting is not fully supported
             neg_text_conditionings = self._load_text_conditioning(
                 context=context,
                 cond_field=self.negative_conditioning,
@@ -310,14 +372,16 @@ class ZImageDenoiseInvocation(BaseInvocation):
                 dtype=inference_dtype,
                 device=device,
             )
-            # Concatenate all negative embeddings
-            neg_prompt_embeds = torch.cat([tc.prompt_embeds for tc in neg_text_conditionings], dim=0)
+            # The global negative stays image-wide; only the positive pass's unmasked prompt yields to regions.
+            negative_regional_extension = ZImageRegionalPromptingExtension.from_text_conditionings(
+                text_conditionings=neg_text_conditionings,
+                img_seq_len=img_seq_len,
+                unmasked_covers_whole_image=True,
+            )
+            neg_prompt_embeds = negative_regional_extension.regional_text_conditioning.prompt_embeds
 
         # Calculate shift based on image sequence length, or use override
-        if self.shift is not None:
-            shift = self.shift
-        else:
-            shift = Z_IMAGE_SHIFT_FIT.shift(img_seq_len)
+        shift = _explicit_shift(self.shift) or Z_IMAGE_SHIFT_FIT.shift(img_seq_len)
 
         # Generate sigma schedule with time shift
         sigmas = self._get_sigmas(shift, self.steps)
@@ -332,14 +396,15 @@ class ZImageDenoiseInvocation(BaseInvocation):
 
         is_heun = self.scheduler == "heun"
         if is_heun:
-            # Heun divides by every sigma it evaluates the model at, so an interval of zero length at sigma 0 is
-            # 0/0 and turns the latents into NaN; an explicit shift of 0 schedules [1, 0, ..., 0]. Such an interval
-            # has nothing to integrate (Euler steps through it unchanged), so Heun runs only the others and counts
-            # its progress over them. With none left, the pass returns the blended latents, as Euler would.
-            sigmas = [
-                sigma for sigma, sigma_next in zip(sigmas[:-1], sigmas[1:], strict=True) if sigma != sigma_next
-            ] + sigmas[-1:]
-
+            # Heun's scheduler holds the sigmas as float32 and divides by every sigma it evaluates, so an interval of
+            # zero length at sigma 0 is 0/0 and turns the latents into NaN. A positive but tiny shift (1e-50) rounds
+            # the interior sigmas to zero there. Euler steps through such an interval unchanged; Heun cannot.
+            float32_sigmas = torch.tensor(sigmas, dtype=torch.float32)
+            if len(sigmas) > 1 and not bool((float32_sigmas[1:] < float32_sigmas[:-1]).all()):
+                raise ValueError(
+                    f"A shift of {shift:g} gives a schedule whose sigmas collapse to equal values in float32, which "
+                    "the Heun scheduler cannot step through. Use a larger shift, leave it empty, or use Euler."
+                )
         total_steps = len(sigmas) - 1
 
         # Load input latents if provided (image-to-image)
@@ -361,8 +426,7 @@ class ZImageDenoiseInvocation(BaseInvocation):
             if self.add_noise:
                 assert noise is not None
                 # Noise the init latents using the first sigma from the clipped
-                # InvokeAI schedule. Euler and Heun start from this sigma; LCM
-                # creates its own schedule, whose first sigma can differ.
+                # InvokeAI schedule, which every scheduler starts from.
                 s_0 = sigmas[0]
                 latents = s_0 * noise + (1.0 - s_0) * init_latents
             else:
@@ -407,9 +471,7 @@ class ZImageDenoiseInvocation(BaseInvocation):
                 # preblend used and stops at the requested end.
                 set_heun_timesteps_from_sigmas(scheduler, sigmas[:-1], sigmas[-1], device)
             else:
-                # LCM owns its schedule: clipping only sets its step count. Its first sigma can
-                # differ from sigmas[0] used in the img2img preblend above.
-                scheduler.set_timesteps(num_inference_steps=total_steps, device=device)
+                set_timesteps_from_sigmas(scheduler, sigmas[:-1], sigmas[-1], device)
 
             # For Heun scheduler, the number of actual steps may differ
             num_scheduler_steps = len(scheduler.timesteps)
@@ -441,7 +503,14 @@ class ZImageDenoiseInvocation(BaseInvocation):
             # Ask the model cache to keep the forward's working memory free; it offloads as much of the
             # transformer as that takes. Without it the cache reserves only `device_working_mem_gb`, which a
             # build that materializes the score matrices (ROCm on Windows, MPS) overruns several times at 1024px.
-            regional_attn_mask = regional_extension.regional_attn_mask
+            negative_regional_attn_mask = (
+                negative_regional_extension.regional_attn_mask if negative_regional_extension is not None else None
+            )
+            # Both boolean masks are already resident; only the larger additive bias is live per forward.
+            regional_attn_mask = max(
+                (regional_extension.regional_attn_mask, negative_regional_attn_mask),
+                key=lambda mask: mask.numel() if mask is not None else 0,
+            )
             working_memory = estimate_z_image_denoise_working_memory(
                 transformer_info.model,
                 image_seq_len=img_seq_len,
@@ -476,8 +545,11 @@ class ZImageDenoiseInvocation(BaseInvocation):
                 # co-lock, whose weights go into the window's offset rather than its demand. The loader cast it to the
                 # device's bfloat16-safe dtype, `inference_dtype` here; it casts what crosses into its chain and the
                 # hints back (`ZImageFunControl._block_runner` / `add_hint`), so nothing cache-managed is cast.
+                _, control_reservation = probe.lock_reservation(
+                    working_memory.reservation_bytes, control_info.compute_device
+                )
                 (_, control) = exit_stack.enter_context(
-                    control_info.model_on_device(working_mem_bytes=working_memory.reservation_bytes)
+                    control_info.model_on_device(working_mem_bytes=control_reservation)
                 )
                 assert isinstance(control, ZImageFunControl)
                 control_hooks = exit_stack.enter_context(
@@ -504,6 +576,8 @@ class ZImageDenoiseInvocation(BaseInvocation):
                     regional_attn_mask=regional_extension.regional_attn_mask,
                     img_seq_len=img_seq_len,
                     positive_cap_feats=pos_prompt_embeds,
+                    negative_regional_attn_mask=negative_regional_attn_mask,
+                    negative_cap_feats=neg_prompt_embeds,
                 )
             )
 
@@ -716,7 +790,7 @@ class ZImageDenoiseInvocation(BaseInvocation):
 
         def encode(pixels: torch.Tensor) -> torch.Tensor:
             return ZImageImageToLatentsInvocation.vae_encode(
-                vae_info=vae_info, image_tensor=pixels, tiled=tiled, tile_size=field.tile_size, deterministic=True
+                vae_info=vae_info, image_tensor=pixels, tiled=tiled, tile_size=field.tile_size
             )
 
         image = context.images.get_pil(field.image_name).convert("RGB")

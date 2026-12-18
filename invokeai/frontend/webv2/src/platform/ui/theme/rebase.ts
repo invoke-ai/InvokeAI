@@ -1,18 +1,75 @@
 import type { RecipeDefinition, SlotRecipeDefinition, SystemConfig } from '@chakra-ui/react';
 
-import { defaultConfig } from '@chakra-ui/react';
-import { recipes as stockRecipes, slotRecipes as stockSlotRecipes } from '@chakra-ui/react/theme';
+import { defaultBaseConfig, mergeConfigs } from '@chakra-ui/react';
+import {
+  alertSlotRecipe,
+  animationStyles,
+  avatarSlotRecipe,
+  badgeRecipe,
+  breakpoints,
+  buttonRecipe,
+  checkboxSlotRecipe,
+  checkmarkRecipe,
+  codeRecipe,
+  collapsibleSlotRecipe,
+  colorPickerSlotRecipe,
+  comboboxSlotRecipe,
+  cssVarsPrefix,
+  cssVarsRoot,
+  dataListSlotRecipe,
+  dialogSlotRecipe,
+  emptyStateSlotRecipe,
+  fieldSlotRecipe,
+  globalCss,
+  headingRecipe,
+  hoverCardSlotRecipe,
+  iconRecipe,
+  inputAddonRecipe,
+  inputRecipe,
+  kbdRecipe,
+  keyframes,
+  layerStyles,
+  linkRecipe,
+  listSlotRecipe,
+  menuSlotRecipe,
+  nativeSelectSlotRecipe,
+  numberInputSlotRecipe,
+  popoverSlotRecipe,
+  progressCircleSlotRecipe,
+  progressSlotRecipe,
+  radioGroupSlotRecipe,
+  radiomarkRecipe,
+  scrollAreaSlotRecipe,
+  segmentGroupSlotRecipe,
+  selectSlotRecipe,
+  semanticTokens,
+  separatorRecipe,
+  skeletonRecipe,
+  sliderSlotRecipe,
+  spinnerRecipe,
+  statusSlotRecipe,
+  switchSlotRecipe,
+  tableSlotRecipe,
+  tabsSlotRecipe,
+  tagSlotRecipe,
+  tagsInputSlotRecipe,
+  textareaRecipe,
+  textStyles,
+  toastSlotRecipe,
+  tokens,
+  tooltipSlotRecipe,
+} from '@chakra-ui/react/theme';
 
 import { TYPE_SCALE } from './scale';
 
 /**
  * Chakra's stock theme, renamed onto the workbench scales (`./scale`). Chakra sizes for marketing pages, so its stock
- * `md` is 36-40px with 16px text; renaming its variants and font references lets `md` mean the workbench's working
- * size while every stock style keeps its pixels. Overrides in `./recipes` build on these renamed recipes and pin the
- * control heights onto the scale.
+ * `md` is 36-40px with 16px text; renaming its variants and font references lets `md` mean the workbench's working size
+ * while every stock style keeps its pixels. Overrides in `./recipes` build on these renamed recipes and pin the control
+ * heights onto the scale.
  *
- * Chakra's `InputElement` (InputGroup start/end slots) hardcodes the stock `sm` font size outside any recipe, so it
- * now computes 11px; give slot content its own size rather than relying on that inherited one.
+ * Chakra's `InputElement` (InputGroup start/end slots) hardcodes the stock `sm` font size outside any recipe, so it now
+ * computes 11px; give slot content its own size rather than relying on that inherited one.
  */
 
 type NameMap = Readonly<Record<string, string>>;
@@ -52,9 +109,9 @@ const TWO_STEPS: NameMap = {
 
 /**
  * Stock size variant names to workbench names, per recipe. Control-height recipes map by pixel height onto
- * `CONTROL_HEIGHT_PX` (after `./recipes` pins the heights it overrides); stock steps off that scale are dropped.
- * Scale names a map omits are dropped; other keys (`inherit`, `full`) pass through. Unlisted recipes keep their
- * names because their sizes are widths or paddings (dialog, popover) or the workbench does not use them.
+ * `CONTROL_HEIGHT_PX` (after `./recipes` pins the heights it overrides); stock steps off that scale are dropped. Scale
+ * names a map omits are dropped; other keys (`inherit`, `full`) pass through. Unlisted recipes keep their names because
+ * their sizes are widths or paddings (dialog, popover) or the workbench does not use them.
  */
 export const SIZE_NAMES: Readonly<Record<string, NameMap>> = {
   alert: ONE_STEP,
@@ -85,7 +142,6 @@ export const SIZE_NAMES: Readonly<Record<string, NameMap>> = {
   select: { xs: 'md', sm: 'lg', md: 'xl' },
   slider: ONE_STEP,
   spinner: TWO_STEPS,
-  stat: ONE_STEP,
   status: ONE_STEP,
   switch: ONE_STEP,
   table: ONE_STEP,
@@ -180,8 +236,8 @@ export const rebaseRecipe = <T extends AnyRecipe>(name: string, recipe: T, sizes
 };
 
 /**
- * Rescaled recipes default to `md`, the working size, so a control that names no size is already dense. Heading
- * follows the type scale, and recipes without an `md` step or with a non-scale default (icon's `inherit`) keep theirs.
+ * Rescaled recipes default to `md`, the working size, so a control that names no size is already dense. Heading follows
+ * the type scale, and recipes without an `md` step or with a non-scale default (icon's `inherit`) keep theirs.
  */
 const withWorkingDefault = <T extends AnyRecipe>(name: string, recipe: T): T =>
   name !== 'heading' &&
@@ -199,6 +255,64 @@ const rebaseAll = <T extends AnyRecipe>(all: Record<string, T>): Record<string, 
     ])
   );
 
+/**
+ * Only the stock recipes of components the workbench renders, including parts that resolve a recipe internally
+ * (Checkbox's checkmark, RadioGroup's radiomark, InputGroup's addon). The package-wide maps would bundle and compile
+ * every Chakra component's styles and Zag anatomy at boot. A component used for the first time needs its recipe here;
+ * without one its styles resolve to nothing. The palette renders Command unstyled, so it has none.
+ */
+const stockRecipes = {
+  badge: badgeRecipe,
+  button: buttonRecipe,
+  checkmark: checkmarkRecipe,
+  code: codeRecipe,
+  heading: headingRecipe,
+  icon: iconRecipe,
+  input: inputRecipe,
+  inputAddon: inputAddonRecipe,
+  kbd: kbdRecipe,
+  link: linkRecipe,
+  radiomark: radiomarkRecipe,
+  separator: separatorRecipe,
+  skeleton: skeletonRecipe,
+  spinner: spinnerRecipe,
+  textarea: textareaRecipe,
+};
+
+const stockSlotRecipes = {
+  alert: alertSlotRecipe,
+  avatar: avatarSlotRecipe,
+  checkbox: checkboxSlotRecipe,
+  collapsible: collapsibleSlotRecipe,
+  colorPicker: colorPickerSlotRecipe,
+  combobox: comboboxSlotRecipe,
+  dataList: dataListSlotRecipe,
+  dialog: dialogSlotRecipe,
+  emptyState: emptyStateSlotRecipe,
+  field: fieldSlotRecipe,
+  hoverCard: hoverCardSlotRecipe,
+  list: listSlotRecipe,
+  menu: menuSlotRecipe,
+  nativeSelect: nativeSelectSlotRecipe,
+  numberInput: numberInputSlotRecipe,
+  popover: popoverSlotRecipe,
+  progress: progressSlotRecipe,
+  progressCircle: progressCircleSlotRecipe,
+  radioGroup: radioGroupSlotRecipe,
+  scrollArea: scrollAreaSlotRecipe,
+  segmentGroup: segmentGroupSlotRecipe,
+  select: selectSlotRecipe,
+  slider: sliderSlotRecipe,
+  status: statusSlotRecipe,
+  switch: switchSlotRecipe,
+  table: tableSlotRecipe,
+  tabs: tabsSlotRecipe,
+  tag: tagSlotRecipe,
+  tagsInput: tagsInputSlotRecipe,
+  toast: toastSlotRecipe,
+  tooltip: tooltipSlotRecipe,
+};
+
 export const recipes = rebaseAll<RecipeDefinition>(stockRecipes) as Record<keyof typeof stockRecipes, RecipeDefinition>;
 
 export const slotRecipes = rebaseAll<SlotRecipeDefinition>(stockSlotRecipes) as Record<
@@ -206,11 +320,20 @@ export const slotRecipes = rebaseAll<SlotRecipeDefinition>(stockSlotRecipes) as 
   SlotRecipeDefinition
 >;
 
-const stockTheme = defaultConfig.theme ?? {};
+// Chakra's `defaultConfig` without its recipe maps, assembled as its preset does.
+const stockConfig = mergeConfigs(defaultBaseConfig, {
+  preflight: true,
+  cssVarsPrefix,
+  cssVarsRoot,
+  globalCss,
+  theme: { animationStyles, breakpoints, keyframes, layerStyles, semanticTokens, textStyles, tokens },
+});
+
+const stockTheme = stockConfig.theme ?? {};
 
 /** Chakra's default config on the workbench scales; stock font names are replaced, not merged, so none survive. */
 export const baseConfig: SystemConfig = {
-  ...defaultConfig,
+  ...stockConfig,
   theme: {
     ...stockTheme,
     recipes,

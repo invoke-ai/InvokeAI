@@ -1,6 +1,7 @@
 export {
   canonicalizeGalleryItemsFilter,
   fetchGalleryImageMetadata,
+  fetchGalleryImageWorkflow,
   fetchGalleryItemsPage,
   fetchGalleryVideoMetadata,
   fetchVerifiedGalleryItemPage,
@@ -10,6 +11,7 @@ export {
   GALLERY_PAGE_SIZE,
   galleryBoardsOptions,
   galleryImageMetadataOptions,
+  galleryImageWorkflowOptions,
   galleryItemLocationOptions,
   galleryItemNamesOptions,
   galleryItemsPageOptions,
@@ -23,7 +25,14 @@ export {
   imageIndexAvailabilityOptions,
 } from './data/queries';
 export { abortGalleryLocatorRequests, createGalleryLocatorRequest } from './core/selection';
-export { canAddToCachedGalleryBoard, ensureGalleryBoardDestinations, getCachedGalleryBoard } from './data/queryCache';
+export {
+  canAddToCachedGalleryBoard,
+  ensureGalleryBoardDestinations,
+  getCachedGalleryBoard,
+  getGalleryBoardDestinationIds,
+  mayAddToCachedGalleryBoard,
+  subscribeGalleryBoardListings,
+} from './data/queryCache';
 export type {
   CanonicalGalleryItemsFilter,
   GalleryBoardsQuery,
@@ -49,4 +58,5 @@ export {
 } from './data/queryCache';
 export type { GalleryItemCachePatch } from './data/queryCache';
 export { createGalleryRealtimeRuntime } from './data/realtimeRuntime';
+export { resolveGalleryUploadBoardId } from './data/uploadDestination';
 export { galleryBoardExists } from './data/backend';

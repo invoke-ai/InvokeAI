@@ -1,7 +1,6 @@
 /**
- * Draws black/white selection paths with zoom-compensated widths and dashes. A throttled injected frame loop
- * advances phase through overlay-only invalidation; run only while selected and attached, and cancel pending
- * frames on stop.
+ * Draws black/white selection paths with zoom-compensated widths and dashes. A throttled injected frame loop advances
+ * phase through overlay-only invalidation; run only while selected and attached, and cancel pending frames on stop.
  */
 
 import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
@@ -28,16 +27,13 @@ export interface MarchingAntsRender {
   /** Animated dash offset in screen pixels. */
   phase: number;
   /**
-   * Optional document transform moves ants with live float pixels without rebuilding paths. Commit replaces
-   * selection geometry and removes the override.
+   * Optional document transform moves ants with live float pixels without rebuilding paths. Commit replaces selection
+   * geometry and removes the override.
    */
   matrix?: Mat2d | null;
 }
 
-/**
- * `view` maps document to CSS pixels; `base` maps CSS to backing pixels, so dash and width stay CSS-constant at any
- * device-pixel ratio.
- */
+/** `view` maps document→CSS px and `base` CSS→backing px, so dash and width stay CSS-constant at any DPR. */
 export const drawMarchingAnts = (
   ctx: RasterSurface['ctx'],
   view: Mat2d,
@@ -48,8 +44,7 @@ export const drawMarchingAnts = (
     return;
   }
   const transform = multiply(base, render.matrix ? multiply(view, render.matrix) : view);
-  // Line width and dash stay screen-constant, so they follow the VIEW scale
-  // only — a float scaled up must not thicken its own outline.
+  // Width and dash follow the VIEW scale only, staying screen-constant: a float scaled up must not thicken its outline.
   const scale = getScale(view) || 1;
   const dash = ANTS_DASH_PX / scale;
   const lineWidth = ANTS_LINE_WIDTH_PX / scale;
@@ -83,7 +78,6 @@ export interface AntsAnimator {
   start(): void;
   /** Stops the loop and cancels any pending frame (idempotent). */
   stop(): void;
-  /** True while the loop is running. */
   readonly isRunning: boolean;
 }
 
@@ -93,22 +87,57 @@ export interface AntsAnimatorDeps {
   cancelFrame(handle: number): void;
   /** Monotonic clock (ms) used to throttle steps to {@link AntsAnimatorDeps.intervalMs}. */
   now(): number;
-  /** Every rAF, before the step check; a smooth-animation consumer invalidates from here. */
+  /** Every polled frame, before the step check; a smooth-animation consumer invalidates from here. */
   onFrame?(): void;
   /** Called on each throttled step (the engine advances the phase + invalidates the overlay). */
   onStep(): void;
   /** Step interval in ms; defaults to {@link ANTS_INTERVAL_MS}. */
   intervalMs?: number;
+  /**
+   * Whether `onFrame` needs every display frame. While it does not, the animator sleeps on `setTimer` until the next
+   * step instead of polling each frame. Absent: polls every frame.
+   */
+  smooth?(): boolean;
+  setTimer?(callback: () => void, ms: number): unknown;
+  clearTimer?(handle: unknown): void;
 }
 
-/** Polls the injected frame clock while running, firing `onStep` only at `intervalMs` boundaries. */
+/** Fires `onStep` at `intervalMs` boundaries while running, polling frames only while `smooth` asks for them. */
 export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
   const intervalMs = deps.intervalMs ?? ANTS_INTERVAL_MS;
   let running = false;
   let handle: number | null = null;
+  let timer: { readonly handle: unknown } | null = null;
   let lastStep = 0;
 
-  const frame = (): void => {
+  const polls = (): boolean => !deps.setTimer || !deps.smooth || deps.smooth();
+
+  const schedule = (): void => {
+    if (polls()) {
+      handle = deps.requestFrame(frame);
+      return;
+    }
+    const wait = Math.max(0, lastStep + intervalMs - deps.now());
+    timer = {
+      handle: deps.setTimer!(() => {
+        timer = null;
+        frame();
+      }, wait),
+    };
+  };
+
+  const cancel = (): void => {
+    if (handle !== null) {
+      deps.cancelFrame(handle);
+      handle = null;
+    }
+    if (timer) {
+      deps.clearTimer?.(timer.handle);
+      timer = null;
+    }
+  };
+
+  function frame(): void {
     handle = null;
     if (!running) {
       return;
@@ -121,9 +150,9 @@ export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
     }
     // Reschedule while running (even between steps) so the clock keeps advancing.
     if (running) {
-      handle = deps.requestFrame(frame);
+      schedule();
     }
-  };
+  }
 
   return {
     get isRunning() {
@@ -131,6 +160,11 @@ export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
     },
     start: () => {
       if (running) {
+        // A smooth consumer that appeared while sleeping wakes the frame loop now, not at the next step.
+        if (timer && polls()) {
+          cancel();
+          handle = deps.requestFrame(frame);
+        }
         return;
       }
       running = true;
@@ -140,10 +174,7 @@ export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
     },
     stop: () => {
       running = false;
-      if (handle !== null) {
-        deps.cancelFrame(handle);
-        handle = null;
-      }
+      cancel();
     },
   };
 };

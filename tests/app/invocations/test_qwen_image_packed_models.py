@@ -47,6 +47,7 @@ class _TinyQwenImageTransformer(torch.nn.Module):
         super().__init__()
         self.config = SimpleNamespace(patch_size=2, out_channels=16, zero_cond_t=False)
         self.inner = _module(packed)
+        self.transformer_blocks = torch.nn.ModuleList()
 
 
 def _denoise_node() -> QwenImageDenoiseInvocation:
@@ -110,8 +111,9 @@ def test_the_denoise_node_reserves_the_transient_and_patches_quantized_weights_a
         _denoise_node()._run_diffusion(context)
 
     # 64x64 is 16 image tokens; the stubbed conditioning is 4 text tokens, in bf16.
-    activations = QwenImageDenoiseInvocation._estimate_working_memory(image_seq_len=16, text_seq_len=4, element_size=2)
-    assert loaded.model_on_device.call_args.kwargs["working_mem_bytes"] == activations + transient
+    estimate = loaded.model_on_device.call_args.kwargs["working_memory"]
+    assert (estimate.features["image_tokens"], estimate.features["text_tokens"]) == (16, 4)
+    assert estimate.features["dequant_transient_bytes"] == transient
     assert patching["force_sidecar_patching"] is sidecar
 
 
@@ -136,7 +138,7 @@ def test_the_text_encoder_reserves_the_dequant_transient_of_a_packed_encoder(mon
     context = MagicMock()
     context.models.load.return_value = loaded
     node = QwenImageTextEncoderInvocation.model_construct(
-        qwen_vl_encoder=SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace())
+        qwen_vl_encoder=SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[])
     )
 
     _, _, cleanup = node._load_cached_encoder(context)

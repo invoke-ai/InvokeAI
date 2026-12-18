@@ -1,29 +1,43 @@
 import type { GalleryImage } from '@features/gallery';
-import type { CanvasDocumentCapability, CanvasLayerCapability, LayerStackKind } from '@workbench/canvas-engine/api';
+import type {
+  CanvasDocumentContractV3,
+  CanvasNodeContract,
+  CanvasNodeInsertion,
+  CanvasLayerStackKind,
+  CanvasDocumentCapability,
+  CanvasLayerCapability,
+  LayerStackKind,
+} from '@workbench/canvas-engine/api';
 import type { CanvasImageRef, CanvasLayerContract } from '@workbench/canvas-engine/contracts';
 import type { CanvasProjectMutation } from '@workbench/canvasProjectMutations';
+import type { CanvasRecallPlan, CanvasRecallTarget } from '@workbench/image-actions/canvasRecall';
 import type { Project } from '@workbench/projectContracts';
 
 import { galleryImageUrls } from '@features/gallery/utility';
-import { getArchitectureCapabilitiesSnapshot } from '@features/generation/runtime';
 import {
   calculateNewSize,
   getGenerationDimensions,
   isArchitectureDescribed,
   normalizeGenerateWidgetValues,
 } from '@features/generation/settings';
+import { getArchitectureCapabilitiesSnapshot } from '@features/models/architecturesStore';
+import { createItemId } from '@platform/browser/randomUuid';
 import { mapWithConcurrency } from '@platform/core/concurrency';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
   registerAccountOwnedResource,
+  type AccountScope,
 } from '@platform/state/accountLifecycle';
 import {
+  advanceMaskFillColors,
   captureInsertionAnchor,
   createControlLayer,
   getDocumentLeaves,
   nextControlLayerName,
+  nextMaskFillColor,
 } from '@workbench/canvas-engine/api';
+import { hasPendingCanvasResults } from '@workbench/canvasStagingView';
 import {
   createEmptyPaintLayer,
   createInpaintMaskFromImage,
@@ -32,7 +46,6 @@ import {
   createRegionalGuidanceLayerWithRefImage,
   DEFAULT_INPAINT_MASK_FILL,
   nextInpaintMaskName,
-  nextRegionalGuidanceFillColor,
   nextRegionalGuidanceName,
 } from '@workbench/widgets/layers/layerOps';
 import { getSelectedModelBase } from '@workbench/widgets/layers/selectedModel';
@@ -40,6 +53,14 @@ import { getProjectWidgetValues } from '@workbench/widgetState';
 import { nextLayerName } from '@workbench/workbenchState';
 
 import { uploadCanvasImage } from './backend/canvasImages';
+import { getCanvasEngine } from './engineRegistry';
+
+/** Keep the legacy raster renderer out of Canvas startup and current-record recall. */
+export const prepareLegacyCanvasMetadata = async (
+  metadata: Record<string, unknown>,
+  owner: AccountScope,
+  isCurrent?: () => boolean
+) => (await import('./legacyCanvasMetadata')).convertLegacyCanvasMetadata(metadata, owner, isCurrent);
 
 export type GalleryCanvasImportDestination =
   | 'raster'
@@ -57,6 +78,8 @@ interface BuildLayerContext {
   bbox: Project['canvas']['document']['bbox'];
   existingLayers: readonly CanvasLayerContract[];
   modelBase: string | null;
+  colorOffset: number;
+  paletteLayers: readonly CanvasLayerContract[];
 }
 
 type LayerImage = CanvasImageRef | GalleryImage;
@@ -111,16 +134,21 @@ const buildLayer = (
       );
     case 'inpaint-mask':
       return createInpaintMaskFromImage({
-        fill: DEFAULT_INPAINT_MASK_FILL,
+        fill: {
+          ...DEFAULT_INPAINT_MASK_FILL,
+          color: nextMaskFillColor('inpaint_mask', context.colorOffset, context.paletteLayers),
+        },
         id,
         image: ref,
         name: nextInpaintMaskName(names),
         rect: context.bbox,
       });
     case 'regional-guidance': {
-      const regionalGuidanceCount = context.existingLayers.filter((layer) => layer.type === 'regional_guidance').length;
       return createRegionalGuidanceFromImage({
-        fill: { color: nextRegionalGuidanceFillColor(regionalGuidanceCount), style: 'solid' },
+        fill: {
+          color: nextMaskFillColor('regional_guidance', context.colorOffset, context.paletteLayers),
+          style: 'solid',
+        },
         id,
         image: ref,
         name: nextRegionalGuidanceName(names),
@@ -128,10 +156,9 @@ const buildLayer = (
       });
     }
     case 'regional-reference': {
-      const regionalGuidanceCount = context.existingLayers.filter((layer) => layer.type === 'regional_guidance').length;
       const layer = createRegionalGuidanceLayerWithRefImage(
         nextRegionalGuidanceName(names),
-        regionalGuidanceCount,
+        nextMaskFillColor('regional_guidance', context.colorOffset, context.paletteLayers),
         context.modelBase,
         id
       );
@@ -157,11 +184,14 @@ const buildLayers = (
 ): CanvasLayerContract[] => {
   const layers: CanvasLayerContract[] = [];
   const modelBase = getSelectedModelBase(project);
+  const paletteLayers = getDocumentLeaves(project.canvas.document);
   for (const image of images) {
     layers.push(
       buildLayer(image, destination, {
         bbox: project.canvas.document.bbox,
-        existingLayers: [...getDocumentLeaves(project.canvas.document), ...layers],
+        colorOffset: layers.length,
+        existingLayers: [...paletteLayers, ...layers],
+        paletteLayers,
         modelBase,
       })
     );
@@ -194,7 +224,12 @@ const resizeImages = async (
       const blob = await response.blob();
 
       signal.throwIfAborted();
-      const resizeTo = calculateNewSize(image.width / image.height, dimensions.optimal ** 2, dimensions.grid);
+      const resizeTo = calculateNewSize(
+        image.width / image.height,
+        dimensions.optimal ** 2,
+        dimensions.grid,
+        dimensions.max
+      );
       const uploaded = await uploadImage(blob, {
         fileName: image.imageName,
         imageCategory: 'other',
@@ -335,12 +370,135 @@ export const importGalleryImagesToCanvas = async (options: {
       if (committed.status !== 'committed') {
         return { status: 'blocked' };
       }
-    } else {
-      // Without a live canvas session, import through ingestion.
-      applyCanvasMutation(project.id, forward);
+    } else if (applyCanvasMutation(project.id, forward) === false) {
+      // Without a live canvas session, import through ingestion; `false` means the project refused the layers.
+      return { status: 'blocked' };
+    }
+    const layerKind = layers[0]?.type;
+    if (layerKind === 'inpaint_mask' || layerKind === 'regional_guidance') {
+      advanceMaskFillColors(layerKind, layers.length);
     }
     return { failedImageNames, layerIds: layers.map((layer) => layer.id), status: 'imported' };
   } finally {
     activeImports.delete(importKey);
   }
+};
+
+/** Commit synchronously only to the captured project/document. Preserve replaced work in the existing restore-point UI. */
+export const commitCanvasRecall = ({
+  plan,
+  target,
+  expectedDocument,
+  append = false,
+  restorePointName,
+}: {
+  plan: CanvasRecallPlan;
+  target: CanvasRecallTarget;
+  expectedDocument: CanvasDocumentContractV3;
+  append?: boolean;
+  restorePointName: string;
+}): boolean => {
+  const project = target.getProject();
+  if (!project || project.id !== target.projectId || project.canvas.document !== expectedDocument) {
+    plan.problems.push('canvas-changed');
+    return false;
+  }
+  const engine = getCanvasEngine(target.projectId);
+  if (engine?.interaction.get('documentEditingLocked')) {
+    plan.problems.push('canvas-busy');
+    return false;
+  }
+  let applied = false;
+  if (plan.document) {
+    const document = structuredClone(plan.document);
+    if (plan.fitControlsToFrame) {
+      const frame = project.canvas.document.bbox;
+      for (const control of document.stacks.control) {
+        if (control.type === 'control' && control.source.type === 'image') {
+          control.transform = {
+            x: frame.x,
+            y: frame.y,
+            rotation: 0,
+            scaleX: frame.width / control.source.image.width,
+            scaleY: frame.height / control.source.image.height,
+          };
+        }
+      }
+    }
+    // Fresh ids avoid collisions in partial/append recalls and old engine caches on wholesale replacement.
+    const remappedIds = new Map<string, string>();
+    const remap = (nodes: CanvasNodeContract[]): void => {
+      for (const node of nodes) {
+        const newId = createItemId('recalled-layer');
+        remappedIds.set(node.id, newId);
+        node.id = newId;
+        if (node.type === 'group') {
+          remap(node.children);
+        }
+      }
+    };
+    Object.values(document.stacks).forEach(remap);
+    document.selectedLayerId = remappedIds.get(document.selectedLayerId ?? '') ?? null;
+    if (hasPendingCanvasResults(project.canvas, project.queue.items)) {
+      plan.partial = true;
+      plan.problems.push('canvas-pending-results');
+    }
+    if (plan.controlsOnly && !append && !plan.partial) {
+      document.stacks = { ...project.canvas.document.stacks, control: document.stacks.control };
+      document.width = project.canvas.document.width;
+      document.height = project.canvas.document.height;
+      document.bbox = project.canvas.document.bbox;
+      document.background = project.canvas.document.background;
+      document.selectedLayerId = project.canvas.document.selectedLayerId;
+    }
+    if (append || plan.partial) {
+      const add: CanvasNodeInsertion[] = Object.entries(document.stacks).map(([stack, nodes]) => ({
+        nodes,
+        anchor: {
+          projectId: target.projectId,
+          stack: stack as CanvasLayerStackKind,
+          parentPath: [],
+          beforeId: null,
+          afterId: null,
+          capturedEditRevision: engine?.document.getEditRevision() ?? 0,
+        },
+      }));
+      const forward: CanvasProjectMutation = { type: 'applyCanvasLayerStackMutation', add, enabledUpdates: [] };
+      const inverse: CanvasProjectMutation = {
+        type: 'applyCanvasLayerStackMutation',
+        removeIds: add.flatMap((insertion) => insertion.nodes.map((node) => node.id)),
+        enabledUpdates: [],
+        selectedLayerId: expectedDocument.selectedLayerId,
+      };
+      const hasAdditions = add.some((insertion) => insertion.nodes.length > 0);
+      applied =
+        hasAdditions &&
+        (engine
+          ? engine.layers.commitStructural(restorePointName, forward, inverse).status === 'committed'
+          : target.commands.canvas.apply(target.projectId, forward));
+      if (hasAdditions && !applied) {
+        plan.problems.push('canvas-limit');
+      }
+    } else {
+      const snapshotId = createItemId('canvas-recall');
+      target.commands.canvas.apply(target.projectId, {
+        type: 'saveCanvasSnapshot',
+        id: snapshotId,
+        name: restorePointName,
+        createdAt: new Date().toISOString(),
+      });
+      applied = engine
+        ? engine.document.replaceDocument(document)
+        : target.commands.canvas.apply(target.projectId, { type: 'replaceCanvasDocument', document });
+      if (!applied) {
+        target.commands.canvas.apply(target.projectId, { type: 'deleteCanvasSnapshot', snapshotId });
+        plan.problems.push('canvas-busy');
+      }
+    }
+  }
+  if (Object.keys(plan.settings).length > 0) {
+    target.commands.widgets.patchValues('canvas', plan.settings, target.projectId);
+    applied = true;
+  }
+  return applied;
 };

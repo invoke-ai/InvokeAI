@@ -16,13 +16,8 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '@xyflow/react/dist/style.css';
 
-/**
- * Model preset application by replacing region ids while preserving merged widget instances for keep-alive
- * resolution.
- */
 const keepAliveMocks = vi.hoisted(() => {
   const icon = () => null;
-  // Use settled resources so center icons read synchronously without suspending.
   const loadedImplementation = () => {
     const promise: Promise<object> & { status?: string; value?: object } = Promise.resolve({});
 
@@ -286,8 +281,7 @@ vi.mock('@workbench/widget-frame', () => {
   );
 
   return {
-    // Loading state is not what this suite measures; the real component would
-    // suspend on a chunk that does not exist under the mocked registry.
+    MissingWidgetFrame: () => null,
     WidgetIdentityIcon: () => <Box boxSize="3.5" />,
     WidgetChromeSlotById: () => null,
     WidgetRendererById: ({ instanceId }: { instanceId: string }) => (
@@ -306,6 +300,7 @@ vi.mock('@workbench/widget-frame', () => {
 });
 
 import { CenterArea } from './CenterArea';
+import { RightPanel } from './Panels';
 
 const i18n = createInstance();
 void i18n.use(initReactI18next).init({
@@ -351,6 +346,30 @@ const renderCenterArea = async () => {
   };
 };
 
+const renderRightPanel = async (isShown: boolean) => {
+  host = document.createElement('div');
+  host.style.cssText = 'display:flex;height:320px;width:320px;';
+  document.body.append(host);
+  root = createRoot(host);
+
+  const setShown = async (nextIsShown: boolean) => {
+    await act(async () => {
+      root?.render(
+        <I18nextProvider i18n={i18n}>
+          <ChakraProvider value={system}>
+            <RightPanel instanceId="layers" isShown={nextIsShown} />
+          </ChakraProvider>
+        </I18nextProvider>
+      );
+      await Promise.resolve();
+    });
+  };
+
+  await setShown(isShown);
+
+  return { setShown };
+};
+
 const centerWidget = (instanceId: string) =>
   host?.querySelector<HTMLElement>(`[data-hotkey-widget-instance-id="${instanceId}"]`) ?? null;
 
@@ -378,7 +397,6 @@ describe('preset switch keep-alive', () => {
 
     await setActiveInstanceId('workflow:center');
 
-    // Still in the DOM, still the same element, and hidden rather than destroyed.
     expect(centerWidget('canvas')).toBe(canvasNode);
     expect(getComputedStyle(canvasNode).display).toBe('none');
     expect(getComputedStyle(centerWidget('workflow:center') as Element).display).not.toBe('none');
@@ -556,7 +574,6 @@ describe('preset switch keep-alive', () => {
     const hiddenCanvas = centerWidget('canvas');
 
     expect(hiddenCanvas).not.toBeNull();
-    // display:none removes hidden views from accessibility, hit testing, and sequential focus.
     expect(hiddenCanvas?.getClientRects().length).toBe(0);
   });
 
@@ -566,12 +583,10 @@ describe('preset switch keep-alive', () => {
     await setActiveInstanceId('preview');
     await setActiveInstanceId('workflow:center');
 
-    // Kept and hidden while the right rail shows something else.
     expect(centerWidget('preview')).not.toBeNull();
 
     await setRightInstanceId('preview');
 
-    // A live rail placement must evict the hidden center copy to avoid mounting one instance twice.
     expect(centerWidget('preview')).toBeNull();
   });
 
@@ -583,8 +598,6 @@ describe('preset switch keep-alive', () => {
 
     await setProjectId('project-b');
 
-    // Instance ids repeat across projects, so a kept id would resolve to a real
-    // instance of the new project carrying the old project's local state.
     expect(centerWidget('workflow:center')).toBeNull();
     expect(centerWidget('canvas')).not.toBeNull();
   });
@@ -606,5 +619,30 @@ describe('preset switch keep-alive', () => {
     const chrome = host?.querySelector<HTMLElement>('[data-hotkey-widget-region="center"]');
 
     expect(chrome?.dataset.hotkeyWidgetInstanceId).toBe('workflow:center');
+  });
+});
+
+describe('panel collapse keep-alive', () => {
+  it('mounts nothing for a panel that has never been shown', async () => {
+    await renderRightPanel(false);
+
+    expect(centerWidget('layers')).toBeNull();
+  });
+
+  it('keeps a collapsed panel widget mounted and hidden, and reuses it on reopen', async () => {
+    const { setShown } = await renderRightPanel(true);
+    const layersNode = centerWidget('layers');
+
+    expect(layersNode).not.toBeNull();
+
+    await setShown(false);
+
+    expect(centerWidget('layers')).toBe(layersNode);
+    expect(layersNode?.getClientRects().length).toBe(0);
+
+    await setShown(true);
+
+    expect(centerWidget('layers')).toBe(layersNode);
+    expect(layersNode?.getClientRects().length).toBeGreaterThan(0);
   });
 });

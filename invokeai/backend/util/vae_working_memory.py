@@ -10,7 +10,7 @@ from diffusers.models.autoencoders.autoencoder_kl_wan import AutoencoderKLWan
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
-from invokeai.backend.util import wddm
+from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
@@ -29,48 +29,19 @@ VAE_PRETILE_VRAM_FRACTION = 0.9
 def should_pretile_vae_decode(
     device: torch.device, full_decode_bytes: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
 ) -> bool:
-    """Whether a decode should be tiled up front because its untiled working memory would claim more than
-    ``vram_fraction`` of the memory ``device`` will keep resident.
+    """Whether a decode should be tiled up front because its untiled working memory exceeds a share of the memory
+    budget available to ``device``.
 
     Waiting for an out-of-memory error does not work everywhere: on Windows, drivers page an allocation that does not
     fit into system memory instead of failing it (always for ROCm, by default for NVIDIA's sysmem fallback), and the
     decode just runs very slowly. ``device`` is where the VAE runs: a ``cpu_only`` VAE (and MPS, sharing system
     memory) is never tiled on these grounds.
 
-    On Windows the ceiling is the video-memory budget rather than the card's nameplate total -- the budget is the point
-    past which Windows pages this process out. With one correction: a budget *below* what this process keeps resident is
-    Windows asking it to trim itself, and the cache does exactly that to honour the reservation, so the ceiling is then
-    that residency. Measured on an RX 9060 XT (16 GB): with Invoke holding 12 GiB and nothing else on the card the
-    budget read 7.62 GiB, and comparing against that tiled a 7.0 GiB decode that fits, changing output that had been
-    pixel-identical.
-
-    Residency, not ``CurrentUsage``: that also counts what Windows has already paged out, which a foreign process forces
-    exactly when the budget carries its pressure (next to an 8 GiB holder the budget stepped down to 7.58 GiB while our
-    ``CurrentUsage`` kept growing past our 7.70 GiB in VRAM). So the override is ``CurrentUsage`` minus this process's
-    paged bytes, and where either is unknown -- ``CurrentUsage`` beyond the card, or no counter reading -- the budget
-    alone decides (so a transient counter failure can tile a decode that the next run leaves untiled).
-
-    Known limit: the budget reacts to a foreign process only once this process grows into the memory it holds -- it
-    stays at 15.09 GiB next to an 8 GiB holder while Invoke holds little -- torch's free figure ignores other processes,
-    and the adapter-wide performance counter contradicts itself between processes (15.66 GiB read from the holding
-    process against 0.18 GiB from another, same instance, same instant). A decode sized before that point can still
-    page, and the end-of-session paging warning is what surfaces it.
+    Use the resident budget before committing to an untiled pass. Tiling a frame that would
+    fit can change its output, so the estimator and the configured fraction still decide here.
     """
-    if device.type == "cuda":
-        total_bytes = torch.cuda.get_device_properties(device).total_memory
-        local = wddm.local_video_memory(device)
-        if local is not None:
-            budget_bytes, usage_bytes = local
-            ceiling_bytes = budget_bytes
-            paged = wddm.paged_bytes(device) if usage_bytes is not None else None
-            if paged is not None:
-                ceiling_bytes = max(budget_bytes, usage_bytes - paged)
-            total_bytes = min(total_bytes, ceiling_bytes)
-    elif device.type == "xpu":
-        total_bytes = torch.xpu.get_device_properties(device).total_memory
-    else:
-        return False
-    if full_decode_bytes <= vram_fraction * total_bytes:
+    total_bytes = execution_capacity_bytes(device, purpose="vae_pretile")
+    if total_bytes is None or full_decode_bytes <= vram_fraction * total_bytes:
         return False
     InvokeAILogger.get_logger(__name__).debug(
         f"Decoding in tiles: an untiled decode would need ~{full_decode_bytes / 2**30:.1f} GiB of working memory, more "
@@ -221,15 +192,15 @@ def dtype_name(dtype: torch.dtype) -> str:
     return name
 
 
-def _compute_dtype(vae: torch.nn.Module) -> torch.dtype:
-    """The dtype a VAE no node casts computes in.
+def vae_compute_dtype(vae: torch.nn.Module) -> torch.dtype:
+    """The dtype a VAE computes in: what the nodes cast its input to, and what the estimators price it at.
 
     An SDNQ VAE computes in its packed weights' `compute_dtype`: they dequantize to it, and the layer casts every other
     operand to it, an fp32 bias included. Otherwise it is that of the first floating-point parameter wider than a byte:
     narrower weights (fp8 storage) are what a layer dequantizes from, not what its activations are.
 
-    A packed parameter's `compute_dtype` wins over any floating-point one, so an SDNQ VAE that kept whole layers
-    unquantized in fp32 would be priced below its real cost; that case is not verified for the shipped SDNQ VAEs.
+    A packed parameter's `compute_dtype` wins over any floating-point one. That holds because the SDNQ VAE loaders cast
+    the parameters they leave unpacked to the same dtype (`cast_unpacked_floats`), so no layer is left in another one.
     """
     first_wide_float: torch.dtype | None = None
     for param in vae.parameters():
@@ -481,9 +452,9 @@ def _peak_of_two_phases(
 
     Where a max model is weakest is the crossover, where the two terms are near-equal and whatever overlap exists is
     no longer hidden. There is exactly one measured point like that: a 768px encode with cuDNN's linear coefficient and
-    a materializing kernel measures 1.80GB against a 1.35GB max. It is not reachable as a shortfall, because the cache
-    floors every reservation at `device_working_mem_gb` (3GB by default, see `ModelCache._get_vram_available`) and the
-    whole crossover region sits under that floor. On the builds that really do materialize -- gfx1100 and gfx1201 --
+    a materializing kernel measures 1.80GB against a 1.35GB max. `MemoryManager._working_mem_reserve` floors each
+    reservation at `device_working_mem_gb` (3 GiB by default), which covers the whole crossover region with the default
+    setting. On the builds that really do materialize -- gfx1100 and gfx1201 --
     the MIOpen coefficient keeps the linear term above the score term across the measured range, so the crossover does
     not arise there at all.
 
@@ -644,7 +615,7 @@ def _single_pass_features(
     latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1
     height = latent_scale_factor_for_operation * image_tensor.shape[-2]
     width = latent_scale_factor_for_operation * image_tensor.shape[-1]
-    dtype = _compute_dtype(vae)
+    dtype = vae_compute_dtype(vae)
     return {
         "operation": operation,
         "height": height,
@@ -691,7 +662,7 @@ def estimate_vae_working_memory_cogview4(
         "operation": operation,
         "height": latent_scale_factor_for_operation * image_tensor.shape[-2],
         "width": latent_scale_factor_for_operation * image_tensor.shape[-1],
-        "dtype": dtype_name(_compute_dtype(vae)),
+        "dtype": dtype_name(vae_compute_dtype(vae)),
     }
     return _estimate(VAE_COGVIEW4_SPEC, features, device)
 
@@ -708,8 +679,8 @@ def _flux_terms(features: Mapping[str, FeatureValue], values: Mapping[str, float
     return _peak_of_two_phases(convolutions, cast(int, features["score_matrix_bytes"]))
 
 
-# The FLUX.1 loaders avoid fp16, which this autoencoder is broken in, except one: an SDNQ VAE folder loads through the
-# generic VAE loader and computes in the configured precision, which `auto` makes fp16 on CUDA.
+# The FLUX.1 loaders avoid fp16, which this autoencoder is broken in, an SDNQ VAE folder included. The one way fp16
+# reaches `vae.flux` is Z-Image's `choose_bfloat16_safe_dtype` fallback on a device without bf16.
 VAE_FLUX_SPEC = register(
     EstimatorSpec(
         id="vae.flux",
@@ -750,7 +721,7 @@ def estimate_vae_working_memory_flux(
     backend's coefficients. Defaults to the session device.
     """
     latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1
-    dtype = _compute_dtype(vae)
+    dtype = vae_compute_dtype(vae)
     device = device if device is not None else TorchDevice.choose_torch_device()
     batch_size = image_tensor.shape[0] if image_tensor.dim() >= 4 else 1
 
@@ -836,7 +807,7 @@ def flux2_vae_attention_materializes(image_tensor: torch.Tensor, vae: Autoencode
     return (
         sdpa_score_matrix_bytes(
             device=device,
-            dtype=next(vae.parameters()).dtype,
+            dtype=vae_compute_dtype(vae),
             num_heads=_FLUX2_VAE_MID_BLOCK_HEADS,
             head_dim=_FLUX2_VAE_MID_BLOCK_HEAD_DIM,
             seq_len=seq_len,
@@ -898,7 +869,7 @@ def estimate_vae_working_memory_flux2(
     bound. The score matrix is shaped (batch, heads, S, S), so it scales the same way. The encode
     call sites all pass batch 1 today; the shared estimator does not assume it.
     """
-    dtype = _compute_dtype(vae)
+    dtype = vae_compute_dtype(vae)
     device = device if device is not None else TorchDevice.choose_torch_device()
     batch_size = image_tensor.shape[0] if image_tensor.dim() >= 4 else 1
     latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1

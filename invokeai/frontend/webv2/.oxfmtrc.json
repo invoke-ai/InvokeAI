@@ -16,8 +16,10 @@
     "src/features/generation/core/__snapshots__/flux3LayoutCanvasGraphs.json",
     "src/features/video/core/__snapshots__/videoGraphNodeTypes.json",
     "src/features/upscale/core/__snapshots__/upscaleGraphNodeTypes.json",
+    "src/workbench/__snapshots__/utilityGraphNodeTypes.json",
     "src/features/upscale/core/__snapshots__/upscaleIndexClippedStarts.json",
-    "src/features/generation/core/__fixtures__/architectureCapabilities.json"
+    "src/features/models/core/__fixtures__/architectureCapabilities.json",
+    "src/workbench/palette/docsSearchIndex.json"
   ],
   "printWidth": 120,
   "semi": true,

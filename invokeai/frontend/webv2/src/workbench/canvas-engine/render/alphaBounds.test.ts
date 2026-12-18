@@ -4,14 +4,12 @@ import { isEmpty } from '@workbench/canvas-engine/math/rect';
 import { alphaBounds, hasVisiblePixels } from '@workbench/canvas-engine/render/alphaBounds';
 import { describe, expect, it } from 'vitest';
 
-/** A transparent RGBA buffer of the given size. */
 const buffer = (width: number, height: number): AlphaPixels & { data: Uint8ClampedArray } => ({
   data: new Uint8ClampedArray(Math.max(0, width * height * 4)),
   height,
   width,
 });
 
-/** Sets one pixel's alpha (and, unless told otherwise, leaves RGB at zero). */
 const setAlpha = (pixels: AlphaPixels, x: number, y: number, alpha: number): void => {
   pixels.data[(y * pixels.width + x) * 4 + 3] = alpha;
 };
@@ -69,7 +67,6 @@ describe('alphaBounds', () => {
   });
 
   it('finds the rightmost pixel even when a later row is narrower', () => {
-    // Later rows may increase maxX but never decrease it.
     const pixels = buffer(10, 3);
     setAlpha(pixels, 1, 0, 255);
     setAlpha(pixels, 6, 0, 255);
@@ -100,6 +97,46 @@ describe('alphaBounds', () => {
     const pixels: AlphaPixels = { data: new Uint8ClampedArray(4 * 4 * 4 + 64), height: 4, width: 4 };
     pixels.data.fill(255, 4 * 4 * 4);
     expect(isEmpty(alphaBounds(pixels))).toBe(true);
+  });
+
+  it('matches a whole-buffer reference scan on random sparse buffers, word-aligned or not', () => {
+    let seed = 7;
+    const random = (limit: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % limit;
+    };
+    for (let trial = 0; trial < 400; trial += 1) {
+      const width = 1 + random(24);
+      const height = 1 + random(24);
+      const shift = trial % 2;
+      const data = new Uint8ClampedArray(width * height * 4 + shift).subarray(shift);
+      for (let dot = random(6); dot > 0; dot -= 1) {
+        data[random(width * height) * 4 + 3] = 1 + random(255);
+      }
+      let reference = { maxX: -1, maxY: -1, minX: width, minY: height };
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          if (data[(y * width + x) * 4 + 3] !== 0) {
+            reference = {
+              maxX: Math.max(reference.maxX, x),
+              maxY: Math.max(reference.maxY, y),
+              minX: Math.min(reference.minX, x),
+              minY: Math.min(reference.minY, y),
+            };
+          }
+        }
+      }
+      const expected =
+        reference.maxX < 0
+          ? { height: 0, width: 0, x: 0, y: 0 }
+          : {
+              height: reference.maxY - reference.minY + 1,
+              width: reference.maxX - reference.minX + 1,
+              x: reference.minX,
+              y: reference.minY,
+            };
+      expect(alphaBounds({ data, height, width })).toEqual(expected);
+    }
   });
 });
 

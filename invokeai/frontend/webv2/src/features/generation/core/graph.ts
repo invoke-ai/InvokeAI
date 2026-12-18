@@ -7,6 +7,7 @@ import type {
 
 import { SEED_MAX } from '@platform/core/seed';
 
+import type { FamilyGraph, FamilyPipeline, FamilyPipelineInput } from './familyGraph';
 import type {
   CompiledGenerateGraph,
   ComponentModelConfig,
@@ -22,6 +23,7 @@ import {
   getExternalModeReason,
   getExternalProviderNodeType,
   getFlux2ComponentSource,
+  getFlux2StandaloneEncoder,
   getGenerationDimensions,
   getGenerationValidationReasons,
   isStrengthOnlyIPAdapterBase,
@@ -34,11 +36,16 @@ import {
   isBundledFlux2Main,
   isBundledMainForBase,
   isErnieImageMistralEncoder,
-  isFlux2MistralEncoder,
-  isFlux2Qwen3EncoderForModel,
+  isGgufQwen3Vl4bEncoder,
+  isGgufQwen3Vl8bEncoder,
+  isQwen3Vl4bVisionTower,
   isQwen3Vl8bEncoder,
+  isQwen3Vl8bVisionTower,
+  isMiniMaxH3ImageEncoder,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
+  isVisionTextLlm,
+  hasWanLowNoiseSlot,
   isSelfContainedSDNQFlux1Pipeline,
   isVaeCompatibleWithGenerateModel,
   isZImageQwen3Encoder,
@@ -57,23 +64,26 @@ import {
   addOutputPostprocessors,
   createId,
   getActiveCompatibleLoras,
+  hasDistinctWanLowNoiseWeight,
   toModelIdentifier,
   toGraphContract,
 } from './graphBuilder';
 import { addKrea2ConditioningEnhancers } from './krea2Conditioning';
-import { addPidDecode, getPidDenoiseSize, getPidMetadata, isPidDecodeNodeType, shouldUsePidDecode } from './pidGraph';
+import { getMiniMaxH3ImageCanvasSize } from './minimaxH3ImageCanvas';
+import { addPidDecode, getPidDenoiseSize, getPidMetadata, shouldUsePidDecode } from './pidGraph';
 import { getCompelPromptNodeType } from './prompt/compel';
 import { getEffectiveReferenceImage, getEnabledReferenceImages } from './referenceImage';
 import { getActiveRefiner, getBaseDenoisingRange } from './sdxlRefiner';
 import { addSDXLRefinerStage, getRefinerMetadata } from './sdxlRefinerGraph';
+import { getEffectiveIdeogram4Sampling } from './settings';
 
 const getCompatibleComponentSource = (
-  settings: GenerateSettings,
+  settings: Pick<GenerateSettings, 'componentSourceModel'>,
   model: MainModelConfig
 ): MainModelConfig | undefined => getCompatibleDiffusersComponentSource(model, settings.componentSourceModel);
 
 // The picker's rule, not a copy of it: a base list here once dropped a VAE the picker offered.
-const getCompatibleVae = (settings: GenerateSettings, model: MainModelConfig) =>
+const getCompatibleVae = (settings: Pick<GenerateSettings, 'vae'>, model: MainModelConfig) =>
   settings.vae && isVaeCompatibleWithGenerateModel(model, settings.vae) ? settings.vae : null;
 
 /** Filter stale optional selections that required-slot validation skips. */
@@ -82,31 +92,28 @@ const getCompatibleComponent = (
   filter: GenerateComponentFilter
 ): ComponentModelConfig | null => (component && filter(component) ? component : null);
 
+/** FLUX.3 and MOSS-Image denoise in the FLUX.2 VAE's raw latent layout, so they encode with it too. */
+const FLUX2_ENCODE_TYPE = 'flux2_vae_encode';
+/** Qwen-Image's VAE encode; Krea-2 shares the Qwen-Image VAE. Canvas and reference-image encodes use it alike. */
+const QWEN_IMAGE_ENCODE_TYPE = 'qwen_image_i2l';
+const QWEN_IMAGE_2_1_ENCODE_TYPE = 'qwen_image_2_1_i2l';
+const MINIMAX_H3_IMAGE_ENCODE_TYPE = 'minimax_h3_image_i2l';
+/** The denoise's fixed schedule; the metadata records it where other families record their steps. */
+const MINIMAX_H3_IMAGE_STEPS = 6;
+
 const toImageField = (image: GenerateReferenceImageAsset) => ({
   image_name: getEffectiveReferenceImage(image).image_name,
 });
 
-const addReferenceImageMetadata = (
-  graph: BackendGraphContract,
-  outputNode: BackendInvocationContract,
-  settings: GenerateSettings
-) => {
-  const enabled = settings.referenceImages.filter(
-    (referenceImage) => referenceImage.isEnabled && referenceImage.config.image
-  );
-
-  if (enabled.length === 0) {
-    return;
-  }
-
+/** Recorded even when empty, on the `core_metadata` node `addMetadata` added: an empty list tells recall to clear. */
+const addReferenceImageMetadata = (graph: BackendGraphContract, settings: GenerateSettings) => {
   const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
 
   if (metadata) {
-    metadata.ref_images = enabled;
-    return;
+    metadata.ref_images = settings.referenceImages.filter(
+      (referenceImage) => referenceImage.isEnabled && referenceImage.config.image
+    );
   }
-
-  outputNode.ref_images = enabled;
 };
 
 const addIPAdapterReferenceImages = (
@@ -114,7 +121,7 @@ const addIPAdapterReferenceImages = (
   settings: GenerateSettings,
   model: MainModelConfig,
   denoise: BackendInvocationContract
-) => {
+): BackendInvocationContract | null => {
   const strengthOnly = isStrengthOnlyIPAdapterBase(model.base);
   // Anima drops a strength-0 adapter anyway; sending one would still encode the image, or install the encoder.
   const refs = getEnabledReferenceImages(settings.referenceImages, 'ip_adapter').filter(
@@ -122,7 +129,7 @@ const addIPAdapterReferenceImages = (
   );
 
   if (refs.length === 0) {
-    return;
+    return null;
   }
 
   const collector = addNode(graph, { id: createId('ip_adapter_collector'), type: 'collect' });
@@ -140,7 +147,6 @@ const addIPAdapterReferenceImages = (
       image: toImageField(image),
       ip_adapter_model: adapterModel,
     };
-    // Anima's adapter brings its own SigLIP2 encoder and has no method: it takes a strength alone.
     const node = strengthOnly
       ? addNode(graph, { ...shared, id: createId('anima_ip_adapter'), strength: weight, type: 'anima_ip_adapter' })
       : addNode(graph, {
@@ -156,9 +162,10 @@ const addIPAdapterReferenceImages = (
   }
 
   addEdge(graph, collector, 'collection', denoise, 'ip_adapter');
+  return collector;
 };
 
-const FLUX_REDUX_INFLUENCE = {
+export const FLUX_REDUX_INFLUENCE = {
   lowest: { downsampling_factor: 5, weight: 1 },
   low: { downsampling_factor: 4, weight: 1 },
   medium: { downsampling_factor: 3, weight: 1 },
@@ -171,13 +178,13 @@ const addFluxReduxReferenceImages = (
   settings: GenerateSettings,
   model: MainModelConfig,
   denoise: BackendInvocationContract
-) => {
+): BackendInvocationContract | null => {
   const refs = getEnabledReferenceImages(settings.referenceImages, 'flux_redux').filter(
     (ref) => ref.config.model?.base === model.base
   );
 
   if (refs.length === 0) {
-    return;
+    return null;
   }
 
   const collector = addNode(graph, { id: createId('flux_redux_collector'), type: 'collect' });
@@ -201,6 +208,7 @@ const addFluxReduxReferenceImages = (
   }
 
   addEdge(graph, collector, 'collection', denoise, 'redux_conditioning');
+  return collector;
 };
 
 const addFluxKontextReferenceImages = (
@@ -208,11 +216,11 @@ const addFluxKontextReferenceImages = (
   settings: GenerateSettings,
   denoise: BackendInvocationContract,
   type: 'flux2_reference_image' | 'flux_kontext_reference_image'
-) => {
+): BackendInvocationContract | null => {
   const refs = getEnabledReferenceImages(settings.referenceImages, type);
 
   if (refs.length === 0) {
-    return;
+    return null;
   }
 
   let prevCollect: BackendInvocationContract | null = null;
@@ -244,9 +252,14 @@ const addFluxKontextReferenceImages = (
   if (prevCollect) {
     addEdge(graph, prevCollect, 'collection', denoise, 'kontext_conditioning');
   }
+
+  return prevCollect;
 };
 
-const getDiffusersSource = (settings: GenerateSettings, model: MainModelConfig): MainModelConfig | undefined =>
+const getDiffusersSource = (
+  settings: Pick<GenerateSettings, 'componentSourceModel'>,
+  model: MainModelConfig
+): MainModelConfig | undefined =>
   getCompatibleComponentSource(settings, model) ?? (isBundledMainForBase(model.base)(model) ? model : undefined);
 
 const requireComponent = <T extends ComponentModelConfig | null>(value: T, label: string): NonNullable<T> => {
@@ -320,19 +333,280 @@ export const addTransformerLoraCollectionLoader = (
   return loader;
 };
 
-const buildSDGraph = (
+/**
+ * Use `wan_lora_collection_loader` for ordinary untargeted LoRA sets; when any active LoRA carries a recalled Wan
+ * expert target or differing low-noise weight, chain `wan_lora_loader` nodes to preserve exact per-expert targeting.
+ */
+export const addWanLoraLoaders = (
+  graph: BackendGraphContract,
+  loras: GenerateLora[],
+  modelLoader: BackendInvocationContract,
+  model: Pick<MainModelConfig, 'variant'> | null | undefined
+): BackendInvocationContract => {
+  if (loras.every((lora) => lora.target === undefined && lora.lowNoiseWeight === undefined)) {
+    return addTransformerLoraCollectionLoader(graph, loras, 'wan_lora_collection_loader', modelLoader, ['transformer']);
+  }
+
+  let source = modelLoader;
+
+  for (const lora of loras) {
+    const loraModel = toModelIdentifier(lora.model);
+
+    if (hasDistinctWanLowNoiseWeight(lora, model)) {
+      const highLoader = addNode(graph, {
+        id: createId('wan_lora_loader'),
+        lora: loraModel,
+        target: 'high',
+        type: 'wan_lora_loader',
+        weight: lora.weight,
+      });
+      addEdge(graph, source, 'transformer', highLoader, 'transformer');
+
+      const lowLoader = addNode(graph, {
+        id: createId('wan_lora_loader'),
+        lora: loraModel,
+        target: 'low',
+        type: 'wan_lora_loader',
+        weight: lora.lowNoiseWeight,
+      });
+      addEdge(graph, highLoader, 'transformer', lowLoader, 'transformer');
+      source = lowLoader;
+    } else {
+      const loader = addNode(graph, {
+        id: createId('wan_lora_loader'),
+        lora: loraModel,
+        target: lora.target ?? 'auto',
+        type: 'wan_lora_loader',
+        weight: lora.weight,
+      });
+      addEdge(graph, source, 'transformer', loader, 'transformer');
+      source = loader;
+    }
+  }
+
+  return source;
+};
+
+type GenerateGraphBuilder = (
   settings: GenerateSettings,
   model: MainModelConfig,
   outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+  projectSettings: GenerationProjectSettings,
+  /** Canvas sizes the frame itself and resizes the result to the bbox, so the builder must not grow it again. */
+  options?: { sizeIsFinal?: boolean }
+) => FamilyGraph;
+
+/** What a decode hook is handed: the latents to decode, the VAE and what PiD conditions its decode on. */
+interface DecodeSources {
+  denoise: BackendInvocationContract;
+  positivePrompt: BackendInvocationContract;
+  seed: BackendInvocationContract;
+  vaeSource?: BackendInvocationContract;
+  vaeField?: string;
+}
+
+/** Builds the decode in place of the plain VAE decode and returns the result node. */
+type DecodeBuilder = (graph: BackendGraphContract, sources: DecodeSources) => BackendInvocationContract;
+
+/** Generate-only hooks: splices run inside the pipeline; the rest keep Generate's edge order, which collects follow. */
+interface PipelineExtras {
+  /** Literal fields the denoise node gains: FLUX DyPE, a schedule shift, MOSS-Image's skip layers, HiDiffusion. */
+  denoiseFields?: Record<string, unknown>;
+  /** The decode Generate builds instead of the VAE decode: PiD. */
+  decode?: DecodeBuilder;
+}
+
+/** Positive conditioning passed through Generate's enhancers on its way to the collector. */
+type ConditioningHook = (
+  graph: BackendGraphContract,
+  conditioning: BackendInvocationContract,
+  seed: BackendInvocationContract
+) => BackendInvocationContract;
+
+const addPromptAndSeedNodes = (graph: BackendGraphContract) => ({
+  negativePrompt: addNode(graph, { id: 'negative_prompt', type: 'string' }),
+  positivePrompt: addNode(graph, { id: 'positive_prompt', type: 'string' }),
+  seed: addNode(graph, { id: 'seed', type: 'integer' }),
+});
+
+const addImageOutputNode = (graph: BackendGraphContract, type: string, outputIsIntermediate: boolean) =>
+  addNode(graph, { id: 'canvas_output', is_intermediate: outputIsIntermediate, type, use_cache: false });
+
+/** A pipeline's output node without its edges, for families that wire it as they go. */
+const addPipelineOutputNode = (
+  graph: BackendGraphContract,
+  input: FamilyPipelineInput,
+  type: string,
+  { tiles }: { tiles: boolean }
+) =>
+  addNode(graph, {
+    id: input.output.id,
+    is_intermediate: input.output.isIntermediate,
+    type,
+    use_cache: false,
+    ...(tiles ? vaeTilingFields(input) : {}),
+  });
+
+/** The switch a VAE node with tiling takes, when the input asks for it. */
+const vaeTilingFields = (input: FamilyPipelineInput) =>
+  input.vaeTileSize === null ? {} : { tile_size: input.vaeTileSize, tiled: true };
+
+/** A pass from 0 sends no range, so Generate's graph is unchanged; Canvas sets the range itself. */
+const partialDenoisingRange = (input: FamilyPipelineInput) =>
+  input.denoisingStart === 0 ? {} : { denoising_end: 1, denoising_start: input.denoisingStart };
+
+const addVaeDecode = (
+  graph: BackendGraphContract,
+  output: { id: string; isIntermediate: boolean; tiling: Record<string, unknown> },
+  {
+    denoise,
+    l2iProps,
+    l2iType,
+    vaeField = 'vae',
+    vaeSource,
+  }: Omit<DecodeSources, 'positivePrompt' | 'seed'> & { l2iType: string; l2iProps?: Record<string, unknown> }
+): BackendInvocationContract => {
+  const node = addNode(graph, {
+    id: output.id,
+    is_intermediate: output.isIntermediate,
+    type: l2iType,
+    use_cache: false,
+    ...l2iProps,
+    ...output.tiling,
+  });
+
+  if (vaeSource) {
+    addEdge(graph, vaeSource, vaeField, node, 'vae');
+  }
+  addEdge(graph, denoise, 'latents', node, 'latents');
+
+  return node;
+};
+
+/** The pipeline's decode: the extra's where Generate passes one, else the VAE decode the input asks for. */
+const addPipelineDecode = (
+  graph: BackendGraphContract,
+  input: FamilyPipelineInput,
+  decode: DecodeBuilder | undefined,
+  {
+    l2iProps,
+    l2iType,
+    ...sources
+  }: DecodeSources & {
+    l2iType: string;
+    /** Extra props for the VAE decode node; a decode hook builds its own. */
+    l2iProps?: Record<string, unknown>;
+  }
+): BackendInvocationContract =>
+  decode
+    ? decode(graph, sources)
+    : addVaeDecode(
+        graph,
+        { id: input.output.id, isIntermediate: input.output.isIntermediate, tiling: vaeTilingFields(input) },
+        { ...sources, l2iProps, l2iType }
+      );
+
+/** Generate's decode hook: PiD where it is on; otherwise none, and the pipeline decodes with the VAE. */
+const getGenerateDecode = (
+  settings: GenerateSettings,
+  model: MainModelConfig,
+  outputIsIntermediate: boolean
+): DecodeBuilder | undefined =>
+  shouldUsePidDecode(settings, model.base)
+    ? (graph, sources) => addPidDecode({ ...sources, base: model.base, graph, outputIsIntermediate, settings })
+    : undefined;
+
+/** Both decode branches return canvas_output for metadata attachment. */
+const addDecodeOutput = ({
+  graph,
+  settings,
+  model,
+  l2iType,
+  l2iProps,
+  denoise,
+  positivePrompt,
+  seed,
+  vaeSource,
+  vaeField = 'vae',
+  outputIsIntermediate,
+}: {
+  graph: BackendGraphContract;
+  settings: GenerateSettings;
+  model: MainModelConfig;
+  l2iType: string;
+  /** Extra props for the ordinary decode node; ignored by the PiD chain, which has its own. */
+  l2iProps?: Record<string, unknown>;
+  denoise: BackendInvocationContract;
+  positivePrompt: BackendInvocationContract;
+  seed: BackendInvocationContract;
+  vaeSource?: BackendInvocationContract;
+  vaeField?: string;
+  outputIsIntermediate: boolean;
+}): BackendInvocationContract =>
+  getGenerateDecode(
+    settings,
+    model,
+    outputIsIntermediate
+  )?.(graph, {
+    denoise,
+    positivePrompt,
+    seed,
+    vaeField,
+    vaeSource,
+  }) ??
+  addVaeDecode(
+    graph,
+    { id: 'canvas_output', isIntermediate: outputIsIntermediate, tiling: {} },
+    { denoise, l2iProps, l2iType, vaeField, vaeSource }
+  );
+
+/** Native PiD denoises at one quarter of the requested target dimensions. */
+const getDenoiseSize = (settings: GenerateSettings, model: MainModelConfig): { width: number; height: number } =>
+  // Use the model-native grid for divided dimensions, not the UI's PiD-scaled grid.
+  getPidDenoiseSize(settings, model.base, getGenerationDimensions(model).grid);
+
+/** The pipeline a Generate run asks for: the whole schedule, decoded whole into `canvas_output`. */
+const toGeneratePipelineInput = (
+  settings: GenerateSettings,
+  model: MainModelConfig,
+  outputIsIntermediate: boolean,
+  projectSettings: GenerationProjectSettings,
+  denoiseSize: { width: number; height: number }
+): FamilyPipelineInput => ({
+  denoiseSize,
+  denoisingStart: 0,
+  model,
+  multiDiffusion: null,
+  output: { id: 'canvas_output', isIntermediate: outputIsIntermediate },
+  settings,
+  useCpuNoise: projectSettings.useCpuNoise,
+  vaeTileSize: null,
+});
+
+interface SdPipelineExtras extends PipelineExtras {
+  /** The denoise's start and end, which the SDXL refiner splits. */
+  denoisingRange?: { denoising_start: number; denoising_end: number };
+  /** Seamless tiling, which wraps the UNet and the VAE the graph decodes with. */
+  seamless?: { seamless_x: boolean; seamless_y: boolean } | null;
+  /** Runs once the denoise is wired and returns the node whose latents are decoded: the refiner's, when it runs. */
+  afterDenoise?: (
+    graph: BackendGraphContract,
+    nodes: {
+      denoise: BackendInvocationContract;
+      negativePrompt: BackendInvocationContract;
+      positivePrompt: BackendInvocationContract;
+      seamless: BackendInvocationContract | null;
+    }
+  ) => BackendInvocationContract;
+}
+
+const buildSdPipeline = (input: FamilyPipelineInput, extras: SdPipelineExtras = {}): FamilyPipeline => {
+  const { model, multiDiffusion, settings } = input;
   const graph: BackendGraphContract = { edges: [], id: createId(`${model.base}_graph`), nodes: {} };
   const modelLoaderType = model.base === 'sdxl' ? 'sdxl_model_loader' : 'main_model_loader';
   const compelType = getCompelPromptNodeType(model.base);
   const activeLoras = getActiveCompatibleLoras(settings, model);
   const scheduler = coerceSchedulerForGraph(model, settings.scheduler);
-  const colorCompensation = settings.colorCompensation ? 'SDXL' : 'None';
-  const supportsHiDiffusion = model.base === 'sd-1' || model.base === 'sdxl';
 
   const positivePrompt = addNode(graph, { id: 'positive_prompt', type: 'string' });
   const negativePrompt = addNode(graph, { id: 'negative_prompt', type: 'string' });
@@ -340,52 +614,38 @@ const buildSDGraph = (
   const modelLoader = addNode(graph, { id: 'model_loader', model, type: modelLoaderType });
   const posCond = addNode(graph, { id: 'pos_cond', type: compelType });
   const negCond = addNode(graph, { id: 'neg_cond', type: compelType });
-  const posCondCollect = addNode(graph, { id: 'pos_cond_collect', type: 'collect' });
-  const negCondCollect = addNode(graph, { id: 'neg_cond_collect', type: 'collect' });
-  const sdDenoiseSize = getDenoiseSize(settings, model);
+  // The multi-diffusion denoise takes one conditioning per side, not a collected list.
+  const posCondCollect = multiDiffusion ? null : addNode(graph, { id: 'pos_cond_collect', type: 'collect' });
+  const negCondCollect = multiDiffusion ? null : addNode(graph, { id: 'neg_cond_collect', type: 'collect' });
   const noise = addNode(graph, {
-    height: sdDenoiseSize.height,
+    height: input.denoiseSize.height,
     id: 'noise',
     type: 'noise',
-    use_cpu: projectSettings.useCpuNoise,
-    width: sdDenoiseSize.width,
+    use_cpu: input.useCpuNoise,
+    width: input.denoiseSize.width,
   });
   const denoise = addNode(graph, {
     cfg_rescale_multiplier: settings.cfgRescaleMultiplier,
     cfg_scale: settings.cfgScale,
-    ...getBaseDenoisingRange(settings, model, 0),
+    ...(extras.denoisingRange ?? { denoising_end: 1, denoising_start: input.denoisingStart }),
     id: 'denoise_latents',
-    ...(supportsHiDiffusion
-      ? {
-          hidiffusion: settings.hiDiffusionEnabled,
-          hidiffusion_raunet: settings.hiDiffusionRauNetEnabled,
-          hidiffusion_window_attn: settings.hiDiffusionWindowAttentionEnabled,
-          ...(settings.hiDiffusionEnabled
-            ? {
-                hidiffusion_t1_ratio: settings.hiDiffusionT1Ratio,
-                hidiffusion_t2_ratio: settings.hiDiffusionT2Ratio,
-              }
-            : {}),
-        }
-      : {}),
+    ...extras.denoiseFields,
     scheduler,
     steps: settings.steps,
-    type: 'denoise_latents',
+    ...(multiDiffusion
+      ? {
+          tile_height: multiDiffusion.tileSize,
+          tile_overlap: multiDiffusion.tileOverlap,
+          tile_width: multiDiffusion.tileSize,
+        }
+      : {}),
+    type: multiDiffusion ? 'tiled_multi_diffusion_denoise_latents' : 'denoise_latents',
   });
-  // A VAE override only applies when it matches the main model's architecture.
   const vaeOverride = getCompatibleVae(settings, model);
   const vaeLoader = vaeOverride
     ? addNode(graph, { id: 'vae_loader', type: 'vae_loader', vae_model: vaeOverride })
     : null;
-  const seamless =
-    settings.seamlessXAxis || settings.seamlessYAxis
-      ? addNode(graph, {
-          id: 'seamless',
-          seamless_x: settings.seamlessXAxis,
-          seamless_y: settings.seamlessYAxis,
-          type: 'seamless',
-        })
-      : null;
+  const seamless = extras.seamless ? addNode(graph, { id: 'seamless', ...extras.seamless, type: 'seamless' }) : null;
   let unetSource: BackendInvocationContract = seamless ?? modelLoader;
   let clipSource: BackendInvocationContract = modelLoader;
   let clip2Source: BackendInvocationContract | undefined;
@@ -427,10 +687,15 @@ const buildSDGraph = (
     addEdge(graph, clipSource, 'clip', negCond, 'clip');
   }
 
-  addEdge(graph, posCond, 'conditioning', posCondCollect, 'item');
-  addEdge(graph, posCondCollect, 'collection', denoise, 'positive_conditioning');
-  addEdge(graph, negCond, 'conditioning', negCondCollect, 'item');
-  addEdge(graph, negCondCollect, 'collection', denoise, 'negative_conditioning');
+  if (posCondCollect && negCondCollect) {
+    addEdge(graph, posCond, 'conditioning', posCondCollect, 'item');
+    addEdge(graph, posCondCollect, 'collection', denoise, 'positive_conditioning');
+    addEdge(graph, negCond, 'conditioning', negCondCollect, 'item');
+    addEdge(graph, negCondCollect, 'collection', denoise, 'negative_conditioning');
+  } else {
+    addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
+    addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
+  }
   addEdge(graph, seed, 'value', noise, 'seed');
 
   // Seamless wrapping covers both the selected UNet and overridden VAE.
@@ -441,152 +706,116 @@ const buildSDGraph = (
 
   addEdge(graph, unetSource, 'unet', denoise, 'unet');
   addEdge(graph, noise, 'noise', denoise, 'noise');
-  addIPAdapterReferenceImages(graph, settings, model, denoise);
-  // Validation rejects PiD alongside a refiner, so the refiner always feeds the ordinary VAE decode.
-  const refiner = getActiveRefiner(settings, model);
-  const refinerDenoise = refiner
-    ? addSDXLRefinerStage({ denoise, graph, model, negativePrompt, positivePrompt, refiner, seamless, settings })
-    : null;
-  // Create decode only after resolving the final VAE source.
-  const output = addDecodeOutput({
-    denoise: refinerDenoise ?? denoise,
-    graph,
-    l2iProps: { color_compensation: colorCompensation, fp32: settings.vaePrecision === 'fp32' },
+  const decoded = extras.afterDenoise?.(graph, { denoise, negativePrompt, positivePrompt, seamless }) ?? denoise;
+  const vaeSource = seamless ?? vaeLoader ?? modelLoader;
+  const output = addPipelineDecode(graph, input, extras.decode, {
+    denoise: decoded,
+    l2iProps: { fp32: settings.vaePrecision === 'fp32' },
     l2iType: 'l2i',
-    model,
-    outputIsIntermediate,
     positivePrompt,
     seed,
-    settings,
-    vaeSource: seamless ?? vaeLoader ?? modelLoader,
+    vaeSource,
   });
+
+  return {
+    conditioning:
+      posCondCollect && negCondCollect
+        ? {
+            fluxReduxCollector: null,
+            ipAdapterCollector: null,
+            negative: { collector: negCondCollect, node: negCond },
+            positive: posCond,
+            positiveCollector: posCondCollect,
+          }
+        : null,
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: {
+      encodeType: 'i2l',
+      fp32: settings.vaePrecision === 'fp32',
+
+      unet: { field: 'unet', node: unetSource },
+      vae: { field: 'vae', node: vaeSource },
+    },
+    layoutPrompt: null,
+    output,
+  };
+};
+
+const buildSDGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const supportsHiDiffusion = model.base === 'sd-1' || model.base === 'sdxl';
+  const scheduler = coerceSchedulerForGraph(model, settings.scheduler);
+  // Validation rejects PiD alongside a refiner, so the refiner always feeds the ordinary VAE decode.
+  const refiner = getActiveRefiner(settings, model);
+  let ipAdapterCollector = null as BackendInvocationContract | null;
+  const pipeline = buildSdPipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
+    {
+      afterDenoise: (graph, { denoise, negativePrompt, positivePrompt, seamless }) => {
+        ipAdapterCollector = addIPAdapterReferenceImages(graph, settings, model, denoise);
+
+        return refiner
+          ? addSDXLRefinerStage({ denoise, graph, model, negativePrompt, positivePrompt, refiner, seamless, settings })
+          : denoise;
+      },
+      decode: getGenerateDecode(settings, model, outputIsIntermediate),
+      denoiseFields: supportsHiDiffusion
+        ? {
+            hidiffusion: settings.hiDiffusionEnabled,
+            hidiffusion_raunet: settings.hiDiffusionRauNetEnabled,
+            hidiffusion_window_attn: settings.hiDiffusionWindowAttentionEnabled,
+            ...(settings.hiDiffusionEnabled
+              ? {
+                  hidiffusion_auto_ratios: settings.hiDiffusionT1Ratio === null && settings.hiDiffusionT2Ratio === null,
+                  hidiffusion_t1_ratio: settings.hiDiffusionT1Ratio ?? 0,
+                  hidiffusion_t2_ratio: settings.hiDiffusionT2Ratio ?? 0,
+                }
+              : {}),
+          }
+        : {},
+      denoisingRange: getBaseDenoisingRange(settings, model, 0),
+      seamless:
+        settings.seamlessXAxis || settings.seamlessYAxis
+          ? { seamless_x: settings.seamlessXAxis, seamless_y: settings.seamlessYAxis }
+          : null,
+    }
+  );
+  const { graph, output } = pipeline;
 
   addMetadata(graph, output, settings, model, model.base === 'sdxl' ? 'sdxl_txt2img' : 'txt2img', projectSettings, {
     ...(supportsHiDiffusion
       ? {
           hidiffusion: settings.hiDiffusionEnabled,
           hidiffusion_raunet: settings.hiDiffusionRauNetEnabled,
+          hidiffusion_auto_ratios: settings.hiDiffusionT1Ratio === null && settings.hiDiffusionT2Ratio === null,
           hidiffusion_t1_ratio: settings.hiDiffusionT1Ratio,
           hidiffusion_t2_ratio: settings.hiDiffusionT2Ratio,
           hidiffusion_window_attn: settings.hiDiffusionWindowAttentionEnabled,
         }
       : {}),
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
-    ...(refiner ? getRefinerMetadata(settings, model, refiner) : {}),
+    ...(refiner ? getRefinerMetadata(settings, model) : {}),
     scheduler,
   });
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return {
+    ...pipeline,
+    conditioning: pipeline.conditioning && { ...pipeline.conditioning, ipAdapterCollector },
+  };
 };
-
-const addPromptAndSeedNodes = (graph: BackendGraphContract) => ({
-  negativePrompt: addNode(graph, { id: 'negative_prompt', type: 'string' }),
-  positivePrompt: addNode(graph, { id: 'positive_prompt', type: 'string' }),
-  seed: addNode(graph, { id: 'seed', type: 'integer' }),
-});
-
-const addImageOutputNode = (graph: BackendGraphContract, type: string, outputIsIntermediate: boolean) =>
-  addNode(graph, { id: 'canvas_output', is_intermediate: outputIsIntermediate, type, use_cache: false });
-
-/** Both decode branches return canvas_output for metadata attachment. */
-const addDecodeOutput = ({
-  graph,
-  settings,
-  model,
-  l2iType,
-  l2iProps,
-  denoise,
-  positivePrompt,
-  seed,
-  vaeSource,
-  vaeField = 'vae',
-  outputIsIntermediate,
-}: {
-  graph: BackendGraphContract;
-  settings: GenerateSettings;
-  model: MainModelConfig;
-  /** The base's ordinary VAE-decode node type, used when PiD is off. */
-  l2iType: string;
-  /** Extra props for the ordinary decode node; ignored by the PiD chain, which has its own. */
-  l2iProps?: Record<string, unknown>;
-  denoise: BackendInvocationContract;
-  positivePrompt: BackendInvocationContract;
-  seed: BackendInvocationContract;
-  vaeSource?: BackendInvocationContract;
-  vaeField?: string;
-  outputIsIntermediate: boolean;
-}): BackendInvocationContract => {
-  if (shouldUsePidDecode(settings, model.base)) {
-    return addPidDecode({
-      base: model.base,
-      denoise,
-      graph,
-      outputIsIntermediate,
-      positivePrompt,
-      seed,
-      settings,
-      vaeField,
-      vaeSource,
-    });
-  }
-
-  const output = addNode(graph, {
-    id: 'canvas_output',
-    is_intermediate: outputIsIntermediate,
-    type: l2iType,
-    use_cache: false,
-    ...l2iProps,
-  });
-
-  if (vaeSource) {
-    addEdge(graph, vaeSource, vaeField, output, 'vae');
-  }
-  addEdge(graph, denoise, 'latents', output, 'latents');
-
-  return output;
-};
-
-/**
- * The node and field a built graph decodes with, for grafting an encode onto it. An ordinary decode carries it on
- * `canvas_output.vae`. A PiD decode carries it on its `vae` edge when its node type takes that input: only the FLUX.2
- * decode reads it, the others keep the edge as the record of the decode VAE. The FLUX and SD-3 PiD decodes take none,
- * and those builders decode with the model loader, which the fallback names. Null when no builder convention applies.
- */
-export const findVaeSource = (
-  graph: BackendGraphContract
-): { node: BackendInvocationContract; field: string } | null => {
-  const edge = graph.edges.find(
-    (candidate) =>
-      candidate.destination.field === 'vae' &&
-      (candidate.destination.node_id === 'canvas_output' ||
-        isPidDecodeNodeType(graph.nodes[candidate.destination.node_id]?.type))
-  );
-  if (edge) {
-    const node = graph.nodes[edge.source.node_id];
-    return node ? { field: edge.source.field, node } : null;
-  }
-  // A PiD decode without a `vae` edge is the FLUX or SD-3 one. Their builders decode with `model_loader`, which takes
-  // any VAE override as a loader input, so its `vae` output is the decode VAE.
-  const modelLoader = graph.nodes.model_loader;
-  const decodesWithPid = Object.values(graph.nodes).some((node) => isPidDecodeNodeType(node.type));
-  return modelLoader && decodesWithPid ? { field: 'vae', node: modelLoader } : null;
-};
-
-/** Native PiD denoises at one quarter of the requested target dimensions. */
-const getDenoiseSize = (settings: GenerateSettings, model: MainModelConfig): { width: number; height: number } =>
-  // Use the model-native grid for divided dimensions, not the UI's PiD-scaled grid.
-  getPidDenoiseSize(settings, model.base, getGenerationDimensions(model).grid);
 
 const buildSD3Graph = (
   settings: GenerateSettings,
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+): FamilyGraph => {
   const graph: BackendGraphContract = { edges: [], id: createId('sd3_graph'), nodes: {} };
   const vaeModel = getCompatibleVae(settings, model);
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const activeLoras = getActiveCompatibleLoras(settings, model);
   const modelLoader = addNode(graph, {
     clip_g_model: settings.clipGEmbedModel ?? undefined,
     clip_l_model: settings.clipLEmbedModel ?? undefined,
@@ -596,6 +825,14 @@ const buildSD3Graph = (
     type: 'sd3_model_loader',
     vae_model: vaeModel ?? undefined,
   });
+  // SD 3 LoRAs train the transformer and, with DreamBooth's text-encoder option, CLIP-L and CLIP-G; T5 takes none.
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'sd3_lora_collection_loader', modelLoader, [
+        'transformer',
+        'clip_l',
+        'clip_g',
+      ])
+    : modelLoader;
   const posCond = addNode(graph, { id: 'pos_cond', type: 'sd3_text_encoder' });
   const negCond = addNode(graph, { id: 'neg_cond', type: 'sd3_text_encoder' });
   const sd3DenoiseSize = getDenoiseSize(settings, model);
@@ -621,11 +858,11 @@ const buildSD3Graph = (
     vaeSource: modelLoader,
   });
 
-  addEdge(graph, modelLoader, 'transformer', denoise, 'transformer');
-  addEdge(graph, modelLoader, 'clip_l', posCond, 'clip_l');
-  addEdge(graph, modelLoader, 'clip_l', negCond, 'clip_l');
-  addEdge(graph, modelLoader, 'clip_g', posCond, 'clip_g');
-  addEdge(graph, modelLoader, 'clip_g', negCond, 'clip_g');
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
+  addEdge(graph, loraSource, 'clip_l', posCond, 'clip_l');
+  addEdge(graph, loraSource, 'clip_l', negCond, 'clip_l');
+  addEdge(graph, loraSource, 'clip_g', posCond, 'clip_g');
+  addEdge(graph, loraSource, 'clip_g', negCond, 'clip_g');
   addEdge(graph, modelLoader, 't5_encoder', posCond, 't5_encoder');
   addEdge(graph, modelLoader, 't5_encoder', negCond, 't5_encoder');
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
@@ -635,17 +872,20 @@ const buildSD3Graph = (
   addEdge(graph, seed, 'value', denoise, 'seed');
   addMetadata(graph, output, settings, model, 'sd3_txt2img', projectSettings, {
     scheduler: undefined,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: { encodeType: 'sd3_i2l', vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
 };
 
-/**
- * The node's own default is `off`, so that preset sends nothing and the graph stays as it was. Scale and exponent
- * only mean anything under `manual`; the other presets derive theirs from the image size.
- */
+/** The node defaults to `off`, so that preset sends nothing; scale and exponent apply only under `manual`. */
 const getFluxDypeFields = (
   settings: GenerateSettings
 ): { dype_preset?: string; dype_scale?: number; dype_exponent?: number } => {
@@ -661,16 +901,8 @@ const getFluxDypeFields = (
   };
 };
 
-const buildFluxGraph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  if (model.variant === 'dev_fill') {
-    throw new Error('FLUX Fill models do not support text-to-image generation.');
-  }
-
+const buildFluxPipeline = (input: FamilyPipelineInput, extras: PipelineExtras = {}) => {
+  const { model, settings } = input;
   const graph: BackendGraphContract = { edges: [], id: createId('flux_graph'), nodes: {} };
   const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
   const hasBundledComponents = isSelfContainedSDNQFlux1Pipeline(model);
@@ -696,29 +928,23 @@ const buildFluxGraph = (
     : modelLoader;
   const posCond = addNode(graph, { id: 'pos_cond', type: 'flux_text_encoder' });
   const posCondCollect = addNode(graph, { id: 'pos_cond_collect', type: 'collect' });
-  const denoiseSize = getDenoiseSize(settings, model);
-  const dype = getFluxDypeFields(settings);
   const denoise = addNode(graph, {
     denoising_end: 1,
-    denoising_start: 0,
+    denoising_start: input.denoisingStart,
     guidance: settings.cfgScale,
-    height: denoiseSize.height,
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
     num_steps: settings.steps,
     scheduler,
     type: 'flux_denoise',
-    width: denoiseSize.width,
-    ...dype,
+    width: input.denoiseSize.width,
+    ...extras.denoiseFields,
   });
-  const output = addDecodeOutput({
+  const output = addPipelineDecode(graph, input, extras.decode, {
     denoise,
-    graph,
     l2iType: 'flux_vae_decode',
-    model,
-    outputIsIntermediate,
     positivePrompt,
     seed,
-    settings,
     vaeSource: modelLoader,
   });
 
@@ -730,46 +956,58 @@ const buildFluxGraph = (
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
   addEdge(graph, posCond, 'conditioning', posCondCollect, 'item');
   addEdge(graph, posCondCollect, 'collection', denoise, 'positive_text_conditioning');
-  addEdge(graph, graph.nodes.seed, 'value', denoise, 'seed');
-  if (model.name.toLowerCase().includes('kontext')) {
-    addFluxKontextReferenceImages(graph, settings, denoise, 'flux_kontext_reference_image');
-  }
-  addIPAdapterReferenceImages(graph, settings, model, denoise);
-  addFluxReduxReferenceImages(graph, settings, model, denoise);
+  addEdge(graph, seed, 'value', denoise, 'seed');
+
+  return {
+    conditioning: {
+      fluxReduxCollector: null,
+      ipAdapterCollector: null,
+      negative: null,
+      positive: posCond,
+      positiveCollector: posCondCollect,
+    },
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: 'flux_vae_encode', vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+    output,
+  };
+};
+
+const buildFluxGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const dype = getFluxDypeFields(settings);
+  const pipeline = buildFluxPipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
+    { decode: getGenerateDecode(settings, model, outputIsIntermediate), denoiseFields: dype }
+  );
+  const { denoise, graph, output } = pipeline;
+
+  // Generation validation has checked that the enabled Kontext references belong to this model.
+  addFluxKontextReferenceImages(graph, settings, denoise, 'flux_kontext_reference_image');
+  const ipAdapterCollector = addIPAdapterReferenceImages(graph, settings, model, denoise);
+  const fluxReduxCollector = addFluxReduxReferenceImages(graph, settings, model, denoise);
   addMetadata(graph, output, settings, model, 'flux_txt2img', projectSettings, {
-    clip_embed_model: clipEmbedModel ?? undefined,
     guidance: settings.cfgScale,
     ...dype,
     // Recorded even when off, so recall can restore it over a preset the panel has since turned on.
     dype_preset: settings.fluxDypePreset,
-    scheduler,
-    t5_encoder: t5EncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
+    scheduler: coerceSchedulerForGraph(model, settings.scheduler),
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return { ...pipeline, conditioning: { ...pipeline.conditioning, fluxReduxCollector, ipAdapterCollector } };
 };
 
-const buildFlux2Graph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras = {}) => {
+  const { model, settings } = input;
   const isDev = model.variant === 'dev';
   const sourceModel = getFlux2ComponentSource(model, settings);
   const hasBundledComponents = isBundledFlux2Main(model) || sourceModel;
-  const mistralEncoderModel =
-    settings.mistralEncoderModel && isFlux2MistralEncoder(settings.mistralEncoderModel)
-      ? settings.mistralEncoderModel
-      : null;
-  const qwen3EncoderModel =
-    !isDev && settings.qwen3EncoderModel && isFlux2Qwen3EncoderForModel(model)(settings.qwen3EncoderModel)
-      ? settings.qwen3EncoderModel
-      : null;
-  const encoderModel = isDev ? mistralEncoderModel : qwen3EncoderModel;
+  // Both loaders take a source only for a main that bundles no components, so a pick left in the panel never loads.
+  const loaderSource = isBundledFlux2Main(model) ? undefined : sourceModel;
+  const encoderModel = getFlux2StandaloneEncoder(model, settings);
   const vaeModel = getCompatibleVae(settings, model);
 
   if (!hasBundledComponents && (!vaeModel || !encoderModel)) {
@@ -779,7 +1017,7 @@ const buildFlux2Graph = (
   }
 
   const graph: BackendGraphContract = { edges: [], id: createId('flux2_graph'), nodes: {} };
-  const { positivePrompt } = addPromptAndSeedNodes(graph);
+  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
   const scheduler = coerceSchedulerForGraph(model, settings.scheduler);
   const activeLoras = getActiveCompatibleLoras(settings, model);
   const modelLoader = addNode(
@@ -787,8 +1025,8 @@ const buildFlux2Graph = (
     isDev
       ? {
           id: 'model_loader',
-          mistral_encoder_model: mistralEncoderModel ?? undefined,
-          mistral_source_model: sourceModel,
+          mistral_encoder_model: encoderModel ?? undefined,
+          mistral_source_model: loaderSource,
           model,
           type: 'flux2_dev_model_loader',
           vae_model: vaeModel ?? undefined,
@@ -796,8 +1034,8 @@ const buildFlux2Graph = (
       : {
           id: 'model_loader',
           model,
-          qwen3_encoder_model: qwen3EncoderModel ?? undefined,
-          qwen3_source_model: sourceModel,
+          qwen3_encoder_model: encoderModel ?? undefined,
+          qwen3_source_model: loaderSource,
           type: 'flux2_klein_model_loader',
           vae_model: vaeModel ?? undefined,
         }
@@ -816,28 +1054,24 @@ const buildFlux2Graph = (
     type: isDev ? 'flux2_dev_text_encoder' : 'flux2_klein_text_encoder',
   });
   const posCondCollect = addNode(graph, { id: 'pos_cond_collect', type: 'collect' });
-  const flux2DenoiseSize = getDenoiseSize(settings, model);
+  // CFG stays off: the slider drives the guidance [dev] is distilled on, which Klein ignores.
   const denoise = addNode(graph, {
     cfg_scale: 1,
     denoising_end: 1,
-    denoising_start: 0,
+    denoising_start: input.denoisingStart,
     guidance: settings.cfgScale,
-    height: flux2DenoiseSize.height,
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
     num_steps: settings.steps,
     scheduler,
     type: 'flux2_denoise',
-    width: flux2DenoiseSize.width,
+    width: input.denoiseSize.width,
   });
-  const output = addDecodeOutput({
+  const output = addPipelineDecode(graph, input, extras.decode, {
     denoise,
-    graph,
     l2iType: 'flux2_vae_decode',
-    model,
-    outputIsIntermediate,
     positivePrompt,
-    seed: graph.nodes.seed,
-    settings,
+    seed,
     vaeSource: modelLoader,
   });
 
@@ -850,23 +1084,45 @@ const buildFlux2Graph = (
   );
   addEdge(graph, modelLoader, 'max_seq_len', posCond, 'max_seq_len');
   addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
+  // The denoise normalizes the latents with this VAE's BatchNorm statistics.
   addEdge(graph, modelLoader, 'vae', denoise, 'vae');
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
   addEdge(graph, posCond, 'conditioning', posCondCollect, 'item');
   addEdge(graph, posCondCollect, 'collection', denoise, 'positive_text_conditioning');
-  addEdge(graph, graph.nodes.seed, 'value', denoise, 'seed');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+
+  return {
+    conditioning: {
+      fluxReduxCollector: null,
+      ipAdapterCollector: null,
+      negative: null,
+      positive: posCond,
+      positiveCollector: posCondCollect,
+    },
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+    output,
+  };
+};
+
+const buildFlux2Graph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const pipeline = buildFlux2Pipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
+    { decode: getGenerateDecode(settings, model, outputIsIntermediate) }
+  );
+  const { denoise, graph, output } = pipeline;
+
   addFluxKontextReferenceImages(graph, settings, denoise, 'flux2_reference_image');
   addMetadata(graph, output, settings, model, 'flux2_txt2img', projectSettings, {
-    ...(isDev
-      ? { mistral_encoder: mistralEncoderModel ?? undefined }
-      : { qwen3_encoder: qwen3EncoderModel ?? undefined, qwen3_source: sourceModel }),
-    scheduler,
-    vae: vaeModel ?? undefined,
+    scheduler: denoise.scheduler,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return pipeline;
 };
 
 const buildCogView4Graph = (
@@ -874,7 +1130,7 @@ const buildCogView4Graph = (
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+): FamilyGraph => {
   const graph: BackendGraphContract = { edges: [], id: createId('cogview4_graph'), nodes: {} };
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
   const modelLoader = addNode(graph, { id: 'model_loader', model, type: 'cogview4_model_loader' });
@@ -902,7 +1158,14 @@ const buildCogView4Graph = (
   addEdge(graph, denoise, 'latents', output, 'latents');
   addMetadata(graph, output, settings, model, 'cogview4_txt2img', projectSettings, { scheduler: undefined });
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: { encodeType: 'cogview4_i2l', vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
 };
 
 const buildErnieImageGraph = (
@@ -910,8 +1173,7 @@ const buildErnieImageGraph = (
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // Bundles supply submodels; single-file models need explicit encoder/VAE selections.
+): FamilyGraph => {
   const isDiffusers = model.format === 'diffusers';
   const vaeModel = getCompatibleVae(settings, model);
   const mistralEncoderModel = getCompatibleComponent(settings.mistralEncoderModel, isErnieImageMistralEncoder);
@@ -925,15 +1187,23 @@ const buildErnieImageGraph = (
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
   const scheduler = coerceSchedulerForGraph(model, settings.scheduler);
   const useCfg = settings.cfgScale > 1;
+  const activeLoras = getActiveCompatibleLoras(settings, model);
   const modelLoader = addNode(graph, {
     id: 'model_loader',
     model,
-    text_encoder_model: mistralEncoderModel ?? undefined,
+    // A Diffusers pipeline loads both from itself, so a pick left in the panel never reaches the loader.
+    text_encoder_model: isDiffusers ? undefined : (mistralEncoderModel ?? undefined),
     type: 'ernie_image_model_loader',
     // Unload the unused enhancer because it cannot idle-offload.
     use_prompt_enhancer: false,
-    vae_model: vaeModel ?? undefined,
+    vae_model: isDiffusers ? undefined : (vaeModel ?? undefined),
   });
+  // ERNIE-Image LoRAs train the transformer only; the Ministral encoder field carries none.
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'ernie_image_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
   const posCond = addNode(graph, { id: 'pos_cond', type: 'ernie_image_text_encoder' });
   const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'ernie_image_text_encoder' }) : null;
   const denoise = addNode(graph, {
@@ -949,7 +1219,7 @@ const buildErnieImageGraph = (
   });
   const output = addImageOutputNode(graph, 'ernie_image_vae_decode', outputIsIntermediate);
 
-  addEdge(graph, modelLoader, 'transformer', denoise, 'transformer');
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   addEdge(graph, modelLoader, 'text_encoder', posCond, 'text_encoder');
   addEdge(graph, modelLoader, 'vae', output, 'vae');
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
@@ -963,19 +1233,25 @@ const buildErnieImageGraph = (
 
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
-  addMetadata(graph, output, settings, model, 'ernie_image_txt2img', projectSettings, {
-    mistral_encoder: mistralEncoderModel ?? undefined,
-  });
+  addMetadata(graph, output, settings, model, 'ernie_image_txt2img', projectSettings);
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: null,
+    layoutPrompt: null,
+  };
 };
 
-const buildQwenImageGraph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+interface QwenImagePipelineExtras extends PipelineExtras {
+  /** Literal fields each text encoder gains: Generate's encoder quantization. */
+  encoderFields?: Record<string, unknown>;
+}
+
+const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePipelineExtras = {}) => {
+  const { model, settings } = input;
   const sourceModel = getCompatibleComponentSource(settings, model);
   const hasBundledComponents = model.format === 'diffusers' || sourceModel;
   const vaeModel = getCompatibleVae(settings, model);
@@ -991,7 +1267,8 @@ const buildQwenImageGraph = (
   const activeLoras = getActiveCompatibleLoras(settings, model);
   const useCfg = settings.cfgScale > 1;
   const modelLoader = addNode(graph, {
-    component_source: sourceModel,
+    // A Diffusers main supplies its own VAE and encoder before any source, so a pick left in the panel never loads.
+    component_source: model.format === 'diffusers' ? undefined : sourceModel,
     id: 'model_loader',
     model,
     qwen_vl_encoder_model: settings.qwenVLEncoderModel ?? undefined,
@@ -1001,52 +1278,73 @@ const buildQwenImageGraph = (
   const loraSource = activeLoras.length
     ? addTransformerLoraCollectionLoader(graph, activeLoras, 'qwen_image_lora_collection_loader', modelLoader, [
         'transformer',
+        'qwen_vl_encoder',
       ])
     : modelLoader;
-  // The encoders default to `none`, so only an actual quantization choice reaches the graph.
-  const encoderQuantization =
-    settings.qwenImageEncoderQuantization === 'none' ? {} : { quantization: settings.qwenImageEncoderQuantization };
-  const posCond = addNode(graph, { id: 'pos_cond', type: 'qwen_image_text_encoder', ...encoderQuantization });
+  const posCond = addNode(graph, { id: 'pos_cond', type: 'qwen_image_text_encoder', ...extras.encoderFields });
   const negCond = useCfg
-    ? addNode(graph, { id: 'neg_cond', type: 'qwen_image_text_encoder', ...encoderQuantization })
+    ? addNode(graph, { id: 'neg_cond', type: 'qwen_image_text_encoder', ...extras.encoderFields })
     : null;
-  const qwenDenoiseSize = getDenoiseSize(settings, model);
   const denoise = addNode(graph, {
     cfg_scale: settings.cfgScale,
-    height: qwenDenoiseSize.height,
+    ...partialDenoisingRange(input),
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
-    // Null keeps the node's dynamic shift; a value fixes the schedule (3 for the Lightning LoRAs).
-    ...(settings.qwenImageShift === null ? {} : { shift: settings.qwenImageShift }),
+    ...extras.denoiseFields,
     steps: settings.steps,
     type: 'qwen_image_denoise',
-    width: qwenDenoiseSize.width,
+    width: input.denoiseSize.width,
   });
-  const output = addDecodeOutput({
+  const output = addPipelineDecode(graph, input, extras.decode, {
     denoise,
-    graph,
     l2iType: 'qwen_image_l2i',
-    model,
-    outputIsIntermediate,
     positivePrompt,
     seed,
-    settings,
     vaeSource: modelLoader,
   });
 
   addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   // The denoise encodes a ControlNet's control and inpaint images with this VAE; without one the input is idle.
   addEdge(graph, modelLoader, 'vae', denoise, 'vae');
-  addEdge(graph, modelLoader, 'qwen_vl_encoder', posCond, 'qwen_vl_encoder');
+  addEdge(graph, loraSource, 'qwen_vl_encoder', posCond, 'qwen_vl_encoder');
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
   addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
 
   if (negCond) {
-    addEdge(graph, modelLoader, 'qwen_vl_encoder', negCond, 'qwen_vl_encoder');
+    addEdge(graph, loraSource, 'qwen_vl_encoder', negCond, 'qwen_vl_encoder');
     addEdge(graph, negativePrompt, 'value', negCond, 'prompt');
     addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
   }
 
   addEdge(graph, seed, 'value', denoise, 'seed');
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: QWEN_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+    output,
+    positiveEncoder: posCond,
+  };
+};
+
+const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const pipeline = buildQwenImagePipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
+    {
+      decode: getGenerateDecode(settings, model, outputIsIntermediate),
+      // Null keeps the node's dynamic shift; a value fixes the schedule (3 for the Lightning LoRAs).
+      denoiseFields: settings.qwenImageShift === null ? {} : { shift: settings.qwenImageShift },
+      // The encoders default to `none`, so only an actual quantization choice reaches the graph.
+      encoderFields:
+        settings.qwenImageEncoderQuantization === 'none' ? {} : { quantization: settings.qwenImageEncoderQuantization },
+    }
+  );
+  const { denoise, graph, output, positiveEncoder: posCond } = pipeline;
+  // The VAE the graph decodes with, which encodes the edit reference too.
+  const vae = pipeline.latents.vae;
   const qwenReferenceImages =
     model.variant === 'edit' ? getEnabledReferenceImages(settings.referenceImages, 'qwen_image_reference_image') : [];
 
@@ -1078,7 +1376,7 @@ const buildQwenImageGraph = (
 
     const firstImage = qwenReferenceImages[0]?.config.image;
     if (firstImage) {
-      const refI2l = addNode(graph, { id: createId('qwen_ref_i2l'), type: 'qwen_image_i2l' });
+      const refI2l = addNode(graph, { id: createId('qwen_ref_i2l'), type: QWEN_IMAGE_ENCODE_TYPE });
       const refImageNode = addNode(graph, {
         id: createId('qwen_ref_img_for_vae'),
         image: toImageField(firstImage),
@@ -1086,30 +1384,28 @@ const buildQwenImageGraph = (
       });
 
       addEdge(graph, refImageNode, 'image', refI2l, 'image');
-      addEdge(graph, modelLoader, 'vae', refI2l, 'vae');
+      addEdge(graph, vae.node, vae.field, refI2l, 'vae');
       addEdge(graph, refI2l, 'latents', denoise, 'reference_latents');
     }
   }
   addMetadata(graph, output, settings, model, 'qwen_image_txt2img', projectSettings, {
-    qwen_image_component_source: sourceModel,
     qwen_image_quantization: settings.qwenImageEncoderQuantization,
-    qwen_image_qwen_vl_encoder: settings.qwenVLEncoderModel ?? undefined,
     qwen_image_shift: settings.qwenImageShift ?? 'auto',
-    qwen_image_vae: vaeModel ?? undefined,
     scheduler: undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return pipeline;
 };
 
-const buildZImageGraph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+interface ConditionedPipelineExtras extends PipelineExtras {
+  /** Passes the positive conditioning through Generate's enhancers before its collector. */
+  positiveConditioning?: ConditioningHook;
+}
+
+const buildZImagePipeline = (input: FamilyPipelineInput, extras: ConditionedPipelineExtras = {}) => {
+  const { model, settings } = input;
   const sourceModel = getDiffusersSource(settings, model);
   const qwen3EncoderModel =
     settings.qwen3EncoderModel && isZImageQwen3Encoder(settings.qwen3EncoderModel) ? settings.qwen3EncoderModel : null;
@@ -1142,51 +1438,33 @@ const buildZImageGraph = (
   const posCondCollect = addNode(graph, { id: 'pos_cond_collect', type: 'collect' });
   const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'z_image_text_encoder' }) : null;
   const negCondCollect = useCfg ? addNode(graph, { id: 'neg_cond_collect', type: 'collect' }) : null;
-  const zImageDenoiseSize = getDenoiseSize(settings, model);
   const denoise = addNode(graph, {
     denoising_end: 1,
-    denoising_start: 0,
+    denoising_start: input.denoisingStart,
     guidance_scale: settings.cfgScale,
-    height: zImageDenoiseSize.height,
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
     scheduler,
-    // Null keeps the node's size-derived shift.
-    ...(settings.zImageShift === null ? {} : { shift: settings.zImageShift }),
+    ...extras.denoiseFields,
     steps: settings.steps,
     type: 'z_image_denoise',
-    width: zImageDenoiseSize.width,
+    width: input.denoiseSize.width,
   });
-  const output = addDecodeOutput({
+  const output = addPipelineDecode(graph, input, extras.decode, {
     denoise,
-    graph,
     l2iType: 'z_image_l2i',
-    model,
-    outputIsIntermediate,
     positivePrompt,
     seed,
-    settings,
     vaeSource: modelLoader,
   });
 
   addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   addEdge(graph, loraSource, 'qwen3_encoder', posCond, 'qwen3_encoder');
+  // The denoise encodes a control image itself, with this VAE.
   addEdge(graph, modelLoader, 'vae', denoise, 'vae');
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
-  // Zero strength would be a no-op node, so it is left out like Krea-2's enhancer.
-  if (settings.zImageSeedVarianceEnabled && settings.zImageSeedVarianceStrength > 0) {
-    const seedVariance = addNode(graph, {
-      id: 'seed_variance_enhancer',
-      randomize_percent: settings.zImageSeedVarianceRandomizePercent,
-      strength: settings.zImageSeedVarianceStrength,
-      type: 'z_image_seed_variance_enhancer',
-    });
-
-    addEdge(graph, seed, 'value', seedVariance, 'seed');
-    addEdge(graph, posCond, 'conditioning', seedVariance, 'conditioning');
-    addEdge(graph, seedVariance, 'conditioning', posCondCollect, 'item');
-  } else {
-    addEdge(graph, posCond, 'conditioning', posCondCollect, 'item');
-  }
+  const positiveConditioning = extras.positiveConditioning?.(graph, posCond, seed) ?? posCond;
+  addEdge(graph, positiveConditioning, 'conditioning', posCondCollect, 'item');
   addEdge(graph, posCondCollect, 'collection', denoise, 'positive_conditioning');
 
   if (negCond && negCondCollect) {
@@ -1197,11 +1475,54 @@ const buildZImageGraph = (
   }
 
   addEdge(graph, seed, 'value', denoise, 'seed');
+
+  return {
+    conditioning: {
+      fluxReduxCollector: null,
+      ipAdapterCollector: null,
+      negative: negCond && negCondCollect ? { collector: negCondCollect, node: negCond } : null,
+      positive: posCond,
+      positiveCollector: posCondCollect,
+    },
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: 'z_image_i2l', vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+    output,
+  };
+};
+
+const buildZImageGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const pipeline = buildZImagePipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
+    {
+      decode: getGenerateDecode(settings, model, outputIsIntermediate),
+      // Null keeps the node's size-derived shift.
+      denoiseFields: settings.zImageShift === null ? {} : { shift: settings.zImageShift },
+      // Zero strength would be a no-op node, so it is left out like Krea-2's enhancer.
+      positiveConditioning:
+        settings.zImageSeedVarianceEnabled && settings.zImageSeedVarianceStrength > 0
+          ? (graph, conditioning, seed) => {
+              const seedVariance = addNode(graph, {
+                id: 'seed_variance_enhancer',
+                randomize_percent: settings.zImageSeedVarianceRandomizePercent,
+                strength: settings.zImageSeedVarianceStrength,
+                type: 'z_image_seed_variance_enhancer',
+              });
+
+              addEdge(graph, seed, 'value', seedVariance, 'seed');
+              addEdge(graph, conditioning, 'conditioning', seedVariance, 'conditioning');
+
+              return seedVariance;
+            }
+          : undefined,
+    }
+  );
+  const { graph, output } = pipeline;
+
   addMetadata(graph, output, settings, model, 'z_image_txt2img', projectSettings, {
-    qwen3_encoder: qwen3EncoderModel ?? undefined,
-    qwen3_source: sourceModel,
-    scheduler,
-    vae: vaeModel ?? undefined,
+    scheduler: coerceSchedulerForGraph(model, settings.scheduler),
     z_image_seed_variance_enabled: settings.zImageSeedVarianceEnabled,
     z_image_seed_variance_randomize_percent: settings.zImageSeedVarianceRandomizePercent,
     z_image_seed_variance_strength: settings.zImageSeedVarianceStrength,
@@ -1209,21 +1530,16 @@ const buildZImageGraph = (
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
 
-  return graph;
+  return pipeline;
 };
 
-const buildAnimaGraph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
+const buildAnimaPipeline = (input: FamilyPipelineInput) => {
+  const { model, settings } = input;
   const vaeModel = requireComponent(getCompatibleVae(settings, model), 'Anima VAE');
   const qwen3EncoderModel = requireComponent(
     settings.qwen3EncoderModel && isAnimaQwen3Encoder(settings.qwen3EncoderModel) ? settings.qwen3EncoderModel : null,
     'Qwen3 Encoder'
   );
-  // Anima-3.8B's bundled semantic connector also reads Qwen3.5; no other Anima model does.
   const qwen35EncoderModel =
     model.variant === 'anima_qwen35'
       ? requireComponent(getCompatibleComponent(settings.qwen35EncoderModel, isAnimaQwen35Encoder), 'Qwen3.5 Encoder')
@@ -1253,21 +1569,22 @@ const buildAnimaGraph = (
   const negCondCollect = useCfg ? addNode(graph, { id: 'neg_cond_collect', type: 'collect' }) : null;
   const denoise = addNode(graph, {
     denoising_end: 1,
-    denoising_start: 0,
+    denoising_start: input.denoisingStart,
     guidance_scale: settings.cfgScale,
-    height: settings.height,
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
     scheduler,
     steps: settings.steps,
     type: 'anima_denoise',
-    width: settings.width,
+    width: input.denoiseSize.width,
   });
-  const output = addImageOutputNode(graph, 'anima_l2i', outputIsIntermediate);
+  // `anima_l2i` has no tiling switch: it tiles on its own once an untiled decode would take most of the card.
+  const output = addPipelineOutputNode(graph, input, 'anima_l2i', { tiles: false });
 
   addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   addEdge(graph, loraSource, 'qwen3_encoder', posCond, 'qwen3_encoder');
   if (qwen35EncoderModel) {
-    // Straight from the loader: the LoRA collection loader passes Qwen3.5 through untouched, so it has no output for it.
+    // Straight from the loader: the LoRA collection loader passes Qwen3.5 through untouched and has no output for it.
     addEdge(graph, modelLoader, 'qwen3_5_encoder', posCond, 'qwen3_5_encoder');
   }
   addEdge(graph, modelLoader, 'vae', output, 'vae');
@@ -1287,23 +1604,43 @@ const buildAnimaGraph = (
 
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
-  addIPAdapterReferenceImages(graph, settings, model, denoise);
-  addMetadata(graph, output, settings, model, 'anima_txt2img', projectSettings, {
-    qwen3_encoder: qwen3EncoderModel,
-    ...(qwen35EncoderModel ? { qwen3_5_encoder: qwen35EncoderModel } : {}),
-    scheduler,
-    vae: vaeModel,
-  });
-  addReferenceImageMetadata(graph, output, settings);
 
-  return graph;
+  return {
+    conditioning: {
+      fluxReduxCollector: null,
+      ipAdapterCollector: null,
+      negative: negCond && negCondCollect ? { collector: negCondCollect, node: negCond } : null,
+      positive: posCond,
+      positiveCollector: posCondCollect,
+    },
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: 'anima_i2l', vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+    output,
+  };
 };
 
-/**
- * Edit references reach the model twice, in the same order: each prompt the denoise checks reads them through the
- * encoder's vision tower, and their latents join the denoise as clean image tokens. Chained collects keep that order,
- * which a single collect would take from execution order.
- */
+const buildAnimaGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const pipeline = buildAnimaPipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, {
+      height: settings.height,
+      width: settings.width,
+    })
+  );
+  const { denoise, graph, output } = pipeline;
+  const ipAdapterCollector = addIPAdapterReferenceImages(graph, settings, model, denoise);
+
+  addMetadata(graph, output, settings, model, 'anima_txt2img', projectSettings, {
+    scheduler: coerceSchedulerForGraph(model, settings.scheduler),
+  });
+  addReferenceImageMetadata(graph, settings);
+
+  return { ...pipeline, conditioning: { ...pipeline.conditioning, ipAdapterCollector } };
+};
+
+/** Each reference reaches encoder and denoise in the same order; chained collects keep it, a single one would not. */
 const addKrea2EditReferences = (
   graph: BackendGraphContract,
   {
@@ -1329,7 +1666,12 @@ const addKrea2EditReferences = (
 
   for (const image of referenceImages) {
     // `reference` sizes the image as ai-toolkit trains edit LoRAs, so width and height stay unset.
-    const encode = addNode(graph, { id: createId('krea2_ref_i2l'), image, reference: true, type: 'qwen_image_i2l' });
+    const encode = addNode(graph, {
+      id: createId('krea2_ref_i2l'),
+      image,
+      reference: true,
+      type: QWEN_IMAGE_ENCODE_TYPE,
+    });
     const collect = addNode(graph, { id: createId('krea2_ref_latents_collect'), type: 'collect' });
 
     addEdge(graph, vaeSource, 'vae', encode, 'vae');
@@ -1348,16 +1690,20 @@ const addKrea2EditReferences = (
   }
 };
 
-const buildKrea2Graph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // Standalone Krea needs a separate VAE/encoder without a component source.
+interface Krea2PipelineExtras extends ConditionedPipelineExtras {
+  /** The GGUF encoder's vision tower for edit references; the loader refuses one beside any other encoder. */
+  visionTower?: ComponentModelConfig | null;
+}
+
+const buildKrea2Pipeline = (input: FamilyPipelineInput, extras: Krea2PipelineExtras = {}) => {
+  const { model, settings } = input;
   const isDiffusers = model.format === 'diffusers';
   const vaeModel = getCompatibleVae(settings, model);
   const qwen3VlEncoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isQwen3Vl4bEncoder);
+  const qwen3VlVisionTowerModel =
+    qwen3VlEncoderModel && isGgufQwen3Vl4bEncoder(qwen3VlEncoderModel)
+      ? getCompatibleComponent(extras.visionTower ?? null, isQwen3Vl4bVisionTower)
+      : null;
 
   if (!isDiffusers) {
     requireComponent(vaeModel, 'Krea-2 VAE');
@@ -1373,6 +1719,7 @@ const buildKrea2Graph = (
     id: 'model_loader',
     model,
     qwen3_vl_encoder_model: qwen3VlEncoderModel ?? undefined,
+    qwen3_vl_vision_tower_model: qwen3VlVisionTowerModel ?? undefined,
     type: 'krea2_model_loader',
     vae_model: vaeModel ?? undefined,
   });
@@ -1385,40 +1732,72 @@ const buildKrea2Graph = (
   const posCond = addNode(graph, { id: 'pos_cond', type: 'krea2_text_encoder' });
   const posCondCollect = addNode(graph, { id: 'pos_cond_collect', type: 'collect' });
   const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'krea2_text_encoder' }) : null;
+  const negCondCollect = useCfg ? addNode(graph, { id: 'neg_cond_collect', type: 'collect' }) : null;
+  // `krea2_denoise` picks its own shift, fixed for Turbo and by size for Raw, so the graph sends none.
   const denoise = addNode(graph, {
     cfg_scale: settings.cfgScale,
-    height: settings.height,
+    ...partialDenoisingRange(input),
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
     steps: settings.steps,
     type: 'krea2_denoise',
-    width: settings.width,
+    width: input.denoiseSize.width,
   });
   // Krea-2 decodes with the Qwen-Image VAE, so it reuses that family's latents-to-image node.
-  const output = addImageOutputNode(graph, 'qwen_image_l2i', outputIsIntermediate);
+  const output = addPipelineOutputNode(graph, input, 'qwen_image_l2i', { tiles: true });
 
   addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   addEdge(graph, loraSource, 'qwen3_vl_encoder', posCond, 'qwen3_vl_encoder');
   addEdge(graph, modelLoader, 'vae', output, 'vae');
   addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
 
-  const positiveConditioningSource = addKrea2ConditioningEnhancers({
-    conditioning: posCond,
-    graph,
-    idPrefix: 'krea2',
-    seed,
-    settings,
-  });
-  addEdge(graph, positiveConditioningSource, 'conditioning', posCondCollect, 'item');
+  const positiveConditioning = extras.positiveConditioning?.(graph, posCond, seed) ?? posCond;
+  addEdge(graph, positiveConditioning, 'conditioning', posCondCollect, 'item');
   addEdge(graph, posCondCollect, 'collection', denoise, 'positive_conditioning');
 
-  if (negCond) {
+  if (negCond && negCondCollect) {
     addEdge(graph, loraSource, 'qwen3_vl_encoder', negCond, 'qwen3_vl_encoder');
     addEdge(graph, negativePrompt, 'value', negCond, 'prompt');
-    addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
+    addEdge(graph, negCond, 'conditioning', negCondCollect, 'item');
+    addEdge(graph, negCondCollect, 'collection', denoise, 'negative_conditioning');
   }
 
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
+
+  return {
+    components: { loadsLoras: activeLoras.length > 0 },
+    conditioning: {
+      fluxReduxCollector: null,
+      ipAdapterCollector: null,
+      negative: negCond && negCondCollect ? { collector: negCondCollect, node: negCond } : null,
+      positive: posCond,
+      positiveCollector: posCondCollect,
+    },
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: QWEN_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+    output,
+  };
+};
+
+const buildKrea2Graph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const pipeline = buildKrea2Pipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, {
+      height: settings.height,
+      width: settings.width,
+    }),
+    {
+      positiveConditioning: (graph, conditioning, seed) =>
+        addKrea2ConditioningEnhancers({ conditioning, graph, idPrefix: 'krea2', seed, settings }),
+      visionTower: settings.qwen3VLVisionTowerModel,
+    }
+  );
+  const { components, conditioning, denoise, graph, output } = pipeline;
+  // The VAE the graph decodes with, which encodes the references too.
+  const vaeSource = pipeline.latents.vae.node;
   // Validation keeps edit and style references apart; the denoise refuses the two together.
   const editReferenceImages = getEnabledReferenceImages(settings.referenceImages, 'krea2_edit_reference_image').flatMap(
     ({ config }) => (config.image ? [toImageField(config.image)] : [])
@@ -1431,19 +1810,17 @@ const buildKrea2Graph = (
           (referenceImage) => referenceImage.config.styleStrength > 0
         );
 
-  // The cache changes how edit references run, and only an edit LoRA trained with it (ai-toolkit's `kv_cache`) reads
-  // them that way; the base model alone sees them through attention it never learned. Without a LoRA the stored
-  // switch is kept but not sent, so the denoise runs its default and the record says nothing about it.
+  // Only an edit LoRA trained with `kv_cache` reads the cache; without one the stored switch is kept but not sent.
   const referenceKvCache =
-    editReferenceImages.length > 0 && activeLoras.length > 0 ? settings.krea2ReferenceKvCache : undefined;
+    editReferenceImages.length > 0 && components.loadsLoras ? settings.krea2ReferenceKvCache : undefined;
 
   if (editReferenceImages.length > 0) {
     addKrea2EditReferences(graph, {
       denoise,
-      prompts: negCond ? [posCond, negCond] : [posCond],
+      prompts: conditioning.negative ? [conditioning.positive, conditioning.negative.node] : [conditioning.positive],
       referenceImages: editReferenceImages,
       referenceKvCache,
-      vaeSource: modelLoader,
+      vaeSource,
     });
   } else if (styleReference?.config.image) {
     const styleReferenceNode = addNode(graph, {
@@ -1456,7 +1833,7 @@ const buildKrea2Graph = (
       width: settings.width,
     });
 
-    addEdge(graph, modelLoader, 'vae', styleReferenceNode, 'vae');
+    addEdge(graph, vaeSource, 'vae', styleReferenceNode, 'vae');
     addEdge(graph, styleReferenceNode, 'style_reference', denoise, 'style_reference');
   }
   addMetadata(graph, output, settings, model, 'krea2_txt2img', projectSettings, {
@@ -1468,12 +1845,10 @@ const buildKrea2Graph = (
     krea2_seed_variance_strength: settings.krea2SeedVarianceStrength,
     ...(styleReference ? { krea2_style_strength: styleReference.config.styleStrength } : {}),
     ...(referenceKvCache === undefined ? {} : { krea2_reference_kv_cache: referenceKvCache }),
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
   });
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return pipeline;
 };
 
 const buildQwenImage21Graph = (
@@ -1481,11 +1856,14 @@ const buildQwenImage21Graph = (
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // A Diffusers pipeline brings its VAE and encoder; for single-file and GGUF transformers the generation policy
-  // requires both before this runs.
+): FamilyGraph => {
+  // For single-file and GGUF transformers the generation policy requires VAE and encoder before this runs.
   const vaeModel = getCompatibleVae(settings, model);
   const qwen3VlEncoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isQwen3Vl8bEncoder);
+  const qwen3VlVisionTowerModel =
+    qwen3VlEncoderModel && isGgufQwen3Vl8bEncoder(qwen3VlEncoderModel)
+      ? getCompatibleComponent(settings.qwen3VLVisionTowerModel, isQwen3Vl8bVisionTower)
+      : null;
 
   const graph: BackendGraphContract = { edges: [], id: createId('qwen_image_2_1_graph'), nodes: {} };
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
@@ -1495,6 +1873,7 @@ const buildQwenImage21Graph = (
     id: 'model_loader',
     model,
     qwen3_vl_encoder_model: qwen3VlEncoderModel ?? undefined,
+    qwen3_vl_vision_tower_model: qwen3VlVisionTowerModel ?? undefined,
     type: 'qwen_image_2_1_model_loader',
     vae_model: vaeModel ?? undefined,
   });
@@ -1533,23 +1912,22 @@ const buildQwenImage21Graph = (
     denoise,
     modelLoader,
   });
-  // The denoise adds the prefix-cache mode it ran to the record, which changes the image, so the metadata passes
-  // through it on the way to the decoder.
-  addMetadata(graph, denoise, settings, model, 'qwen_image_2_1_txt2img', projectSettings, {
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
-  });
+  // The denoise adds its prefix-cache mode to the record, so metadata passes through it.
+  addMetadata(graph, denoise, settings, model, 'qwen_image_2_1_txt2img', projectSettings, {});
   addEdge(graph, denoise, 'metadata', output, 'metadata');
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: { encodeType: QWEN_IMAGE_2_1_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
 };
 
-/**
- * Qwen-Image-2.1 reads each reference twice, at one size: the prompt encoder sees it through the vision tower, and
- * the denoise node places its clean latents in the prompt's image slots. Both prompts are encoded with the
- * references, and the latents follow in the same order.
- */
+/** The encoder sees each reference through its vision tower and the denoise places its latents, in one order. */
 const addQwenImage21ReferenceImages = (
   graph: BackendGraphContract,
   settings: GenerateSettings,
@@ -1577,7 +1955,7 @@ const addQwenImage21ReferenceImages = (
       image: toImageField(config.image),
       type: 'image',
     });
-    const i2l = addNode(graph, { id: createId('qwen21_ref_i2l'), reference: true, type: 'qwen_image_2_1_i2l' });
+    const i2l = addNode(graph, { id: createId('qwen21_ref_i2l'), reference: true, type: QWEN_IMAGE_2_1_ENCODE_TYPE });
     addEdge(graph, imageNode, 'image', i2l, 'image');
     addEdge(graph, nodes.modelLoader, 'vae', i2l, 'vae');
 
@@ -1605,14 +1983,114 @@ const addQwenImage21ReferenceImages = (
   addEdge(graph, latentsCollect, 'collection', nodes.denoise, 'reference_latents');
 };
 
-const buildMossImageGraph = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // A Diffusers pipeline brings its encoder and VAE; a single-file transformer needs both. The filter drops a stale
-  // Qwen3.5 4B selection left over from Anima-3.8B, which shares the setting.
+const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
+  settings,
+  model,
+  outputIsIntermediate,
+  projectSettings,
+  options
+) => {
+  const { grid, max } = getGenerationDimensions(model);
+  const requested = { height: settings.height, width: settings.width };
+  // A request below the model's minimum area is denoised on a larger canvas and resized back after the decode.
+  const canvas = options?.sizeIsFinal ? requested : getMiniMaxH3ImageCanvasSize(requested, grid, max);
+  const needsResize = canvas.width !== requested.width || canvas.height !== requested.height;
+  const componentSource = getCompatibleComponentSource(settings, model);
+  const encoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isMiniMaxH3ImageEncoder);
+  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'minimax_h3_image_reference_image');
+
+  const graph: BackendGraphContract = { edges: [], id: createId('minimax_h3_image_graph'), nodes: {} };
+  // Positive-only: the model is distilled to one pass, so there is no negative prompt and no guidance.
+  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const modelLoader = addNode(graph, {
+    // A Diffusers main supplies itself; naming it again would only record it twice.
+    component_source: componentSource && componentSource.key !== model.key ? componentSource : undefined,
+    id: 'model_loader',
+    model,
+    qwen3_vl_encoder_model: encoderModel ?? undefined,
+    type: 'minimax_h3_image_model_loader',
+  });
+  const activeLoras = getActiveCompatibleLoras(settings, model);
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'minimax_h3_image_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    // The encoder reads the references through its vision tower; the denoise encodes them with the VAE itself.
+    ...(referenceImages.length > 0
+      ? { reference_images: referenceImages.map(({ config }) => toImageField(config.image!)) }
+      : {}),
+    type: 'minimax_h3_image_text_encoder',
+  });
+  const denoise = addNode(graph, {
+    height: canvas.height,
+    id: 'denoise_latents',
+    type: 'minimax_h3_image_denoise',
+    width: canvas.width,
+  });
+  const decode = addNode(graph, {
+    id: needsResize ? 'minimax_h3_image_l2i' : 'canvas_output',
+    is_intermediate: needsResize || outputIsIntermediate,
+    type: 'minimax_h3_image_l2i',
+    use_cache: false,
+  });
+  const output = needsResize
+    ? addNode(graph, {
+        height: requested.height,
+        id: 'canvas_output',
+        is_intermediate: outputIsIntermediate,
+        resample_mode: 'lanczos',
+        type: 'img_resize',
+        use_cache: false,
+        width: requested.width,
+      })
+    : decode;
+
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
+  addEdge(graph, modelLoader, 'text_encoder', posCond, 'text_encoder');
+  addEdge(graph, modelLoader, 'vae', decode, 'vae');
+  if (referenceImages.length > 0) {
+    addEdge(graph, modelLoader, 'vae', denoise, 'vae');
+  }
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', decode, 'latents');
+  if (needsResize) {
+    addEdge(graph, decode, 'image', output, 'image');
+  }
+  // The denoise records its own mode, steps and LoRAs on top of this record, so the metadata passes through it.
+  addMetadata(graph, denoise, settings, model, 'minimax_h3_image_txt2img', projectSettings, {
+    cfg_scale: undefined,
+    scheduler: undefined,
+    steps: MINIMAX_H3_IMAGE_STEPS,
+  });
+  addEdge(graph, denoise, 'metadata', output, 'metadata');
+  addReferenceImageMetadata(graph, settings);
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: canvas,
+    graph,
+    latents: { encodeType: MINIMAX_H3_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
+};
+
+interface MossImagePipelineExtras extends PipelineExtras {
+  /** The node whose text the positive encoder reads instead of the prompt: Generate's layout prompt. */
+  positivePromptSource?: (
+    graph: BackendGraphContract,
+    positivePrompt: BackendInvocationContract
+  ) => BackendInvocationContract;
+}
+
+const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePipelineExtras = {}) => {
+  const { model, settings } = input;
+  // The filter drops a stale Qwen3.5 4B pick left over from Anima-3.8B, which shares the setting.
   const isDiffusers = model.format === 'diffusers';
   const vaeModel = getCompatibleVae(settings, model);
   const qwen35EncoderModel = getCompatibleComponent(settings.qwen35EncoderModel, isMossImageQwen35Encoder);
@@ -1633,49 +2111,41 @@ const buildMossImageGraph = (
     type: 'moss_image_model_loader',
     vae_model: vaeModel ?? undefined,
   });
+  // MOSS-Image LoRAs train the transformer only; the VAE and the Qwen3.5 encoder stay on the model loader.
+  const activeLoras = getActiveCompatibleLoras(settings, model);
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'moss_image_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
   const posCond = addNode(graph, { id: 'pos_cond', type: 'moss_image_text_encoder' });
   const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'moss_image_text_encoder' }) : null;
-  const denoiseSize = getDenoiseSize(settings, model);
   const denoise = addNode(graph, {
     cfg_scale: settings.cfgScale,
     denoising_end: 1,
-    denoising_start: 0,
-    height: denoiseSize.height,
+    denoising_start: input.denoisingStart,
+    height: input.denoiseSize.height,
     id: 'denoise_latents',
     steps: settings.steps,
     type: 'moss_image_denoise',
-    uncond_skip_layers: [...settings.mossImageUncondSkipLayers],
-    width: denoiseSize.width,
+    ...extras.denoiseFields,
+    width: input.denoiseSize.width,
   });
   // MOSS-Image denoises into the FLUX.2 VAE's raw latent layout, so it decodes, and PiD-decodes, as FLUX.2 does.
-  const output = addDecodeOutput({
+  const output = addPipelineDecode(graph, input, extras.decode, {
     denoise,
-    graph,
     l2iType: 'flux2_vae_decode',
-    model,
-    outputIsIntermediate,
     positivePrompt,
     seed,
-    settings,
     vaeSource: modelLoader,
   });
 
-  addEdge(graph, modelLoader, 'transformer', denoise, 'transformer');
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   // The denoise node reads the VAE's BatchNorm statistics, which define the latent space it works in.
   addEdge(graph, modelLoader, 'vae', denoise, 'vae');
   addEdge(graph, modelLoader, 'qwen3_5_encoder', posCond, 'qwen3_5_encoder');
-  // The layout node compiles a layout draft (e.g. from Expand Prompt) and canvas regions into the model's layout
-  // prompt at run time, and passes plain text through. Canvas fills `regions`; batch prompt variation still flows
-  // through `positive_prompt`.
-  const layoutPrompt = addNode(graph, {
-    height: denoiseSize.height,
-    id: 'layout_prompt',
-    regions: [],
-    type: 'moss_image_layout_prompt',
-    width: denoiseSize.width,
-  });
-  addEdge(graph, positivePrompt, 'value', layoutPrompt, 'prompt');
-  addEdge(graph, layoutPrompt, 'value', posCond, 'prompt');
+  const promptSource = extras.positivePromptSource?.(graph, positivePrompt) ?? positivePrompt;
+  addEdge(graph, promptSource, 'value', posCond, 'prompt');
   addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
 
   if (negCond) {
@@ -1685,18 +2155,53 @@ const buildMossImageGraph = (
   }
 
   addEdge(graph, seed, 'value', denoise, 'seed');
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: input.denoiseSize,
+    graph,
+    latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null as BackendInvocationContract | null,
+    output,
+  };
+};
+
+const buildMossImageGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const denoiseSize = getDenoiseSize(settings, model);
+  let layoutPrompt = null as BackendInvocationContract | null;
+  const pipeline = buildMossImagePipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, denoiseSize),
+    {
+      decode: getGenerateDecode(settings, model, outputIsIntermediate),
+      denoiseFields: { uncond_skip_layers: [...settings.mossImageUncondSkipLayers] },
+      // Compiles a layout draft and canvas `regions` at run time; batch prompt variation flows via `positive_prompt`.
+      positivePromptSource: (graph, positivePrompt) => {
+        layoutPrompt = addNode(graph, {
+          height: denoiseSize.height,
+          id: 'layout_prompt',
+          regions: [],
+          type: 'moss_image_layout_prompt',
+          width: denoiseSize.width,
+        });
+        addEdge(graph, positivePrompt, 'value', layoutPrompt, 'prompt');
+
+        return layoutPrompt;
+      },
+    }
+  );
+  const { graph, output } = pipeline;
+
   addMetadata(graph, output, settings, model, 'moss_image_txt2img', projectSettings, {
     moss_image_uncond_skip_layers: [...settings.mossImageUncondSkipLayers],
-    qwen3_5_encoder: qwen35EncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
-  if (metadata) {
+  if (metadata && layoutPrompt) {
     addEdge(graph, layoutPrompt, 'value', metadata, 'moss_image_layout_prompt');
   }
 
-  return graph;
+  return { ...pipeline, layoutPrompt };
 };
 
 const buildFlux3Graph = (
@@ -1704,8 +2209,7 @@ const buildFlux3Graph = (
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // A single-file or GGUF FLUX.3 model is the transformer alone; a Diffusers one bundles the VAE and encoder.
+): FamilyGraph => {
   const isDiffusers = model.format === 'diffusers';
   const vaeModel = getCompatibleVae(settings, model);
   const qwen3VlEncoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isQwen3Vl4bEncoder);
@@ -1733,9 +2237,20 @@ const buildFlux3Graph = (
         'transformer',
       ])
     : modelLoader;
-  // Canvas regions become a box table at the end of the prompt here, at run time, so batch prompt variation still
-  // flows through `positive_prompt`. Without regions the prompt passes through unchanged.
-  const layoutPrompt: BackendInvocationContract = addNode(graph, { id: 'layout_prompt', type: 'flux3_layout_prompt' });
+  // Canvas regions become a box table at run time; the prompt upsampler takes this place when on.
+  const upsamplerModel = settings.flux3PromptUpsamplerEnabled
+    ? requireComponent(
+        getCompatibleComponent(settings.flux3PromptUpsamplerModel, isVisionTextLlm),
+        'FLUX.3 prompt upsampler model'
+      )
+    : null;
+  const layoutPrompt: BackendInvocationContract = upsamplerModel
+    ? addNode(graph, {
+        id: 'prompt_upsampler',
+        type: 'flux3_prompt_upsampler',
+        upsampler_model: toModelIdentifier(upsamplerModel),
+      })
+    : addNode(graph, { id: 'layout_prompt', type: 'flux3_layout_prompt' });
   const posCond = addNode(graph, { id: 'pos_cond', type: 'flux3_text_encoder' });
   const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'flux3_text_encoder' }) : null;
   const denoiseSize = getDenoiseSize(settings, model);
@@ -1776,25 +2291,35 @@ const buildFlux3Graph = (
   }
 
   addEdge(graph, seed, 'value', denoise, 'seed');
-  addFluxKontextReferenceImages(graph, settings, denoise, 'flux2_reference_image');
-  // With reference images FLUX.3 edits them, and its boxes mark where new content goes in the output.
-  if (
-    graph.edges.some(
-      (edge) => edge.destination.node_id === denoise.id && edge.destination.field === 'kontext_conditioning'
-    )
-  ) {
+  const referenceCollect = addFluxKontextReferenceImages(graph, settings, denoise, 'flux2_reference_image');
+  if (upsamplerModel) {
+    // The upsampler derives edit targets from the images it receives; one collect feeds it and the denoiser.
+    if (referenceCollect) {
+      addEdge(graph, referenceCollect, 'collection', layoutPrompt, 'reference_images');
+    }
+  } else if (referenceCollect) {
+    // With reference images FLUX.3 edits them, and its boxes mark where new content goes in the output.
     layoutPrompt.edit_targets = true;
   }
-  addMetadata(graph, output, settings, model, 'flux3_txt2img', projectSettings, {
+  const metadata = addMetadata(graph, output, settings, model, 'flux3_txt2img', projectSettings, {
     // FLUX.3 offers no scheduler: its denoise node always runs the reference Euler sampler.
     scheduler: 'euler',
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
-  addReferenceImageMetadata(graph, output, settings);
+  if (upsamplerModel) {
+    // Metadata records the caption encoded, not the prompt typed (recall restores `positive_prompt`).
+    addEdge(graph, layoutPrompt, 'value', metadata, 'flux3_caption');
+  }
+  addReferenceImageMetadata(graph, settings);
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt,
+  };
 };
 
 const buildIdeogram4Graph = (
@@ -1802,8 +2327,7 @@ const buildIdeogram4Graph = (
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // Standalone Ideogram needs its other branch, encoder, and VAE; bundles supply them.
+): FamilyGraph => {
   const isDiffusers = model.format === 'diffusers';
   const unconditionalModel = settings.ideogram4UnconditionalModel;
   const qwen3VlEncoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isQwen3Vl8bEncoder);
@@ -1818,6 +2342,7 @@ const buildIdeogram4Graph = (
   const graph: BackendGraphContract = { edges: [], id: createId('ideogram4_graph'), nodes: {} };
   // Ideogram 4 is positive-only: there is no negative conditioning input on its denoise node.
   const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const activeLoras = getActiveCompatibleLoras(settings, model);
   const modelLoader = addNode(graph, {
     id: 'model_loader',
     model,
@@ -1826,6 +2351,12 @@ const buildIdeogram4Graph = (
     unconditional_model: isDiffusers ? undefined : (unconditionalModel ?? undefined),
     vae_model: vaeModel ?? undefined,
   });
+  // LoRAs ride on 'Transformer' only; the denoise node applies them to both branches.
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'ideogram4_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
   const captionBuilder = addNode(graph, {
     color_palette: settings.ideogram4ColorPalette,
     id: 'caption_builder',
@@ -1845,7 +2376,7 @@ const buildIdeogram4Graph = (
   });
   const output = addImageOutputNode(graph, 'ideogram4_l2i', outputIsIntermediate);
 
-  addEdge(graph, modelLoader, 'transformer', denoise, 'transformer');
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
   if (!isDiffusers) {
     // Wire the second branch only for standalone models; bundles already contain both.
     addEdge(graph, modelLoader, 'unconditional_transformer', denoise, 'unconditional_transformer');
@@ -1857,21 +2388,28 @@ const buildIdeogram4Graph = (
   addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
+  const sampling = getEffectiveIdeogram4Sampling(settings);
   const metadata = addMetadata(graph, output, settings, model, 'ideogram4_txt2img', projectSettings, {
+    cfg_scale: sampling.guidanceScale,
+    steps: sampling.steps,
     ideogram4_color_palette: settings.ideogram4ColorPalette,
-    ideogram4_guidance_scale: settings.ideogram4GuidanceScale ?? undefined,
-    ideogram4_mu: settings.ideogram4Mu ?? undefined,
+    ideogram4_guidance_scale: settings.ideogram4GuidanceScale ?? null,
+    // The backend reads exactly 0 as unset and uses the preset's mu, so it records no mu for 0.
+    ...(settings.ideogram4Mu === null || settings.ideogram4Mu === 0 ? {} : { ideogram4_mu: settings.ideogram4Mu }),
     ideogram4_sampler_preset: settings.ideogram4SamplerPreset,
-    ideogram4_steps: settings.ideogram4Steps ?? undefined,
-    // Record both transformer files in provenance.
-    ideogram4_unconditional_model: isDiffusers ? undefined : (unconditionalModel ?? undefined),
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
+    ideogram4_steps: settings.ideogram4Steps ?? null,
   });
   // Record the caption the encoder saw; the positive prompt alone does not show regions or palette.
   addEdge(graph, captionBuilder, 'value', metadata, 'ideogram4_caption');
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: null,
+    layoutPrompt: captionBuilder,
+  };
 };
 
 const buildWanGraph = (
@@ -1879,11 +2417,12 @@ const buildWanGraph = (
   model: MainModelConfig,
   outputIsIntermediate: boolean,
   projectSettings: GenerationProjectSettings
-): BackendGraphContract => {
-  // GGUF Wan sources encoder/VAE from standalone selections or a bundle.
+): FamilyGraph => {
   const sourceModel = getDiffusersSource(settings, model);
   const vaeModel = getCompatibleVae(settings, model);
   const wanT5EncoderModel = settings.wanT5EncoderModel;
+  // The loader reads the second expert only for a single-file A14B model, so a stale pick never reaches the graph.
+  const lowNoiseModel = hasWanLowNoiseSlot(model) ? settings.wanLowNoiseModel : null;
 
   if (!sourceModel && (!vaeModel || !wanT5EncoderModel)) {
     throw new Error('Wan models require a VAE and Wan T5 Encoder, or a Diffusers component source.');
@@ -1893,19 +2432,17 @@ const buildWanGraph = (
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
   const activeLoras = getActiveCompatibleLoras(settings, model);
   const modelLoader = addNode(graph, {
-    component_source: sourceModel,
+    // A Diffusers main supplies its own VAE and encoder before any source, so the main is no source of its own either.
+    component_source: model.format === 'diffusers' ? undefined : sourceModel,
     id: 'model_loader',
     model,
     // The second A14B expert. Omitted, the high-noise expert covers the whole schedule.
-    transformer_low_noise_model: settings.wanLowNoiseModel ?? undefined,
+    transformer_low_noise_model: lowNoiseModel ?? undefined,
     type: 'wan_model_loader',
     vae_model: vaeModel ?? undefined,
     wan_t5_encoder_model: wanT5EncoderModel ?? undefined,
   });
-  // Wan LoRAs patch only the transformer; the text encoder is untouched.
-  const loraSource = activeLoras.length
-    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'wan_lora_collection_loader', modelLoader, ['transformer'])
-    : modelLoader;
+  const loraSource = activeLoras.length ? addWanLoraLoaders(graph, activeLoras, modelLoader, model) : modelLoader;
   const posCond = addNode(graph, { id: 'pos_cond', type: 'wan_text_encoder' });
   const negCond = addNode(graph, { id: 'neg_cond', type: 'wan_text_encoder' });
   const denoise = addNode(graph, {
@@ -1934,23 +2471,22 @@ const buildWanGraph = (
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
   addMetadata(graph, output, settings, model, 'wan_txt2img', projectSettings, {
-    vae: vaeModel ?? undefined,
-    wan_component_source: sourceModel,
-    wan_guidance_scale_low_noise: settings.wanGuidanceScaleLowNoise ?? undefined,
-    wan_t5_encoder_model: wanT5EncoderModel ?? undefined,
-    wan_transformer_low_noise: settings.wanLowNoiseModel ?? undefined,
+    wan_guidance_scale_low_noise: settings.wanGuidanceScaleLowNoise ?? null,
   });
 
-  return graph;
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: { height: denoise.height, width: denoise.width },
+    graph,
+    latents: { encodeType: 'wan_i2l', vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
 };
 
-/** Canvas inputs per external mode: the composited bbox is the init image for img2img. */
 export type ExternalCanvasInputs = { mode: 'txt2img' } | { mode: 'img2img'; initImageName: string };
 
-/**
- * Hosted providers take the whole request on one node: prompt, seed, size, provider options, and (on the canvas) the
- * init image. The Canvas keep-mask does not match any provider's edit-mask contract, so inpaint is not compiled.
- */
+/** The Canvas keep-mask matches no provider's edit-mask contract, so inpaint is not compiled. */
 export const buildExternalGraph = (
   settings: GenerateSettings,
   model: GenerateModelConfig,
@@ -2010,17 +2546,10 @@ export const buildExternalGraph = (
     scheduler: undefined,
     ...getExternalProviderMetadata(settings, model),
   });
-  addReferenceImageMetadata(graph, output, settings);
+  addReferenceImageMetadata(graph, settings);
 
   return graph;
 };
-
-type GenerateGraphBuilder = (
-  settings: GenerateSettings,
-  model: MainModelConfig,
-  outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
-) => BackendGraphContract;
 
 export const GRAPH_BUILDERS = {
   'sd-1': buildSDGraph,
@@ -2039,8 +2568,39 @@ export const GRAPH_BUILDERS = {
   flux3: buildFlux3Graph,
   anima: buildAnimaGraph,
   'moss-image': buildMossImageGraph,
+  'minimax-h3-image': buildMiniMaxH3ImageGraph,
   wan: buildWanGraph,
 } satisfies Record<SupportedGenerateBase, GenerateGraphBuilder>;
+
+/** The families Upscale's detail pass can run: Generate's pipeline builders, called without Generate's extras. */
+const IMAGE_TO_IMAGE_PIPELINES = {
+  anima: buildAnimaPipeline,
+  flux: buildFluxPipeline,
+  flux2: buildFlux2Pipeline,
+  'krea-2': buildKrea2Pipeline,
+  'moss-image': buildMossImagePipeline,
+  'qwen-image': buildQwenImagePipeline,
+  'sd-1': buildSdPipeline,
+  sdxl: buildSdPipeline,
+  'z-image': buildZImagePipeline,
+} satisfies Partial<Record<SupportedGenerateBase, (input: FamilyPipelineInput) => FamilyPipeline>>;
+
+export type ImageToImagePipelineBase = keyof typeof IMAGE_TO_IMAGE_PIPELINES;
+
+/** A family's image pipeline as another feature asks for it; throws for a family that has none. */
+export const buildImageToImagePipeline = (input: FamilyPipelineInput): FamilyPipeline => {
+  const { base } = input.model;
+
+  if (!Object.hasOwn(IMAGE_TO_IMAGE_PIPELINES, base)) {
+    throw new Error(`${input.model.name} has no image-to-image pipeline.`);
+  }
+
+  return IMAGE_TO_IMAGE_PIPELINES[base as ImageToImagePipelineBase](input);
+};
+
+/** The builder for a base, or null. Own keys only: a base from the API must not reach `Object.prototype` members. */
+export const getFamilyGraphBuilder = (base: string): GenerateGraphBuilder | null =>
+  Object.hasOwn(GRAPH_BUILDERS, base) ? GRAPH_BUILDERS[base as SupportedGenerateBase] : null;
 
 export const compileGenerateGraph = (
   settings: GenerateSettings,
@@ -2062,7 +2622,7 @@ export const compileGenerateGraph = (
       return buildExternalGraph(settings, model, outputIsIntermediate, runtimeProjectSettings);
     }
 
-    const builder = GRAPH_BUILDERS[model.base as SupportedGenerateBase];
+    const builder = getFamilyGraphBuilder(model.base);
 
     if (!builder) {
       const dimensionGrid = getGenerationDimensions(model).grid;
@@ -2070,7 +2630,7 @@ export const compileGenerateGraph = (
       throw new Error(`${model.name} dimensions must be multiples of ${dimensionGrid}.`);
     }
 
-    const graph = builder(settings, model, outputIsIntermediate, runtimeProjectSettings);
+    const { graph } = builder(settings, model, outputIsIntermediate, runtimeProjectSettings);
     // External providers return finished images; the filters apply to every locally decoded family.
     addOutputPostprocessors(graph, runtimeProjectSettings, outputIsIntermediate);
 

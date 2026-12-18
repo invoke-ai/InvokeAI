@@ -1,6 +1,8 @@
+import type { components } from '@api/schema';
+
 /**
- * Mirror snake_case backend model contracts with open unions so unknown architectures display generic labels
- * without a frontend release.
+ * Mirror snake_case backend model contracts with open unions so unknown architectures display generic labels without a
+ * frontend release.
  */
 
 /** Known model base architectures. Open union: new bases still render. */
@@ -23,6 +25,7 @@ export type ModelBase =
   | 'krea-2'
   | 'anima'
   | 'moss-image'
+  | 'minimax-h3-image'
   /** Wan 2.2. A video architecture, used here for image generation at `num_frames=1`. */
   | 'wan'
   /** MiniMax H3. A video architecture that generates video with synchronized audio. */
@@ -49,6 +52,7 @@ export type ModelTaxonomyType =
   | 'qwen3_encoder'
   | 'qwen_vl_encoder'
   | 'qwen3_vl_encoder'
+  | 'qwen3_vl_vision_tower'
   | 'qwen3_5_encoder'
   | 'wan_t5_encoder'
   | 'mistral_encoder'
@@ -106,6 +110,8 @@ export interface MainModelDefaultSettings {
   height?: number | null;
   guidance?: number | null;
   fp8_storage?: boolean | null;
+  /** Default component models by slot name (`generation/core/componentSlots`), each a model key; null when none. */
+  components?: Record<string, string> | null;
 }
 
 export interface LoraModelDefaultSettings {
@@ -139,8 +145,8 @@ export interface ExternalImageSize {
 }
 
 /**
- * The capability matrix of an external model (`ExternalModelCapabilities`). Fields the editor does not expose are
- * typed loosely and carried through unchanged, because a PATCH replaces the whole object.
+ * The capability matrix of an external model (`ExternalModelCapabilities`). Fields the editor does not expose are typed
+ * loosely and carried through unchanged, because a PATCH replaces the whole object.
  */
 export interface ExternalModelCapabilities {
   modes?: ExternalGenerationMode[];
@@ -159,9 +165,16 @@ export interface ExternalModelCapabilities {
   input_image_required_for?: ExternalGenerationMode[] | null;
 }
 
+/** Another model type the same files serve as, besides the record's primary `type`. */
+export type ModelRole = {
+  type: ModelTaxonomyType;
+  format?: string | null;
+  variant?: string | null;
+};
+
 /**
- * A model config record. This is the union of fields across all backend config
- * classes; fields not applicable to a given type/format are absent.
+ * A model config record. This is the union of fields across all backend config classes; fields not applicable to a
+ * given type/format are absent.
  */
 export interface ModelConfig {
   key: string;
@@ -173,13 +186,17 @@ export interface ModelConfig {
   source: string;
   source_type: 'path' | 'url' | 'hf_repo_id' | (string & {});
   source_url?: string | null;
+  source_urls?: string[];
   cover_image?: string | null;
   base: ModelBase;
   type: ModelTaxonomyType;
   format: ModelFileFormat;
   variant?: string | null;
+  /** Set by the library on a registered model whose files are gone; the backend never sends it. */
+  is_missing?: boolean;
+  /** Other types these files serve as. The backend always sends it; older fixtures may omit it. */
+  roles?: ModelRole[];
   prediction_type?: PredictionType | null;
-  upcast_attention?: boolean;
   config_path?: string | null;
   cpu_only?: boolean | null;
   trigger_phrases?: string[] | null;
@@ -189,6 +206,8 @@ export interface ModelConfig {
   repo_variant?: string | null;
   /** InvokeAI-format IP adapters: the paired image encoder's model id. */
   image_encoder_model_id?: string;
+  /** VAEs: latent width. Only `wan` ships more than one, and its two are different decoders. */
+  latent_channels?: number | null;
   /** Anima ControlNet-LLLite: 3 = control image, 4 = inpainting; null when installed before it was recorded. */
   cond_in_channels?: number | null;
   /** Qwen-Image ControlNets: `fun_union` also conditions on an inpainted region, `instantx_union` does not. */
@@ -208,12 +227,12 @@ export interface ModelRecordChanges {
   path?: string;
   description?: string | null;
   source_url?: string | null;
+  source_urls?: string[];
   base?: ModelBase;
   type?: ModelTaxonomyType;
   format?: ModelFileFormat;
   variant?: string | null;
   prediction_type?: PredictionType | null;
-  upcast_attention?: boolean;
   config_path?: string | null;
   cpu_only?: boolean | null;
   trigger_phrases?: string[] | null;
@@ -296,6 +315,7 @@ export interface HuggingFaceModels {
 }
 
 export interface StarterModel {
+  source_urls?: string[];
   name: string;
   description: string;
   source: string;
@@ -306,6 +326,9 @@ export interface StarterModel {
   is_installed: boolean;
   dependencies?: Omit<StarterModel, 'dependencies'>[] | null;
   previous_names?: string[];
+  /** Other bases this model also serves, e.g. a preview decoder's bases sharing its latent space. */
+  compatible_bases?: ModelBase[];
+  previous_sources?: string[];
 }
 
 export interface StarterModelBundle {
@@ -337,6 +360,8 @@ export interface BulkReidentifyModelsResponse {
   succeeded: string[];
   failed: { key: string; error: string }[];
 }
+
+export type EmptyModelCacheResponse = components['schemas']['EmptyModelCacheResponse'];
 
 export interface DeleteOrphanedModelsResponse {
   deleted: string[];

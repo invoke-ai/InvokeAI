@@ -2,6 +2,7 @@ import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
 
 import { cloneGenerateWidgetValues, normalizeGenerateWidgetValues } from '@features/generation/settings';
 import { MAX_QUEUE_BATCH_ITEMS } from '@features/queue';
+import { restoreSubmissionRetry } from '@features/queue/contracts';
 import { cloneVideoWidgetValues, normalizeVideoWidgetValues } from '@features/video';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -102,13 +103,20 @@ export const normalizeRestoredQueueItem = (value: unknown): WorkbenchQueueItem |
     return null;
   }
 
+  // Only a run the backend has not accepted is still being submitted.
+  const submissionRetry =
+    value.status === 'pending' && !backendItemIds?.length ? restoreSubmissionRetry(value.submissionRetry) : undefined;
+
   let recall: WorkbenchQueueItem['snapshot']['recall'];
   try {
     const rawRecall = isRecord(snapshot.recall) ? snapshot.recall : null;
     if ((snapshot.sourceId === 'canvas' || snapshot.sourceId === 'generate') && isRecord(rawRecall?.generateValues)) {
       const values = normalizeGenerateWidgetValues(rawRecall.generateValues);
       if (values) {
-        recall = { generateValues: cloneGenerateWidgetValues(values) };
+        recall = {
+          generateValues: cloneGenerateWidgetValues(values),
+          ...(isRecord(rawRecall?.canvasMetadata) ? { canvasMetadata: rawRecall.canvasMetadata } : {}),
+        };
       }
     } else if (snapshot.sourceId === 'video' && isRecord(rawRecall?.videoValues)) {
       const values = normalizeVideoWidgetValues(rawRecall.videoValues);
@@ -166,5 +174,6 @@ export const normalizeRestoredQueueItem = (value: unknown): WorkbenchQueueItem |
       submittedAt: snapshot.submittedAt,
     },
     status: value.status,
+    ...(submissionRetry ? { submissionRetry } : {}),
   };
 };

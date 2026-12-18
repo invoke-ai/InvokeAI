@@ -9,6 +9,7 @@ import type {
   WorkflowCurrentImageNode,
   WorkflowEdge,
   WorkflowInvocationNode,
+  WorkflowNode,
   WorkflowNotesNode,
 } from '@features/workflow/contracts';
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
@@ -23,33 +24,28 @@ import {
   getFieldTypeColor,
   getFieldTypeLabel,
   getEdgesWithLoopLinkageAliases,
-  getResolvedWorkflowEdgesIndexed,
+  getNodeInputTemplates,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
+  judgeWorkflowFields,
   type WorkflowGraphIndex,
+  type WorkflowNodeFieldStates,
 } from '@features/workflow/utility';
 
-/**
- * Rebuild from document truth while preserving unchanged identities and selection. Precompute connection/exposure
- * facts so nodes need no workbench subscriptions.
- */
+/** Rebuilds from the document, keeping unchanged identities and selection; nodes need no workbench subscriptions. */
 
-/**
- * Whether node definitions are known yet. A node without a template is unknown only once they have loaded; until then
- * it is waiting, and after a failed load nothing can be said about its type.
- */
+/** A node without a template is unknown only once templates have loaded; until then it is waiting. */
 export type InvocationTemplateStatus = 'error' | 'loaded' | 'loading';
 
 export type InvocationFlowNode = FlowNode<
   {
     canUseCache: boolean;
     documentNode: WorkflowInvocationNode;
-    /** Source handle names with an outgoing edge. */
     connectedSourceHandles: string[];
-    /** Target handle names with an incoming edge. */
-    connectedTargetHandles: string[];
-    /** Field names of this node exposed in the Linear UI form. */
+    connectedTargetHandles: readonly string[];
     exposedFieldNames: string[];
+    /** Null without a template. */
+    fieldStates: WorkflowNodeFieldStates | null;
     /** Large workflows render unselected nodes without field controls until selected. */
     isCompact: boolean;
     template: InvocationNodeTemplateView | null;
@@ -67,10 +63,12 @@ export type WorkflowFlowNode = InvocationFlowNode | NotesFlowNode | CurrentImage
 
 const EMPTY_NAMES: string[] = [];
 const EMPTY_NODE_IDS = new Set<string>();
+const NO_TEMPLATES: InvocationTemplates = {};
 const SELECTED_NODE_EDGE_CLASS = 'workflow-selected-node-edge';
 const SELECTED_NODE_EDGE_STYLE: CSSProperties = { strokeWidth: 2 };
 
-const sameNames = (a: string[], b: string[]): boolean => a.length === b.length && a.every((name, i) => name === b[i]);
+const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((name, i) => name === b[i]);
 
 export interface InvocationNodeTemplateView {
   hasImageOutput: boolean;
@@ -86,9 +84,12 @@ const sortByUiOrder = <T extends { uiOrder?: number | null }>(templates: T[]): T
 const hasImageOutput = (template: InvocationTemplate): boolean =>
   template.type !== 'image' && Object.values(template.outputs).some((output) => output.type.name === 'ImageField');
 
-const createInvocationNodeTemplateView = (template: InvocationTemplate): InvocationNodeTemplateView => ({
+const createInvocationNodeTemplateView = (
+  template: InvocationTemplate,
+  inputs: FieldInputTemplate[] = Object.values(template.inputs)
+): InvocationNodeTemplateView => ({
   hasImageOutput: hasImageOutput(template),
-  inputTemplates: sortByUiOrder(Object.values(template.inputs).filter((input) => !input.uiHidden)),
+  inputTemplates: sortByUiOrder(inputs.filter((input) => !input.uiHidden)),
   isExecutable: isExecutableInvocationType(template.type),
   outputTemplates: Object.values(template.outputs),
   template,
@@ -101,8 +102,10 @@ const dynamicTemplateViewCache = new WeakMap<
 
 const getInvocationNodeTemplateView = (
   template: InvocationNodeTemplateView,
-  dynamicInputTemplates: WorkflowInvocationNode['data']['dynamicInputTemplates']
+  node: WorkflowInvocationNode
 ): InvocationNodeTemplateView => {
+  const { dynamicInputTemplates } = node.data;
+
   if (!dynamicInputTemplates || Object.keys(dynamicInputTemplates).length === 0) {
     return template;
   }
@@ -120,10 +123,7 @@ const getInvocationNodeTemplateView = (
     return existing;
   }
 
-  const view = createInvocationNodeTemplateView({
-    ...template.template,
-    inputs: { ...template.template.inputs, ...dynamicInputTemplates },
-  });
+  const view = createInvocationNodeTemplateView(template.template, getNodeInputTemplates(node, template.template));
   cached.set(dynamicInputTemplates, view);
 
   return view;
@@ -155,25 +155,17 @@ const getInvocationNodeTemplateViews = (
   return views;
 };
 
-const getConnectedHandlesByNode = (document: ProjectGraphState, index: WorkflowGraphIndex): Map<string, string[]> => {
-  const byNode = new Map<string, string[]>();
-
-  for (const edge of getResolvedWorkflowEdgesIndexed(document.edges, index)) {
-    byNode.set(edge.target, [...(byNode.get(edge.target) ?? []), edge.targetHandle]);
-  }
-
-  for (const handles of byNode.values()) {
-    handles.sort();
-  }
-
-  return byNode;
-};
-
 const getConnectedSourceHandlesByNode = (document: ProjectGraphState): Map<string, string[]> => {
   const byNode = new Map<string, string[]>();
 
   for (const edge of document.edges) {
-    byNode.set(edge.source, [...(byNode.get(edge.source) ?? []), edge.sourceHandle]);
+    const handles = byNode.get(edge.source);
+
+    if (handles) {
+      handles.push(edge.sourceHandle);
+    } else {
+      byNode.set(edge.source, [edge.sourceHandle]);
+    }
   }
 
   for (const handles of byNode.values()) {
@@ -190,7 +182,13 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
     if (element.type === 'node-field') {
       const { fieldName, nodeId } = element.data.fieldIdentifier;
 
-      byNode.set(nodeId, [...(byNode.get(nodeId) ?? []), fieldName]);
+      const fields = byNode.get(nodeId);
+
+      if (fields) {
+        fields.push(fieldName);
+      } else {
+        byNode.set(nodeId, [fieldName]);
+      }
     }
   }
 
@@ -201,6 +199,10 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
   return byNode;
 };
 
+/** The previous array when every element is unchanged, so a rebuild that changes nothing keeps xyflow's input. */
+const reuseUnchanged = <T>(next: T[], previous: readonly T[]): T[] =>
+  next.length === previous.length && next.every((item, index) => item === previous[index]) ? (previous as T[]) : next;
+
 export const toFlowNodes = (
   document: ProjectGraphState,
   previousNodes: WorkflowFlowNode[] = [],
@@ -208,15 +210,16 @@ export const toFlowNodes = (
   index: WorkflowGraphIndex = createWorkflowGraphIndex(document.nodes, document.edges),
   isCompact = false,
   canUseCache = false,
-  templateStatus: InvocationTemplateStatus = 'loaded'
+  templateStatus: InvocationTemplateStatus = 'loaded',
+  hasAutoBoard = false
 ): WorkflowFlowNode[] => {
   const previousById = new Map(previousNodes.map((node) => [node.id, node]));
-  const connectedByNode = getConnectedHandlesByNode(document, index);
+  const judgement = judgeWorkflowFields(document, templates ?? NO_TEMPLATES, { hasAutoBoard });
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
 
-  return document.nodes.map((documentNode): WorkflowFlowNode => {
+  const nodes = document.nodes.map((documentNode): WorkflowFlowNode => {
     const previous = previousById.get(documentNode.id);
     const selected = previous?.selected ?? false;
     // Rebuilt nodes keep their measured size so xyflow does not treat them as unmeasured (0x0) until remeasured.
@@ -224,17 +227,17 @@ export const toFlowNodes = (
 
     if (documentNode.type === 'invocation') {
       const connectedSourceHandles = connectedSourcesByNode.get(documentNode.id) ?? EMPTY_NAMES;
-      const connectedTargetHandles = connectedByNode.get(documentNode.id) ?? EMPTY_NAMES;
+      const connectedTargetHandles = judgement.connectedInputs.get(documentNode.id) ?? EMPTY_NAMES;
       const exposedFieldNames = exposedByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const baseTemplate = templateViews.get(documentNode.data.type);
-      const template = baseTemplate
-        ? getInvocationNodeTemplateView(baseTemplate, documentNode.data.dynamicInputTemplates)
-        : null;
+      const template = baseTemplate ? getInvocationNodeTemplateView(baseTemplate, documentNode) : null;
+      const fieldStates = judgement.nodes.get(documentNode.id) ?? null;
 
       if (
         previous?.type === 'invocation' &&
         previous.data.canUseCache === canUseCache &&
         previous.data.documentNode === documentNode &&
+        previous.data.fieldStates === fieldStates &&
         previous.data.isCompact === isCompact &&
         previous.data.template === template &&
         previous.data.templateStatus === templateStatus &&
@@ -252,6 +255,7 @@ export const toFlowNodes = (
           connectedTargetHandles,
           documentNode,
           exposedFieldNames,
+          fieldStates,
           isCompact,
           template,
           templateStatus,
@@ -319,11 +323,12 @@ export const toFlowNodes = (
       type: 'current_image' as const,
     };
   });
+
+  return reuseUnchanged(nodes, previousNodes);
 };
 
-/** Returns nodes with exactly `selectedIds` selected, preserving identity where unchanged. */
-export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<string>): WorkflowFlowNode[] =>
-  nodes.map((node) => {
+export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<string>): WorkflowFlowNode[] => {
+  const next = nodes.map((node) => {
     const selected = selectedIds.has(node.id);
 
     if ((node.selected ?? false) === selected) {
@@ -346,12 +351,16 @@ export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<st
     return { ...node, selected };
   });
 
-/** xyflow edge component per the user's connection-style preference. */
+  return reuseUnchanged(next, nodes);
+};
+
 export type FlowEdgeType = 'default' | 'step';
 export type WorkflowFlowEdgeType = FlowEdgeType | 'loop_linkage';
 
 /** The edge component names the edge from these facts, so the copy follows the UI language. */
 export interface WorkflowEdgeData extends Record<string, unknown> {
+  /** On the one edge drawn between two collapsed nodes: every document edge it stands for, itself first. */
+  collapsedEdgeIds?: string[];
   /** The carried field type's name; null for a loop linkage or a type no template declares. */
   fieldTypeLabel: string | null;
   pathType: FlowEdgeType;
@@ -431,6 +440,7 @@ export const getWorkflowEdgeData = (
 };
 
 const isSameEdgeData = (a: WorkflowEdgeData | undefined, b: WorkflowEdgeData): boolean =>
+  sameNames(a?.collapsedEdgeIds ?? EMPTY_NAMES, b.collapsedEdgeIds ?? EMPTY_NAMES) &&
   a?.fieldTypeLabel === b.fieldTypeLabel &&
   a.isBatch === b.isBatch &&
   a.isLoopLinkage === b.isLoopLinkage &&
@@ -438,6 +448,142 @@ const isSameEdgeData = (a: WorkflowEdgeData | undefined, b: WorkflowEdgeData): b
   a.stroke === b.stroke &&
   a.strokeDasharray === b.strokeDasharray &&
   a.strokeWidth === b.strokeWidth;
+
+const isCollapsedInvocation = (node: WorkflowNode | undefined): boolean =>
+  node?.type === 'invocation' && !node.data.isOpen;
+
+export interface CollapsedEdgeLayout {
+  collapsedNodeIds: ReadonlySet<string>;
+  /** Each edge between two collapsed nodes, keyed to all edges between that pair in document order; the first draws. */
+  groupByEdge: ReadonlyMap<string, readonly string[]>;
+}
+
+const NO_COLLAPSED_EDGES: CollapsedEdgeLayout = { collapsedNodeIds: new Set(), groupByEdge: new Map() };
+const collapsedEdgeLayoutCache = new WeakMap<
+  ProjectGraphState['nodes'],
+  { edges: ProjectGraphState['edges']; layout: CollapsedEdgeLayout }
+>();
+
+/** Cached per document nodes and edges, which change identity only when the graph changes. */
+export const getCollapsedEdgeLayout = (document: Pick<ProjectGraphState, 'edges' | 'nodes'>): CollapsedEdgeLayout => {
+  const cached = collapsedEdgeLayoutCache.get(document.nodes);
+
+  if (cached?.edges === document.edges) {
+    return cached.layout;
+  }
+
+  const collapsedNodeIds = new Set(document.nodes.filter(isCollapsedInvocation).map((node) => node.id));
+  const groups = new Map<string, string[]>();
+
+  if (collapsedNodeIds.size > 0) {
+    for (const edge of document.edges) {
+      if (edge.type !== 'loop_linkage' && collapsedNodeIds.has(edge.source) && collapsedNodeIds.has(edge.target)) {
+        const key = `${edge.source}\u0000${edge.target}`;
+        const group = groups.get(key);
+
+        if (group) {
+          group.push(edge.id);
+        } else {
+          groups.set(key, [edge.id]);
+        }
+      }
+    }
+  }
+
+  const groupByEdge = new Map<string, readonly string[]>();
+
+  for (const ids of groups.values()) {
+    for (const id of ids) {
+      groupByEdge.set(id, ids);
+    }
+  }
+
+  const layout = collapsedNodeIds.size > 0 ? { collapsedNodeIds, groupByEdge } : NO_COLLAPSED_EDGES;
+  collapsedEdgeLayoutCache.set(document.nodes, { edges: document.edges, layout });
+
+  return layout;
+};
+
+export const withCollapsedEdgeSiblings = (
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  edgeIds: readonly string[]
+): string[] => {
+  const { groupByEdge } = getCollapsedEdgeLayout(document);
+
+  return groupByEdge.size === 0 ? [...edgeIds] : [...new Set(edgeIds.flatMap((id) => groupByEdge.get(id) ?? [id]))];
+};
+
+/**
+ * A collapsed group follows its drawn edge. Changes to hidden members are dropped: xyflow reports them only because
+ * their state differs, and they would overturn the drawn edge.
+ */
+export const withCollapsedGroupSelection = <Change extends { id?: string; type: string }>(
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  changes: readonly Change[],
+  edges: readonly { id: string; selected?: boolean }[]
+): (Change | { id: string; selected: boolean; type: 'select' })[] => {
+  const { groupByEdge } = getCollapsedEdgeLayout(document);
+
+  if (groupByEdge.size === 0 || !changes.some((change) => change.type === 'select')) {
+    return [...changes];
+  }
+
+  const drawnChanges = new Map<string, boolean>();
+  const touchedGroups = new Set<readonly string[]>();
+  const kept = changes.filter((change) => {
+    const group = change.type === 'select' && change.id !== undefined ? groupByEdge.get(change.id) : undefined;
+
+    if (!group) {
+      return true;
+    }
+
+    touchedGroups.add(group);
+
+    if (group[0] === change.id) {
+      drawnChanges.set(change.id, (change as unknown as { selected: boolean }).selected);
+      return true;
+    }
+
+    return false;
+  });
+
+  if (touchedGroups.size === 0) {
+    return kept;
+  }
+
+  const isSelected = new Map(edges.map((edge) => [edge.id, edge.selected ?? false]));
+  const memberChanges: { id: string; selected: boolean; type: 'select' }[] = [];
+
+  for (const group of touchedGroups) {
+    const drawnId = group[0]!;
+    const selected = drawnChanges.get(drawnId) ?? isSelected.get(drawnId) ?? false;
+
+    for (const id of group.slice(1)) {
+      if ((isSelected.get(id) ?? false) !== selected) {
+        memberChanges.push({ id, selected, type: 'select' });
+      }
+    }
+  }
+
+  return [...kept, ...memberChanges];
+};
+
+/** An end at a collapsed node's merged port stands for every field, so it cannot be dragged; an open end can. */
+const getReconnectableEnds = (
+  edge: WorkflowEdge,
+  collapsedNodeIds: ReadonlySet<string>
+): WorkflowFlowEdge['reconnectable'] => {
+  const isSourceCollapsed = collapsedNodeIds.has(edge.source);
+  const isTargetCollapsed = collapsedNodeIds.has(edge.target);
+
+  return isSourceCollapsed && isTargetCollapsed
+    ? false
+    : isSourceCollapsed
+      ? 'target'
+      : isTargetCollapsed
+        ? 'source'
+        : undefined;
+};
 
 export const toFlowEdges = (
   document: ProjectGraphState,
@@ -449,10 +595,19 @@ export const toFlowEdges = (
   index: WorkflowGraphIndex = createWorkflowGraphIndex(document.nodes, document.edges)
 ): WorkflowFlowEdge[] => {
   const previousById = new Map(previousEdges.map((edge) => [edge.id, edge]));
+  const { collapsedNodeIds, groupByEdge } = getCollapsedEdgeLayout(document);
 
-  return getEdgesWithLoopLinkageAliases(document.nodes, document.edges).map((edge) => {
+  const edges = getEdgesWithLoopLinkageAliases(document.nodes, document.edges, index).map((edge) => {
     const previous = previousById.get(edge.id);
-    const data = getWorkflowEdgeData(document, edge, edgeType, templates, index);
+    const collapsedGroup = groupByEdge.get(edge.id);
+    const hidden = collapsedGroup !== undefined && collapsedGroup[0] !== edge.id ? true : undefined;
+    const typedData = getWorkflowEdgeData(document, edge, edgeType, templates, index);
+    // The edge keeps its own type data, so a view drawing every node open (the image export) draws it as itself.
+    const data: WorkflowEdgeData = collapsedGroup ? { ...typedData, collapsedEdgeIds: [...collapsedGroup] } : typedData;
+    const reconnectable = getReconnectableEnds(edge, collapsedNodeIds);
+    const selected = collapsedGroup
+      ? collapsedGroup.some((id) => previousById.get(id)?.selected)
+      : (previous?.selected ?? false);
     const flowType: WorkflowFlowEdgeType = edge.type === 'loop_linkage' ? 'loop_linkage' : edgeType;
     const isConnectedToSelectedNode = selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target);
     const animated = isConnectedToSelectedNode && !reduceMotion ? true : undefined;
@@ -468,6 +623,9 @@ export const toFlowEdges = (
       previous.targetHandle === edge.targetHandle &&
       previous.animated === animated &&
       previous.className === className &&
+      previous.hidden === hidden &&
+      previous.reconnectable === reconnectable &&
+      (previous.selected ?? false) === selected &&
       isSameEdgeData(previous.data, data) &&
       previous.style === style
     ) {
@@ -479,7 +637,9 @@ export const toFlowEdges = (
       animated,
       className,
       data,
-      selected: previous?.selected ?? false,
+      hidden,
+      reconnectable,
+      selected,
       source: edge.source,
       sourceHandle: edge.sourceHandle,
       style,
@@ -488,4 +648,6 @@ export const toFlowEdges = (
       type: flowType,
     };
   });
+
+  return reuseUnchanged(edges, previousEdges);
 };

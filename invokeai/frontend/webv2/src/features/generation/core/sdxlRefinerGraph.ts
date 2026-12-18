@@ -56,12 +56,6 @@ export const addSDXLRefinerStage = ({
     denoising_end: 1,
     denoising_start: settings.refinerStart,
     id: REFINER_DENOISE_NODE_ID,
-    // HiDiffusion is a UNet-level patch, so the refiner pass runs with the same settings as the base pass.
-    hidiffusion: denoise.hidiffusion,
-    hidiffusion_raunet: denoise.hidiffusion_raunet,
-    hidiffusion_window_attn: denoise.hidiffusion_window_attn,
-    hidiffusion_t1_ratio: denoise.hidiffusion_t1_ratio,
-    hidiffusion_t2_ratio: denoise.hidiffusion_t2_ratio,
     scheduler,
     steps: settings.refinerSteps,
     type: 'denoise_latents',
@@ -93,9 +87,8 @@ export const addSDXLRefinerStage = ({
   return refinerDenoise;
 };
 
-export const getRefinerMetadata = (settings: GenerateSettings, model: MainModelConfig, refiner: MainModelConfig) => ({
+export const getRefinerMetadata = (settings: GenerateSettings, model: MainModelConfig) => ({
   refiner_cfg_scale: settings.refinerCfgScale,
-  refiner_model: toModelIdentifier(refiner),
   refiner_negative_aesthetic_score: settings.refinerNegativeAestheticScore,
   refiner_positive_aesthetic_score: settings.refinerPositiveAestheticScore,
   refiner_scheduler: coerceSchedulerForGraph(model, settings.refinerScheduler),

@@ -1,6 +1,6 @@
 /**
- * Injected RasterBackend owns all canvas/ImageBitmap creation, allowing node tests to use recording surfaces
- * instead of browser globals.
+ * Injected RasterBackend owns all canvas/ImageBitmap creation, allowing node tests to use recording surfaces instead of
+ * browser globals.
  */
 
 /** A single drawable/resizable 2D surface, backed by either an OffscreenCanvas or an HTMLCanvasElement. */
@@ -32,7 +32,6 @@ export interface RasterBackend {
 
 const isOffscreenCanvasSupported = (): boolean => typeof OffscreenCanvas !== 'undefined';
 
-/** Encodes a DOM/Offscreen surface's canvas to an image `Blob`. */
 const encodeDomSurface = (surface: RasterSurface, type: string): Promise<Blob> => {
   const { canvas } = surface;
   if (typeof (canvas as OffscreenCanvas).convertToBlob === 'function') {
@@ -150,4 +149,23 @@ export const createDomRasterBackend = (): RasterBackend => {
       return encodeDomSurface(surface, type);
     },
   };
+};
+
+interface PatternContext {
+  createPattern(image: CanvasImageSource, repetition: string | null): CanvasPattern | null;
+}
+const patterns = new WeakMap<PatternContext, WeakMap<object, CanvasPattern | null>>();
+
+/** A `repeat` pattern of `tile`, created once per context; `tile` must never be redrawn once patterned. */
+export const cachedPattern = (ctx: PatternContext, tile: RasterSurface): CanvasPattern | null => {
+  let byTile = patterns.get(ctx);
+  if (!byTile) {
+    byTile = new WeakMap();
+    patterns.set(ctx, byTile);
+  }
+  const key = tile.canvas as object;
+  if (!byTile.has(key)) {
+    byTile.set(key, ctx.createPattern(tile.canvas as CanvasImageSource, 'repeat'));
+  }
+  return byTile.get(key) ?? null;
 };

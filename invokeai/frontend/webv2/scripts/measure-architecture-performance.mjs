@@ -3,6 +3,12 @@ import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright';
 
+import {
+  observeBrowserDiagnostics,
+  waitForEmptyProjectInbox,
+  waitForRenderedMedia,
+  runSustainedWorkload,
+} from './browser-validation.mjs';
 import { startMockBackend } from './mock-backend.mjs';
 import {
   BROWSER_RESOURCE_METRIC_KEYS,
@@ -67,7 +73,7 @@ const backendOrigin = `http://127.0.0.1:${String(backendPort)}`;
 const updateBaseline = process.argv.includes('--update-baseline');
 const baseline = JSON.parse(await readFile(baselinePath, 'utf8'));
 if (!updateBaseline) {
-  validateBrowserBaseline(baseline, fixtures);
+  validateBrowserBaseline(baseline);
 }
 if (!updateBaseline && JSON.stringify(baseline.sampling) !== JSON.stringify(fullSampleConfig)) {
   throw new Error(
@@ -80,7 +86,6 @@ const {
   samples: samplePlan,
 } = createBrowserRunPlan({
   sampling: fullSampleConfig,
-  timingPolicy: baseline.timingPolicy,
   profile: process.argv.includes('--profile'),
   updateBaseline,
 });
@@ -266,6 +271,7 @@ const measureLayoutReturnSwitch = async (page, fixture) => {
   }, fixture.layoutReturnReadyMark);
   await awayTab.click();
   await waitForSemanticMark(page, fixture.layoutReturnReadyMark);
+  await waitForEmptyProjectInbox(page);
   await settleMainThread(page);
 
   const interactionMark = `invokeai:interaction:${fixture.id}:${fixture.stateProfile}:layout-return-switch`;
@@ -340,8 +346,9 @@ const runSample = async (browser, fixture, sample) => {
     await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   }
 
+  const page = await context.newPage();
+  const diagnostics = await observeBrowserDiagnostics(page);
   try {
-    const page = await context.newPage();
     await page.addInitScript(() => {
       window.__architectureLongTasks = [];
       new PerformanceObserver((list) => {
@@ -383,6 +390,7 @@ const runSample = async (browser, fixture, sample) => {
         ? page.getByRole('tab', { exact: true, name: fixture.layoutPreset })
         : page.getByRole('button', { name: /^Center view:/ });
       await activationTrigger.waitFor({ timeout: 10_000 });
+      await waitForEmptyProjectInbox(page);
       const beforeActivation = await resourceCollector.settle();
       const beforePaths = new Set(beforeActivation.map((resource) => resource.path));
       const interactionMark = `invokeai:interaction:${fixture.id}:${fixture.stateProfile}:layout-switch`;
@@ -480,6 +488,7 @@ const runSample = async (browser, fixture, sample) => {
 
     let projectSwitchMs = 0;
     if (fixture.measureProjectSwitch) {
+      await waitForEmptyProjectInbox(page);
       const projectSwitcher = page.getByRole('button', { name: /^Switch project\. Current project:/ });
       const originalProjectName = (await projectSwitcher.textContent())?.trim();
       if (!originalProjectName) {
@@ -487,25 +496,22 @@ const runSample = async (browser, fixture, sample) => {
       }
 
       await projectSwitcher.click();
-      const newProjectSave = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/projects/',
-        { timeout: 10_000 }
-      );
-      await page.getByRole('menuitem', { exact: true, name: /new project/i }).click();
+      const [newProjectSave] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/projects/',
+          { timeout: 10_000 }
+        ),
+        diagnostics.withGalleryProjectSwitch(() =>
+          page.getByRole('menuitem', { exact: true, name: /new project/i }).click()
+        ),
+      ]);
+      await newProjectSave.finished();
       await page.waitForFunction(
         (name) => document.querySelector('button[aria-label^="Switch project."]')?.textContent?.trim() !== name,
         originalProjectName
       );
-      // Wait for first autosave reconciliation and paint so layout-switch timing excludes board assignment.
-      const newProjectSaveResponse = await newProjectSave;
-      await newProjectSaveResponse.finished();
-      await page.evaluate(
-        () =>
-          new Promise((resolvePaint) => {
-            requestAnimationFrame(() => requestAnimationFrame(resolvePaint));
-          })
-      );
+      await waitForEmptyProjectInbox(page);
       await projectSwitcher.click();
       const originalProject = page.getByRole('menuitemradio').filter({ hasText: originalProjectName });
       await originalProject.waitFor({ timeout: 10_000 });
@@ -545,7 +551,7 @@ const runSample = async (browser, fixture, sample) => {
           readyMarkName: projectSwitchReadyMark,
         }
       );
-      await originalProject.click();
+      await diagnostics.withGalleryProjectSwitch(() => originalProject.click());
       await waitForSemanticMark(page, projectSwitchReadyMark);
       projectSwitchMs = await page.evaluate(
         ({ interactionMarkName, readyMarkName }) => {
@@ -562,13 +568,43 @@ const runSample = async (browser, fixture, sample) => {
 
     await waitForWidgetRequests(fixture, scripts);
     const routeReadyMs = await waitForSemanticMark(page, fixture.readyMark);
+    const renderedMedia = await waitForRenderedMedia(page, {
+      canvas: fixture.id === 'editor-canvas' && fixture.stateProfile === 'representative',
+      requireImage: fixture.stateProfile === 'representative' && ['launchpad', 'editor-minimal'].includes(fixture.id),
+    });
     const resources = await resourceCollector.settle();
     const activatedResources = resources.filter((resource) => activatedResourcePaths.has(resource.path));
     const timing = await getTiming(page);
     const scriptSourceOwners = getScriptSourceOwners(scripts);
     const layoutReturnSwitchMs = await measureLayoutReturnSwitch(page, fixture);
 
+    const sustained =
+      (mode === 'resources' || sample.kind === 'scored') &&
+      fixture.id === 'editor-minimal' &&
+      fixture.stateProfile === 'representative'
+        ? await runSustainedWorkload(page)
+        : null;
+    await diagnostics.assertHealthy();
+    if (sustained) {
+      await mkdir(dirname(artifactPath), { recursive: true });
+      await writeFile(
+        resolve(dirname(artifactPath), `sustained-${sample.index}.json`),
+        JSON.stringify(
+          {
+            runner: process.env.GITHUB_RUNNER_NAME ?? process.env.RUNNER_NAME ?? 'local-unconfigured',
+            platform: process.platform,
+            browser: browser.version(),
+            renderedMedia,
+            mediaRequests: diagnostics.media,
+            sustained,
+          },
+          null,
+          2
+        )
+      );
+    }
     return {
+      media: { renderedMedia, requests: diagnostics.media },
       activatedResources: summarizeBrowserResources(activatedResources),
       profileCounts: profile.counts,
       resources: summarizeBrowserResources(resources),
@@ -583,6 +619,27 @@ const runSample = async (browser, fixture, sample) => {
       },
       tracePath: sample.kind === 'trace' ? tracePath : null,
     };
+  } catch (error) {
+    await mkdir(dirname(artifactPath), { recursive: true });
+    const failurePath = resolve(
+      dirname(artifactPath),
+      `failure-${fixture.id}-${fixture.stateProfile}-${sample.kind}-${sample.index}`
+    );
+    await writeFile(
+      `${failurePath}.json`,
+      JSON.stringify(
+        {
+          error: String(error),
+          diagnostics: diagnostics.errors,
+          media: diagnostics.media,
+          sustained: error.sustained ?? null,
+        },
+        null,
+        2
+      )
+    );
+    await page.screenshot({ path: `${failurePath}.png`, fullPage: true }).catch(() => {});
+    throw error;
   } finally {
     if (sample.kind === 'trace') {
       await context.tracing.stop({ path: tracePath });
@@ -645,6 +702,7 @@ try {
       }
       routeReports.push({
         ...summarizeBrowserSamples(observedSamples, mode),
+        mediaObservations: observedSamples.map((sample) => sample.media),
         id: fixture.id,
         owner: fixture.owner,
         readyMark: fixture.readyMark,
@@ -741,7 +799,7 @@ try {
               tolerancePercent: 0.1,
             },
     };
-    validateBrowserBaseline(baseline, fixtures);
+    validateBrowserBaseline(baseline);
     await writeFile(baselinePath, `${JSON.stringify(baseline, null, 2)}\n`);
     await writeFile(artifactPath, `${JSON.stringify(report, null, 2)}\n`);
   } else {
@@ -779,7 +837,6 @@ try {
       const routeFailures = checkBrowserRouteBudget(
         route,
         expected,
-        baseline.timingPolicy,
         baseline.scriptSourceOwnerSets[expected.scriptSourceOwnerSet]
       );
       failures.push(...routeFailures);

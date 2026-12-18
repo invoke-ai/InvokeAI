@@ -369,13 +369,6 @@
         "seamless_y": false,
         "steps": 35,
         "type": "core_metadata",
-        "vae": {
-          "base": "qwen-image",
-          "key": "qwen-vae",
-          "name": "Qwen VAE",
-          "type": "vae",
-          "hash": "blake3:vae"
-        },
         "width": 768,
         "qwen3_encoder": {
           "base": "any",
@@ -385,7 +378,15 @@
           "variant": "qwen3_06b",
           "hash": "blake3:qwen3"
         },
+        "vae": {
+          "base": "qwen-image",
+          "key": "qwen-vae",
+          "name": "Qwen VAE",
+          "type": "vae",
+          "hash": "blake3:vae"
+        },
         "clip_skip": 0,
+        "ref_images": [],
         "anima_inpaint_adapter": {
           "base": "anima",
           "cond_in_channels": 4,
@@ -395,7 +396,10 @@
           "hash": "blake3:inpaint"
         },
         "anima_inpaint_adapter_weight": 0.75,
-        "strength": 0.6
+        "strength": 0.6,
+        "control_layers": [],
+        "controlnets": [],
+        "t2iAdapters": []
       },
       "canvas_i2l": {
         "is_intermediate": true,
@@ -411,7 +415,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -860,13 +863,6 @@
         "seamless_y": false,
         "steps": 35,
         "type": "core_metadata",
-        "vae": {
-          "base": "qwen-image",
-          "key": "qwen-vae",
-          "name": "Qwen VAE",
-          "type": "vae",
-          "hash": "blake3:vae"
-        },
         "width": 768,
         "qwen3_encoder": {
           "base": "any",
@@ -876,8 +872,92 @@
           "variant": "qwen3_06b",
           "hash": "blake3:qwen3"
         },
+        "vae": {
+          "base": "qwen-image",
+          "key": "qwen-vae",
+          "name": "Qwen VAE",
+          "type": "vae",
+          "hash": "blake3:vae"
+        },
         "clip_skip": 0,
-        "strength": 0.6
+        "ref_images": [],
+        "strength": 0.6,
+        "control_layers": [
+          {
+            "begin_step_percent": 0,
+            "end_step_percent": 0.9,
+            "control_mode": null,
+            "image": {
+              "image_name": "sketch-layer-composite.png",
+              "width": 768,
+              "height": 1024
+            },
+            "position": {
+              "x": 128,
+              "y": 64
+            },
+            "layer_id": "sketch-layer",
+            "model": {
+              "base": "anima",
+              "hash": "blake3:sketch",
+              "key": "sketch",
+              "name": "sketch",
+              "type": "controlnet"
+            },
+            "type": "anima_lllite",
+            "weight": 0.8
+          },
+          {
+            "begin_step_percent": 0,
+            "end_step_percent": 0.9,
+            "control_mode": null,
+            "image": {
+              "image_name": "depth-layer-composite.png",
+              "width": 768,
+              "height": 1024
+            },
+            "position": {
+              "x": 128,
+              "y": 64
+            },
+            "layer_id": "depth-layer",
+            "model": {
+              "base": "anima",
+              "hash": "blake3:depth",
+              "key": "depth",
+              "name": "depth",
+              "type": "controlnet"
+            },
+            "type": "anima_lllite",
+            "weight": -1
+          },
+          {
+            "begin_step_percent": 0,
+            "end_step_percent": 0.9,
+            "control_mode": null,
+            "image": {
+              "image_name": "pose-layer-composite.png",
+              "width": 768,
+              "height": 1024
+            },
+            "position": {
+              "x": 128,
+              "y": 64
+            },
+            "layer_id": "pose-layer",
+            "model": {
+              "base": "anima",
+              "hash": "blake3:pose",
+              "key": "pose",
+              "name": "pose",
+              "type": "controlnet"
+            },
+            "type": "anima_lllite",
+            "weight": 2
+          }
+        ],
+        "controlnets": [],
+        "t2iAdapters": []
       },
       "canvas_i2l": {
         "is_intermediate": true,
@@ -893,7 +973,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -1420,13 +1499,6 @@
         "seamless_y": false,
         "steps": 35,
         "type": "core_metadata",
-        "vae": {
-          "base": "qwen-image",
-          "key": "qwen-vae",
-          "name": "Qwen VAE",
-          "type": "vae",
-          "hash": "blake3:vae"
-        },
         "width": 768,
         "qwen3_encoder": {
           "base": "any",
@@ -1436,7 +1508,15 @@
           "variant": "qwen3_06b",
           "hash": "blake3:qwen3"
         },
+        "vae": {
+          "base": "qwen-image",
+          "key": "qwen-vae",
+          "name": "Qwen VAE",
+          "type": "vae",
+          "hash": "blake3:vae"
+        },
         "clip_skip": 0,
+        "ref_images": [],
         "anima_inpaint_adapter": {
           "base": "anima",
           "cond_in_channels": 4,
@@ -1446,7 +1526,35 @@
           "hash": "blake3:inpaint"
         },
         "anima_inpaint_adapter_weight": 0.75,
-        "strength": 0.6
+        "strength": 0.6,
+        "control_layers": [
+          {
+            "begin_step_percent": 0,
+            "end_step_percent": 0.9,
+            "control_mode": null,
+            "image": {
+              "image_name": "sketch-layer-composite.png",
+              "width": 768,
+              "height": 1024
+            },
+            "position": {
+              "x": 128,
+              "y": 64
+            },
+            "layer_id": "sketch-layer",
+            "model": {
+              "base": "anima",
+              "hash": "blake3:sketch",
+              "key": "sketch",
+              "name": "sketch",
+              "type": "controlnet"
+            },
+            "type": "anima_lllite",
+            "weight": 0.8
+          }
+        ],
+        "controlnets": [],
+        "t2iAdapters": []
       },
       "infill": {
         "is_intermediate": true,
@@ -1486,7 +1594,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"

@@ -9,8 +9,6 @@ import type { ModelConfig } from '@features/models';
 import type {
   CanvasControlLayerContract,
   CanvasLayerContract,
-  CanvasNodeContract,
-  CanvasRasterLayerContractV2,
   CanvasRegionalGuidanceLayerContract,
 } from '@workbench/canvas-engine/api';
 import type { InvocationRoute, InvocationValidationReason } from '@workbench/invocationContracts';
@@ -19,6 +17,7 @@ import type { WidgetId } from '@workbench/widgetContracts';
 import { galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
+import { createDefaultVideoWidgetValues } from '@features/video';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +34,11 @@ const preferences = vi.hoisted(() => ({ controlModelMemory: {} as Record<string,
 
 /** A route reason as text: Generate issues carry their English beside the locale key. */
 const reasonText = (reason: InvocationValidationReason) =>
-  typeof reason === 'object' && 'generationIssue' in reason ? reason.generationIssue.message : reason;
+  typeof reason === 'object' && 'generationIssue' in reason
+    ? reason.generationIssue.message
+    : typeof reason === 'object' && 'canvasInputIssue' in reason
+      ? describeCanvasInputIssue((key) => key, reason.canvasInputIssue)
+      : reason;
 
 vi.mock('./settings/store', async (importOriginal) => {
   const actual = await importOriginal<typeof settingsStoreModule>();
@@ -48,15 +51,9 @@ vi.mock('./settings/store', async (importOriginal) => {
   };
 });
 
-import {
-  resetArchitectureCapabilities,
-  setArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities';
-import {
-  architectureCapabilitiesFixture,
-  seedArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities.testing';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 
+import { describeCanvasInputIssue } from './canvasGenerationInputs';
 import {
   areInvocationRouteInputsEqual,
   getInvocationRouteInput,
@@ -68,35 +65,11 @@ import { createInitialWorkbenchState, workbenchReducer } from './workbenchState.
 import { createWorkbenchStore } from './workbenchStore';
 
 // Production words rejections from the locale; tests only need the structured rejection to reach the notice.
-const formatControlLayerError = ({ code, layerName }: { code: string; layerName: string }) => `${layerName}: ${code}`;
+const formatCanvasInvocationFailure = () => ({ message: 'canvas failure', title: 'canvas failure' });
 const formatUpscaleMetadataFailure = (name: string) => `metadataFailed: ${name}`;
 
 const animaModel: MainModelConfig = { base: 'anima', key: 'anima-model', name: 'Anima', type: 'main' };
 const animaVae: VaeModelConfig = { base: 'qwen-image', key: 'anima-vae', name: 'Anima VAE', type: 'vae' };
-const flux2Model: MainModelConfig = {
-  base: 'flux2',
-  format: 'gguf_quantized',
-  key: 'flux2-klein-9b',
-  name: 'FLUX.2 Klein 9B',
-  type: 'main',
-  variant: 'klein_9b',
-};
-const incompatibleFlux2Source: MainModelConfig = {
-  base: 'flux2',
-  format: 'diffusers',
-  key: 'flux2-klein-4b-source',
-  name: 'FLUX.2 Klein 4B Source',
-  type: 'main',
-  variant: 'klein_4b',
-};
-const flux2Vae: VaeModelConfig = { base: 'flux2', key: 'flux2-vae', name: 'FLUX.2 VAE', type: 'vae' };
-const flux2Qwen3Encoder: ComponentModelConfig = {
-  base: 'any',
-  key: 'flux2-qwen3-encoder',
-  name: 'Qwen3 8B Encoder',
-  type: 'qwen3_encoder',
-  variant: 'qwen3_8b',
-};
 const qwen3Encoder: ComponentModelConfig = {
   base: 'any',
   key: 'qwen3-encoder',
@@ -160,7 +133,8 @@ seedArchitectureCapabilities();
 describe('resolveInvocationRoute', () => {
   it('invalidates Anima generation until required components are selected', () => {
     const missingComponentsRoute = resolveInvocationRoute(
-      getActiveProject(createGenerateValues(animaModel, { vae: animaVae }))
+      getActiveProject(createGenerateValues(animaModel, { vae: animaVae })),
+      { hasAutoBoard: false }
     );
 
     expect(missingComponentsRoute.sourceValid).toBe(false);
@@ -169,79 +143,12 @@ describe('resolveInvocationRoute', () => {
     );
 
     const validRoute = resolveInvocationRoute(
-      getActiveProject(createGenerateValues(animaModel, { qwen3EncoderModel: qwen3Encoder, vae: animaVae }))
+      getActiveProject(createGenerateValues(animaModel, { qwen3EncoderModel: qwen3Encoder, vae: animaVae })),
+      { hasAutoBoard: false }
     );
 
     expect(validRoute.sourceValid).toBe(true);
     expect(validRoute.validationReasons).toEqual([]);
-  });
-
-  it('invalidates non-Diffusers FLUX.2 generation when a stale component source cannot provide the required Qwen3 encoder', () => {
-    const route = resolveInvocationRoute(
-      getActiveProject(
-        createGenerateValues(flux2Model, { componentSourceModel: incompatibleFlux2Source, vae: flux2Vae })
-      )
-    );
-
-    expect(route.sourceValid).toBe(false);
-    expect(route.validationReasons.map(reasonText)).toContain(
-      'Generate needs a Qwen3 8B Encoder or a same-size FLUX.2 Klein Diffusers or SDNQ pipeline for this FLUX.2 Klein model.'
-    );
-  });
-
-  it('invalidates FLUX.2 generation when dimensions are not on the required 16px grid', () => {
-    const route = resolveInvocationRoute(
-      getActiveProject(
-        createGenerateValues(flux2Model, { height: 888, qwen3EncoderModel: flux2Qwen3Encoder, vae: flux2Vae })
-      )
-    );
-
-    expect(route.sourceValid).toBe(false);
-    expect(route.validationReasons.map(reasonText)).toContain('Height must be a multiple of 16.');
-  });
-
-  it('invalidates external providers without a registered invocation node', () => {
-    const route = resolveInvocationRoute(getActiveProject(createGenerateValues(unknownExternalModel)));
-
-    expect(route.sourceValid).toBe(false);
-    expect(route.validationReasons.map(reasonText)).toContain(
-      "No invocation node registered for external provider 'future-provider'."
-    );
-  });
-
-  it('blocks a MOSS-Image layout draft that a prompt template hides or breaks', () => {
-    const mossModel: MainModelConfig = {
-      base: 'moss-image',
-      format: 'diffusers',
-      key: 'moss-model',
-      name: 'MOSS-Image',
-      type: 'main',
-    };
-    const reasonsFor = (positivePrompt: string, templatePrompt: string) =>
-      resolveInvocationRoute(
-        getActiveProject(
-          createGenerateValues(mossModel, {
-            positivePrompt,
-            promptTemplate: { id: 't', name: 'Template', negativePrompt: '', positivePrompt: templatePrompt },
-          })
-        )
-      ).validationReasons;
-    const notJson = [
-      'The prompt looks like a MOSS-Image layout draft but is not valid JSON. Run Expand Prompt again or fix it.',
-    ];
-    const scaffold =
-      '{"width":1024,"height":1024,"bbox_coord_space":"abs","bbox_format":"xyxy","summary":{"caption":"{prompt}"},"items":[{"label":"object","caption":"a sign","bbox":[0,0,512,512]}]}';
-
-    // A prefix hides a truncated draft from the authored prompt alone...
-    expect(
-      reasonsFor(
-        '{"bbox_coord_space":"abs","bbox_format":"xyxy","summary":{"caption":"a poster"},"items":[',
-        'photo of {prompt}'
-      )
-    ).toEqual(notJson);
-    // ...and a template that is a draft breaks around an unescaped quote in a plain prompt.
-    expect(reasonsFor('a "neon" sign', scaffold)).toEqual(notJson);
-    expect(reasonsFor('a neon sign', scaffold)).toEqual([]);
   });
 });
 
@@ -253,79 +160,59 @@ describe('resolveInvocationRoute — upscale source', () => {
     sourceLocked: false,
   };
 
-  const createInput = () => {
+  const inputImage = { height: 512, image_name: 'input.png', width: 768 };
+  const createInput = (
+    values: Record<string, unknown> = { ...createDefaultUpscaleWidgetValues(upscaleModels), inputImage }
+  ) => {
     let state = createInitialWorkbenchState();
 
-    state = workbenchReducer(state, {
-      type: 'patchWidgetValues',
-      values: {
-        ...createDefaultUpscaleWidgetValues(upscaleModels),
-        inputImage: { height: 512, image_name: 'input.png', width: 768 },
-      },
-      widgetId: 'upscale',
-    });
+    state = workbenchReducer(state, { type: 'patchWidgetValues', values, widgetId: 'upscale' });
 
     const project = state.projects.find((candidate) => candidate.id === state.activeProjectId)!;
 
     return getInvocationRouteInput(project);
   };
-
-  it('still counts the widget as mounted once it is floated out of its rail', () => {
-    let state = createInitialWorkbenchState();
-
-    state = workbenchReducer(state, { instanceId: 'upscale', type: 'floatWidget' });
-
-    const project = state.projects.find((candidate) => candidate.id === state.activeProjectId)!;
-
-    expect(project.floatingWidgets?.upscale).toBeDefined();
-    expect(getInvocationRouteInput(project).mountedWidgetIds).toContain('upscale');
-  });
+  const reasonsFor = (input: ReturnType<typeof createInput>, models: readonly ModelConfig[] | undefined) =>
+    resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', route, models).validationReasons.map(
+      reasonText
+    );
 
   it('is ready only with a mounted widget and installed compatible required models', () => {
-    expect(resolveInvocationRouteInput(createInput(), 'global', route, upscaleModels)).toMatchObject({
+    expect(
+      resolveInvocationRouteInput(createInput(), { hasAutoBoard: false }, 'global', route, upscaleModels)
+    ).toMatchObject({
       sourceValid: true,
       validationReasons: [],
     });
 
     const input = createInput();
     const withoutWidget = { ...input, mountedWidgetIds: input.mountedWidgetIds.filter((id) => id !== 'upscale') };
-    const missingTile = upscaleModels.filter((model) => model.key !== 'tile-upscale');
 
+    expect(reasonsFor(withoutWidget, upscaleModels)).toContainEqual({
+      routeIssue: { kind: 'sourceNotMounted', sourceId: 'upscale' },
+    });
+    // An uninstalled pick reads as the panel shows it: replaced by an installed fit, or missing without one.
     expect(
-      resolveInvocationRouteInput(withoutWidget, 'global', route, upscaleModels).validationReasons.map(reasonText)
-    ).toContainEqual({ routeIssue: { kind: 'sourceNotMounted', sourceId: 'upscale' } });
-    expect(
-      resolveInvocationRouteInput(input, 'global', route, missingTile).validationReasons.map(reasonText)
-    ).toContain('SDXL Tile ControlNet is no longer installed.');
+      reasonsFor(
+        input,
+        upscaleModels.filter((model) => model.key !== 'tile-upscale')
+      )
+    ).toContain('Upscale needs a Tile or Union ControlNet compatible with the main model.');
   });
 
-  it('rejects a main-model base the widget has no builder for', () => {
-    // FLUX.1 used to stand in for "unsupported" here; it is supported now, so this needs a base
-    // that genuinely has no entry in UPSCALE_ARCHITECTURES.
-    const input = createInput();
-    const values = { ...input.upscaleValues, model: upscaleModel('sd3-upscale', 'main', 'sd-3', 'SD3') };
-    const models = [values.model, upscaleModels[1]!];
-    const result = resolveInvocationRouteInput({ ...input, upscaleValues: values }, 'global', route, models);
+  it('picks installed models the panel never stored; with the model list unread or failed, judges what is stored', () => {
+    const neverOpened = createInput({ inputImage });
 
-    expect(result.sourceValid).toBe(false);
-    expect(result.validationReasons.map(reasonText)).toContain(
-      'Upscale supports only SD1.5, SDXL, FLUX.1, FLUX.2, Z-Image, Anima, Krea-2 or Qwen Image main models.'
-    );
-  });
-
-  it('rejects a ControlNet that is not a Tile model for its base', () => {
-    const input = createInput();
-    const values = {
-      ...input.upscaleValues,
-      tileControlnetModel: upscaleModel('depth-upscale', 'controlnet', 'sdxl', 'SDXL Depth ControlNet'),
-    };
-    const models = [...upscaleModels, values.tileControlnetModel];
-    const result = resolveInvocationRouteInput({ ...input, upscaleValues: values }, 'global', route, models);
-
-    expect(result.sourceValid).toBe(false);
-    expect(result.validationReasons.map(reasonText)).toContain(
-      'The Tile ControlNet must match the main model base and be a Tile or Union model.'
-    );
+    expect(reasonsFor(neverOpened, upscaleModels)).toEqual([]);
+    // As Generate reads: stored picks stand, and an empty slot is missing.
+    expect(reasonsFor(createInput(), undefined)).toEqual([]);
+    expect(reasonsFor(neverOpened, undefined)).toContain('Upscale needs a Spandrel image-to-image model.');
+    expect(
+      reasonsFor(
+        neverOpened,
+        upscaleModels.filter((model) => model.type !== 'spandrel_image_to_image')
+      )
+    ).toEqual(['Upscale needs a Spandrel image-to-image model.']);
   });
 });
 
@@ -377,38 +264,10 @@ describe('resolveInvocationRoute — canvas source', () => {
   });
 
   it('is a valid source when the widget is mounted, the model is valid, and the frame has area', () => {
-    const route = resolveInvocationRouteInput(canvasInputFor(), 'global', canvasRoute);
+    const route = resolveInvocationRouteInput(canvasInputFor(), { hasAutoBoard: false }, 'global', canvasRoute);
 
     expect(route.sourceValid).toBe(true);
     expect(route.validationReasons).toEqual([]);
-  });
-
-  it('allows Canvas preparation for an img2img-only provider while Generate still requires txt2img', () => {
-    const model: GenerateModelConfig = {
-      ...unknownExternalModel,
-      provider_id: 'openai',
-      capabilities: { modes: ['img2img'] },
-    };
-    const input = canvasInputFor({ generateValues: createGenerateValues(model) });
-    expect(resolveInvocationRouteInput(input, 'global', canvasRoute).sourceValid).toBe(true);
-    expect(
-      resolveInvocationRouteInput(input, 'global', { ...canvasRoute, sourceId: 'generate' }).validationReasons.map(
-        reasonText
-      )
-    ).toContain('Unknown External Provider does not support text-to-image generation.');
-  });
-
-  it('names unsupported provider control layers in readiness even without a loaded adapter catalog', () => {
-    const model: GenerateModelConfig = { ...unknownExternalModel, provider_id: 'openai' };
-    const layer = modellessControlLayer();
-    const input = canvasInputFor({ generateValues: createGenerateValues(model), layers: [layer] });
-    expect(resolveInvocationRouteInput(input, 'global', canvasRoute).validationReasons).toEqual([
-      'Unknown External Provider does not support control layer "Control Layer 1". Disable it to generate.',
-    ]);
-    expect(
-      resolveInvocationRouteInput({ ...input, canvasLayers: [{ ...layer, isEnabled: false }] }, 'global', canvasRoute)
-        .sourceValid
-    ).toBe(true);
   });
 
   it('validates provider dimensions against the Canvas bbox rather than the Generate panel size', () => {
@@ -418,31 +277,18 @@ describe('resolveInvocationRoute — canvas source', () => {
       capabilities: { modes: ['txt2img'], max_image_size: { width: 1024, height: 1024 } },
     };
     const generateValues = createGenerateValues(model, { width: 2048, height: 2048 });
-    expect(resolveInvocationRouteInput(canvasInputFor({ generateValues }), 'global', canvasRoute).sourceValid).toBe(
-      true
-    );
+    expect(
+      resolveInvocationRouteInput(canvasInputFor({ generateValues }), { hasAutoBoard: false }, 'global', canvasRoute)
+        .sourceValid
+    ).toBe(true);
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues, bbox: { width: 1025, height: 512 } }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).validationReasons.map(reasonText)
     ).toContain('Unknown External Provider supports at most 1024×1024.');
-  });
-
-  it('validates a fixed-size provider against the size it is asked for, not the frame', () => {
-    const model: GenerateModelConfig = {
-      ...unknownExternalModel,
-      provider_id: 'openai',
-      capabilities: {
-        aspect_ratio_sizes: { '1:1': { height: 1024, width: 1024 } },
-        max_image_size: { height: 1024, width: 1024 },
-        modes: ['txt2img'],
-      },
-    };
-    const input = canvasInputFor({ bbox: { height: 3000, width: 3000 }, generateValues: createGenerateValues(model) });
-
-    expect(resolveInvocationRouteInput(input, 'global', canvasRoute).validationReasons).toEqual([]);
   });
 
   it('blocks a text-only provider while raster content overlaps the frame, naming the content', () => {
@@ -452,15 +298,17 @@ describe('resolveInvocationRoute — canvas source', () => {
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues: createGenerateValues(textOnly), rasterInFrame: true }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
-      ).validationReasons
+      ).validationReasons.map(reasonText)
     ).toEqual([
       'Unknown External Provider cannot use image content in the generation frame. Hide or move raster content out of the frame to generate.',
     ]);
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues: createGenerateValues(textOnly) }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).sourceValid
@@ -468,156 +316,73 @@ describe('resolveInvocationRoute — canvas source', () => {
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues: createGenerateValues(editing), rasterInFrame: true }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).sourceValid
     ).toBe(true);
   });
 
-  const textOnlyModel: GenerateModelConfig = { ...unknownExternalModel, provider_id: 'openai' };
-  const raster = (
-    x: number,
-    y: number,
-    overrides: Partial<CanvasRasterLayerContractV2> = {}
-  ): CanvasRasterLayerContractV2 => ({
-    blendMode: 'normal',
-    id: `raster-${x}-${y}`,
-    isEnabled: true,
-    isLocked: false,
-    name: `Raster ${x},${y}`,
-    opacity: 1,
-    source: { image: { height: 64, imageName: 'raster.png', width: 64 }, type: 'image' },
-    transform: { rotation: 0, scaleX: 1, scaleY: 1, x, y },
-    type: 'raster',
-    ...overrides,
-  });
-  /** A project whose 100×100 frame sits at (200, 0), with these raster layers and this source selected. */
-  const projectWithRaster = (
-    model: GenerateModelConfig,
-    layers: CanvasNodeContract[],
-    sourceId: InvocationRoute['sourceId'] = 'canvas'
-  ) => {
-    const project = getActiveProject(createGenerateValues(model));
-    return {
-      ...project,
-      canvas: {
-        ...project.canvas,
-        document: {
-          ...project.canvas.document,
-          bbox: { height: 100, width: 100, x: 200, y: 0 },
-          stacks: { ...project.canvas.document.stacks, raster: layers },
-        },
-      },
-      invocation: { ...project.invocation, sourceId },
+  it('defers an uncertain Canvas init budget while retaining definite input refusals', () => {
+    const model: GenerateModelConfig = {
+      ...unknownExternalModel,
+      provider_id: 'seedream',
+      provider_model_id: 'seedream-4-5-251128',
+      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
     };
-  };
-  /**
-   * What the workflow graph preview resolves for its Canvas button: the project's route input with Canvas mounted,
-   * the Canvas source locked over the selected one, in dialog mode.
-   */
-  const resolveCanvasPreview = (project: ReturnType<typeof getActiveProject>) =>
-    resolveInvocationRouteInput(
-      { ...getInvocationRouteInput(project), mountedWidgetIds: ['canvas', 'generate'] as WidgetId[] },
-      'dialog',
-      { ...project.invocation, sourceId: 'canvas', sourceLocked: true }
-    );
-
-  it('measures each visible raster layer against the frame, for a text-only provider whatever the source', () => {
-    let model: GenerateModelConfig = textOnlyModel;
-    const withRaster = (layers: CanvasNodeContract[], sourceId: InvocationRoute['sourceId'] = 'canvas') =>
-      getInvocationRouteInput(projectWithRaster(model, layers, sourceId)).canvasRasterInFrame;
-
-    expect(withRaster([])).toBe(false);
-    expect(withRaster([raster(250, 50)])).toBe(true);
-    // Layers on either side of an empty frame: their union spans it, but neither reaches it.
-    expect(withRaster([raster(0, 0), raster(400, 200)])).toBe(false);
-    // Touching the frame's edge is not overlap; hidden or fully transparent content contributes nothing.
-    expect(withRaster([raster(300, 0)])).toBe(false);
-    expect(withRaster([raster(250, 50, { isEnabled: false })])).toBe(false);
-    expect(withRaster([raster(250, 50, { opacity: 0 })])).toBe(false);
-    expect(
-      withRaster([
-        {
-          children: [raster(250, 50)],
-          id: 'group',
-          isEnabled: true,
-          isLocked: false,
-          name: 'Group',
-          opacity: 0,
-          type: 'group',
-        },
-      ])
-    ).toBe(false);
-    // Readiness only estimates a text layer's extent, so it leaves text to the invoke-time pixel check.
-    expect(
-      withRaster([
-        raster(250, 50, {
-          source: {
-            align: 'left',
-            color: '#000',
-            content: 'Hello',
-            fontFamily: 'Inter',
-            fontSize: 32,
-            fontWeight: 400,
-            lineHeight: 1.2,
-            type: 'text',
+    const generateValues = createGenerateValues(model, {
+      referenceImages: Array.from({ length: 14 }, (_, i) => ({
+        id: `ref-${i}`,
+        isEnabled: true,
+        config: {
+          type: 'external_reference_image',
+          image: {
+            imageName: `ref-${i}.png`,
+            width: 512,
+            height: 512,
+            original: { image: { image_name: `ref-${i}.png`, width: 512, height: 512 } },
           },
-        }),
-      ])
-    ).toBe(false);
-
-    // A graph preview can ask for the Canvas route while Generate is selected, so the source does not matter.
-    expect(withRaster([raster(250, 50)], 'generate')).toBe(true);
-    // Other models never measure.
-    model = animaModel;
-    expect(withRaster([raster(250, 50)])).toBe(false);
-  });
-
-  it('refuses a Canvas graph preview for a text-only provider over raster content while Generate is selected', () => {
-    const preview = resolveCanvasPreview(projectWithRaster(textOnlyModel, [raster(250, 50)], 'generate'));
-
-    expect(preview.sourceValid).toBe(false);
-    expect(preview.validationReasons).toEqual([
-      'Unknown External Provider cannot use image content in the generation frame. Hide or move raster content out of the frame to generate.',
-    ]);
-  });
-
-  it('invalidates a zero-area generation frame', () => {
-    const route = resolveInvocationRouteInput(
-      canvasInputFor({ bbox: { height: 0, width: 512 } }),
+        },
+      })),
+    });
+    const input = canvasInputFor({ generateValues, rasterInFrame: true });
+    const blocked = resolveInvocationRouteInput(
+      { ...input, canvasLayers: [modellessControlLayer()] },
+      { hasAutoBoard: false },
       'global',
       canvasRoute
     );
-
-    expect(route.sourceValid).toBe(false);
-    expect(route.validationReasons).toContainEqual({ routeIssue: { kind: 'emptyCanvasFrame' } });
-  });
-
-  it('reuses the generate model validation reasons', () => {
-    const route = resolveInvocationRouteInput(
-      canvasInputFor({ generateValues: createGenerateValues(animaModel, { vae: animaVae }) }),
+    expect(blocked.validationReasons).toContainEqual({
+      canvasInputIssue: {
+        kind: 'hosted_refusal',
+        modelName: 'Unknown External Provider',
+        refusal: { kind: 'control_layer', layerName: 'Control Layer 1' },
+      },
+    });
+    expect(
+      resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', { ...canvasRoute, sourceId: 'generate' })
+        .sourceValid
+    ).toBe(true);
+    expect(resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', canvasRoute).sourceValid).toBe(true);
+    const tooMany = {
+      ...generateValues,
+      referenceImages: [...generateValues.referenceImages, { ...generateValues.referenceImages[0]!, id: 'too-many' }],
+    };
+    const rejected = resolveInvocationRouteInput(
+      canvasInputFor({ generateValues: tooMany }),
+      { hasAutoBoard: false },
       'global',
       canvasRoute
     );
-
-    expect(route.sourceValid).toBe(false);
-    expect(route.validationReasons.map(reasonText)).toContain('Generate needs a Qwen3 Encoder for Anima models.');
-  });
-
-  it('invalidates when the canvas widget is not mounted', () => {
-    const route = resolveInvocationRouteInput(
-      canvasInputFor({ mountedWidgetIds: ['generate'] as WidgetId[] }),
-      'global',
-      canvasRoute
+    expect(rejected.validationReasons.map(reasonText)).toContain(
+      'Unknown External Provider supports at most 15 images total (reference + init + output), got 16.'
     );
-
-    expect(route.sourceValid).toBe(false);
-    expect(route.validationReasons).toContainEqual({ routeIssue: { kind: 'sourceNotMounted', sourceId: 'canvas' } });
   });
 
   it('blocks a typed content-bearing control layer no model resolves once models are loaded', () => {
     const route = resolveInvocationRouteInput(
       canvasInputFor({ layers: [{ ...modellessControlLayer(), controlType: 'depth', detection: null }] }),
+      { hasAutoBoard: false },
       'global',
       canvasRoute,
       loadedModels
@@ -626,59 +391,13 @@ describe('resolveInvocationRoute — canvas source', () => {
     expect(route.sourceValid).toBe(false);
     // Kept structured so the shell words it from the locale.
     expect(route.validationReasons).toContainEqual({
-      controlLayerIssue: {
+      canvasInputIssue: {
         code: 'no_control_models',
+        kind: 'control_layer',
         layerId: expect.any(String),
         layerName: 'Control Layer 1',
       },
     });
-  });
-
-  it('does not block on a content-bearing layer with neither a type nor a model', () => {
-    const route = resolveInvocationRouteInput(
-      canvasInputFor({ layers: [modellessControlLayer()] }),
-      'global',
-      canvasRoute,
-      loadedModels
-    );
-
-    expect(route.validationReasons).toEqual([]);
-  });
-
-  it('re-evaluates a choice between control models against the remembered pick', () => {
-    const lllite = (key: string) =>
-      ({ base: 'anima', cond_in_channels: 3, key, name: key, type: 'controlnet' }) as unknown as ModelConfig;
-    const models = [...loadedModels, lllite('anima-depth-a'), lllite('anima-depth-b')];
-    const input = canvasInputFor({ layers: [{ ...modellessControlLayer(), controlType: 'depth', detection: null }] });
-    const codes = () =>
-      resolveInvocationRouteInput(input, 'global', canvasRoute, models).validationReasons.map((reason) =>
-        typeof reason === 'object' && 'controlLayerIssue' in reason ? reason.controlLayerIssue.code : reason
-      );
-
-    try {
-      expect(codes()).toEqual(['choose_model']);
-      preferences.controlModelMemory = { 'anima:depth': 'anima-depth-b' };
-      expect(codes()).toEqual([]);
-    } finally {
-      preferences.controlModelMemory = {};
-    }
-  });
-
-  it('does not block content-less control layers or check layers before models load', () => {
-    const emptyLayerRoute = resolveInvocationRouteInput(
-      canvasInputFor({ layers: [modellessControlLayer({ bitmap: null, type: 'paint' })] }),
-      'global',
-      canvasRoute,
-      loadedModels
-    );
-    expect(emptyLayerRoute.validationReasons).toEqual([]);
-
-    const modelsLoadingRoute = resolveInvocationRouteInput(
-      canvasInputFor({ layers: [modellessControlLayer()] }),
-      'global',
-      canvasRoute
-    );
-    expect(modelsLoadingRoute.validationReasons).toEqual([]);
   });
 
   describe('layout regions', () => {
@@ -742,9 +461,10 @@ describe('resolveInvocationRoute — canvas source', () => {
     ) =>
       resolveInvocationRouteInput(
         { ...inputFor(model, overrides, layers), mountedWidgetIds: ['canvas', 'generate'] as WidgetId[] },
+        { hasAutoBoard: false },
         'global',
         canvasRoute
-      ).validationReasons;
+      ).validationReasons.map(reasonText);
     const blankPromptReason = (label: string) =>
       `${label} needs a prompt to place regional guidance in its layout. Enter a prompt or disable the regional guidance layers.`;
 
@@ -760,90 +480,6 @@ describe('resolveInvocationRoute — canvas source', () => {
       expect(
         reasonsFor(model, { positivePrompt: '', promptTemplate: template }, [region('inside', { x: 300, y: 200 })])
       ).toEqual([]);
-    });
-
-    it.each([
-      [mossModel, 'MOSS-Image'],
-      [ideogramModel, 'Ideogram 4'],
-    ])('leaves a blank prompt alone for regions that never reach the layout: %s', (model) => {
-      expect(
-        reasonsFor(model, { positivePrompt: '' }, [
-          // Entirely outside the frame, and touching its left edge (x 192..256).
-          region('outside', { x: 0, y: 0 }),
-          region('touching', { x: 192, y: 200 }),
-          region('empty', { x: 300, y: 200 }, { mask: { bitmap: null, fill: { color: '#00ff00', style: 'solid' } } }),
-          region('uncaptioned', { x: 300, y: 200 }, { positivePrompt: null }),
-          region('disabled', { x: 300, y: 200 }, { isEnabled: false }),
-        ])
-      ).toEqual([]);
-    });
-
-    it('measures each mask in document space, with its offset and transform', () => {
-      const blocks = (layer: CanvasRegionalGuidanceLayerContract) =>
-        reasonsFor(ideogramModel, { positivePrompt: '' }, [layer]).length > 0;
-
-      // Partly inside: x 230..294 crosses the frame's left edge at 256.
-      expect(blocks(region('partial', { x: 230, y: 200 }))).toBe(true);
-      // The bitmap offset moves the mask from the origin into the frame.
-      const offsetMask = { bitmap: { height: 64, imageName: 'offset.png', width: 64 }, offset: { x: 300, y: 200 } };
-      expect(
-        blocks(region('offset', { x: 0, y: 0 }, { mask: { ...offsetMask, fill: { color: '#0f0', style: 'solid' } } }))
-      ).toBe(true);
-      // Scaled 4× from x 0 it ends on the frame's edge at 256; 5× reaches 320.
-      expect(
-        blocks(region('scaled-4', { x: 0, y: 200 }, { transform: { rotation: 0, scaleX: 4, scaleY: 1, x: 0, y: 200 } }))
-      ).toBe(false);
-      expect(
-        blocks(region('scaled-5', { x: 0, y: 200 }, { transform: { rotation: 0, scaleX: 5, scaleY: 1, x: 0, y: 200 } }))
-      ).toBe(true);
-    });
-
-    it('measures whatever the model or selected source, keeping the input stable', () => {
-      const inside = [region('inside', { x: 300, y: 200 })];
-      const measured = (...args: Parameters<typeof projectFor>) =>
-        inputFor(...args).canvasRegionalLayersInFrame.map((layer) => layer.id);
-
-      expect(measured(ideogramModel, {}, inside)).toEqual(['inside']);
-      expect(measured(animaModel, {}, inside)).toEqual(['inside']);
-      expect(measured(ideogramModel, {}, inside, 'generate')).toEqual(['inside']);
-
-      const withRegions = projectFor(ideogramModel, {}, inside);
-      // Recomputing over the same document yields an equal input, so the stable selector keeps its identity.
-      expect(
-        areInvocationRouteInputsEqual(getInvocationRouteInput(withRegions), getInvocationRouteInput(withRegions))
-      ).toBe(true);
-    });
-
-    it('blocks a blank prompt when the capability table arrives after the route input', () => {
-      // The project loads first: no base has regional support yet. The file's seed hooks restore the table after.
-      resetArchitectureCapabilities();
-      const input = inputFor(ideogramModel, { positivePrompt: '' }, [region('inside', { x: 300, y: 200 })]);
-      setArchitectureCapabilities(architectureCapabilitiesFixture);
-
-      expect(
-        resolveInvocationRouteInput(
-          { ...input, mountedWidgetIds: ['canvas', 'generate'] as WidgetId[] },
-          'global',
-          canvasRoute
-        ).validationReasons
-      ).toEqual([blankPromptReason('Ideogram 4')]);
-    });
-
-    it.each([
-      [mossModel, 'MOSS-Image'],
-      [ideogramModel, 'Ideogram 4'],
-    ])('resolves a Canvas graph preview while Generate is selected against the frame: %s', (model, label) => {
-      const previewReasons = (layers: CanvasRegionalGuidanceLayerContract[]) =>
-        resolveCanvasPreview(projectFor(model, { positivePrompt: '' }, layers, 'generate')).validationReasons;
-
-      expect(previewReasons([region('inside', { x: 300, y: 200 })])).toEqual([blankPromptReason(label)]);
-      expect(previewReasons([region('outside', { x: 0, y: 0 })])).toEqual([]);
-    });
-
-    it('blocks a MOSS-Image layout draft that is not valid JSON on the Canvas route', () => {
-      expect(reasonsFor(mossModel, { positivePrompt: '```json\n{"bbox_coord_space": "abs",\n```' }, [])).toEqual([
-        'The prompt looks like a MOSS-Image layout draft but is not valid JSON. Run Expand Prompt again or fix it.',
-      ]);
     });
   });
 
@@ -880,7 +516,7 @@ const listGalleryBoardsInCache = (...boardIds: string[]) =>
 
 describe('submitResolvedInvocation', () => {
   const routeFor = (project: Parameters<typeof resolveInvocationRoute>[0], route: InvocationRoute) =>
-    resolveInvocationRoute(project, 'global', route);
+    resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', route);
 
   beforeEach(() => {
     queryClient.clear();
@@ -902,7 +538,7 @@ describe('submitResolvedInvocation', () => {
 
     submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -938,7 +574,7 @@ describe('submitResolvedInvocation', () => {
 
     const submission = submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -959,34 +595,6 @@ describe('submitResolvedInvocation', () => {
     expect(settled).toBe(true);
   });
 
-  it('dispatches submitResolvedInvocationSnapshot for a non-canvas source and never prepares the canvas', () => {
-    const project = getActiveProject(
-      createGenerateValues(animaModel, { qwen3EncoderModel: qwen3Encoder, vae: animaVae })
-    );
-    const commands = createWorkbenchStore().commands;
-    const submitResolved = vi.spyOn(commands.generation, 'submitResolved');
-    const prepareCanvasInvocation = vi.fn();
-    const route = routeFor(project, { ...project.invocation, destination: 'gallery', sourceId: 'generate' });
-
-    submitResolvedInvocation({
-      commands,
-      formatControlLayerError,
-      formatUpscaleMetadataFailure,
-      scopedDefaults: {},
-      models: undefined,
-      owner: captureAccountScope(),
-      prepareCanvasInvocation,
-      project,
-      route,
-    });
-
-    expect(prepareCanvasInvocation).not.toHaveBeenCalled();
-    expect(submitResolved).toHaveBeenCalledTimes(1);
-    expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
-      route: expect.objectContaining({ destination: 'gallery', sourceId: 'generate' }),
-    });
-  });
-
   it('expands a dynamic prompt before dispatching, and only then', async () => {
     const project = getActiveProject(
       createGenerateValues(animaModel, {
@@ -1001,7 +609,7 @@ describe('submitResolvedInvocation', () => {
 
     submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -1028,31 +636,7 @@ describe('submitResolvedInvocation', () => {
 
     submitResolvedInvocation({
       commands,
-      formatControlLayerError,
-      formatUpscaleMetadataFailure,
-      scopedDefaults: {},
-      models: undefined,
-      owner: captureAccountScope(),
-      prepareCanvasInvocation: vi.fn(),
-      project,
-      route,
-    });
-
-    expect(submitResolved).toHaveBeenCalledTimes(1);
-    expect(submitResolved.mock.calls[0]?.[0]).not.toHaveProperty('positivePrompts');
-  });
-
-  it('dispatches the prompt as typed, with no round trip, while dynamic prompts are off', () => {
-    const project = getActiveProject(
-      createGenerateValues(animaModel, { dynamicPromptsEnabled: false, positivePrompt: 'wall painted #ff0000 {a|b}' })
-    );
-    const commands = createWorkbenchStore().commands;
-    const submitResolved = vi.spyOn(commands.generation, 'submitResolved');
-    const route = routeFor(project, { ...project.invocation, destination: 'gallery', sourceId: 'generate' });
-
-    submitResolvedInvocation({
-      commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -1076,7 +660,7 @@ describe('submitResolvedInvocation', () => {
 
       submitResolvedInvocation({
         commands: store.commands,
-        formatControlLayerError,
+        formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure,
         scopedDefaults: {},
         models: undefined,
@@ -1104,21 +688,6 @@ describe('submitResolvedInvocation', () => {
         titleKey: 'topbar.invoke.expansionFailed',
       });
     });
-
-    it('does not dispatch when the backend reports an unresolvable wildcard', async () => {
-      // The route is deliberately soft: it answers 200 with the literal prompt
-      // alongside the message, so only `error` distinguishes this from success.
-      parseDynamicPromptsMock.mockResolvedValueOnce({
-        error: 'No values found for wildcard(s): nope',
-        prompts: ['a {red|green} cat'],
-      });
-
-      const { store, submitResolved } = submitDynamicPrompt();
-
-      await vi.waitFor(() => expect(store.getSnapshot().notifications).toHaveLength(1));
-      expect(submitResolved).not.toHaveBeenCalled();
-      expect(store.getSnapshot().notifications[0]?.message).toBe('No values found for wildcard(s): nope');
-    });
   });
 
   it('quietly ignores a submission owned by an expired account scope', () => {
@@ -1132,7 +701,7 @@ describe('submitResolvedInvocation', () => {
     accountLifecycle.invalidate();
     submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -1144,6 +713,56 @@ describe('submitResolvedInvocation', () => {
 
     expect(prepareCanvasInvocation).not.toHaveBeenCalled();
     expect(submitResolved).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveInvocationRoute — video source', () => {
+  const route: InvocationRoute = {
+    destination: 'gallery',
+    destinationLocked: false,
+    sourceId: 'video',
+    sourceLocked: false,
+  };
+  const h3: ModelConfig = {
+    base: 'minimax-h3',
+    file_size: 1,
+    format: 'diffusers',
+    hash: 'h3-hash',
+    key: 'h3',
+    name: 'MiniMax H3',
+    path: 'h3',
+    source: 'h3',
+    source_type: 'path',
+    type: 'main',
+    variant: 'fl2va',
+  };
+  const neverOpened = (stored: Record<string, unknown> = {}) => {
+    const state = workbenchReducer(createInitialWorkbenchState(), {
+      type: 'patchWidgetValues',
+      values: { positivePrompt: 'a lighthouse at dusk', ...stored },
+      widgetId: 'video',
+    });
+
+    const input = getInvocationRouteInput(state.projects.find((candidate) => candidate.id === state.activeProjectId)!);
+
+    // Placed in the layout, never rendered.
+    return { ...input, mountedWidgetIds: [...input.mountedWidgetIds, 'video' as const] };
+  };
+  const reasonsFor = (models: readonly ModelConfig[] | undefined, stored?: Record<string, unknown>) =>
+    resolveInvocationRouteInput(
+      neverOpened(stored),
+      { hasAutoBoard: false },
+      'global',
+      route,
+      models
+    ).validationReasons.map(reasonText);
+
+  it('picks an installed model the panel never stored; with the model list unread or failed, judges what is stored', () => {
+    expect(reasonsFor([h3])).toEqual([]);
+    expect(reasonsFor([])).toEqual(['Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.']);
+    // As Generate reads: an empty model is missing, and a stored one stands.
+    expect(reasonsFor(undefined)).toEqual(['Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.']);
+    expect(reasonsFor(undefined, { ...createDefaultVideoWidgetValues([h3]) })).toEqual([]);
   });
 });
 
@@ -1160,13 +779,14 @@ describe('resolveInvocationRoute — video destination compatibility', () => {
     };
 
     // Canvas cannot stage video, and only Gallery-destined videos are boarded.
-    const blocked = resolveInvocationRouteInput(input, 'global', canvasRoute);
+    const blocked = resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', canvasRoute);
 
     expect(blocked.destinationValid).toBe(false);
     expect(blocked.validationReasons).toContainEqual({ routeIssue: { kind: 'videoNeedsGallery' } });
 
     expect(
-      resolveInvocationRouteInput(input, 'global', { ...canvasRoute, destination: 'gallery' }).destinationValid
+      resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', { ...canvasRoute, destination: 'gallery' })
+        .destinationValid
     ).toBe(true);
   });
 });

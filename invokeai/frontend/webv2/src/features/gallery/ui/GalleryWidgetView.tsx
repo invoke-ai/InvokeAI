@@ -48,6 +48,7 @@ import {
 } from './GalleryWidgetContext';
 import { useGalleryActions } from './useGalleryActions';
 import { useGalleryData, type GalleryData, type GalleryListingState } from './useGalleryData';
+import { useGallerySelectAll, type GallerySelectAll } from './useGallerySelectAll';
 import { useGalleryStarredStrip } from './useGalleryStarredStrip';
 
 export const shouldPublishGalleryTotal = ({
@@ -95,11 +96,11 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
     boardSharing = false,
     gallery: galleryCommands,
     galleryValues,
-    generateValues,
     projectId,
     projectName,
     projects,
     ItemActionsProvider,
+    notifications,
   } = useGalleryUi();
   const galleryView = getGalleryView(galleryValues);
   const searchTerm = getGallerySearchTerm(galleryValues);
@@ -128,13 +129,11 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   });
 
   const { loadMore, selectedBoardId, total } = data;
-  // No strip under a ranked result (no starred filter applies), under the
-  // starred-only listing (it would repeat the grid), or in a window anchored
-  // mid-board (the banner promises a slice, not the top of the board).
-  const starredStrip = useGalleryStarredStrip({
-    enabled: semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0,
-    filter: data.filter,
-  });
+  // No strip under a ranked result (no starred filter applies), under the starred-only listing (it would repeat the
+  // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board). Select all reads
+  // the same answer, so it never selects starred items the view leaves out.
+  const showsStarredStrip = semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0;
+  const starredStrip = useGalleryStarredStrip({ enabled: showsStarredStrip, filter: data.filter });
   const gallery = useMemo(
     () => getGalleryStateView(galleryValues, data.boards, data.items, starredStrip.items),
     [data.boards, data.items, galleryValues, starredStrip.items]
@@ -193,15 +192,25 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   const getItemActionContext = useCallback(() => itemActionContextRef.current, []);
   const getCurrentGalleryLocation = useCallback(() => galleryLocationRef.current, []);
 
-  const actions = useGalleryActions({
+  const galleryActions = useGalleryActions({
     boards: data.boards,
     getCurrentGalleryLocation,
     loadMore,
     selectedBoardId,
   });
+  const { actions, selectAll } = useGallerySelectAll({
+    actions: galleryActions,
+    filter: data.filter,
+    getSelectionPage: getItemSelectionPage,
+    loadedItems,
+    notifications,
+    primaryItemKey: gallery.primarySelectedItemKey,
+    projectId,
+    showsStarredStrip,
+  });
 
-  // Publish fetched totals for footer pagination. React only to this instance's total; reacting to shared totals
-  // can make simultaneous views dispatch indefinitely.
+  // Publish fetched totals for footer pagination. React only to this instance's total; reacting to shared totals can
+  // make simultaneous views dispatch indefinitely.
   const publishGalleryTotal = useEffectEvent((nextTotal: number) => {
     const lastPublishedTotal = lastPublishedTotalRef.current;
 
@@ -220,8 +229,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
     publishGalleryTotal(total);
   }, [total]);
 
-  // Clamp both paginated pages and infinite anchors after shrinkage so stale positions cannot appear as empty
-  // boards.
+  // Clamp both paginated pages and infinite anchors after shrinkage so stale positions cannot appear as empty boards.
   useEffect(() => {
     if (total === null) {
       return;
@@ -244,12 +252,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   }
 
   return (
-    <ItemActionsProvider
-      boards={data.boards}
-      generateValues={generateValues}
-      getItemActionContext={getItemActionContext}
-      projectId={projectId}
-    >
+    <ItemActionsProvider boards={data.boards} getItemActionContext={getItemActionContext} projectId={projectId}>
       <GalleryWidgetContent
         actions={actions}
         boardSharing={boardSharing}
@@ -263,6 +266,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
         projects={projects}
         region={region}
         runtime={runtime}
+        selectAll={selectAll}
         pinRevealIndex={data.pinRevealIndex}
         setVisibleRange={data.setVisibleRange}
         sparseListing={data.sparseListing}
@@ -285,10 +289,7 @@ const STARRED_NOTICES: Partial<Record<GalleryReadStatus, string>> = {
   'stale-error': 'widgets.gallery.starredRefreshFailed',
 };
 
-/**
- * What the non-blocking notices say, for the widget's live region. A failed listing is left out: its error state is
- * an alert of its own.
- */
+/** The non-blocking notices for the widget's live region; a failed listing's error state is its own alert. */
 const getGalleryFailureAnnouncement = (
   {
     boardsState,
@@ -316,6 +317,7 @@ const GalleryWidgetContent = ({
   projects,
   region,
   runtime,
+  selectAll,
   setVisibleRange,
   sparseListing,
   starredStrip,
@@ -333,6 +335,7 @@ const GalleryWidgetContent = ({
   projects: readonly GalleryProjectRef[];
   region: GalleryWidgetProps['region'];
   runtime: GalleryWidgetRuntime;
+  selectAll: GallerySelectAll;
   setVisibleRange: ((range: { endIndexExclusive: number; startIndex: number }) => void) | undefined;
   sparseListing: GalleryData['sparseListing'];
   starredStrip: GalleryStarredStrip;
@@ -363,6 +366,7 @@ const GalleryWidgetContent = ({
       projectNames,
       region,
       runtime,
+      selectAll,
       setVisibleRange,
       sparseListing,
       starredStrip,
@@ -382,6 +386,7 @@ const GalleryWidgetContent = ({
       projectNames,
       region,
       runtime,
+      selectAll,
       setVisibleRange,
       sparseListing,
       starredStrip,

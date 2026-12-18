@@ -19,6 +19,7 @@ export type {
   QueueHistoryItemStatus,
   QueueItem,
   QueueState,
+  QueueSubmissionRetry,
   QueueSubmissionSnapshot,
   RunRecord,
 } from './core/historyTypes';
@@ -60,6 +61,7 @@ export {
   type InvocationStartedEvent,
   type QueueItemStatusChangedEvent,
 } from './data/events';
+export { removeDeletedQueueResultImages } from './data/queries';
 export {
   createProductionQueueRuntime,
   createProductionQueueReceiptAcknowledgements,

@@ -1,3 +1,4 @@
+import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { CanvasDocumentContractV3, Rect } from '@workbench/canvas-engine/api';
 import type { CanvasGallerySaveRegion, CreateFromBboxDestination } from '@workbench/canvas-operations/api';
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop */
@@ -5,11 +6,12 @@ import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import type { Project } from '@workbench/projectContracts';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
-import { Box, Checkbox, HStack, Menu, Portal, Spinner, Stack, Text } from '@chakra-ui/react';
+import { Checkbox, HStack, Menu, Portal, Spinner, Stack, Text } from '@chakra-ui/react';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { Button, IconButton } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, type MenuActionItemProps } from '@platform/ui/Menu';
+import { HeaderActionDivider, HeaderHistoryButton } from '@platform/ui/PanelHeader';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { getBaseRasterContentBounds, getDocumentLeaves } from '@workbench/canvas-engine/api';
 import { getCanvasEngine, isBlankCanvasDocument } from '@workbench/canvas-operations/api';
@@ -31,7 +33,7 @@ import {
   Undo2Icon,
   ZoomInIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { CanvasHeaderCommandContext } from './canvasHeaderCommands';
@@ -89,7 +91,7 @@ const selectModelBase = (project: Project): string | null => {
 };
 
 /** The project's clamped compositing mask blur, which fit-to-masks clears so the feathered edge stays in frame. */
-const selectMaskBlur = (values: Record<string, unknown>): number => readCanvasCompositingSettings(values).maskBlur;
+const selectMaskBlur = (values: ResolvedValues): number => readCanvasCompositingSettings(values).maskBlur;
 
 const selectModelVariant = (project: Project): string | null => {
   const values = getProjectWidgetValues(project, 'generate') as { model?: { variant?: unknown } } | undefined;
@@ -112,8 +114,6 @@ const CanvasHeaderActionsInner = ({
 }) => {
   const { t } = useTranslation();
   const notify = useNotify();
-  const zoom = useCanvasZoom(engine);
-  const zoomLabel = formatZoomPercent(zoom);
   const canUndo = useCanvasCanUndo(engine);
   const canRedo = useCanvasCanRedo(engine);
   const undoLabel = useCanvasUndoLabel(engine);
@@ -125,10 +125,11 @@ const CanvasHeaderActionsInner = ({
     ? t('widgets.canvas.controls.redoStep', { label: redoLabel })
     : t('widgets.canvas.controls.redo');
   const editingLocked = useCanvasDocumentEditingLocked(engine);
+  const undoShortcut = useMemo(() => <CommandKeycaps commandId="canvas.undo" />, []);
+  const redoShortcut = useMemo(() => <CommandKeycaps commandId="canvas.redo" />, []);
   const { describeDestination, isSaving, save: saveToGallery } = useCanvasGallerySave(engine);
   const { createFromBbox, isCreating } = useCreateFromBbox(engine);
   const saveMenuIds = useTooltipTriggerIds();
-  const zoomMenuIds = useTooltipTriggerIds();
   const frameMenuIds = useTooltipTriggerIds();
   const frameLabel = t('widgets.canvas.controls.frame');
   const lockReason = editingLocked ? t('widgets.canvas.controls.operationRunning') : undefined;
@@ -141,45 +142,43 @@ const CanvasHeaderActionsInner = ({
   const settings = useWidgetValuesSelector('canvas', resolveCanvasSettings, canvasSettingsEqual);
   const maskBlur = useWidgetValuesSelector('canvas', selectMaskBlur);
 
+  const stagedCount = useActiveProjectSelector((project) => project.canvas.stagingArea.pendingImages.length);
   const [isNewCanvasOpen, setIsNewCanvasOpen] = useState(false);
   const [stopGenerations, setStopGenerations] = useState(true);
+  // Read when the dialog opens: the header re-renders on every edit, and the clear itself empties the document while
+  // the dialog still shows what it removes.
+  const [clearSummary, setClearSummary] = useState({ isBlank: true, layerCount: 0 });
   const closeNewCanvas = useCallback(() => setIsNewCanvasOpen(false), []);
   const openNewCanvas = useCallback(() => {
     if (!editingLocked) {
       setStopGenerations(true);
+      setClearSummary({
+        // Nothing to bring back: Clear keeps no restore point, so the dialog does not promise one.
+        isBlank: stagedCount === 0 && isBlankCanvasDocument(document),
+        layerCount: getDocumentLeaves(document).length,
+      });
       setIsNewCanvasOpen(true);
     }
-  }, [editingLocked, setStopGenerations]);
+  }, [document, editingLocked, stagedCount]);
   const onStopGenerationsChange = useCallback(
     (details: { checked: boolean | 'indeterminate' }) => setStopGenerations(details.checked === true),
     []
   );
   const clearCanvas = useClearCanvas();
-  const layerCount = getDocumentLeaves(document).length;
-  const stagedCount = useActiveProjectSelector((project) => project.canvas.stagingArea.pendingImages.length);
-  // Nothing to bring back: Clear keeps no restore point, so the dialog does not promise one.
-  const isBlank = stagedCount === 0 && isBlankCanvasDocument(document);
   const inFlightCount = useActiveProjectSelector(
     (project) => getInFlightCanvasItems(project.canvas, project.queue.items).length
   );
 
-  const setZoom = (value: number) => zoomAtViewportCentre(engine, value);
-
   // Fit-bbox honors the snap-to-grid setting: snapping off ⇒ grid 1 (a plain round).
   const modelGrid = useModelGridSize(modelBase, modelVariant);
   const gridSize = settings[CANVAS_SNAP_TO_GRID_KEY] ? modelGrid : 1;
-  const fitLayersRect = useMemo(() => computeFitBboxToLayers(document, gridSize), [document, gridSize]);
-  const fitMasksRect = useMemo(
-    () => computeFitBboxToMasks(document, gridSize, maskBlur),
-    [document, gridSize, maskBlur]
-  );
 
   const commandContext = (): CanvasHeaderCommandContext => ({
     document,
     editingLocked,
     engine,
-    fitLayersRect,
-    fitMasksRect,
+    fitLayersRect: () => computeFitBboxToLayers(document, gridSize),
+    fitMasksRect: () => computeFitBboxToMasks(document, gridSize, maskBlur),
     openNewCanvas,
     reportStructuralCommit: (result) => reportStructuralCommit(result, notify.error, t),
     saveToGallery: (region) => void saveToGallery(region),
@@ -214,11 +213,11 @@ const CanvasHeaderActionsInner = ({
   const clearBody = useMemo(
     () => (
       <Stack gap="2">
-        <Text>{t('widgets.canvas.controls.clearConfirmLayers', { count: layerCount })}</Text>
+        <Text>{t('widgets.canvas.controls.clearConfirmLayers', { count: clearSummary.layerCount })}</Text>
         {stagedCount > 0 ? (
           <Text>{t('widgets.canvas.controls.clearConfirmStaged', { count: stagedCount })}</Text>
         ) : null}
-        {isBlank ? null : <Text>{t('widgets.canvas.controls.clearConfirmRestore')}</Text>}
+        {clearSummary.isBlank ? null : <Text>{t('widgets.canvas.controls.clearConfirmRestore')}</Text>}
         {inFlightCount > 0 ? (
           <>
             <Text>{t('widgets.canvas.controls.clearConfirmInFlight', { count: inFlightCount })}</Text>
@@ -233,7 +232,7 @@ const CanvasHeaderActionsInner = ({
         ) : null}
       </Stack>
     ),
-    [inFlightCount, isBlank, layerCount, onStopGenerationsChange, stagedCount, stopGenerations, t]
+    [clearSummary, inFlightCount, onStopGenerationsChange, stagedCount, stopGenerations, t]
   );
 
   // The lock is the second gate behind the dialog: an operation that started while it was open owns the document.
@@ -242,8 +241,8 @@ const CanvasHeaderActionsInner = ({
     [clearCanvas, editingLocked, inFlightCount, stopGenerations]
   );
 
-  // Register catalog commands once while useEffectEvent reads current fit rects/dialog openers; new-session uses
-  // the button's confirmation flow.
+  // Register catalog commands once while useEffectEvent reads current fit rects/dialog openers; new-session uses the
+  // button's confirmation flow.
   const executeHeaderCommand = useEffectEvent((commandId: string) =>
     executeCanvasHeaderCommand(commandId, commandContext())
   );
@@ -263,46 +262,7 @@ const CanvasHeaderActionsInner = ({
 
   return (
     <HStack gap="0.5">
-      <Menu.Root ids={zoomMenuIds} positioning={ZOOM_MENU_POSITIONING}>
-        <Tooltip content={t('widgets.canvas.controls.zoom')} ids={zoomMenuIds}>
-          <Menu.Trigger asChild>
-            <Button
-              aria-label={t('widgets.canvas.controls.zoomLevel', { zoom: zoomLabel })}
-              color="fg.muted"
-              fontVariantNumeric="tabular-nums"
-              size="sm"
-              variant="ghost"
-            >
-              <ZoomInIcon aria-hidden />
-              {/* Wide enough for "500%" in tabular digits, so the trigger keeps its width as the zoom changes. */}
-              <Text fontSize="md" minW="6ch" textAlign="center">
-                {zoomLabel}
-              </Text>
-              <ChevronDownIcon size={12} />
-            </Button>
-          </Menu.Trigger>
-        </Tooltip>
-        <Portal>
-          <Menu.Positioner>
-            <MenuContent minW="9rem">
-              <MenuActionItem
-                label={t('widgets.canvas.controls.fitToView')}
-                value="fit"
-                onSelect={() => engine.viewport.fitToView()}
-              />
-              {ZOOM_OPTIONS.map((option) => (
-                <MenuActionItem
-                  key={option.value}
-                  disabled={zoomLabel === option.label}
-                  label={option.label}
-                  value={`zoom-${option.label}`}
-                  onSelect={() => setZoom(option.value)}
-                />
-              ))}
-            </MenuContent>
-          </Menu.Positioner>
-        </Portal>
-      </Menu.Root>
+      <ZoomMenuButton engine={engine} />
 
       <Menu.Root ids={frameMenuIds} lazyMount positioning={ZOOM_MENU_POSITIONING} unmountOnExit>
         <Tooltip content={frameLabel} ids={frameMenuIds}>
@@ -316,33 +276,13 @@ const CanvasHeaderActionsInner = ({
         <Portal>
           <Menu.Positioner>
             <MenuContent minW="15rem" py="1">
-              <MenuActionItem
-                icon={ScanIcon}
-                label={t('widgets.canvas.controls.editFrame')}
-                value="edit-frame"
-                onSelect={editFrame}
-              />
-              <Menu.Separator />
-              <CommandMenuItem
-                commandId="canvas.fitBboxToLayers"
-                disabled={editingLocked || !fitLayersRect}
-                icon={FullscreenIcon}
-                label={t('widgets.canvas.controls.fitBboxToLayers')}
-                value="fit-layers"
-                onSelect={() => applyFit(fitLayersRect, true)}
-              />
-              <CommandMenuItem
-                commandId="canvas.fitBboxToMasks"
-                disabled={editingLocked || !fitMasksRect}
-                icon={FitFrameToMasksIcon}
-                label={t('widgets.canvas.controls.fitBboxToMasks')}
-                value="fit-masks"
-                onSelect={() => applyFit(fitMasksRect, false)}
-              />
-              <Menu.Separator />
-              <MenuHeadingGroup
-                label={t('widgets.canvas.controls.useFrameAs')}
-                trailing={t('widgets.canvas.controls.useFrameAsNote')}
+              <FrameMenuItems
+                document={document}
+                editingLocked={editingLocked}
+                gridSize={gridSize}
+                maskBlur={maskBlur}
+                onEditFrame={editFrame}
+                onFit={applyFit}
               >
                 {/* The context menu's Create from frame items; one composite runs at a time. */}
                 <CreateFromBboxMenuItems
@@ -350,41 +290,33 @@ const CanvasHeaderActionsInner = ({
                   unavailableReason={lockReason}
                   onCreate={(target: CreateFromBboxDestination) => void createFromBbox(target)}
                 />
-              </MenuHeadingGroup>
+              </FrameMenuItems>
             </MenuContent>
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
 
-      <HeaderDivider />
+      <HeaderActionDivider />
 
-      <Tooltip content={undoText}>
-        <IconButton
-          aria-label={undoText}
-          color="fg.muted"
-          disabled={editingLocked || !canUndo}
-          size="sm"
-          variant="ghost"
-          onClick={() => engine.history.undo()}
-        >
-          <Undo2Icon />
-        </IconButton>
-      </Tooltip>
+      {/* A lock explains itself only on a step that exists; with nothing to step over there is nothing to explain. */}
+      <HeaderHistoryButton
+        available={canUndo}
+        icon={Undo2Icon}
+        label={undoText}
+        shortcut={undoShortcut}
+        unavailableReason={canUndo ? lockReason : undefined}
+        onStep={() => engine.history.undo()}
+      />
+      <HeaderHistoryButton
+        available={canRedo}
+        icon={Redo2Icon}
+        label={redoText}
+        shortcut={redoShortcut}
+        unavailableReason={canRedo ? lockReason : undefined}
+        onStep={() => engine.history.redo()}
+      />
 
-      <Tooltip content={redoText}>
-        <IconButton
-          aria-label={redoText}
-          color="fg.muted"
-          disabled={editingLocked || !canRedo}
-          size="sm"
-          variant="ghost"
-          onClick={() => engine.history.redo()}
-        >
-          <Redo2Icon />
-        </IconButton>
-      </Tooltip>
-
-      <HeaderDivider />
+      <HeaderActionDivider />
 
       <Menu.Root
         ids={saveMenuIds}
@@ -445,6 +377,115 @@ const CanvasHeaderActionsInner = ({
   );
 };
 
+/** Owns the zoom subscription, so a zoom step re-renders only this trigger; presets mount only while open. */
+const ZoomMenuButton = ({ engine }: { engine: CanvasHeaderEngine }) => {
+  const { t } = useTranslation();
+  const zoomLabel = formatZoomPercent(useCanvasZoom(engine));
+  const zoomMenuIds = useTooltipTriggerIds();
+  return (
+    <Menu.Root ids={zoomMenuIds} lazyMount positioning={ZOOM_MENU_POSITIONING} unmountOnExit>
+      <Tooltip content={t('widgets.canvas.controls.zoom')} ids={zoomMenuIds}>
+        <Menu.Trigger asChild>
+          <Button
+            aria-label={t('widgets.canvas.controls.zoomLevel', { zoom: zoomLabel })}
+            color="fg.muted"
+            fontVariantNumeric="tabular-nums"
+            size="sm"
+            variant="ghost"
+          >
+            <ZoomInIcon aria-hidden />
+            {/* Wide enough for "500%" in tabular digits, so the trigger keeps its width as the zoom changes. */}
+            <Text fontSize="md" minW="6ch" textAlign="center">
+              {zoomLabel}
+            </Text>
+            <ChevronDownIcon size={12} />
+          </Button>
+        </Menu.Trigger>
+      </Tooltip>
+      <Portal>
+        <Menu.Positioner>
+          <MenuContent minW="9rem">
+            <MenuActionItem
+              label={t('widgets.canvas.controls.fitToView')}
+              value="fit"
+              onSelect={() => engine.viewport.fitToView()}
+            />
+            {ZOOM_OPTIONS.map((option) => (
+              <MenuActionItem
+                key={option.value}
+                disabled={zoomLabel === option.label}
+                label={option.label}
+                value={`zoom-${option.label}`}
+                onSelect={() => zoomAtViewportCentre(engine, option.value)}
+              />
+            ))}
+          </MenuContent>
+        </Menu.Positioner>
+      </Portal>
+    </Menu.Root>
+  );
+};
+
+/** Mounted only while the Frame menu is open, so the fits are planned then, not on every edit. */
+const FrameMenuItems = ({
+  children,
+  document,
+  editingLocked,
+  gridSize,
+  maskBlur,
+  onEditFrame,
+  onFit,
+}: {
+  children: ReactNode;
+  document: CanvasDocumentContractV3;
+  editingLocked: boolean;
+  gridSize: number;
+  maskBlur: number;
+  onEditFrame: () => void;
+  onFit: (rect: Rect | null, refit: boolean) => void;
+}) => {
+  const { t } = useTranslation();
+  const fitLayersRect = useMemo(() => computeFitBboxToLayers(document, gridSize), [document, gridSize]);
+  const fitMasksRect = useMemo(
+    () => computeFitBboxToMasks(document, gridSize, maskBlur),
+    [document, gridSize, maskBlur]
+  );
+  return (
+    <>
+      <MenuActionItem
+        icon={ScanIcon}
+        label={t('widgets.canvas.controls.editFrame')}
+        value="edit-frame"
+        onSelect={onEditFrame}
+      />
+      <Menu.Separator />
+      <CommandMenuItem
+        commandId="canvas.fitBboxToLayers"
+        disabled={editingLocked || !fitLayersRect}
+        icon={FullscreenIcon}
+        label={t('widgets.canvas.controls.fitBboxToLayers')}
+        value="fit-layers"
+        onSelect={() => onFit(fitLayersRect, true)}
+      />
+      <CommandMenuItem
+        commandId="canvas.fitBboxToMasks"
+        disabled={editingLocked || !fitMasksRect}
+        icon={FitFrameToMasksIcon}
+        label={t('widgets.canvas.controls.fitBboxToMasks')}
+        value="fit-masks"
+        onSelect={() => onFit(fitMasksRect, false)}
+      />
+      <Menu.Separator />
+      <MenuHeadingGroup
+        label={t('widgets.canvas.controls.useFrameAs')}
+        trailing={t('widgets.canvas.controls.useFrameAsNote')}
+      >
+        {children}
+      </MenuHeadingGroup>
+    </>
+  );
+};
+
 /** A menu item trailed by its command's effective first binding, remaps included, as keycaps. */
 const CommandMenuItem = ({ commandId, ...item }: Omit<MenuActionItemProps, 'shortcut'> & { commandId: string }) => {
   const parts = useShortcutBinding(commandId)?.parts;
@@ -455,6 +496,12 @@ const CommandMenuItem = ({ commandId, ...item }: Omit<MenuActionItemProps, 'shor
     [partsKey]
   );
   return <MenuActionItem {...item} shortcut={shortcut} />;
+};
+
+/** A command's effective first binding, remaps included, as keycaps; nothing while it is unbound. */
+const CommandKeycaps = ({ commandId }: { commandId: string }) => {
+  const parts = useShortcutBinding(commandId)?.parts;
+  return parts ? <ShortcutKeycaps parts={parts} /> : null;
 };
 
 /** "{w} × {h} · {board}", dropping whichever part is unknown; undefined when neither is. */
@@ -472,10 +519,7 @@ const describeSave = (
   return board ?? undefined;
 };
 
-/**
- * The frame save, then the whole canvas, each saying what it would save and where. Mounted only while the menu is
- * open, so the canvas content bounds (the rect the canvas save exports) are planned then, not on every edit.
- */
+/** Mounted only while the menu is open, so the content bounds are planned then, not on every edit. */
 const SaveMenuItems = ({
   board,
   document,
@@ -508,9 +552,6 @@ const SaveMenuItems = ({
     </>
   );
 };
-
-/** A thin vertical rule separating header-action groups (matching legacy's dividers). */
-const HeaderDivider = () => <Box bg="border.subtle" flexShrink={0} h="4" mx="1" w="1px" />;
 
 /** Diagnostics use an existing engine; opening settings must never acquire a canvas engine lease. */
 export const CanvasSettingsActions = (_props: WidgetViewProps) => {

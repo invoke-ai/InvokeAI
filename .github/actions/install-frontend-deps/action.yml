@@ -5,13 +5,17 @@ inputs:
     description: Directory to install dependencies in
     required: false
     default: invokeai/frontend/webv2
+  node-version-file:
+    description: Node version file relative to the workspace
+    required: false
+    default: .nvmrc
 runs:
   using: 'composite'
   steps:
     - name: setup node 22
       uses: actions/setup-node@v6
       with:
-        node-version-file: '.nvmrc'
+        node-version-file: ${{ inputs.node-version-file }}
 
     - name: setup pnpm
       uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -21,8 +25,9 @@ runs:
 
     - name: get pnpm store directory
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: |
-        echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+        echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
     - name: setup cache
       uses: actions/cache@v5
@@ -33,6 +38,6 @@ runs:
           ${{ runner.os }}-pnpm-store-
 
     - name: install frontend dependencies
-      run: pnpm install --prefer-frozen-lockfile
+      run: pnpm install --frozen-lockfile
       shell: bash
       working-directory: ${{ inputs.working-directory }}

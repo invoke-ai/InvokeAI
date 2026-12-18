@@ -62,24 +62,33 @@ from invokeai.backend.model_manager.configs.ip_adapter import (
 from invokeai.backend.model_manager.configs.llava_onevision import LlavaOnevision_Diffusers_Config
 from invokeai.backend.model_manager.configs.lora import (
     ControlLoRA_LyCORIS_FLUX_Config,
+    ControlLoRA_LyCORIS_Krea2_Config,
     LoRA_Diffusers_Flux2_Config,
     LoRA_Diffusers_Flux3_Config,
     LoRA_Diffusers_FLUX_Config,
+    LoRA_Diffusers_Ideogram4_Config,
+    LoRA_Diffusers_MossImage_Config,
     LoRA_Diffusers_SD1_Config,
     LoRA_Diffusers_SD2_Config,
+    LoRA_Diffusers_SD3_Config,
     LoRA_Diffusers_SDXL_Config,
     LoRA_Diffusers_ZImage_Config,
     LoRA_LyCORIS_Anima_Config,
+    LoRA_LyCORIS_ErnieImage_Config,
     LoRA_LyCORIS_Flux2_Config,
     LoRA_LyCORIS_Flux3_Config,
     LoRA_LyCORIS_FLUX_Config,
+    LoRA_LyCORIS_Ideogram4_Config,
     LoRA_LyCORIS_Krea2_Config,
     LoRA_LyCORIS_LTX2_Config,
     LoRA_LyCORIS_MiniMaxH3_Config,
+    LoRA_LyCORIS_MiniMaxH3Image_Config,
+    LoRA_LyCORIS_MossImage_Config,
     LoRA_LyCORIS_QwenImage21_Config,
     LoRA_LyCORIS_QwenImage_Config,
     LoRA_LyCORIS_SD1_Config,
     LoRA_LyCORIS_SD2_Config,
+    LoRA_LyCORIS_SD3_Config,
     LoRA_LyCORIS_SDXL_Config,
     LoRA_LyCORIS_Wan_Config,
     LoRA_LyCORIS_ZImage_Config,
@@ -99,6 +108,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_LTX2_Config,
     Main_Checkpoint_MiniMaxH3_Config,
+    Main_Checkpoint_MiniMaxH3Image_Config,
     Main_Checkpoint_MossImage_Config,
     Main_Checkpoint_QwenImage21_Config,
     Main_Checkpoint_QwenImage_Config,
@@ -117,6 +127,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_LTX2_Config,
     Main_Diffusers_MiniMaxH3_Config,
+    Main_Diffusers_MiniMaxH3Image_Config,
     Main_Diffusers_MossImage_Config,
     Main_Diffusers_QwenImage21_Config,
     Main_Diffusers_QwenImage_Config,
@@ -135,8 +146,10 @@ from invokeai.backend.model_manager.configs.main import (
     Main_GGUF_Ideogram4_Config,
     Main_GGUF_Krea2_Config,
     Main_GGUF_LTX2_Config,
+    Main_GGUF_MossImage_Config,
     Main_GGUF_QwenImage21_Config,
     Main_GGUF_QwenImage_Config,
+    Main_GGUF_SD3_Config,
     Main_GGUF_Wan_Config,
     Main_GGUF_ZImage_Config,
     Main_SDNQ_Diffusers_Flux2_Config,
@@ -171,10 +184,12 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
     Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
     Qwen3VLEncoder_GGUF_Config,
     Qwen3VLEncoder_Qwen3VLEncoder_Config,
+    Qwen3VLVisionTower_GGUF_Config,
 )
 from invokeai.backend.model_manager.configs.qwen_vl_encoder import (
     QwenVLEncoder_Checkpoint_Config,
     QwenVLEncoder_Diffusers_Config,
+    QwenVLEncoder_GGUF_Config,
 )
 from invokeai.backend.model_manager.configs.siglip import SigLIP_Diffusers_Config
 from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
@@ -201,10 +216,12 @@ from invokeai.backend.model_manager.configs.textual_inversion import (
 from invokeai.backend.model_manager.configs.tiny_autoencoder import (
     TinyAutoencoder_Checkpoint_Flux2_Config,
     TinyAutoencoder_Checkpoint_FLUX_Config,
+    TinyAutoencoder_Checkpoint_LTX2_Config,
     TinyAutoencoder_Checkpoint_QwenImage21_Config,
     TinyAutoencoder_Checkpoint_SD1_Config,
     TinyAutoencoder_Checkpoint_SD3_Config,
     TinyAutoencoder_Checkpoint_SDXL_Config,
+    TinyAutoencoder_Checkpoint_Wan_Config,
 )
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
 from invokeai.backend.model_manager.configs.vae import (
@@ -226,7 +243,10 @@ from invokeai.backend.model_manager.configs.vae import (
     VAE_Diffusers_SDXL_Config,
     VAE_Diffusers_Wan_Config,
 )
-from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_WanT5Encoder_Config
+from invokeai.backend.model_manager.configs.wan_t5_encoder import (
+    WanT5Encoder_GGUF_Config,
+    WanT5Encoder_WanT5Encoder_Config,
+)
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
@@ -235,6 +255,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     variant_type_adapter,
 )
+from invokeai.backend.quantization.fp8_scaled import header_is_mxfp8
 from invokeai.backend.quantization.gguf.loaders import COMFY_QUANT_KEY_PREFIX, parse_gguf_convrot_markers
 
 logger = logging.getLogger(__name__)
@@ -250,7 +271,7 @@ _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
 
-def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
+def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True) -> bool:
     """Whether the denoiser's weights are stored in a float8 the storage cast can reproduce, judged by the safetensors
     headers and never by a file name.
 
@@ -261,6 +282,19 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
     let the layerwise cast re-encode the result as *unscaled* fp8, which on `flux-2-klein-4b-fp8` flushed 3.4% of the
     weights to zero for the byte count the file already had. The loaders now keep such a file in its own scaled form
     instead, so switching the setting on is lossless and worth doing by default.
+
+    A float8 tensor named as a scale (`<layer>.weight_scale`) is not evidence: nvfp4 stores its block scales in
+    F8_E4M3 beside a packed U8 weight, and they are not fp8 weights. For such a build FP8 Storage would store only the
+    layers the file ships in full precision, a lossy trade rather than the lossless keep a scaled-fp8 file gets, so
+    it is left to the user instead of switched on. An nvfp4 file that also stores scaled fp8 weights (Qwen-Image's
+    nvfp4 build) still counts.
+
+    A file whose fp8 weights all carry an MX block-scale grid (MXFP8, `header_is_mxfp8`) does not count either. The
+    loaders unpack its block-scaled layers to bf16, and FP8 Storage would cast them back to fp8 without the block
+    scale: blocks whose scale is far below 1 flush to zero. Like bf16, it is left to the user, who can still switch it
+    on knowingly. A file that mixes MX layers with scaled fp8 layers still counts: its scaled layers stay packed, the
+    model then holds fp8 weights and the cast is skipped, so the MX layers are never re-encoded. `mxfp8_is_lossy` is
+    False for Wan, whose loader never re-encodes a layer it unpacked with its scale.
     """
     if mod.path.is_file():
         candidates = [mod.path]
@@ -272,6 +306,7 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
         ]
 
     stores_float8 = False
+    denoiser_header: dict[str, Any] = {}
     for path in candidates:
         if path.suffix != ".safetensors":
             continue
@@ -281,10 +316,13 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
             logger.debug(f"Could not read the safetensors header of {path} to look for float8 weights: {e}")
             continue
         denoiser = {key: info for key, info in header.items() if not key.startswith(_BUNDLED_COMPONENT_KEY_PREFIXES)}
+        denoiser_header.update(denoiser)
         stores_float8 = stores_float8 or any(
-            isinstance(info, dict) and info.get("dtype") in _FP8_SAFETENSORS_DTYPES for info in denoiser.values()
+            isinstance(info, dict) and info.get("dtype") in _FP8_SAFETENSORS_DTYPES
+            for key, info in denoiser.items()
+            if not key.endswith("_scale")
         )
-    return stores_float8
+    return stores_float8 and not (mxfp8_is_lossy and header_is_mxfp8(denoiser_header))
 
 
 def _identified_default_settings(
@@ -323,7 +361,12 @@ def _identified_default_settings(
 
     if not fp8_storage_verdict(config.base, config.type, config.format).supported:
         update.pop("fp8_storage", None)
-    elif "fp8_storage" not in update and _denoiser_stores_float8_weights(mod):
+    elif "fp8_storage" not in update and _denoiser_stores_float8_weights(
+        # Wan is lossless: `_load_from_singlefile` in load/model_loaders/wan.py passes a `skip=` that keeps every scaled
+        # layer out of the cast.
+        mod,
+        mxfp8_is_lossy=config.base != BaseModelType.Wan,
+    ):
         logger.info(f"{mod.name}: denoiser weights are stored in float8, enabling FP8 Storage by default")
         update["fp8_storage"] = True
 
@@ -365,12 +408,15 @@ _MAX_SEARCH_DEPTH = 2
 # classes are resolved from the installed Diffusers/Transformers exports below.
 _PINNED_MODEL_CLASS_MARKERS = {
     "Krea2Pipeline",
-    # MiniMax H3 classes exist only in an unreleased diffusers branch (vendored under
-    # invokeai/backend/minimax_h3); the installed diffusers cannot resolve them.
+    # MiniMax H3 classes ship from diffusers 0.43 on (the video ones are also vendored under
+    # invokeai/backend/minimax_h3); pinned so an interpreter with an older diffusers still recognizes the folders.
     "MiniMaxH3ModularPipeline",
     "MiniMaxH3Transformer3DModel",
     "AutoencoderKLMiniMaxH3",
     "AutoencoderKLMiniMaxH3Audio",
+    "MiniMaxH3ImageModularPipeline",
+    "MiniMaxH3ImageTransformer2DModel",
+    "AutoencoderKLMiniMaxH3Image",
     # MOSS-Image's pipeline is remote code upstream; its classes are vendored under invokeai/backend/moss_image.
     "MOSSImagePipeline",
 }
@@ -446,6 +492,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Diffusers_Krea2_Config, Main_Diffusers_Krea2_Config.get_tag()],
         Annotated[Main_Diffusers_Flux3_Config, Main_Diffusers_Flux3_Config.get_tag()],
         Annotated[Main_Diffusers_MiniMaxH3_Config, Main_Diffusers_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Diffusers_MiniMaxH3Image_Config, Main_Diffusers_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Diffusers_LTX2_Config, Main_Diffusers_LTX2_Config.get_tag()],
         Annotated[Main_Diffusers_MossImage_Config, Main_Diffusers_MossImage_Config.get_tag()],
         # Main (Pipeline) - checkpoint format
@@ -467,6 +514,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Checkpoint_Flux3_Config, Main_Checkpoint_Flux3_Config.get_tag()],
         Annotated[Main_Checkpoint_Anima_Config, Main_Checkpoint_Anima_Config.get_tag()],
         Annotated[Main_Checkpoint_MiniMaxH3_Config, Main_Checkpoint_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Checkpoint_MiniMaxH3Image_Config, Main_Checkpoint_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Checkpoint_LTX2_Config, Main_Checkpoint_LTX2_Config.get_tag()],
         Annotated[Main_Checkpoint_MossImage_Config, Main_Checkpoint_MossImage_Config.get_tag()],
         # Main (Pipeline) - quantized formats
@@ -484,7 +532,9 @@ AnyModelConfig = Annotated[
         Annotated[Main_GGUF_Ideogram4_Config, Main_GGUF_Ideogram4_Config.get_tag()],
         Annotated[Main_GGUF_ErnieImage_Config, Main_GGUF_ErnieImage_Config.get_tag()],
         Annotated[Main_GGUF_LTX2_Config, Main_GGUF_LTX2_Config.get_tag()],
+        Annotated[Main_GGUF_MossImage_Config, Main_GGUF_MossImage_Config.get_tag()],
         Annotated[Main_GGUF_Anima_Config, Main_GGUF_Anima_Config.get_tag()],
+        Annotated[Main_GGUF_SD3_Config, Main_GGUF_SD3_Config.get_tag()],
         # IMPORTANT: FLUX.2 must be listed BEFORE FLUX.1 here. An ambiguous SDNQ transformer
         # checkpoint (prefixed FLUX.2 keys) can look like a FLUX.1 main model, so FLUX.2 must get
         # first refusal. Main_SDNQ_FLUX_Config additionally rejects FLUX.2 state dicts to keep the
@@ -532,6 +582,8 @@ AnyModelConfig = Annotated[
         Annotated[
             TinyAutoencoder_Checkpoint_QwenImage21_Config, TinyAutoencoder_Checkpoint_QwenImage21_Config.get_tag()
         ],
+        Annotated[TinyAutoencoder_Checkpoint_Wan_Config, TinyAutoencoder_Checkpoint_Wan_Config.get_tag()],
+        Annotated[TinyAutoencoder_Checkpoint_LTX2_Config, TinyAutoencoder_Checkpoint_LTX2_Config.get_tag()],
         # ControlNet - checkpoint format
         Annotated[ControlNet_Checkpoint_SD1_Config, ControlNet_Checkpoint_SD1_Config.get_tag()],
         Annotated[ControlNet_Checkpoint_SD2_Config, ControlNet_Checkpoint_SD2_Config.get_tag()],
@@ -546,9 +598,9 @@ AnyModelConfig = Annotated[
         Annotated[ControlNet_Diffusers_SD2_Config, ControlNet_Diffusers_SD2_Config.get_tag()],
         Annotated[ControlNet_Diffusers_SDXL_Config, ControlNet_Diffusers_SDXL_Config.get_tag()],
         Annotated[ControlNet_Diffusers_FLUX_Config, ControlNet_Diffusers_FLUX_Config.get_tag()],
+        # LoRA and Control LoRA: one recognition per file decides between these classes, in the precedence of
+        # `LORA_FAMILIES` (invokeai/backend/patches/lora_conversions/lora_families.py).
         # LoRA - LyCORIS format
-        # IMPORTANT: FLUX.2 must be checked BEFORE FLUX.1 because FLUX.2 has specific validation
-        # that will reject FLUX.1 models, but FLUX.1 validation may incorrectly match FLUX.2 models
         Annotated[LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SD1_Config.get_tag()],
         Annotated[LoRA_LyCORIS_SD2_Config, LoRA_LyCORIS_SD2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_SDXL_Config, LoRA_LyCORIS_SDXL_Config.get_tag()],
@@ -558,38 +610,33 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_LyCORIS_Krea2_Config, LoRA_LyCORIS_Krea2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_QwenImage_Config, LoRA_LyCORIS_QwenImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_QwenImage21_Config, LoRA_LyCORIS_QwenImage21_Config.get_tag()],
-        # FLUX.3 names modules FLUX.1/FLUX.2 lack; `flux_format_from_state_dict` keeps their probes off its files
-        # (locked in by ``test_flux3_lora_probe_independence.py``).
         Annotated[LoRA_LyCORIS_Flux3_Config, LoRA_LyCORIS_Flux3_Config.get_tag()],
-        # MiniMax H3 keys on H3-exclusive submodules (fused ``attn.qkv_proj``,
-        # ``adaln_proj.linear``) and rejects other architectures' signatures, so it
-        # is mutually exclusive with Wan/Anima regardless of order (locked in by
-        # ``test_minimax_h3_lora_probe_independence.py``).
         Annotated[LoRA_LyCORIS_LTX2_Config, LoRA_LyCORIS_LTX2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MiniMaxH3_Config, LoRA_LyCORIS_MiniMaxH3_Config.get_tag()],
-        # Wan and Anima both target ``blocks.X`` shapes; their LoRA probes are
-        # mutually exclusive — Wan rejects Anima's ``_proj``/``mlp``/
-        # ``adaln_modulation`` markers, Anima requires at least one of those
-        # markers (see ``has_cosmos_dit_*_keys_strict``). Order between these
-        # two doesn't affect correctness; mutual exclusivity is locked in by
-        # ``test_wan_lora_probe_independence.py``.
+        Annotated[LoRA_LyCORIS_MiniMaxH3Image_Config, LoRA_LyCORIS_MiniMaxH3Image_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_MossImage_Config, LoRA_LyCORIS_MossImage_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_ErnieImage_Config, LoRA_LyCORIS_ErnieImage_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_Ideogram4_Config, LoRA_LyCORIS_Ideogram4_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_SD3_Config, LoRA_LyCORIS_SD3_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Wan_Config, LoRA_LyCORIS_Wan_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Anima_Config, LoRA_LyCORIS_Anima_Config.get_tag()],
         # LoRA - OMI format
         Annotated[LoRA_OMI_SDXL_Config, LoRA_OMI_SDXL_Config.get_tag()],
         Annotated[LoRA_OMI_FLUX_Config, LoRA_OMI_FLUX_Config.get_tag()],
         # LoRA - diffusers format
-        # IMPORTANT: FLUX.2 must be checked BEFORE FLUX.1 because FLUX.2 has specific validation
-        # that will reject FLUX.1 models, but FLUX.1 validation may incorrectly match FLUX.2 models
         Annotated[LoRA_Diffusers_SD1_Config, LoRA_Diffusers_SD1_Config.get_tag()],
         Annotated[LoRA_Diffusers_SD2_Config, LoRA_Diffusers_SD2_Config.get_tag()],
         Annotated[LoRA_Diffusers_SDXL_Config, LoRA_Diffusers_SDXL_Config.get_tag()],
+        Annotated[LoRA_Diffusers_SD3_Config, LoRA_Diffusers_SD3_Config.get_tag()],
         Annotated[LoRA_Diffusers_Flux2_Config, LoRA_Diffusers_Flux2_Config.get_tag()],
         Annotated[LoRA_Diffusers_FLUX_Config, LoRA_Diffusers_FLUX_Config.get_tag()],
         Annotated[LoRA_Diffusers_Flux3_Config, LoRA_Diffusers_Flux3_Config.get_tag()],
+        Annotated[LoRA_Diffusers_MossImage_Config, LoRA_Diffusers_MossImage_Config.get_tag()],
+        Annotated[LoRA_Diffusers_Ideogram4_Config, LoRA_Diffusers_Ideogram4_Config.get_tag()],
         Annotated[LoRA_Diffusers_ZImage_Config, LoRA_Diffusers_ZImage_Config.get_tag()],
-        # ControlLoRA - diffusers format
+        # ControlLoRA - LyCORIS format
         Annotated[ControlLoRA_LyCORIS_FLUX_Config, ControlLoRA_LyCORIS_FLUX_Config.get_tag()],
+        Annotated[ControlLoRA_LyCORIS_Krea2_Config, ControlLoRA_LyCORIS_Krea2_Config.get_tag()],
         # T5 Encoder - all formats
         Annotated[T5Encoder_T5Encoder_Config, T5Encoder_T5Encoder_Config.get_tag()],
         Annotated[T5Encoder_BnBLLMint8_Config, T5Encoder_BnBLLMint8_Config.get_tag()],
@@ -612,6 +659,7 @@ AnyModelConfig = Annotated[
         # satisfies the text-only Qwen3 GGUF heuristic in full.
         Annotated[Qwen3VLEncoder_GGUF_Config, Qwen3VLEncoder_GGUF_Config.get_tag()],
         Annotated[Qwen3VLEncoder_Qwen3VLEncoder_Config, Qwen3VLEncoder_Qwen3VLEncoder_Config.get_tag()],
+        Annotated[Qwen3VLVisionTower_GGUF_Config, Qwen3VLVisionTower_GGUF_Config.get_tag()],
         Annotated[Qwen35Encoder_Checkpoint_Config, Qwen35Encoder_Checkpoint_Config.get_tag()],
         # Qwen3 Encoder
         Annotated[Qwen3Encoder_Qwen3Encoder_Config, Qwen3Encoder_Qwen3Encoder_Config.get_tag()],
@@ -631,8 +679,11 @@ AnyModelConfig = Annotated[
         # Qwen VL Encoder (Qwen2.5-VL multimodal encoder for Qwen Image)
         Annotated[QwenVLEncoder_Diffusers_Config, QwenVLEncoder_Diffusers_Config.get_tag()],
         Annotated[QwenVLEncoder_Checkpoint_Config, QwenVLEncoder_Checkpoint_Config.get_tag()],
+        # Text only: llama.cpp keeps the vision tower in a separate mmproj file, which this config refuses.
+        Annotated[QwenVLEncoder_GGUF_Config, QwenVLEncoder_GGUF_Config.get_tag()],
         # Wan T5 Encoder (UMT5-XXL for Wan 2.2)
         Annotated[WanT5Encoder_WanT5Encoder_Config, WanT5Encoder_WanT5Encoder_Config.get_tag()],
+        Annotated[WanT5Encoder_GGUF_Config, WanT5Encoder_GGUF_Config.get_tag()],
         # TI - file format
         Annotated[TI_File_SD1_Config, TI_File_SD1_Config.get_tag()],
         Annotated[TI_File_SD2_Config, TI_File_SD2_Config.get_tag()],
@@ -773,6 +824,33 @@ class ModelConfigFactory:
             )
 
     @staticmethod
+    def _gguf_file_refusal(mod: ModelOnDisk) -> InvalidMatchError | None:
+        """The reason a `.gguf` file cannot be installed whatever model it holds, or None.
+
+        Two files no loader reads: a part of a llama.cpp multi-part GGUF (gguf-py writes every key,
+        `general.architecture` included, into part 1 only and gives every part `split.*` keys), and a file whose
+        header cannot be parsed. Neither has an architecture key to match on, so without this they would
+        register as Unknown models, and part 1 would pass any family check that looks at metadata alone.
+        """
+        if mod.path.suffix != ".gguf" or not mod.path.is_file():
+            return None
+        if (error := mod.metadata_read_error()) is not None:
+            return InvalidMatchError(
+                f"{mod.path.name} could not be read as a GGUF file ({error}). If the file is incomplete or corrupt, "
+                "download it again."
+            )
+        metadata = mod.metadata()
+        count = metadata.get("split.count")
+        if isinstance(count, int) and count > 1:
+            part = metadata.get("split.no")
+            which = f"part {part + 1} of {count}" if isinstance(part, int) else f"one of {count} parts"
+            return InvalidMatchError(
+                f"{mod.path.name} is {which} of a multi-part GGUF, which cannot be loaded. Join the parts into "
+                "one file with llama.cpp's `llama-gguf-split --merge`, then install the joined file."
+            )
+        return None
+
+    @staticmethod
     def from_dict(fields: dict[str, Any]) -> AnyModelConfig:
         """Return the appropriate config object from raw dict values."""
         model = AnyModelConfigValidator.validate_python(fields)
@@ -825,6 +903,7 @@ class ModelConfigFactory:
         fields["hash"] = _overrides.get("hash") or mod.hash()
         fields["key"] = _overrides.get("key") or uuid_string()
         fields["description"] = _overrides.get("description")
+        fields["source_urls"] = _overrides.get("source_urls") or []
         fields["file_size"] = _overrides.get("file_size") or mod.size()
 
         return fields
@@ -964,6 +1043,10 @@ class ModelConfigFactory:
         # This rejects obviously non-model paths early, saving time
         ModelConfigFactory._validate_path_looks_like_model(mod.path)
 
+        # A property of the file, not of any model family: no candidate runs on a file nothing can load.
+        if refusal := ModelConfigFactory._gguf_file_refusal(mod):
+            return ModelClassificationResult(config=None, details={"gguf_file": refusal})
+
         # We will always need these fields to build any model config.
         fields = ModelConfigFactory.build_common_fields(mod, override_fields)
 
@@ -977,7 +1060,10 @@ class ModelConfigFactory:
         for candidate_class in filter(lambda x: x is not Unknown_Config, Config_Base.CONFIG_CLASSES):
             candidate_name = candidate_class.__name__
             try:
-                candidate_fields = fields
+                # A copy per candidate: candidates pop the overrides they consume, and FLUX.2 LoRA configs fill in a
+                # detected variant. Sharing one dict would hand later candidates whatever earlier ones left behind,
+                # so an override would reach a config or not depending on the set's iteration order.
+                candidate_fields = dict(fields)
                 # Preserve the explicit encoder choice for InvokeAI IP-Adapter probes; this field is not part of
                 # the common model record changes, but re-identification can carry it from the stored config.
                 if (
@@ -985,7 +1071,7 @@ class ModelConfigFactory:
                     and "image_encoder_model_id" in override_fields
                     and "image_encoder_model_id" in candidate_class.model_fields
                 ):
-                    candidate_fields = {**fields, "image_encoder_model_id": override_fields["image_encoder_model_id"]}
+                    candidate_fields["image_encoder_model_id"] = override_fields["image_encoder_model_id"]
                 # Technically, from_model_on_disk returns a Config_Base, but in practice it will always be a member of
                 # the AnyModelConfig union.
                 candidate = candidate_class.from_model_on_disk(mod, candidate_fields)

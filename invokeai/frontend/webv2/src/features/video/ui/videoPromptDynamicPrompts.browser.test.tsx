@@ -21,9 +21,9 @@ const parseDynamicPrompts = vi.hoisted(() => vi.fn());
 
 vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  useSelectedGalleryImage: () => null,
   useGenerationUi: () => ({
     capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-    gallery: { selectedImage: null },
     models: { catalog: [], ensureLoaded: vi.fn() },
     notifications: { reportError: vi.fn(), undoable: vi.fn() },
     project: { activeProjectId: 'project-1' },
@@ -109,7 +109,6 @@ describe('Video prompt dynamic prompts', () => {
       )
     );
 
-    // The notice under the prompt offers the switch, as the panel's does; both write through the same handler.
     const turnOff = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) => button.textContent === 'widgets.generate.dynamicPrompts.turnOff'
     );

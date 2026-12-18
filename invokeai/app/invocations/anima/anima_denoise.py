@@ -18,7 +18,7 @@ Key differences from Z-Image denoise:
 
 import math
 from contextlib import ExitStack
-from typing import Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -36,13 +36,24 @@ from invokeai.app.invocations.fields import (
     Input,
     InputField,
     LatentsField,
+    MetadataField,
+    WithMetadata,
 )
 from invokeai.app.invocations.latent_noise import validate_noise_tensor_shape
+from invokeai.app.invocations.metadata import (
+    LatentsMetaOutput,
+    build_denoise_metadata,
+    serialize_adapter_metadata,
+    serialize_ip_adapter_ref_images,
+    serialize_lora_metadata,
+)
 from invokeai.app.invocations.model import TransformerField
-from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.anima.anima_transformer import IPAdapterBlockFn
-from invokeai.backend.anima.anima_transformer_patch import patch_anima_for_regional_prompting
+from invokeai.backend.anima.anima_transformer_patch import (
+    AnimaRegionalPromptingState,
+    patch_anima_for_regional_prompting,
+)
 from invokeai.backend.anima.conditioning_data import AnimaRegionalTextConditioning, AnimaTextConditioning
 from invokeai.backend.anima.control_net_lllite import (
     AnimaControlNetLLLite,
@@ -50,7 +61,13 @@ from invokeai.backend.anima.control_net_lllite import (
     prepare_cond_image,
     prepare_mask,
 )
-from invokeai.backend.anima.ip_adapter import AnimaIPAdapter, AnimaIPAdapterExtension, combine_block_fns
+from invokeai.backend.anima.ip_adapter import (
+    AnimaIPAdapter,
+    AnimaIPAdapterExtension,
+    combine_block_fns,
+    estimate_anima_ip_adapter_lora_host_bytes,
+    load_anima_ip_adapter_lora,
+)
 from invokeai.backend.anima.regional_prompting import AnimaRegionalPromptingExtension
 from invokeai.backend.anima.scheduler_driver import AnimaSchedulerDriver
 from invokeai.backend.architectures import FeaturesFacet, require
@@ -59,6 +76,7 @@ from invokeai.backend.flux.schedulers import (
     ANIMA_SCHEDULER_NAME_VALUES,
     ANIMA_SHIFT,
 )
+from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.anima_lora_constants import ANIMA_LORA_TRANSFORMER_PREFIX
@@ -181,10 +199,10 @@ class AnimaInpaintExtension(RectifiedFlowInpaintExtension):
     title="Denoise - Anima",
     tags=["image", "anima"],
     category="image",
-    version="1.9.0",
+    version="1.10.0",
     classification=Classification.Prototype,
 )
-class AnimaDenoiseInvocation(BaseInvocation):
+class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
     """Run the denoising process with an Anima model.
 
     Uses rectified flow sampling with shift=3.0 and the Cosmos Predict2 DiT
@@ -245,12 +263,67 @@ class AnimaDenoiseInvocation(BaseInvocation):
         ui_choice_labels=ANIMA_SCHEDULER_LABELS,
     )
 
+    def _build_metadata(self, context: Optional[InvocationContext] = None) -> MetadataField:
+        updates: dict[str, Any] = {
+            "generation_mode": (
+                "anima_inpaint"
+                if getattr(self, "denoise_mask", None) is not None
+                else ("anima_img2img" if getattr(self, "latents", None) is not None else "anima_txt2img")
+            ),
+            "width": self.width,
+            "height": self.height,
+            "steps": self.steps,
+            "cfg_scale": self.guidance_scale,
+            "scheduler": self.scheduler,
+            "denoising_start": self.denoising_start,
+            "denoising_end": self.denoising_end,
+            "add_noise": self.add_noise,
+            "model": self.transformer.transformer,
+        }
+        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+        updates["controlnets"] = serialize_adapter_metadata(self.control_lllite)
+        updates["ref_images"] = serialize_ip_adapter_ref_images(
+            getattr(self, "ip_adapter", None), context=context, default_width=self.width, default_height=self.height
+        )
+
+        if getattr(self, "denoise_mask", None) is not None and getattr(self, "control_lllite", None) is not None:
+            lllite_list = self.control_lllite if isinstance(self.control_lllite, list) else [self.control_lllite]
+            inpaint_adapter = next(
+                (a for a in lllite_list if getattr(a, "mask_name", None) is not None),
+                None,
+            )
+            if inpaint_adapter is not None:
+                model = getattr(inpaint_adapter, "control_model", getattr(inpaint_adapter, "model", None))
+                if model is not None:
+                    updates["anima_inpaint_adapter"] = model
+                    updates["anima_inpaint_adapter_weight"] = float(inpaint_adapter.weight)
+
+        if (
+            self.noise is not None
+            and self.noise.seed is not None
+            and (self.latents is None or getattr(self, "add_noise", True))
+        ):
+            updates["seed"] = self.noise.seed
+        elif self.seed is not None:
+            updates["seed"] = self.seed
+        elif self.latents and self.latents.seed is not None:
+            updates["seed"] = self.latents.seed
+
+        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+
     @torch.no_grad()
-    def invoke(self, context: InvocationContext) -> LatentsOutput:
+    def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         latents = self._run_diffusion(context)
         latents = latents.detach().to("cpu")
         name = context.tensors.save(tensor=latents)
-        return LatentsOutput.build(latents_name=name, latents=latents, seed=None)
+        return LatentsMetaOutput.build(
+            latents_name=name,
+            latents=latents,
+            seed=None,
+            metadata=self._build_metadata(context),
+            width=self.width,
+            height=self.height,
+        )
 
     def _prep_inpaint_mask(self, context: InvocationContext, latents: torch.Tensor) -> torch.Tensor | None:
         """Prepare the inpaint mask for Anima.
@@ -608,7 +681,9 @@ class AnimaDenoiseInvocation(BaseInvocation):
             image_masks.append(tc.mask)
             cur_len += context_2d.shape[0]
 
-        concatenated_context = torch.cat(context_embeds_list, dim=0)
+        concatenated_context = (
+            context_embeds_list[0] if len(context_embeds_list) == 1 else torch.cat(context_embeds_list, dim=0)
+        )
 
         return AnimaRegionalTextConditioning(
             context_embeds=concatenated_context,
@@ -663,7 +738,6 @@ class AnimaDenoiseInvocation(BaseInvocation):
             dtype=inference_dtype,
             device=device,
         )
-        has_regional = len(pos_text_conditionings) > 1 or any(tc.mask is not None for tc in pos_text_conditionings)
 
         # Load negative conditioning if CFG is enabled
         do_cfg = not math.isclose(self.guidance_scale, 1.0) and self.negative_conditioning is not None
@@ -715,11 +789,9 @@ class AnimaDenoiseInvocation(BaseInvocation):
                 # Noise the init latents using the first sigma from the clipped
                 # InvokeAI schedule.
                 #
-                # Known limitation: if the selected scheduler later starts from a
-                # different first effective sigma/timestep than sigmas[0], the
-                # img2img preblend below may not match that scheduler exactly.
-                # This is an existing pipeline limitation and affects both
-                # internally generated noise and externally supplied noise.
+                # Known limitation: DPM++ builds its own schedule, so its first sigma may differ
+                # from sigmas[0] and the preblend below may not match it exactly. This affects
+                # both internally generated and externally supplied noise.
                 s_0 = sigmas[0]
                 latents = s_0 * noise + (1.0 - s_0) * init_latents
             else:
@@ -794,6 +866,7 @@ class AnimaDenoiseInvocation(BaseInvocation):
 
             # Loaded before the LoRA patching, which applies each one's bundled LoRA with the user's.
             ip_adapters: list[tuple[list[AnimaIPAdapterField], AnimaIPAdapter]] = []
+            ip_adapter_configs: list[AnyModelConfig] = []
             for ip_adapter_group in ip_adapter_groups:
                 ip_adapter_field = ip_adapter_group[0]
                 ip_adapter_info = context.models.load(ip_adapter_field.ip_adapter_model)
@@ -811,13 +884,16 @@ class AnimaDenoiseInvocation(BaseInvocation):
                         "model. It was trained on a deeper Anima and cannot be used with this one."
                     )
                 ip_adapters.append((ip_adapter_group, ip_adapter_model))
+                # The record this adapter was built from, so its bundled LoRA is read from the same file.
+                assert ip_adapter_info.config is not None, "a model loaded by identifier has its config"
+                ip_adapter_configs.append(ip_adapter_info.config)
 
             # Apply LoRA models to the transformer.
             # Note: We apply the LoRA after the transformer has been moved to its target device for faster patching.
             exit_stack.enter_context(
                 LayerPatcher.apply_smart_model_patches(
                     model=transformer,
-                    patches=self._lora_iterator(context, len(transformer.blocks), [m for _, m in ip_adapters]),
+                    patches=self._lora_iterator(context, len(transformer.blocks), ip_adapter_configs),
                     prefix=ANIMA_LORA_TRANSFORMER_PREFIX,
                     dtype=inference_dtype,
                     cached_weights=cached_weights,
@@ -839,7 +915,7 @@ class AnimaDenoiseInvocation(BaseInvocation):
 
             def build_contexts(
                 sigma: float | None,
-            ) -> tuple[torch.Tensor, torch.Tensor | None, AnimaRegionalTextConditioning | None]:
+            ) -> tuple[AnimaRegionalTextConditioning, AnimaRegionalTextConditioning | None]:
                 # float32, as the reference passes it: the connector's timestep embedding scales sigma by
                 # 1000, where bf16's rounding of sigma would move its high frequencies by radians.
                 timesteps = (
@@ -847,47 +923,44 @@ class AnimaDenoiseInvocation(BaseInvocation):
                     if sigma is not None
                     else None
                 )
-                # Must run with the transformer on device since it uses the adapter weights.
-                if has_regional:
-                    pos_regional = self._run_llm_adapter_for_regions(
-                        transformer, pos_text_conditionings, inference_dtype, timesteps
-                    )
-                    pos = pos_regional.context_embeds.unsqueeze(0)  # (1, total_ctx_len, 1024)
-                    # For negative, concatenate all regions without masking (matches Z-Image behavior)
-                    neg = None
-                    if do_cfg and neg_text_conditionings is not None:
-                        neg_regional = self._run_llm_adapter_for_regions(
-                            transformer, neg_text_conditionings, inference_dtype, timesteps
-                        )
-                        neg = neg_regional.context_embeds.unsqueeze(0)
-                    return pos, neg, pos_regional
-                pos = self._run_llm_adapter(transformer, pos_text_conditionings[0], inference_dtype, timesteps)
-                neg = None
-                if do_cfg and neg_text_conditionings is not None:
-                    neg = self._run_llm_adapter(transformer, neg_text_conditionings[0], inference_dtype, timesteps)
-                return pos, neg, None
+                # Both polarities may have regions, independently of the other pass's masks and token count.
+                pos = self._run_llm_adapter_for_regions(transformer, pos_text_conditionings, inference_dtype, timesteps)
+                neg = (
+                    self._run_llm_adapter_for_regions(transformer, neg_text_conditionings, inference_dtype, timesteps)
+                    if neg_text_conditionings is not None
+                    else None
+                )
+                return pos, neg
 
             first_sigma = sigmas[0] if uses_connector else None
-            pos_context, neg_context, pos_regional = build_contexts(first_sigma)
+            pos_regional, neg_regional = build_contexts(first_sigma)
             context_sigma = first_sigma
 
             def contexts_at(sigma: float) -> tuple[torch.Tensor, torch.Tensor | None]:
-                nonlocal pos_context, neg_context, context_sigma
+                nonlocal pos_regional, neg_regional, context_sigma
                 if uses_connector and sigma != context_sigma:
-                    pos_context, neg_context, _ = build_contexts(sigma)
+                    pos_regional, neg_regional = build_contexts(sigma)
                     context_sigma = sigma
-                return pos_context, neg_context
+                return (
+                    pos_regional.context_embeds.unsqueeze(0),
+                    neg_regional.context_embeds.unsqueeze(0) if neg_regional is not None else None,
+                )
 
-            # The regional cross-attention mask depends only on how many context tokens each region
-            # contributes (512 each), not on their values, so it is built once.
-            regional_extension = (
-                AnimaRegionalPromptingExtension.from_regional_conditioning(pos_regional, img_seq_len)
-                if pos_regional is not None
+            # Token counts are fixed across timesteps, even when the semantic connector rebuilds their values.
+            pos_mask = AnimaRegionalPromptingExtension.from_regional_conditioning(
+                pos_regional, img_seq_len
+            ).cross_attn_mask
+            neg_mask = (
+                # The global negative stays image-wide; only the positive pass's unmasked prompt yields to regions.
+                AnimaRegionalPromptingExtension.from_regional_conditioning(
+                    neg_regional, img_seq_len, unmasked_covers_whole_image=True
+                ).cross_attn_mask
+                if neg_regional is not None
                 else None
             )
-
-            # Apply regional prompting patch if we have regional masks
-            exit_stack.enter_context(patch_anima_for_regional_prompting(transformer, regional_extension))
+            regional_state = AnimaRegionalPromptingState()
+            if pos_mask is not None or neg_mask is not None:
+                exit_stack.enter_context(patch_anima_for_regional_prompting(transformer, regional_state))
 
             # The positive pass alone gets the reference image: the reference's default CFG mode gives the negative
             # pass null tokens, which its gate turns into no IP term at all.
@@ -932,7 +1005,9 @@ class AnimaDenoiseInvocation(BaseInvocation):
                 x: torch.Tensor,
                 t: torch.Tensor,
                 ip_adapter_blocks: Optional[list[Optional[IPAdapterBlockFn]]],
+                regional_mask: torch.Tensor | None,
             ) -> torch.Tensor:
+                regional_state.cross_attn_mask = regional_mask
                 return transformer(
                     x=x.to(transformer.dtype if hasattr(transformer, "dtype") else inference_dtype),
                     timesteps=t,
@@ -965,11 +1040,13 @@ class AnimaDenoiseInvocation(BaseInvocation):
                         step_pos_context, step_neg_context = contexts_at(it.sigma_curr)
 
                         noise_pred_cond = _run_transformer(
-                            step_pos_context, latents, timestep, ip_adapter_blocks_at(user_step)
+                            step_pos_context, latents, timestep, ip_adapter_blocks_at(user_step), pos_mask
                         ).float()
 
                         if do_cfg and step_neg_context is not None:
-                            noise_pred_uncond = _run_transformer(step_neg_context, latents, timestep, None).float()
+                            noise_pred_uncond = _run_transformer(
+                                step_neg_context, latents, timestep, None, neg_mask
+                            ).float()
                             noise_pred = noise_pred_uncond + self.guidance_scale * (noise_pred_cond - noise_pred_uncond)
                         else:
                             noise_pred = noise_pred_cond
@@ -998,7 +1075,8 @@ class AnimaDenoiseInvocation(BaseInvocation):
                             step_callback(
                                 PipelineIntermediateState(
                                     step=user_step,
-                                    order=it.order,
+                                    # Progress over completed user steps, not the solver's order.
+                                    order=1,
                                     total_steps=total_steps,
                                     timestep=int(it.sigma_curr * 1000),
                                     latents=latents_preview.squeeze(2),
@@ -1024,11 +1102,13 @@ class AnimaDenoiseInvocation(BaseInvocation):
                         step_pos_context, step_neg_context = contexts_at(sigma_curr)
 
                         noise_pred_cond = _run_transformer(
-                            step_pos_context, latents, timestep, ip_adapter_blocks_at(step_idx)
+                            step_pos_context, latents, timestep, ip_adapter_blocks_at(step_idx), pos_mask
                         ).float()
 
                         if do_cfg and step_neg_context is not None:
-                            noise_pred_uncond = _run_transformer(step_neg_context, latents, timestep, None).float()
+                            noise_pred_uncond = _run_transformer(
+                                step_neg_context, latents, timestep, None, neg_mask
+                            ).float()
                             noise_pred = noise_pred_uncond + self.guidance_scale * (noise_pred_cond - noise_pred_uncond)
                         else:
                             noise_pred = noise_pred_cond
@@ -1100,7 +1180,7 @@ class AnimaDenoiseInvocation(BaseInvocation):
         return step_callback
 
     def _lora_iterator(
-        self, context: InvocationContext, transformer_depth: int, ip_adapters: list[AnimaIPAdapter]
+        self, context: InvocationContext, transformer_depth: int, ip_adapter_configs: list[AnyModelConfig]
     ) -> Iterator[PatchSpec]:
         """LoRA models to apply to the transformer: the user's, then each IP-Adapter model's own at 1.0, once per model.
 
@@ -1122,6 +1202,16 @@ class AnimaDenoiseInvocation(BaseInvocation):
                     f"matching blocks of this {transformer_depth}-block model."
                 )
             yield (patch, lora.weight, lora_info.model_in_ram())
-        # Already held on device by the caller, so no cache pin is needed.
-        for ip_adapter in ip_adapters:
-            yield (anima_lora_for_depth(ip_adapter.lora_patch(), transformer_depth)[0], 1.0)
+        # Each bundled LoRA is its own cache entry, so the cache sizes it as a LoRA rather than as part of the adapter;
+        # as a part of the adapter (see `get_model_part_cache_key`) it is dropped with the adapter's entries.
+        for config in ip_adapter_configs:
+            path = context.models.get_absolute_path(config)
+            bundled = context.models.load_local_model(
+                path,
+                load_anima_ip_adapter_lora,
+                part_of=(config.key, "bundled_lora"),
+                estimate_host_bytes=estimate_anima_ip_adapter_lora_host_bytes,
+            )
+            if not isinstance(bundled.model, ModelPatchRaw):
+                raise TypeError(f"Expected the bundled LoRA of '{path.name}', got {type(bundled.model).__name__}.")
+            yield (anima_lora_for_depth(bundled.model, transformer_depth)[0], 1.0, bundled.model_in_ram())

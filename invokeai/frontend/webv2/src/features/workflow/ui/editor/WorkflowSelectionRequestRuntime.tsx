@@ -16,10 +16,8 @@ import {
   type WorkflowFitViewTarget,
   type WorkflowFlowInstance,
 } from './flowInstanceStore';
+import { UNMEASURED_WORKFLOW_NODE_SIZE } from './performanceConstants';
 import { clearNodeSelectionRequest, workflowSelectionStore } from './selectionStore';
-
-// A large graph renders only visible nodes, so xyflow never measures the rest; they count at a typical node size.
-const UNMEASURED_NODE_SIZE = { height: 160, width: 288 };
 
 /** A node whose template exists renders as a placeholder card until its rebuilt data carries that template. */
 const isAwaitingTemplate = (internal: InternalNode<WorkflowFlowNode>, templates: InvocationTemplates): boolean => {
@@ -34,8 +32,8 @@ const isAwaitingTemplate = (internal: InternalNode<WorkflowFlowNode>, templates:
 
 /**
  * The bounds of exactly the target nodes once the flow shows them at their positions with their templates, measured
- * unless the graph is large; null while the flow still shows another document, an older position, a placeholder
- * card, or unmeasured nodes.
+ * unless the graph is large; null while the flow still shows another document, an older position, a placeholder card,
+ * or unmeasured nodes.
  */
 const getWorkflowFitBounds = (
   nodeLookup: ReadonlyMap<string, InternalNode<WorkflowFlowNode>>,
@@ -70,8 +68,8 @@ const getWorkflowFitBounds = (
       return null;
     }
 
-    const width = isMeasured ? internal.measured.width! : UNMEASURED_NODE_SIZE.width;
-    const height = isMeasured ? internal.measured.height! : UNMEASURED_NODE_SIZE.height;
+    const width = isMeasured ? internal.measured.width! : UNMEASURED_WORKFLOW_NODE_SIZE.width;
+    const height = isMeasured ? internal.measured.height! : UNMEASURED_WORKFLOW_NODE_SIZE.height;
 
     minX = Math.min(minX, position.x);
     minY = Math.min(minY, position.y);
@@ -144,8 +142,8 @@ export const WorkflowSelectionRequestRuntime = ({
       ? request.nodes
       : null;
   };
-  // Each target is released before fitting: a zero-duration fit updates the flow store synchronously, which
-  // re-enters here.
+  // Each target is released before fitting: a zero-duration fit updates the flow store synchronously, which re-enters
+  // here.
   const fitReadyTargets = useEffectEvent(() => {
     settleFrame.current = null;
 
@@ -165,10 +163,10 @@ export const WorkflowSelectionRequestRuntime = ({
       void fitWorkflowBounds(flowInstance, requestBounds, store.getState(), reduceMotion ? 0 : 300);
     }
   });
-  // Targets are the document's nodes; the flow shows them only after React commits the rebuilt model (and, for a
-  // large graph, its full mount). Rebuilt nodes keep their previous measured size until the resize observer runs,
-  // so a ready target is fitted two frames later, from bounds read again then.
-  const applyRequestedFit = useEffectEvent(() => {
+  // Targets are the document's nodes; the flow shows them only after React commits the rebuilt model (and, for a large
+  // graph, its full mount). Rebuilt nodes keep their previous measured size until the resize observer runs, so a ready
+  // target is fitted two frames later, from bounds read again then. Returns whether a fit is still pending.
+  const applyRequestedFit = useEffectEvent((): boolean => {
     const { transform } = store.getState();
 
     if (pendingMountFit.current?.length === 0) {
@@ -198,19 +196,35 @@ export const WorkflowSelectionRequestRuntime = ({
         settleFrame.current = requestAnimationFrame(fitReadyTargets);
       });
     }
+
+    return pendingMountFit.current !== null || (requestTargets !== null && requestTargets.length > 0);
   });
 
   /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   useMountEffect(() => {
+    // The flow store ticks on every node mount, measure, and drag frame; it is watched only while a fit waits on it.
+    let unsubscribeFlow: (() => void) | null = null;
+    const onFitInputChange = () => {
+      const isPending = applyRequestedFit();
+
+      if (isPending && !unsubscribeFlow) {
+        unsubscribeFlow = store.subscribe(onFitInputChange);
+      } else if (!isPending && unsubscribeFlow) {
+        unsubscribeFlow();
+        unsubscribeFlow = null;
+      }
+    };
     const pendingRequestTimer = window.setTimeout(() => {
       applyRequestedSelection();
-      applyRequestedFit();
+      onFitInputChange();
     }, 0);
     const unsubscribeSelection = workflowSelectionStore.subscribe(applyRequestedSelection);
-    const unsubscribeFitRequests = workflowFitViewRequestStore.subscribe(applyRequestedFit);
-    const unsubscribeTemplates = subscribeInvocationTemplates(applyRequestedFit);
-    // The flow store ticks when nodes mount, measure, or move, which is when a pending fit becomes applicable.
-    const unsubscribeFlow = store.subscribe(applyRequestedFit);
+    const unsubscribeFitRequests = workflowFitViewRequestStore.subscribe(onFitInputChange);
+    const unsubscribeTemplates = subscribeInvocationTemplates(onFitInputChange);
+
+    if (pendingMountFit.current !== null || getRequestTargets() !== null) {
+      unsubscribeFlow = store.subscribe(onFitInputChange);
+    }
 
     return () => {
       window.clearTimeout(pendingRequestTimer);
@@ -222,7 +236,7 @@ export const WorkflowSelectionRequestRuntime = ({
       unsubscribeSelection();
       unsubscribeFitRequests();
       unsubscribeTemplates();
-      unsubscribeFlow();
+      unsubscribeFlow?.();
     };
   });
   /* eslint-enable react-hooks/rules-of-hooks */

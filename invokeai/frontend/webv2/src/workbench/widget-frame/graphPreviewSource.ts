@@ -13,16 +13,14 @@ import type { GraphBearingSurfaceContract } from '@workbench/widgetContracts';
 import type { TFunction } from 'i18next';
 
 import { compileGeneratePreviewGraph, getGenerateNodeProvenance } from '@features/generation/preview';
+import { getGenerationUiPolicy } from '@features/generation/settings';
 import { compileProjectGraph } from '@features/workflow/graph';
 import { ForLoopGraphValidationError } from '@features/workflow/utility';
 import { getDestinationLabel } from '@workbench/invocation';
 import { getActiveProjectGraph } from '@workbench/projectWorkflows';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 
-/**
- * Translate project/surface to preview data without effects; callers load models/templates before per-edit
- * compilation.
- */
+/** Pure project-to-preview translation; callers load models and templates first. */
 export interface GraphPreviewSourceDeps {
   models: readonly ModelConfig[] | undefined;
   project: Project;
@@ -39,9 +37,13 @@ const buildGenerateSummaryRows = (settings: GenerateWidgetValues, t: TFunction):
   return [
     { id: 'model', label: t('graphPreview.model'), value: settings.model.name },
     { id: 'size', label: t('graphPreview.size'), value: `${settings.width} × ${settings.height}` },
-    { id: 'steps', label: t('graphPreview.steps'), value: String(settings.steps) },
-    { id: 'cfgScale', label: t('graphPreview.cfgScale'), value: String(settings.cfgScale) },
-    { id: 'scheduler', label: t('graphPreview.scheduler'), value: settings.scheduler },
+    ...(getGenerationUiPolicy(settings.model).samplingFixed
+      ? []
+      : [
+          { id: 'steps', label: t('graphPreview.steps'), value: String(settings.steps) },
+          { id: 'cfgScale', label: t('graphPreview.cfgScale'), value: String(settings.cfgScale) },
+          { id: 'scheduler', label: t('graphPreview.scheduler'), value: settings.scheduler },
+        ]),
     ...(activeLoras > 0 ? [{ id: 'loras', label: t('graphPreview.loras'), value: String(activeLoras) }] : []),
     {
       id: 'seed',
@@ -64,20 +66,20 @@ const buildWorkflowSource = (
   project: Project,
   templates: InvocationTemplatesSnapshot
 ): GraphPreviewSourceWithoutDestination => {
-  if (templates.status !== 'loaded') {
-    return { ...EMPTY_SOURCE_BASE, graph: null, isLive: true };
-  }
-
   const document = getActiveProjectGraph(project);
-  const positionHints = Object.fromEntries(document.nodes.map((node) => [node.id, node.position]));
+
+  if (templates.status !== 'loaded') {
+    return { ...EMPTY_SOURCE_BASE, document, graph: null, isLive: true };
+  }
 
   try {
     const graph = compileProjectGraph(document, templates.templates);
 
-    return { ...EMPTY_SOURCE_BASE, graph, isLive: true, positionHints };
+    return { ...EMPTY_SOURCE_BASE, document, graph, isLive: true };
   } catch (error) {
     return {
       ...EMPTY_SOURCE_BASE,
+      document,
       graph: null,
       invalidReasons: [
         error instanceof ForLoopGraphValidationError
@@ -87,7 +89,6 @@ const buildWorkflowSource = (
             : String(error),
       ],
       isLive: true,
-      positionHints,
     };
   }
 };
@@ -169,7 +170,9 @@ export const buildGraphPreviewSource = ({
   t,
   templates,
 }: GraphPreviewSourceDeps): GraphPreviewSourceState => {
-  const destinationLabel = getDestinationLabel(project.invocation.destination);
+  const destinationLabel = getDestinationLabel(
+    surface.sourceId === 'video' ? 'gallery' : project.invocation.destination
+  );
 
   switch (surface.sourceId) {
     case 'workflow':

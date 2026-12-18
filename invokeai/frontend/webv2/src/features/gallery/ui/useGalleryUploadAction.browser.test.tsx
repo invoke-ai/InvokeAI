@@ -1,6 +1,7 @@
 import type { GalleryUiAdapter } from '@features/gallery/react';
 
 import { GalleryUiProvider } from '@features/gallery/react';
+import { resolvedValues } from '@platform/core/resolvedValues.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -76,6 +77,7 @@ const adapter: GalleryUiAdapter = {
   ImageContextMenu: () => null,
   antialiasProgressImages: false,
   exportProject: vi.fn(),
+  getBoardMediaUsage: vi.fn(),
   gallery: {
     clearSelection: noop,
     reconcileDeletedBoardOutcome: noop,
@@ -97,8 +99,7 @@ const adapter: GalleryUiAdapter = {
     toggleItemSelection: noop,
     updateSettings: noop,
   },
-  galleryValues: {},
-  generateValues: {},
+  galleryValues: resolvedValues(),
   getItemLabel: () => Promise.resolve(null),
   liveFollowEnabled: false,
   progressSessions: [],
@@ -109,6 +110,7 @@ const adapter: GalleryUiAdapter = {
     add: (...args: unknown[]) => mocks.notificationsAdd(...args),
     reportError: (...args: unknown[]) => mocks.notificationsReportError(...args),
   },
+  openItemContextMenu: noop,
   projectId: 'project-1',
   projectName: 'Project',
   projects: [],
@@ -304,7 +306,7 @@ describe('focused gallery upload action', () => {
     );
     expect(mocks.invalidateGallery).toHaveBeenCalledOnce();
     expect(mocks.notificationsAdd).toHaveBeenCalledWith({
-      kind: 'success',
+      kind: 'info',
       message: '2 images and 2 videos uploaded to Board 1. 1 failed. Images and videos appear in Uploads.',
       title: 'Uploaded 4 of 5 files',
     });

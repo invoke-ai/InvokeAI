@@ -1,13 +1,17 @@
 import type { GenerationModelCatalogItem as ModelConfig } from '@features/generation/contracts';
 import type { ComponentModelConfig, GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
 
-import { Stack } from '@chakra-ui/react';
+import { Box, Stack } from '@chakra-ui/react';
 import {
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getComponentSlotIssue,
+  getEmptyComponentSupplier,
   type ComponentPolicyContext,
   type ComponentSlotPolicy,
 } from '@features/generation/core/baseGenerationPolicies';
+import { GENERATE_COMPONENT_VALUE_KEYS } from '@features/generation/core/componentSlots';
+import { describeGenerationIssue } from '@features/generation/core/generationIssues';
 import {
   DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
   isMainModelConfig,
@@ -25,7 +29,7 @@ import { useTranslation } from 'react-i18next';
 import { type GenerateDraft, pickGenerateSettings } from './generateDebounce';
 import { GenerationModelSelect as ModelSelect } from './GenerationUiContext';
 import { GenerateCollapsibleSection } from './shared/GenerateCollapsibleSection';
-import { GenerateIssueNotes } from './shared/GenerateIssues';
+import { GenerateIssueNotes, useGenerateSectionIssues } from './shared/GenerateIssues';
 import { GenerateToggleSwitch } from './shared/GenerateToggleSwitch';
 
 interface GenerateComponentsSectionProps {
@@ -38,56 +42,12 @@ const toComponentModel = (model: ModelConfig | null): ComponentModelConfig | nul
   isModelIdentifierConfig(model) ? model : null;
 
 const selectComponentSettings = pickGenerateSettings([
+  ...GENERATE_COMPONENT_VALUE_KEYS,
   'animaInpaintAdapterEnabled',
-  'animaInpaintAdapterModel',
   'animaInpaintAdapterWeight',
-  'clipEmbedModel',
-  'clipGEmbedModel',
-  'clipLEmbedModel',
-  'componentSourceModel',
-  'gemma2EncoderModel',
-  'ideogram4UnconditionalModel',
-  'mistralEncoderModel',
-  'pidDecoderModel',
+  'flux3PromptUpsamplerEnabled',
   'pidMode',
-  'qwen35EncoderModel',
-  'qwen3EncoderModel',
-  'qwen3VLEncoderModel',
-  'qwenVLEncoderModel',
-  't5EncoderModel',
-  'vae',
-  'wanLowNoiseModel',
-  'wanT5EncoderModel',
 ]);
-
-type ComponentSettings = ReturnType<typeof selectComponentSettings>;
-
-const getComponentPolicyContext = (
-  model: GenerateModelConfig,
-  settings: ComponentSettings
-): ComponentPolicyContext => ({
-  model,
-  settings,
-  selectedComponents: {
-    clipEmbedModel: settings.clipEmbedModel,
-    clipGEmbedModel: settings.clipGEmbedModel,
-    clipLEmbedModel: settings.clipLEmbedModel,
-    componentSourceModel: settings.componentSourceModel,
-    mistralEncoderModel: settings.mistralEncoderModel,
-    qwen3EncoderModel: settings.qwen3EncoderModel,
-    qwenVLEncoderModel: settings.qwenVLEncoderModel,
-    qwen3VLEncoderModel: settings.qwen3VLEncoderModel,
-    qwen35EncoderModel: settings.qwen35EncoderModel,
-    animaInpaintAdapterModel: settings.animaInpaintAdapterModel,
-    wanT5EncoderModel: settings.wanT5EncoderModel,
-    wanLowNoiseModel: settings.wanLowNoiseModel,
-    ideogram4UnconditionalModel: settings.ideogram4UnconditionalModel,
-    t5EncoderModel: settings.t5EncoderModel,
-    pidDecoderModel: settings.pidDecoderModel,
-    gemma2EncoderModel: settings.gemma2EncoderModel,
-    vae: settings.vae,
-  },
-});
 
 const ComponentPicker = ({
   ctx,
@@ -104,24 +64,40 @@ const ComponentPicker = ({
   const modelTypes = useMemo(() => [...slot.modelTypes], [slot.modelTypes]);
   const isIncompatible = Boolean(value && slot.filter && !filter(value as ModelConfig));
   const isRequired = Boolean(slot.required?.(ctx));
-  const error = getComponentSlotIssue(slot, ctx) ?? undefined;
+  const slotIssue = getComponentSlotIssue(slot, ctx);
+  // Issues other rules aim at this slot (references that need the tower) show here too, beside its own message.
+  const componentIssues = useGenerateSectionIssues('components');
+  const fieldIssues = useMemo(
+    () => componentIssues.filter((issue) => issue.target.field === slot.key),
+    [componentIssues, slot.key]
+  );
+  const shownIssue = fieldIssues.find((issue) => issue.message === slotIssue) ?? fieldIssues[0];
+  const error = slotIssue ?? (shownIssue ? describeGenerationIssue(t, shownIssue) : undefined);
   // A slot that names an incompatible selection keeps it visible, so the error has a value to point at and clear.
   const selectedValue = value && (!isIncompatible || slot.incompatibleMessage) ? value.key : null;
+  const supplier = getEmptyComponentSupplier(ctx.model, ctx.selectedComponents, slot.key);
+  const emptyPlaceholder =
+    slot.placeholder ??
+    (supplier ? t('widgets.generate.componentFrom', { name: supplier.name }) : t('widgets.generate.modelDefault'));
 
   return (
-    <Field label={slot.label} helpText={slot.helpText} error={error}>
-      <ModelSelect
-        filter={slot.filter ? filter : undefined}
-        invalid={Boolean(error)}
-        isClearable
-        modelTypes={modelTypes}
-        placeholder={
-          slot.placeholder ?? (isRequired ? t('widgets.generate.selectComponent') : t('widgets.generate.modelDefault'))
-        }
-        value={selectedValue}
-        onChange={onChange}
-      />
-    </Field>
+    // A fix button carries the issue id itself; without one this wrapper does, so a reveal lands on the slot.
+    <Box data-issue-id={shownIssue && !shownIssue.fix ? shownIssue.id : undefined}>
+      <Field label={slot.label} labelPlacement="inside" helpText={slot.helpText} error={error}>
+        <ModelSelect
+          emptyLabel={!isRequired && (slot.placeholder || supplier) ? emptyPlaceholder : undefined}
+          filter={slot.filter ? filter : undefined}
+          invalid={Boolean(error)}
+          isClearable
+          modelTypes={modelTypes}
+          placeholder={isRequired ? t('widgets.generate.selectComponent') : emptyPlaceholder}
+          relatedTo={ctx.model.key}
+          value={selectedValue}
+          onChange={onChange}
+        />
+      </Field>
+      <GenerateIssueNotes field={slot.key} fixesOnly section="components" />
+    </Box>
   );
 };
 
@@ -166,7 +142,7 @@ export const GenerateComponentsSection = ({ draft, onCommit, selectedModel }: Ge
       defaultOpen={policy.defaultOpen}
       sectionId="components"
     >
-      <Stack gap="2" p="2">
+      <Stack gap="2.5">
         {policy.slots.map((slot) => (
           <ComponentPickerRow key={slot.key} commitSlotValue={commitSlotValue} ctx={ctx!} slot={slot} />
         ))}

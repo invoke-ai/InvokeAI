@@ -15,7 +15,7 @@ import type { MediaMaterializer } from './restoreProjectMedia';
 import type { ProjectTransferIssues } from './transfer';
 
 import { type CopyMediaResult, copyImagesToBoard, copyVideosToBoard, isRequestCancellation } from './assetTransport';
-import { INVK_MAX_BOARDS, type InvkBoard } from './board';
+import { INVK_MAX_BOARDS, toInvkBoards } from './board';
 import { InvkFormatError, toInvkRefusalError } from './format';
 import { createStagingBoards, placeMemberBoards } from './memberBoards';
 import {
@@ -113,8 +113,8 @@ export const duplicateProjectRecord = async (
 
   assertAccountScopeCurrent(owner);
 
-  // Canonicalize with a fresh project identity and reset source board/selection state. The copy carries the
-  // duplicating account's workspace, never another member's: the source record's is the caller's own.
+  // Canonicalize with a fresh project identity and reset source board/selection state. The copy carries the duplicating
+  // account's workspace, never another member's: the source record's is the caller's own.
   const { deserializeProjectDocument, joinProjectRecord } = await import('@workbench/projects/projectHydration');
 
   assertAccountScopeCurrent(owner);
@@ -137,12 +137,7 @@ export const duplicateProjectRecord = async (
 
   const { serializeProjectDocument } = await import('@workbench/projects/projectDocument');
   const canonicalDocument = serializeProjectDocument(project);
-  const boards: InvkBoard[] = input.boards.map((board) => ({
-    archived: board.archived,
-    isInbox: board.is_inbox,
-    items: board.items,
-    name: board.name,
-  }));
+  const boards = toInvkBoards(input.boards);
 
   // The same ceiling as an archive: a copy stages and moves each board one request at a time.
   if (boards.length > INVK_MAX_BOARDS) {
@@ -151,8 +146,8 @@ export const duplicateProjectRecord = async (
       `Project has ${String(boards.length)} boards; a copy carries at most ${String(INVK_MAX_BOARDS)}`
     );
   }
-  // Made before anything is staged: every staging board joins it as it is created, so a copy abandoned at any point
-  // can delete them all.
+  // Made before anything is staged: every staging board joins it as it is created, so a copy abandoned at any point can
+  // delete them all.
   const ledger = createRestoredMediaLedger([]);
   let didCreateProject = false;
   let didAttemptProjectCreate = false;
@@ -208,8 +203,8 @@ export const duplicateProjectRecord = async (
 
     didCreateProject = true;
     assertAccountScopeCurrent(owner);
-    // The copy exists; its other boards can now belong to it. Reported, never fatal, from here on. Lists fetched
-    // while they were still staged, the create's own refresh among them, would keep showing them in the Library.
+    // The copy exists; its other boards can now belong to it. Reported, never fatal, from here on. Lists fetched while
+    // they were still staged, the create's own refresh among them, would keep showing them in the Library.
     const boardIssues = await placeMemberBoards(stagedBoards, record.project_id, {
       onProgress: (completed, total) => deps.onProgress?.({ completed, phase: 'placing-boards', total }),
       signal: owner.signal,

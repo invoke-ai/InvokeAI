@@ -11,11 +11,16 @@ import pytest
 from pydantic_core import to_jsonable_python
 from sqlalchemy import insert
 
+from invokeai.app.invocations.primitives import IntegerInvocation
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.queries.session_queue import Scope
 from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
 from invokeai.app.services.shared.database.schema.users import users
-from invokeai.app.services.shared.execution_state_migration import dump_execution_state
+from invokeai.app.services.shared.execution_state_migration import (
+    CURRENT_EXECUTION_STATE_VERSION,
+    dump_execution_state,
+)
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.app.services.shared.pagination import SQLiteDirection
 
@@ -28,8 +33,8 @@ def accounts(database: Database) -> None:
         conn.execute(
             insert(users),
             [
-                {"user_id": "alice", "email": "alice@example.com", "display_name": "Alice", "password_hash": "-"},
-                {"user_id": "bob", "email": "bob@example.com", "display_name": "Bob", "password_hash": "-"},
+                {"user_id": "alice", "email": "alice@example.com", "username": "Alice", "password_hash": "-"},
+                {"user_id": "bob", "email": "bob@example.com", "username": "Bob", "password_hash": "-"},
             ],
         )
 
@@ -52,13 +57,15 @@ def _item(
     destination: Optional[str] = None,
     parent_item_id: Optional[int] = None,
     workflow: Optional[str] = None,
+    session_payload: Optional[dict[str, Any]] = None,
 ) -> int:
     session = GraphExecutionState(graph=Graph())
+    snapshot = session_payload if session_payload is not None else dump_execution_state(session)
     values: dict[str, Any] = {
         "queue_id": queue_id,
         "batch_id": batch_id,
-        "session_id": session.id,
-        "session": json.dumps(dump_execution_state(session), default=to_jsonable_python),
+        "session_id": snapshot["id"],
+        "session": json.dumps(snapshot, default=to_jsonable_python),
         "status": status,
         "priority": priority,
         "user_id": user_id,
@@ -83,8 +90,8 @@ class TestItems:
         assert item is not None
         delivery = {"delivery_claimant", "delivery_claimed_at", "delivered_at"}
         columns = {column.name for column in session_queue.columns} - delivery
-        assert item.keys() == columns | {"user_display_name", "user_email"}
-        assert (item["item_id"], item["user_display_name"], item["user_email"]) == (
+        assert item.keys() == columns | {"user_username", "user_email"}
+        assert (item["item_id"], item["user_username"], item["user_email"]) == (
             item_id,
             "Alice",
             "alice@example.com",
@@ -101,7 +108,7 @@ class TestItems:
 
         item = database.queries.session_queue.item(item_id)
 
-        assert item is not None and item["user_display_name"] is None and item["user_email"] is None
+        assert item is not None and item["user_username"] is None and item["user_email"] is None
 
     def test_the_next_pending_item_is_the_highest_priority_then_the_oldest(self, database: Database) -> None:
         _item(database, priority=0, created_at="2026-01-01 00:00:00.000")
@@ -190,6 +197,43 @@ class TestListings:
         assert newest_first == [*batch, old]
         assert oldest_first == [old, *batch]
 
+    @pytest.mark.parametrize("origin_prefix", [None, "workflows:"])
+    @pytest.mark.parametrize("required_count", [1, 55])
+    def test_active_ids_retain_waiting_roots_only_for_scoped_reads(
+        self, database: Database, service: SessionQueue, origin_prefix: Optional[str], required_count: int
+    ) -> None:
+        parents = [_item(database, status="waiting", origin="workflows:1") for _ in range(60)]
+        roots = parents[:required_count]
+        children = [
+            _item(database, status="in_progress", origin="workflows:1", parent_item_id=parent) for parent in roots
+        ]
+        with database.begin(write=True) as conn:
+            for child, parent in zip(children, roots, strict=True):
+                conn.execute(session_queue.update().where(session_queue.c.item_id == child).values(root_item_id=parent))
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=origin_prefix)
+
+        if origin_prefix is None:
+            expected_waiting = parents[-50:]
+        else:
+            ordinary = parents[required_count:]
+            expected_waiting = roots + list(reversed(ordinary))[: max(0, 50 - required_count)]
+        assert result.item_ids == [*reversed(children), *sorted(expected_waiting, reverse=True)]
+        assert result.total_count == len(children) + len(expected_waiting)
+        assert result.executing_root_item_ids == (roots if origin_prefix is not None else None)
+
+    @pytest.mark.parametrize("origin_prefix", [None, "workflows:"])
+    def test_active_ids_without_execution_distinguish_unscoped_reads(
+        self, database: Database, service: SessionQueue, origin_prefix: Optional[str]
+    ) -> None:
+        parent = _item(database, status="waiting", origin="workflows:1")
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=origin_prefix)
+
+        assert result.item_ids == [parent]
+        assert result.total_count == 1
+        assert result.executing_root_item_ids == ([] if origin_prefix is not None else None)
+
     def test_item_ids_by_origin(self, database: Database) -> None:
         wanted = _item(database, origin="workflows:1")
         _item(database, origin="canvas:1")
@@ -198,6 +242,22 @@ class TestListings:
             QUEUE, descending=True, owner_id=None, origin_prefix="WORKFLOWS"
         ) == [wanted]
 
+    @pytest.mark.parametrize("prefix", ["workflows:", "ПРОЕКТ-"])
+    def test_the_active_reads_are_limited_to_the_origin_prefix(
+        self, database: Database, service: SessionQueue, prefix: str
+    ) -> None:
+        # A non-ASCII prefix is matched in another form (GLOB classes) than an ASCII one, on SQLite.
+        wanted = prefix.lower() + "1"
+        other = "canvas:1"
+        running = [_item(database, status="in_progress", origin=origin) for origin in (wanted, other)]
+        waiting = [_item(database, status="waiting", origin=origin) for origin in (wanted, other)]
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=prefix)
+
+        assert result.item_ids == [running[0], waiting[0]]
+        assert result.executing_root_item_ids == [running[0]]
+        assert database.queries.session_queue.in_progress(Scope(queue_id=QUEUE, origin_prefix=prefix)) == [running[0]]
+
     def test_summaries_are_of_the_named_items_of_the_queue(self, database: Database) -> None:
         item_ids = [_item(database, destination=f"d{i}") for i in range(5)]
         foreign = _item(database, queue_id="other")
@@ -205,7 +265,7 @@ class TestListings:
         summaries = database.queries.session_queue.summaries(QUEUE, [*item_ids[1:], foreign, 404])
 
         assert sorted(summary["item_id"] for summary in summaries) == item_ids[1:]
-        assert {summary["user_display_name"] for summary in summaries} == {"Alice"}
+        assert {summary["user_username"] for summary in summaries} == {"Alice"}
 
 
 @pytest.mark.usefixtures("accounts")
@@ -353,8 +413,56 @@ class TestServiceReads:
         for_api = service.get_queue_item_for_api(item_id)
 
         assert item._snapshot_readable and for_api._snapshot_readable
-        assert (item.item_id, item.user_display_name, item.field_values[0].value) == (item_id, "Alice", 7)  # type: ignore[index]
+        assert (item.item_id, item.user_username, item.field_values[0].value) == (item_id, "Alice", 7)  # type: ignore[index]
         assert (for_api.status, for_api.origin, for_api.destination) == ("pending", "canvas", "gallery")
+
+    def test_a_row_written_with_child_policy_keys_still_reads(self, database: Database, service: SessionQueue) -> None:
+        """Rows written before the child policy knobs were removed must not read as failed synthetic items."""
+        graph = Graph()
+        graph.add_node(IntegerInvocation(id="source-call", value=1))
+        state = GraphExecutionState(graph=graph)
+        state.execution_graph.add_node(IntegerInvocation(id="prepared-call", value=1))
+        state.prepared_source_mapping["prepared-call"] = "source-call"
+        frame = state.build_workflow_call_frame(exec_node_id="prepared-call", workflow_id="saved-workflow")
+        state.begin_waiting_on_workflow_call(frame)
+        state.attach_waiting_workflow_call_child_sessions([GraphExecutionState(graph=Graph()) for _ in range(2)])
+        state.set_waiting_workflow_call_child_item_ids([20, 10])
+
+        snapshot = dump_execution_state(state)
+        dependency_id = next(iter(snapshot["execution_child_dependencies"]))
+        # Real rows written before removal carry the policies as their defaults.
+        snapshot["execution_child_dependencies"][dependency_id].update(
+            {"failure_policy": "fail_parent", "cancellation_policy": "cancel_parent"}
+        )
+        item_id = _item(database, status="in_progress", session_payload=snapshot)
+
+        item = service.get_queue_item_for_api(item_id)
+
+        assert item._snapshot_readable, item.error_message
+        assert item.status == "in_progress"
+        assert item.error_message is None
+        assert "source-call" in item.session.graph.nodes
+        assert set(item.session.execution_child_dependencies) == {dependency_id}
+
+    def test_a_row_with_a_malformed_child_ledger_reads_as_unreadable(
+        self, database: Database, service: SessionQueue
+    ) -> None:
+        """A non-mapping child ledger is malformed persisted state, not something the read projection iterates."""
+        item_id = _item(
+            database,
+            status="in_progress",
+            session_payload={
+                "id": "malformed-child-ledger-session",
+                "execution_state_version": CURRENT_EXECUTION_STATE_VERSION,
+                "graph": {},
+                "execution_child_dependencies": "garbage",
+            },
+        )
+
+        item = service.get_queue_item_for_api(item_id)
+
+        assert not item._snapshot_readable
+        assert item.status == "failed"
 
     def test_summaries_follow_the_callers_order(self, database: Database, service: SessionQueue) -> None:
         item_ids = [_item(database) for _ in range(3)]
@@ -383,6 +491,14 @@ class TestServiceReads:
             "tool_run:waiting",
             "TOOL_RUN:upper",
         }
+
+    def test_an_origin_prefix_ignores_the_case_of_letters_beyond_ascii(
+        self, database: Database, service: SessionQueue
+    ) -> None:
+        for origin in ("Åland:one", "åland:two", "ÅLAND:three", "Aland:four", "xÅland:five"):
+            _item(database, origin=origin)
+
+        assert service.get_unfinished_origins(QUEUE, "ÅLAND:") == {"Åland:one", "åland:two", "ÅLAND:three"}
 
     def test_batch_status_and_destination_counts(self, database: Database, service: SessionQueue) -> None:
         _item(database, batch_id="b", status="pending", origin="canvas", destination="gallery")

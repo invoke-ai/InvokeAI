@@ -3,6 +3,7 @@
 import itertools
 import json
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from sqlalchemy import (
@@ -77,6 +78,13 @@ _SUMMARIES = (
     .order_by(projects.c.created_at, projects.c.project_id)
 )
 _BOARD_ID = select(projects.c.board_id).where(*_THE_PROJECT)
+_REVISIONS = (
+    select(projects.c.project_id, projects.c.revision, _W.revision)
+    .select_from(_WITH_CALLERS_WORKSPACE)
+    .where(
+        projects.c.user_id == bindparam("user_id"), projects.c.project_id.in_(bindparam("project_ids", expanding=True))
+    )
+)
 _OWNED_IDS = select(projects.c.project_id).where(
     projects.c.user_id == bindparam("user_id"), projects.c.project_id.in_(bindparam("project_ids", expanding=True))
 )
@@ -144,6 +152,7 @@ _ITEMS = union_all(
         images.c.image_name.label("name"),
         images.c.image_category.label("category"),
         images.c.starred.label("starred"),
+        images.c.created_at.label("created_at"),
     )
     .select_from(
         OrderedJoin(
@@ -157,7 +166,14 @@ _ITEMS = union_all(
         images.c.is_intermediate == false(),
         _shown_by_the_gallery(images.c.image_category),
     ),
-    select(board_videos.c.board_id, literal("video"), videos.c.video_name, videos.c.video_category, videos.c.starred)
+    select(
+        board_videos.c.board_id,
+        literal("video"),
+        videos.c.video_name,
+        videos.c.video_category,
+        videos.c.starred,
+        videos.c.created_at,
+    )
     .select_from(
         OrderedJoin(
             OrderedJoin(boards, board_videos, boards.c.board_id == board_videos.c.board_id),
@@ -219,6 +235,19 @@ def _workspace_or_none(row: Optional[Sequence[Any]]) -> Optional[ProjectWorkspac
     return ProjectWorkspaceDTO(data=json.loads(data), revision=revision, updated_at=updated_at)
 
 
+def _utc(moment: datetime) -> datetime:
+    """The stored text names UTC without a zone; a backend that returns a zone-aware value is converted."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
+def _stored_time_or_none(text: str) -> Optional[datetime]:
+    """The stored creation time, or None when the text cannot be read as one (text the app did not write)."""
+    try:
+        return _utc(datetime.fromisoformat(text))
+    except (ValueError, OverflowError):
+        return None
+
+
 def _board_snapshot_or_none(
     result: Optional[tuple[str, Sequence[Sequence[Any]], Sequence[Sequence[Any]]]],
 ) -> Optional[ProjectBoardSnapshotDTO]:
@@ -231,8 +260,17 @@ def _board_snapshot_or_none(
         )
         for board_id, name, archived in board_rows
     }
-    for board_id, kind, name, category, starred in sorted(item_rows, key=lambda row: (row[1], row[2])):
-        snapshots[board_id].items.append(ProjectBoardItemDTO(kind=kind, name=name, category=category, starred=starred))
+    for board_id, kind, name, category, starred, created_at in sorted(item_rows, key=lambda row: (row[1], row[2])):
+        snapshots[board_id].items.append(
+            ProjectBoardItemDTO(
+                kind=kind,
+                name=name,
+                category=category,
+                starred=starred,
+                # Stored as UTC text without a zone; the DTO states it.
+                created_at=_stored_time_or_none(created_at),
+            )
+        )
     return ProjectBoardSnapshotDTO(boards=list(snapshots.values()))
 
 
@@ -258,6 +296,20 @@ class ProjectQueries(QueryModule):
     @read
     def board_id(self, conn: Connection, user_id: str, project_id: str) -> Optional[str]:
         return conn.execute(_BOARD_ID, {"user_id": user_id, "project_id": project_id}).scalar_one_or_none()
+
+    @read
+    def revisions(
+        self, conn: Connection, user_id: str, project_ids: Sequence[str]
+    ) -> dict[str, tuple[int, Optional[int]]]:
+        """(content revision, the account's workspace revision or None without one) of each of these project ids
+        that names one of the account's projects."""
+        found: dict[str, tuple[int, Optional[int]]] = {}
+        for chunk in itertools.batched(project_ids, IN_CHUNK):
+            rows: Sequence[Sequence[Any]] = conn.execute(
+                _REVISIONS, {"user_id": user_id, "project_ids": list(chunk)}
+            ).all()
+            found.update((str(row[0]), (int(row[1]), None if row[2] is None else int(row[2]))) for row in rows)
+        return found
 
     @read
     def owned_ids(self, conn: Connection, user_id: str, project_ids: Sequence[str]) -> set[str]:

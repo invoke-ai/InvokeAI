@@ -372,7 +372,43 @@
           22
         ],
         "clip_skip": 0,
-        "strength": 0.6
+        "strength": 0.6,
+        "control_layers": [],
+        "controlnets": [],
+        "t2iAdapters": [],
+        "regions": [
+          {
+            "bbox": [
+              0,
+              0,
+              512,
+              256
+            ],
+            "caption": "a hand-lettered cafe sign",
+            "kind": "text",
+            "text": "一杯温暖\n一刻从容"
+          },
+          {
+            "bbox": [
+              64,
+              128,
+              256,
+              384
+            ],
+            "caption": "a barista pouring latte art",
+            "kind": "character"
+          },
+          {
+            "bbox": [
+              512,
+              640,
+              768,
+              1024
+            ],
+            "caption": "a steaming ceramic cup",
+            "kind": "object"
+          }
+        ]
       },
       "canvas_i2l": {
         "is_intermediate": true,
@@ -388,7 +424,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -730,7 +765,43 @@
         "moss_image_uncond_skip_layers": [
           22
         ],
-        "clip_skip": 0
+        "clip_skip": 0,
+        "control_layers": [],
+        "controlnets": [],
+        "t2iAdapters": [],
+        "regions": [
+          {
+            "bbox": [
+              0,
+              0,
+              512,
+              256
+            ],
+            "caption": "a hand-lettered cafe sign",
+            "kind": "text",
+            "text": "一杯温暖\n一刻从容"
+          },
+          {
+            "bbox": [
+              64,
+              128,
+              256,
+              384
+            ],
+            "caption": "a barista pouring latte art",
+            "kind": "character"
+          },
+          {
+            "bbox": [
+              512,
+              640,
+              768,
+              1024
+            ],
+            "caption": "a steaming ceramic cup",
+            "kind": "object"
+          }
+        ]
       }
     }
   }

@@ -10,6 +10,7 @@ from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
 from invokeai.app.invocations.fields import FieldDescriptions, ImageField, Input, InputField, LatentsField
 from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
 from invokeai.backend.util.devices import TorchDevice
 
@@ -33,12 +34,15 @@ def slerp(
         v2 (np.ndarray): Interpolation vector between v0 and v1
     """
     inputs_are_torch = False
+    dtype = None
+    # Interpolate in float32: numpy has no bfloat16, and a float16 norm overflows for a full-size latent.
     if not isinstance(v0, np.ndarray):
         inputs_are_torch = True
-        v0 = v0.detach().cpu().numpy()
+        dtype = v0.dtype
+        v0 = v0.detach().cpu().float().numpy()
     if not isinstance(v1, np.ndarray):
         inputs_are_torch = True
-        v1 = v1.detach().cpu().numpy()
+        v1 = v1.detach().cpu().float().numpy()
 
     dot = np.sum(v0 * v1 / (np.linalg.norm(v0) * np.linalg.norm(v1)))
     if np.abs(dot) > DOT_THRESHOLD:
@@ -53,7 +57,7 @@ def slerp(
         v2 = s0 * v0 + s1 * v1
 
     if inputs_are_torch:
-        v2 = torch.from_numpy(v2).to(device)
+        v2 = torch.from_numpy(v2).to(device=device, dtype=dtype)
 
     return v2
 
@@ -63,7 +67,7 @@ def slerp(
     title="Blend Latents",
     tags=["latents", "blend", "mask"],
     category="latents",
-    version="1.1.0",
+    version="1.1.1",
 )
 class BlendLatentsInvocation(BaseInvocation):
     """Blend two latents using a given alpha. If a mask is provided, the second latents will be masked before blending.
@@ -114,7 +118,7 @@ class BlendLatentsInvocation(BaseInvocation):
 
         # https://discuss.huggingface.co/t/memory-usage-by-later-pipeline-stages/23699
         blended_latents = blended_latents.to("cpu")
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         name = context.tensors.save(tensor=blended_latents)
         return LatentsOutput.build(latents_name=name, latents=blended_latents)

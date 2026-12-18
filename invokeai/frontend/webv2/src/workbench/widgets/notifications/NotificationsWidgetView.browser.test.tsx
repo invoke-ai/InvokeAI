@@ -13,7 +13,7 @@ import { registerNotificationUndo } from '@workbench/shell/notifications/undoReg
 import { getWidgetById, getWidgetsForRegion } from '@workbench/widgetRegistry';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import i18next from 'i18next';
-import { act, StrictMode } from 'react';
+import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,6 @@ vi.mock('@features/queue', async (importOriginal) => ({
 }));
 const store = () => workbench.store!;
 
-// A real store without the provider's persistence; the view reads and acts through the same hooks.
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),
   useOptionalWorkbenchCommands: () => workbench.store?.commands ?? null,
@@ -58,21 +57,34 @@ let root: Root | null = null;
 let stopToasts: (() => void) | null = null;
 const popoverProps = { presentation: 'expanded', region: 'popover' } as WidgetViewProps;
 
+// The virtualized list mounts before it measures its viewport, so it shows no rows yet: wait for one.
+const listLoaded = () =>
+  vi.waitFor(() =>
+    expect(
+      host?.querySelector(
+        '[role="list"][aria-label="Notifications"] [role="listitem"], [role="group"][aria-label="No notifications"]'
+      )
+    ).not.toBeNull()
+  );
+
+const renderView = async (view: ReactNode) => {
+  await act(() => root?.render(<ChakraProvider value={system}>{view}</ChakraProvider>));
+  await listLoaded();
+};
+
 const renderPopover = () =>
-  act(() =>
-    root?.render(
-      <ChakraProvider value={system}>
-        <AppToaster />
-        <NotificationsWidgetView {...popoverProps} />
-      </ChakraProvider>
-    )
+  renderView(
+    <>
+      <AppToaster />
+      <NotificationsWidgetView {...popoverProps} />
+    </>
   );
 
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (candidate) => candidate.textContent === name || candidate.getAttribute('aria-label') === name
   );
-const cards = () => [...(host?.querySelectorAll<HTMLElement>('li') ?? [])];
+const cards = () => [...(host?.querySelectorAll<HTMLElement>('[role="listitem"]') ?? [])];
 const cardNamed = (title: string) => cards().find((card) => card.textContent?.includes(title));
 const buttonsOf = (element: HTMLElement | undefined) =>
   [...(element?.querySelectorAll<HTMLButtonElement>('button') ?? [])].map((candidate) => candidate.textContent);
@@ -81,7 +93,6 @@ const toastNamed = (title: string) =>
     (toast) => toast.querySelector('[data-part="title"]')?.textContent === title
   );
 
-/** What `WorkbenchNotificationToaster` runs in the editor: toasts, and keeping undo entries in step with the list. */
 const startToasts = () => {
   stopToasts = startNotificationToasts({
     actionContext: createEditorNotificationActionContext({
@@ -95,12 +106,11 @@ const startToasts = () => {
       widgets: store().commands.widgets,
     }),
     getNotifications: () => store().getSnapshot().notifications,
-    getPreferences: () => ({ notifyOnEnqueue: true }),
+    getPreferences: () => ({ notifyOnEnqueue: true, notifyOnSuccess: true }),
     subscribe: store().subscribe,
   });
 };
 
-/** Records an undoable notice the way `useNotify().undoable` does inside the editor. */
 const recordUndoable = (title: string, onUndo: () => void) =>
   store().commands.notifications.add({
     actions: [{ kind: 'undo', undoId: registerNotificationUndo(onUndo) }],
@@ -111,7 +121,6 @@ const recordUndoable = (title: string, onUndo: () => void) =>
 const buttonIn = (element: HTMLElement, name: string) =>
   [...element.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent === name)!;
 
-/** Lets every open toast go, as its timeout would. */
 const dismissToasts = async () => {
   await act(() => toaster.dismiss());
   await vi.waitFor(() => expect(document.querySelector('[data-scope="toast"][data-part="root"]')).toBeNull());
@@ -139,6 +148,7 @@ afterEach(async () => {
 
 describe('notifications widget', () => {
   it('shows each notice in the current language with its repeats, age and the buttons its toast offered', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const failure = {
       actions: [
         { itemId: 41, kind: 'reveal-queue-item' },
@@ -186,7 +196,6 @@ describe('notifications widget', () => {
       ).toContain('widgets.queue.retryQueued')
     );
     expect(retryItems).toHaveBeenCalledOnce();
-    // Only its dismiss is left on the failure notice.
     const failureCard = cards().find((card) => card.textContent?.includes('Run failed'))!;
     expect([...failureCard.querySelectorAll('button')].map((candidate) => candidate.textContent)).not.toContain(
       'Retry'
@@ -200,13 +209,12 @@ describe('notifications widget', () => {
     await renderPopover();
     const dismissOf = (index: number) =>
       cards()[index]!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss notification"]')!;
-    const focusedCard = () => document.activeElement?.closest('li')?.textContent ?? '';
+    const focusedCard = () => document.activeElement?.closest('[role="listitem"]')?.textContent ?? '';
     const titles = () =>
       store()
         .getSnapshot()
         .notifications.map((notification) => notification.title);
 
-    // Newest first: Third, Second, First.
     dismissOf(0).focus();
     await act(() => userEvent.keyboard('{Enter}'));
     expect(titles()).toEqual(['Second', 'First']);
@@ -219,64 +227,54 @@ describe('notifications widget', () => {
 
     await act(() => userEvent.keyboard('{Enter}'));
     expect(titles()).toEqual([]);
-    // With no notice left, focus rests on the list, visibly, not on the page.
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Notifications');
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('No notifications'));
     expect(document.activeElement?.matches(':focus-visible')).toBe(true);
   });
 
-  it('counts a notice as read once it has been on screen for a moment, even under StrictMode', async () => {
-    store().commands.notifications.add({ kind: 'info', title: 'New' });
-    await act(() =>
-      root?.render(
-        <StrictMode>
-          <ChakraProvider value={system}>
-            <NotificationsWidgetView {...popoverProps} />
-          </ChakraProvider>
-        </StrictMode>
-      )
-    );
+  const isRead = (title: string) =>
+    store()
+      .getSnapshot()
+      .notifications.find((notice) => notice.title === title)?.isRead;
 
-    // StrictMode's extra detach must not count as seen.
-    expect(store().getSnapshot().notifications[0]?.isRead).toBe(false);
-    await vi.waitFor(() => expect(store().getSnapshot().notifications[0]?.isRead).toBe(true), { timeout: 4_000 });
-  });
-
-  it('leaves notices scrolled out of view new while marking the ones on screen', async () => {
+  const showUnreadList = async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (let index = 0; index < 20; index += 1) {
-      store().commands.notifications.add({ kind: 'info', message: `Notice ${index}`, title: `Notice ${index}` });
+      store().commands.notifications.add({ kind: 'info', title: `Notice ${index}` });
     }
-    await act(() =>
-      root?.render(
-        <ChakraProvider value={system}>
-          <Box display="flex" flexDirection="column" h="160px">
-            <NotificationsWidgetView {...popoverProps} />
-          </Box>
-        </ChakraProvider>
-      )
+    await renderView(
+      <StrictMode>
+        <Box display="flex" flexDirection="column" h="160px">
+          <NotificationsWidgetView {...popoverProps} />
+        </Box>
+      </StrictMode>
     );
-    const isRead = (title: string) =>
-      store()
-        .getSnapshot()
-        .notifications.find((notification) => notification.title === title)?.isRead;
 
-    // Newest first: the top of the list is on screen, the oldest is far below it.
-    await vi.waitFor(() => expect(isRead('Notice 19')).toBe(true), { timeout: 4_000 });
+    // The browser delivers the row's visibility observation before this later observer's first notification.
+    await new Promise<void>((resolve) => {
+      const observer = new IntersectionObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(cardNamed('Notice 19')!);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(isRead('Notice 19')).toBe(false);
+  };
+
+  it('marks visible notices read after a moment under StrictMode and leaves offscreen notices new', async () => {
+    await showUnreadList();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(isRead('Notice 19')).toBe(true);
     expect(isRead('Notice 0')).toBe(false);
   });
 
-  it('leaves a notice new when the list closes before it could be read', async () => {
-    store().commands.notifications.add({ kind: 'info', title: 'New' });
-    await renderPopover();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
-    });
+  it('leaves notices new when the list closes before they could be read', async () => {
+    await showUnreadList();
+    await act(() => root?.render(null));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
 
-    await act(() => root?.render(<ChakraProvider value={system}>{null}</ChakraProvider>));
-    await new Promise((resolve) => {
-      setTimeout(resolve, 2_000);
-    });
-
-    expect(store().getSnapshot().notifications[0]?.isRead).toBe(false);
+    expect(isRead('Notice 19')).toBe(false);
   });
 
   it('keeps a notice’s Undo after its toast went, runs it once, and then drops it', async () => {
@@ -302,6 +300,7 @@ describe('notifications widget', () => {
     await renderPopover();
     await act(() => recordUndoable('Deleted curve', onUndo));
     await vi.waitFor(() => expect(buttonsOf(toastNamed('Deleted curve'))).toContain('Undo'));
+    await vi.waitFor(() => expect(buttonsOf(cardNamed('Deleted curve'))).toContain('Undo'));
 
     await act(() => userEvent.click(buttonIn(cardNamed('Deleted curve')!, 'Undo')));
 
@@ -316,11 +315,9 @@ describe('notifications widget', () => {
     store().commands.notifications.add({ kind: 'info', title: 'Kept' });
     await renderPopover();
     await act(() => recordUndoable('Deleted preset', onUndo));
-    // Only the list holds the notice's Undo now, so nothing but Clear's toast keeps it through the clear.
     await dismissToasts();
 
     await act(() => userEvent.click(button('Clear')!));
-    // The clear's own notice stays out of the list it emptied.
     expect(store().getSnapshot().notifications).toEqual([]);
 
     const undo = await vi.waitFor(() => {
@@ -341,7 +338,144 @@ describe('notifications widget', () => {
     await act(() => Promise.resolve());
     expect(toastNamed('Deleted preset')).toBeUndefined();
     expect(toastNamed('Kept')).toBeUndefined();
+    await vi.waitFor(() => expect(buttonsOf(cardNamed('Deleted preset'))).toContain('Undo'));
     await act(() => userEvent.click(buttonIn(cardNamed('Deleted preset')!, 'Undo')));
     expect(onUndo).toHaveBeenCalledOnce();
+  });
+
+  it('names each row by its kind and unread state, which Mark read clears', async () => {
+    store().commands.notifications.add({ kind: 'success', title: 'Saved' });
+    store().commands.notifications.add({ kind: 'error', title: 'Upload failed' });
+    await renderPopover();
+    const rowName = (title: string) => cardNamed(title)?.querySelector('[data-list-primary]')?.textContent ?? '';
+
+    expect(rowName('Upload failed')).toMatch(/^Unread, Error: Upload failed/);
+    expect(rowName('Saved')).toMatch(/^Unread, Success: Saved/);
+    const iconOf = (title: string) => cardNamed(title)?.querySelector('svg')?.outerHTML;
+    expect(iconOf('Upload failed')).not.toBe(iconOf('Saved'));
+
+    await act(() => userEvent.click(button('Mark read')!));
+
+    expect(
+      store()
+        .getSnapshot()
+        .notifications.every((notification) => notification.isRead)
+    ).toBe(true);
+    expect(rowName('Upload failed')).toMatch(/^Error: Upload failed/);
+    expect(button('Mark read')?.disabled).toBe(true);
+  });
+
+  it('shows the empty state once nothing is left, with the header actions disabled', async () => {
+    await renderPopover();
+
+    expect(host?.textContent).toContain('No notifications');
+    expect(host?.textContent).toContain('Successful operations, errors, and system messages appear here.');
+    expect(host?.querySelector('[role="list"]')).toBeNull();
+    expect(button('Mark read')?.disabled).toBe(true);
+    expect(button('Clear')?.disabled).toBe(true);
+  });
+
+  it('wraps a long message in full instead of clipping it', async () => {
+    const message = `CUDA out of memory. ${'Tried to allocate 2.00 GiB on a card that is already nearly full. '.repeat(6)}`;
+    store().commands.notifications.add({ kind: 'error', message, title: 'Run failed' });
+    await renderView(
+      <Box display="flex" flexDirection="column" maxH="28rem" w="26rem">
+        <NotificationsWidgetView {...popoverProps} />
+      </Box>
+    );
+    const card = cardNamed('Run failed')!;
+    const text = [...card.querySelectorAll('span')].find((span) => span.textContent === message)!;
+
+    expect(text).toBeDefined();
+    expect(text.getBoundingClientRect().height).toBeGreaterThan(40);
+    expect(text.getBoundingClientRect().bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom);
+    expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
+  });
+
+  it('scrolls a long list inside a height-capped popover, mounting only the rows near view', async () => {
+    for (let index = 0; index < 60; index += 1) {
+      store().commands.notifications.add({ kind: 'info', title: `Notice ${index}` });
+    }
+    await renderView(
+      <Box display="flex" flexDirection="column" maxH="240px" w="26rem">
+        <NotificationsWidgetView {...popoverProps} />
+      </Box>
+    );
+    const viewport = host!.querySelector<HTMLElement>('[data-list-viewport]')!;
+
+    expect(viewport.clientHeight).toBeLessThan(240);
+    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+    expect(cards().length).toBeLessThan(60);
+  });
+
+  it('moves between rows with the arrow keys and reaches a row’s actions with Tab', async () => {
+    store().commands.notifications.add({
+      actions: [{ itemIds: [7], kind: 'retry-queue-item' }],
+      kind: 'error',
+      title: 'First',
+    });
+    store().commands.notifications.add({ kind: 'info', title: 'Second' });
+    store().commands.notifications.add({ kind: 'info', title: 'Third' });
+    await renderPopover();
+    const primaryOf = (title: string) => cardNamed(title)!.querySelector<HTMLElement>('[data-list-primary]')!;
+    const focusedRow = () => document.activeElement?.closest('[role="listitem"]')?.textContent ?? '';
+
+    expect(
+      [...host!.querySelectorAll<HTMLElement>('[data-list-primary]')].filter((primary) => primary.tabIndex === 0)
+    ).toEqual([primaryOf('Third')]);
+
+    primaryOf('Third').focus();
+    await act(() => userEvent.keyboard('{ArrowDown}'));
+    expect(document.activeElement).toBe(primaryOf('Second'));
+    await act(() => userEvent.keyboard('{End}'));
+    expect(document.activeElement).toBe(primaryOf('First'));
+
+    await act(() => userEvent.keyboard('{Tab}'));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Dismiss notification');
+    expect(focusedRow()).toContain('First');
+    await act(() => userEvent.keyboard('{Tab}'));
+    expect(document.activeElement?.textContent).toBe('Retry');
+
+    await act(() => userEvent.keyboard('{ArrowUp}'));
+    expect(document.activeElement).toBe(primaryOf('Second'));
+    await act(() => userEvent.keyboard('{Home}'));
+    expect(document.activeElement).toBe(primaryOf('Third'));
+  });
+
+  it('opens a row’s menu from its button, offering the notice’s actions and Dismiss', async () => {
+    store().commands.notifications.add({ kind: 'info', title: 'Older' });
+    store().commands.notifications.add({
+      actions: [
+        { itemId: 41, kind: 'reveal-queue-item' },
+        { itemIds: [41], kind: 'retry-queue-item' },
+      ],
+      kind: 'error',
+      title: 'Run failed',
+    });
+    await renderPopover();
+    const primary = cardNamed('Run failed')!.querySelector<HTMLElement>('[data-list-primary]')!;
+    const menuItems = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-scope="menu"][data-part="item"]')].map(
+        (item) => item.textContent
+      );
+
+    expect(primary.getAttribute('aria-haspopup')).toBe('menu');
+    primary.focus();
+    await act(() => userEvent.keyboard('{Enter}'));
+    await vi.waitFor(() => expect(menuItems()).toEqual(['Show in queue', 'Retry', 'Dismiss notification']));
+    expect(primary.getAttribute('aria-expanded')).toBe('true');
+
+    const dismiss = [...document.querySelectorAll<HTMLElement>('[data-scope="menu"][data-part="item"]')].find(
+      (item) => item.textContent === 'Dismiss notification'
+    )!;
+    await act(() => userEvent.click(dismiss));
+
+    expect(
+      store()
+        .getSnapshot()
+        .notifications.map((notification) => notification.title)
+    ).toEqual(['Older']);
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Dismiss notification'));
+    expect(document.activeElement?.closest('[role="listitem"]')?.textContent).toContain('Older');
   });
 });

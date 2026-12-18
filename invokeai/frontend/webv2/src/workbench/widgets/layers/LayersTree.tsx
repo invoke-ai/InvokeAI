@@ -46,6 +46,8 @@ import {
   type ProjectedChildRow,
 } from './layerChildRows';
 import { clearLayerChildSelection, selectLayerChild, useLayerChildSelection } from './layerChildSelection';
+import { deleteLayers, layerCommandTargets, useLayerCommandDeps } from './layerCommands';
+import { enabledToggleLabel } from './layerContextActions';
 import { copyLayerToClipboard } from './layerExportActions';
 import { createAdjustmentId, createNoiseSeed } from './layerOps';
 import {
@@ -62,7 +64,7 @@ import {
 } from './layerPanelRows';
 import { clearLayerPropertiesRequest, useCurrentLayerPropertiesRequest } from './layerPropertiesRequestStore';
 import { LayerDragGhost, LayerRow, type LayerRowDragState } from './LayerRow';
-import { anchorFromRect } from './layerRowCommands';
+import { anchorFromPoint } from './layerRowCommands';
 import { LayerStackHeader } from './LayerStackHeader';
 import { LayerSurfaceHost, type LayerSurfaceEngine, type LayerSurfaceRequest } from './LayerSurfaceHost';
 import { createLayerTreeAutoScroller, type LayerTreeAutoScroller } from './layerTreeAutoScroll';
@@ -112,7 +114,6 @@ interface LayersTreeProps {
   stacks: LayerStackRowsByKind;
 }
 
-/** Which half of the row under the pointer it sits in. */
 /** Use a group's middle drop band to enter it, including empty groups; leaves split at their midpoint. */
 const edgeOf = (
   rect: { top: number; height: number } | undefined,
@@ -145,28 +146,58 @@ const reparentCommandForTarget = (target: LayerDropTarget): ReparentCommand => (
 const isMenuKey = (event: KeyboardEvent<HTMLElement>): boolean =>
   event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 
-/** The viewport box of a rendered item, the anchor a keyboard-opened menu uses. */
+/** A keyboard-opened menu anchors at a point, as a right-click does, so it shows no arrow. */
 const anchorOfItem = (host: HTMLElement | null, key: string): LayerSurfaceAnchor | null => {
-  const element = host?.querySelector<HTMLElement>(`[data-layer-row-id="${CSS.escape(key)}"]`);
-  return element ? anchorFromRect(element.getBoundingClientRect()) : null;
+  const rect = host?.querySelector<HTMLElement>(`[data-layer-row-id="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+  return rect ? anchorFromPoint(rect.left, rect.bottom) : null;
 };
 
 /** One absolutely positioned slot of the virtual list; the style object is built once per offset. */
 const VirtualSlot = ({ children, size, start }: { children: ReactNode; size: number; start: number }) => {
-  const style = useMemo(() => ({ height: size, top: start }), [size, start]);
+  // A translate moves the slot on the compositor; `top` would relayout every row the window shifts.
+  const style = useMemo(() => ({ height: size, transform: `translateY(${start}px)` }), [size, start]);
   return (
-    // Absolute children ignore the container's padding; the slot carries the
-    // panel-edge inset itself, and the indicator and pinned header match it.
-    <Box left="1.5" position="absolute" right="1.5" role="presentation" style={style}>
+    // Absolute children ignore the container's padding; the slot carries the panel-edge inset itself, and the indicator
+    // and pinned header match it.
+    <Box left="1.5" position="absolute" right="1.5" role="presentation" style={style} top="0">
       {children}
     </Box>
   );
 };
 
-/**
- * Own subscriptions and commits in one virtualized tree with fixed rows, shared drag/menu hosts, and one roving
- * tab stop.
- */
+type HeaderRow = Extract<PanelRow, { kind: 'header' }>;
+
+/** The stack whose header scrolled out keeps a pinned copy; the next header pushes it up as it arrives. */
+const pinnedHeaderAt = (
+  scrollTop: number,
+  offsets: Float64Array,
+  headerIndexes: readonly number[],
+  panelRows: readonly PanelRow[]
+): { index: number; row: HeaderRow; shift: number } | null => {
+  let low = 0;
+  let high = headerIndexes.length - 1;
+  let pinned = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (offsets[headerIndexes[middle]!]! < scrollTop) {
+      pinned = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (pinned < 0) {
+    return null;
+  }
+  const next = headerIndexes[pinned + 1];
+  const nextTop = next === undefined ? Number.POSITIVE_INFINITY : offsets[next]! - scrollTop;
+  return {
+    index: pinned,
+    row: panelRows[headerIndexes[pinned]!] as HeaderRow,
+    shift: Math.min(0, nextTop - LAYER_HEADER_HEIGHT_PX),
+  };
+};
+
 export const LayersTree = ({
   degraded,
   dispatch,
@@ -180,11 +211,14 @@ export const LayersTree = ({
 }: LayersTreeProps) => {
   const { t } = useTranslation();
   const commitPrepared = usePreparedCommit(engine);
+  const layerCommands = useLayerCommandDeps(engine);
   const propertiesRequest = useCurrentLayerPropertiesRequest();
   const operation = useCanvasOperation(engine);
   const operationLayerId = operation.status === 'active' ? operation.identity.layerId : null;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [scrollTop, setScrollTop] = useState(0);
+  // The offset the pinned header was last chosen at; scrolling within one stack moves it without a render.
+  const [pinnedScrollTop, setPinnedScrollTop] = useState(0);
+  const pinnedRef = useRef<HTMLDivElement | null>(null);
   const [surface, setSurface] = useState<LayerSurfaceRequest | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -282,16 +316,23 @@ export const LayersTree = ({
   const autoScroller = useRef<LayerTreeAutoScroller | null>(null);
   const estimateSize = useCallback((index: number) => panelRowHeight(panelRows[index]!), [panelRows]);
   const getItemKey = useCallback((index: number) => panelRows[index]?.key ?? index, [panelRows]);
-  const virtualizer = useVirtualizer({
-    count: panelRows.length,
-    estimateSize,
-    getItemKey,
-    getScrollElement,
-    overscan: OVERSCAN_ROWS,
-    rangeExtractor,
-    scrollPaddingStart: LAYER_HEADER_HEIGHT_PX,
-  });
-  const virtualItems = virtualizer.virtualItems;
+  // Selecting the window alone re-renders the tree when rows enter or leave it, not on every scrolled pixel.
+  const {
+    instance: virtualizer,
+    totalSize,
+    virtualItems,
+  } = useVirtualizer(
+    {
+      count: panelRows.length,
+      estimateSize,
+      getItemKey,
+      getScrollElement,
+      overscan: OVERSCAN_ROWS,
+      rangeExtractor,
+      scrollPaddingStart: LAYER_HEADER_HEIGHT_PX,
+    },
+    (snapshot, instance) => ({ instance, totalSize: snapshot.totalSize, virtualItems: snapshot.virtualItems })
+  );
   const measureVirtualizer = useEffectEvent(() => {
     virtualizer.measure();
   });
@@ -303,7 +344,22 @@ export const LayersTree = ({
     virtualizerRef.current = virtualizer;
   });
 
-  const handleScroll = useCallback(() => setScrollTop(scrollRef.current?.scrollTop ?? 0), []);
+  const pinnedHeader = useMemo(
+    () => pinnedHeaderAt(pinnedScrollTop, offsets, headerIndexes, panelRows),
+    [headerIndexes, offsets, panelRows, pinnedScrollTop]
+  );
+  const pinnedInputs = useRef({ headerIndexes, offsets, panelRows, pinnedIndex: pinnedHeader?.index ?? -1 });
+  // Renders only when the pinned stack changes; its push-out translate is written straight to the element.
+  const syncPinnedHeader = useCallback(() => {
+    const scrollTop = scrollRef.current?.scrollTop ?? 0;
+    const current = pinnedInputs.current;
+    const next = pinnedHeaderAt(scrollTop, current.offsets, current.headerIndexes, current.panelRows);
+    if ((next?.index ?? -1) !== current.pinnedIndex) {
+      setPinnedScrollTop(scrollTop);
+    } else if (next && pinnedRef.current) {
+      pinnedRef.current.style.transform = `translateY(${next.shift}px)`;
+    }
+  }, []);
 
   // Event handlers read the latest render through this ref, so the command handle never changes identity.
   const latest = useRef({
@@ -314,6 +370,7 @@ export const LayersTree = ({
     document,
     editingLocked,
     engine,
+    layerCommands,
     onRevealProperties,
     panel,
     panelRows,
@@ -331,6 +388,7 @@ export const LayersTree = ({
       document,
       editingLocked,
       engine,
+      layerCommands,
       onRevealProperties,
       panel,
       panelRows,
@@ -339,6 +397,9 @@ export const LayersTree = ({
       stacks,
       visibleRowIds,
     };
+    pinnedInputs.current = { headerIndexes, offsets, panelRows, pinnedIndex: pinnedHeader?.index ?? -1 };
+    // Rows can move under a still scroll offset, and a newly pinned header mounts untranslated.
+    syncPinnedHeader();
   });
   const movingIds = useCallback((key: string, stack: LayerStackKind): readonly string[] => {
     const { panel: current, stacks: forests } = latest.current;
@@ -361,8 +422,8 @@ export const LayersTree = ({
     const { commitPrepared: commit } = latest.current;
     return commit(label, (model) => model.prepare(command));
   }, []);
-  // A child row's command is built from the engine's document inside the commit: a preview gesture open
-  // elsewhere has ended and been restored by then, so the row's siblings carry committed values, not previewed ones.
+  // A child row's command is built from the engine's document inside the commit: a preview gesture open elsewhere has
+  // ended and been restored by then, so the row's siblings carry committed values, not previewed ones.
   const runChildStructural = useCallback((label: string, child: ProjectedChildRow, action: LayerChildRowAction) => {
     const { commitPrepared: commit } = latest.current;
     return commit(label, (model) => {
@@ -384,8 +445,7 @@ export const LayersTree = ({
   const selectChildRow = useCallback(
     (child: Pick<ProjectedChildRow, 'itemId' | 'key' | 'layerId'>, reveal: boolean) => {
       const { dispatch: send, panel: current, projectId: project } = latest.current;
-      // The owner becomes the single selected layer, published before the
-      // dispatch so reconciliation keeps it.
+      // The owner becomes the single selected layer, published before the dispatch so reconciliation keeps it.
       publishLayerPanelSelection({ primaryId: child.layerId, projectId: project, selectedIds: [child.layerId] });
       panelSelectedPrimary.current = child.layerId;
       if (current.primaryId !== child.layerId) {
@@ -400,14 +460,13 @@ export const LayersTree = ({
     []
   );
 
-  // A drop or menu move; one that changes owner carries the sub-selection and focus to the item's new row,
-  // opening the groups and child rows that would hide it. The row exists only after the commit renders, so the
-  // focus effect scrolls to and focuses it then.
+  // A drop or menu move; one that changes owner carries the sub-selection and focus to the item's new row, opening the
+  // groups and child rows that would hide it. The row exists only after the commit renders, so the focus effect scrolls
+  // to and focuses it then.
   const commitChildMove = useCallback(
     (child: ProjectedChildRow, target: LayerChildDropTarget) => {
       const { commitPrepared: commit } = latest.current;
       const { layerId } = target;
-      // Built from the engine's document inside the commit, like the other child-row commands.
       const outcome = commit(t(layerChildMoveLabelKey(child, layerId)), (model) => {
         const command = layerChildDropCommand(model.document, child, target);
         return command ? model.prepare(command) : { status: 'unchanged' };
@@ -433,17 +492,12 @@ export const LayersTree = ({
   // After deletion, focus the nearest surviving row below, otherwise above.
   const removeRows = useCallback(
     (key: string) => {
-      const { document: currentDocument, engine: currentEngine, panel: current, visibleRowIds: rows } = latest.current;
+      const { document: currentDocument, layerCommands, panel: current, visibleRowIds: rows } = latest.current;
       const vm = lookupDocumentNodeState(currentDocument, key);
       if (!vm) {
         return;
       }
-      // The menu's rule: the selection when the row is part of it, else the row alone.
-      const ids = current.selectedIds.includes(key) ? current.selectedIds : [key];
-      // A stray key on a locked row is ignored, as the menu disables its Delete.
-      if (currentEngine?.document.model()?.refusalFor({ ids, type: 'remove' })) {
-        return;
-      }
+      const ids = layerCommandTargets(current.selectedIds, key);
       const removed = new Set(ids);
       const survives = (id: string): boolean => {
         const state = lookupDocumentNodeState(currentDocument, id);
@@ -451,15 +505,12 @@ export const LayersTree = ({
       };
       const index = rows.indexOf(key);
       const next = rows.slice(index + 1).find(survives) ?? rows.slice(0, Math.max(0, index)).reverse().find(survives);
-      const outcome = runStructural(
-        t(ids.length > 1 ? 'widgets.layers.actions.deleteSelected' : 'widgets.layers.actions.delete'),
-        { ids, type: 'remove' }
-      );
-      if (outcome.status === 'committed' && next) {
+      // A locked row's Delete is a quiet no-op, as the menu disables its Delete.
+      if (deleteLayers(layerCommands, ids) === 'committed' && next) {
         focusItem(next);
       }
     },
-    [focusItem, runStructural, t]
+    [focusItem]
   );
 
   const commands = useMemo<LayerRowCommands>(
@@ -570,7 +621,7 @@ export const LayersTree = ({
             const parent = lookupDocumentNodeState(currentDocument, vm.parentId)!;
             const grandSiblings =
               parent.parentId === null
-                ? currentDocument.stacks[parent.stack]
+                ? (currentDocument.stacks[parent.stack] ?? [])
                 : (getDocumentNode(currentDocument, parent.parentId) as { children: readonly { id: string }[] })
                     .children;
             const beforeId = grandSiblings[parent.siblingIndex + 1]?.id ?? null;
@@ -584,7 +635,7 @@ export const LayersTree = ({
           }
           const siblings =
             vm.parentId === null
-              ? currentDocument.stacks[vm.stack]
+              ? (currentDocument.stacks[vm.stack] ?? [])
               : (getDocumentNode(currentDocument, vm.parentId) as { children: readonly { id: string; type: string }[] })
                   .children;
           const above = siblings[vm.siblingIndex - 1];
@@ -669,7 +720,7 @@ export const LayersTree = ({
       setChildEnabled: (child, isEnabled) =>
         runChildStructural(t('widgets.layers.modifiers.toggleActive'), child, { isEnabled, type: 'set-enabled' }),
       setEnabled: (id, isEnabled) =>
-        runStructural(t('widgets.layers.actions.toggleActive'), {
+        runStructural(t(enabledToggleLabel(latest.current.document, [id], !isEnabled).key), {
           type: 'set-enabled',
           updates: [{ id, isEnabled }],
         }),
@@ -717,8 +768,8 @@ export const LayersTree = ({
     }
   }, []);
 
-  // A primary that changed outside the panel (canvas, undo, a new layer) is scrolled into view once,
-  // as soon as it has a row; later list changes leave the scroll position alone.
+  // A primary that changed outside the panel (canvas, undo, a new layer) is scrolled into view once, as soon as it has
+  // a row; later list changes leave the scroll position alone.
   useLayoutEffect(() => {
     if (!primaryId || revealedPrimary.current === primaryId) {
       return;
@@ -735,8 +786,8 @@ export const LayersTree = ({
     }
   }, [primaryId, rowIndexByKey]);
 
-  // Reveal external Properties requests, scroll after render, and open once; discard requests for removed nodes
-  // and, while an operation runs, for any layer but its target: the operation's panel supersedes them.
+  // Reveal external Properties requests, scroll after render, and open once; discard requests for removed nodes and,
+  // while an operation runs, for any layer but its target: the operation's panel supersedes them.
   useLayoutEffect(() => {
     if (!propertiesRequest) {
       pendingProperties.current = null;
@@ -766,6 +817,7 @@ export const LayersTree = ({
     }
   }, [document, operationLayerId, primaryId, projectId, propertiesRequest, rowIndexByKey]);
 
+  // Every commit: the row a pending focus names can mount in a commit whose rendered window looks unchanged.
   useLayoutEffect(() => {
     const host = scrollRef.current;
     if (!host) {
@@ -792,7 +844,7 @@ export const LayersTree = ({
         clearLayerPropertiesRequest(pending.token);
       }
     }
-  }, [onRevealProperties, panelRows, rowIndexByKey, virtualItems]);
+  });
 
   // Repair focus after row unmount only if the actual tree DOM owned it; portaled focus does not count.
   const handleFocusCapture = useCallback((event: FocusEvent<HTMLElement>) => {
@@ -806,8 +858,8 @@ export const LayersTree = ({
     }
   }, []);
   const scrollViewportProps = useMemo(
-    () => ({ onBlurCapture: handleBlurCapture, onFocusCapture: handleFocusCapture, onScroll: handleScroll }),
-    [handleBlurCapture, handleFocusCapture, handleScroll]
+    () => ({ onBlurCapture: handleBlurCapture, onFocusCapture: handleFocusCapture, onScroll: syncPinnedHeader }),
+    [handleBlurCapture, handleFocusCapture, syncPinnedHeader]
   );
   useLayoutEffect(() => {
     const host = scrollRef.current;
@@ -854,8 +906,8 @@ export const LayersTree = ({
               ? overChild.kind === 'reference-image'
               : container.data.current?.stack === 'regional_guidance';
           }
-          // Adjustments land among any raster owner's adjustment rows (below its region row), or on a raster
-          // layer or group row to append; the drop plan asks the model about locks.
+          // Adjustments land among any raster owner's adjustment rows (below its region row), or on a raster layer or
+          // group row to append; the drop plan asks the model about locks.
           if (overChild) {
             return isOrderedChildKind(overChild.kind) || overChild.kind === 'layer-region';
           }
@@ -1001,8 +1053,8 @@ export const LayersTree = ({
       rows: stacks[drag.stack].rows,
     });
   }, [drag, stacks]);
-  // Cache drag validation by semantic move rather than equivalent visual gaps; clear on completion and revalidate
-  // the prepared landing against the latest document.
+  // Cache drag validation by semantic move rather than equivalent visual gaps; clear on completion and revalidate the
+  // prepared landing against the latest document.
   const refusalCommandKey = target ? JSON.stringify(reparentCommandForTarget(target)) : null;
   const refusal = useMemo(
     () =>
@@ -1130,40 +1182,11 @@ export const LayersTree = ({
       )
     : null;
 
-  // The stack whose header scrolled out keeps a pinned copy; the next header pushes it up as it arrives.
-  const pinnedHeader = useMemo(() => {
-    let low = 0;
-    let high = headerIndexes.length - 1;
-    let pinned = -1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      if (offsets[headerIndexes[middle]!]! < scrollTop) {
-        pinned = middle;
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    }
-    if (pinned < 0) {
-      return null;
-    }
-    const next = headerIndexes[pinned + 1];
-    const nextTop = next === undefined ? Number.POSITIVE_INFINITY : offsets[next]! - scrollTop;
-    return {
-      row: panelRows[headerIndexes[pinned]!] as Extract<PanelRow, { kind: 'header' }>,
-      shift: Math.min(0, nextTop - LAYER_HEADER_HEIGHT_PX),
-    };
-  }, [headerIndexes, offsets, panelRows, scrollTop]);
-  const pinnedStyle = useMemo(
-    () => (pinnedHeader ? { transform: `translateY(${pinnedHeader.shift}px)` } : undefined),
-    [pinnedHeader]
-  );
-
   const activeVm = drag ? lookupDocumentNodeState(document, drag.activeId) : null;
   const dragStateOf = (id: string): LayerRowDragState =>
     drag ? (id === drag.activeId ? 'source' : drag.travelling.has(id) ? 'travelling' : null) : null;
 
-  const renderHeader = (row: Extract<PanelRow, { kind: 'header' }>, pinned: boolean) => (
+  const renderHeader = (row: HeaderRow, pinned: boolean) => (
     <LayerStackHeader
       collapsed={row.collapsed}
       commands={commands}
@@ -1197,15 +1220,15 @@ export const LayersTree = ({
           <Box
             aria-label={t('widgets.layers.tree')}
             aria-multiselectable="true"
-            h={`${virtualizer.totalSize}px`}
+            h={`${totalSize}px`}
             position="relative"
             role="tree"
             userSelect="none"
             w="full"
           >
             {virtualItems.map((item) => {
-              // The window applies a changed key set one commit late; a slot draws the row its key
-              // names, never the row at its index, so no node is relabelled in between.
+              // The window applies a changed key set one commit late; a slot draws the row its key names, never the row
+              // at its index, so no node is relabelled in between.
               const rowIndex = rowIndexByKey.get(String(item.key));
               const panelRow = rowIndex === undefined ? undefined : panelRows[rowIndex];
               if (!panelRow) {
@@ -1306,7 +1329,7 @@ export const LayersTree = ({
             left="1.5"
             position="absolute"
             right="1.5"
-            style={pinnedStyle}
+            ref={pinnedRef}
             top="0"
             zIndex="1"
           >

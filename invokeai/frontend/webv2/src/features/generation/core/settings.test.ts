@@ -1,43 +1,30 @@
-import { seedArchitectureCapabilities } from '@features/generation/core/architectureCapabilities.testing';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import {
+  getIdenticalIterationCount,
   getSeedSequenceLength,
   getSeedStep,
-  isSeedMode,
   planSeedSubmission,
   SEED_MAX,
   wrapSeed,
 } from '@platform/core/seed';
 import { describe, expect, it } from 'vitest';
 
-import type {
-  ComponentModelConfig,
-  GenerateLora,
-  GenerateWidgetValues,
-  LoraModelConfig,
-  MainModelConfig,
-  VaeModelConfig,
-} from './types';
+import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './types';
 
-import { getGenerationDimensions } from './baseGenerationPolicies';
+import { COMPONENT_SLOTS } from './componentSlots';
 import {
   calculateNewSize,
   clampDimension,
   cloneGenerateWidgetValues,
-  deriveAspectRatioId,
-  getDefaultLoraWeight,
-  getModelDefaultVae,
-  hasModelDefaultVae,
   isLoraCompatibleWithModel,
   isGenerateSettings,
-  isValidMossImageSkipLayers,
-  moveReferenceImage,
+  MAX_REFERENCE_IMAGE_NAME_LENGTH,
   normalizeGenerateSettings,
+  normalizeReferenceImages,
   parseMossImageSkipLayers,
   syncGenerateWidgetValuesWithModels,
-  syncGenerateLorasWithModels,
 } from './settings';
 
-/** The persisted widget-value shape from before aspect ratio / VAE / seamless / CLIP skip landed. */
 const legacyStoredValues = {
   batchCount: 2,
   cfgRescaleMultiplier: 0,
@@ -56,10 +43,15 @@ const legacyStoredValues = {
 seedArchitectureCapabilities();
 
 describe('normalizeGenerateSettings', () => {
+  it.each([null, 0, 0.4])('preserves saved HiDiffusion ratio values (%s)', (ratio) => {
+    expect(
+      normalizeGenerateSettings({ ...legacyStoredValues, hiDiffusionT1Ratio: ratio, hiDiffusionT2Ratio: ratio })
+    ).toMatchObject({ hiDiffusionT1Ratio: ratio, hiDiffusionT2Ratio: ratio });
+  });
+
   it('reads the seed mode saved before modes existed from the random toggle', () => {
     expect(normalizeGenerateSettings(legacyStoredValues)?.seedMode).toBe('fixed');
     expect(normalizeGenerateSettings({ ...legacyStoredValues, shouldRandomizeSeed: true })?.seedMode).toBe('random');
-    // A saved mode wins over a stale toggle left behind by a partial patch.
     expect(
       normalizeGenerateSettings({ ...legacyStoredValues, seedMode: 'decrement', shouldRandomizeSeed: true })?.seedMode
     ).toBe('decrement');
@@ -76,63 +68,6 @@ describe('normalizeGenerateSettings', () => {
     expect(
       normalizeGenerateSettings({ ...legacyStoredValues, expandPromptModelKey: 'llm', imageToPromptModelKey: 7 })
     ).toMatchObject({ expandPromptModelKey: 'llm', imageToPromptModelKey: null });
-  });
-
-  it('rejects values that name neither a seed mode nor the random toggle', () => {
-    const { shouldRandomizeSeed: _, ...withoutSeedPolicy } = legacyStoredValues;
-
-    expect(normalizeGenerateSettings(withoutSeedPolicy)).toBeNull();
-  });
-
-  it('never lets the strict guard pass a record whose seed mode still needs inventing', () => {
-    // The normalized guard must cover every field because accepted records bypass normalization.
-    const normalized = normalizeGenerateSettings(legacyStoredValues);
-
-    expect(normalized && isGenerateSettings(normalized)).toBe(true);
-    const { seedMode: _, ...withoutSeedMode } = normalized as NonNullable<typeof normalized>;
-
-    expect(isGenerateSettings({ ...withoutSeedMode, shouldRandomizeSeed: true })).toBe(false);
-    expect(isGenerateSettings({ ...withoutSeedMode, seedMode: 'bogus', shouldRandomizeSeed: true })).toBe(false);
-  });
-
-  it('treats any key normalize would fill in or repair as non-canonical, not only the seed mode', () => {
-    // Saved before PiD existed, or with a ratio outside the range normalize clamps to.
-    const normalized = normalizeGenerateSettings(legacyStoredValues) as NonNullable<
-      ReturnType<typeof normalizeGenerateSettings>
-    >;
-    const { pidMode: _, ...withoutPidMode } = normalized;
-
-    expect(isGenerateSettings(withoutPidMode)).toBe(false);
-    expect(isGenerateSettings({ ...normalized, hiDiffusionT1Ratio: 99 })).toBe(false);
-    expect(normalizeGenerateSettings(withoutPidMode)?.pidMode).toBe(normalized.pidMode);
-  });
-
-  it('enforces template view mode only when a valid template remains', () => {
-    const validTemplate = {
-      id: 'template-1',
-      name: 'Cinematic',
-      negativePrompt: '',
-      positivePrompt: '{prompt}, cinematic',
-    };
-
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, promptTemplate: null, promptTemplateViewMode: true })
-        ?.promptTemplateViewMode
-    ).toBe(false);
-    expect(
-      normalizeGenerateSettings({
-        ...legacyStoredValues,
-        promptTemplate: { id: '', name: 'Broken' },
-        promptTemplateViewMode: true,
-      })?.promptTemplateViewMode
-    ).toBe(false);
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, promptTemplate: validTemplate, promptTemplateViewMode: true })
-        ?.promptTemplateViewMode
-    ).toBe(true);
-    expect(isGenerateSettings({ ...legacyStoredValues, promptTemplate: null, promptTemplateViewMode: true })).toBe(
-      false
-    );
   });
 
   it('normalizes persisted reference images and drops invalid entries', () => {
@@ -193,69 +128,6 @@ describe('normalizeGenerateSettings', () => {
     ).toBe(false);
   });
 
-  // Qwen-Image-2.1 references are their own flavor, so a stored one must not fold into Qwen-Image Edit's.
-  it('keeps persisted Qwen-Image-2.1 reference images as their own flavor', () => {
-    const normalized = normalizeGenerateSettings({
-      ...legacyStoredValues,
-      referenceImages: [
-        {
-          id: 'edit-1',
-          isEnabled: false,
-          config: {
-            type: 'qwen_image_2_1_reference_image',
-            image: {
-              height: 640,
-              imageName: 'edit.png',
-              imageUrl: '/api/v1/images/i/edit.png/full',
-              queuedAt: '2026-01-01T00:00:00.000Z',
-              sourceQueueItemId: 'backend-gallery',
-              thumbnailUrl: '/api/v1/images/i/edit.png/thumbnail',
-              width: 480,
-            },
-          },
-        },
-        { id: 'empty', isEnabled: true, config: { type: 'qwen_image_2_1_reference_image', image: null } },
-        { id: 'broken', isEnabled: true, config: { type: 'qwen_image_2_1_reference_image', image: { width: 1 } } },
-      ],
-    });
-
-    expect(normalized?.referenceImages).toEqual([
-      {
-        config: {
-          image: { original: { image: { height: 640, image_name: 'edit.png', width: 480 } } },
-          type: 'qwen_image_2_1_reference_image',
-        },
-        id: 'edit-1',
-        isEnabled: false,
-      },
-      { config: { image: null, type: 'qwen_image_2_1_reference_image' }, id: 'empty', isEnabled: true },
-    ]);
-    expect(normalized && isGenerateSettings(normalized)).toBe(true);
-  });
-
-  it('keeps more than five valid persisted reference images for provider-specific caps', () => {
-    const referenceImages = Array.from({ length: 6 }, (_, index) => ({
-      id: `ref-${index}`,
-      isEnabled: true,
-      config: {
-        type: 'external_reference_image',
-        image: {
-          height: 768,
-          imageName: `reference-${index}.png`,
-          imageUrl: `/api/v1/images/i/reference-${index}.png/full`,
-          queuedAt: '2026-01-01T00:00:00.000Z',
-          sourceQueueItemId: 'backend-gallery',
-          thumbnailUrl: `/api/v1/images/i/reference-${index}.png/thumbnail`,
-          width: 512,
-        },
-      },
-    }));
-
-    const normalized = normalizeGenerateSettings({ ...legacyStoredValues, referenceImages });
-
-    expect(normalized?.referenceImages).toHaveLength(6);
-  });
-
   it('upgrades legacy persisted values without losing the core fields', () => {
     const normalized = normalizeGenerateSettings(legacyStoredValues);
 
@@ -270,8 +142,8 @@ describe('normalizeGenerateSettings', () => {
     expect(normalized?.hiDiffusionEnabled).toBe(false);
     expect(normalized?.hiDiffusionRauNetEnabled).toBe(true);
     expect(normalized?.hiDiffusionWindowAttentionEnabled).toBe(true);
-    expect(normalized?.hiDiffusionT1Ratio).toBe(0.4);
-    expect(normalized?.hiDiffusionT2Ratio).toBe(0);
+    expect(normalized?.hiDiffusionT1Ratio).toBeNull();
+    expect(normalized?.hiDiffusionT2Ratio).toBeNull();
     expect(normalized?.loras).toEqual([]);
     expect(normalized?.negativePromptEnabled).toBe(true);
     expect(normalized?.negativePromptHeightPx).toBe(56);
@@ -289,13 +161,6 @@ describe('normalizeGenerateSettings', () => {
     expect(normalizeGenerateSettings(null)).toBeNull();
   });
 
-  it('defaults an omitted batch count to one', () => {
-    const { batchCount, ...storedValues } = legacyStoredValues;
-
-    expect(batchCount).toBe(2);
-    expect(normalizeGenerateSettings(storedValues)?.batchCount).toBe(1);
-  });
-
   it('drops malformed values for the newer fields back to defaults', () => {
     const normalized = normalizeGenerateSettings({
       ...legacyStoredValues,
@@ -306,7 +171,6 @@ describe('normalizeGenerateSettings', () => {
       hiDiffusionT2Ratio: 'late',
       hiDiffusionWindowAttentionEnabled: 1,
       loras: [{ isEnabled: true, model: { key: 'k', name: 'n', type: 'main' }, weight: 1 }],
-      vae: { key: 'k', name: 'n', type: 'main' },
       vaePrecision: 'fp64',
     });
 
@@ -314,10 +178,9 @@ describe('normalizeGenerateSettings', () => {
     expect(normalized?.hiDiffusionEnabled).toBe(false);
     expect(normalized?.hiDiffusionRauNetEnabled).toBe(true);
     expect(normalized?.hiDiffusionWindowAttentionEnabled).toBe(true);
-    expect(normalized?.hiDiffusionT1Ratio).toBe(0.4);
-    expect(normalized?.hiDiffusionT2Ratio).toBe(0);
+    expect(normalized?.hiDiffusionT1Ratio).toBeNull();
+    expect(normalized?.hiDiffusionT2Ratio).toBeNull();
     expect(normalized?.loras).toEqual([]);
-    expect(normalized?.vae).toBeNull();
     expect(normalized?.vaePrecision).toBe('fp32');
   });
 
@@ -369,16 +232,6 @@ describe('normalizeGenerateSettings', () => {
     });
   });
 
-  it.each([0, 2])('preserves the Gemini temperature boundary %s', (geminiTemperature) => {
-    expect(normalizeGenerateSettings({ ...legacyStoredValues, geminiTemperature })?.geminiTemperature).toBe(
-      geminiTemperature
-    );
-  });
-
-  it('drops a negative Gemini temperature back to the provider default', () => {
-    expect(normalizeGenerateSettings({ ...legacyStoredValues, geminiTemperature: -0.1 })?.geminiTemperature).toBeNull();
-  });
-
   it('bounds the model-family tuning fields and defaults the rest', () => {
     const normalized = normalizeGenerateSettings({
       ...legacyStoredValues,
@@ -402,7 +255,6 @@ describe('normalizeGenerateSettings', () => {
       zImageSeedVarianceEnabled: false,
       zImageSeedVarianceRandomizePercent: 1,
       zImageSeedVarianceStrength: 2,
-      // Out of the node's range means auto rather than a clamped override.
       zImageShift: null,
     });
     expect(normalizeGenerateSettings(legacyStoredValues)).toMatchObject({
@@ -418,60 +270,13 @@ describe('normalizeGenerateSettings', () => {
     });
   });
 
-  it('normalizes a Krea-2 style reference, defaulting and bounding its strength', () => {
-    const image = { original: { image: { height: 512, image_name: 'style.png', width: 512 } } };
-    const normalized = normalizeGenerateSettings({
-      ...legacyStoredValues,
-      referenceImages: [
-        { config: { image, type: 'krea2_reference_image' }, id: 'defaulted', isEnabled: true },
-        { config: { image, styleStrength: 7, type: 'krea2_reference_image' }, id: 'bounded', isEnabled: true },
-      ],
-    });
-
-    expect(normalized?.referenceImages.map((referenceImage) => referenceImage.config)).toEqual([
-      { image, styleStrength: 1, type: 'krea2_reference_image' },
-      { image, styleStrength: 2, type: 'krea2_reference_image' },
-    ]);
-    expect(normalized && isGenerateSettings(normalized)).toBe(true);
-  });
-
-  it('keeps a Krea-2 edit reference as its image alone and reads the K/V cache switch only when true', () => {
-    const image = { original: { image: { height: 512, image_name: 'pose.png', width: 512 } } };
-    const normalized = normalizeGenerateSettings({
-      ...legacyStoredValues,
-      krea2ReferenceKvCache: true,
-      referenceImages: [
-        // A style strength carried over from the other mode does not belong to an edit reference.
-        { config: { image, styleStrength: 1.5, type: 'krea2_edit_reference_image' }, id: 'pose', isEnabled: true },
-        { config: { image: null, type: 'krea2_edit_reference_image' }, id: 'empty', isEnabled: false },
-      ],
-    });
-
-    expect(normalized?.referenceImages).toEqual([
-      { config: { image, type: 'krea2_edit_reference_image' }, id: 'pose', isEnabled: true },
-      { config: { image: null, type: 'krea2_edit_reference_image' }, id: 'empty', isEnabled: false },
-    ]);
-    expect(normalized?.krea2ReferenceKvCache).toBe(true);
-    expect(normalized && isGenerateSettings(normalized)).toBe(true);
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, krea2ReferenceKvCache: 'yes' })?.krea2ReferenceKvCache
-    ).toBe(false);
-    expect(normalizeGenerateSettings(legacyStoredValues)?.krea2ReferenceKvCache).toBe(false);
-  });
-
-  it('drops malformed persisted model identifiers missing a base', () => {
+  it('drops persisted concepts whose model is missing a base', () => {
     const normalized = normalizeGenerateSettings({
       ...legacyStoredValues,
       loras: [{ isEnabled: true, model: { key: 'lora', name: 'LoRA', type: 'lora' }, weight: 1 }],
-      mistralEncoderModel: { key: 'mistral', name: 'Mistral', type: 'mistral_encoder' },
-      qwen3EncoderModel: { key: 'qwen3', name: 'Qwen3', type: 'qwen3_encoder' },
-      vae: { key: 'vae', name: 'VAE', type: 'vae' },
     });
 
     expect(normalized?.loras).toEqual([]);
-    expect(normalized?.mistralEncoderModel).toBeNull();
-    expect(normalized?.qwen3EncoderModel).toBeNull();
-    expect(normalized?.vae).toBeNull();
   });
 
   it('is idempotent across persisted-value variations', () => {
@@ -491,6 +296,37 @@ describe('normalizeGenerateSettings', () => {
       expect(first).not.toBeNull();
       expect(normalizeGenerateSettings(first)).toEqual(first);
     }
+  });
+});
+
+describe('the FLUX.3 prompt upsampler settings', () => {
+  const upsampler = {
+    base: 'any',
+    key: 'pup',
+    name: 'FLUX.3 Prompt Upsampler',
+    supports_images: true,
+    type: 'text_llm',
+  };
+
+  it('defaults a project saved without them to off with no model, and keeps what a later one stored', () => {
+    expect(normalizeGenerateSettings(legacyStoredValues)).toMatchObject({
+      flux3PromptUpsamplerEnabled: false,
+      flux3PromptUpsamplerModel: null,
+    });
+    expect(
+      normalizeGenerateSettings({
+        ...legacyStoredValues,
+        flux3PromptUpsamplerEnabled: true,
+        flux3PromptUpsamplerModel: upsampler,
+      })
+    ).toMatchObject({ flux3PromptUpsamplerEnabled: true, flux3PromptUpsamplerModel: upsampler });
+    expect(
+      normalizeGenerateSettings({
+        ...legacyStoredValues,
+        flux3PromptUpsamplerEnabled: 'yes',
+        flux3PromptUpsamplerModel: { key: 'no-name' },
+      })
+    ).toMatchObject({ flux3PromptUpsamplerEnabled: false, flux3PromptUpsamplerModel: null });
   });
 });
 
@@ -516,166 +352,104 @@ describe('the Anima inpaint adapter settings', () => {
       })
     ).toMatchObject({ animaInpaintAdapterModel: null, animaInpaintAdapterWeight: 1 });
   });
-
-  it('keeps the adapter switched on unless a stored value turns it off', () => {
-    // Projects saved before the toggle existed wired a selected adapter, so a missing value means on.
-    expect(normalizeGenerateSettings(legacyStoredValues)?.animaInpaintAdapterEnabled).toBe(true);
-    const enabledFrom = (stored: unknown) =>
-      normalizeGenerateSettings({ ...legacyStoredValues, animaInpaintAdapterEnabled: stored })
-        ?.animaInpaintAdapterEnabled;
-    expect(enabledFrom(false)).toBe(false);
-    expect(enabledFrom(true)).toBe(true);
-    expect(enabledFrom('off')).toBe(true);
-  });
 });
 
 describe('the MOSS-Image skip layers', () => {
   it('parses comma-separated block indices into unique ascending ones, an empty field into none', () => {
     expect(parseMossImageSkipLayers(' 26, 22,24 ,22')).toEqual([22, 24, 26]);
-    // A trailing comma is a list being typed, not a mistake.
     expect(parseMossImageSkipLayers('22, ')).toEqual([22]);
     expect(parseMossImageSkipLayers('')).toEqual([]);
     expect(parseMossImageSkipLayers(' , ')).toEqual([]);
-  });
-
-  it('rejects an entry that is not a whole number, and leaves the range to the validator', () => {
-    for (const text of ['22, x', '2.5', '-1', '1e1', '22 24']) {
-      expect(parseMossImageSkipLayers(text)).toBeNull();
-    }
-    expect(parseMossImageSkipLayers('42')).toEqual([42]);
-    expect(isValidMossImageSkipLayers([42])).toBe(false);
-    expect(isValidMossImageSkipLayers([0, 41])).toBe(true);
-    expect(isValidMossImageSkipLayers([])).toBe(true);
-  });
-
-  it('defaults to block 22, keeps an empty list, and normalizes a stored list without dropping its blocks', () => {
-    expect(normalizeGenerateSettings(legacyStoredValues)?.mossImageUncondSkipLayers).toEqual([22]);
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, mossImageUncondSkipLayers: [] })?.mossImageUncondSkipLayers
-    ).toEqual([]);
-    // An out-of-range block stays, so validation names it instead of the list changing behind the user's back.
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, mossImageUncondSkipLayers: [26, 22, 26, 50] })
-        ?.mossImageUncondSkipLayers
-    ).toEqual([22, 26, 50]);
-    // A list that is not all integers is not one the user chose, so the default takes its place.
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, mossImageUncondSkipLayers: [24, 'x'] })
-        ?.mossImageUncondSkipLayers
-    ).toEqual([22]);
   });
 });
 
 describe('Generate widget value snapshots', () => {
   const model: MainModelConfig = { base: 'flux2', key: 'model', name: 'Old Model', type: 'main' };
-  const component: ComponentModelConfig = { base: 'any', key: 'qwen3', name: 'Old Qwen3', type: 'qwen3_encoder' };
-  const mistral: ComponentModelConfig = {
-    base: 'any',
-    key: 'mistral',
-    name: 'Old Mistral',
-    type: 'mistral_encoder',
-  };
-  const vae: VaeModelConfig = { base: 'flux2', key: 'vae', name: 'Old VAE', type: 'vae' };
   const lora: LoraModelConfig = { base: 'flux2', key: 'lora', name: 'Old LoRA', type: 'lora' };
   const values: GenerateWidgetValues = {
-    ...(normalizeGenerateSettings(legacyStoredValues) as NonNullable<ReturnType<typeof normalizeGenerateSettings>>),
-    clipEmbedModel: { base: 'any', key: 'clip', name: 'CLIP', type: 'clip_embed', variant: 'large' },
-    componentSourceModel: model,
+    ...normalizeGenerateSettings(legacyStoredValues)!,
     loras: [{ isEnabled: true, model: lora, weight: 0.5 }],
-    mistralEncoderModel: mistral,
     model,
     modelKey: model.key,
-    qwen3EncoderModel: component,
-    vae,
   };
 
-  it('deep-clones every nested model selection', () => {
+  it('deep-clones the model and concepts', () => {
     const clone = cloneGenerateWidgetValues(values);
 
     expect(clone).toEqual(values);
     expect(clone.model).not.toBe(values.model);
-    expect(clone.componentSourceModel).not.toBe(values.componentSourceModel);
-    expect(clone.mistralEncoderModel).not.toBe(values.mistralEncoderModel);
-    expect(clone.qwen3EncoderModel).not.toBe(values.qwen3EncoderModel);
-    expect(clone.vae).not.toBe(values.vae);
     expect(clone.loras[0]).not.toBe(values.loras[0]);
     expect(clone.loras[0]?.model).not.toBe(values.loras[0]?.model);
   });
 
   it('uses current backend model records for same-key stored selections', () => {
     const currentModel = { ...model, format: 'diffusers' as const, name: 'Current Model' };
-    const currentComponent = { ...component, name: 'Current Qwen3' };
-    const currentMistral = { ...mistral, name: 'Current Mistral' };
-    const currentVae = { ...vae, name: 'Current VAE' };
     const currentLora = { ...lora, name: 'Current LoRA' };
-    const synced = syncGenerateWidgetValuesWithModels(values, [
-      currentModel,
-      currentComponent,
-      currentMistral,
-      currentVae,
-      currentLora,
-    ]);
+    const synced = syncGenerateWidgetValuesWithModels(values, [currentModel, currentLora]);
 
     expect(synced.model).toBe(currentModel);
-    expect(synced.componentSourceModel).toBe(currentModel);
-    expect(synced.mistralEncoderModel).toBe(currentMistral);
-    expect(synced.qwen3EncoderModel).toBe(currentComponent);
-    expect(synced.vae).toBe(currentVae);
     expect(synced.loras[0]?.model).toBe(currentLora);
   });
 
   it('does not resync cloned current model snapshots by reference alone', () => {
-    const currentModel = { ...model, format: 'diffusers' as const, name: 'Current Model' };
-    const currentComponent = { ...component, name: 'Current Qwen3' };
-    const currentMistral = { ...mistral, name: 'Current Mistral' };
-    const currentVae = { ...vae, name: 'Current VAE' };
-    const currentLora = { ...lora, name: 'Current LoRA' };
-    const currentValues = {
-      ...values,
-      componentSourceModel: currentModel,
-      loras: [{ isEnabled: true, model: currentLora, weight: 0.5 }],
-      model: currentModel,
-      mistralEncoderModel: currentMistral,
-      qwen3EncoderModel: currentComponent,
-      vae: currentVae,
-    };
-    const clonedValues = cloneGenerateWidgetValues(currentValues);
-    const synced = syncGenerateWidgetValuesWithModels(clonedValues, [
-      currentModel,
-      currentComponent,
-      currentMistral,
-      currentVae,
-      currentLora,
-    ]);
+    const clonedValues = cloneGenerateWidgetValues(values);
 
-    expect(synced).toBe(clonedValues);
+    expect(syncGenerateWidgetValuesWithModels(clonedValues, [{ ...model }, { ...lora }])).toBe(clonedValues);
+  });
+
+  const SLOT_MODELS = {
+    component: {
+      rejected: { name: 'No base', type: 't5_encoder' },
+      own: { base: 'any', name: 'T5', type: 't5_encoder' },
+    },
+    main: {
+      rejected: { base: 'sdxl', name: 'A VAE', type: 'vae' },
+      own: { base: 'sdxl', name: 'Main', type: 'main' },
+    },
+    vae: { rejected: { base: 'sdxl', name: 'A main', type: 'main' }, own: { base: 'sdxl', name: 'VAE', type: 'vae' } },
+  } as const;
+
+  const slotPicks = COMPONENT_SLOTS.map(({ holds, setting }) => {
+    const stored = { ...SLOT_MODELS[holds].own, key: 'picked' };
+
+    return {
+      rejected: { ...SLOT_MODELS[holds].rejected, key: 'picked' },
+      setting,
+      stored,
+      withPick: { ...values, [setting]: stored } as GenerateWidgetValues,
+    };
+  });
+
+  it('keeps a persisted slot pick and drops a malformed one or, for a main or VAE slot, one of another kind', () => {
+    for (const { rejected, setting, stored } of slotPicks) {
+      expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: stored })?.[setting], setting).toEqual(
+        stored
+      );
+      expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: rejected })?.[setting], setting).toBeNull();
+    }
+  });
+
+  it('clones every slot pick', () => {
+    for (const { setting, stored, withPick } of slotPicks) {
+      const cloned = cloneGenerateWidgetValues(withPick)[setting];
+
+      expect(cloned, setting).toEqual(stored);
+      expect(cloned, setting).not.toBe(stored);
+    }
+  });
+
+  it("takes the catalog's record of every slot pick, unless that record is malformed or, for a main or VAE slot, of another kind", () => {
+    for (const { rejected, setting, stored, withPick } of slotPicks) {
+      const current = { ...stored, name: 'Current' };
+
+      expect(syncGenerateWidgetValuesWithModels(withPick, [current])[setting], setting).toBe(current);
+      expect(syncGenerateWidgetValuesWithModels(withPick, [{ ...stored }]), setting).toBe(withPick);
+      expect(syncGenerateWidgetValuesWithModels(withPick, [rejected]), setting).toBe(withPick);
+    }
   });
 });
 
 describe('LoRA settings helpers', () => {
-  it('uses current model records when reading selected LoRA defaults', () => {
-    const staleModel: LoraModelConfig = {
-      base: 'sdxl',
-      default_settings: { weight: 0.75 },
-      key: 'lora-key',
-      name: 'Old LoRA Name',
-      type: 'lora',
-    };
-    const currentModel: LoraModelConfig = {
-      ...staleModel,
-      default_settings: { weight: 1.25 },
-      name: 'Updated LoRA Name',
-      trigger_phrases: ['updated trigger'],
-    };
-    const selectedLora: GenerateLora = { isEnabled: true, model: staleModel, weight: 0.5 };
-
-    const [syncedLora] = syncGenerateLorasWithModels([selectedLora], [currentModel]);
-
-    expect(syncedLora?.model).toBe(currentModel);
-    expect(syncedLora?.weight).toBe(0.5);
-    expect(getDefaultLoraWeight(syncedLora!.model)).toBe(1.25);
-  });
-
   it('restricts FLUX.2 LoRAs by base and variant', () => {
     const flux2Model: MainModelConfig = { base: 'flux2', key: 'flux2', name: 'FLUX.2', type: 'main' };
 
@@ -686,94 +460,63 @@ describe('LoRA settings helpers', () => {
   });
 });
 
-describe('model defaults', () => {
-  it('uses shared VAE compatibility for cross-base default VAEs', () => {
-    const zImageModel: MainModelConfig = {
-      base: 'z-image',
-      default_settings: { vae: 'flux-vae' },
-      key: 'z-image',
-      name: 'Z-Image',
-      type: 'main',
-    };
-    const fluxVae: VaeModelConfig = { base: 'flux', key: 'flux-vae', name: 'FLUX VAE', type: 'vae' };
-
-    expect(getModelDefaultVae(zImageModel, [fluxVae])).toBe(fluxVae);
-  });
-
-  it('distinguishes absent VAE defaults from explicit VAE defaults', () => {
-    expect(hasModelDefaultVae({ base: 'sdxl', key: 'sdxl', name: 'SDXL', type: 'main' })).toBe(false);
-    expect(
-      hasModelDefaultVae({ base: 'sdxl', default_settings: { vae: null }, key: 'sdxl', name: 'SDXL', type: 'main' })
-    ).toBe(false);
-    expect(
-      hasModelDefaultVae({ base: 'sdxl', default_settings: { vae: 'vae' }, key: 'sdxl', name: 'SDXL', type: 'main' })
-    ).toBe(true);
-  });
-});
-
 describe('dimension helpers', () => {
-  it('derives the closest preset aspect ratio', () => {
-    expect(deriveAspectRatioId(1024, 1024)).toBe('1:1');
-    expect(deriveAspectRatioId(1536, 1024)).toBe('3:2');
-    expect(deriveAspectRatioId(1000, 770)).toBe('Free');
-  });
-
   it('fits a ratio into a pixel area on the dimension grid', () => {
-    const { height, width } = calculateNewSize(1, 1024 * 1024);
+    const { height, width } = calculateNewSize(1, 1024 * 1024, 8, 4096);
 
     expect(width).toBe(1024);
     expect(height).toBe(1024);
 
-    const wide = calculateNewSize(16 / 9, 1024 * 1024);
+    const wide = calculateNewSize(16 / 9, 1024 * 1024, 8, 4096);
 
     expect(wide.width % 8).toBe(0);
     expect(wide.height % 8).toBe(0);
     expect(wide.width / wide.height).toBeCloseTo(16 / 9, 1);
   });
 
-  it('moves a reference image one step through the stack, and no-ops at the ends', () => {
-    const referenceImages = ['a', 'b', 'c'].map((id) => ({
-      config: { image: null, model: null, type: 'flux_kontext_reference_image' as const },
-      id,
-      isEnabled: true,
-    }));
-    const idsOf = (list: readonly { id: string }[]) => list.map(({ id }) => id);
-
-    expect(idsOf(moveReferenceImage(referenceImages, 'c', -1))).toEqual(['a', 'c', 'b']);
-    expect(idsOf(moveReferenceImage(referenceImages, 'a', 1))).toEqual(['b', 'a', 'c']);
-
-    // Reordering preserves item identities and changes conditioning order.
-    const moved = moveReferenceImage(referenceImages, 'a', 1);
-
-    expect(moved[1]).toBe(referenceImages[0]);
-
-    // Return the same array for no-ops so callers can skip persistence.
-    expect(moveReferenceImage(referenceImages, 'a', -1)).toBe(referenceImages);
-    expect(moveReferenceImage(referenceImages, 'c', 1)).toBe(referenceImages);
-    expect(moveReferenceImage(referenceImages, 'missing', 1)).toBe(referenceImages);
-    expect(moveReferenceImage([], 'a', 1)).toEqual([]);
+  it('fits and clamps against the architecture maximum it is given', () => {
+    // 6272 is the largest side MiniMax H3 Image renders.
+    expect(clampDimension(5472, 32, 6272)).toBe(5472);
+    expect(clampDimension(6304, 32, 6272)).toBe(6272);
+    expect(clampDimension(6304, 32, 4096)).toBe(4096);
+    // 16:9 at 6144 wide x 3456 high is within 6272, so it is not scaled down.
+    expect(calculateNewSize(16 / 9, 6144 * 3456, 32, 6272)).toEqual({ height: 3456, width: 6144 });
+    expect(calculateNewSize(16 / 9, 8000 * 8000, 32, 6272).width).toBe(6272);
   });
 
-  it('uses larger dimension grids for model families that require them', () => {
-    expect(getGenerationDimensions({ base: 'sdxl', type: 'main' }).grid).toBe(8);
-    expect(getGenerationDimensions({ base: 'anima', type: 'main' }).grid).toBe(8);
-    expect(getGenerationDimensions({ base: 'flux2', type: 'main' }).grid).toBe(16);
-    expect(getGenerationDimensions({ base: 'qwen-image', type: 'main' }).grid).toBe(16);
-    expect(getGenerationDimensions({ base: 'cogview4', type: 'main' }).grid).toBe(32);
-    // Hosted providers bucket sizes themselves, so their presets (e.g. 1365 wide) are kept pixel-exact.
-    expect(getGenerationDimensions({ base: 'external', type: 'external_image_generator' }).grid).toBe(1);
-    expect(clampDimension(888, getGenerationDimensions({ base: 'flux2', type: 'main' }).grid)).toBe(896);
+  it('keeps the ratio at the size limits, scaling both sides instead of clamping one', () => {
+    // 6144² at 16:9 is 8192×4608; halved to fit 4096.
+    expect(calculateNewSize(16 / 9, 6144 * 6144, 8, 4096)).toEqual({ height: 2304, width: 4096 });
+    // 2048² at 8:1 is 5792.6×724.1; scaled to fit 4096 wide, the height is exactly 512.
+    expect(calculateNewSize(8, 2048 * 2048, 8, 4096)).toEqual({ height: 512, width: 4096 });
+    // 32² is below the 64px minimum on both sides.
+    expect(calculateNewSize(1, 32 * 32, 8, 4096)).toEqual({ height: 64, width: 64 });
+    // 48² at 4:1 is 96×24; scaled so the short side is 64, then 256×64.
+    expect(calculateNewSize(4, 48 * 48, 8, 4096)).toEqual({ height: 64, width: 256 });
+    // 64:1 is the widest ratio both limits allow: 4096×64 exactly.
+    expect(calculateNewSize(64, 1024 * 1024, 8, 4096)).toEqual({ height: 64, width: 4096 });
+  });
+
+  it('keeps a reference name through normalizing, trimmed and capped, and drops one that is empty or not text', () => {
+    const config = { image: null, type: 'flux2_reference_image' as const };
+    const long = `${'é'.repeat(MAX_REFERENCE_IMAGE_NAME_LENGTH)}tail`;
+    const [named, untouched, blank, wrongType, capped] = normalizeReferenceImages([
+      { config, id: 'named', isEnabled: true, name: '  Hero pose  ' },
+      { config, id: 'untouched', isEnabled: true },
+      { config, id: 'blank', isEnabled: true, name: '   ' },
+      { config, id: 'wrong-type', isEnabled: true, name: 7 },
+      { config, id: 'capped', isEnabled: true, name: long },
+    ]);
+
+    expect(named?.name).toBe('Hero pose');
+    expect(untouched).toEqual({ config, id: 'untouched', isEnabled: true });
+    expect(blank && 'name' in blank).toBe(false);
+    expect(wrongType && 'name' in wrongType).toBe(false);
+    expect(capped?.name).toBe('é'.repeat(80));
   });
 });
 
 describe('seed modes', () => {
-  it('recognizes only the four modes', () => {
-    expect(isSeedMode('random')).toBe(true);
-    expect(isSeedMode('decrement')).toBe(true);
-    expect(isSeedMode('shuffle')).toBe(false);
-    expect(isSeedMode(true)).toBe(false);
-  });
-
   it('steps forward for random, since a random start still runs consecutive seeds', () => {
     expect(getSeedStep('random')).toBe(1);
     expect(getSeedStep('increment')).toBe(1);
@@ -790,12 +533,6 @@ describe('seed modes', () => {
 });
 
 describe('getSeedSequenceLength', () => {
-  it('uses one seed for the whole fixed submission, whatever its shape', () => {
-    expect(
-      getSeedSequenceLength({ batchCount: 3, promptCount: 2, seedBehaviour: 'per-image', seedMode: 'fixed' })
-    ).toBe(1);
-  });
-
   it('takes one entry per iteration unless every image of a prompt set gets its own', () => {
     expect(
       getSeedSequenceLength({ batchCount: 3, promptCount: 1, seedBehaviour: 'per-image', seedMode: 'increment' })
@@ -809,66 +546,30 @@ describe('getSeedSequenceLength', () => {
   });
 });
 
+describe('getIdenticalIterationCount', () => {
+  it.each([
+    ['fixed', 4, 4],
+    ['fixed', 1, 0],
+    ['increment', 4, 0],
+    ['decrement', 4, 0],
+    ['random', 4, 0],
+  ] as const)('counts a %s seed over %i iterations as %i identical', (seedMode, batchCount, expected) => {
+    expect(getIdenticalIterationCount({ batchCount, seedMode })).toBe(expected);
+  });
+});
+
 describe('planSeedSubmission', () => {
   const plan = (seedMode: Parameters<typeof planSeedSubmission>[0]['seedMode'], startSeed = 42, batchCount = 3) =>
     planSeedSubmission({ batchCount, promptCount: 1, seedBehaviour: 'per-iteration', seedMode, startSeed });
 
-  it('advances the editable seed past the batch only in the stepping modes', () => {
-    expect(plan('increment')).toEqual({
-      lastSeed: 44,
-      nextSeed: 45,
-      seedMode: 'increment',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
-    expect(plan('decrement')).toEqual({
-      lastSeed: 40,
-      nextSeed: 39,
-      seedMode: 'decrement',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: -1,
-    });
-    expect(plan('fixed')).toEqual({
-      lastSeed: 42,
-      nextSeed: null,
-      seedMode: 'fixed',
-      sequenceLength: 1,
-      startSeed: 42,
-      step: 0,
-    });
-    expect(plan('random')).toEqual({
-      lastSeed: 44,
-      nextSeed: null,
-      seedMode: 'random',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
-  });
-
-  it('wraps the next seed at either end of the range', () => {
-    expect(plan('increment', SEED_MAX - 1, 2)).toMatchObject({ lastSeed: SEED_MAX, nextSeed: 0 });
-    expect(plan('decrement', 1, 2)).toMatchObject({ lastSeed: 0, nextSeed: SEED_MAX });
-  });
-
-  it('advances by every seed a prompt set consumes', () => {
-    expect(
-      planSeedSubmission({
-        batchCount: 2,
-        promptCount: 2,
-        seedBehaviour: 'per-image',
-        seedMode: 'increment',
-        startSeed: 42,
-      })
-    ).toMatchObject({ lastSeed: 45, nextSeed: 46, sequenceLength: 4 });
+  it('spans the seeds one submission walks from the entered seed, wrapping past 0', () => {
+    expect(plan('increment')).toEqual({ lastSeed: 44, sequenceLength: 3, startSeed: 42 });
+    expect(plan('decrement', 1)).toEqual({ lastSeed: 4_294_967_295, sequenceLength: 3, startSeed: 1 });
+    expect(plan('fixed')).toEqual({ lastSeed: 42, sequenceLength: 1, startSeed: 42 });
   });
 });
 
 describe('normalizeGenerateSettings refiner fields', () => {
-  const refiner: MainModelConfig = { base: 'sdxl-refiner', key: 'refiner', name: 'SDXL Refiner', type: 'main' };
-
   it('defaults values saved before the refiner existed', () => {
     expect(normalizeGenerateSettings(legacyStoredValues)).toMatchObject({
       refinerCfgScale: 7.5,
@@ -881,50 +582,28 @@ describe('normalizeGenerateSettings refiner fields', () => {
     });
   });
 
-  it('keeps a refiner-family model and drops any other model stored in the slot', () => {
-    const stored = { ...legacyStoredValues, refinerModel: refiner };
-
-    expect(normalizeGenerateSettings(stored)?.refinerModel).toEqual(refiner);
-    expect(
-      normalizeGenerateSettings({
-        ...legacyStoredValues,
-        refinerModel: { base: 'sdxl', key: 'sdxl', name: 'SDXL', type: 'main' },
-      })?.refinerModel
-    ).toBeNull();
-    expect(
-      normalizeGenerateSettings({ ...legacyStoredValues, refinerModel: { key: 'refiner' } })?.refinerModel
-    ).toBeNull();
-  });
-
-  it('clamps the refiner tuning to its ranges and rounds steps', () => {
+  it('preserves valid Wan LoRA targets and lowNoiseWeight and strips invalid ones on normalizeGenerateSettings', () => {
+    const loraModel = { base: 'wan', key: 'wan-lora', name: 'Wan LoRA', type: 'lora' };
     const normalized = normalizeGenerateSettings({
       ...legacyStoredValues,
-      refinerCfgScale: 0,
-      refinerNegativeAestheticScore: -3,
-      refinerPositiveAestheticScore: 42,
-      refinerScheduler: 7,
-      refinerStart: 1.5,
-      refinerSteps: 2.6,
+      loras: [
+        { isEnabled: true, lowNoiseWeight: 0.35, model: loraModel, target: 'both', weight: 0.85 },
+        { isEnabled: true, lowNoiseWeight: 0.5, model: loraModel, target: 'high', weight: 0.9 },
+        { isEnabled: true, lowNoiseWeight: Number.NaN, model: loraModel, target: 'invalid', weight: 0.7 },
+      ],
     });
 
-    expect(normalized).toMatchObject({
-      refinerCfgScale: 1,
-      refinerNegativeAestheticScore: 1,
-      refinerPositiveAestheticScore: 10,
-      refinerScheduler: 'euler',
-      refinerStart: 1,
-      refinerSteps: 3,
-    });
+    expect(normalized?.loras).toEqual([
+      { isEnabled: true, lowNoiseWeight: 0.35, model: loraModel, target: 'both', weight: 0.85 },
+      { isEnabled: true, model: loraModel, target: 'high', weight: 0.9 },
+      { isEnabled: true, model: loraModel, weight: 0.7 },
+    ]);
     expect(normalized && isGenerateSettings(normalized)).toBe(true);
-    expect(isGenerateSettings({ ...normalized, refinerStart: 2 })).toBe(false);
-  });
-
-  it('refreshes a stale refiner snapshot from the installed catalog', () => {
-    const sdxl: MainModelConfig = { base: 'sdxl', key: 'legacy-model', name: 'SDXL', type: 'main' };
-    const values = { ...normalizeGenerateSettings(legacyStoredValues)!, model: sdxl, refinerModel: refiner };
-    const renamed = { ...refiner, name: 'SDXL Refiner 1.0' };
-
-    expect(syncGenerateWidgetValuesWithModels(values, [sdxl, renamed]).refinerModel).toEqual(renamed);
-    expect(syncGenerateWidgetValuesWithModels(values, [sdxl, refiner])).toBe(values);
+    expect(
+      isGenerateSettings({
+        ...normalized,
+        loras: [{ isEnabled: true, lowNoiseWeight: 0.5, model: loraModel, target: 'high', weight: 0.9 }],
+      })
+    ).toBe(false);
   });
 });

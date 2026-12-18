@@ -40,7 +40,7 @@ The documentation is organized into a file tree structure. It should be very fam
       - lib/ utility functions and shared code
         - components/ reusable, custom components
       - pages/ non-documentation pages
-      - styles/ global styles and themes
+      - styles/ global styles; colors, tabs and buttons follow the app's Classic theme (`plugins/theme-tokens.mjs`)
 </FileTree>
 
 ## Development
@@ -103,6 +103,8 @@ There are 2 main ways to get your development environment set up for documentati
 
 If there's another local server running on port `4321` prior to running this, then use the port specified in the output.
 
+The docs' colors come from the app's theme, `invokeai/frontend/webv2/src/platform/ui/theme/themes.ts`. Saving that file restarts the dev server, so theme changes show up on their own; a change to `plugins/theme-tokens.mjs`, which turns the theme into the docs' tokens, needs a manual restart.
+
 ### Adding Pages
 
 Located within the `src/content/docs/` directory, this is where the documentation pages are stored and organized by category. These categories are file-based and are mirrored to the sidebar navigation.
@@ -132,39 +134,15 @@ For example, if we wanted to document a new feature called "Instant Bananas", we
 
 The way you organize your added pages dictates how the URL structure is generated for your documentation pages. In this example, the url for the `index.md` page would be `https://invoke.ai/features/instant-bananas/`, and the url for the `requirements.mdx` page would be `https://invoke.ai/features/instant-bananas/requirements/`.
 
-If you wish to add a top-level category, then one additional step is required for the category to appear in the sidebar.
+The sidebar is split into topics, such as Get Started, Guide and Models, and each page shows the sidebar of its own topic. `src/config/topics.ts` lists the topics with the label, description, icon and landing page that the topic switcher shows, and `src/config/sidebar.ts` gives each topic its sidebar items, usually a directory to autogenerate from. A new page in an existing directory joins its topic automatically. A new top-level directory needs a topic, or must be added to an existing topic's items, or the build fails with a message naming the page.
 
-Within the `src/config/sidebar.ts` file, you'll need to add a new sidebar category object to the array, since the fine-grained control over top-level categories needs to be a bit more explicit.
-
-```diff lang="js"
-const sidebar = [
+```diff lang="js" title="src/config/sidebar.ts"
+const topicItems = {
   // ...
-  {
-    label: 'Concepts',
-    items: [
-      {
-        autogenerate: { directory: 'concepts' },
-      },
-    ],
-  },
-+  {
-+    label: 'A New Category',
-+    items: [
-+      {
-+        autogenerate: { directory: 'new-category' },
-+      },
-+    ],
-+  },
-  {
-    label: 'Features',
-    items: [
-      {
-        autogenerate: { directory: 'features' },
-      },
-    ],
-  },
+  configure: [{ autogenerate: { directory: 'configuration' } }],
++  'new-topic': [{ autogenerate: { directory: 'new-category' } }],
   // ...
-]
+};
 ```
 
 ### Ordering Pages
@@ -176,6 +154,12 @@ Any leading run of digits followed by a dot counts as a prefix, so avoid names l
 :::note
 If you renumber a file while `pnpm dev` is running, its page can disappear until you restart the dev server or touch the file. Builds are not affected.
 :::
+
+### Moving or Removing Pages
+
+A published URL lives on in search results, bookmarks, forum posts and the app. When you move, rename or remove a page, add a redirect from its old path to the page that now covers it in `src/config/redirects.ts`, pointing at a section (`#anchor`) when only part of a page applies.
+
+`scripts/legacy-urls.txt` lists every path the docs have published at invoke.ai since the MkDocs site. `pnpm check-deploy-output`, run after `pnpm build`, fails when one of them is neither a page nor a redirect, or when a redirect leads to a missing page or section. Add the old paths of pages you move to that list too.
 
 ### Page Metadata
 
@@ -206,29 +190,15 @@ To render the image, you'd just use a relative path in your markdown.
 ![Alt text here](./assets/demonstration.webp)
 ```
 
-### Adding Translations
+### Translations
 
-Currently, the documentation is only available in English. If you wish to add translations for other languages, we've already laid the ground work for you to do so.
+English is the source of truth. The user-facing trees (`start-here/`, `Users Guide/`, `configuration/`, `troubleshooting/` and the home page, listed in `TRANSLATED_DOCS` in `src/config/locales.mjs`) and the interface strings are translated into every locale in this repository, in pull requests like any other change. `development/` and `contributing/` stay English.
 
-Firstly, add a new folder within the `src/content/i18n` directory, and create your translated version of the markdown file into the same path as the original.
+- **Pages.** Translations live in `src/content/docs/<locale>/`, mirroring the English paths. A new page in a translated tree needs a translation in every locale before `pnpm test` passes. A translation changes only prose and keeps the English page's headings in the same order and depth, since its headings keep the English heading ids: `pnpm test` fails one that adds or changes imports, components, `{…}` expressions, links (fragments included), headings or frontmatter other than titles and descriptions.
+- **Interface strings.** Text in components and layouts comes from `src/content/i18n/en.json`. Add a key there and to each `src/content/i18n/<locale>.json`, and read it with `Astro.locals.t('key')`, or with the `Trans` component when the message contains markup such as a link. `pnpm test` fails when the code uses a key `en.json` lacks, `en.json` has a key nothing uses, or a locale lacks a key.
+- **Changing English.** When you change an English page or string that is translated, update its translations in the same pull request if you can, then record that with `pnpm check-translations --mark all <the English file>`. Otherwise leave them: `pnpm check-translations`, which docs CI runs, reports them as stale until someone updates them. Adding, removing or moving a heading always needs the same change in each translation.
 
-For example:
-
-<FileTree>
-  - src/
-    - content/
-      - docs/
-        - start-here/
-          - installation.mdx
-      - i18n/
-        - zh-CN Country code here
-          - start-here/
-            - installation.mdx
-</FileTree>
-
-We recommend simply copy/pasting the file and rewriting the text from there.
-
-Learn more about the intricacies of translating Astro Starlight docs [here](https://starlight.astro.build/guides/i18n).
+The [docs README](https://github.com/invoke-ai/InvokeAI/blob/main/docs/README.md) covers the checks, the staleness workflow and adding a locale.
 
 ## Running a Build
 
@@ -257,7 +227,7 @@ Just like with the dev environment, you can build the docs one of two ways:
     And that's it.
 
     :::tip[Deploy Target]
-      The make command here sets the `DEPLOY_TARGET` environment variable to `custom`, so that the final output matches what you'd expect from the final deployment to https://v7.invoke.ai.
+      The make command here sets the `DEPLOY_TARGET` environment variable to `custom`, so that the final output matches what you'd expect from the final deployment to https://invoke.ai.
 
       If you'd rather set a different deploy target, use the manual method.
     :::
@@ -297,6 +267,20 @@ The Invoke API is always evolving, and quite large. Documenting all this by hand
 
 These files are used for the [YAML Config](/configuration/invokeai-yaml) and [API Development](/development/guides/api-development) pages. If you're adding a feature that changes the yaml config, or the api then make sure to run `pnpm run generate-docs-data` to ensure tests pass, and that the docs are accurate in accordance to your updates.
 
+### App Search Index
+
+The app's command palette searches the docs from a copy of the docs index committed at `invokeai/frontend/webv2/src/workbench/palette/docsSearchIndex.json`. The build serves the index at `/app-search.json` (`src/pages/app-search.json.ts`). It lists the topics outside the Build group, with their labels, descriptions and landing pages, and each of their published pages, with its title, description, topic, and h2 and h3 headings. Developer and contributor pages are left out.
+
+Resync the copy whenever a change reaches the index: adding, removing, moving or renaming a page; changing a page's title, description, `draft` or `pagefind` frontmatter; adding, removing or renaming an h2 or h3 heading; or changing a topic in `src/config/topics.ts`. Rebuild, copy the index into the app, and commit the result:
+
+```sh
+cd docs
+pnpm build
+pnpm run sync-app-search-index
+```
+
+`pnpm run check-app-search-index` fails when the committed copy no longer matches a build.
+
 ## Testing
 
 The docs contain tests for the following:
@@ -304,14 +288,16 @@ The docs contain tests for the following:
 | Test | Description | Runs on... |
 | -- | -- | -- |
 | Link Checker | Checks for invalid, malformed or misdirected internal link URLs | Dev Server, Build, Deploy |
-| Verify Deployment Output | Check to ensure the asset and page paths have the expected base paths dependent on deploy targets | Build, Deploy |
+| Verify Deployment Output | Check to ensure the asset and page paths have the expected base paths dependent on deploy targets, that every legacy URL still resolves, and that every redirect leads to a built page and section | Build, Deploy |
 | Check Docs Data | Checks to ensure the generated files are accurate | Deploy |
+| Check App Search Index | Checks that the app's copy of the docs search index matches the build | Deploy |
+| Translation Checks | Checks that translated pages and interface strings add no code, markup or links and keep their placeholders (`src/lib/translation-checks.mjs`, part of `pnpm test`) | Deploy |
 
 ## GitHub Actions
 
 Once you've submitted your updated docs, either via pull request or a main push to your own fork, the `deploy-docs` action will run.
 
-The `deploy-docs` action will install the necessary dependencies, run a build and test it. Pushes to `main` then publish the site to https://v7.invoke.ai, served by GitHub Pages from the `invoke-ai/docs-v7` repository. The v6 documentation at https://invoke.ai is built and deployed from the `v6-bugfixes` branch. Any failing deployments will require fixing before deploying.
+The `deploy-docs` action will install the necessary dependencies, run a build and test it. Pushes to `main` then publish the site to https://invoke.ai, served by GitHub Pages from the `invoke-ai/docs-v7` repository. The v6 documentation at https://v6.invoke.ai is built and deployed from the `v6-bugfixes` branch. The old v7.invoke.ai address redirects to the same path on https://invoke.ai. Any failing deployments will require fixing before deploying.
 
 ## Troubleshooting
 
@@ -319,6 +305,6 @@ The `deploy-docs` action will install the necessary dependencies, run a build an
 
 This commonly happens when the base path and the deploy target are mismatched, check those first and then run your build again.
 
-#### Redirects aren't working on the production deployment, but they work locally, why?
+#### Why does a redirect answer with `200` instead of `301`?
 
-Because GitHub Pages' SSR environment is lackluster, and thus doesn't handle backend redirects. We included a redirects configuration just in case GitHub ever grows a conscience, or if the docs ever get deployed someplace else.
+GitHub Pages has no way to configure redirects. For each redirect in `src/config/redirects.ts`, the build writes a small page at the old path that forwards at once (`<meta http-equiv="refresh" content="0;url=…">`) and names the new page as canonical. Browsers follow it immediately, and Google's guidance treats an instant meta refresh like a permanent redirect.

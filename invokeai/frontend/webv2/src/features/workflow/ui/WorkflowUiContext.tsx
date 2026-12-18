@@ -1,7 +1,8 @@
 import type { GalleryItemRef } from '@features/gallery/contracts';
-import type { ForLoopValidationReason } from '@features/workflow/core/forLoops';
 import type { ProjectGraphState, ProjectWorkflowEntry, ProjectWorkflowSource } from '@features/workflow/core/types';
-import type { WorkflowLibrarySort } from '@features/workflow/data/libraryBrowseStore';
+import type { WorkflowLibrarySort, WorkflowLibrarySortDirection } from '@features/workflow/data/libraryBrowseStore';
+import type { WorkflowLibraryCardSize } from '@features/workflow/ui/library/workflowThumbnail';
+import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { WorkbenchThemeId } from '@theme/themes';
 import type { ComponentType, ReactNode } from 'react';
 
@@ -19,13 +20,18 @@ import type {
 /** How workflow thumbnails sit in their 3:2 box: cropped to fill it, or letterboxed whole. */
 export type WorkflowThumbnailFit = 'cover' | 'contain';
 
+export type WorkflowLibraryLayout = 'grid' | 'list';
+
 export interface WorkflowPreferences {
   reduceMotion: boolean;
   themeId: WorkbenchThemeId;
   workflowEdgeStyle: 'curved' | 'square';
   workflowEdgesBehindNodes: boolean;
   workflowGroupNodesByCategory: boolean;
+  workflowLibraryCardSize: WorkflowLibraryCardSize;
+  workflowLibraryLayout: WorkflowLibraryLayout;
   workflowLibrarySort: WorkflowLibrarySort;
+  workflowLibrarySortDirection: WorkflowLibrarySortDirection;
   workflowLibraryThumbnailFit: WorkflowThumbnailFit;
   workflowShowMinimap: boolean;
   workflowSnapToGrid: boolean;
@@ -42,7 +48,9 @@ export interface WorkflowProjectPersistence {
 }
 
 export interface WorkflowProjectSnapshot {
-  galleryValues: Record<string, unknown>;
+  /** The board Auto board fields take now; null or `none` is Uncategorized. Invoke's readiness reads the same one. */
+  autoBoardId: string | null;
+  galleryValues: ResolvedValues;
   id: string;
   isWorkflowRunning: boolean;
   /** The active workflow's editable document. */
@@ -70,10 +78,6 @@ export interface WorkflowReadPort<Snapshot> {
 }
 
 export interface WorkflowGraphPreviewPort {
-  getRoute(
-    sourceId?: WorkflowInvocationSourceId
-  ): { canInvoke: boolean; label: string; validationMessage?: string | ForLoopValidationReason } | null;
-  invoke(sourceId?: WorkflowInvocationSourceId): Promise<boolean>;
   focusSource(sourceId?: WorkflowInvocationSourceId): void; // reveal the source's widget (provenance links)
   openWorkflowEditor(): void; // reveal the workflow editor widget
   /** Forks a document into a fresh project; a library source travels with it so the copy can update its template. */
@@ -93,7 +97,16 @@ export interface WorkflowUiAdapter {
   getProjectGraph(): ProjectGraphState;
   /** Saves the library's account-bound display choices. */
   setLibraryPreferences(
-    patch: Partial<Pick<WorkflowPreferences, 'workflowLibrarySort' | 'workflowLibraryThumbnailFit'>>
+    patch: Partial<
+      Pick<
+        WorkflowPreferences,
+        | 'workflowLibraryCardSize'
+        | 'workflowLibraryLayout'
+        | 'workflowLibrarySort'
+        | 'workflowLibrarySortDirection'
+        | 'workflowLibraryThumbnailFit'
+      >
+    >
   ): void;
   notifications: {
     error(title: string, message?: string): void;
@@ -196,8 +209,7 @@ export const useWorkflowPersistenceSelector = <Selected,>(
   return useExternalStoreSelector(persistence.subscribe, persistence.getSnapshot, selector, isEqual);
 };
 
-/** A node's execution state, only while the tracked run originated from the workflow this editor shows. */
-export const useWorkflowNodeExecutionState = (nodeId: string): WorkflowNodeExecutionState | null => {
+const useNodeExecutionSource = (nodeId: string) => {
   const { nodeExecution, project } = useWorkflowUi();
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -210,12 +222,28 @@ export const useWorkflowNodeExecutionState = (nodeId: string): WorkflowNodeExecu
     },
     [nodeExecution, nodeId, project]
   );
-  const getSnapshot = useCallback(() => {
+  const getSnapshot = useCallback((): WorkflowNodeExecutionState | null => {
     const origin = nodeExecution.getOrigin();
     const snapshot = project.getSnapshot();
     return origin && origin.projectId === snapshot.id && origin.workflowId === snapshot.activeWorkflowId
       ? nodeExecution.get(nodeId)
       : null;
   }, [nodeExecution, nodeId, project]);
+  return { getSnapshot, subscribe };
+};
+
+/** A node's execution state, only while the tracked run originated from the workflow this editor shows. */
+export const useWorkflowNodeExecutionState = (nodeId: string): WorkflowNodeExecutionState | null => {
+  const { getSnapshot, subscribe } = useNodeExecutionSource(nodeId);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+};
+
+/** One part of a node's execution state, so progress ticks render only the components that show progress. */
+export const useWorkflowNodeExecutionSelector = <Selected,>(
+  nodeId: string,
+  selector: (execution: WorkflowNodeExecutionState | null) => Selected,
+  isEqual?: EqualityFn<Selected>
+): Selected => {
+  const { getSnapshot, subscribe } = useNodeExecutionSource(nodeId);
+  return useExternalStoreSelector(subscribe, getSnapshot, selector, isEqual);
 };

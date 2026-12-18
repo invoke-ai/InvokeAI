@@ -1,20 +1,20 @@
 /**
- * Sync only for Canvas sources: then the canvas frame and Generate's size are one frame-size model. Bbox edits keep
- * the exact footprint and derive model-grid processing dimensions; Generate edits resize the frame around its centre,
- * the anchor every size path uses. The aspect lock is Generate's own (`aspectRatioIsLocked`), and the Frame tool
- * follows it: a frame edit under the lock keeps the locked ratio, one that changes the ratio carries the lock to the
- * new ratio, and a free edit leaves the ratio free (it never reads as a preset the person did not pick).
- * A frame resize this sync makes goes through the canvas's undo history when a canvas engine is open, so undoing it
- * restores both sides; otherwise it is a `system` write. The Custom render size follows the locked ratio. Capability
- * changes retrigger reconciliation; update the expected snapshot before dispatch and guard re-entry.
+ * Sync only for Canvas sources. Bbox edits keep the exact footprint; Generate edits resize the frame around its centre.
+ * A sync resize goes through canvas undo when an engine is open. Update the expected snapshot before dispatch.
  */
 
 import type { AspectRatioId, CanvasScaleMethod, GenerateModelConfig, PidMode } from '@features/generation/contracts';
 import type { CanvasDocumentContractV3 } from '@workbench/canvas-engine/api';
 import type { WorkbenchState } from '@workbench/projectContracts';
 
-import { subscribeArchitectureCapabilities } from '@features/generation/runtime';
-import { clampDimension, deriveAspectRatioId, getGenerationDimensions } from '@features/generation/settings';
+import {
+  clampDimension,
+  deriveAspectRatioId,
+  fitDimensions,
+  getDimensionMax,
+  getGenerationDimensions,
+} from '@features/generation/settings';
+import { subscribeArchitectureCapabilities } from '@features/models/architecturesStore';
 
 import type { WorkbenchCommands } from './workbenchStore';
 
@@ -29,16 +29,15 @@ import { getProjectWidgetValues } from './widgetState';
 
 type Bbox = CanvasDocumentContractV3['bbox'];
 
-/** The last-synced width/height on both sides, used to detect which side changed. */
 export interface CanvasDimsSnapshot {
   bboxWidth: number;
   bboxHeight: number;
   dimsWidth: number;
   dimsHeight: number;
   grid: number;
+  max: number;
 }
 
-/** Generate's aspect fields: the one aspect lock the frame and the Size section share. */
 export interface CanvasDimsAspect {
   aspectRatioId: AspectRatioId;
   aspectRatioIsLocked: boolean;
@@ -53,31 +52,20 @@ const RATIO_TOLERANCE = 0.01;
 export interface CanvasDimsReconcileInput {
   /** The current generation frame, or `null` when the sync should stay inert (no canvas mode). */
   bbox: Bbox | null;
-  /** The current committed generate width/height. */
   dims: { width: number; height: number };
-  /** The current aspect lock; free when absent. */
   aspect?: CanvasDimsAspect;
-  /** The bbox/generate snapping grid (model-derived; identical on both sides). */
   grid: number;
-  /** The last snapshot this sync wrote/observed, or `null` on first run / after a reset. */
+  /** The architecture's largest side. */
+  max: number;
   prev: CanvasDimsSnapshot | null;
 }
 
 export type CanvasDimsReconcileResult =
   | { kind: 'none' }
-  /**
-   * The frame decides: snapped processing dimensions, plus the aspect fields when the frame's ratio is not the locked
-   * one (a locked frame of another ratio moves the lock to it; an unlocked one stays free).
-   */
   | ({ kind: 'patch-dims'; width: number; height: number } & Partial<CanvasDimsAspect>)
-  /** Resize the bbox to the (grid-snapped) generate dims around its centre. */
   | { kind: 'set-bbox'; bbox: Bbox };
 
-/**
- * The aspect fields a frame of `width`×`height` leaves Generate with; none when they already describe it. Only the
- * person's own lock (a chosen preset or the lock button, `aspectRatioIsLocked`) holds on the canvas: a preset label a
- * size alone implied (a new project's 1:1, a recalled size) would otherwise lock the frame nobody locked.
- */
+/** Only the person's own lock holds on the canvas, never a preset label a size alone implied. */
 const aspectForFrame = (aspect: CanvasDimsAspect, width: number, height: number): Partial<CanvasDimsAspect> => {
   const ratio = height > 0 ? width / height : 1;
   if (!aspect.aspectRatioIsLocked) {
@@ -97,24 +85,24 @@ const aspectForFrame = (aspect: CanvasDimsAspect, width: number, height: number)
 const createSnapshot = (
   bbox: Pick<Bbox, 'width' | 'height'>,
   dims: { width: number; height: number },
-  grid: number
+  grid: number,
+  max: number
 ): CanvasDimsSnapshot => ({
   bboxHeight: bbox.height,
   bboxWidth: bbox.width,
   dimsHeight: dims.height,
   dimsWidth: dims.width,
   grid,
+  max,
 });
 
-/**
- * The changed side wins; bbox wins on first run or simultaneous changes. Write model-grid dimensions without
- * changing its exact footprint, and skip already-consistent state.
- */
+/** The changed side wins; bbox wins on first run, simultaneous changes, or when the model's grid or maximum changes. */
 export const reconcileCanvasDims = ({
   aspect = FREE_ASPECT,
   bbox,
   dims,
   grid,
+  max,
   prev,
 }: CanvasDimsReconcileInput): CanvasDimsReconcileResult => {
   if (!bbox) {
@@ -122,17 +110,16 @@ export const reconcileCanvasDims = ({
   }
 
   const bboxIsOnGrid = bbox.width % grid === 0 && bbox.height % grid === 0;
-  const gridChanged = prev && prev.grid !== grid;
+  const limitsChanged = prev && (prev.grid !== grid || prev.max !== max);
 
-  if (bboxIsOnGrid && !gridChanged && bbox.width === dims.width && bbox.height === dims.height) {
+  if (bboxIsOnGrid && !limitsChanged && bbox.width === dims.width && bbox.height === dims.height) {
     return { kind: 'none' };
   }
 
-  const bboxChanged = !prev || gridChanged || prev.bboxWidth !== bbox.width || prev.bboxHeight !== bbox.height;
+  const bboxChanged = !prev || limitsChanged || prev.bboxWidth !== bbox.width || prev.bboxHeight !== bbox.height;
 
   if (bboxChanged) {
-    const width = clampDimension(bbox.width, grid);
-    const height = clampDimension(bbox.height, grid);
+    const { height, width } = fitDimensions(bbox, grid, max);
 
     return { ...aspectForFrame(aspect, bbox.width, bbox.height), height, kind: 'patch-dims', width };
   }
@@ -140,8 +127,8 @@ export const reconcileCanvasDims = ({
   const dimsChanged = prev!.dimsWidth !== dims.width || prev!.dimsHeight !== dims.height;
 
   if (dimsChanged) {
-    const width = clampDimension(dims.width, grid);
-    const height = clampDimension(dims.height, grid);
+    const width = clampDimension(dims.width, grid, max);
+    const height = clampDimension(dims.height, grid, max);
 
     if (width === bbox.width && height === bbox.height) {
       return { kind: 'none' };
@@ -153,7 +140,6 @@ export const reconcileCanvasDims = ({
   return { kind: 'none' };
 };
 
-/** The minimal workbench store surface the sync depends on. */
 export interface CanvasDimsSyncStore {
   commands: {
     canvas: Pick<WorkbenchCommands['canvas'], 'apply'>;
@@ -168,10 +154,6 @@ export interface CanvasDimsSync {
   dispose(): void;
 }
 
-/**
- * Records a frame resize as an undoable canvas step when the project's canvas engine is open (true), so canvas undo
- * puts the frame, and through this sync Generate's size, back; false leaves it to a `system` write.
- */
 export type CanvasFrameCommit = (projectId: string, from: Bbox, to: Bbox) => boolean;
 
 const readFiniteDimension = (values: Record<string, unknown>, key: 'width' | 'height'): number | null => {
@@ -208,7 +190,6 @@ export const createCanvasDimsSync = (
 ): CanvasDimsSync => {
   let prev: CanvasDimsSnapshot | null = null;
   let lastProjectId: string | null = null;
-  /** What the render size last saw of the active canvas project; null until it has seen one. */
   let renderPrev: {
     isExplicitlyLocked: boolean;
     method: CanvasScaleMethod;
@@ -217,7 +198,6 @@ export const createCanvasDimsSync = (
   } | null = null;
   let isSyncing = false;
 
-  /** Reconcile the frame with Generate's size. */
   const syncFrame = (): void => {
     const state = store.getState();
     const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
@@ -250,8 +230,7 @@ export const createCanvasDimsSync = (
     const bbox = project.canvas.document.bbox;
     const grid = resolveModelGrid(readModelBase(generateValues), readModelVariant(generateValues));
 
-    // Wait for backend capabilities before persisting dimensions; a fallback grid may be invalid for this
-    // architecture.
+    // Wait for backend capabilities before persisting dimensions; a fallback grid may be invalid for this architecture.
     if (grid === null) {
       prev = null;
       return;
@@ -266,23 +245,31 @@ export const createCanvasDimsSync = (
           ? generateValues.aspectRatioValue
           : 1,
     };
-    const result = reconcileCanvasDims({ aspect, bbox, dims: { height, width }, grid, prev });
+    const max = getDimensionMax(readModelBase(generateValues) ?? '', readModelVariant(generateValues));
+    const result = reconcileCanvasDims({
+      aspect,
+      bbox,
+      dims: { height, width },
+      grid,
+      max,
+      prev,
+    });
     const projectId = project.id;
 
     switch (result.kind) {
       case 'none': {
-        prev = createSnapshot(bbox, { height, width }, grid);
+        prev = createSnapshot(bbox, { height, width }, grid, max);
         return;
       }
       case 'patch-dims': {
         const { kind: _, ...patch } = result;
-        prev = createSnapshot(bbox, result, grid);
+        prev = createSnapshot(bbox, result, grid, max);
         store.commands.generation.patchSettings(patch, projectId, 'system');
         return;
       }
       case 'set-bbox': {
         const nextBbox = result.bbox;
-        prev = createSnapshot(nextBbox, nextBbox, grid);
+        prev = createSnapshot(nextBbox, nextBbox, grid, max);
         if (!commitFrame(projectId, bbox, nextBbox)) {
           store.commands.canvas.apply(projectId, { bbox: nextBbox, type: 'setCanvasBbox' }, 'system');
         }
@@ -316,7 +303,6 @@ export const createCanvasDimsSync = (
     const base = readModelBase(generateValues);
     const variant = readModelVariant(generateValues);
 
-    // Hold the change until the architecture answers, as the frame does: a fallback grid may be invalid for it.
     if (resolveModelGrid(base, variant) === null) {
       return;
     }
@@ -335,7 +321,6 @@ export const createCanvasDimsSync = (
       (previous.ratio === ratio &&
         previous.method === 'manual' &&
         (previous.isExplicitlyLocked || !isExplicitlyLocked)) ||
-      // Without a size of its own, manual renders at the frame, which already holds the ratio.
       (scaling.width === null && scaling.height === null)
     ) {
       return;
@@ -343,11 +328,12 @@ export const createCanvasDimsSync = (
 
     const { bbox } = project.canvas.document;
     const model = base ? { base, type: readModelType(generateValues), variant } : undefined;
-    const { grid } = getGenerationDimensions(model, (generateValues.pidMode as PidMode | undefined) ?? 'off');
+    const { grid, max } = getGenerationDimensions(model, (generateValues.pidMode as PidMode | undefined) ?? 'off');
     const fitted = fitCanvasScalingToRatio(
       { height: scaling.height ?? bbox.height, width: scaling.width ?? bbox.width },
       ratio,
-      grid
+      grid,
+      max
     );
 
     if (fitted) {
@@ -380,7 +366,6 @@ export const createCanvasDimsSync = (
   // Capability arrival may not change workbench state, so subscribe directly to retry the gated reconciliation.
   const unsubscribeCapabilities = subscribeArchitectureCapabilities(handleChange);
 
-  // Seed from the current state so an already-canvas project reconciles on mount.
   handleChange();
 
   return {

@@ -9,17 +9,25 @@ asserts nothing about the encoding.
 These are mirrors of what ComfyUI's exporters emit, and each docstring says which part of the
 producer it is mirroring. Nothing here imports a loader: a payload is what arrives on disk, and the
 question of what a loader does with it belongs to the caller.
+
+The one exception is the fused-qkv builders at the end (``fused_ggml``, ``fused_sdnq``): they build the
+loader-side wrappers (``GGMLTensor``, ``SDNQTensor``) a checkpoint reader hands over, because the
+questions asked of them are about those wrappers' storage, and that is not on disk.
 """
 
 import json
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
+import gguf
 import numpy as np
 import torch
 
 from invokeai.backend.quantization.block_scale_tiles import check_tile_layout
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, build_regular_hadamard
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
 
 # e4m3's largest finite magnitude. A per-tensor scaled-fp8 export divides by this, so that the
 # largest weight lands on the top code rather than at infinity.
@@ -163,6 +171,17 @@ def quantize_scaled_fp8(weight: torch.Tensor) -> ScaledFp8Payload:
     return ScaledFp8Payload(codes, scale, codes.float() * scale)
 
 
+def quantize_per_row_fp8(weight: torch.Tensor) -> ScaledFp8Payload:
+    """Mirror of Black Forest Labs' ``fp8r`` export: e4m3 codes and one float32 scale per output row, ``[out]``.
+
+    The export's manifest states the convention, ``weight.float() * weight_scale[:, None]``. A 1-D scale broadcast
+    the default way scales the input columns instead, which a square layer does not reveal by its shape.
+    """
+    scale = (weight.abs().amax(dim=1) / FP8_E4M3_MAX).to(torch.float32)
+    codes = (weight / scale[:, None]).to(torch.float8_e4m3fn)
+    return ScaledFp8Payload(codes, scale, codes.float() * scale[:, None])
+
+
 def nvfp4_codes(positive: torch.Tensor) -> torch.Tensor:
     """Codes for a layer of exactly +1.0 and -1.0 in E2M1, one per element of ``positive``."""
     return torch.where(positive, NVFP4_CODE_PLUS_ONE, NVFP4_CODE_MINUS_ONE).to(torch.uint8)
@@ -205,6 +224,30 @@ def nvfp4_signed_tensors(path: str, positive: torch.Tensor) -> tuple[dict[str, t
     return tensors, torch.where(positive, 0.5, -0.5)
 
 
+def nvfp4_modelopt_tensors(
+    path: str, codes: torch.Tensor, *, grid: torch.Tensor, global_scale: float
+) -> dict[str, torch.Tensor]:
+    """One nvfp4 layer as NVIDIA ModelOpt writes it: Black Forest Labs' FLUX.3 ``variants/nvfp4`` file.
+
+    The tensors and names of :func:`nvfp4_tensors`, laid out the other way on both counts that matter: element ``2j``
+    is the *lower* nibble, and the block-scale grid is row-major, ``grid[m, k]`` scaling elements ``16k`` to
+    ``16k + 15`` of row ``m``. Both were read off BFL's file against Comfy-Org's repack of it. Since nothing here is
+    tiled, :func:`nvfp4_weight` states what such a layer means without restating any permutation.
+    """
+    return {
+        f"{path}.weight": (codes[:, 1::2] << 4) | codes[:, 0::2],
+        f"{path}.weight_scale": grid.to(torch.float8_e4m3fn),
+        f"{path}.weight_scale_2": torch.tensor(global_scale),
+    }
+
+
+def nvfp4_weight(positive: torch.Tensor, grid: torch.Tensor, global_scale: float) -> torch.Tensor:
+    """What a layer of :func:`nvfp4_codes` means under a row-major ``grid``: +-1 times its block's scale times the
+    global scale. Exact in float32 when the scales are powers of two. For ComfyUI's layout, store the grid as
+    ``stored_layout(grid)``."""
+    return torch.where(positive, 1.0, -1.0) * grid.repeat_interleave(16, dim=1) * global_scale
+
+
 def stored_layout(grid: torch.Tensor) -> torch.Tensor:
     """Lay a row-major grid out the way checkpoints store it.
 
@@ -214,10 +257,11 @@ def stored_layout(grid: torch.Tensor) -> torch.Tensor:
     """
     rows, blocks = grid.shape
     flat = torch.full((rows * blocks,), float("nan"), dtype=grid.dtype)
-    for m in range(rows):
-        for k in range(blocks):
-            position = ((((m // 128) * (blocks // 4) + k // 4) * 32 + m % 32) * 4 + (m % 128) // 32) * 4 + k % 4
-            flat[position] = grid[m, k]
+    # The formula over every (m, k) at once rather than in a Python loop, which a model-sized fixture would wait on.
+    m = torch.arange(rows).unsqueeze(1)
+    k = torch.arange(blocks).unsqueeze(0)
+    position = ((((m // 128) * (blocks // 4) + k // 4) * 32 + m % 32) * 4 + (m % 128) // 32) * 4 + k % 4
+    flat[position.flatten()] = grid.flatten()
     return flat.reshape(rows, blocks)
 
 
@@ -335,3 +379,78 @@ def write_gguf(
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
     writer.close()
+
+
+# A fused qkv weight: three parts of four rows; one Q4_K super-block wide, a whole number of 32-wide groups.
+FUSED_ROWS = 12
+FUSED_COLS = 256
+
+
+def fused_ggml(qtype: gguf.GGMLQuantizationType, compute_dtype: torch.dtype = torch.float32) -> GGMLTensor:
+    """A fused qkv weight of ``FUSED_ROWS`` x ``FUSED_COLS`` as `gguf_sd_loader` hands it over."""
+    rng = np.random.default_rng(0)
+    if qtype is gguf.GGMLQuantizationType.Q4_K:
+        packed = random_q4_k((FUSED_ROWS, FUSED_COLS), rng)
+    elif qtype is gguf.GGMLQuantizationType.Q8_0:
+        packed = gguf.quants.quantize(rng.standard_normal((FUSED_ROWS, FUSED_COLS)).astype(np.float32), qtype)
+    elif qtype is gguf.GGMLQuantizationType.BF16:
+        # As `gguf_sd_loader` hands it over: raw bytes, two per element.
+        values = torch.from_numpy(rng.standard_normal((FUSED_ROWS, FUSED_COLS)).astype(np.float32)).bfloat16()
+        packed = values.view(torch.uint8).numpy()
+    else:
+        dtype = {gguf.GGMLQuantizationType.F16: np.float16, gguf.GGMLQuantizationType.F32: np.float32}[qtype]
+        packed = rng.standard_normal((FUSED_ROWS, FUSED_COLS)).astype(dtype)
+    return GGMLTensor(torch.from_numpy(packed), qtype, torch.Size((FUSED_ROWS, FUSED_COLS)), compute_dtype)
+
+
+def fused_sdnq(kind: str, *, svd: bool = False) -> SDNQTensor:
+    """A fused qkv weight of ``FUSED_ROWS`` x ``FUSED_COLS`` in one of the SDNQ layouts, seeded."""
+    gen = torch.Generator().manual_seed(0)
+    zero_point = None
+    group_size = None
+    if kind in ("int8_sym_channel", "int8_sym_tensor", "int8_asym"):
+        data = torch.randint(-127, 128, (FUSED_ROWS, FUSED_COLS), dtype=torch.int8, generator=gen)
+        scale = (
+            torch.rand(1, generator=gen) + 0.1
+            if kind == "int8_sym_tensor"
+            else torch.rand(FUSED_ROWS, 1, generator=gen) + 0.1
+        )
+        qtype = SDNQQuantizationType.INT8_SYM
+        if kind == "int8_asym":
+            qtype = SDNQQuantizationType.INT8_ASYM
+            zero_point = torch.randn(FUSED_ROWS, 1, generator=gen)
+    elif kind in ("uint4_2d", "uint4_flat"):
+        data = torch.randint(0, 256, (FUSED_ROWS, FUSED_COLS // 2), dtype=torch.uint8, generator=gen)
+        data = data.reshape(-1) if kind == "uint4_flat" else data
+        group_size = 32
+        scale = torch.rand(FUSED_ROWS, FUSED_COLS // group_size, 1, generator=gen) + 0.1
+        zero_point = torch.randn(FUSED_ROWS, FUSED_COLS // group_size, 1, generator=gen)
+        qtype = SDNQQuantizationType.UINT4_ASYM
+    else:  # int5: eight values in five bytes, one (blocks, 5) row per eight inputs
+        data = torch.randint(0, 256, (FUSED_ROWS * FUSED_COLS // 8, 5), dtype=torch.uint8, generator=gen)
+        group_size = 32
+        scale = torch.rand(FUSED_ROWS, FUSED_COLS // group_size, 1, generator=gen) + 0.1
+        zero_point = torch.randn(FUSED_ROWS, FUSED_COLS // group_size, 1, generator=gen)
+        qtype = SDNQQuantizationType.INT5_ASYM
+    return SDNQTensor(
+        data=data,
+        quantization_type=qtype,
+        tensor_shape=torch.Size((FUSED_ROWS, FUSED_COLS)),
+        compute_dtype=torch.float32,
+        scale=scale,
+        zero_point=zero_point,
+        svd_up=torch.randn(FUSED_ROWS, 3, generator=gen) if svd else None,
+        svd_down=torch.randn(3, FUSED_COLS, generator=gen) if svd else None,
+        group_size=group_size,
+    )
+
+
+def unique_storage_bytes(tensors: list[torch.Tensor]) -> int:
+    """Bytes of distinct backing storage held by ``tensors``; views of one storage count once."""
+    storages: dict[int, int] = {}
+    for tensor in tensors:
+        backing = tensor.storage_tensors() if isinstance(tensor, SDNQTensor) else (tensor,)
+        for t in backing:
+            t = t.quantized_data if isinstance(t, GGMLTensor) else t
+            storages[t.untyped_storage().data_ptr()] = t.untyped_storage().nbytes()
+    return sum(storages.values())

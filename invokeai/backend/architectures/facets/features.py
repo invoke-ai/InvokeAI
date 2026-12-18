@@ -29,8 +29,10 @@ ControlKind = Literal[
     "qwen_image_control",
     "flux2_control",
 ]
-"""A kind names the graph node webv2 compiles a control layer to, so an architecture with its own control node
-is its own kind -- the Z-Image, Qwen-Image and FLUX.2 Fun branches are the same design and still three kinds."""
+"""A kind is what a control layer's model is, and webv2 compiles each kind to a graph node. A control design of one
+architecture is its own kind -- the Z-Image, Qwen-Image and FLUX.2 Fun branches are the same design and still three
+kinds. `controlnet` and `control_lora` are model types several architectures have, each with its own node, which
+webv2 picks by base."""
 
 SchedulerSet = Literal["standard", "flow", "flow-no-lcm", "anima"]
 """Which family of schedulers to offer. `None` means the architecture drives its own and offers no
@@ -74,6 +76,14 @@ class FeaturesFacet(Facet):
     `DefaultSettingsFacet.by_variant`. A variant that is not named, or a model whose variant is not
     known, gets `dimension_grid`; `None` is not a key, because the base value is already the
     fallback."""
+
+    max_dimension: int = 4096
+    """The largest width or height, in pixels, the architecture's denoise node accepts.
+
+    webv2 clamps every dimension input to it. Pinned to the `le` on the denoise node's width and
+    height where the node has one, and the default 4096 where it has none: a test asserts both, so
+    an architecture that raises this must bound its node too. Must be a multiple of `dimension_grid`
+    and of every `dimension_grid_by_variant` value, or the largest offered size would be off-grid."""
 
     guidance_label: Literal["CFG", "Guidance"] = "CFG"
     """What to call the slider. FLUX-family models expose a distilled guidance embedding rather than
@@ -123,13 +133,16 @@ class FeaturesFacet(Facet):
     reference_images_require_variant: str | None = None
     """The one variant that accepts reference images, where a base alone cannot answer: Qwen-Image
     takes them only as `edit`, Anima only on its Qwen3-conditioned releases."""
-    reference_images_require_format: str | None = None
-    """The one format that accepts reference images: Qwen-Image-2.1 reads them only as a Diffusers
-    pipeline, whose encoder is the only one that keeps the vision tower."""
+    reference_images_require_vision_tower: bool = False
+    """Reference images are read by the Qwen3-VL vision tower: the effective encoder must carry one. Qwen-Image-2.1
+    gets it from a Diffusers pipeline's own encoder or a safetensors Qwen3-VL encoder; a GGUF encoder has none of its
+    own and takes the llama.cpp mmproj file as a separate vision tower model.
+    The frontend's encoder filter for this flag is Qwen3-VL 8B, Qwen-Image-2.1's; another base that sets it with a
+    different encoder needs its own filter there."""
 
     supports_regional_guidance: bool = False
     regional_negative: bool = False
-    """Regional *negative* prompts, which only the SD family has."""
+    """Whether regional negative conditionings retain their spatial masks."""
 
     clip_skip_max: int | None = None
     supports_seamless: bool = False
@@ -145,6 +158,14 @@ class FeaturesFacet(Facet):
                 "DefaultSettingsFacet.by_variant, it has no fallback entry: `dimension_grid` is the "
                 "answer for every variant not named here, and a None key would be dead weight."
             )
+
+        if self.max_dimension <= 0:
+            raise ValueError(f"FeaturesFacet.max_dimension must be positive, got {self.max_dimension}.")
+        for grid in (self.dimension_grid, *self.dimension_grid_by_variant.values()):
+            if self.max_dimension % grid:
+                raise ValueError(
+                    f"FeaturesFacet.max_dimension={self.max_dimension} is not a multiple of the dimension grid {grid}."
+                )
 
         if None in self.scheduler_set_by_variant:
             raise ValueError(

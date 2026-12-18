@@ -1,4 +1,5 @@
 export * from './capabilities';
+export { getUserLabel } from './core/schemas';
 export {
   AuthSessionUnavailableError,
   completeAdminSetup,
@@ -31,10 +32,8 @@ export {
   type UserDTO,
   type UserUpdateRequest,
 } from './data/api';
-export { AccountMenu } from './ui/AccountMenu';
-export { AccountMenuSection, AccountProfileDialog, useHasAccountSection } from './ui/AccountMenuSection';
+export { AccountMenu, useHasAccountMenu } from './ui/AccountMenu';
 export { AuthUnavailableScreen } from './ui/AuthUnavailableScreen';
 export { SessionExpiryNotice } from './ui/SessionExpiryNotice';
 export { LoginScreen, readLoginReturnPath } from './ui/LoginScreen';
 export { SetupScreen } from './ui/SetupScreen';
-export { UsersPage } from './ui/UsersPage';

@@ -28,13 +28,18 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { galleryImageUrls } from '@features/gallery/utility';
-import { isModelFromRepo } from '@features/generation/core/baseGenerationPolicies';
+import { isSuggestedExpandPromptModel } from '@features/generation/core/baseGenerationPolicies';
+import { servesAsType } from '@features/generation/core/componentCompatibility';
 import { filterPromptHistory } from '@features/generation/core/promptHistory';
 import { resolveSelectedSystemPromptId } from '@features/generation/core/systemPrompts';
 import { llmTaskProgressStore } from '@features/generation/data/llmTaskProgress';
 import { expandPrompt, imageToPrompt } from '@features/generation/data/promptUtilities';
 import { getGeneratePromptUndoKey } from '@features/generation/ui/generateUndo';
-import { GenerationModelSelect as ModelSelect, useGenerationUi } from '@features/generation/ui/GenerationUiContext';
+import {
+  GenerationModelSelect as ModelSelect,
+  useGenerationUi,
+  useSelectedGalleryImage,
+} from '@features/generation/ui/GenerationUiContext';
 import { DynamicPromptsButton } from '@features/generation/ui/promptFields/DynamicPromptsButton';
 import { LLMTaskProgressDisplay } from '@features/generation/ui/promptFields/LLMTaskProgressDisplay';
 import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
@@ -57,22 +62,11 @@ import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
-import {
-  ArrowUpLeftIcon,
-  EyeIcon,
-  EyeOffIcon,
-  HistoryIcon,
-  ImageUpIcon,
-  PencilSparklesIcon,
-  PlusIcon,
-  TrashIcon,
-} from 'lucide-react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { ArrowUpLeftIcon, HistoryIcon, ImageUpIcon, PencilSparklesIcon, PlusIcon, TrashIcon } from 'lucide-react';
+import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const POPOVER_POSITIONING_BOTTOM_END = { placement: 'bottom-end' } as const;
-/** Beside the trigger, so the prompt the request rewrites stays in view while it runs. */
-const POPOVER_POSITIONING_BESIDE = { placement: 'right-start' } as const;
 const TEXT_LLM_MODEL_TYPES = ['text_llm'];
 const LLAVA_MODEL_TYPES = ['llava_onevision'];
 /** Keep triggers available so missing-model states can explain recovery. */
@@ -106,10 +100,7 @@ const getFirstModelByName = (models: readonly ModelConfig[]): ModelConfig | null
     null
   );
 
-/**
- * The picked model when it is still installed, else the suggested one, else the first listed. A pick is saved
- * to the surface when it keeps one, and only when it differs from what is saved.
- */
+/** Picked if still installed, else suggested, else first listed; saved only when it differs from the saved pick. */
 const usePromptModelPick = ({
   candidates,
   onSave,
@@ -144,32 +135,34 @@ const usePromptModelPick = ({
 };
 
 export interface PromptTemplateState {
-  /** The applied template, or null when none is. */
   active: PromptTemplateSnapshot | null;
-  /** Whether the box is showing the merged result rather than the authored text. */
   isViewMode: boolean;
-  /** Absent on surfaces with no template concept (Upscale). */
+  /** Absent on surfaces with no template concept (Video). */
   onApply?: (template: PromptTemplateSnapshot | null, change: PromptTemplateChange) => void;
   /** Absent wherever `onApply` is; view mode has nothing to show without it. */
   onViewModeChange?: (viewMode: boolean) => void;
   /** Writes already-merged text into the authored field and drops the template. */
   onFlatten: (prompt: string) => void;
+  /** Flattens the prompt as it reads now, so the template's text becomes the user's to edit. */
+  onMerge: () => void;
+  /** Whether a template draft handed over from the gallery opens here (Generate's field, not Upscale's). */
+  takesPendingDraft: boolean;
 }
 
 interface PositivePromptActionsProps {
   batchCount: number;
-  /** An image dropped on the prompt box, for the image-to-prompt popover to open on. */
   droppedImage: DroppedPromptImage;
-  /** Absent on surfaces whose prompt is not batch-expanded (Upscale). */
+  /** Absent on surfaces whose prompt is not batch-expanded. */
   dynamicPrompts: DynamicPromptsFieldConfig | null;
   /** Absent on surfaces whose model family has no prompt enhancer of its own. */
   expandPromptSuggestion?: ExpandPromptSuggestion | null;
   /** The expansion of the prompt inside its template (what generates), shared with the notice under the prompt. */
   expansion: DynamicPromptsExpansion;
+  /** Whether the authored prompt has text; actions read the text itself from `promptEditor` when they run. */
+  hasPositivePrompt: boolean;
   loras: GenerateLora[];
   isPromptTriggerPickerOpen: boolean;
   onUsePrompt: (prompt: PromptHistoryItem) => void;
-  positivePrompt: string;
   selectedModel: GenerateModelConfig | undefined;
   projectId: string;
   onOpenPromptTriggerPicker: (anchorElement: HTMLElement) => void;
@@ -190,11 +183,11 @@ export const PositivePromptActions = ({
   dynamicPrompts,
   expandPromptSuggestion,
   expansion,
+  hasPositivePrompt,
   isPromptTriggerPickerOpen,
   onInsertText,
   onOpenPromptTriggerPicker,
   onUsePrompt,
-  positivePrompt,
   projectId,
   promptEditor,
   savedPromptModels,
@@ -202,8 +195,19 @@ export const PositivePromptActions = ({
   template,
 }: PositivePromptActionsProps) => {
   return (
-    <HStack gap="0.5">
-      <PromptTemplateControls showSyntaxHighlighting={showSyntaxHighlighting} template={template} />
+    <HStack gap="0.5" minW="0">
+      {template.onApply ? (
+        <PromptTemplatesButton
+          activeTemplate={template.active}
+          isViewMode={template.isViewMode}
+          promptEditor={promptEditor}
+          showSyntaxHighlighting={showSyntaxHighlighting}
+          takesPendingDraft={template.takesPendingDraft}
+          onApply={template.onApply}
+          onMerge={template.onMerge}
+          onViewModeChange={template.onViewModeChange}
+        />
+      ) : null}
       {dynamicPrompts ? (
         <DynamicPromptsButton
           batchCount={batchCount}
@@ -219,12 +223,13 @@ export const PositivePromptActions = ({
       ) : null}
       {/* Disable authored-text rewrites while merged view hides the authored text. */}
       <AddPromptTriggerButton
-        isOpen={isPromptTriggerPickerOpen || template.isViewMode}
+        isDisabled={template.isViewMode}
+        isOpen={isPromptTriggerPickerOpen}
         onOpenPromptTriggerPicker={onOpenPromptTriggerPicker}
       />
       <ExpandPromptButton
+        hasPrompt={hasPositivePrompt}
         isDisabled={template.isViewMode}
-        positivePrompt={positivePrompt}
         projectId={projectId}
         promptEditor={promptEditor}
         savedPromptModels={savedPromptModels}
@@ -242,54 +247,12 @@ export const PositivePromptActions = ({
   );
 };
 
-/** Show the view toggle only for an applied template. */
-const PromptTemplateControls = ({
-  showSyntaxHighlighting,
-  template,
-}: {
-  showSyntaxHighlighting: boolean;
-  template: PromptTemplateState;
-}) => (
-  <>
-    {template.onApply ? (
-      <PromptTemplatesButton
-        activeTemplate={template.active}
-        showSyntaxHighlighting={showSyntaxHighlighting}
-        onApply={template.onApply}
-      />
-    ) : null}
-    {template.active && template.onViewModeChange ? (
-      <TemplateViewModeButton isViewMode={template.isViewMode} onChange={template.onViewModeChange} />
-    ) : null}
-  </>
-);
-
-const TemplateViewModeButton = ({
-  isViewMode,
-  onChange,
-}: {
-  isViewMode: boolean;
-  onChange: (viewMode: boolean) => void;
-}) => {
-  const { t } = useTranslation();
-  const handleClick = useCallback(() => onChange(!isViewMode), [isViewMode, onChange]);
-  const label = isViewMode
-    ? t('widgets.generate.promptTemplates.editAuthored')
-    : t('widgets.generate.promptTemplates.viewMerged');
-
-  return (
-    <Tooltip content={label}>
-      <IconButton aria-label={label} aria-pressed={isViewMode} size="sm" variant="ghost" onClick={handleClick}>
-        {isViewMode ? <EyeOffIcon /> : <EyeIcon />}
-      </IconButton>
-    </Tooltip>
-  );
-};
-
 export const AddPromptTriggerButton = ({
+  isDisabled = false,
   isOpen,
   onOpenPromptTriggerPicker,
 }: {
+  isDisabled?: boolean;
   isOpen: boolean;
   onOpenPromptTriggerPicker: (anchorElement: HTMLElement) => void;
 }) => {
@@ -309,6 +272,7 @@ export const AddPromptTriggerButton = ({
       <IconButton
         aria-expanded={isOpen}
         aria-label={t('widgets.generate.addPromptTrigger')}
+        disabled={isDisabled}
         size="sm"
         variant="ghost"
         onClick={handleClick}
@@ -467,11 +431,8 @@ interface PromptRewrite {
 const HELD_RESULT_PREVIEW_LENGTH = 280;
 
 /**
- * One Expand or Image to Prompt request at a time; it keeps running when its popover closes. Its result replaces the
- * prompt only while the prompt reads as it did when the request started: as an edit (Ctrl+Z) while the popover is
- * still open, else without taking focus from wherever the user went; an Undo toast covers both. A prompt changed
- * meanwhile is never overwritten: the result is offered in a toast instead. A field that unmounts or moves to another
- * project drops the request, so a late result never lands in the wrong prompt.
+ * One request at a time, surviving popover close. Its result replaces the prompt only if unchanged since the
+ * request began (Undo toast); otherwise it is offered in a toast. Unmount or project change drops the request.
  */
 const usePromptRewrite = ({
   editor,
@@ -483,10 +444,8 @@ const usePromptRewrite = ({
   editor: PromptEditor;
   /** Whether the popover is open, read when the result lands. */
   isOpen: () => boolean;
-  /** Closes the popover after a result landed while it was open. */
   onLandedOpen: () => void;
   projectId: string;
-  /** The Undo toast's title once a result replaced the prompt. */
   title: string;
 }): PromptRewrite => {
   const { t } = useTranslation();
@@ -605,10 +564,7 @@ const StopWaitingButton = ({ rewrite }: { rewrite: PromptRewrite }) => {
   ) : null;
 };
 
-/**
- * A popover that runs a prompt rewrite. It sits beside its trigger rather than over the prompt, and closes like any
- * popover: the request keeps running (the trigger spins) and its result lands on its own.
- */
+/** Closing leaves the request running (the trigger spins); its result lands on its own. */
 const usePromptRewritePopover = ({
   editor,
   onClose,
@@ -645,25 +601,30 @@ const usePromptRewritePopover = ({
     isOpen,
     open,
     rewrite,
-    rootProps: { finalFocusEl, onOpenChange: handleOpenChange, open: isOpen, positioning: POPOVER_POSITIONING_BESIDE },
+    rootProps: {
+      finalFocusEl,
+      onOpenChange: handleOpenChange,
+      open: isOpen,
+      positioning: POPOVER_POSITIONING_BOTTOM_END,
+    },
   };
 };
 
-const ExpandPromptButton = ({
+const ExpandPromptButton = memo(function ExpandPromptButton({
+  hasPrompt,
   isDisabled,
-  positivePrompt,
   projectId,
   promptEditor,
   savedPromptModels,
   suggestion,
 }: {
+  hasPrompt: boolean;
   isDisabled: boolean;
-  positivePrompt: string;
   projectId: string;
   promptEditor: PromptEditor;
   savedPromptModels: SavedPromptModels | undefined;
   suggestion: ExpandPromptSuggestion | null;
-}) => {
+}) {
   const { t } = useTranslation();
   const {
     models: { catalog: models, ensureLoaded: ensureModelsLoaded },
@@ -678,10 +639,10 @@ const ExpandPromptButton = ({
   const [selectedSystemPromptId, setSelectedSystemPromptId] = useState<string | null>(null);
   // Keyed by image so unticking one frame does not carry over to the next one.
   const [excludedImageName, setExcludedImageName] = useState<string | null>(null);
-  const textLlmModels = models.filter((model) => model.type === 'text_llm');
+  const textLlmModels = useMemo(() => models.filter((model) => servesAsType(model, 'text_llm')), [models]);
   const suggestedModelKey = suggestion?.modelSource
     ? (textLlmModels.find((model) =>
-        isModelFromRepo(typeof model.source === 'string' ? model.source : null, suggestion.modelSource ?? '')
+        isSuggestedExpandPromptModel(typeof model.source === 'string' ? model.source : null, suggestion)
       )?.key ?? null)
     : null;
   const onSaveModelKey = savedPromptModels?.onChange;
@@ -720,6 +681,8 @@ const ExpandPromptButton = ({
 
   const { run } = rewrite;
   const handleRunExpandPrompt = useCallback(() => {
+    const positivePrompt = promptEditor.read();
+
     if (!selectedModel || !positivePrompt.trim()) {
       return;
     }
@@ -728,7 +691,6 @@ const ExpandPromptButton = ({
       async (taskId) =>
         (
           await expandPrompt({
-            // Forward the selected prompt's optional token cap to expansion.
             image_name: conditioningImage?.image_name,
             max_tokens: selectedSystemPrompt?.maxTokens ?? undefined,
             model_key: selectedModel.key,
@@ -745,7 +707,7 @@ const ExpandPromptButton = ({
           projectId,
         })
     );
-  }, [conditioningImage, notifications, positivePrompt, projectId, run, selectedModel, selectedSystemPrompt, t]);
+  }, [conditioningImage, notifications, projectId, promptEditor, run, selectedModel, selectedSystemPrompt, t]);
 
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
   const suggestedImageName = suggestedImage?.image_name ?? null;
@@ -756,7 +718,7 @@ const ExpandPromptButton = ({
   );
 
   return (
-    <Popover.Root ids={popoverIds} lazyMount {...rootProps}>
+    <Popover.Root ids={popoverIds} lazyMount unmountOnExit {...rootProps}>
       {/* Always the feature name: the popover explains a missing model and offers the way out. */}
       <Tooltip content={t('widgets.generate.expandPrompt')} ids={popoverIds}>
         <Popover.Trigger asChild>
@@ -836,14 +798,14 @@ const ExpandPromptButton = ({
                       />
                     ) : null}
                     <LLMTaskProgressDisplay taskId={rewrite.taskId} />
-                    {positivePrompt.trim() ? null : (
+                    {hasPrompt ? null : (
                       <Text color="fg.subtle" fontSize="md">
                         {t('widgets.generate.enterPromptToExpand')}
                       </Text>
                     )}
                     <Button
                       // The request carries the system prompt's text, so it waits for the list.
-                      disabled={!selectedModel || !positivePrompt.trim() || systemPrompts.isLoading}
+                      disabled={!selectedModel || !hasPrompt || systemPrompts.isLoading}
                       loading={rewrite.isRunning}
                       onClick={handleRunExpandPrompt}
                     >
@@ -859,7 +821,7 @@ const ExpandPromptButton = ({
       </Portal>
     </Popover.Root>
   );
-};
+});
 
 const ExpandPromptImageOption = ({
   canReadImages,
@@ -901,7 +863,7 @@ const ExpandPromptImageOption = ({
   );
 };
 
-const ImageToPromptButton = ({
+const ImageToPromptButton = memo(function ImageToPromptButton({
   droppedImage,
   isDisabled,
   projectId,
@@ -913,13 +875,13 @@ const ImageToPromptButton = ({
   projectId: string;
   promptEditor: PromptEditor;
   savedPromptModels: SavedPromptModels | undefined;
-}) => {
+}) {
   const { t } = useTranslation();
   const {
-    gallery: { selectedImage },
     models: { catalog: models, ensureLoaded: ensureModelsLoaded },
     notifications,
   } = useGenerationUi();
+  const selectedImage = useSelectedGalleryImage();
   const triggerId = useId();
   // Dropped input clears on every close path; a controlled close bypasses onOpenChange.
   const { open, rewrite, rootProps } = usePromptRewritePopover({
@@ -928,7 +890,7 @@ const ImageToPromptButton = ({
     projectId,
     title: t('widgets.generate.promptFromImage'),
   });
-  const llavaModels = models.filter((model) => model.type === 'llava_onevision');
+  const llavaModels = useMemo(() => models.filter((model) => model.type === 'llava_onevision'), [models]);
   const onSaveModelKey = savedPromptModels?.onChange;
   const saveModelKey = useMemo(
     () => (onSaveModelKey ? (key: string) => onSaveModelKey({ imageToPromptModelKey: key }) : undefined),
@@ -939,7 +901,6 @@ const ImageToPromptButton = ({
     onSave: saveModelKey,
     savedKey: savedPromptModels?.imageToPromptModelKey,
   });
-  // Dropped images take precedence over gallery selection.
   const image = droppedImage.image ?? selectedImage;
   const droppedImageName = droppedImage.image?.imageName ?? null;
   // Each drop opens the popover once, keyed by image name, so later renders cannot reopen it.
@@ -979,7 +940,7 @@ const ImageToPromptButton = ({
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
 
   return (
-    <Popover.Root ids={popoverIds} lazyMount {...rootProps}>
+    <Popover.Root ids={popoverIds} lazyMount unmountOnExit {...rootProps}>
       <Tooltip content={t('widgets.generate.imageToPrompt')} ids={popoverIds}>
         <Popover.Trigger asChild>
           <IconButton
@@ -1052,13 +1013,13 @@ const ImageToPromptButton = ({
       </Portal>
     </Popover.Root>
   );
-};
+});
 
-const PositivePromptHistoryButton = ({
+const PositivePromptHistoryButton = memo(function PositivePromptHistoryButton({
   onUsePrompt,
   projectId,
   promptEditor,
-}: Pick<PositivePromptActionsProps, 'onUsePrompt' | 'projectId' | 'promptEditor'>) => {
+}: Pick<PositivePromptActionsProps, 'onUsePrompt' | 'projectId' | 'promptEditor'>) {
   const { t } = useTranslation();
   const { notifications, promptHistory: history } = useGenerationUi();
   const promptHistory = history.items;
@@ -1106,6 +1067,7 @@ const PositivePromptHistoryButton = ({
       lazyMount
       open={isOpen}
       positioning={POPOVER_POSITIONING_BOTTOM_END}
+      unmountOnExit
       onOpenChange={handleOpenChange}
     >
       <Tooltip content={t('widgets.generate.promptHistory')} ids={popoverIds}>
@@ -1161,7 +1123,7 @@ const PositivePromptHistoryButton = ({
       </Portal>
     </Popover.Root>
   );
-};
+});
 
 const PromptHistoryItemWithSeparator = ({
   onUsePrompt,

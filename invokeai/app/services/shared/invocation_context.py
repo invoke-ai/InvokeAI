@@ -1,9 +1,10 @@
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Optional, Union
+from typing import IO, TYPE_CHECKING, Any, Callable, Optional, Union
 
+import torch
 from dynamicprompts.wildcards import WildcardManager
 from PIL.Image import Image
 from pydantic.networks import AnyHttpUrl
@@ -22,6 +23,7 @@ from invokeai.app.services.board_access.board_access_common import (
 from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException, BoardRecordOrderBy
 from invokeai.app.services.boards.boards_common import BoardDTO
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.files.files_common import FileDTO
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.invocation_services import InvocationServices
@@ -35,7 +37,10 @@ from invokeai.app.util.step_callback import PreviewRender, diffusion_step_callba
 from invokeai.app.util.tiny_autoencoder_previews import TinyAutoencoderPreviews
 from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.roles import serves_as, view_as
 from invokeai.backend.model_manager.load.load_base import LoadedModel, LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.uncached_construction import UncachedConstruction
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData
@@ -44,6 +49,7 @@ from invokeai.backend.util.devices import TorchDevice
 if TYPE_CHECKING:
     from invokeai.app.invocations.baseinvocation import BaseInvocation
     from invokeai.app.invocations.model import ModelIdentifierField
+    from invokeai.app.services.files.files_base import FileServiceBase
     from invokeai.app.services.session_queue.session_queue_common import SessionQueueItem
     from invokeai.app.services.shared.execution_engine.child import ChildExecutionCapability
 
@@ -252,6 +258,47 @@ class LoggerInterface(InvocationContextInterface):
             message: The message to log.
         """
         self._services.logger.error(message)
+
+
+class FilesInterface(InvocationContextInterface):
+    def get_dto(self, file_id: str) -> FileDTO:
+        """Gets metadata for a managed file.
+
+        Args:
+            file_id: The managed file ID.
+
+        Returns:
+            The file DTO.
+        """
+        return self._get_files_service().get_dto(file_id, user_id=self._data.queue_item.user_id)
+
+    def get_path(self, file_id: str) -> Path:
+        """Gets the server-side path to a managed file.
+
+        Args:
+            file_id: The managed file ID.
+
+        Returns:
+            The path to the managed file on the InvokeAI server.
+        """
+        return self._get_files_service().get_path(file_id, user_id=self._data.queue_item.user_id)
+
+    def open(self, file_id: str, mode: str = "rb") -> IO[Any]:
+        """Opens a managed file for reading.
+
+        Args:
+            file_id: The managed file ID.
+            mode: The read mode to use. Supported values are "rb" and "r".
+
+        Returns:
+            A readable file object.
+        """
+        return self._get_files_service().open(file_id, mode=mode, user_id=self._data.queue_item.user_id)
+
+    def _get_files_service(self) -> "FileServiceBase":
+        if self._services.files is None:
+            raise RuntimeError("The managed files service is not available.")
+        return self._services.files
 
 
 class ImagesInterface(InvocationContextInterface):
@@ -585,6 +632,28 @@ class ModelsInterface(InvocationContextInterface):
         super().__init__(services, data)
         self._util = util
 
+    @property
+    def execution_device(self) -> torch.device:
+        """The selected cache's default device for loaders that must bind a session during construction.
+
+        Use the loaded handle's `compute_device` for model inputs, as individual models can override this default.
+        """
+        return self._services.model_manager.load.ram_cache.execution_device
+
+    def _resolve(self, identifier: Union[str, "ModelIdentifierField"]) -> AnyModelConfig:
+        """The record an identifier names, or its view in the role the identifier asks for.
+
+        A key names the stored record. A field names the type the model is asked for in: when that is not the record's
+        own type but one it serves as, the result is the record's view in that role. Any other type returns the record
+        unchanged, so the node's own validation sees a mismatch.
+        """
+        if isinstance(identifier, str):
+            return self._services.model_manager.store.get_model(identifier)
+        config = self._services.model_manager.store.get_model(identifier.key)
+        if identifier.type != config.type and serves_as(config, identifier.type):
+            return view_as(config, identifier.type)
+        return config
+
     def exists(self, identifier: Union[str, "ModelIdentifierField"]) -> bool:
         """Check if a model exists.
 
@@ -605,7 +674,8 @@ class ModelsInterface(InvocationContextInterface):
         """Load a model.
 
         Args:
-            identifier: The key or ModelField representing the model.
+            identifier: The key or ModelField representing the model. A ModelField's `type` is the type the model is
+                loaded as, its own type or a role it serves as (see `Config_Base.roles`).
             submodel_type: The submodel of the model to get.
 
         Returns:
@@ -615,11 +685,9 @@ class ModelsInterface(InvocationContextInterface):
         # The model manager emits events as it loads the model. It needs the context data to build
         # the event payloads.
 
-        if isinstance(identifier, str):
-            model = self._services.model_manager.store.get_model(identifier)
-        else:
+        if not isinstance(identifier, str):
             submodel_type = submodel_type or identifier.submodel_type
-            model = self._services.model_manager.store.get_model(identifier.key)
+        model = self._resolve(identifier)
 
         self._raise_if_external(model)
 
@@ -668,6 +736,8 @@ class ModelsInterface(InvocationContextInterface):
         so the next, larger load does not have to compete with it for VRAM. The model stays in the RAM cache, so
         a subsequent load only re-streams it back to VRAM rather than rebuilding it from disk.
 
+        The caller must not hold `MODEL_LOAD_LOCK`; this method acquires its read lock.
+
         Args:
             identifier: The key or ModelField representing the model to offload.
 
@@ -675,7 +745,28 @@ class ModelsInterface(InvocationContextInterface):
             The number of VRAM bytes freed.
         """
         key = identifier if isinstance(identifier, str) else identifier.key
-        return self._services.model_manager.load.ram_cache.offload_model_from_vram(key)
+        with MODEL_LOAD_LOCK.read_lock():
+            return self._services.model_manager.load.ram_cache.offload_model_from_vram(key)
+
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> AbstractContextManager[None]:
+        """Admit a temporary CPU allocation on this worker before acquiring a model handle.
+
+        Only shared host pools evaluate the estimate. Exit the scope before loading a model
+        so the construction lock is released.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.temporary_host_allocation(estimate)
+
+    def uncached_construction(self, *, estimated_bytes: int, description: str) -> UncachedConstruction:
+        """Prepare a model that must be built directly on this worker's device outside the cache.
+
+        Call `check_before_read()` before reading the checkpoint, build under `construct()`, and
+        call `release()` after dropping the model and any partial allocations on failure.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.uncached_construction(
+            estimated_bytes=estimated_bytes,
+            description=description,
+            warn=self._services.logger.warning,
+        )
 
     def make_room_in_vram(self, vram_bytes_needed: int) -> int:
         """Offload unlocked cached models from VRAM until `vram_bytes_needed` bytes are free on this thread's
@@ -687,6 +778,8 @@ class ModelsInterface(InvocationContextInterface):
         and would otherwise only get whatever they happened to leave free. The configured working-memory reserve
         is kept free on top of the request.
 
+        The caller must not hold `MODEL_LOAD_LOCK`; this method acquires its read lock.
+
         Args:
             vram_bytes_needed: The VRAM footprint the caller is about to allocate.
 
@@ -695,6 +788,25 @@ class ModelsInterface(InvocationContextInterface):
             (in-use) models are never offloaded, so the request is not guaranteed: compare the result with
             `vram_bytes_needed` before allocating.
         """
+        with MODEL_LOAD_LOCK.read_lock():
+            return self._services.model_manager.load.ram_cache.make_room_in_vram(vram_bytes_needed)
+
+    def make_room_in_vram_with_write_lock(self, vram_bytes_needed: int) -> int:
+        """Make room while the caller holds `MODEL_LOAD_LOCK`'s write lock.
+
+        This is for an out-of-cache load that has already serialized construction and must recheck shared memory
+        without dropping the writer lock. The cache call still acquires its own admission and cache locks.
+
+        Raises:
+            RuntimeError: if the calling thread does not hold `MODEL_LOAD_LOCK`'s write lock. Unlike
+                `make_room_in_vram`, this method deliberately takes no lock of its own, so an unprotected
+                caller would race the model-construction monkey-patches.
+        """
+        if not MODEL_LOAD_LOCK.write_lock_held_by_current_thread():
+            raise RuntimeError(
+                "make_room_in_vram_with_write_lock: the caller must hold MODEL_LOAD_LOCK's write lock; "
+                "plain make_room_in_vram takes the read lock itself."
+            )
         return self._services.model_manager.load.ram_cache.make_room_in_vram(vram_bytes_needed)
 
     @staticmethod
@@ -706,15 +818,14 @@ class ModelsInterface(InvocationContextInterface):
         """Get a model's config.
 
         Args:
-            identifier: The key or ModelField representing the model.
+            identifier: The key or ModelField representing the model. A ModelField's `type` selects the role. The
+                config is the record's view in that type when it serves as it (see `Config_Base.roles`), else the
+                stored record.
 
         Returns:
             The model's config.
         """
-        if isinstance(identifier, str):
-            return self._services.model_manager.store.get_model(identifier)
-        else:
-            return self._services.model_manager.store.get_model(identifier.key)
+        return self._resolve(identifier)
 
     def search_by_path(self, path: Path) -> list[AnyModelConfig]:
         """Search for models by path.
@@ -777,25 +888,29 @@ class ModelsInterface(InvocationContextInterface):
         self,
         model_path: Path,
         loader: Optional[Callable[[Path], AnyModel]] = None,
+        part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Load the model file located at the indicated path
-
-        If a loader callable is provided, it will be invoked to load the model. Otherwise,
-        `safetensors.torch.load_file()` or `torch.load()` will be called to load the model.
-
-        Be aware that the LoadedModelWithoutConfig object has no `config` attribute
+        Load and cache a local model using the default loader for its format or a custom loader.
 
         Args:
-            path: A model Path
-            loader: A Callable that expects a Path and returns a dict[str|int, Any]
+            model_path: Path to the model file or directory.
+            loader: Callable that takes a `Path`. For managed device placement, return a CPU `torch.nn.Module`.
+                A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.
+            part_of: (model key, part name) for a part of an installed model, dropped along with that model.
+            estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
+                the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
-            A LoadedModelWithoutConfig object.
+            A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """
 
         self._util.signal_progress(f"Loading model {model_path.name}")
-        return self._services.model_manager.load.load_model_from_path(model_path=model_path, loader=loader)
+        return self._services.model_manager.load.load_model_from_path(
+            model_path=model_path, loader=loader, part_of=part_of, estimate_host_bytes=estimate_host_bytes
+        )
 
     def load_remote_model(
         self,
@@ -803,21 +918,16 @@ class ModelsInterface(InvocationContextInterface):
         loader: Optional[Callable[[Path], AnyModel]] = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Download, cache, and load the model file located at the indicated URL or repo_id.
-
-        If the model is already downloaded, it will be loaded from the cache.
-
-        If the a loader callable is provided, it will be invoked to load the model. Otherwise,
-        `safetensors.torch.load_file()` or `torch.load()` will be called to load the model.
-
-        Be aware that the LoadedModelWithoutConfig object has no `config` attribute
+        Download and cache a model if needed, then load it as in `load_local_model()`.
 
         Args:
-            source: A URL or huggingface repoid.
-            loader: A Callable that expects a Path and returns a dict[str|int, Any]
+            source: A URL or Hugging Face repository ID.
+            loader: Callable that takes the downloaded `Path`. For managed device placement, return a CPU
+                `torch.nn.Module`. A plain checkpoint dictionary stays in RAM and its handle reports CPU as
+                `compute_device`.
 
         Returns:
-            A LoadedModelWithoutConfig object.
+            A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """
         model_path = self._services.model_manager.install.download_and_cache_model(source=str(source))
 
@@ -1071,6 +1181,7 @@ class InvocationContext:
         config (ConfigInterface): The app config.
         util (UtilInterface): Utility methods, including a method to check if an invocation was canceled and step callbacks.
         boards (BoardsInterface): Methods to interact with boards.
+        files (FilesInterface): Methods to read managed files uploaded for node inputs.
         wildcards (WildcardsInterface): Access to the queueing user's wildcards.
     """
 
@@ -1085,6 +1196,7 @@ class InvocationContext:
         config: ConfigInterface,
         util: UtilInterface,
         boards: BoardsInterface,
+        files: FilesInterface,
         wildcards: WildcardsInterface,
         data: InvocationContextData,
         services: InvocationServices,
@@ -1108,6 +1220,8 @@ class InvocationContext:
         """Utility methods, including a method to check if an invocation was canceled and step callbacks."""
         self.boards = boards
         """Methods to interact with boards."""
+        self.files = files
+        """Methods to read managed files uploaded for node inputs."""
         self.wildcards = wildcards
         """Access to the queueing user's wildcards."""
         self._data = data
@@ -1151,6 +1265,7 @@ def build_invocation_context(
     images = ImagesInterface(services=services, data=data, util=util)
     videos = VideosInterface(services=services, data=data, util=util)
     boards = BoardsInterface(services=services, data=data)
+    files = FilesInterface(services=services, data=data)
     wildcards = WildcardsInterface(services=services, data=data)
 
     if execution_effects is None:
@@ -1168,6 +1283,7 @@ def build_invocation_context(
         conditioning=conditioning,
         services=services,
         boards=boards,
+        files=files,
         wildcards=wildcards,
         execution_effects=execution_effects,
     )

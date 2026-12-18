@@ -11,8 +11,9 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_image_action as _assert_image_action,
 )
+from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
-from invokeai.app.api.routers.images import MAX_IMAGE_BATCH_SIZE, ImageName
+from invokeai.app.api.routers.images import ImageName
 from invokeai.app.services.board_access.board_access_common import ItemAction
 from invokeai.app.services.image_records.image_records_common import ImageRecordNotFoundException
 from invokeai.app.services.images.images_common import AddImagesToBoardResult, RemoveImagesFromBoardResult
@@ -223,7 +224,7 @@ def add_images_to_board(
         # discard the response payload for images that were already moved. Re-raising turned
         # partial successes into an error-shaped response, so the client never invalidated
         # caches for the images that did move and the UI kept showing them on their old board
-        # until the next full refresh. Matches star_images_in_list and delete_images_from_list.
+        # until the next full refresh. The star and delete batches drop foreign names the same way.
         added_images: set[str] = set()
         failed_images: set[str] = set()
         affected_boards: set[str] = set()

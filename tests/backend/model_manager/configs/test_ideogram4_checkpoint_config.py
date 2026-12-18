@@ -21,6 +21,7 @@ from safetensors.torch import save_file
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Ideogram4_Config
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
 
 MARKER = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 256}
 
@@ -67,6 +68,7 @@ def _mod(state_dict: dict[str, Any], *, metadata: dict[str, str] | None = None, 
     mod.path = Path(f"/fake/{name}")
     mod.load_state_dict.return_value = state_dict
     mod.metadata.return_value = metadata or {}
+    mod.comfy_quant_markers.side_effect = lambda path=None: read_comfy_quant_markers(path or mod.path)
     return mod
 
 
@@ -83,6 +85,7 @@ def _mod_on_disk(state_dict: dict[str, Any], tmp_path: Path, *, name: str = "ide
     mod.path = path
     mod.load_state_dict.return_value = state_dict
     mod.metadata.return_value = {}
+    mod.comfy_quant_markers.side_effect = lambda path=None: read_comfy_quant_markers(path or mod.path)
     return mod
 
 
@@ -166,6 +169,18 @@ class TestRefusals:
         del sd["embed_image_indicator.weight"]
 
         with pytest.raises(NotAMatchError, match="Ideogram 4 transformer"):
+            _identify(_mod(sd))
+
+    def test_rejects_torchao_tensors_its_loader_cannot_decode(self) -> None:
+        sd = _state_dict(
+            **{
+                "layers.0.attention.qkv._weight_qdata": torch.zeros(24, 8, dtype=torch.float8_e4m3fn),
+                "layers.0.attention.qkv._weight_scale": torch.ones(24, 1),
+            }
+        )
+        del sd["layers.0.attention.qkv.weight"]
+
+        with pytest.raises(InvalidMatchError, match="torchao"):
             _identify(_mod(sd))
 
     def test_rejects_the_nvfp4_repack(self) -> None:

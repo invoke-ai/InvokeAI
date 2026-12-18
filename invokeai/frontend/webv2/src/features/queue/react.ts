@@ -1,18 +1,20 @@
 /** React-facing Queue read models, kept separate from widget registration. */
 export type { QueueItemProgress } from './core/types';
-export { QueueUiProvider, type QueueUiAdapter } from './ui/QueueUiContext';
+export { QueueUiProvider, type QueueLocalRun, type QueueUiAdapter } from './ui/QueueUiContext';
 export {
   useActiveProgressTarget,
   useActiveProgressTargets,
   useFollowedProgressTargets,
+  useFramedProgressTargets,
+  useHasObservedConcurrentProgress,
 } from './data/activeProgressTargetStore';
 export { type ItemProgress, useActiveProgressItemIds, useItemProgress } from './data/itemProgressStore';
 export {
   consumeQueueItemSwapProgressImage,
   type LatestProgressImageSnapshot,
   useProgressImage,
-  useQueueItemBridgeProgressImage,
   useQueueItemProgressImage,
+  useQueueItemSlotProgress,
   useQueueItemSwapProgressImage,
 } from './data/progressImageStore';
 export { type QueueItemProgressSink, useQueueItemProgress } from './data/progressStore';

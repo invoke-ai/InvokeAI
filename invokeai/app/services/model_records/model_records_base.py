@@ -11,6 +11,7 @@ from pydantic import Field, field_validator
 
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.util.model_exclude_null import BaseModelExcludeNull
+from invokeai.backend.model_manager.configs.base import SourceURL
 from invokeai.backend.model_manager.configs.controlnet import ControlAdapterDefaultSettings
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelDefaultSettings,
@@ -41,6 +42,7 @@ from invokeai.backend.model_manager.taxonomy import (
     QwenImage21VariantType,
     QwenImageVariantType,
     SchedulerPredictionType,
+    SD3VariantType,
     WanLoRAVariantType,
     WanVariantType,
     ZImageVariantType,
@@ -84,7 +86,19 @@ class ModelRecordChanges(BaseModelExcludeNull):
     source: Optional[str] = Field(description="original source of the model", default=None)
     source_type: Optional[ModelSourceType] = Field(description="type of model source", default=None)
     source_api_response: Optional[str] = Field(description="metadata from remote source", default=None)
-    source_url: Optional[str] = Field(description="Optional URL for the model (e.g. download page)", default=None)
+    source_url: Optional[str] = Field(
+        description="User-editable URL for the model (e.g. download page or model page)", default=None
+    )
+    source_urls: Optional[list[SourceURL]] = Field(
+        default=None,
+        description="Web pages about the model, set by starters and installs. Users edit source_url instead.",
+    )
+
+    @field_validator("source_urls", mode="before")
+    @classmethod
+    def clear_source_urls_on_null(cls, v: Any) -> Any:
+        # The config field is a non-null list, so an explicit null clears it as [] does.
+        return [] if v is None else v
 
     @field_validator("source_url", mode="before")
     @classmethod
@@ -142,6 +156,7 @@ class ModelRecordChanges(BaseModelExcludeNull):
         | QwenImageVariantType
         | WanVariantType
         | WanLoRAVariantType
+        | SD3VariantType
         | Qwen3VariantType
         | Qwen3VLVariantType
         | Qwen35VariantType
@@ -156,7 +171,6 @@ class ModelRecordChanges(BaseModelExcludeNull):
     prediction_type: Optional[SchedulerPredictionType] = Field(
         description="The prediction type of the model.", default=None
     )
-    upcast_attention: Optional[bool] = Field(description="Whether to upcast attention.", default=None)
     config_path: Optional[str] = Field(description="Path to config file for model", default=None)
 
 
@@ -195,6 +209,8 @@ class ModelRecordServiceBase(ABC):
         model's key cannot change: `changes.key`, if set, must equal `key`, or ValueError is raised.
         :param allow_class_change: If True, allows changes that would change the model config class. For example,
         changing a LoRA into a Main model. This does not disable validation, so the changes must still be valid.
+        A non-null change to a field that neither the current nor the resulting config class has raises ValueError
+        and nothing is written.
         """
         pass
 

@@ -1,6 +1,6 @@
 import type { GenerateModelConfig } from '@features/generation/core/types';
 
-import { seedArchitectureCapabilities } from '@features/generation/core/architectureCapabilities.testing';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
 import { resolveCanvasProcessingSize } from './canvasProcessingSize';
@@ -84,7 +84,6 @@ describe('resolveCanvasProcessingSize', () => {
       height: 832,
       width: 1216,
     });
-    // The same size on another base is below its optimal area and still grows.
     expect(resolveCanvasProcessingSize(sd1, 'off', { height: 1216, width: 832 }, auto)).toEqual({
       height: 1216,
       width: 832,
@@ -126,5 +125,29 @@ describe('resolveCanvasProcessingSize', () => {
     expect(size.width).toBe(1280);
     expect(size.height % 32).toBe(0);
     expect(size.height).not.toBe(720);
+  });
+
+  it('processes a frame past the maximum at its own shape', () => {
+    const sdxl = { base: 'sdxl', type: 'main' } as GenerateModelConfig;
+    const bbox = { height: 3136, width: 6272 };
+
+    for (const scaling of [undefined, { height: null, method: 'auto' as const, width: null }]) {
+      expect(resolveCanvasProcessingSize(sdxl, 'off', bbox, scaling)).toEqual({ height: 2048, width: 4096 });
+    }
+  });
+
+  it('grows a MiniMax-H3-Image frame below its minimum area, whatever the scaling method', () => {
+    const h3Image = { base: 'minimax-h3-image', type: 'main' } as GenerateModelConfig;
+    const bbox = { height: 1024, width: 768 };
+
+    expect(resolveCanvasProcessingSize(h3Image, 'off', bbox, undefined)).toEqual({ height: 2368, width: 1760 });
+    expect(resolveCanvasProcessingSize(h3Image, 'off', bbox, { height: 512, method: 'manual', width: 512 })).toEqual({
+      height: 2048,
+      width: 2048,
+    });
+    expect(resolveCanvasProcessingSize(h3Image, 'off', { height: 3000, width: 3000 }, undefined)).toEqual({
+      height: 3008,
+      width: 3008,
+    });
   });
 });

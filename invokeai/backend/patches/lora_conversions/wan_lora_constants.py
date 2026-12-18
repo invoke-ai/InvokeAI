@@ -16,9 +16,8 @@
 #      lora_unet_blocks_0_attn1_to_q.lora_down.weight
 #      lora_unet_blocks_0_self_attn_q.lora_down.weight
 #
-# The detection helpers below are shared with ``configs/lora.py`` so the probe
-# and the conversion code agree on what counts as a Wan LoRA. They keep this
-# file circular-import-free.
+# The detection helpers below are shared by Wan's entry in ``lora_families`` and
+# the conversion code, so the two agree on what counts as a Wan LoRA.
 
 import re
 
@@ -40,7 +39,7 @@ _WAN_DIFFUSERS_SUBMODULES = r"(attn1\.|attn2\.|ffn\.net\.)"
 # Native upstream Wan submodules. self_attn / cross_attn collide with Anima's
 # Cosmos DiT naming, so we look for the bare ``.q``/``.k``/``.v``/``.o``
 # projection suffix (no ``_proj`` tail) AND/OR the ``ffn.<digit>`` MLP layout —
-# Anima uses ``mlp`` instead, so this is mutually exclusive.
+# Anima uses ``mlp`` instead.
 _WAN_NATIVE_SUBMODULES = r"(self_attn\.[qkvo](\.|$)|cross_attn\.[qkvo](\.|$)|ffn\.\d+\.)"
 
 # Anti-patterns: keys that would indicate Anima/Cosmos (mlp / adaln_modulation /
@@ -60,7 +59,7 @@ _QWEN_ANTI_RE = re.compile(r"(^|\.)transformer_blocks\.\d+\.")
 # self_attn/cross_attn native or attn1/attn2 diffusers, and its modulation module
 # is called ``modulation``). Mostly redundant with the Anima mlp anti-pattern
 # (H3 LoRAs also carry ``blocks.N.mlp.fc1``), but kept explicit so an H3 LoRA
-# without MLP layers still can't fall through to the Wan probe.
+# without MLP layers still is not taken for Wan.
 _MINIMAX_H3_ANTI_RE = re.compile(r"blocks[\._]\d+[\._](attn[\._]qkv_proj|adaln_proj)|final_layer[\._]adaln_proj")
 _FLUX_ANTI_RE = re.compile(r"(^|\.|_)(double_blocks|single_blocks|single_transformer_blocks)[\._]\d+")
 _Z_IMAGE_ANTI_RE = re.compile(r"diffusion_model\.layers\.\d+\.")
@@ -158,7 +157,43 @@ def detect_wan_lora_variant(state_dict: dict) -> WanLoRAVariantType | None:
         # Any other inner_dim is uncharted — bail rather than guess.
         return None
 
+    # A LoKR attention layer states the same dimension as the Kronecker product of its two operands, whole or
+    # factorized — SimpleTuner's LyCORIS files hold no low-rank pair at all (#10174).
+    for key, _tensor in state_dict.items():
+        if not isinstance(key, str) or not (key.endswith("attn1_to_q.lokr_w1") or key.endswith("attn1_to_q.lokr_w1_a")):
+            continue
+        prefix = key[: -len("lokr_w1_a") if key.endswith("lokr_w1_a") else -len("lokr_w1")]
+        operand_dims = []
+        for operand in ("w1", "w2"):
+            dims = _lokr_operand_shape(state_dict, prefix, operand)
+            if dims is None:
+                break
+            operand_dims.append(dims)
+        if len(operand_dims) != 2:
+            continue
+        inner_dim = max(operand_dims[0][0] * operand_dims[1][0], operand_dims[0][1] * operand_dims[1][1])
+        if inner_dim == 5120:
+            return WanLoRAVariantType.A14B
+        if inner_dim == 3072:
+            return WanLoRAVariantType.Wan5B
+        return None
+
     return None
+
+
+def _lokr_operand_shape(state_dict: dict, key_prefix: str, operand: str) -> tuple[int, int] | None:
+    """A LoKR operand's (rows, cols), stored whole (`lokr_w1`) or as a low-rank pair (`_a` @ `_b`)."""
+    whole = state_dict.get(f"{key_prefix}lokr_{operand}")
+    if whole is not None:
+        shape = getattr(whole, "shape", None)
+        return (int(shape[0]), int(shape[1])) if shape is not None and len(shape) >= 2 else None
+    a, b = state_dict.get(f"{key_prefix}lokr_{operand}_a"), state_dict.get(f"{key_prefix}lokr_{operand}_b")
+    if a is None or b is None:
+        return None
+    a_shape, b_shape = getattr(a, "shape", None), getattr(b, "shape", None)
+    if a_shape is None or b_shape is None or len(a_shape) < 2 or len(b_shape) < 2:
+        return None
+    return int(a_shape[0]), int(b_shape[1])
 
 
 def has_non_wan_architecture_keys(str_keys: list[str]) -> bool:

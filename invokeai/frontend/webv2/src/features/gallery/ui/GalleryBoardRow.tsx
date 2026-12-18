@@ -10,7 +10,7 @@ import { formatGalleryMediaCounts } from '@features/gallery/core/mediaCounts';
 import { IconButton } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { LocateIcon, MoreVerticalIcon } from 'lucide-react';
+import { MoreVerticalIcon, SquareArrowDownIcon } from 'lucide-react';
 import { useCallback, useMemo, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -46,8 +46,8 @@ export const GalleryBoardRow = ({
   dragScope,
   isAutoAddTarget = false,
   isMenuOpen,
+  getLoadedItemBoardId,
   isSelected,
-  loadedItemBoardIds,
   onFocusLost,
   onOpenMenu,
   onSelectBoard,
@@ -67,7 +67,8 @@ export const GalleryBoardRow = ({
   /** Its own menu is showing, so the trigger must not fade out from under it. */
   isMenuOpen?: boolean;
   isSelected: boolean;
-  loadedItemBoardIds: ReadonlyMap<GalleryItemKey, string>;
+  /** The board a loaded item is in; undefined for an item no loaded page holds. */
+  getLoadedItemBoardId: (itemKey: GalleryItemKey) => string | undefined;
   /** The row left the list holding focus — moved to another tier, archived or deleted — so focus needs a new home. */
   onFocusLost?: (boardId: string) => void;
   /** Omitted for date rows, which have no board actions. */
@@ -83,7 +84,7 @@ export const GalleryBoardRow = ({
   const canDropItems =
     acceptsGalleryItemMoves(board) &&
     isGalleryItemDragData(dragData) &&
-    dragData.items.some((ref) => loadedItemBoardIds.get(toGalleryItemKey(ref)) !== board.id);
+    dragData.items.some((ref) => getLoadedItemBoardId(toGalleryItemKey(ref)) !== board.id);
 
   const { isOver, setNodeRef: setDropNodeRef } = useDroppable({
     data: getGalleryBoardDropData(board.id, board.kind),
@@ -250,8 +251,7 @@ export const GalleryBoardRow = ({
       opacity={isDragging ? 0.4 : undefined}
       outline={isOver ? '2px solid' : canDropItems ? '1px dashed' : undefined}
       outlineColor={canDropItems ? 'accent.solid' : undefined}
-      // Inset keeps the ring inside the row; the selected row's opaque accent
-      // fill would cover it, so its ring stays outside where it reads.
+      // Inset keeps the ring inside the row; the selected row's opaque fill would cover it, so that ring stays outside.
       outlineOffset={isOver && !isSelected ? '-2px' : undefined}
       rounded="sm"
       transition="background var(--wb-motion-duration-fast) ease"
@@ -280,7 +280,7 @@ export const GalleryBoardRow = ({
           >
             <Icon
               aria-label={t('widgets.gallery.autoAddTarget')}
-              as={LocateIcon}
+              as={SquareArrowDownIcon}
               boxSize="3.5"
               color={isSelected ? 'inherit' : 'accent.fg'}
               flexShrink={0}

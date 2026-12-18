@@ -24,6 +24,12 @@ its conditioning slightly worse -- which is why tests pin the layout against the
 and a slice of a real checkpoint. Nothing guarantees that another producer writing the same key names
 shares these conventions, so a layer is only read when a Comfy marker or header entry names it nvfp4.
 
+One other producer's conventions are known: NVIDIA ModelOpt's, in Black Forest Labs' FLUX.3 nvfp4 build.
+Same key names and the same numbers in another byte layout, named once in the safetensors metadata. A
+loader that finds one (:func:`is_modelopt_nvfp4`) names its layers with
+:func:`modelopt_nvfp4_header_layers` and marks the popped payloads ``modelopt_layout``; :func:`install_nvfp4_layers`
+re-lays each out into ComfyUI's as it installs it (:func:`in_comfyui_layout`), after the load's reservation.
+
 Loaders keep the layers packed: :func:`pop_nvfp4_layers` takes them out of the state dict before any fp8
 handling, and :func:`install_nvfp4_layers` swaps :class:`NVFP4Linear` modules in before the load. A layer
 then occupies about 0.56 bytes per weight element against bf16's 2 and dequantizes per forward.
@@ -33,20 +39,35 @@ plain decode would produce wrong weights.
 """
 
 import functools
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import torch
 import torch.nn.functional as F
 
-from invokeai.backend.quantization.block_scale_tiles import TILE_ROWS, check_tile_layout, unblock_scale_grid
+from invokeai.backend.quantization.block_scale_tiles import (
+    TILE_ROWS,
+    block_scale_grid,
+    check_tile_layout,
+    unblock_scale_grid,
+)
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
-from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX, INPUT_SCALE_SUFFIXES, iter_weight_scale_pairs
+from invokeai.backend.quantization.fp8_scaled import (
+    COMFY_QUANT_SUFFIX,
+    INPUT_SCALE_SUFFIXES,
+    QUANT_METADATA_KEY,
+    WEIGHT_SCALE_SUFFIXES,
+    iter_weight_scale_pairs,
+)
 from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 NVFP4_FORMAT = "nvfp4"
 NVFP4_BLOCK_SIZE = 16
+
+# Where a ModelOpt export names its scheme: once, in the safetensors metadata, as `"quantization": "nvfp4"`.
+MODELOPT_QUANTIZATION_METADATA_KEY = "quantization"
 
 WEIGHT_SCALE_2_SUFFIX = ".weight_scale_2"
 PRE_QUANT_SCALE_SUFFIX = ".pre_quant_scale"
@@ -117,8 +138,10 @@ def _decode(
     """
     device = weight.device
     out_features, blocks = scale_bytes.shape
-    grid = F.embedding(unblock_scale_grid(scale_bytes.to(device)).to(torch.int32), _e4m3_values_on(device))
-    grid = grid.mul_(weight_scale_2.to(device=device, dtype=torch.float32).reshape(())).to(dtype)
+    grid = F.embedding(
+        unblock_scale_grid(copy_weight_to_device(scale_bytes, device)).to(torch.int32), _e4m3_values_on(device)
+    )
+    grid = grid.mul_(copy_weight_to_device(weight_scale_2, device, dtype=torch.float32).reshape(())).to(dtype)
     values = F.embedding(weight.to(torch.int32), _e2m1_pairs_on(device, dtype))
     values = values.view(out_features, blocks, NVFP4_BLOCK_SIZE).mul_(grid)
     return values.view(out_features, blocks * NVFP4_BLOCK_SIZE)
@@ -135,6 +158,11 @@ class NVFP4Linear(DequantizingLinear):
     The model cache wraps this module as ``CustomNVFP4Linear`` (see ``AUTOCAST_MODULE_TYPE_MAPPING``) for
     sidecar LoRA patches, and a partial load that leaves its buffers on the CPU streams them per forward.
     """
+
+    # FP8 Storage may cast the layers the build ships in full precision. On an RTX 4090 that barely moved the step-0
+    # transformer output against bf16 (Krea-2 Turbo 8.4% -> 8.9%, Z-Image Turbo 31.6% -> 31.8%) and did not change the
+    # image PSNR, and it saves 4-16% of the model.
+    leaves_dense_layers_to_fp8_storage = True
 
     def __init__(
         self,
@@ -156,9 +184,7 @@ class NVFP4Linear(DequantizingLinear):
             self.bias = None
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        # `.to(device)` is a no-op when the module is resident; under partial load it streams the packed payload
-        # to the compute device for this call.
-        return _decode(self.weight.to(device), self.weight_scale, self.weight_scale_2, dtype)
+        return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
         """The weight in the compute dtype, the int32 byte index it is gathered through, and the scale grid.
@@ -175,11 +201,17 @@ class NVFP4Linear(DequantizingLinear):
 
 @dataclass(frozen=True)
 class NVFP4Payload:
-    """One layer's packed tensors, as the checkpoint stores them."""
+    """One layer's packed tensors, as the checkpoint stores them.
+
+    ``modelopt_layout`` says they are still in NVIDIA ModelOpt's layout (lower nibble first, row-major block-scale
+    grid) rather than ComfyUI's, which this module decodes; :func:`install_nvfp4_layers` re-lays such a payload out as
+    it installs it (:func:`in_comfyui_layout`).
+    """
 
     weight: torch.Tensor
     weight_scale: torch.Tensor
     weight_scale_2: torch.Tensor
+    modelopt_layout: bool = False
 
     @property
     def out_features(self) -> int:
@@ -203,7 +235,7 @@ def find_nvfp4_layers(
 
     Detection is structural -- a ``weight_scale_2`` beside the weight -- and decided per layer, never per
     file. Refused, naming the layers: AWQ layers; markers that contradict their tensors; packed weights
-    with a ``weight_scale`` but no ``weight_scale_2``; malformed layers; and layers that neither a
+    with a ``weight_scale`` but no ``weight_scale_2``; malformed layers, a grid that is not whole scale tiles among them; and layers that neither a
     ``.comfy_quant`` marker nor a ``_quantization_metadata`` entry (``header_layers``, in ``sd``'s key
     space) names as nvfp4.
 
@@ -225,6 +257,12 @@ def find_nvfp4_layers(
             "wrong weights."
         )
 
+    if markers is None:
+        markers = {
+            key[: -len(COMFY_QUANT_SUFFIX)]: parse_comfy_quant_marker(sd[key])
+            for key in sd
+            if isinstance(key, str) and key.endswith(COMFY_QUANT_SUFFIX)
+        }
     marked: dict[str, Any] = {}
     for key in [k for k in sd if isinstance(k, str) and k.endswith(COMFY_QUANT_SUFFIX)]:
         path = key[: -len(COMFY_QUANT_SUFFIX)]
@@ -273,13 +311,44 @@ def find_nvfp4_layers(
     return layers
 
 
+def reject_unsupported_nvfp4_layers(
+    sd: Mapping[str, Any], header_layers: Mapping[str, Any], what: str, *, consumed_by: torch.nn.Module | None = None
+) -> None:
+    """Refuse packed nvfp4 weights before a loader that cannot decode them strips their scales.
+
+    A packed layer without a global scale whose marker or header entry declares another format is refused under that
+    format's name.
+    """
+    packed: dict[str, str] = {}
+    for key, weight in sd.items():
+        if not isinstance(key, str) or not key.endswith(".weight") or getattr(weight, "dtype", None) is not torch.uint8:
+            continue
+        # A stale scale or format hint beside a dense weight is not a packed payload.
+        path = key.removesuffix(".weight")
+        marker = sd.get(f"{path}{COMFY_QUANT_SUFFIX}")
+        entries = (parse_comfy_quant_marker(marker) if marker is not None else None, header_layers.get(path))
+        declared = [e["format"] for e in entries if isinstance(e, Mapping) and isinstance(e.get("format"), str)]
+        # A global scale is nvfp4's own; a block scale alone may belong to another packed format.
+        if NVFP4_FORMAT in declared or f"{path}{WEIGHT_SCALE_2_SUFFIX}" in sd:
+            packed[path] = NVFP4_FORMAT
+        elif any(f"{path}{suffix}" in sd for suffix in WEIGHT_SCALE_SUFFIXES):
+            packed[path] = declared[0] if declared else NVFP4_FORMAT
+    if packed and consumed_by is not None:
+        consumed = {name for name, _ in consumed_by.named_modules()}
+        packed = {path: fmt for path, fmt in packed.items() if path in consumed}
+    if packed:
+        formats = ", ".join(sorted(set(packed.values())))
+        raise ValueError(
+            f"{what} checkpoint carries {len(packed)} {formats} layer(s) (e.g. {', '.join(sorted(packed)[:3])}) "
+            f"and this loader does not support {formats}. Use a supported build of this checkpoint."
+        )
+
+
 def reject_nvfp4_layers_a_plain_fold_cannot_decode(sd: Mapping[str, Any], what: str = "This checkpoint") -> None:
     """Refuse an nvfp4 layer to a fold that only multiplies a scale into a weight.
 
     **Wan** (`wan.py:511`) is the seam this exists for: it reads scaled fp8 and never calls
-    :func:`pop_nvfp4_layers`. The other caller of the shared fold, the Qwen2.5-VL encoder, *does*
-    pop first (`qwen_image.py:473`, forty-odd lines before its fold) and ships the packed layers, so
-    the guard is unreachable there — do not read it as evidence that encoder lacks nvfp4 support.
+    :func:`pop_nvfp4_layers`.
 
     The fold has no dtype gate, by design, so it takes the layer: the block-scale grid carries one
     entry per 16 logical elements and the weight packs two 4-bit codes per byte, so eight packed
@@ -327,6 +396,56 @@ def reject_nvfp4_layers_a_plain_fold_cannot_decode(sd: Mapping[str, Any], what: 
         )
 
 
+def is_modelopt_nvfp4(metadata: Mapping[str, Any] | None, keys: Iterable[Any]) -> bool:
+    """Whether a checkpoint is an NVIDIA ModelOpt nvfp4 export, whose layers :func:`in_comfyui_layout` re-lays out.
+
+    Strictly: the metadata says ``"quantization": "nvfp4"``, and the file carries nothing of ComfyUI's way of
+    naming its layers, neither a ``_quantization_metadata`` entry nor a ``.comfy_quant`` marker. A ComfyUI file is
+    therefore never re-laid out, and a file mixing the two is held to ComfyUI's rule, which refuses every layer it
+    does not name. ``keys`` are the checkpoint's tensor names.
+    """
+    if not metadata or metadata.get(MODELOPT_QUANTIZATION_METADATA_KEY) != NVFP4_FORMAT:
+        return False
+    if metadata.get(QUANT_METADATA_KEY):
+        return False
+    return not any(isinstance(key, str) and key.endswith(COMFY_QUANT_SUFFIX) for key in keys)
+
+
+def modelopt_nvfp4_header_layers(metadata: Mapping[str, Any] | None, keys: Collection[Any]) -> dict[str, Any]:
+    """The layers a ModelOpt export's metadata names, as ComfyUI's ``_quantization_metadata`` names them: every
+    ``weight_scale_2`` layer, nvfp4. Empty for any other file (:func:`is_modelopt_nvfp4`). ``keys`` are the
+    checkpoint's tensor names, in the key space the entries are wanted in."""
+    if not is_modelopt_nvfp4(metadata, keys):
+        return {}
+    return {
+        key[: -len(WEIGHT_SCALE_2_SUFFIX)]: {"format": NVFP4_FORMAT}
+        for key in keys
+        if isinstance(key, str) and key.endswith(WEIGHT_SCALE_2_SUFFIX)
+    }
+
+
+def in_comfyui_layout(payload: NVFP4Payload) -> NVFP4Payload:
+    """``payload`` laid out the way ComfyUI stores it: itself when it already is, else a re-laid-out copy.
+
+    ModelOpt packs element ``2j`` into the *lower* nibble and stores the block-scale grid row-major, where this
+    module decodes ComfyUI's layout: upper nibble first, grid in cuBLAS tiles. The numbers are the same: Black Forest
+    Labs' FLUX.3 ``variants/nvfp4`` file, re-laid out this way, is byte for byte Comfy-Org's nvfp4 file of the same
+    model, global and input scales included.
+
+    What a loader does to a payload before -- the checks, a split into row ranges, a swap of halves -- cuts whole
+    128-row bands, which leaves either grid layout whole, so a payload can carry the flag through its key conversion.
+    The copy is what the reservation counts for the packed layer, so :func:`install_nvfp4_layers` makes it there,
+    after the reservation and one layer at a time.
+    """
+    if not payload.modelopt_layout:
+        return payload
+    return NVFP4Payload(
+        weight=(payload.weight << 4) | (payload.weight >> 4),
+        weight_scale=block_scale_grid(payload.weight_scale.view(torch.uint8)).view(payload.weight_scale.dtype),
+        weight_scale_2=payload.weight_scale_2,
+    )
+
+
 def pop_nvfp4_layers(sd: dict[str, Any], header_layers: Mapping[str, Any] | None = None) -> dict[str, NVFP4Payload]:
     """Take every nvfp4 layer's packed tensors out of ``sd`` and drop the rest of its side channel.
 
@@ -364,7 +483,10 @@ def split_nvfp4_rows(path: str, payload: NVFP4Payload, parts: int) -> list[NVFP4
     step = rows // parts
     return [
         NVFP4Payload(
-            payload.weight[start : start + step], payload.weight_scale[start : start + step], payload.weight_scale_2
+            payload.weight[start : start + step],
+            payload.weight_scale[start : start + step],
+            payload.weight_scale_2,
+            payload.modelopt_layout,
         )
         for start in range(0, rows, step)
     ]
@@ -390,6 +512,34 @@ def predict_nvfp4_install_size(
     )
 
 
+def predict_nvfp4_install_host_size(
+    model: torch.nn.Module,
+    payloads: Mapping[str, NVFP4Payload],
+    dtype: torch.dtype,
+    skip_patterns: Iterable[str] = (),
+) -> int:
+    """Peak extra host bytes for per-layer relayouts and decodes during install."""
+    patterns = tuple(skip_patterns)
+    completed_outputs = 0
+    peak = 0
+    for path, payload in payloads.items():
+        relayout_bytes = 0
+        if payload.modelopt_layout:
+            weight_bytes = payload.weight.nbytes
+            relayout_bytes = weight_bytes + payload.weight_scale.nbytes
+            peak = max(peak, completed_outputs + max(3 * weight_bytes, relayout_bytes))
+        if _stays_packed(model, path, payload, patterns):
+            completed_outputs += relayout_bytes
+            continue
+        output_bytes = payload.out_features * payload.in_features * dtype.itemsize
+        transient_bytes = NVFP4Linear(
+            payload.weight, payload.weight_scale, payload.weight_scale_2
+        ).dequant_transient_bytes(dtype)
+        peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
+        completed_outputs += output_bytes
+    return peak
+
+
 def install_nvfp4_layers(
     model: torch.nn.Module,
     sd: dict[str, Any],
@@ -405,15 +555,18 @@ def install_nvfp4_layers(
     packed module there would hand it ``torch.uint8``.
 
     Call it after the state dict's casts and right before a strict ``load_state_dict(sd, assign=True)``,
-    with ``sd`` and ``payloads`` in the model's key space. A packed layer's ``bias`` is taken from ``sd``.
+    with ``sd`` and ``payloads`` in the model's key space. A packed layer's ``bias`` is taken from ``sd``. A payload
+    still in ModelOpt's layout is re-laid out here, as its layer is installed (:func:`in_comfyui_layout`).
     """
     patterns = tuple(skip_patterns)
     packed = 0
-    for path, payload in payloads.items():
+    for path, stored in payloads.items():
+        payload = in_comfyui_layout(stored)
         if not _stays_packed(model, path, payload, patterns):
             sd[f"{path}.weight"] = dequantize_nvfp4_weight(
                 payload.weight, payload.weight_scale, payload.weight_scale_2, dtype
             )
+            del payload
             continue
         module = NVFP4Linear(payload.weight, payload.weight_scale, payload.weight_scale_2, bias=sd.get(f"{path}.bias"))
         # The strict load that follows checks keys against the new module, not the model's Linear, so a bias one of

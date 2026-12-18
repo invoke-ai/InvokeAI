@@ -1,10 +1,10 @@
 /**
- * Text clicks edit the topmost eligible hit layer or open creation at the point. Measured cache bounds fall back
- * to estimates, with inverse-transform hit testing.
+ * Text clicks edit the topmost eligible hit layer or open creation at the point. Measured cache bounds fall back to
+ * estimates, with inverse-transform hit testing.
  *
- * An open session consumes the next canvas press after committing live portal content; blur and Mod+Enter also
- * commit. Escape cancels through the portal or engine ladder. Temporary switches preserve sessions; real switches
- * cancel. Creation adds no layer until its single commit.
+ * An open session consumes the next canvas press after committing live portal content; blur and Mod+Enter also commit.
+ * Escape cancels through the portal or engine ladder. Temporary switches preserve sessions; real switches cancel.
+ * Creation adds no layer until its single commit.
  */
 
 import type {
@@ -14,9 +14,10 @@ import type {
 } from '@workbench/canvas-engine/contracts';
 import type { Vec2 } from '@workbench/canvas-engine/types';
 
-import { compileDocumentLeaves } from '@workbench/canvas-engine/document-model/documentModel';
+import { compileDocumentLeaves, lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/documentModel';
 import { isLeafEditable } from '@workbench/canvas-engine/document/layerEligibility';
 import { applyToPoint, invert } from '@workbench/canvas-engine/math/mat2d';
+import { committedLeafBounds } from '@workbench/canvas-engine/render/frameDemand';
 import { estimateTextExtent } from '@workbench/canvas-engine/render/rasterizers/textRasterizer';
 
 import type { Tool, ToolContext } from './tool';
@@ -27,7 +28,6 @@ import { layerMatrix } from './moveHitTest';
 const PRIMARY_BUTTON = 1;
 
 type TextSource = Extract<CanvasLayerSourceContract, { type: 'text' }>;
-/** A text-sourced raster layer. */
 type TextLayer = Extract<CanvasLayerContract, { type: 'raster' }> & { source: TextSource };
 
 const isTextLayer = (layer: CanvasLayerContract): layer is TextLayer =>
@@ -66,6 +66,16 @@ const topTextLayerAt = (doc: CanvasDocumentContractV3, point: Vec2, ctx: ToolCon
 export const createTextTool = (): Tool => ({
   cursor: () => 'text',
   id: 'text',
+  // A click edits the text layer it hits, over that layer's extent, or creates one at the press.
+  pressRasterWrite: (ctx, input) => {
+    const doc = ctx.getDocument();
+    const hit = doc ? topTextLayerAt(doc, input.documentPoint, ctx) : null;
+    const leaf = doc && hit ? lookupDocumentLeaf(doc, hit.id) : null;
+    return (
+      (doc && leaf ? committedLeafBounds(leaf, leaf.worldTransform, doc, ctx.layers.peek(leaf.id)?.rect) : null) ??
+      'press'
+    );
+  },
   onDeactivate: (ctx, opts) => {
     if (opts?.temporary) {
       // Preserve text sessions across modifier holds for later reactivation.
@@ -75,11 +85,13 @@ export const createTextTool = (): Tool => ({
     ctx.cancelTextEdit?.();
   },
   onKeyCommand: (ctx, command) => {
-    // Direct harness cancellation is a backstop; production Escape uses the engine ladder. Apply needs portal
-    // content and does nothing here.
-    if (command === 'cancel') {
-      ctx.cancelTextEdit?.();
+    // The engine ladder's text rung cancels an open session before the tool is asked, so this is a backstop. Apply
+    // needs portal content and does nothing here.
+    if (command !== 'cancel' || !ctx.stores.textEditSession.get()) {
+      return false;
     }
+    ctx.cancelTextEdit?.();
+    return true;
   },
   onPointerDown: (ctx, input) => {
     if ((input.buttons & PRIMARY_BUTTON) === 0) {

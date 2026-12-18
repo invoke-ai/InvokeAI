@@ -21,9 +21,13 @@ from invokeai.backend.model_manager.configs.qwen3_5_encoder import (
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.load.model_util import (
+    QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
+)
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import cast_state_dict, reject_quantized_side_channel
-from invokeai.backend.quantization.load_plan import reserve_for_load
+from invokeai.backend.quantization.fp8_scaled import safetensors_backend
+from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys, reject_incomplete_load
 
@@ -65,10 +69,13 @@ def load_qwen3_5_text_encoder(
     final_norm: bool,
     keep_fp8: bool,
     what: str,
+    model_dtype: Optional[torch.dtype] = None,
 ) -> "Qwen35Encoder":
     """Build a `Qwen35Encoder` from the language-model tensors of a safetensors file or of a model's shards.
 
-    Nothing else is read, so a multimodal export's vision tower never reaches RAM.
+    Nothing else is read, so a multimodal export's vision tower, an LM head and a multi-token-prediction
+    head never reach RAM. A ComfyUI `int8_tensorwise` build keeps its marked Linears int8, dequantizing
+    per forward; the embedding, which is not a Linear, is widened on load.
 
     Args:
         loader: The calling loader; the load reserves room in its RAM cache.
@@ -77,11 +84,11 @@ def load_qwen3_5_text_encoder(
         final_norm: Build and load the final norm, for a caller that reads the last hidden state. The
             checkpoint must then ship `norm.weight` and every layer whole.
         keep_fp8: Whether a raw-fp8 checkpoint's weights stay packed rather than widened: the calling
-            loader's `_keep_fp8_weights` answer, asked by the caller because `test_fp8_capability.py`
-            can only see the fp8 helpers reached through a loader's own methods. For an encoder that
-            means the fp8 matmul: text encoders never take FP8 Storage's layerwise cast
+            loader's snapshotted storage decision. For an encoder that means the fp8 matmul:
+            text encoders never take FP8 Storage's layerwise cast
             (`_FP8_EXCLUDED_SUBMODEL_TYPES`).
         what: Names the checkpoint in errors and log lines.
+        model_dtype: The calling loader's snapshotted dtype; direct callers may use the session default.
     """
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
@@ -90,21 +97,21 @@ def load_qwen3_5_text_encoder(
         with safe_open(path, framework="pt", device="cpu") as f:
             keys_by_file[path] = list(f.keys())
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
-    # Anima-3.8B's encoder ships raw fp8 projections (no scale), which the cast below handles
-    # exactly. A scaled, int8 or nvfp4 build would load *wrong* here rather than fail, so refuse it
-    # until one exists to support.
-    reject_quantized_side_channel(all_keys, what)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:
         raise ValueError(f"{what} is not a Qwen3.5 language model checkpoint.")
     names = _encoder_names(all_keys, prefix, final_norm=final_norm)
 
     sd: dict[str, torch.Tensor] = {}
+    mapped_storage_ids: set[int] = set()
     for path, keys in keys_by_file.items():
-        with safe_open(path, framework="pt", device="cpu") as f:
+        backend = safetensors_backend(path)
+        with safe_open(path, framework="pt", device="cpu", backend=backend) as f:
             for key in keys:
                 if key in names:
                     sd[names[key]] = f.get_tensor(key)
+                    if backend == "mmap":
+                        mapped_storage_ids.add(sd[names[key]].untyped_storage().data_ptr())
 
     with accelerate.init_empty_weights():
         model = Qwen35Encoder(text_config, final_norm=final_norm)
@@ -120,33 +127,69 @@ def load_qwen3_5_text_encoder(
                 layer.post_attention_layernorm = nn.Identity()
                 loader._logger.info(f"Qwen3.5 encoder: layer {index} ships without an MLP; running it attention-only.")
 
-    model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
-    skip_patterns = _model_declared_skip_patterns(model)
-    reserve_for_load(
-        loader.ram_cache.make_room,
+    if model_dtype is None:
+        model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
+    # Anima-3.8B's encoder ships raw fp8 projections (no scale), which the cast handles exactly; a scaled or nvfp4
+    # build would load *wrong* here rather than fail, so its side channel is refused.
+    checkpoint = SingleFileCheckpoint.recover(
         sd,
-        model_dtype,
-        keep_fp8=keep_fp8,
-        model=model,
-        skip_patterns=skip_patterns,
-        fp8_layers={},
-        nvfp4_payloads={},
+        what="Qwen3.5",
+        header_layers={},
+        int8_in_header=False,
+        int8=True,
+        accept_int4=False,
+        nvfp4=False,
+        scaled_fp8=False,
+        consumed_by=model,
     )
-    kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
 
-    result = model.load_state_dict(sd, strict=False, assign=True)
-    log_unexpected_keys(what, result.unexpected_keys)
-    reject_incomplete_load(model, what=what)
-    sd.clear()
+    def load(state_dict: dict[str, torch.Tensor]) -> None:
+        result = model.load_state_dict(state_dict, strict=False, assign=True)
+        log_unexpected_keys(what, result.unexpected_keys)
+        reject_incomplete_load(model, what=what)
 
-    if kept:
-        loader._logger.info(f"Qwen3.5 encoder: kept {kept} raw fp8 weight(s) quantized ({loader._fp8_kept_reason()}).")
+    installed = checkpoint.install(
+        model,
+        model_dtype,
+        source_tensors_mapped=mapped_storage_ids,
+        keep_fp8=keep_fp8,
+        reserve=loader.ram_cache.memory_manager.admit_construction,
+        load=load,
+        logger=loader._logger,
+        skip_patterns=_model_declared_skip_patterns(model),
+    )
+    if installed.int8_marked:
+        loader._logger.info(
+            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
+            "checkpoint, dequantized per forward); the embedding is widened on load."
+        )
+    if installed.fp8_kept:
+        loader._logger.info(
+            f"Qwen3.5 encoder: kept {installed.fp8_kept} raw fp8 weight(s) quantized ({loader._fp8_kept_reason()})."
+        )
     return model.eval()
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen35Encoder, format=ModelFormat.Checkpoint)
 class Qwen35EncoderCheckpointLoader(ModelLoader):
     """Loads a single-file Qwen3.5 text encoder and the vendored Qwen3.5 tokenizer."""
+
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
+    _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type is SubModelType.Tokenizer:
+            from invokeai.backend.qwen3_5.qwen3_5_encoder import (
+                _TOKENIZER_DIR,
+                load_bundled_qwen3_5_tokenizer,
+            )
+
+            if load_bundled_qwen3_5_tokenizer.cache_info().currsize:
+                return TokenizerSizing(None, 0)
+            return TokenizerSizing(_TOKENIZER_DIR, QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Qwen35Encoder_Checkpoint_Config):
@@ -169,6 +212,7 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
         from invokeai.backend.qwen3_5.qwen3_5_encoder import qwen3_5_text_config
 
         model_path = Path(config.path)
+        keep_fp8, model_dtype = self._storage_format(config, SubModelType.TextEncoder)
         model = load_qwen3_5_text_encoder(
             self,
             [model_path],
@@ -176,7 +220,8 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
             # MOSS-Image reads the 9B after its final norm. Anima-3.8B reads intermediate layers of the 4B,
             # and its checkpoint keeps a projection head under `norm.*` instead.
             final_norm=config.variant in QWEN3_5_FINAL_NORM_VARIANTS,
-            keep_fp8=self._keep_fp8_weights(config, SubModelType.TextEncoder),
+            keep_fp8=keep_fp8,
             what=f"Qwen3.5 encoder checkpoint {model_path.name}",
+            model_dtype=model_dtype,
         )
         return self._apply_fp8_layerwise_casting(model, config, SubModelType.TextEncoder)

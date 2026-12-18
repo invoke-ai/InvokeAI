@@ -1,21 +1,23 @@
 """Implementation of model loader service."""
 
 import threading
+import traceback
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Type
 
-from picklescan.scanner import scan_file_path
 from safetensors.torch import load_file as safetensors_load_file
-from torch import load as torch_load
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.model_load.checkpoint import load_torch_checkpoint
 from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBase
 from invokeai.app.services.model_load.model_load_common import distinct_caches, load_settings_changed
 from invokeai.app.services.model_records import UnknownModelException
+from invokeai.backend.model_manager.cache_key import get_model_part_cache_key
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
 from invokeai.backend.model_manager.load import (
     LoadedModel,
     LoadedModelWithoutConfig,
@@ -26,9 +28,11 @@ from invokeai.backend.model_manager.load import (
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import model_load_oom_boundary
 
 
 @dataclass
@@ -48,6 +52,43 @@ class _KeyEdits:
     watchers: int = 0
     # Bumped as each edit that changed how the model loads ends.
     generation: int = 0
+
+
+# Torch weight-file suffixes. A subdirectory without any of them is left out of the estimate: it is a
+# configuration folder (scheduler/, feature_extractor/, ...) or an alternative export beside the torch
+# weights (onnx/) that a torch loader never opens. The cost is that a directory whose nested weights are
+# ONNX only is sized by its root alone.
+_WEIGHT_FILE_SUFFIXES = frozenset({".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"})
+
+
+def _has_weight_files(directory: Path) -> bool:
+    """Whether the subtree holds at least one torch weight file."""
+    for child in directory.iterdir():
+        if child.is_file():
+            if child.suffix.lower() in _WEIGHT_FILE_SUFFIXES:
+                return True
+        elif child.is_dir() and not child.is_symlink() and _has_weight_files(child):
+            return True
+    return False
+
+
+def _estimate_path_size(model_path: Path) -> int:
+    """Estimate a local model file or directory, including supported nested weights.
+
+    `calc_model_size_by_fs` covers the root only (it handles index.json totals and variant
+    selection); nested weight directories are added by walking, but only subdirectories that
+    actually contain weight files are descended into. Sibling snapshot directories that do hold
+    weights still over-count: this figure only feeds a conservative early host refusal, never an
+    eviction budget, so over-counting risks nothing unsafe.
+    """
+    size = calc_model_size_by_fs(model_path)
+    if model_path.is_dir():
+        size += sum(
+            _estimate_path_size(child)
+            for child in model_path.iterdir()
+            if child.is_dir() and not child.is_symlink() and _has_weight_files(child)
+        )
+    return size
 
 
 class _RecordEdits:
@@ -188,7 +229,7 @@ class ModelLoadService(ModelLoadServiceBase):
                 # The record changed after the caller read it: loading what it says now is what this call
                 # would have done had it been made a moment later. Retried here rather than by callers so
                 # every caller gets it.
-                return self._load(self._current_record(model_config.key), submodel_type)
+                return self._load(self._record_as(model_config), submodel_type)
             except FileNotFoundError:
                 # The same, when the model was moved and its record updated to the new path; a missing
                 # file under an unchanged (or deleted) record is the caller's real error.
@@ -276,6 +317,19 @@ class ModelLoadService(ModelLoadServiceBase):
         self._record_edits.wait_idle(key)
         return self._invoker.services.model_manager.store.get_model(key)
 
+    @staticmethod
+    def _as_role_of(config: AnyModelConfig, current: AnyModelConfig) -> AnyModelConfig:
+        """`current` in the role `config` is a view of; `current` itself when `config` is a stored record.
+        Raises ModelRoleError when the record no longer serves that role."""
+        if getattr(config, "role_of", None) is None:
+            return current
+        return view_as(current, config.type)
+
+    def _record_as(self, config: AnyModelConfig) -> AnyModelConfig:
+        """The stored record for `config`'s key, in the role `config` is loaded as. A role view is compared with the
+        view of the stored record: its type and class never equal the stored record's."""
+        return self._as_role_of(config, self._current_record(config.key))
+
     def _moved_record(self, config: AnyModelConfig) -> Optional[AnyModelConfig]:
         """The stored record for `config`'s key if it now loads differently from `config`, else None."""
         if not hasattr(self, "_invoker"):
@@ -283,6 +337,11 @@ class ModelLoadService(ModelLoadServiceBase):
         try:
             current = self._current_record(config.key)
         except UnknownModelException:
+            return None
+        try:
+            current = self._as_role_of(config, current)
+        except ModelRoleError:
+            # Runs in the FileNotFoundError handler: the original error is the caller's.
             return None
         if self._load_settings_changed(config, current):
             return current
@@ -310,14 +369,23 @@ class ModelLoadService(ModelLoadServiceBase):
         except UnknownModelException:
             # Nothing newer to load instead, and the key can no longer be requested.
             return True
+        try:
+            current = self._as_role_of(config, current)
+        except ModelRoleError:
+            return False
         return not self._load_settings_changed(config, current)
 
     def load_model_from_path(
-        self, model_path: Path, loader: Optional[Callable[[Path], AnyModel]] = None
+        self,
+        model_path: Path,
+        loader: Optional[Callable[[Path], AnyModel]] = None,
+        part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         # Resolve the calling thread's cache once so the whole load uses a single device's cache.
         ram_cache = self.ram_cache
-        cache_key = str(model_path)
+        cache_key = get_model_part_cache_key(*part_of, model_path) if part_of else str(model_path)
         try:
             # Retrieve with a first-use claim so the record cannot be evicted between the lookup
             # and the wrapper's first lock (see ModelCache.get_with_first_use_claim).
@@ -325,28 +393,6 @@ class ModelLoadService(ModelLoadServiceBase):
             return LoadedModelWithoutConfig(cache_record=cache_record, cache=ram_cache, first_use_claim=first_use_claim)
         except IndexError:
             pass
-
-        def torch_load_file(checkpoint: Path) -> AnyModel:
-            scan_result = scan_file_path(checkpoint)
-            if scan_result.infected_files != 0:
-                if self._app_config.unsafe_disable_picklescan:
-                    self._logger.warning(
-                        f"Model at {checkpoint} is potentially infected by malware, but picklescan is disabled. "
-                        "Proceeding with caution."
-                    )
-                else:
-                    raise Exception(f"The model at {checkpoint} is potentially infected by malware. Aborting load.")
-            if scan_result.scan_err:
-                if self._app_config.unsafe_disable_picklescan:
-                    self._logger.warning(
-                        f"Error scanning model at {checkpoint} for malware, but picklescan is disabled. "
-                        "Proceeding with caution."
-                    )
-                else:
-                    raise Exception(f"Error scanning model at {checkpoint} for malware. Aborting load.")
-
-            result = torch_load(checkpoint, map_location="cpu")
-            return result
 
         def diffusers_load_directory(directory: Path) -> AnyModel:
             load_class = GenericDiffusersLoader(
@@ -360,7 +406,7 @@ class ModelLoadService(ModelLoadServiceBase):
         loader = loader or (
             diffusers_load_directory
             if model_path.is_dir()
-            else torch_load_file
+            else (lambda path: load_torch_checkpoint(path, self._app_config, self._logger.warning))
             if model_path.suffix.endswith((".ckpt", ".pt", ".pth", ".bin"))
             else lambda path: safetensors_load_file(path, device="cpu")
         )
@@ -369,7 +415,7 @@ class ModelLoadService(ModelLoadServiceBase):
         # process-global, non-thread-safe monkey-patches as the main loader, so it takes the write
         # lock to exclude concurrent VRAM moves. Re-check the cache after acquiring the lock in case
         # a worker sharing this cache built it while we waited.
-        with MODEL_LOAD_LOCK.write_lock():
+        with model_load_oom_boundary(model_path.name), MODEL_LOAD_LOCK.write_lock():
             try:
                 cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
                 return LoadedModelWithoutConfig(
@@ -377,11 +423,21 @@ class ModelLoadService(ModelLoadServiceBase):
                 )
             except IndexError:
                 pass
-            raw_model = loader(model_path)
-            # The admission claim shields the record until this retrieval's own claim takes over
-            # (see ModelCache.put), so nothing can evict the model still held in raw_model here.
-            admission_claim = ram_cache.put(key=cache_key, model=raw_model, claim_admission=True)
-            cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
+            # The path estimate covers construction. Leave cap eviction to put(), which knows
+            # the actual size of the built model and only runs if construction succeeds.
+            ram_cache.memory_manager.admit_load(
+                lambda _: (0, (estimate_host_bytes or _estimate_path_size)(model_path)), host_only=True
+            )
+            # The admission claim shields the record until this retrieval's own claim takes over.
+            admission_claim = ram_cache.put(key=cache_key, model=loader(model_path), claim_admission=True)
+            try:
+                cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
+            except BaseException as exc:
+                # Drop the lookup frames' references to the record before abandoning the claim
+                # triggers stale-entry cleanup. Keep the traceback locations for error reporting.
+                traceback.clear_frames(exc.__traceback__)
+                admission_claim = None
+                raise
             if admission_claim is not None:
                 admission_claim.release()
             return LoadedModelWithoutConfig(cache_record=cache_record, cache=ram_cache, first_use_claim=first_use_claim)

@@ -10,7 +10,7 @@ import {
   isLoraModelConfig,
   syncGenerateLorasWithModels,
 } from '@features/generation/core/settings';
-import { Field } from '@platform/ui';
+import { Field, FieldLabel } from '@platform/ui/Field';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -18,7 +18,7 @@ import type { GenerateSettingsUpdate } from './generateDebounce';
 
 import { GenerationModelSelect as ModelSelect, useGenerationUi } from './GenerationUiContext';
 import { ConceptList, ConceptRow } from './shared/ConceptRow';
-import { GenerateIssueNotes } from './shared/GenerateIssues';
+import { GenerateIssueButton } from './shared/GenerateIssues';
 
 interface GenerateConceptsContentProps {
   loraModels: LoraModelConfig[];
@@ -39,6 +39,8 @@ export const isConceptInstalled = (
 export const isCompatibleLora = (lora: GenerateLora, selectedModel: GenerateModelConfig | undefined): boolean =>
   Boolean(selectedModel && isLoraSupported(selectedModel) && isLoraCompatibleWithModel(lora.model, selectedModel));
 
+const LORA_MODEL_TYPES = ['lora'];
+
 export const GenerateConceptsContent = ({
   loraModels,
   loras: draftLoras,
@@ -49,7 +51,12 @@ export const GenerateConceptsContent = ({
   const { t } = useTranslation();
   const models = useGenerationUi().models;
   const loras = useMemo(() => syncGenerateLorasWithModels(draftLoras, loraModels), [draftLoras, loraModels]);
-  const selectedLoraKeys = useMemo(() => new Set(loras.map((lora) => lora.model.key)), [loras]);
+  // Keyed by the keys alone: a weight scrub rebuilds `loras`, and the picker's catalog memos must survive it.
+  const selectedLoraKeyList = loras.map((lora) => lora.model.key).join('\n');
+  const selectedLoraKeys = useMemo(
+    () => new Set(selectedLoraKeyList === '' ? [] : selectedLoraKeyList.split('\n')),
+    [selectedLoraKeyList]
+  );
 
   /** Edits the latest settings' list as the rows show it; an edit that changes nothing leaves the settings untouched. */
   const commitLoras = useCallback(
@@ -64,11 +71,19 @@ export const GenerateConceptsContent = ({
     [loraModels, onCommit]
   );
 
-  const addLora = (model: ModelConfig | null) => {
-    if (selectedModel && isLoraSupported(selectedModel) && isLoraModelConfig(model)) {
-      commitLoras((latest) => addConcept(latest, model, selectedModel));
-    }
-  };
+  const addLora = useCallback(
+    (model: ModelConfig | null) => {
+      if (selectedModel && isLoraSupported(selectedModel) && isLoraModelConfig(model)) {
+        commitLoras((latest) => addConcept(latest, model, selectedModel));
+      }
+    },
+    [commitLoras, selectedModel]
+  );
+  const filterCompatibleLoras = useCallback(
+    (model: ModelConfig) =>
+      Boolean(selectedModel && isLoraModelConfig(model) && isLoraCompatibleWithModel(model, selectedModel)),
+    [selectedModel]
+  );
 
   const updateLora = useCallback(
     (modelKey: string, update: ConceptUpdate) => commitLoras((latest) => updateConcept(latest, modelKey, update)),
@@ -92,7 +107,7 @@ export const GenerateConceptsContent = ({
               // Only a missing concept gets notes, so installed rows keep their memoized props.
               issue={
                 isConceptInstalled(lora, loraModels, models.status) ? undefined : (
-                  <GenerateIssueNotes conceptKey={lora.model.key} field="concepts" section="guidance" />
+                  <GenerateIssueButton conceptKey={lora.model.key} field="concepts" section="guidance" />
                 )
               }
               lora={lora}
@@ -109,6 +124,7 @@ export const GenerateConceptsContent = ({
     // Rows left from another model stay listed, marked incompatible, so they can still be removed.
     return (
       <Stack gap="2">
+        <FieldLabel>{t('widgets.generate.concepts')}</FieldLabel>
         <Text color="fg.muted" fontSize="xs">
           {t('widgets.generate.conceptsUnsupported')}
         </Text>
@@ -121,19 +137,19 @@ export const GenerateConceptsContent = ({
     <Stack gap="2">
       <Field
         hint="concepts"
-        label={t('widgets.generate.addConcept')}
+        // Titles the concept list as a whole, as "Reference images" titles the list above it.
+        label={t('widgets.generate.concepts')}
         helpText={selectedModel ? undefined : t('widgets.generate.selectMainModelBeforeConcepts')}
       >
         <ModelSelect
           excludeKeys={selectedLoraKeys}
-          filter={(model) =>
-            Boolean(selectedModel && isLoraModelConfig(model) && isLoraCompatibleWithModel(model, selectedModel))
-          }
-          modelTypes={['lora']}
+          filter={filterCompatibleLoras}
+          modelTypes={LORA_MODEL_TYPES}
           scopeLabel={t('models.scopeConcepts')}
           placeholder={
             selectedModel ? t('widgets.generate.searchCompatibleConcepts') : t('widgets.generate.selectModelFirst')
           }
+          relatedTo={selectedModel?.key ?? null}
           value={null}
           onChange={addLora}
         />

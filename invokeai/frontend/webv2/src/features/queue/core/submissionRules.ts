@@ -32,8 +32,8 @@ export const isBackendSubmittableSourceId = (sourceId: QueueSourceId): boolean =
   BACKEND_SUBMITTABLE_SOURCE_ID_SET.has(sourceId);
 
 /**
- * Whether a queue item is a fresh, backend-submittable `pending` item — the
- * runtime still applies its own "already started this id" dedupe on top of this.
+ * Whether a queue item is a fresh, backend-submittable `pending` item — the runtime still applies its own "already
+ * started this id" dedupe on top of this.
  */
 export const shouldSubmitPendingQueueItem = (queueItem: QueueItem): boolean =>
   queueItem.status === 'pending' && isBackendSubmittableSourceId(queueItem.snapshot.sourceId);

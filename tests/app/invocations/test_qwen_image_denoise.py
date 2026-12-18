@@ -1,8 +1,10 @@
 """Tests for the Qwen Image denoise invocation."""
 
 import json
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -10,6 +12,7 @@ from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchE
 
 from invokeai.app.invocations.qwen_image import qwen_image_denoise
 from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+from invokeai.backend.model_manager.taxonomy import ModelFormat, QwenImageVariantType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
@@ -276,6 +279,7 @@ class _TinyQwenImageTransformer:
     """Stands in for `QwenImageTransformer2DModel`: the config the node reads before it sets the schedule."""
 
     config = SimpleNamespace(patch_size=2, out_channels=16)
+    transformer_blocks = torch.nn.ModuleList()
 
 
 def _run_to_scheduler(monkeypatch, model_path: Path, width: int, height: int, shift: float | None = None) -> float:
@@ -327,3 +331,172 @@ def test_an_explicit_shift_reaches_the_scheduler(monkeypatch, tmp_path) -> None:
     mu = _run_to_scheduler(monkeypatch, tmp_path / "qwen-image.gguf", 4096, 4096, shift=3.0)
 
     assert mu == pytest.approx(1.0986122886681098, abs=1e-12)  # ln 3
+
+
+def test_the_first_preview_is_sent_inside_the_transformer_lock(monkeypatch, tmp_path) -> None:
+    """A Tiny AutoEncoder preview places its TAE next to the locked model; before the lock there is none to fit."""
+    monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _TinyQwenImageTransformer)
+    monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    events: list[str] = []
+
+    class _Previewed(Exception):
+        """Ends the run at the first preview: what follows needs a real transformer."""
+
+    class _Transformer(_TinyQwenImageTransformer):
+        def modules(self):
+            return iter(())
+
+    @contextmanager
+    def lock(**_kwargs):
+        events.append("lock")
+        try:
+            yield ({}, _Transformer())
+        finally:
+            events.append("unlock")
+
+    def preview(*_args) -> None:
+        events.append("preview")
+        raise _Previewed
+
+    conditioning = ConditioningFieldData(conditionings=[QwenImageConditioningInfo(prompt_embeds=torch.zeros(1, 4, 8))])
+    context = SimpleNamespace(
+        models=SimpleNamespace(
+            load=lambda _identifier: SimpleNamespace(model=_Transformer(), model_on_device=lock),
+            get_config=lambda _identifier: SimpleNamespace(),
+            get_absolute_path=lambda _config: tmp_path / "qwen-image.gguf",
+        ),
+        conditioning=SimpleNamespace(load=lambda _name: conditioning),
+        util=SimpleNamespace(sd_step_callback=preview),
+    )
+    node = QwenImageDenoiseInvocation.model_construct(
+        latents=None,
+        reference_latents=None,
+        denoise_mask=None,
+        control=None,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        transformer=SimpleNamespace(transformer=SimpleNamespace(), loras=[]),
+        positive_conditioning=SimpleNamespace(conditioning_name="positive"),
+        negative_conditioning=None,
+        cfg_scale=1.0,
+        width=64,
+        height=64,
+        steps=2,
+        seed=0,
+        shift=None,
+    )
+
+    with pytest.raises(_Previewed):
+        node._run_diffusion(context)
+
+    assert events == ["lock", "preview", "unlock"]
+
+
+class _Forward(Exception):
+    """Ends a run at the first transformer forward, once the input it was handed is recorded."""
+
+
+class _RecordingTransformer(torch.nn.Module):
+    """Stands in for `QwenImageTransformer2DModel`: records what the first forward receives."""
+
+    def __init__(self, zero_cond_t: bool) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(patch_size=2, out_channels=16, zero_cond_t=zero_cond_t)
+        self.seen: dict = {}
+
+    def forward(self, hidden_states, img_shapes, **_kwargs):
+        self.seen = {"sequence": hidden_states.shape[1], "img_shapes": img_shapes}
+        raise _Forward
+
+
+def _first_forward_input(
+    monkeypatch, *, variant: QwenImageVariantType, zero_cond_t: bool, with_reference: bool
+) -> dict:
+    """What the transformer receives for a 64x64 image: 16 noisy tokens. The connected reference is 128x64 pixels, 8 tokens,
+    which the zeros placeholder (a copy of the noisy size, 16 tokens) is not."""
+    transformer = _RecordingTransformer(zero_cond_t)
+    monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _RecordingTransformer)
+    monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(
+        QwenImageDenoiseInvocation, "_load_text_conditioning", lambda self, **_kwargs: (torch.zeros(1, 4, 8), None)
+    )
+    loaded = MagicMock()
+    loaded.model = transformer
+    loaded.model_on_device = MagicMock(return_value=nullcontext((None, transformer)))
+    context = MagicMock()
+    context.models.load.return_value = loaded
+    context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Checkpoint, variant=variant)
+    context.models.get_absolute_path.return_value = Path("qwen_image.safetensors")
+    context.tensors.load.return_value = torch.zeros(1, 16, 8, 4)
+    node = QwenImageDenoiseInvocation.model_construct(
+        latents=None,
+        reference_latents=SimpleNamespace(latents_name="reference") if with_reference else None,
+        denoise_mask=None,
+        control=None,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        transformer=SimpleNamespace(transformer=SimpleNamespace(), loras=[]),
+        positive_conditioning=SimpleNamespace(conditioning_name="pos"),
+        negative_conditioning=None,
+        cfg_scale=1.0,
+        width=64,
+        height=64,
+        steps=2,
+        seed=0,
+        shift=None,
+    )
+
+    with pytest.raises(_Forward):
+        node._run_diffusion(context)
+
+    return transformer.seen
+
+
+@pytest.mark.parametrize(
+    ("variant", "zero_cond_t", "with_reference", "tokens", "segments"),
+    [
+        # 2508 and 2509: Edit builds without zero_cond_t that still take the reference patches (diffusers' pipelines).
+        (QwenImageVariantType.Edit, False, True, 16 + 8, 2),
+        (QwenImageVariantType.Edit, True, True, 16 + 8, 2),
+        # 2511 without a reference keeps the zeros segment it was trained on; a build without zero_cond_t has none.
+        (QwenImageVariantType.Edit, True, False, 16 + 16, 2),
+        (QwenImageVariantType.Edit, False, False, 16, 1),
+        # A Generate model ignores a connected reference.
+        (QwenImageVariantType.Generate, False, True, 16, 1),
+    ],
+    ids=[
+        "edit-reference",
+        "edit-zero-cond-t-reference",
+        "edit-zero-cond-t-no-reference",
+        "edit-no-reference",
+        "generate",
+    ],
+)
+def test_the_transformer_gets_reference_patches_after_the_noisy_ones_for_edit_models(
+    monkeypatch, variant: QwenImageVariantType, zero_cond_t: bool, with_reference: bool, tokens: int, segments: int
+) -> None:
+    seen = _first_forward_input(monkeypatch, variant=variant, zero_cond_t=zero_cond_t, with_reference=with_reference)
+
+    # 16 noisy tokens, then the 8-token reference (16 for the zeros placeholder).
+    assert seen["sequence"] == tokens
+    assert len(seen["img_shapes"][0]) == segments
+
+
+def test_a_shift_of_zero_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:
+    # The workflow editor sends 0 for an optional float field left alone; log(0) would crash the run.
+    model_path = tmp_path / "qwen-image.gguf"
+    auto = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=None)
+    zero = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=0.0)
+
+    assert zero == pytest.approx(0.5 + 0.4 * 3840 / 7936, abs=1e-12)  # the stock fit at 4096 tokens
+    assert zero == auto
+
+
+def test_a_negative_shift_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:
+    # The field has no lower bound; log() of a negative shift would crash the run.
+    model_path = tmp_path / "qwen-image.gguf"
+    auto = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=None)
+    negative = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=-1.0)
+
+    assert negative == pytest.approx(0.5 + 0.4 * 3840 / 7936, abs=1e-12)
+    assert negative == auto

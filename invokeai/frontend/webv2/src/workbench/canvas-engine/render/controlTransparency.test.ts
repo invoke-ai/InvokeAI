@@ -4,7 +4,6 @@ import type { RasterBackend, RasterSurface } from './raster';
 
 import { applyLightnessToAlpha, renderControlTransparency } from './controlTransparency';
 
-/** Builds a flat RGBA `Uint8ClampedArray` from a list of [r, g, b, a] pixels. */
 const pixels = (...rgba: [number, number, number, number][]): Uint8ClampedArray => new Uint8ClampedArray(rgba.flat());
 
 describe('applyLightnessToAlpha', () => {
@@ -19,7 +18,6 @@ describe('applyLightnessToAlpha', () => {
 
     applyLightnessToAlpha(data);
 
-    // Assert the resulting alpha channel for each pixel.
     expect(data[3]).toBe(255);
     expect(data[7]).toBe(0);
     expect(data[11]).toBe(128);
@@ -38,7 +36,6 @@ describe('applyLightnessToAlpha', () => {
 
     applyLightnessToAlpha(data);
 
-    // Only the alpha byte of every quad may change; the RGB bytes are preserved.
     expect([data[0], data[1], data[2]]).toEqual([255, 255, 255]);
     expect([data[4], data[5], data[6]]).toEqual([0, 0, 0]);
     expect([data[8], data[9], data[10]]).toEqual([128, 128, 128]);
@@ -52,7 +49,6 @@ describe('applyLightnessToAlpha', () => {
 
     const result = applyLightnessToAlpha(data);
 
-    // Same reference, mutated in place; the function returns nothing.
     expect(result).toBeUndefined();
     expect(data).toBe(same);
     expect(same[3]).toBe(0);
@@ -65,14 +61,13 @@ describe('applyLightnessToAlpha', () => {
   });
 });
 
-/** A minimal `RasterSurface` recording drawImage/getImageData/putImageData against a fed bitmap. */
 interface FakeSurface extends RasterSurface {
   readonly drawImageArgs: unknown[][];
   readonly getImageDataArgs: unknown[][];
   readonly putImageDataCalls: ImageData[];
+  readonly putImageDataArgs: unknown[][];
 }
 
-/** Backend readbacks copy source pixels; recorded writes expose the transparency transform's output. */
 const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { readonly created: FakeSurface[] } => {
   const created: FakeSurface[] = [];
 
@@ -80,6 +75,7 @@ const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { r
     const drawImageArgs: unknown[][] = [];
     const getImageDataArgs: unknown[][] = [];
     const putImageDataCalls: ImageData[] = [];
+    const putImageDataArgs: unknown[][] = [];
 
     const ctx = {
       clearRect: () => {},
@@ -88,14 +84,14 @@ const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { r
       },
       getImageData: (...args: unknown[]): ImageData => {
         getImageDataArgs.push(args);
-        // Return a fresh copy so callers mutate their own buffer, not the source.
         const data = new Uint8ClampedArray(sourcePixels);
         return { colorSpace: 'srgb', data, height, width } as unknown as ImageData;
       },
       globalAlpha: 1,
       globalCompositeOperation: 'source-over' as GlobalCompositeOperation,
-      putImageData: (imageData: ImageData) => {
+      putImageData: (imageData: ImageData, ...args: unknown[]) => {
         putImageDataCalls.push(imageData);
+        putImageDataArgs.push(args);
       },
       setTransform: () => {},
     } as unknown as OffscreenCanvasRenderingContext2D;
@@ -106,6 +102,7 @@ const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { r
       drawImageArgs,
       getImageDataArgs,
       height,
+      putImageDataArgs,
       putImageDataCalls,
       resize: () => {},
       resizePreserving: () => {},
@@ -133,36 +130,30 @@ describe('renderControlTransparency', () => {
 
     expect(out.width).toBe(64);
     expect(out.height).toBe(48);
-    // The returned surface is a NEW allocation, not the cache itself.
     expect(out).not.toBe(cache);
   });
 
-  it('draws the cache canvas into the output surface', () => {
+  it('refreshes only the given region of a reused output surface', () => {
     const backend = createFakeBackend(pixels([0, 0, 0, 255]));
-    const cache = backend.createSurface(10, 10);
+    const cache = backend.createSurface(10, 10) as FakeSurface;
+    const target = backend.createSurface(10, 10) as FakeSurface;
 
-    const out = renderControlTransparency(backend, cache, 10, 10) as FakeSurface;
+    renderControlTransparency(backend, cache, 10, 10, target, { height: 5, width: 4, x: 2, y: 3 });
 
-    // The cache's canvas is blitted into the output at the origin.
-    expect(out.drawImageArgs).toHaveLength(1);
-    expect(out.drawImageArgs[0]![0]).toBe(cache.canvas);
-    expect(out.drawImageArgs[0]!.slice(1)).toEqual([0, 0]);
+    expect(cache.getImageDataArgs).toEqual([[2, 3, 4, 5]]);
+    expect(target.putImageDataArgs).toEqual([[2, 3]]);
   });
 
   it('applies the lightness->alpha transform: opaque black pixels become fully transparent', () => {
-    // Feed a bitmap of opaque black pixels; after the transform each alpha is 0.
     const backend = createFakeBackend(pixels([0, 0, 0, 255], [0, 0, 0, 255]));
-    const cache = backend.createSurface(2, 1);
+    const cache = backend.createSurface(2, 1) as FakeSurface;
 
     const out = renderControlTransparency(backend, cache, 2, 1) as FakeSurface;
 
-    // getImageData was read over the full surface rect, and the result put back.
-    expect(out.getImageDataArgs).toHaveLength(1);
-    expect(out.getImageDataArgs[0]).toEqual([0, 0, 2, 1]);
+    expect(cache.getImageDataArgs).toEqual([[0, 0, 2, 1]]);
     expect(out.putImageDataCalls).toHaveLength(1);
 
     const result = out.putImageDataCalls[0]!.data;
-    // Black -> lightness 0 -> alpha 0; RGB channels are preserved.
     expect(result[3]).toBe(0);
     expect(result[7]).toBe(0);
     expect([result[0], result[1], result[2]]).toEqual([0, 0, 0]);
@@ -171,8 +162,8 @@ describe('renderControlTransparency', () => {
   it('applies the lightness->alpha transform to a mixed bitmap', () => {
     const backend = createFakeBackend(
       pixels(
-        [255, 255, 255, 255], // white -> alpha 255
-        [0, 0, 0, 255], // black -> alpha 0
+        [255, 255, 255, 255],
+        [0, 0, 0, 255],
         [100, 50, 200, 255] // colored -> lightness 125 -> alpha 125
       )
     );
@@ -184,7 +175,6 @@ describe('renderControlTransparency', () => {
     expect(result[3]).toBe(255);
     expect(result[7]).toBe(0);
     expect(result[11]).toBe(125);
-    // RGB untouched by the transform.
     expect([result[8], result[9], result[10]]).toEqual([100, 50, 200]);
   });
 });

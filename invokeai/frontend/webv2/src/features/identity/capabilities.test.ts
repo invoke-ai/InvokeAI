@@ -7,6 +7,7 @@ import { getCapabilities } from './capabilities';
 const session = (overrides: Partial<AuthSession>): AuthSession => ({
   accountEpoch: 0,
   expiredUserId: null,
+  hasSingleUserWork: false,
   multiuserEnabled: true,
   phase: 'ready',
   sessionExpired: false,
@@ -49,7 +50,7 @@ describe('Identity route capabilities', () => {
   it('limits multi-user administration to admins', () => {
     const baseUser = {
       created_at: '',
-      display_name: null,
+      username: null,
       email: 'user@example.com',
       is_active: true,
       last_login_at: null,
