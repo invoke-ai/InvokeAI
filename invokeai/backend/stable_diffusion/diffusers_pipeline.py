@@ -207,15 +207,17 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
         if torch.backends.mps.is_available():
             return
 
-        # The remainder if this code is called when attention_type=='auto'.
-        if self.unet.device.type in ("cuda", "xpu"):
+        # The remainder of this code is called when attention_type=='auto'. The device is that of the latents, which the
+        # UNet computes on: `self.unet.device` is its first parameter's, and partial loading can leave that one in RAM.
+        # A GPU would then be given the sliced attention of a CPU, far slower, and the cached UNet would keep it.
+        if latents.device.type in ("cuda", "xpu"):
             if is_xformers_available() and prefer_xformers:
                 self.enable_xformers_memory_efficient_attention()
                 return
             # torch-sdp is the default in diffusers.
             return
 
-        if auto_detect_slice_size(latents, device=self.unet.device) == "max":
+        if auto_detect_slice_size(latents) == "max":
             self.enable_attention_slicing(slice_size="max")
         else:
             self.disable_attention_slicing()
