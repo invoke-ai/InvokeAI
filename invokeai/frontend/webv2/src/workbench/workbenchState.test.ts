@@ -842,7 +842,7 @@ describe('timeline region runs', () => {
         keyframes: [],
         kind: 'free',
         prompt: '',
-        segments: [{ acceptedCandidateId: null, candidates: [], id: 'seg', outOfDate: false, prompt: null }],
+        segments: [{ acceptedCandidateId: null, candidates: [], id: 'seg', outOfDate: false }],
         settings: null,
         start: 0,
         trackId: 'v1',
