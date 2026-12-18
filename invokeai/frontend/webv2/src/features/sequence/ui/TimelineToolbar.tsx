@@ -70,14 +70,27 @@ const selectedTrackId = (doc: SequenceDocument, selectedId: string | null) => {
 const SUBMENU_POSITIONING = { placement: 'right-start' } as const;
 const noop = () => undefined;
 
-const RegionTrackItem = ({ track }: { track: Track }) => {
+/** Where a track's last clip or region ends; 0 on an empty track. */
+const trackEnd = (doc: SequenceDocument, trackId: string) =>
+  Math.max(
+    0,
+    ...doc.clips.filter((clip) => clip.trackId === trackId).map(clipEnd),
+    ...doc.regions.filter((region) => region.trackId === trackId).map((region) => region.start + region.duration)
+  );
+
+/** Adds a region right after the last element on `track`; `label` names it when it is the only video track. */
+const RegionTrackItem = ({ label, track }: { label?: string; track: Track }) => {
   const { t } = useTranslation();
   const store = useTimelineStore();
   const newRegion = useNewRegion();
-  const add = useCallback(() => newRegion(track.id, store.getSnapshot().playhead), [newRegion, store, track.id]);
+  const add = useCallback(
+    () => newRegion(track.id, trackEnd(store.getSnapshot().document, track.id)),
+    [newRegion, store, track.id]
+  );
   return (
     <MenuActionItem
-      label={track.name}
+      icon={label ? SparklesIcon : undefined}
+      label={label ?? track.name}
       unavailableReason={track.locked ? t('widgets.timeline.notices.locked', { track: track.name }) : undefined}
       value={track.id}
       onSelect={add}
@@ -85,7 +98,10 @@ const RegionTrackItem = ({ track }: { track: Track }) => {
   );
 };
 
-/** "Generation region ▸": the video tracks, the selected item's first; a region goes at the playhead on the one chosen. */
+/**
+ * "Generation region": with one video track, adds to it; with more, a submenu of them, the selected item's first. The
+ * region goes after the track's last element.
+ */
 const RegionTrackMenu = () => {
   const { t } = useTranslation();
   const tracks = useTimeline((state) => state.document.tracks);
@@ -93,6 +109,20 @@ const RegionTrackMenu = () => {
   const videoTracks = tracks
     .filter((track) => track.kind === 'video')
     .sort((left, right) => Number(right.id === selectedTrack) - Number(left.id === selectedTrack));
+
+  if (videoTracks.length <= 1) {
+    return videoTracks[0] ? (
+      <RegionTrackItem label={t('widgets.timeline.addRegion')} track={videoTracks[0]} />
+    ) : (
+      <MenuActionItem
+        icon={SparklesIcon}
+        label={t('widgets.timeline.addRegion')}
+        unavailableReason={t('widgets.timeline.addRegionNoTrack')}
+        value="region"
+        onSelect={noop}
+      />
+    );
+  }
 
   return (
     <Menu.Root positioning={SUBMENU_POSITIONING}>
@@ -108,11 +138,9 @@ const RegionTrackMenu = () => {
       <Portal>
         <Menu.Positioner>
           <MenuContent minW="10rem">
-            {videoTracks.length === 0 ? (
-              <MenuActionItem disabled label={t('widgets.timeline.addRegionNoTrack')} value="noTrack" onSelect={noop} />
-            ) : (
-              videoTracks.map((track) => <RegionTrackItem key={track.id} track={track} />)
-            )}
+            {videoTracks.map((track) => (
+              <RegionTrackItem key={track.id} track={track} />
+            ))}
           </MenuContent>
         </Menu.Positioner>
       </Portal>

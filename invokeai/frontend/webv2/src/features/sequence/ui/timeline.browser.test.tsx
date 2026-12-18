@@ -9,6 +9,7 @@ import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSe
 import { getGalleryItemDragData } from '@features/gallery/utility';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { addSegmentCandidates, type SegmentTarget } from '@features/sequence';
+import { clipEnd } from '@features/sequence/core/document';
 import {
   acceptCandidate,
   addClip,
@@ -1192,22 +1193,42 @@ describe('generation regions', () => {
     expect(regionElement()).not.toBeNull();
   });
 
-  it("adds a region at the playhead on a track picked from the toolbar's Add element menu", async () => {
+  it("adds a five-second region after the only video track's last clip from the toolbar's Add element menu", async () => {
+    withFox();
+    await render();
+    const [video] = doc().tracks;
+    const end = clipEnd(doc().clips.find((clip) => clip.trackId === video!.id)!);
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Generation region'));
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    expect(doc().regions[0]).toMatchObject({ duration: 5 * SECOND, start: end, trackId: video!.id });
+    expect(store.getSnapshot().selectedId).toBe(doc().regions[0]!.id);
+  });
+
+  it('picks the track from a submenu when there are several video tracks', async () => {
     withFox();
     store.edit((current) => addTrack(current, 'video'));
     await render();
     const [first, , second] = doc().tracks;
     expect(second?.kind).toBe('video');
-    await act(() => store.setPlayhead(5 * SECOND));
 
     await userEvent.click(await buttonNamed('Add element'));
     await userEvent.click(await menuItem('Generation region'));
     await userEvent.click(await menuItem(second!.name));
 
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
-    const [region] = doc().regions;
-    expect(region).toMatchObject({ start: 5 * SECOND, trackId: second!.id });
-    expect(store.getSnapshot().selectedId).toBe(region!.id);
+    // An empty track: from its start.
+    expect(doc().regions[0]).toMatchObject({ duration: 5 * SECOND, start: 0, trackId: second!.id });
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Generation region'));
+    await userEvent.click(await menuItem(second!.name));
+
+    // After the region just made, the track's last element.
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(2));
+    expect(doc().regions[1]).toMatchObject({ start: 5 * SECOND, trackId: second!.id });
     expect(first!.id).not.toBe(second!.id);
   });
 

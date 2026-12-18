@@ -7283,7 +7283,7 @@
       "addAudioTrack": "Audio track",
       "addElement": "Add element",
       "addRegion": "Generation region",
-      "addRegionNoTrack": "No video track",
+      "addRegionNoTrack": "Add a video track first",
       "importVideo": "Import video",
       "snap": "Snap",
       "clipFrames": {
