@@ -1763,7 +1763,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'POST' && path === '/api/v1/auth/external/session') {
           if (proxyMode === 'off' || proxyMode === 'no-identity') {
-            return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
+            return proxyError(401, 'no_identity', 'The sign-in provider did not identify you on this request.');
           }
           if (proxyMode === 'cross_site') {
             return proxyError(403, 'cross_site', 'Cross-site requests are not allowed here.');
@@ -1786,7 +1786,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (method === 'POST' && path === '/api/v1/auth/external/link') {
           const body = externalBody;
           if (proxyMode === 'off' || proxyMode === 'no-identity') {
-            return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
+            return proxyError(401, 'no_identity', 'The sign-in provider did not identify you on this request.');
           }
           if (body.password === 'wrong') {
             return proxyError(401, 'invalid_credentials', 'Incorrect username, email or password.');
@@ -1800,7 +1800,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             return proxyError(
               403,
               'identity_mismatch',
-              'The sign-in proxy names a different account than these credentials.'
+              'The sign-in proxy names a different account than this sign-in is for.'
             );
           }
           faults.proxyAuth = proxyMode === 'setup-id' || proxyMode === 'setup-email' ? 'signed-in' : proxyMode;
@@ -1816,7 +1816,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             return proxyError(
               403,
               'identity_mismatch',
-              'The sign-in proxy names a different account than these credentials.'
+              'The sign-in proxy names a different account than this sign-in is for.'
             );
           }
           return signedInResponse();

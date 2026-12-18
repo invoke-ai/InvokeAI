@@ -697,6 +697,33 @@ def test_an_invalid_email_is_dropped(service: OidcService, idp: FakeOidcProvider
     assert identity.email is None and identity.email_verified is False
 
 
+@pytest.mark.parametrize(
+    ("token", "userinfo", "expected"),
+    [
+        ({"name": "Ann", "preferred_username": "ann_p"}, None, "Ann"),
+        ({"name": "  ", "preferred_username": "ann_p"}, None, "ann_p"),
+        (
+            {"name": None, "preferred_username": "ann_p", "email": None, "email_verified": None},
+            {"sub": "user-1", "name": "Ann Info", "preferred_username": "info_p"},
+            "ann_p",
+        ),
+        (
+            {"name": None, "email": None, "email_verified": None},
+            {"sub": "user-1", "name": "Ann Info", "preferred_username": "info_p"},
+            "Ann Info",
+        ),
+    ],
+    ids=["name-first", "blank-name-skipped", "token-before-userinfo", "userinfo-name-before-its-username"],
+)
+def test_the_name_is_the_first_of_name_and_preferred_username_in_the_token_then_in_userinfo(
+    service: OidcService, idp: FakeOidcProvider, token: dict[str, Any], userinfo: dict[str, Any] | None, expected: str
+) -> None:
+    if userinfo is not None:
+        idp.userinfo_body = userinfo
+
+    assert sign_in(service, idp, **token).name == expected
+
+
 def test_preferred_username_names_the_account_when_there_is_no_name(
     service: OidcService, idp: FakeOidcProvider
 ) -> None:

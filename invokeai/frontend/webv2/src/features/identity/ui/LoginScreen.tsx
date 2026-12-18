@@ -49,7 +49,7 @@ const describeExternalCode = (
     case 'email_missing':
       return t('auth.external.emailMissing');
     case 'no_identifier':
-      return t('auth.external.noIdentifier');
+      return fromOidc ? t('auth.external.noIdentifierOidc') : t('auth.external.noIdentifier');
     case 'email_unverified':
       return t('auth.external.emailUnverified');
     case 'email_conflict':

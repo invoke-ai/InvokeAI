@@ -740,7 +740,7 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ExternalSessionRequest",
-                "description": "Empty; the identity is the provider's"
+                "description": "Which identity to sign in with (`source`); the identity itself comes from the provider"
               }
             }
           },

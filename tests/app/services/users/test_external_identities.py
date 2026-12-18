@@ -280,6 +280,56 @@ def test_a_concurrent_first_sign_in_resolves_to_the_account_the_other_created(
     assert _count(database, user_identities) == 1
 
 
+def _lose_the_first_sign_in_race(
+    monkeypatch: pytest.MonkeyPatch, database: Database, identity: ExternalIdentity
+) -> list[UserDTO]:
+    """The first sign-in finds no account; then another request creates it, so that the insert fails."""
+    real = UserQueries.find_by_email_ignoring_case
+    winner: list[UserDTO] = []
+    raced: list[bool] = []
+
+    def other_request_wins_first(self: UserQueries, email: str) -> Any:
+        found = real(self, email)
+        if not raced:
+            raced.append(True)
+            winner.append(UserService(database).sign_in_external(identity, auto_create=True))
+        return found
+
+    monkeypatch.setattr(UserQueries, "find_by_email_ignoring_case", other_request_wins_first)
+    return winner
+
+
+def test_the_second_run_after_a_lost_race_asks_authorize_about_the_account_it_found(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = _by_id()
+    winner = _lose_the_first_sign_in_race(monkeypatch, database, identity)
+    asked: list[tuple[str | None, str | None]] = []
+
+    service.sign_in_external(
+        identity, auto_create=True, authorize=lambda user_id, email: asked.append((user_id, email))
+    )
+
+    assert asked == [(None, "alice@example.com"), (winner[0].user_id, "alice@example.com")]
+
+
+def test_the_second_run_after_a_lost_race_can_still_be_refused_by_authorize(
+    service: UserService, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = _by_id()
+    winner = _lose_the_first_sign_in_race(monkeypatch, database, identity)
+
+    def refuse_an_existing_account(user_id: str | None, email: str | None) -> None:
+        if user_id is not None:
+            raise PermissionError("refused")
+
+    with pytest.raises(PermissionError):
+        service.sign_in_external(identity, auto_create=True, authorize=refuse_an_existing_account)
+
+    # The refusal wrote nothing: the winner's recorded login is the one from its own creation.
+    assert service.get(winner[0].user_id).last_login_at == winner[0].last_login_at  # type: ignore[union-attr]
+
+
 # --- the username of an account the provider's name creates ------------------------------------------------------------
 
 

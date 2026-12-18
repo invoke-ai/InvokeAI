@@ -479,6 +479,45 @@ def test_an_expired_ticket_is_no_identity(env: Env) -> None:
     assert (response.status_code, response.json()["detail"]["code"]) == (401, "no_identity")
 
 
+def test_auto_create_gives_no_username_for_a_name_that_is_taken_or_not_a_username(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.users.create(UserCreateRequest(username="Newcomer", password="UserPass123"))
+    env.sign_in(sub="taken", email="a@example.com", name="NEWCOMER")
+    taken = exchange(env.client).json()["user"]
+    env.sign_in(sub="invalid", email="b@example.com", name="b@example.com")
+    invalid = exchange(env.client).json()["user"]
+
+    assert (taken["email"], taken["username"]) == ("a@example.com", None)
+    assert (invalid["email"], invalid["username"]) == ("b@example.com", None)
+
+
+def test_auto_create_without_an_email_makes_a_username_only_account_from_a_usable_name(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="no-email", email=None, email_verified=None, name="Newcomer")
+
+    response = exchange(env.client)
+
+    assert response.status_code == 200, response.text
+    user = response.json()["user"]
+    assert (user["email"], user["username"], user["has_password"], user["is_admin"]) == (None, "Newcomer", False, False)
+    env.sign_in(sub="no-email", email=None, email_verified=None, name=None)
+    assert exchange(env.client).json()["user"]["user_id"] == user["user_id"]
+
+
+def test_auto_create_without_an_email_or_a_usable_name_is_refused_naming_the_provider(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="nothing", email=None, email_verified=None, name=None)
+
+    detail = refusal(exchange(env.client))
+
+    assert (detail["code"], detail["can_link"]) == ("no_identifier", True)
+    assert "sign-in provider" in detail["message"] and "proxy" not in detail["message"]
+    assert len(env.users.list_users()) == 2  # `system` and the administrator
+
+
 def test_auto_create_makes_a_passwordless_non_admin_account(env: Env) -> None:
     env.configure(auto_create=True)
     env.account("admin@example.com", admin=True)
@@ -698,6 +737,39 @@ def test_auto_create_under_a_proxy_named_by_email_needs_the_same_email(env: Env)
     match = exchange(client, headers={"x-auth-email": "New@Example.com"})
     assert match.status_code == 200, match.text
     assert match.json()["user"]["email"] == "new@example.com"
+
+
+@pytest.mark.parametrize("by_email", [False, True])
+def test_auto_create_of_a_username_only_account_under_a_proxy_is_a_mismatch(env: Env, by_email: bool) -> None:
+    """An account with no email is named by neither proxy mode, so a proxy in front of the sign-in refuses it."""
+    env.configure(auto_create=True)
+    client = env.proxied(by_email=by_email)
+    env.account("admin@example.com", admin=True)
+    headers = {"x-auth-email": "somebody@example.com"} if by_email else {"x-auth-user": "somebody"}
+
+    env.sign_in(client, sub="no-email", email=None, email_verified=None, name="Newcomer")
+    mismatch = exchange(client, headers=headers)
+
+    assert (mismatch.status_code, mismatch.json()["detail"]["code"]) == (403, "identity_mismatch")
+    assert env.users.get_by_username("Newcomer") is None
+
+
+def test_the_link_form_takes_a_username_in_any_case(env: Env) -> None:
+    env.account("admin@example.com", admin=True)
+    pat = env.users.create(UserCreateRequest(username="Pat", password="PatPass12345"))
+    env.sign_in(sub="pat-sub", email=None, email_verified=None, name=None)
+    assert refusal(exchange(env.client))["code"] == "not_linked"
+
+    wrong = env.client.post(
+        "/api/v1/auth/external/link", json={"source": "oidc", "identifier": "pat", "password": "WrongPass123"}
+    )
+    linked = env.client.post(
+        "/api/v1/auth/external/link", json={"source": "oidc", "identifier": "pat", "password": "PatPass12345"}
+    )
+
+    assert wrong.status_code == 401
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["user"]["user_id"] == pat.user_id
 
 
 def test_a_ticket_refused_for_a_mismatch_is_dropped(env: Env) -> None:

@@ -242,7 +242,10 @@ def _refusal(code: ExternalSignInCode, identity: ExternalIdentity, can_link: boo
     },
 )
 def create_external_session(
-    body: Annotated[ExternalSessionRequest, Body(description="Empty; the identity is the provider's")],
+    body: Annotated[
+        ExternalSessionRequest,
+        Body(description="Which identity to sign in with (`source`); the identity itself comes from the provider"),
+    ],
     request: Request,
     response: Response,
 ) -> LoginResponse:

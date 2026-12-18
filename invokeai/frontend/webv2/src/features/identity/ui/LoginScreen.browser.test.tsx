@@ -306,6 +306,25 @@ describe('login screen', () => {
       await expect.poll(() => identity.linkExternalAccount.mock.calls).toEqual([['ada@example.com', 'secret']]);
     });
 
+    it('tells a single sign-on person to link an account or ask an administrator when no email or name is usable', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: {
+            canLink: true,
+            code: 'no_identifier',
+            identity: { ...identityInfo, email: null, name: null },
+            viaOidc: true,
+          },
+          oidc: { displayName: 'Authelia' },
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.noIdentifierOidc'))).toBeVisible();
+      expect(page.getByText(i18n.t('auth.external.noIdentifier')).query()).toBeNull();
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') })).toBeVisible();
+    });
+
     it('says the proxy sent no email and no usable name, and still offers to link an account', async () => {
       await act(() =>
         sessionStore.patchSnapshot({

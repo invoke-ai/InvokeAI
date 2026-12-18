@@ -281,7 +281,9 @@ class UserServiceBase(ABC):
         `auto_create`, an identity that has no account gets one: no password, never an administrator. Its
         username is the identity's `name` if that is a valid username that no account has (ignoring case), and
         none otherwise; a later sign-in never changes it. An ID-mode identity with neither a usable email nor such
-        a name is refused (`no_identifier`); an email-mode one without a usable email, `email_missing`.
+        a name is refused (`no_identifier`); an email-mode one without a usable email, `email_missing`. An ID-mode
+        identity with an email is refused when the email is not verified (`email_unverified`) or an account has it
+        (`email_conflict`).
 
         `authorize` runs once the account is resolved (or before it is created) and before anything is written; what it
         raises propagates and nothing is recorded.

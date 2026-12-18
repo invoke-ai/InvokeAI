@@ -82,7 +82,7 @@ class IdentityMismatch(HTTPException):
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": "identity_mismatch",
-                "message": "The sign-in proxy names a different account than these credentials.",
+                "message": "The sign-in proxy names a different account than this sign-in is for.",
             },
         )
 
