@@ -421,11 +421,16 @@ describe('third review', () => {
 });
 
 describe('tracks', () => {
-  it('add below their kind, keeping video above audio, and move only among their kind', () => {
-    const doc = expectDocument(addTrack(makeDocument(), 'video', 'v2'));
-    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1']);
-    expect(expectDocument(moveTrack(doc, 'v2', -1)).tracks.map((track) => track.id)).toEqual(['v2', 'v1', 'a1']);
-    expect(moveTrack(doc, 'v2', 1)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+  it('add where asked, video above audio by default, and move to any place among tracks of either kind', () => {
+    const doc = expectDocument(addTrack(expectDocument(addTrack(makeDocument(), 'video', 'v2')), 'audio', 'a2', 1));
+    const ids = (result: ReturnType<typeof moveTrack>) => expectDocument(result).tracks.map((track) => track.id);
+
+    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'A2', 'V2', 'A1']);
+    expect(ids(moveTrack(doc, 'v2', 0))).toEqual(['v2', 'v1', 'a2', 'a1']);
+    expect(ids(moveTrack(doc, 'v1', 3))).toEqual(['a2', 'v2', 'a1', 'v1']);
+    expect(ids(moveTrack(doc, 'a1', 1))).toEqual(['v1', 'a1', 'a2', 'v2']);
+    expect(moveTrack(doc, 'v2', 4)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(moveTrack(doc, 'gone', 0)).toMatchObject({ error: { code: 'not-found' }, ok: false });
   });
 
   it('are removed only when empty, unlocked and not the last of their kind', () => {

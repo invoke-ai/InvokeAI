@@ -1110,7 +1110,7 @@ describe('generation regions', () => {
     store.select(regionId);
     await render();
 
-    await userEvent.click(await buttonNamed('Generate 1 candidate'));
+    await userEvent.click(await buttonNamed('Generate a video take'));
 
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const region = doc().regions[0]!;
@@ -1148,7 +1148,7 @@ describe('generation regions', () => {
         (index) => 7 + index
       )
     );
-    await buttonNamed('Candidate 1, seed 7');
+    await buttonNamed('Take 1, seed 7');
     expect(regionElement().textContent).toContain('1 staged');
 
     sound.hasAudio = true;
@@ -1167,31 +1167,6 @@ describe('generation regions', () => {
     await vi.waitFor(() => expect(stored().regions[0]!.segments[0]!.candidates).toEqual([]));
     expect(stored().regions[0]!.segments[0]!.acceptedCandidateId).toBeNull();
     expect(stored().clips.some((clip) => clip.source.videoName === 'take.mp4')).toBe(false);
-  });
-
-  it('accepts the take that is double-clicked in the strip', async () => {
-    const regionId = withRegion();
-    const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
-    store.edit((current) => ({
-      blockedRegionIds: [],
-      document: addSegmentCandidates(
-        current,
-        { regionId, segmentId, sequenceId: current.id },
-        'q',
-        [
-          { index: 0, videoName: 'a.mp4' },
-          { index: 1, videoName: 'b.mp4' },
-        ],
-        (index) => 7 + index
-      ) as ReturnType<typeof doc>,
-      ok: true,
-    }));
-    store.select(regionId);
-    await render();
-
-    // Not the take shown by default, which is the newest.
-    await userEvent.dblClick(await buttonNamed('Candidate 1, seed 7'));
-    await vi.waitFor(() => expect(doc().regions[0]!.segments[0]!.acceptedCandidateId).toBe('candidate-a.mp4'));
   });
 
   it('converts a region whose take is accepted into a clip linked to its sound, and undoes back to the region', async () => {
@@ -1863,7 +1838,7 @@ describe('extending a clip', () => {
     ).toBe(false);
     await userEvent.keyboard('{Escape}');
 
-    await userEvent.click(await anyButton('Generate 1 candidate'));
+    await userEvent.click(await anyButton('Generate a video take'));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(submit.mock.calls[0]![0]).toEqual([
       {

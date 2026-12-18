@@ -31,8 +31,8 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const triggerIds = useTooltipTriggerIds();
-  const canMoveUp = useTimeline((state) => isSameKindAt(state.document.tracks, track, -1));
-  const canMoveDown = useTimeline((state) => isSameKindAt(state.document.tracks, track, 1));
+  const index = useTimeline((state) => state.document.tracks.findIndex((candidate) => candidate.id === track.id));
+  const isLast = useTimeline((state) => state.document.tracks.at(-1)?.id === track.id);
   const removeBlocker = useTimeline((state) => removeTrackBlocker(state.document, track));
   const name = { name: track.name };
 
@@ -43,8 +43,8 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
     (locked: boolean) => edit((doc) => updateTrack(doc, track.id, { locked })),
     [edit, track.id]
   );
-  const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, -1)), [edit, track.id]);
-  const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, 1)), [edit, track.id]);
+  const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, index - 1)), [edit, index, track.id]);
+  const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, index + 1)), [edit, index, track.id]);
   const remove = useCallback(() => edit((doc) => removeTrack(doc, track.id)), [edit, track.id]);
   const newRegion = useNewRegion();
   const addRegion = useCallback(() => newRegion(track.id, store.getSnapshot().playhead), [newRegion, store, track.id]);
@@ -82,14 +82,14 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
                 />
               ) : null}
               <MenuActionItem
-                disabled={!canMoveUp}
+                disabled={index <= 0}
                 icon={ArrowUpIcon}
                 label={t('widgets.timeline.moveUp')}
                 value="up"
                 onSelect={moveUp}
               />
               <MenuActionItem
-                disabled={!canMoveDown}
+                disabled={isLast}
                 icon={ArrowDownIcon}
                 label={t('widgets.timeline.moveDown')}
                 value="down"
@@ -161,9 +161,4 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
       />
     </HStack>
   );
-};
-
-const isSameKindAt = (tracks: readonly Track[], track: Track, direction: -1 | 1) => {
-  const index = tracks.findIndex((candidate) => candidate.id === track.id);
-  return tracks[index + direction]?.kind === track.kind;
 };

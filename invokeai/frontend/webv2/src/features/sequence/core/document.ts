@@ -23,7 +23,7 @@ export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
 const zClip = z.object({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
-  // View settings, kept without a schema version raise: a build that strips them only shows the timeline defaults.
+  // How the clip draws; absent, the timeline's defaults.
   frames: z.enum(CLIP_FRAMES_MODES).optional(),
   gainDb: z.number().finite().optional(),
   hideName: z.literal(true).optional(),
@@ -72,23 +72,21 @@ const zSegment = z.object({
     })
   ),
   // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
-  // under `videoName`: that key pins media in the server's reference index. Optional without a schema version raise:
-  // a build that strips it only lets a discarded take return.
+  // under `videoName`: that key pins media in the server's reference index. Absent, nothing has been offered yet.
   delivered: z.array(z.string()).optional(),
   id: zId,
   outOfDate: z.boolean(),
-  prompt: z.string().nullable(),
 });
 
 const zRegion = z.object({
   attach: z.object({ clipId: zId, edge: z.literal('end') }).nullable(),
   duration: z.number().int().positive(),
-  // Draws without its title; like a clip's, optional without a schema version raise.
+  // Draws without its title, like a clip's; absent, the title shows.
   hideName: z.literal(true).optional(),
   id: zId,
   keyframes: z.array(zKeyframe),
-  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own. Optional
-  // without a schema version raise: a build that strips it only adds a take's sound on accept.
+  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own.
+  // Absent, accepting a take places its sound, if any.
   keepsSound: z.literal(true).optional(),
   kind: z.enum(['free', 'extend', 'bridge']),
   prompt: z.string(),
@@ -159,12 +157,7 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     spans.set(trackId, [...(spans.get(trackId) ?? []), { end, id, start }]);
 
   claim(doc.id);
-  doc.tracks.forEach((track, index) => {
-    claim(track.id);
-    if (track.kind === 'video' && doc.tracks[index - 1]?.kind === 'audio') {
-      issues.push(`video track ${track.id} follows an audio track`);
-    }
-  });
+  doc.tracks.forEach((track) => claim(track.id));
 
   const linkGroups = new Map<string, Clip[]>();
   for (const clip of doc.clips) {
