@@ -20,6 +20,12 @@ MAX_COPY_BATCH_SIZE = 1000
 MAX_IMAGE_BATCH_SIZE = 1000
 MAX_VIDEO_BATCH_SIZE = 1000
 
+# Identifying a model probes its files: a header read for safetensors and GGUF, but a pickle scan and a
+# meta-device torch.load for .ckpt/.pt/.bin. That skips the tensor data of a zip checkpoint, while a legacy
+# non-zip pickle is streamed through torch.load and scanned whole. One request must stay a bounded amount of that
+# work; larger selections are split client-side.
+MAX_MODEL_IDENTIFICATION_BATCH_SIZE = 100
+
 # A search text is matched with a LIKE or GLOB pattern, and SQLite refuses one of more than 50,000 bytes (see
 # `LikePattern`). A text with a character beyond ASCII becomes a GLOB class per letter, at most 10 bytes for the widest
 # class (`𐐨` is `[𐐨𐐀]`), so 4,000 characters make at most about 40 KB.
