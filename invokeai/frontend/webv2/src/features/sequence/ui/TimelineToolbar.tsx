@@ -3,7 +3,12 @@ import type { MouseEvent } from 'react';
 
 import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
-import { CLIP_FRAMES_MODES, type ClipFramesMode, clipEnd } from '@features/sequence/core/document';
+import {
+  CLIP_FRAMES_MODES,
+  type ClipFramesMode,
+  clipEnd,
+  type SequenceDocument,
+} from '@features/sequence/core/document';
 import { addTrack } from '@features/sequence/core/edits';
 import { formatFps } from '@features/sequence/core/render';
 import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';
@@ -33,6 +38,7 @@ import {
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useNewRegion } from './regionActions';
 import { RenderDialog } from './RenderDialog';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -50,6 +56,12 @@ const CLIP_FRAMES_ICONS = {
   headTail: ImagesIcon,
   none: ImageOffIcon,
 } as const satisfies Record<ClipFramesMode, unknown>;
+
+/** The track of the selected clip or region, or of a selected transition's outgoing clip. */
+const selectedTrackId = (doc: SequenceDocument, selectedId: string | null) => {
+  const itemId = doc.transitions.find((transition) => transition.id === selectedId)?.fromClipId ?? selectedId;
+  return [...doc.clips, ...doc.regions].find((item) => item.id === itemId)?.trackId;
+};
 
 export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem) => void }) => {
   const { t } = useTranslation();
@@ -89,14 +101,22 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const addVideoTrack = useCallback(
     () =>
       edit((doc) => {
-        const { selectedId } = store.getSnapshot();
-        const itemId = doc.transitions.find((transition) => transition.id === selectedId)?.fromClipId ?? selectedId;
-        const trackId = [...doc.clips, ...doc.regions].find((item) => item.id === itemId)?.trackId;
+        const trackId = selectedTrackId(doc, store.getSnapshot().selectedId);
         const index = doc.tracks.findIndex((track) => track.id === trackId);
         return addTrack(doc, 'video', undefined, index < 0 ? undefined : index + 1);
       }),
     [edit, store]
   );
+  const regionTrackId = useTimeline((state) => {
+    const trackId = selectedTrackId(state.document, state.selectedId);
+    return state.document.tracks.some((track) => track.id === trackId && track.kind === 'video') ? trackId : null;
+  });
+  const newRegion = useNewRegion();
+  const addRegion = useCallback(() => {
+    if (regionTrackId) {
+      newRegion(regionTrackId, store.getSnapshot().playhead);
+    }
+  }, [newRegion, regionTrackId, store]);
   const addAudioTrack = useCallback(() => edit((doc) => addTrack(doc, 'audio')), [edit]);
   const selectTool = useCallback(() => store.setTool('select'), [store]);
   const splitTool = useCallback(() => store.setTool('split'), [store]);
@@ -171,6 +191,15 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
       <Button size="xs" variant="ghost" onClick={addAudioTrack}>
         <Icon as={PlusIcon} boxSize="3" />
         {t('widgets.timeline.addAudioTrack')}
+      </Button>
+      <Button
+        size="xs"
+        unavailableReason={regionTrackId ? undefined : t('widgets.timeline.addRegionNeedsTrack')}
+        variant="ghost"
+        onClick={addRegion}
+      >
+        <Icon as={PlusIcon} boxSize="3" />
+        {t('widgets.timeline.addRegion')}
       </Button>
       <ToggleIconButton
         checked={snap}

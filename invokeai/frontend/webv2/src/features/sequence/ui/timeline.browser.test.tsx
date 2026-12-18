@@ -1192,6 +1192,34 @@ describe('generation regions', () => {
     expect(regionElement()).not.toBeNull();
   });
 
+  it("adds a region at the playhead on the selected item's video track from the toolbar", async () => {
+    withFox();
+    await render();
+    const button = () =>
+      [...host!.querySelectorAll<HTMLButtonElement>('button')].find((candidate) =>
+        candidate.textContent?.startsWith('Generation region')
+      )!;
+    const [videoTrack, audioTrack] = doc().tracks;
+    const clipOn = (trackId: string) => doc().clips.find((clip) => clip.trackId === trackId)!.id;
+
+    expect(button().getAttribute('aria-disabled')).toBe('true');
+    await act(() => store.select(clipOn(audioTrack!.id)));
+    expect(button().getAttribute('aria-disabled')).toBe('true');
+    // The driver refuses to click a disabled control; a DOM click shows it does nothing.
+    await act(() => button().click());
+    expect(doc().regions).toHaveLength(0);
+
+    await act(() => store.select(clipOn(videoTrack!.id)));
+    await act(() => store.setPlayhead(5 * SECOND));
+    await vi.waitFor(() => expect(button().getAttribute('aria-disabled')).not.toBe('true'));
+    await userEvent.click(button());
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    const [region] = doc().regions;
+    expect(region).toMatchObject({ start: 5 * SECOND, trackId: videoTrack!.id });
+    expect(store.getSnapshot().selectedId).toBe(region!.id);
+  });
+
   it('shows the length a region covers while its end is dragged', async () => {
     withRegion(0);
     await render();

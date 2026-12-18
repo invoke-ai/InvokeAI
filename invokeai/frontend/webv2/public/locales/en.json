@@ -7281,6 +7281,8 @@
       },
       "addVideoTrack": "Video track",
       "addAudioTrack": "Audio track",
+      "addRegion": "Generation region",
+      "addRegionNeedsTrack": "Select a clip or region on a video track to add a generation region there at the playhead",
       "snap": "Snap",
       "clipFrames": {
         "label": "Clip frames",
