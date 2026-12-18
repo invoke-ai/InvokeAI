@@ -483,6 +483,12 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
     ``weight`` must be a fresh tensor the caller does not keep -- a widening cast always is -- because it is
     scaled in place: that keeps the peak at the derotation's two weight-sized tensors instead of adding a third.
     """
+    if not weight.is_floating_point():
+        # Not a widening cast, so `weight` may be the stored codes themselves and the scaling would overwrite them.
+        raise TypeError(
+            f"cannot dequantize to {weight.dtype}: the layer's input must be floating point. A forward that casts "
+            "its input to a quantized layer's `weight.dtype` ends up here."
+        )
     weight.mul_(copy_weight_to_device(as_column_scale(weight, scale), weight.device, dtype=weight.dtype))
     if not convrot:
         return weight

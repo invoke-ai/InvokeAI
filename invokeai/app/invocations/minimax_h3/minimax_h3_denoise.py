@@ -150,6 +150,18 @@ class MiniMaxH3DenoiseOutput(MetadataOutput):
     num_frames: int = OutputField(description="Pixel-frame count of the video latents.")
 
 
+def dequant_reservation_bytes(transformer: AnyModel) -> int:
+    """What one forward transiently needs to dequantize the transformer's quantized linears.
+
+    An int8_convrot build materializes each linear's dequantized, derotated weight per forward (~620 MB in bf16 for
+    H3's fused-SwiGLU fc1), which the model's resident size does not account for; zero on a dense build. The
+    weights are materialized in the packed sequence's dtype, which the text projection's weight sets: the loader
+    keeps that projection dense, decoding it if the file quantizes it.
+    """
+    assert isinstance(transformer, MiniMaxH3Transformer3DModel)
+    return peak_dequant_transient_bytes(transformer, transformer.context_embedder.weight.dtype)
+
+
 @invocation(
     "minimax_h3_denoise",
     title="Denoise - MiniMax H3",
@@ -489,12 +501,10 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         )
         transformer_config = context.models.get_config(self.transformer.transformer)
         transformer_info = context.models.load(self.transformer.transformer)
-        # An int8_convrot build materializes each linear's dequantized, derotated weight per forward
-        # (~620 MB for H3's fused-SwiGLU fc1), which the model's resident size does not account for.
         # Added to the activation estimate rather than compared against it: the transient is alive
-        # inside the same forward. Zero on a bf16 build. Read from the unlocked model, before the
-        # VRAM lock the reservation applies to.
-        estimated_working_memory += peak_dequant_transient_bytes(transformer_info.model, torch.bfloat16)
+        # inside the same forward. Read from the unlocked model, before the VRAM lock the reservation
+        # applies to.
+        estimated_working_memory += dequant_reservation_bytes(transformer_info.model)
 
         # The hybrid AdaLN overlay (RAM cache, AdaLN tensors only) is materialized after the
         # transformer's RAM load for the same reason as the LoRA patches below.
