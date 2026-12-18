@@ -1,1 +1,17 @@
-{}
+{
+  "settings": {
+    "tabs": {
+      "about": "Haqqında"
+    },
+    "catalog": {
+      "sections": {
+        "about": "Haqqında"
+      }
+    }
+  },
+  "widgets": {
+    "workflow": {
+      "about": "Haqqında"
+    }
+  }
+}

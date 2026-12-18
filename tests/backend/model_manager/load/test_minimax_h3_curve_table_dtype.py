@@ -74,7 +74,6 @@ def test_a_bf16_head_loads_float32(tmp_path, source_key: str, module: str) -> No
     assert head.bias.dtype == torch.float32
     torch.testing.assert_close(head.weight, sd[f"{source_key}.weight"].to(torch.float32), rtol=0, atol=0)
     # The block stack is not an island: it keeps the file's dtype.
-    # The block stack is not an island: it keeps the file's dtype.
     assert model.transformer_blocks[0].norm1.weight.dtype == torch.bfloat16
     assert model.transformer_blocks[0].attn.to_q.weight.dtype == torch.bfloat16
 
@@ -117,6 +116,22 @@ def test_int8_islands_compute_like_the_dense_weights(tmp_path) -> None:
         (model.proj_out, head),
     ):
         torch.testing.assert_close(module.weight.data, dense, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("scale_shape", [(), (1,), (1, 1)], ids=str)
+def test_an_int8_output_norm_loads_under_any_per_tensor_scale(tmp_path, scale_shape: tuple[int, ...]) -> None:
+    """Each spelling passes the scale-layout check. `[1, 1]` then decoded the norm to `[1, N]`, which the strict
+    load refused."""
+    sd = _tiny_remote_code_state_dict()
+    sd["final_layer.norm.weight"] = torch.ones(HIDDEN, dtype=torch.int8)
+    sd["final_layer.norm.weight_scale"] = torch.full(scale_shape, 0.25)
+    sd["final_layer.norm.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise", "convrot": False})
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+
+    model = _load(path)
+
+    torch.testing.assert_close(model.norm_out.norm.weight.data, torch.full((HIDDEN,), 0.25), rtol=0, atol=0)
 
 
 def test_a_dense_island_with_a_stale_int8_marker_is_refused(tmp_path) -> None:

@@ -13,7 +13,7 @@ const categoryScopes = {
   workflows: { kind: 'widget', typeIds: ['workflow'] },
 } as const satisfies Record<HotkeyCategory, HotkeyScope>;
 
-/** Recall and workflow loading act on the gallery selection, so they answer in both Gallery and Preview. */
+/** Recall, workflow loading and details act on the gallery selection, so they answer in both Gallery and Preview. */
 const selectedImageScope: HotkeyScope = { kind: 'widget', typeIds: ['preview', 'gallery'] };
 
 /** Keep invocation shortcuts available inside text and numeric fields so prompt editing does not swallow submission. */
@@ -243,7 +243,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('viewer', 'recallPrompts', ['p'], { ignoreRepeat: true, scope: selectedImageScope }),
   hotkey('viewer', 'remix', ['r'], { ignoreRepeat: true }),
   hotkey('viewer', 'useSize', ['d'], { ignoreRepeat: true, scope: selectedImageScope }),
-  hotkey('viewer', 'toggleMetadata', ['i'], { title: 'Toggle Details' }),
+  hotkey('viewer', 'toggleMetadata', ['i'], { scope: selectedImageScope, title: 'Toggle Details' }),
   // Preview registers these while it shows an item; the arrows step saved items outside comparison.
   hotkey('viewer', 'toggleFilmstrip', ['t']),
   hotkey('viewer', 'previousItem', ['arrowleft']),

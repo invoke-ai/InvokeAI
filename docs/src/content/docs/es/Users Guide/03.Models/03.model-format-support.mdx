@@ -21,7 +21,7 @@ medidas están en la página de cada familia.
 
 Cómo falla un archivo no compatible depende del archivo. Algunos no se reconocen en absoluto y se instalan como modelo desconocido, con
 el motivo solo en el registro del servidor: el formato Diffusers de LTX-2, los archivos únicos de FLUX.3 con nombres de Diffusers que no son
-exportaciones de torchao, las versiones GGUF de MiniMax H3 y los GGUF de llama.cpp con la forma de Mistral Small 3 que declaran RoPE escalado
+exportaciones de torchao y los GGUF de llama.cpp con la forma de Mistral Small 3 que declaran RoPE escalado
 o una temperatura de atención, como Devstral Small 2.
 Otros se reconocen por los nombres de sus capas y fallan, o se comportan mal, solo al cargarse.
 
@@ -50,7 +50,8 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | versión torchao de unsloth ✓, las demás R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (solo 2.5) | formato oficial ✓, formato Diffusers ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 - **int8** se refiere a las versiones `int8_convrot` (`int8_tensorwise`) de ComfyUI; en las GPU NVIDIA, [int8 Compute](/configuration/optimization/int8-compute/)
   las ejecuta en los núcleos tensoriales int8. **int4** se refiere a sus equivalentes empaquetados de 4 bits, `convrot_w4a4` e
@@ -64,6 +65,13 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
   instalarlos. Ideogram 4 rechaza las exportaciones de torchao que reconoce; una que además cuantizó las proyecciones por las que se reconoce
   Ideogram 4 no se instala como Ideogram 4 en absoluto. Los demás formatos de pocos bits de ComfyUI (`w4a8`, `w6a8`, SVDQuant)
   no son compatibles; Krea-2, Qwen-Image y Wan 2.2 los rechazan al instalarlos.
+- **Uso de memoria de int8.** Los pesos int8 permanecen en int8 en memoria, salvo en las normalizaciones, los
+  embeddings y las capas que un modelo necesita con mayor precisión. MiniMax H3 expande a float32, al cargarse, las
+  capas que necesita con mayor precisión, lo que ocupa cuatro veces su tamaño en el archivo. En todas las versiones
+  son las proyecciones de entrada y los cabezales de salida de vídeo y audio; las versiones podadas añaden las
+  proyecciones AdaLN y la normalización de salida, y las completas, el embedder de timesteps. Un archivo cuyo marcador
+  `comfy_quant` indica que una capa es int8, pero cuyo peso está guardado en otro tipo, se rechaza al cargar el
+  modelo, porque aplicar la escala int8 sobrante corrompería el peso. Usa otra versión del modelo.
 - **GGUF** abarca los tipos de llama.cpp (de Q4_0 a Q8_0, las K-quants, BF16). Los archivos `Q8_CR` (int8) y
   `Q4_CR` (int4) de ComfyUI-GGUF solo se cargan para Krea-2; para cualquier otro modelo compatible con GGUF la instalación falla, igual que
   con los archivos `Q4_CR` del tipo W4A16 retirado de ComfyUI-GGUF.
@@ -81,7 +89,7 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
 | CLIP-L / CLIP-G | SD, SDXL, FLUX.1, SD 3 | ✓ | ✓ | R | R | – | ✗ | CLIP-L dentro de un pipeline SDNQ de FLUX.1 |
 | Qwen3 0.6B / 4B / 8B | Z-Image (4B), FLUX.2 Klein (4B, 8B), Anima (0.6B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Qwen3-VL 4B / 8B | Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 (8B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Qwen3-VL 32B (truncado) | MiniMax H3 | en la carpeta Diffusers | ✓ | L | ✓ | L | ✗ | ✗ |
+| Qwen3-VL 32B (truncado) | MiniMax H3, MiniMax-H3-Image | en la carpeta Diffusers | ✓ | L | ✓ | L | ✗ | ✗ |
 | Qwen3.5 4B | Anima 3.8B | ✗ | ✓ | R | – | R | ✗ | ✗ |
 | Qwen3.5 9B | MOSS-Image | en la carpeta Diffusers | ✓ | R | ✓ | R | ✗ | ✗ |
 | Qwen2.5-VL | Qwen-Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (solo texto) | ✗ |
@@ -190,7 +198,7 @@ carpeta Qwen3-0.6B con post-entrenamiento condiciona de forma distinta.
 | Wan (16 y 48 canales) | ✓ | ✓ | Wan 2.2; el VAE de Wan 2.1 también lo usa Anima |
 | Qwen-Image | ✓ | ✗ | Qwen-Image, Krea-2 |
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
-| CogView4, LTX-2, MiniMax H3 | – | incluido | se toma de la propia carpeta del modelo |
+| CogView4, LTX-2, MiniMax H3, MiniMax-H3-Image | – | incluido | se toma de la propia carpeta del modelo |
 
 Un VAE independiente de archivo único de LTX-2 o MiniMax H3, de video o de audio, no se identifica y queda como Unknown.
 
@@ -249,7 +257,7 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya y Diffusers PEFT, incluido LoKR, y para Qwen-Image LoHA, donde se indica en la página de la familia) | Qwen-Image (checkpoint de archivo único: ControlNet Unions de Fun e InstantX; InstantX Inpainting se rechaza), Anima (ControlNet-LLLite) | Control LoRA de Krea-2 |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT y kohya, incluidos LoKR, LoHA y DoRA, como se indica en la página de la familia) | ✗ | |
 | FLUX.3 | ✓ (archivos de diffusers/PEFT, ComfyUI y ai-toolkit y carpetas Diffusers, incluido DoRA, y LoKR y LoHA con nombres de módulo de diffusers o de BFL; los nombres aplanados `lycoris_…` de LyCORIS no se reconocen, y los adaptadores PEFT LoKr/LoHa con una cabecera de diffusers y los extractos de destilación se rechazan, como se indica en la página de la familia) | ✗ | |
-| LTX-2, MiniMax H3 | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
+| LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; también LoKR y LoHA; DoRA se rechaza) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers y GGUF) | ✗ | |
 | Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce) | ✗ | |

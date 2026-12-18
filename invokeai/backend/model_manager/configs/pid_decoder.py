@@ -387,11 +387,8 @@ class PiDDecoder_Checkpoint_Config_Base(Checkpoint_Config_Base):
         )
 
         base: BaseModelType = cls.model_fields["base"].default
-        # Read, not popped: `override_fields` is built once by the factory and passed to every
-        # candidate class, so consuming `variant` here would take it away from whichever PiD class
-        # actually matches (which, without a `base` override, need not be this one).
-        variant = override_fields.get("variant") or _variant_from_components(components, base, version)
-        return cls(**{k: v for k, v in override_fields.items() if k != "variant"}, variant=variant)
+        variant = override_fields.pop("variant", None) or _variant_from_components(components, base, version)
+        return cls(**override_fields, variant=variant)
 
     @classmethod
     def _validate_base(

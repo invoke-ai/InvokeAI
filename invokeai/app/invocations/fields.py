@@ -540,6 +540,16 @@ class MiniMaxH3ConditioningField(BaseModel):
     conditioning_name: str = Field(description="The name of conditioning tensor")
 
 
+class MiniMaxH3ImageConditioningField(BaseModel):
+    """A MiniMax-H3-Image conditioning primitive value.
+
+    The layer-50 Qwen3-VL hidden state, the per-row modality tags the packed-sequence layout is built from, and
+    the names of the reference images the encoder presented to its vision tower.
+    """
+
+    conditioning_name: str = Field(description="The name of conditioning tensor")
+
+
 class LTX2ConditioningField(BaseModel):
     """An LTX-2 conditioning primitive value.
 
