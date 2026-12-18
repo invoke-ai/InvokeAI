@@ -17,6 +17,7 @@ from invokeai.app.invocations.fields import DenoiseMaskField, LatentsField, Moss
 from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, TransformerField, VAEField
 from invokeai.app.invocations.moss_image import moss_image_denoise as node_module
 from invokeai.app.invocations.moss_image.moss_image_denoise import MossImageDenoiseInvocation
+from invokeai.app.invocations.moss_image.moss_image_edit_lora import MossImageEditLoRAField
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -92,7 +93,10 @@ class _Context:
         loras: dict[str, Any] | None = None,
         lora_base: BaseModelType = BaseModelType.MossImage,
         model_format: ModelFormat = ModelFormat.Checkpoint,
+        reference_images: tuple[int, int] = (0, 0),
     ) -> None:
+        """`reference_images`: how many reference images the positive and negative prompts were encoded with. Each
+        image lengthens a prompt by 2 tokens over its text-only encoding (7 and 3 tokens)."""
         self.transformer = _Loaded(_transformer())
         # As the model cache holds it, so the patcher can wrap a layer in a sidecar.
         apply_custom_layers_to_model(self.transformer.model)
@@ -107,14 +111,15 @@ class _Context:
         self.saved: dict[str, torch.Tensor] = {}
         self.previews: list[tuple[Any, BaseModelType]] = []
         generator = torch.Generator().manual_seed(3)
-        conditionings = {
-            name: ConditioningFieldData(
-                conditionings=[
-                    MossImageConditioningInfo(prompt_embeds=torch.randn(length, text_dim, generator=generator))
-                ]
+        conditionings = {}
+        for name, length, images in (("pos", 7, reference_images[0]), ("neg", 3, reference_images[1])):
+            info = MossImageConditioningInfo(
+                prompt_embeds=torch.randn(length + 2 * images, text_dim, generator=generator)
             )
-            for name, length in (("pos", 7), ("neg", 3))
-        }
+            if images:
+                info.num_reference_images = images
+                info.text_only_embeds = torch.randn(length, text_dim, generator=generator)
+            conditionings[name] = ConditioningFieldData(conditionings=[info])
         self.models = SimpleNamespace(
             load=self._load_model,
             get_config=lambda identifier: self.configs[getattr(identifier, "key", identifier)],
@@ -452,3 +457,143 @@ def test_the_reservation_prices_the_loras_the_sampling_applies(float32: None) ->
     assert features["without"]["lora_sidecar_bytes"] == features["at-zero"]["lora_sidecar_bytes"] == 0
     # What the estimator makes of it is `test_working_memory.py`'s; here it is only handed the LoRA and the format.
     assert features["applied"]["lora_sidecar_bytes"] > 0
+
+
+def _edit_lora(key: str = "edit", **overrides: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "lora": ModelIdentifierField(key=key, hash=key, name=key, base=BaseModelType.MossImage, type=ModelType.LoRA),
+        "weight": 0.8,
+        "reference_latents": [LatentsField(latents_name="ref")],
+        "begin_step_percent": 0.0,
+        "end_step_percent": 0.5,
+        "reference_kv_cache": True,
+    }
+    fields.update(overrides)
+    return {"edit_lora": MossImageEditLoRAField(**fields)}
+
+
+# An 8x6 raw latent: a 4x3 reference in model space, 12 tokens.
+_REFERENCE = torch.randn(1, 32, 8, 6, generator=torch.Generator().manual_seed(6))
+
+
+def test_an_edit_lora_applies_with_its_references_on_its_steps_only_beside_the_other_loras(
+    monkeypatch: pytest.MonkeyPatch, float32: None
+) -> None:
+    """Over 3 steps, [0, 0.5) is steps 0 and 1. The edit LoRA is a sidecar on top of the merged ordinary LoRA, gone
+    once the edit ends; the ordinary LoRA stays merged throughout, and both leave the transformer as it was. The
+    prompts encoded with the reference condition the edit's steps, their text-only encodings the rest."""
+    monkeypatch.setattr(LayerPatcher, "_is_any_part_of_layer_on_cpu", staticmethod(lambda _module: False))
+    context = _Context(
+        tensors={"ref": _REFERENCE},
+        loras={"lora": _lora(), "edit": _lora("layers.1.proj.k", seed=9)},
+        reference_images=(1, 1),
+    )
+    unpatched_weight = context.transformer.model.layers[0].proj["q"].weight.detach().clone()
+    seen: dict[str, Any] = {}
+    real_denoise = node_module.denoise
+
+    def denoise(**kwargs: Any) -> torch.Tensor:
+        edit = kwargs["edit"]
+        seen["steps"] = (edit.first_step, edit.end_step)
+        seen["kv_cache"] = edit.use_kv_cache
+        seen["references"] = edit.reference_latents
+        seen["prompt_lengths"] = [
+            kwargs["positive"].shape[1],
+            kwargs["negative"].shape[1],
+            edit.positive.shape[1],
+            edit.negative.shape[1],
+        ]
+        transformer = kwargs["transformer"]
+        seen["merged"] = not torch.equal(transformer.layers[0].proj["q"].weight, unpatched_weight)
+        with edit.apply_lora():
+            seen["edit_sidecars"] = transformer.layers[1].proj["k"].get_num_patches()
+        seen["edit_sidecars_after"] = transformer.layers[1].proj["k"].get_num_patches()
+        return real_denoise(**kwargs)
+
+    monkeypatch.setattr(node_module, "denoise", denoise)
+    loras = _with_loras({"lora": 0.5})
+
+    edited = _run(context, **loras, **_edit_lora())
+
+    assert seen["steps"] == (0, 2) and seen["kv_cache"] is True
+    assert seen["prompt_lengths"] == [7, 3, 9, 5]
+    (reference,) = seen["references"]
+    torch.testing.assert_close(reference, to_model_space(_REFERENCE, _vae().bn))
+    assert seen["merged"] and (seen["edit_sidecars"], seen["edit_sidecars_after"]) == (1, 0)
+    assert torch.equal(context.transformer.model.layers[0].proj["q"].weight, unpatched_weight)
+    monkeypatch.setattr(node_module, "denoise", real_denoise)
+    assert not torch.allclose(edited, _run(_Context(loras={"lora": _lora()}), **loras), atol=1e-4)
+    features = context.transformer.reservations[0].features
+    assert features["reference_tokens"] == 12 and features["reference_kv_bytes"] > 0
+    assert features["text_tokens"] == 9
+
+
+def test_an_edit_lora_at_weight_0_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No edit, the edit LoRA and its references left unloaded and unpriced, and the prompts' text-only encodings."""
+    captured: dict[str, Any] = {}
+
+    def capture(**kwargs: Any) -> torch.Tensor:
+        captured.update(kwargs)
+        return kwargs["latents"]
+
+    monkeypatch.setattr(node_module, "denoise", capture)
+    context = _Context(loras={"edit": _lora()}, reference_images=(1, 1))
+    _run(context, **_edit_lora(weight=0.0))
+
+    assert captured["edit"] is None
+    assert (captured["positive"].shape[1], captured["negative"].shape[1]) == (7, 3)
+    assert "edit" not in context.loaded
+    assert "reference_tokens" not in context.transformer.reservations[0].features
+
+
+@pytest.mark.parametrize(
+    ("reference_images", "edit", "message"),
+    [
+        ((1, 1), False, "positive prompt was encoded with 1 reference image.*only an edit LoRA reads"),
+        ((0, 0), True, "positive prompt was encoded with 0 reference image.*but the edit LoRA has 1"),
+        ((1, 0), True, "negative prompt was encoded with 0 reference image.*but the edit LoRA has 1"),
+        ((2, 2), True, "positive prompt was encoded with 2 reference image.*but the edit LoRA has 1"),
+    ],
+)
+def test_prompts_encoded_with_other_references_than_the_edit_loras_are_refused_before_anything_loads(
+    reference_images: tuple[int, int], edit: bool, message: str
+) -> None:
+    context = _Context(tensors={"ref": _REFERENCE}, loras={"edit": _lora()}, reference_images=reference_images)
+
+    with pytest.raises(ValueError, match=message):
+        _run(context, **(_edit_lora() if edit else {}))
+    assert context.loaded == []
+
+
+def test_without_an_edit_lora_the_loop_gets_no_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def capture(**kwargs: Any) -> torch.Tensor:
+        captured.update(kwargs)
+        return kwargs["latents"]
+
+    monkeypatch.setattr(node_module, "denoise", capture)
+    context = _Context()
+    _run(context)
+
+    assert captured["edit"] is None
+    assert "reference_tokens" not in context.transformer.reservations[0].features
+
+
+def test_an_edit_lora_also_applied_as_an_ordinary_lora_is_refused_before_anything_loads(float32: None) -> None:
+    context = _Context(tensors={"ref": _REFERENCE}, loras={"edit": _lora()})
+
+    with pytest.raises(ValueError, match="also applied to the transformer as an ordinary LoRA"):
+        _run(context, **_with_loras({"edit": 1.0}), **_edit_lora())
+    assert context.loaded == []
+
+
+@pytest.mark.parametrize("shape", [(1, 32, 7, 6), (1, 128, 4, 3), (1, 32, 8)])
+def test_edit_references_of_another_layout_are_refused_before_anything_loads(
+    shape: tuple[int, ...], float32: None
+) -> None:
+    context = _Context(tensors={"ref": torch.zeros(shape)}, loras={"edit": _lora()})
+
+    with pytest.raises(ValueError, match="Edit reference 1 has latent shape"):
+        _run(context, **_edit_lora())
+    assert context.loaded == []

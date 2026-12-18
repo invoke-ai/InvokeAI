@@ -1,7 +1,7 @@
 """The working memory one MOSS-Image transformer forward needs on its compute device.
 
 The fitted part is the activations of one sample's single-stream forward, which scale with the tokens it attends over:
-the image's (one per 16x16 pixels) and the prompt's. The coefficient and the points it was measured on ship in
+the image's (one per 16x16 pixels), the prompt's and an edit LoRA's references'. The coefficient and the points it was measured on ship in
 `invokeai/backend/working_memory/data/moss_image.json`.
 """
 
@@ -12,6 +12,7 @@ import torch
 
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
+from invokeai.backend.moss_image.reference_edit import reference_kv_cache_bytes
 from invokeai.backend.patches.lora_conversions.moss_image_lora_constants import MOSS_IMAGE_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
@@ -29,7 +30,8 @@ def _tokens(features: Mapping[str, FeatureValue]) -> int:
     image_tokens = (cast(int, features["height"]) // MOSS_IMAGE_TOKEN_SCALE) * (
         cast(int, features["width"]) // MOSS_IMAGE_TOKEN_SCALE
     )
-    return image_tokens + cast(int, features["text_tokens"])
+    # Absent from the points measured before edit references ran on MOSS-Image, all of them forwards without any.
+    return image_tokens + cast(int, features["text_tokens"]) + cast(int, features.get("reference_tokens", 0))
 
 
 def _line(features: Mapping[str, FeatureValue]) -> Optional[Line]:
@@ -61,6 +63,9 @@ def _denoise_terms(features: Mapping[str, FeatureValue], values: Mapping[str, fl
         # Analytic: the LoRAs' tensors and the update their sidecars form per forward. Absent from the points measured
         # before LoRAs ran on MOSS-Image, all of them forwards without one.
         WorkingMemoryTerm("lora_sidecar", cast(int, features.get("lora_sidecar_bytes", 0)), True),
+        # Analytic: an edit LoRA's cached reference keys and values, each guidance branch's, held for its active steps. Zero
+        # without references, or with references that join the sequence instead.
+        WorkingMemoryTerm("reference_kv_cache", cast(int, features.get("reference_kv_bytes", 0)), True),
     )
 
 
@@ -89,15 +94,26 @@ def estimate_moss_image_denoise_working_memory(
     model_format: ModelFormat,
     device: torch.device,
     dtype: torch.dtype,
+    edit_lora: Optional[ModelPatchRaw] = None,
+    reference_tokens: int = 0,
+    reference_kv_blocks: int = 0,
 ) -> WorkingMemoryEstimate:
     """What one forward of `transformer` at `height` x `width` over `text_tokens` prompt tokens needs on `device`.
 
     The positive and negative passes run one after the other, so `text_tokens` is the longer prompt's length, not the
     sum. `transformer` is read unlocked, before the lock this reservation applies to. `loras` are the LoRA patches the
     forward applies, with the transformer's `model_format`, which decides whether they run as sidecars.
+
+    An edit LoRA (`edit_lora`, always a sidecar) adds `reference_tokens` reference tokens to every forward it is
+    active for: as cached keys and values over `reference_kv_blocks` blocks (`reference_kv_cache_blocks`), held
+    too, or as part of the sequence when that is 0. Either way they are priced as attended tokens.
     """
     num_heads = int(transformer.config.num_heads)
     image_tokens = (height // MOSS_IMAGE_TOKEN_SCALE) * (width // MOSS_IMAGE_TOKEN_SCALE)
+    tokens = image_tokens + text_tokens + reference_tokens
+    sidecar_bytes = _lora_sidecar_bytes(transformer, loras, model_format, tokens, dtype)
+    if edit_lora is not None:
+        sidecar_bytes += _lora_sidecar_bytes(transformer, [edit_lora], model_format, tokens, dtype, force_sidecar=True)
     features: dict[str, FeatureValue] = {
         "height": height,
         "width": width,
@@ -107,12 +123,18 @@ def estimate_moss_image_denoise_working_memory(
             dtype=dtype,
             num_heads=num_heads,
             head_dim=int(transformer.config.dim) // num_heads,
-            seq_len=image_tokens + text_tokens,
+            seq_len=tokens,
         ),
         "dequant_bytes": peak_dequant_transient_bytes(transformer, dtype),
         "fp8_cast_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),
-        "lora_sidecar_bytes": _lora_sidecar_bytes(transformer, loras, model_format, image_tokens + text_tokens, dtype),
+        "lora_sidecar_bytes": sidecar_bytes,
     }
+    if reference_tokens:
+        features["reference_tokens"] = reference_tokens
+        if reference_kv_blocks:
+            features["reference_kv_bytes"] = reference_kv_cache_bytes(
+                transformer.config, reference_tokens, dtype.itemsize, reference_kv_blocks
+            )
     return MOSS_IMAGE_DENOISE_SPEC.estimate(features, device)
 
 
@@ -126,6 +148,7 @@ def _lora_sidecar_bytes(
     model_format: ModelFormat,
     tokens: int,
     dtype: torch.dtype,
+    force_sidecar: bool = False,
 ) -> int:
     if not loras:
         return 0
@@ -141,4 +164,5 @@ def _lora_sidecar_bytes(
         rows=tokens,
         per_sample_rows=dict.fromkeys(_TIMESTEP_MODULES, 1),
         dtype=dtype,
+        force_sidecar=force_sidecar,
     )

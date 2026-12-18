@@ -157,20 +157,22 @@ def _stacked_conditioning(outputs, device: torch.device) -> torch.Tensor:
     return stacked[:, KREA2_START_IDX:].to(dtype=TorchDevice.choose_bfloat16_safe_dtype(device))
 
 
-def prepare_vlm_reference(image: Image.Image) -> torch.Tensor:
+def prepare_vlm_reference(
+    image: Image.Image, *, max_pixels: int = KREA2_VLM_MAX_PIXELS, min_side: int = KREA2_VLM_MIN_SIDE
+) -> torch.Tensor:
     """A reference image as the Qwen3-VL vision pass reads it: ``(3, H, W)`` float32 in ``[0, 1]``.
 
     ai-toolkit's ``_prep_vlm_images``: alpha is dropped rather than composited (as ai-toolkit and ComfyUI's
     LoadImage both do), and the image is downscaled -- never upscaled, aspect kept -- to fit
-    `KREA2_VLM_MAX_PIXELS`, each side at least `KREA2_VLM_MIN_SIDE`, bicubic with antialiasing on the float
+    `max_pixels`, each side at least `min_side`, bicubic with antialiasing on the float
     image. A tensor rather than a resized PIL image, because a uint8 round trip after the resize would round
     what the trained path keeps in float; the processor then gets it with ``do_rescale=False``.
     """
     rgb = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
     pixels = torch.from_numpy(rgb).permute(2, 0, 1).contiguous()
     height, width = pixels.shape[1:]
-    scale = min(1.0, math.sqrt(KREA2_VLM_MAX_PIXELS / (height * width)))
-    size = (max(round(height * scale), KREA2_VLM_MIN_SIDE), max(round(width * scale), KREA2_VLM_MIN_SIDE))
+    scale = min(1.0, math.sqrt(max_pixels / (height * width)))
+    size = (max(round(height * scale), min_side), max(round(width * scale), min_side))
     if size == (height, width):
         return pixels
     resized = torch.nn.functional.interpolate(pixels.unsqueeze(0), size=size, mode="bicubic", antialias=True)
