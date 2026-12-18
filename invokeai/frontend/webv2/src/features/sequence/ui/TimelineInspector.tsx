@@ -278,8 +278,8 @@ const RegionFields = ({ fps, region }: { fps: FrameRate; region: Region }) => {
 };
 
 /**
- * The range span's edges and its Regenerate selection, as in the span's menu. The new region takes the prompt of the
- * region the span is on, else the Video panel's.
+ * The range span's edges and its Regenerate selection, as in the span's menu. The new region runs on the settings and
+ * prompt of the region the span is on, else on the Video panel's.
  */
 const SelectionFields = ({ fps }: { fps: FrameRate }) => {
   const { t } = useTranslation();

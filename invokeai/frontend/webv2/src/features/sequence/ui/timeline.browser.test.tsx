@@ -9,6 +9,7 @@ import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSe
 import { getGalleryItemDragData } from '@features/gallery/utility';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { addSegmentCandidates, type SegmentTarget } from '@features/sequence';
+import { clipEnd } from '@features/sequence/core/document';
 import {
   acceptCandidate,
   addClip,
@@ -16,20 +17,24 @@ import {
   addTrack,
   addTransition,
   createFreeRegion,
+  extendClip,
   moveClip,
   moveTrack,
   placeVideo,
   removeClip,
+  removeRegion,
   setInOut,
   setKeyframe,
   setRegionPrompt,
+  setRegionSettings,
   trimClip,
   unlinkClip,
   updateTrack,
 } from '@features/sequence/core/edits';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
-import { createDefaultVideoWidgetValues } from '@features/video';
+import { createDefaultVideoWidgetValues, type VideoRegionBinding } from '@features/video';
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
+import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { createKeyedTransientStoreCore } from '@platform/state/externalStoreCore';
 import { toaster } from '@platform/ui/toaster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -82,6 +87,8 @@ const uploads = vi.hoisted(() => ({ count: 0 }));
 const frameGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
 /** The gallery's answer for an image, held the same way. */
 const imageGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
+/** The gallery's answer for a video, held the same way. */
+const videoGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
 /** The gallery's answer for a video's audio peaks: fox.mp4 at full scale throughout, unless a test holds it. */
 const peaks = vi.hoisted(() => {
   const loud = (_videoName: string) => Promise.resolve({ peaks: new Uint8Array(400).fill(255), peaksPerSecond: 100 });
@@ -91,7 +98,7 @@ vi.mock('@features/gallery', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   galleryItems: {
     resolve: (ref: { name: string }) =>
-      (sound.unreachable ? Promise.reject(new Error('offline')) : Promise.resolve()).then(() => ({
+      (sound.unreachable ? Promise.reject(new Error('offline')) : videoGate.wait).then(() => ({
         ...FOX,
         ...(sound.hasAudio === undefined ? {} : { hasAudio: sound.hasAudio }),
         ...(sound.fpsUnknown ? { fps: undefined } : {}),
@@ -108,6 +115,18 @@ vi.mock('@features/gallery', async (importOriginal) => ({
   galleryTransfers: {
     upload: () => Promise.resolve({ imageName: `frame-${(uploads.count += 1)}.png` }),
   },
+}));
+// The picker's own tests cover its view; here a search field stands in, without the Gallery's providers.
+vi.mock('@features/gallery/ui/picker/GalleryPickerView', () => ({
+  GalleryPickerView: ({ searchInputRef }: { searchInputRef: { current: HTMLInputElement | null } }) => (
+    <input
+      ref={(element) => {
+        searchInputRef.current = element;
+        element?.focus();
+      }}
+      aria-label="Search"
+    />
+  ),
 }));
 vi.mock('./grabVideoFrame', () => ({
   grabVideoFrame: async () => {
@@ -303,6 +322,7 @@ beforeEach(() => {
   sound.unreachable = false;
   frameGate.wait = Promise.resolve();
   imageGate.wait = Promise.resolve();
+  videoGate.wait = Promise.resolve();
   peaks.fetch = peaks.loud;
   queryClient = new QueryClient();
   generation = stubGenerationPort();
@@ -1186,6 +1206,63 @@ describe('generation regions', () => {
     expect(Math.abs(region!.start - 5 * SECOND)).toBeLessThan(SECOND / 10);
     expect(store.getSnapshot().selectedId).toBe(region!.id);
     expect(regionElement()).not.toBeNull();
+  });
+
+  it("adds a five-second region after the only video track's last clip from the toolbar's Add element menu", async () => {
+    withFox();
+    await render();
+    const [video] = doc().tracks;
+    const end = clipEnd(doc().clips.find((clip) => clip.trackId === video!.id)!);
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Generation region'));
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    expect(doc().regions[0]).toMatchObject({ duration: 5 * SECOND, start: end, trackId: video!.id });
+    expect(store.getSnapshot().selectedId).toBe(doc().regions[0]!.id);
+  });
+
+  it('picks the track from a submenu when there are several video tracks', async () => {
+    withFox();
+    store.edit((current) => addTrack(current, 'video'));
+    await render();
+    const [first, , second] = doc().tracks;
+    expect(second?.kind).toBe('video');
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Generation region'));
+    await userEvent.click(await menuItem(second!.name));
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    // An empty track: from its start.
+    expect(doc().regions[0]).toMatchObject({ duration: 5 * SECOND, start: 0, trackId: second!.id });
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Generation region'));
+    await userEvent.click(await menuItem(second!.name));
+
+    // After the region just made, the track's last element.
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(2));
+    expect(doc().regions[1]).toMatchObject({ start: 5 * SECOND, trackId: second!.id });
+    expect(first!.id).not.toBe(second!.id);
+  });
+
+  it("opens the Gallery picker from the toolbar's Import video item", async () => {
+    await render();
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Import video'));
+
+    // It keeps focus once the menu has closed and handed focus back, so it stays open to pick from.
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[role="dialog"][aria-label="Import video"]')?.contains(document.activeElement)
+      ).toBe(true)
+    );
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Import video"]')).not.toBeNull();
   });
 
   it('shows the length a region covers while its end is dragged', async () => {
@@ -2491,6 +2568,17 @@ describe('extending a clip', () => {
     expect(extend.getAttribute('aria-disabled')).toBe('true');
     expect(extend.textContent).toContain('cannot extend');
   });
+
+  it('continues a clip with a model that extends by reference (H3 Ref2VA)', async () => {
+    const REF2VA = { ...WAN, base: 'minimax-h3', format: 'checkpoint', key: 'h3-ref2va', variant: 'ref2va' };
+    generation = stubGenerationPort({ videoValues: createDefaultVideoWidgetValues([REF2VA as ModelConfig]) });
+    withFox();
+    await render();
+
+    await rightClick(videoClip());
+    await userEvent.click(await anyMenuItem('Continue this clip'));
+    await vi.waitFor(() => expect(doc().regions).toMatchObject([{ kind: 'extend' }]));
+  });
 });
 
 describe('generated transitions', () => {
@@ -2702,14 +2790,15 @@ describe('range spans in regions', () => {
     expect(item.textContent).toContain('Accept a take for this part');
   });
 
-  it('regenerates a selection from the inspector on the prompt of its region, while the region’s Generate says whole region', async () => {
+  it('regenerates a selection from the inspector on the settings of its region, while the region’s Generate says whole region', async () => {
     const submit = vi.fn();
     generation = stubGenerationPort({
       submit,
-      videoValues: { ...createDefaultVideoWidgetValues([WAN_I2V]), positivePrompt: 'a fox runs' },
+      videoValues: { ...createDefaultVideoWidgetValues([WAN_I2V]), positivePrompt: 'a fox runs', seed: 1 },
     });
     const regionId = withRegionAt5();
-    store.edit((current) => setRegionPrompt(current, regionId, 'a fox leaps'));
+    const settings = { ...createDefaultVideoWidgetValues([WAN_I2V]), seed: 77 };
+    store.edit((current) => setRegionSettings(current, regionId, settings, 'a fox leaps'));
     offerAndAccept(regionId);
     store.select(regionId);
     store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
@@ -2723,11 +2812,11 @@ describe('range spans in regions', () => {
     await userEvent.click(await anyButton('Regenerate selection'));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const region = doc().regions[0]!;
-    expect(region.prompt).toBe('a fox leaps');
+    expect(region).toMatchObject({ prompt: 'a fox leaps', settings: expect.objectContaining({ seed: 77 }) });
     expect(submit.mock.calls[0]![0]).toEqual([
       expect.objectContaining({
         target: expect.objectContaining({ regionId: region.id }),
-        values: expect.objectContaining({ positivePrompt: 'a fox leaps' }),
+        values: expect.objectContaining({ positivePrompt: 'a fox leaps', seed: 77 }),
       }),
     ]);
   });
@@ -2838,5 +2927,402 @@ describe('inspector', () => {
     await userEvent.type(inspectorField('Start'), '00:00.12');
     await act(() => store.load(loaded));
     expect(doc()).toBe(loaded);
+  });
+});
+
+/** Stands in for a panel field holding typed text until drafts are flushed. */
+let flushDraft = () => {};
+const Draft = () => {
+  useRegisterDraftFlusher(() => flushDraft());
+  return null;
+};
+
+describe('the Video panel’s region', () => {
+  const panel = { ...createDefaultVideoWidgetValues([WAN, WAN_I2V]), positivePrompt: 'the panel’s prompt', seed: 1 };
+  let bound: VideoRegionBinding | null;
+  const valuesOf = () => bound!.read(panel, undefined)!.values;
+  /** Two regions, the first with settings of its own: Wan i2v, seed 9, prompted "a fox". */
+  const withRegions = () => {
+    for (const start of [0, 4 * SECOND]) {
+      store.edit((current) =>
+        addRegion(current, createFreeRegion(current.tracks[0]!.id, start, SECOND), {
+          fps: 24,
+          height: 720,
+          width: 1280,
+        })
+      );
+    }
+    const [first, second] = doc().regions.map((region) => region.id);
+    const settings = { ...createDefaultVideoWidgetValues([WAN_I2V]), seed: 9 };
+    store.edit((current) => setRegionSettings(current, first!, settings, 'a fox'));
+    return [first!, second!] as const;
+  };
+
+  beforeEach(() => {
+    bound = null;
+    generation = stubGenerationPort({
+      bindPanel: (binding) => {
+        bound = binding;
+      },
+      videoValues: panel,
+    });
+  });
+
+  it('is the selected region, with its own values over the panel’s, and none once deselected or deleted', async () => {
+    const [first, second] = withRegions();
+    await render();
+    expect(bound).toBeNull();
+
+    await act(() => store.select(first));
+    expect(bound!.read(panel, undefined)!.name).toBe('a fox');
+    expect(valuesOf()).toMatchObject({ model: { key: WAN_I2V.key }, positivePrompt: 'a fox', seed: 9 });
+    await act(() => store.select(second));
+    // A region without settings takes the panel's, its prompt too.
+    expect(valuesOf()).toMatchObject({ model: { key: WAN.key }, positivePrompt: 'the panel’s prompt', seed: 1 });
+
+    await act(() => bound!.release());
+    expect(store.getSnapshot().selectedId).toBeNull();
+    expect(bound).toBeNull();
+    await act(() => store.select(first));
+    await act(() => void store.edit((current) => removeRegion(current, first)));
+    expect(bound).toBeNull();
+  });
+
+  it('saves edits into the region, a burst of them to one field as one undo step', async () => {
+    const [first] = withRegions();
+    store.select(first);
+    await render();
+    const before = doc();
+
+    for (const prompt of ['a fox l', 'a fox le', 'a fox leaps']) {
+      await act(() => bound!.write({ ...valuesOf(), positivePrompt: prompt }, ['positivePrompt']));
+    }
+    await act(() => bound!.write({ ...valuesOf(), seed: 5 }, ['seed']));
+    expect(doc().regions[0]).toMatchObject({ prompt: 'a fox leaps', settings: { seed: 5 } });
+    expect(valuesOf()).toMatchObject({ positivePrompt: 'a fox leaps', seed: 5 });
+
+    await run('timeline.undo');
+    expect(doc().regions[0]).toMatchObject({ prompt: 'a fox leaps', settings: { seed: 9 } });
+    await run('timeline.undo');
+    expect(doc()).toEqual(before);
+  });
+
+  it('resizes the region from Frames on its model’s grid, and says why when the timeline refuses', async () => {
+    const notice = vi.spyOn(toaster, 'create');
+    const [first] = withRegions();
+    store.select(first);
+    await render();
+    const length = () => doc().regions.find((region) => region.id === first)!.duration;
+    // Wan i2v runs at 16 fps: the one-second region is 16 frames.
+    expect(valuesOf().numFrames).toBe(16);
+
+    await act(() => bound!.write({ ...valuesOf(), numFrames: 48 }, ['numFrames']));
+    // 48 snaps to 49, 3.0625 s, half way between sequence frames 73 and 74.
+    expect(length()).toBe((74 / 24) * SECOND);
+    expect(valuesOf().numFrames).toBe(49);
+    await run('timeline.undo');
+    expect(length()).toBe(SECOND);
+
+    // 81 frames would run into the region at 4 s.
+    await act(() => bound!.write({ ...valuesOf(), numFrames: 81 }, ['numFrames']));
+    expect(length()).toBe(SECOND);
+    expect(valuesOf().numFrames).toBe(16);
+    expect(notice).toHaveBeenCalledWith(expect.objectContaining({ title: 'That edit does not fit the sequence' }));
+  });
+
+  it('commits typing still in a draft to the region it was typed for before the next is selected', async () => {
+    const [first, second] = withRegions();
+    let typed: string | null = null;
+    flushDraft = () => {
+      if (typed !== null) {
+        bound?.write({ ...valuesOf(), positivePrompt: typed }, ['positivePrompt']);
+        typed = null;
+      }
+    };
+    await act(() =>
+      root?.render(
+        <Harness>
+          <Draft />
+          <TimelineStoreProvider value={store}>
+            <TimelineEditor runtime={runtime} />
+          </TimelineStoreProvider>
+        </Harness>
+      )
+    );
+
+    await act(() => store.select(first));
+    typed = 'a hen';
+    await act(() => store.select(second));
+    expect(doc().regions.map((region) => region.prompt)).toEqual(['a hen', '']);
+    expect(valuesOf().positivePrompt).toBe('the panel’s prompt');
+  });
+
+  it('generates on the region’s values, and a new region from Invoke starts on the panel’s', async () => {
+    const submit = vi.fn();
+    type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
+    let claim: Claim | null = null;
+    const claimInvoke = (next: Claim) => {
+      claim = next;
+      return () => {};
+    };
+    generation = { ...generation, claimInvoke, submit };
+    const [first] = withRegions();
+    // Its own model, Wan i2v, makes it from a first frame; the panel's could not.
+    store.edit((current) => setKeyframe(current, first, 'start', { imageName: 'a.png' }));
+    store.select(first);
+    await render();
+
+    await userEvent.click(await anyButton('Generate a video take'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({ values: expect.objectContaining({ positivePrompt: 'a fox', seed: 9 }) }),
+    ]);
+
+    await act(() => store.select(null));
+    await vi.waitFor(() => expect(claim?.description).toContain('adds a timeline region'));
+    await act(() => claim!.run(false));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const made = doc().regions[2]!;
+    expect(made).toMatchObject({ prompt: 'the panel’s prompt', settings: { model: { key: WAN.key }, seed: 1 } });
+    expect(submit.mock.calls[1]![0]).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ regionId: made.id }),
+        values: expect.objectContaining({ positivePrompt: 'the panel’s prompt', seed: 1 }),
+      }),
+    ]);
+  });
+
+  it('runs a region on the references its model takes, and refuses them beside its keyframes', async () => {
+    const REF2VA = {
+      ...WAN,
+      base: 'minimax-h3',
+      format: 'checkpoint',
+      key: 'h3-ref2va',
+      name: 'MiniMax H3 Ref2VA',
+      variant: 'ref2va',
+    } as ModelConfig;
+    const reference = {
+      detail: 'match',
+      image: { height: 1, image_name: 'ref.png', width: 1 },
+      kind: 'image',
+    } as const;
+    const submit = vi.fn();
+    generation = { ...generation, submit };
+    const [first] = withRegions();
+    const settings = { ...createDefaultVideoWidgetValues([REF2VA]), references: [reference] };
+    store.edit((current) => setRegionSettings(current, first, settings, 'a fox'));
+    store.select(first);
+    await render();
+
+    await userEvent.click(await anyButton('Generate a video take'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({ values: expect.objectContaining({ references: [reference] }) }),
+    ]);
+
+    await act(() => void store.edit((current) => setKeyframe(current, first, 'start', { imageName: 'a.png' })));
+    const generate = [...host!.querySelectorAll('button')].find((button) =>
+      button.textContent?.startsWith('Generate a video take')
+    )!;
+    expect(generate.getAttribute('aria-disabled')).toBe('true');
+    expect(generate.textContent).toContain('takes references in place of keyframes');
+  });
+
+  it('hands the panel its track’s lock, which it shows, and runs a locked region without saving to it', async () => {
+    const submit = vi.fn();
+    generation = { ...generation, submit, videoValues: createDefaultVideoWidgetValues([WAN]) };
+    const [, second] = withRegions();
+    store.select(second);
+    await render();
+    const before = bound;
+    expect(before!.read(panel, undefined)!.locked).toBe(false);
+
+    await act(() => void store.edit((current) => updateTrack(current, current.tracks[0]!.id, { locked: true })));
+    expect(bound).not.toBe(before);
+    expect(bound!.read(panel, undefined)!.locked).toBe(true);
+
+    // Without settings of its own it runs on the panel's, which a locked track keeps out of it.
+    await userEvent.click(await anyButton('Generate a video take'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(doc().regions.find((region) => region.id === second)!.settings).toBeNull();
+  });
+
+  it('refuses to run a region whose missing model the panel’s could stand in for only by dropping what it holds', async () => {
+    const REF2VA = {
+      ...WAN,
+      base: 'minimax-h3',
+      format: 'checkpoint',
+      key: 'h3-ref2va',
+      variant: 'ref2va',
+    } as ModelConfig;
+    const reference = {
+      detail: 'match',
+      image: { height: 1, image_name: 'ref.png', width: 1 },
+      kind: 'image',
+    } as const;
+    const submit = vi.fn();
+    generation = { ...generation, models: [WAN], submit, videoValues: createDefaultVideoWidgetValues([WAN]) };
+    const [first] = withRegions();
+    const settings = { ...createDefaultVideoWidgetValues([REF2VA]), references: [reference] };
+    store.edit((current) => setRegionSettings(current, first, settings, 'a fox'));
+    store.select(first);
+    await render();
+
+    expect(bound!.read(panel, [WAN])!.lost).toEqual([{ count: 1, key: 'references' }]);
+    const generate = [...host!.querySelectorAll('button')].find((button) =>
+      button.textContent?.startsWith('Generate a video take')
+    )!;
+    expect(generate.getAttribute('aria-disabled')).toBe('true');
+    expect(generate.textContent).toContain("the Video panel's model would drop its 1 reference");
+    expect(doc().regions[0]!.settings).toMatchObject({ references: [reference] });
+  });
+
+  it('runs an extension on its settings as they are once its source is read, not as they were before', async () => {
+    const submit = vi.fn();
+    generation = { ...generation, submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) };
+    withFox();
+    const fox = clipsOf('video')[0]!;
+    store.edit((current) => extendClip(current, fox.id, SECOND));
+    const extension = doc().regions[0]!.id;
+    store.select(extension);
+    await render();
+    let release!: () => void;
+    videoGate.wait = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    await userEvent.click(await anyButton('Generate a video take'));
+    await act(() => bound!.write({ ...valuesOf(), seed: 42 }, ['seed']));
+    await act(() => release());
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0][0].values.seed).toBe(42);
+    expect(doc().regions[0]!.settings).toMatchObject({ seed: 42 });
+  });
+
+  it('commits a draft to the region before the timeline closes and stops saving', async () => {
+    const [first] = withRegions();
+    const project = storedProject(doc());
+    let typed: string | null = null;
+    flushDraft = () => {
+      if (typed !== null) {
+        bound?.write({ ...valuesOf(), positivePrompt: typed }, ['positivePrompt']);
+        typed = null;
+      }
+    };
+    const show = (timeline: boolean) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            <Draft />
+            {timeline ? (
+              <SequenceProjectProvider value={project.port}>
+                <TimelineWidgetView runtime={runtime} />
+              </SequenceProjectProvider>
+            ) : null}
+          </Harness>
+        )
+      );
+    await show(true);
+    await act(() => host!.querySelector<HTMLElement>(`[data-region-id="${first}"]`)!.focus());
+    expect(bound).not.toBeNull();
+
+    typed = 'a hen';
+    const held = bound!;
+    await show(false);
+    expect((project.port.read() as SequenceDocument).regions[0]!.prompt).toBe('a hen');
+    // A target the panel pinned before it closed now finds nothing, so a late write reports it gone.
+    expect(held.read(panel, undefined)).toBeNull();
+  });
+
+  it('runs the prompt still in the panel’s draft, and leaves a region a refused run would change untouched', async () => {
+    const submit = vi.fn();
+    let refusal: string[] = [];
+    generation = { ...generation, submit, validate: () => refusal };
+    const [, second] = withRegions();
+    let typed: string | null = null;
+    flushDraft = () => {
+      if (typed !== null) {
+        bound?.write({ ...valuesOf(), positivePrompt: typed }, ['positivePrompt']);
+        typed = null;
+      }
+    };
+    store.select(second);
+    await act(() =>
+      root?.render(
+        <Harness>
+          <Draft />
+          <TimelineStoreProvider value={store}>
+            <TimelineEditor runtime={runtime} />
+          </TimelineStoreProvider>
+        </Harness>
+      )
+    );
+    const notice = vi.spyOn(toaster, 'create');
+    const before = () => doc().regions.find((region) => region.id === second)!;
+    const untouched = before();
+
+    // Refused only by the run's own check, after the claim offered it.
+    const generate = await anyButton('Generate a video take');
+    refusal = ['No room for this'];
+    await userEvent.click(generate);
+    await vi.waitFor(() =>
+      expect(notice).toHaveBeenCalledWith(expect.objectContaining({ description: 'No room for this' }))
+    );
+    expect(submit).not.toHaveBeenCalled();
+    expect(before()).toBe(untouched);
+
+    refusal = [];
+    typed = 'a hen';
+    await userEvent.click(await anyButton('Generate a video take'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0][0].values.positivePrompt).toBe('a hen');
+  });
+
+  it('keeps the region it hands the panel through a language change', async () => {
+    const [first] = withRegions();
+    store.select(first);
+    await render();
+    const held = bound!;
+
+    await act(() => i18n.changeLanguage('de'));
+    await act(() => i18n.changeLanguage('en'));
+    expect(bound).toBe(held);
+    expect(held.read(panel, undefined)).not.toBeNull();
+  });
+
+  it('neither saves nor queues a run whose timeline closed during its lookups', async () => {
+    const submit = vi.fn();
+    generation = { ...generation, submit };
+    const [first] = withRegions();
+    store.edit((current) => setKeyframe(current, first, 'start', { imageName: 'a.png' }));
+    const project = storedProject(doc());
+    const show = (timeline: boolean) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            {timeline ? (
+              <SequenceProjectProvider value={project.port}>
+                <TimelineWidgetView runtime={runtime} />
+              </SequenceProjectProvider>
+            ) : null}
+          </Harness>
+        )
+      );
+    await show(true);
+    await act(() => host!.querySelector<HTMLElement>(`[data-region-id="${first}"]`)!.focus());
+    let release!: () => void;
+    imageGate.wait = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    await userEvent.click(await anyButton('Generate a video take'));
+    const saved = project.port.read();
+    await show(false);
+    await act(() => release());
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(project.port.read()).toBe(saved);
   });
 });

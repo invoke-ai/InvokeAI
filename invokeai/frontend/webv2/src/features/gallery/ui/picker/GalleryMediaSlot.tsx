@@ -82,10 +82,11 @@ export const GalleryMediaSlot = ({
   accept,
   busy = false,
   layout = 'row',
-  disabled = false,
+  disabled: disabledProp = false,
   disabledReason,
   dropId,
   labels: labelOverrides,
+  readOnly = false,
   thumbnail,
   value,
   onChange,
@@ -106,6 +107,8 @@ export const GalleryMediaSlot = ({
   /** Unique droppable id; sibling slots must not share one. */
   dropId: string;
   labels?: Partial<GalleryMediaSlotLabels>;
+  /** Shows the value without a way to change or remove it; implies `disabled`. */
+  readOnly?: boolean;
   /** Replaces the gallery thumbnail of `value`, for media the gallery does not hold. */
   thumbnail?: ReactNode;
   value: GalleryMediaSlotValue | null;
@@ -116,6 +119,7 @@ export const GalleryMediaSlot = ({
   onUploadFile?: (file: File) => void;
 }) => {
   const { t } = useTranslation();
+  const disabled = disabledProp || readOnly;
   const { notifications } = useGalleryHost();
   const isInDragScope = use(GalleryDragScope);
   const [isResolving, setIsResolving] = useState(false);
@@ -245,20 +249,21 @@ export const GalleryMediaSlot = ({
         />
       ))
     : null;
-  const removeAction = value ? (
-    isTile ? (
-      <Tooltip content={labels.remove}>
-        <IconButton aria-label={labels.remove} disabled={isBusy} size="sm" variant="solid" onClick={handleClear}>
-          <XIcon />
-        </IconButton>
-      </Tooltip>
-    ) : (
-      <Button disabled={isBusy} variant="ghost" onClick={handleClear}>
-        <Icon as={XIcon} boxSize="3" />
-        {labels.remove}
-      </Button>
-    )
-  ) : null;
+  const removeAction =
+    value && !readOnly ? (
+      isTile ? (
+        <Tooltip content={labels.remove}>
+          <IconButton aria-label={labels.remove} disabled={isBusy} size="sm" variant="solid" onClick={handleClear}>
+            <XIcon />
+          </IconButton>
+        </Tooltip>
+      ) : (
+        <Button disabled={isBusy} variant="ghost" onClick={handleClear}>
+          <Icon as={XIcon} boxSize="3" />
+          {labels.remove}
+        </Button>
+      )
+    ) : null;
   const uploadAction =
     onUploadFile && !disabled ? (
       isTile ? (

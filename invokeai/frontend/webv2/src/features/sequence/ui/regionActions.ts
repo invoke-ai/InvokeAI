@@ -1,5 +1,4 @@
 import type { Clip, Keyframe, SequenceDocument } from '@features/sequence/core/document';
-import type { EditResult } from '@features/sequence/core/edits';
 import type { TimelineSpan } from '@features/sequence/core/timelineStore';
 
 import { galleryItems, galleryTransfers } from '@features/gallery';
@@ -14,7 +13,6 @@ import {
   regenerateSpan,
   regenerateSpanProblem,
   roomAt,
-  setRegionPrompt,
   spanOnClips,
   updateKeyframeFromSource,
 } from '@features/sequence/core/edits';
@@ -30,15 +28,18 @@ import { useTranslation } from 'react-i18next';
 
 import { grabVideoFrame } from './grabVideoFrame';
 import {
+  extendsByReference,
   extensionOf,
   modelFormat,
   modelGrid,
+  regionValues,
   sameRegionTakes,
   useGenerateNewRegion,
   useOneAtATime,
   useRegionRemovingEdit,
   useTimelineOnce,
   withRegionFit,
+  withRegionSettings,
 } from './regionGeneration';
 import { useSequenceGeneration } from './SequenceProjectContext';
 import { useTimelineEdit, useTimelineStore } from './TimelineContext';
@@ -82,6 +83,7 @@ const isUnchanged = (doc: SequenceDocument, clip: Clip) =>
 /** Adds a region of up to 5 s at `at` on a video track, cut short by whatever follows it there. */
 export const useNewRegion = () => {
   const { t } = useTranslation();
+  const port = useSequenceGeneration();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const formatOf = useRegionFormat();
@@ -100,17 +102,19 @@ export const useNewRegion = () => {
         return;
       }
       const region = createFreeRegion(trackId, start, length);
-      if (!edit((current) => addRegion(current, region, format))) {
+      const add = (current: SequenceDocument) => addRegion(current, region, format);
+      if (!edit(withRegionSettings(port.readVideoValues(), add, () => region.id))) {
         store.select(region.id);
       }
     },
-    [edit, formatOf, store, t]
+    [edit, formatOf, port, store, t]
   );
 };
 
 /** A region right after a video clip, starting from the clip's last frame (grabbed here and kept in the gallery). */
 export const useGenerateAfterClip = () => {
   const { t } = useTranslation();
+  const port = useSequenceGeneration();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const formatOf = useRegionFormat();
@@ -152,11 +156,12 @@ export const useGenerateAfterClip = () => {
           ]),
           attach: { clipId: clip.id, edge: 'end' as const },
         };
-        if (!edit((current) => addRegion(current, region, format))) {
+        const add = (current: SequenceDocument) => addRegion(current, region, format);
+        if (!edit(withRegionSettings(port.readVideoValues(), add, () => region.id))) {
           store.select(region.id);
         }
       }),
-    [edit, formatOf, once, store, t]
+    [edit, formatOf, once, port, store, t]
   );
 };
 
@@ -179,7 +184,10 @@ export const useExtendClip = () => {
       if (!values?.model) {
         return { reason: t('widgets.timeline.region.needsModel') };
       }
-      if (!isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'extend')) {
+      if (
+        !isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'extend') &&
+        !extendsByReference({ ...values, model: values.model })
+      ) {
         return { reason: t('widgets.timeline.clipMenu.extendNoModel') };
       }
       const grid = modelGrid({ ...values, model: values.model });
@@ -222,13 +230,16 @@ export const useExtendClip = () => {
           grid,
           doc.format.fps
         );
-        if (!length || edit((current) => extendClip(current, clip.id, length))) {
+        if (!length) {
           return;
         }
-        const region = store
-          .getSnapshot()
-          .document.regions.find((candidate) => candidate.kind === 'extend' && candidate.attach?.clipId === clip.id);
-        store.select(region?.id ?? null);
+        const extensionId = (latest: SequenceDocument) =>
+          latest.regions.find((candidate) => candidate.kind === 'extend' && candidate.attach?.clipId === clip.id)?.id;
+        const extend = (current: SequenceDocument) => extendClip(current, clip.id, length);
+        if (edit(withRegionSettings(port.readVideoValues(), extend, extensionId))) {
+          return;
+        }
+        store.select(extensionId(store.getSnapshot().document) ?? null);
       }),
     [edit, once, plan, port, store, t]
   );
@@ -317,7 +328,7 @@ export const useGenerateTransition = () => {
         if (
           edit(
             withRegionFit(
-              port,
+              port.readVideoValues(),
               bridgeEdit(target, { after, before }),
               (made) => transitionOf(made, target)?.regionId ?? undefined
             )
@@ -375,8 +386,7 @@ export const useUpdateKeyframeFromSource = () => {
 };
 
 /**
- * Regenerate selection: where the span would end (its length fitted to a run the Video panel model makes, when it has
- * one), or why it cannot be regenerated; and the action, which grabs the frames on either side before the cut and then starts the new region's run.
+ * Regenerate selection: where the span would end (its length fitted to a run its model makes, when it has one), or why it cannot be regenerated; and the action, which grabs the frames on either side before the cut and then starts the new region's run.
  */
 export const useRegenerateSpan = () => {
   const { t } = useTranslation();
@@ -413,7 +423,9 @@ export const useRegenerateSpan = () => {
               : t(`widgets.timeline.span.${problem ?? 'edge'}`),
         };
       }
-      const values = port.videoValues;
+      // The new region runs on the settings of the region the span is on, else on the Video panel's.
+      const source = given.regions.find((candidate) => candidate.id === span.itemId);
+      const values = source ? regionValues(port, given, source) : port.videoValues;
       if (!values?.model) {
         return { end: span.end };
       }
@@ -497,15 +509,9 @@ export const useRegenerateSpan = () => {
             ? regenerateSpan(latest, span.itemId, span.start, planned.end, { after, before })
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
-        // The new region starts on the prompt of the region it was cut from, else on the Video panel's.
-        const prompt = region?.prompt.trim();
-        const prompted = (latest: SequenceDocument): EditResult => {
-          const made = uncut(latest);
-          const regionId = made.ok ? regenerated(made.document) : undefined;
-          const named = made.ok && prompt && regionId ? setRegionPrompt(made.document, regionId, prompt) : made;
-          return named.ok && made.ok ? { ...named, blockedRegionIds: made.blockedRegionIds } : made;
-        };
-        const cut = withRegionFit(port, prompted, regenerated);
+        // The new region starts on the settings and prompt of the region it was cut from, else on the Video panel's.
+        const values = region ? regionValues(port, now, region, true) : port.readVideoValues();
+        const cut = withRegionFit(values, uncut, regenerated);
         if (!(region ? removingEdit(region.id, cut) : edit(cut))) {
           const regionId = regenerated(store.getSnapshot().document);
           store.setSpan(null);

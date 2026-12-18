@@ -1587,6 +1587,14 @@ export const fitRegion = (doc: SequenceDocument, regionId: string, grid: ModelFr
 export const setRegionPrompt = (doc: SequenceDocument, regionId: string, prompt: string): EditResult =>
   editRegion(doc, regionId, (region) => ({ ...region, prompt }));
 
+/** Sets the region's Video panel settings (see `Region.settings`) and its prompt in one edit. */
+export const setRegionSettings = (
+  doc: SequenceDocument,
+  regionId: string,
+  settings: unknown,
+  prompt: string
+): EditResult => editRegion(doc, regionId, (region) => ({ ...region, prompt, settings }));
+
 /** Puts an image at the region's start or end, replacing the keyframe already there. */
 export const setKeyframe = (
   doc: SequenceDocument,

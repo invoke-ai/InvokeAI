@@ -66,6 +66,7 @@ import { ArrowLeftRightIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useRegionBoundVideoUi } from './regionBoundVideoUi';
 import { VideoComponentsSection } from './VideoComponentsSection';
 import { VideoConceptsSection } from './VideoConceptsSection';
 import { VideoConditioningClipField } from './VideoConditioningClipField';
@@ -75,7 +76,13 @@ import { VideoLengthControls } from './VideoLengthControls';
 import { VideoModelField } from './VideoModelField';
 import { VideoReferenceListField } from './VideoReferenceListField';
 import { VideoSourceClipField } from './VideoSourceClipField';
-import { useVideoUi, VIDEO_SECTION_IDS } from './VideoUiContext';
+import {
+  type VideoUiAdapter,
+  type VideoUiTarget,
+  useVideoUi,
+  VIDEO_SECTION_IDS,
+  VideoUiProvider,
+} from './VideoUiContext';
 
 /** Keep section props stable: project patches rerender this widget on every keystroke. */
 
@@ -110,13 +117,53 @@ const StaleMediaStub = ({ label, onClear }: { label: string; onClear: () => void
   );
 };
 
-/** `instance` ties the sections to the header's jump menu; a view rendered outside a widget frame has none. */
-export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => {
+/** Says which timeline region the panel edits, with the way back to the panel's own values. */
+const RegionNotice = ({ region }: { region: NonNullable<VideoUiAdapter['region']> }) => {
+  const { i18n, t } = useTranslation();
+
+  return (
+    <Stack bg="bg.muted" gap="1" mx="2" mt="2" p="2" rounded="md">
+      <HStack gap="2" justify="space-between">
+        <Text fontSize="sm" lineClamp={2} minW="0" textWrap="pretty">
+          {t('widgets.video.regionEditing', { name: region.name || t('widgets.timeline.region.label') })}
+        </Text>
+        <Button flexShrink="0" size="sm" variant="outline" onClick={region.release}>
+          {t('widgets.video.regionStopEditing')}
+        </Button>
+      </HStack>
+      {region.lost.length > 0 ? (
+        <Text color="fg.warning" fontSize="xs" textWrap="pretty">
+          {t('widgets.video.regionModelLosses', {
+            labels: new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(
+              region.lost.map(({ count, key }) => t(`widgets.video.switchModelLosses.${key}`, { count }))
+            ),
+          })}
+        </Text>
+      ) : region.modelMissing ? (
+        <Text color="fg.warning" fontSize="xs" textWrap="pretty">
+          {t('widgets.video.regionModelMissing')}
+        </Text>
+      ) : null}
+      {region.locked ? (
+        <Text color="fg.muted" fontSize="xs" textWrap="pretty">
+          {t('widgets.video.regionLocked')}
+        </Text>
+      ) : null}
+      {region.ownChanged ? (
+        <Text color="fg.muted" fontSize="xs" textWrap="pretty">
+          {t('widgets.video.regionOwnChanged')}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+};
+
+const VideoPanel = ({ instance }: { instance?: { id: string } }) => {
   const { t } = useTranslation();
   const selection = useVideoUi();
   const models = useModelsSelector((snapshot) => snapshot.models);
   const modelsStatus = useModelsSelector((snapshot) => snapshot.status);
-  const { patchValues, projectId, rawValues, readValues } = selection;
+  const { patchValues, pinTarget, projectId, rawValues, readValues } = selection;
   const loadedModels = modelsStatus === 'loaded' ? models : undefined;
   // Resolve only when inputs change; it is expensive and fresh values rerender every section.
   const values = useMemo(() => resolveVideoWidgetValues(rawValues, loadedModels), [loadedModels, rawValues]);
@@ -131,7 +178,9 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
   const dimensions = useMemo(() => getVideoDimensions(values.model ?? undefined, values), [values]);
   // A conditioning clip decides the length (and the rate in the video role); stored values stay underneath.
   const timing = useMemo(() => getEffectiveVideoTiming(values.model ?? undefined, values), [values]);
-  const autoDurationActive = useMemo(() => isAutoDurationActive(values), [values]);
+  // A timeline region's runs set their own length and expand no dynamic prompts.
+  const isBound = Boolean(selection.region);
+  const autoDurationActive = useMemo(() => !isBound && isAutoDurationActive(values), [isBound, values]);
   const autoDurationBounds = useMemo(() => getAutoDurationBounds(values.model ?? undefined, values), [values]);
   const autoDurationCeiling = useMemo(
     () =>
@@ -143,7 +192,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
         : null,
     [autoDurationBounds]
   );
-  const autoDurationSupported = useMemo(() => isAutoDurationSupportedForMode(values), [values]);
+  const autoDurationSupported = useMemo(() => !isBound && isAutoDurationSupportedForMode(values), [isBound, values]);
   const extendNewFrames = autoDurationBounds?.maxNewFrames ?? policy.ui.extendContext?.newFrames ?? 0;
   const durationSeconds = getVideoDurationSeconds(
     timing.numFrames,
@@ -152,11 +201,13 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
   );
 
   const patch = useCallback((next: Partial<VideoWidgetValues>) => patchValues(next), [patchValues]);
+  const region = Boolean(selection.region);
 
   const toggleH3Mode = useCallback(
     ({ checked }: { checked: boolean }) => {
       flushWorkbenchDrafts();
       let blocked = false;
+      let keyframes = false;
       let removedTurbo = false;
       patchValues((current) => {
         if (
@@ -167,6 +218,8 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
           current.h3HybridBaseModel
         ) {
           blocked = true;
+          // A region's first and last frames are its keyframes, which only the timeline removes.
+          keyframes = region && Boolean(current.firstFrameImage || current.lastFrameImage);
           return {};
         }
         const latest = resolveVideoWidgetValues(current, loadedModels);
@@ -182,7 +235,9 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
       if (blocked) {
         toaster.create({
           title: t('widgets.video.h3ClearModeInputs'),
-          description: t('widgets.video.h3ClearModeInputsDescription'),
+          description: t(
+            keyframes ? 'widgets.video.h3ClearRegionKeyframes' : 'widgets.video.h3ClearModeInputsDescription'
+          ),
           type: 'warning',
         });
       } else if (removedTurbo) {
@@ -193,7 +248,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
         });
       }
     },
-    [loadedModels, models, patchValues, t]
+    [loadedModels, models, patchValues, region, t]
   );
 
   // Hidden Activity panels stop syncing and old callbacks target their project; drop writes then to avoid stale lists.
@@ -276,20 +331,36 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
   const referenceExtend = Boolean(policy.references?.extend);
   const maxVideoReferences = policy.references?.maxVideos ?? 3;
   const conditioningClip = values.conditioningClip;
-  // A drop commits through the setter captured when it began, so what the frame displaces is read at commit time.
-  const setFirstFrame = useMemo(
-    () => createFrameImageSetter('firstFrameImage', readValues, patch),
-    [patch, readValues]
+  // A drop commits through the setter captured when it began, so it lands in the values shown then (the panel's own or
+  // a region's) even if the panel shows others by the time it resolves; what it displaces is read at commit time.
+  const dropTarget = useMemo(
+    () =>
+      pinTarget?.() ?? {
+        patchValues: (next: Partial<VideoWidgetValues>) => {
+          patch(next);
+          return true;
+        },
+        readValues,
+      },
+    [patch, pinTarget, readValues]
   );
-  const setLastFrame = useMemo(() => createFrameImageSetter('lastFrameImage', readValues, patch), [patch, readValues]);
+  const dropPatch = useCallback((next: Partial<VideoWidgetValues>) => void dropTarget.patchValues(next), [dropTarget]);
+  const setFirstFrame = useMemo(
+    () => createFrameImageSetter('firstFrameImage', dropTarget.readValues, dropPatch),
+    [dropPatch, dropTarget]
+  );
+  const setLastFrame = useMemo(
+    () => createFrameImageSetter('lastFrameImage', dropTarget.readValues, dropPatch),
+    [dropPatch, dropTarget]
+  );
   // Setting a frame is what clears a clip held for its picture, so the frame fields say so beforehand.
   const frameClearsClipText = isConditioningClipExcludingFrames(conditioningClip)
     ? t('widgets.video.frameClearsConditioningClip')
     : undefined;
   // A clip claims a whole modality, and each of those media clears it in turn; the gallery record sets its role.
   const setConditioningClip = useCallback(
-    (conditioningClip: VideoConditioningClip | null) => patch(getConditioningClipPatch(conditioningClip)),
-    [patch]
+    (conditioningClip: VideoConditioningClip | null) => dropPatch(getConditioningClipPatch(conditioningClip)),
+    [dropPatch]
   );
   // Rebudget the linked tail with frame count so backend truncation cannot discard its seam end.
   const setNumFrames = useCallback(
@@ -307,11 +378,16 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
       if (referenceExtend && (!referencesRef.current.live || referencesRef.current.projectId !== projectId)) {
         return;
       }
+      const held = dropTarget.readValues();
+      const landing = held && resolveVideoWidgetValues(held, loadedModels);
+      if (!landing) {
+        return;
+      }
       const placement = getInitialVideoPatch({
         maxVideos: maxVideoReferences,
-        numFrames: values.numFrames,
+        numFrames: landing.numFrames,
         referenceExtend,
-        references: referencesRef.current.references,
+        references: landing.references,
         sourceVideo,
       });
 
@@ -325,12 +401,22 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
 
         return;
       }
-      patch(placement);
+      dropPatch(placement);
     },
-    [maxVideoReferences, patch, projectId, referenceExtend, t, values.numFrames]
+    [dropPatch, dropTarget, loadedModels, maxVideoReferences, projectId, referenceExtend, t]
   );
   const setReferences = useCallback(
-    (update: (current: VideoReferenceItem[]) => VideoReferenceItem[]) => {
+    (update: (current: VideoReferenceItem[]) => VideoReferenceItem[], target?: VideoUiTarget) => {
+      // An add that finishes later lands where it started: false once that region is gone.
+      if (target) {
+        const current = target.readValues();
+        const references = current && resolveVideoWidgetValues(current, loadedModels).references;
+        const updated = references && update(references);
+        return (
+          updated !== null &&
+          (updated === references || target.patchValues(getReferencesPatch({ referenceExtend, references: updated })))
+        );
+      }
       if (!referencesRef.current.live || referencesRef.current.projectId !== projectId) {
         return;
       }
@@ -342,7 +428,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
       }
       patch(getReferencesPatch({ referenceExtend, references: updated }));
     },
-    [patch, projectId, referenceExtend]
+    [loadedModels, patch, projectId, referenceExtend]
   );
   const clearReferences = useCallback(() => patch({ references: [] }), [patch]);
   const setLoras = useCallback(
@@ -454,9 +540,10 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
     dynamicPromptsSeedBehaviour,
   } = values;
   // Memoized on its fields for the same check: patches recreate `values`.
+  const regionOffText = isBound ? t('widgets.video.regionRunsWithout') : undefined;
   const dynamicPrompts = useMemo(
-    () =>
-      getDynamicPromptsConfig({
+    () => ({
+      ...getDynamicPromptsConfig({
         dynamicPromptsCombinatorial,
         dynamicPromptsEnabled,
         dynamicPromptsMaxPrompts,
@@ -464,7 +551,10 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
         dynamicPromptsSampleSeed,
         dynamicPromptsSeedBehaviour,
       }),
+      ...(regionOffText ? { disabledReason: regionOffText, enabled: false } : {}),
+    }),
     [
+      regionOffText,
       dynamicPromptsCombinatorial,
       dynamicPromptsEnabled,
       dynamicPromptsMaxPrompts,
@@ -485,6 +575,11 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
     values.firstFrameImage || values.lastFrameImage || values.sourceVideo || values.conditioningClip?.role === 'video'
   );
   const otherMediaSet = Boolean(values.sourceVideo || values.references.length > 0);
+  // A timeline region's frames are its keyframes, edited on the timeline; its runs take no other media but references.
+  const bound = region;
+  // A locked region, or one whose missing model would lose what it holds, is shown and not edited.
+  const regionReadOnly = Boolean(selection.region?.locked || selection.region?.lost.length);
+  const boundFramesText = bound ? t('widgets.video.regionFramesOnTimeline') : undefined;
   const framesSet = Boolean(values.firstFrameImage || values.lastFrameImage);
   const conditioningDerivedText = values.conditioningClip
     ? t(
@@ -522,409 +617,446 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
     <GenerationSectionPanel id={instance?.id}>
       <GenerationSectionIssuesProvider issueSections={issueSections}>
         <Stack gap="0" minW="0">
-          <Stack gap="1" px="2" pt="3" pb="1">
-            <VideoModelField
-              models={models}
-              modelsLoaded={modelsStatus === 'loaded'}
-              projectId={projectId}
-              values={values}
-            />
-          </Stack>
-
-          {values.model?.base === 'minimax-h3' && values.model.format === 'checkpoint' ? (
-            <HStack px="2" py="1" justify="space-between">
-              <Text fontSize="sm">
-                {t('widgets.video.h3Mode', {
-                  mode: getEffectiveVideoModel(values.model, values).variant === 'ref2va' ? 'Ref2VA' : 'FL2VA',
-                  source: values.h3TaskOverride ? t('widgets.video.h3ModeOverride') : t('widgets.video.h3ModeDetected'),
-                })}
-              </Text>
-              <Switch.Root
-                checked={values.h3TaskOverride !== undefined}
-                disabled={modelsStatus !== 'loaded'}
-                onCheckedChange={toggleH3Mode}
-              >
-                <Switch.HiddenInput />
-                <Switch.Control _checked={SWITCH_CHECKED_PROPS}>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Label>{t('widgets.video.h3SwitchMode')}</Switch.Label>
-              </Switch.Root>
-            </HStack>
-          ) : null}
-
-          <VideoPromptFields
-            batchCount={values.batchCount}
-            dynamicPrompts={dynamicPrompts}
-            expandPromptSuggestion={expandPromptSuggestion}
-            isSeedFixed={values.seedMode === 'fixed'}
-            loras={values.loras}
-            model={values.model}
-            negativeHelpText={policy.prompt.negativeHelpTextKey ? t(policy.prompt.negativeHelpTextKey) : undefined}
-            negativePrompt={values.negativePrompt}
-            negativePromptEnabled={values.negativePromptEnabled}
-            negativePromptHeightPx={values.negativePromptHeightPx}
-            negativeVisible={policy.prompt.negativeVisible}
-            positivePrompt={values.positivePrompt}
-            positivePromptHeightPx={values.positivePromptHeightPx}
-            projectId={projectId}
-            showSyntaxHighlighting={selection.showPromptSyntaxHighlighting}
-            onPatchValues={patch}
-          />
-
-          {supportsFirstFrame || supportsLastFrame ? (
-            <GenerationSettingsSection
-              label={t('widgets.video.initialFrames')}
-              sectionId={VIDEO_SECTION_IDS.frames}
-              defaultOpen
-            >
-              <Stack gap="2.5">
-                {supportsFirstFrame ? (
-                  <Field
-                    helpText={
-                      values.sourceVideo
-                        ? undefined
-                        : [t('widgets.video.firstFrameHelp'), frameClearsClipText].filter(Boolean).join(' ')
-                    }
-                    label={t('widgets.video.firstFrame')}
-                  >
-                    <VideoFrameImageField
-                      disabled={Boolean(values.sourceVideo)}
-                      disabledReason={values.sourceVideo ? t('widgets.video.firstFrameBlocked') : undefined}
-                      dropId="video-first-frame"
-                      dropLabel={t('widgets.video.dropFirstFrame')}
-                      image={values.firstFrameImage}
-                      onChange={setFirstFrame}
-                    />
-                  </Field>
-                ) : null}
-                {supportsLastFrame ? (
-                  <Field
-                    helpText={[
-                      values.sourceVideo ? t('widgets.video.lastFrameExtendHelp') : t('widgets.video.lastFrameHelp'),
-                      frameClearsClipText,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    label={t('widgets.video.lastFrame')}
-                  >
-                    <VideoFrameImageField
-                      dropId="video-last-frame"
-                      dropLabel={t('widgets.video.dropLastFrame')}
-                      image={values.lastFrameImage}
-                      onChange={setLastFrame}
-                    />
-                  </Field>
-                ) : null}
-              </Stack>
-            </GenerationSettingsSection>
-          ) : null}
-
-          {!supportsFirstFrame && values.firstFrameImage ? (
-            <StaleMediaStub label={t('widgets.video.staleFirstFrame')} onClear={clearFirstFrame} />
-          ) : null}
-          {!supportsLastFrame && values.lastFrameImage ? (
-            <StaleMediaStub label={t('widgets.video.staleLastFrame')} onClear={clearLastFrame} />
-          ) : null}
-          {!supportsInitialVideo && values.sourceVideo ? (
-            <StaleMediaStub label={t('widgets.video.staleSourceVideo')} onClear={clearSourceVideo} />
-          ) : null}
-          {!supportsReferences && values.references.length > 0 ? (
-            <StaleMediaStub label={t('widgets.video.staleReferences')} onClear={clearReferences} />
-          ) : null}
-          {!supportsConditioningClip && values.conditioningClip ? (
-            <StaleMediaStub label={t('widgets.video.staleConditioningClip')} onClear={clearConditioningClip} />
-          ) : null}
-
-          {supportsReferences ? (
-            <GenerationSettingsSection
-              label={t('widgets.video.references')}
-              sectionId={VIDEO_SECTION_IDS.references}
-              defaultOpen
-            >
-              <Stack gap="2.5">
-                <VideoReferenceListField
-                  maxImages={policy.references?.maxImages ?? 9}
-                  maxVideos={policy.references?.maxVideos ?? 3}
-                  references={values.references}
-                  targetArea={dimensions ? dimensions.width * dimensions.height : null}
-                  onChange={setReferences}
-                />
-              </Stack>
-            </GenerationSettingsSection>
-          ) : null}
-
-          {supportsInitialVideo ? (
-            <GenerationSettingsSection
-              label={t('widgets.video.initialVideo')}
-              sectionId={VIDEO_SECTION_IDS.source}
-              defaultOpen
-            >
-              <Stack gap="2.5">
-                {referenceExtend ? (
-                  <Text color="fg.muted" fontSize="xs" textWrap="pretty">
-                    {t('widgets.video.referenceExtendHelp')}
-                  </Text>
-                ) : null}
-                <VideoSourceClipField
-                  disabled={Boolean(values.firstFrameImage) || initialVideoCapBlocked}
-                  disabledReason={
-                    values.firstFrameImage
-                      ? t('widgets.video.initialVideoBlocked')
-                      : initialVideoCapBlocked
-                        ? t('widgets.video.initialVideoCapBlocked')
-                        : undefined
-                  }
-                  sourceVideo={values.sourceVideo}
-                  onChange={setSourceVideo}
-                />
-                {policy.ui.extendContext ? (
-                  <ScrubberField
-                    defaultValue={LTX2_EXTEND_CONTEXT_FRAMES}
-                    // The join consumes the context from both halves; under auto duration Frames is only a ceiling.
-                    helpText={t(
-                      autoDurationBounds ? 'widgets.video.extendContextHelpAuto' : 'widgets.video.extendContextHelp',
-                      {
-                        frames: extendNewFrames,
-                        // The continuation plays at the source's rate, not the panel's.
-                        seconds: (extendNewFrames / Math.max(1, values.sourceVideo?.fps ?? values.fps)).toFixed(1),
-                      }
-                    )}
-                    inputMax={policy.ui.extendContext.max}
-                    label={t('widgets.video.extendContext')}
-                    max={policy.ui.extendContext.max}
-                    min={policy.ui.extendContext.min}
-                    step={policy.ui.extendContext.step}
-                    value={policy.ui.extendContext.value}
-                    onChange={set.ltx2ExtendContextFrames}
-                  />
-                ) : null}
-              </Stack>
-            </GenerationSettingsSection>
-          ) : null}
-
-          {supportsConditioningClip ? (
-            <GenerationSettingsSection
-              label={t('widgets.video.conditioningClip')}
-              sectionId={VIDEO_SECTION_IDS.conditioningClip}
-              defaultOpen={Boolean(values.conditioningClip)}
-            >
-              <Stack gap="2.5">
-                <VideoConditioningClipField
-                  conditioningClip={values.conditioningClip}
-                  derivedText={conditioningDerivedText}
-                  disabled={otherMediaSet}
-                  disabledReason={otherMediaSet ? t('widgets.video.conditioningClipBlocked') : undefined}
-                  pictureRoleDisabledReason={framesSet ? t('widgets.video.conditioningRoleVideoBlocked') : undefined}
-                  onChange={setConditioningClip}
-                />
-              </Stack>
-            </GenerationSettingsSection>
-          ) : null}
-
-          <GenerationSettingsSection
-            label={t('widgets.video.dimensions')}
-            sectionId={VIDEO_SECTION_IDS.dimensions}
-            defaultOpen
-          >
-            <Stack gap="2.5">
-              <Field helpText={derivedSizeText} label={t('widgets.video.aspectRatio')}>
-                <HStack gap="1">
-                  <AspectRatioPicker
-                    disabled={hasConditioningMedia}
-                    lockedRatio={getAspectRatio(values.aspectRatioId)}
-                    valueText={derivedSourceValueText}
-                    onChange={set.aspectRatio}
-                  />
-                  <IconButton
-                    aria-label={t('widgets.video.swapAspectRatio')}
-                    disabled={hasConditioningMedia}
-                    variant="ghost"
-                    onClick={swapAspectRatio}
-                  >
-                    <ArrowLeftRightIcon />
-                  </IconButton>
-                </HStack>
-              </Field>
-              <Field helpText={twoStageHelpText} label={t('widgets.video.targetResolution')}>
-                <Select
-                  collection={targetResolutionCollection}
-                  value={targetResolutionValue}
-                  onValueChange={set.targetResolution}
-                />
-              </Field>
-              <VideoLengthControls
-                autoDuration={values.autoDuration}
-                autoDurationActive={autoDurationActive}
-                autoDurationCeiling={autoDurationCeiling}
-                autoDurationSupported={autoDurationSupported}
-                durationText={durationText}
-                framesSlider={framesSlider}
-                hasDurationHead={Boolean(values.ltx2DurationHeadModel)}
-                numFrames={timing.numFrames}
-                numFramesFromClip={timing.numFramesFromClip}
-                onAutoDurationChange={set.autoDuration}
-                onNumFramesChange={setNumFrames}
+          {selection.region ? <RegionNotice region={selection.region} /> : null}
+          <Stack gap="0" inert={regionReadOnly} minW="0">
+            <Stack gap="1" px="2" pt="3" pb="1">
+              <VideoModelField
+                keyframesKept={isBound}
+                models={models}
+                modelsLoaded={modelsStatus === 'loaded'}
+                projectId={projectId}
+                values={values}
               />
-              {policy.ui.fpsVisible ? (
-                <ScrubberField
-                  disabled={fpsLocked}
-                  helpText={
-                    timing.fpsFromClip
-                      ? t('widgets.video.fpsFromClip')
-                      : fpsLockedForExtend
-                        ? t('widgets.video.fpsExtendLocked')
-                        : undefined
-                  }
-                  inputMax={policy.fps.max}
-                  label={t('widgets.video.fps')}
-                  max={60}
-                  min={policy.fps.min}
-                  step={1}
-                  value={timing.fps}
-                  onChange={set.fps}
-                />
-              ) : (
-                <Text color="fg.muted" fontSize="xs">
-                  {t('widgets.video.fixedFps', { fps: policy.fps.defaultValue })}
-                </Text>
-              )}
             </Stack>
-          </GenerationSettingsSection>
 
-          {/* Sampling and variation — how the model renders, not which model it is. */}
-          <GenerationSettingsSection
-            label={t('widgets.video.render')}
-            sectionId={VIDEO_SECTION_IDS.render}
-            defaultOpen
-            status={seedStatus}
-          >
-            <Stack gap="2.5">
-              {policy.ui.accelerator && values.model ? (
-                <Field
-                  helpText={t('widgets.video.acceleratorHelp', {
-                    label: policy.ui.accelerator.label,
-                    steps: policy.ui.acceleratorSteps ?? policy.ui.accelerator.steps,
+            {values.model?.base === 'minimax-h3' && values.model.format === 'checkpoint' ? (
+              <HStack px="2" py="1" justify="space-between">
+                <Text fontSize="sm">
+                  {t('widgets.video.h3Mode', {
+                    mode: getEffectiveVideoModel(values.model, values).variant === 'ref2va' ? 'Ref2VA' : 'FL2VA',
+                    source: values.h3TaskOverride
+                      ? t('widgets.video.h3ModeOverride')
+                      : t('widgets.video.h3ModeDetected'),
                   })}
-                  label={t('widgets.video.accelerator', { label: policy.ui.accelerator.label })}
-                >
-                  <Switch.Root checked={values.acceleratorEnabled} onCheckedChange={toggleAccelerator}>
-                    <Switch.HiddenInput />
-                    <Switch.Control _checked={SWITCH_CHECKED_PROPS}>
-                      <Switch.Thumb />
-                    </Switch.Control>
-                  </Switch.Root>
-                </Field>
-              ) : null}
-              {policy.ui.stepsEditable ? (
-                <ScrubberField
-                  defaultValue={policy.defaults.steps}
-                  hint="steps"
-                  inputMax={500}
-                  label={t('widgets.video.steps')}
-                  max={100}
-                  min={policy.minSteps}
-                  step={1}
-                  value={values.steps}
-                  onChange={set.steps}
-                />
-              ) : (
-                <Text color="fg.muted" fontSize="xs">
-                  {t('widgets.video.stepsFixed', { steps: policy.defaults.steps })}
                 </Text>
-              )}
-              {policy.ui.cfgVisible ? (
-                <ScrubberField
-                  hint="cfgScale"
-                  inputMax={100}
-                  label={t('widgets.video.cfg')}
-                  max={15}
-                  min={1}
-                  step={0.1}
-                  value={values.cfgScale}
-                  onChange={set.cfgScale}
-                />
-              ) : null}
-              {policy.ui.cfgLowNoiseVisible ? (
-                <ScrubberField
-                  helpText={t('widgets.video.cfgLowNoiseHelp')}
-                  inputMax={100}
-                  label={t('widgets.video.cfgLowNoise')}
-                  max={15}
-                  min={1}
-                  step={0.1}
-                  value={values.cfgScaleLowNoise ?? values.cfgScale}
-                  onChange={set.cfgScaleLowNoise}
-                />
-              ) : null}
-              <SeedField
-                batchCount={values.batchCount}
-                label={t('widgets.video.seed')}
-                seed={values.seed}
-                seedMode={values.seedMode}
-                onCommit={patch}
-              />
-            </Stack>
-          </GenerationSettingsSection>
+                <Switch.Root
+                  checked={values.h3TaskOverride !== undefined}
+                  disabled={modelsStatus !== 'loaded'}
+                  onCheckedChange={toggleH3Mode}
+                >
+                  <Switch.HiddenInput />
+                  <Switch.Control _checked={SWITCH_CHECKED_PROPS}>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  <Switch.Label>{t('widgets.video.h3SwitchMode')}</Switch.Label>
+                </Switch.Root>
+              </HStack>
+            ) : null}
 
-          {hasAdvancedGuidance ? (
+            <VideoPromptFields
+              batchCount={values.batchCount}
+              dynamicPrompts={dynamicPrompts}
+              expandPromptSuggestion={expandPromptSuggestion}
+              isSeedFixed={values.seedMode === 'fixed'}
+              loras={values.loras}
+              model={values.model}
+              negativeHelpText={policy.prompt.negativeHelpTextKey ? t(policy.prompt.negativeHelpTextKey) : undefined}
+              negativePrompt={values.negativePrompt}
+              negativePromptEnabled={values.negativePromptEnabled}
+              negativePromptHeightPx={values.negativePromptHeightPx}
+              negativeVisible={policy.prompt.negativeVisible}
+              positivePrompt={values.positivePrompt}
+              positivePromptHeightPx={values.positivePromptHeightPx}
+              projectId={projectId}
+              showSyntaxHighlighting={selection.showPromptSyntaxHighlighting}
+              onPatchValues={patch}
+            />
+
+            {supportsFirstFrame || supportsLastFrame ? (
+              <GenerationSettingsSection
+                label={t('widgets.video.initialFrames')}
+                sectionId={VIDEO_SECTION_IDS.frames}
+                defaultOpen
+              >
+                <Stack gap="2.5">
+                  {supportsFirstFrame ? (
+                    <Field
+                      helpText={
+                        bound || values.sourceVideo
+                          ? undefined
+                          : [t('widgets.video.firstFrameHelp'), frameClearsClipText].filter(Boolean).join(' ')
+                      }
+                      label={t('widgets.video.firstFrame')}
+                    >
+                      <VideoFrameImageField
+                        disabled={Boolean(values.sourceVideo)}
+                        disabledReason={
+                          boundFramesText ?? (values.sourceVideo ? t('widgets.video.firstFrameBlocked') : undefined)
+                        }
+                        dropId="video-first-frame"
+                        dropLabel={t('widgets.video.dropFirstFrame')}
+                        image={values.firstFrameImage}
+                        readOnly={bound}
+                        onChange={setFirstFrame}
+                      />
+                    </Field>
+                  ) : null}
+                  {supportsLastFrame ? (
+                    <Field
+                      helpText={
+                        bound
+                          ? undefined
+                          : [
+                              values.sourceVideo
+                                ? t('widgets.video.lastFrameExtendHelp')
+                                : t('widgets.video.lastFrameHelp'),
+                              frameClearsClipText,
+                            ]
+                              .filter(Boolean)
+                              .join(' ')
+                      }
+                      label={t('widgets.video.lastFrame')}
+                    >
+                      <VideoFrameImageField
+                        disabledReason={boundFramesText}
+                        dropId="video-last-frame"
+                        dropLabel={t('widgets.video.dropLastFrame')}
+                        image={values.lastFrameImage}
+                        readOnly={bound}
+                        onChange={setLastFrame}
+                      />
+                    </Field>
+                  ) : null}
+                </Stack>
+              </GenerationSettingsSection>
+            ) : null}
+
+            {!bound && !supportsFirstFrame && values.firstFrameImage ? (
+              <StaleMediaStub label={t('widgets.video.staleFirstFrame')} onClear={clearFirstFrame} />
+            ) : null}
+            {!bound && !supportsLastFrame && values.lastFrameImage ? (
+              <StaleMediaStub label={t('widgets.video.staleLastFrame')} onClear={clearLastFrame} />
+            ) : null}
+            {!supportsInitialVideo && values.sourceVideo ? (
+              <StaleMediaStub label={t('widgets.video.staleSourceVideo')} onClear={clearSourceVideo} />
+            ) : null}
+            {!supportsReferences && values.references.length > 0 ? (
+              <StaleMediaStub label={t('widgets.video.staleReferences')} onClear={clearReferences} />
+            ) : null}
+            {!supportsConditioningClip && values.conditioningClip ? (
+              <StaleMediaStub label={t('widgets.video.staleConditioningClip')} onClear={clearConditioningClip} />
+            ) : null}
+
+            {supportsReferences ? (
+              <GenerationSettingsSection
+                label={t('widgets.video.references')}
+                sectionId={VIDEO_SECTION_IDS.references}
+                defaultOpen
+              >
+                <Stack gap="2.5">
+                  <VideoReferenceListField
+                    maxImages={policy.references?.maxImages ?? 9}
+                    maxVideos={policy.references?.maxVideos ?? 3}
+                    references={values.references}
+                    targetArea={dimensions ? dimensions.width * dimensions.height : null}
+                    onChange={setReferences}
+                  />
+                </Stack>
+              </GenerationSettingsSection>
+            ) : null}
+
+            {supportsInitialVideo ? (
+              <GenerationSettingsSection
+                label={t('widgets.video.initialVideo')}
+                sectionId={VIDEO_SECTION_IDS.source}
+                defaultOpen
+              >
+                <Stack gap="2.5">
+                  {referenceExtend ? (
+                    <Text color="fg.muted" fontSize="xs" textWrap="pretty">
+                      {t('widgets.video.referenceExtendHelp')}
+                    </Text>
+                  ) : null}
+                  <VideoSourceClipField
+                    disabled={bound || Boolean(values.firstFrameImage) || initialVideoCapBlocked}
+                    disabledReason={
+                      bound
+                        ? t('widgets.video.regionSourceVideoBlocked')
+                        : values.firstFrameImage
+                          ? t('widgets.video.initialVideoBlocked')
+                          : initialVideoCapBlocked
+                            ? t('widgets.video.initialVideoCapBlocked')
+                            : undefined
+                    }
+                    sourceVideo={values.sourceVideo}
+                    onChange={setSourceVideo}
+                  />
+                  {policy.ui.extendContext ? (
+                    <ScrubberField
+                      defaultValue={LTX2_EXTEND_CONTEXT_FRAMES}
+                      // The join consumes the context from both halves; under auto duration Frames is only a ceiling.
+                      helpText={t(
+                        autoDurationBounds ? 'widgets.video.extendContextHelpAuto' : 'widgets.video.extendContextHelp',
+                        {
+                          frames: extendNewFrames,
+                          // The continuation plays at the source's rate, not the panel's.
+                          seconds: (extendNewFrames / Math.max(1, values.sourceVideo?.fps ?? values.fps)).toFixed(1),
+                        }
+                      )}
+                      inputMax={policy.ui.extendContext.max}
+                      label={t('widgets.video.extendContext')}
+                      max={policy.ui.extendContext.max}
+                      min={policy.ui.extendContext.min}
+                      step={policy.ui.extendContext.step}
+                      value={policy.ui.extendContext.value}
+                      onChange={set.ltx2ExtendContextFrames}
+                    />
+                  ) : null}
+                </Stack>
+              </GenerationSettingsSection>
+            ) : null}
+
+            {supportsConditioningClip ? (
+              <GenerationSettingsSection
+                label={t('widgets.video.conditioningClip')}
+                sectionId={VIDEO_SECTION_IDS.conditioningClip}
+                defaultOpen={Boolean(values.conditioningClip)}
+              >
+                <Stack gap="2.5">
+                  <VideoConditioningClipField
+                    conditioningClip={values.conditioningClip}
+                    derivedText={conditioningDerivedText}
+                    disabled={bound || otherMediaSet}
+                    disabledReason={
+                      bound
+                        ? t('widgets.video.regionConditioningClipBlocked')
+                        : otherMediaSet
+                          ? t('widgets.video.conditioningClipBlocked')
+                          : undefined
+                    }
+                    pictureRoleDisabledReason={framesSet ? t('widgets.video.conditioningRoleVideoBlocked') : undefined}
+                    onChange={setConditioningClip}
+                  />
+                </Stack>
+              </GenerationSettingsSection>
+            ) : null}
+
             <GenerationSettingsSection
-              label={t('widgets.video.advancedGuidance')}
-              sectionId={VIDEO_SECTION_IDS.guidance}
+              label={t('widgets.video.dimensions')}
+              sectionId={VIDEO_SECTION_IDS.dimensions}
+              defaultOpen
             >
               <Stack gap="2.5">
-                {policy.ui.audioCfgVisible ? (
+                <Field helpText={derivedSizeText} label={t('widgets.video.aspectRatio')}>
+                  <HStack gap="1">
+                    <AspectRatioPicker
+                      disabled={hasConditioningMedia}
+                      lockedRatio={getAspectRatio(values.aspectRatioId)}
+                      valueText={derivedSourceValueText}
+                      onChange={set.aspectRatio}
+                    />
+                    <IconButton
+                      aria-label={t('widgets.video.swapAspectRatio')}
+                      disabled={hasConditioningMedia}
+                      variant="ghost"
+                      onClick={swapAspectRatio}
+                    >
+                      <ArrowLeftRightIcon />
+                    </IconButton>
+                  </HStack>
+                </Field>
+                <Field helpText={twoStageHelpText} label={t('widgets.video.targetResolution')}>
+                  <Select
+                    collection={targetResolutionCollection}
+                    value={targetResolutionValue}
+                    onValueChange={set.targetResolution}
+                  />
+                </Field>
+                <VideoLengthControls
+                  autoDuration={values.autoDuration}
+                  autoDurationActive={autoDurationActive}
+                  autoDurationCeiling={autoDurationCeiling}
+                  autoDurationDisabledReason={regionOffText}
+                  autoDurationSupported={autoDurationSupported}
+                  durationText={durationText}
+                  framesSlider={framesSlider}
+                  hasDurationHead={Boolean(values.ltx2DurationHeadModel)}
+                  numFrames={timing.numFrames}
+                  numFramesFromClip={timing.numFramesFromClip}
+                  onAutoDurationChange={set.autoDuration}
+                  onNumFramesChange={setNumFrames}
+                />
+                {policy.ui.fpsVisible ? (
                   <ScrubberField
-                    defaultValue={policy.defaults.audioCfgScale ?? undefined}
-                    helpText={t('widgets.video.audioCfgHelp')}
+                    disabled={fpsLocked}
+                    helpText={
+                      timing.fpsFromClip
+                        ? t('widgets.video.fpsFromClip')
+                        : fpsLockedForExtend
+                          ? t('widgets.video.fpsExtendLocked')
+                          : undefined
+                    }
+                    inputMax={policy.fps.max}
+                    label={t('widgets.video.fps')}
+                    max={60}
+                    min={policy.fps.min}
+                    step={1}
+                    value={timing.fps}
+                    onChange={set.fps}
+                  />
+                ) : (
+                  <Text color="fg.muted" fontSize="xs">
+                    {t('widgets.video.fixedFps', { fps: policy.fps.defaultValue })}
+                  </Text>
+                )}
+              </Stack>
+            </GenerationSettingsSection>
+
+            {/* Sampling and variation — how the model renders, not which model it is. */}
+            <GenerationSettingsSection
+              label={t('widgets.video.render')}
+              sectionId={VIDEO_SECTION_IDS.render}
+              defaultOpen
+              status={seedStatus}
+            >
+              <Stack gap="2.5">
+                {policy.ui.accelerator && values.model ? (
+                  <Field
+                    helpText={t('widgets.video.acceleratorHelp', {
+                      label: policy.ui.accelerator.label,
+                      steps: policy.ui.acceleratorSteps ?? policy.ui.accelerator.steps,
+                    })}
+                    label={t('widgets.video.accelerator', { label: policy.ui.accelerator.label })}
+                  >
+                    <Switch.Root checked={values.acceleratorEnabled} onCheckedChange={toggleAccelerator}>
+                      <Switch.HiddenInput />
+                      <Switch.Control _checked={SWITCH_CHECKED_PROPS}>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                    </Switch.Root>
+                  </Field>
+                ) : null}
+                {policy.ui.stepsEditable ? (
+                  <ScrubberField
+                    defaultValue={policy.defaults.steps}
+                    hint="steps"
+                    inputMax={500}
+                    label={t('widgets.video.steps')}
+                    max={100}
+                    min={policy.minSteps}
+                    step={1}
+                    value={values.steps}
+                    onChange={set.steps}
+                  />
+                ) : (
+                  <Text color="fg.muted" fontSize="xs">
+                    {t('widgets.video.stepsFixed', { steps: policy.defaults.steps })}
+                  </Text>
+                )}
+                {policy.ui.cfgVisible ? (
+                  <ScrubberField
+                    hint="cfgScale"
                     inputMax={100}
-                    label={t('widgets.video.audioCfg')}
+                    label={t('widgets.video.cfg')}
                     max={15}
                     min={1}
                     step={0.1}
-                    value={values.audioCfgScale ?? policy.defaults.audioCfgScale ?? 1}
-                    onChange={set.audioCfgScale}
+                    value={values.cfgScale}
+                    onChange={set.cfgScale}
                   />
                 ) : null}
-                {policy.ui.stgVisible ? (
+                {policy.ui.cfgLowNoiseVisible ? (
                   <ScrubberField
-                    defaultValue={policy.defaults.stgScale ?? undefined}
-                    helpText={t('widgets.video.stgHelp')}
-                    inputMax={10}
-                    label={t('widgets.video.stg')}
-                    max={3}
-                    min={0}
-                    step={0.1}
-                    value={values.stgScale ?? policy.defaults.stgScale ?? 0}
-                    onChange={set.stgScale}
-                  />
-                ) : null}
-                {policy.ui.modalityVisible ? (
-                  <ScrubberField
-                    defaultValue={policy.defaults.modalityScale ?? undefined}
-                    helpText={t('widgets.video.modalityHelp')}
-                    inputMax={10}
-                    label={t('widgets.video.modality')}
-                    max={5}
+                    helpText={t('widgets.video.cfgLowNoiseHelp')}
+                    inputMax={100}
+                    label={t('widgets.video.cfgLowNoise')}
+                    max={15}
                     min={1}
                     step={0.1}
-                    value={values.modalityScale ?? policy.defaults.modalityScale ?? 1}
-                    onChange={set.modalityScale}
+                    value={values.cfgScaleLowNoise ?? values.cfgScale}
+                    onChange={set.cfgScaleLowNoise}
                   />
                 ) : null}
+                <SeedField
+                  batchCount={values.batchCount}
+                  label={t('widgets.video.seed')}
+                  seed={values.seed}
+                  seedMode={values.seedMode}
+                  onCommit={patch}
+                />
               </Stack>
             </GenerationSettingsSection>
-          ) : null}
 
-          <VideoConceptsSection
-            projectId={projectId}
-            loras={values.loras}
-            model={values.model}
-            onChangeLoras={setLoras}
-          />
-          <VideoComponentsSection values={values} onPatch={patch} />
+            {hasAdvancedGuidance ? (
+              <GenerationSettingsSection
+                label={t('widgets.video.advancedGuidance')}
+                sectionId={VIDEO_SECTION_IDS.guidance}
+              >
+                <Stack gap="2.5">
+                  {policy.ui.audioCfgVisible ? (
+                    <ScrubberField
+                      defaultValue={policy.defaults.audioCfgScale ?? undefined}
+                      helpText={t('widgets.video.audioCfgHelp')}
+                      inputMax={100}
+                      label={t('widgets.video.audioCfg')}
+                      max={15}
+                      min={1}
+                      step={0.1}
+                      value={values.audioCfgScale ?? policy.defaults.audioCfgScale ?? 1}
+                      onChange={set.audioCfgScale}
+                    />
+                  ) : null}
+                  {policy.ui.stgVisible ? (
+                    <ScrubberField
+                      defaultValue={policy.defaults.stgScale ?? undefined}
+                      helpText={t('widgets.video.stgHelp')}
+                      inputMax={10}
+                      label={t('widgets.video.stg')}
+                      max={3}
+                      min={0}
+                      step={0.1}
+                      value={values.stgScale ?? policy.defaults.stgScale ?? 0}
+                      onChange={set.stgScale}
+                    />
+                  ) : null}
+                  {policy.ui.modalityVisible ? (
+                    <ScrubberField
+                      defaultValue={policy.defaults.modalityScale ?? undefined}
+                      helpText={t('widgets.video.modalityHelp')}
+                      inputMax={10}
+                      label={t('widgets.video.modality')}
+                      max={5}
+                      min={1}
+                      step={0.1}
+                      value={values.modalityScale ?? policy.defaults.modalityScale ?? 1}
+                      onChange={set.modalityScale}
+                    />
+                  ) : null}
+                </Stack>
+              </GenerationSettingsSection>
+            ) : null}
+
+            <VideoConceptsSection
+              projectId={projectId}
+              loras={values.loras}
+              model={values.model}
+              onChangeLoras={setLoras}
+            />
+            <VideoComponentsSection values={values} onPatch={patch} />
+          </Stack>
         </Stack>
       </GenerationSectionIssuesProvider>
     </GenerationSectionPanel>
+  );
+};
+
+/** `instance` ties the sections to the header's jump menu; a view rendered outside a widget frame has none. */
+export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => {
+  // Shows and edits the timeline region handed to the panel, if any, in place of its own values.
+  const adapter = useRegionBoundVideoUi(useVideoUi());
+  return (
+    <VideoUiProvider adapter={adapter}>
+      <VideoPanel instance={instance} />
+    </VideoUiProvider>
   );
 };

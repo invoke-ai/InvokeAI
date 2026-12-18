@@ -8,6 +8,7 @@ import { IconButton, Tooltip } from '@platform/ui';
 import { RotateCcwIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useRegionBoundVideoUi } from './regionBoundVideoUi';
 import { areVideoValuesEqual } from './videoComparators';
 import { useVideoUi } from './VideoUiContext';
 
@@ -16,14 +17,21 @@ const sortLorasByKey = <T extends { model: { key: string } }>(loras: readonly T[
 
 export const VideoHeaderActions = ({ instance }: { instance?: { id: string } }) => {
   const { t } = useTranslation();
-  const { patchValues, rawValues } = useVideoUi();
+  const { patchValues, rawValues, region } = useRegionBoundVideoUi(useVideoUi());
   const models = useModelsSelector((snapshot) => snapshot.models);
   // Wait for authoritative catalog data so reset cannot remove a valid accelerator pair.
   const modelsLoaded = useModelsSelector((snapshot) => snapshot.status) === 'loaded';
   const values = resolveVideoWidgetValues(rawValues, modelsLoaded ? models : undefined);
   const model = values.model;
+  // A timeline region's length is its own, not a setting to reset: Frames shows it.
   const defaults =
-    modelsLoaded && model ? { ...getVideoSettingsWithModelDefaults(values, model, models), model } : null;
+    modelsLoaded && model
+      ? {
+          ...getVideoSettingsWithModelDefaults(values, model, models),
+          model,
+          ...(region ? { numFrames: values.numFrames } : {}),
+        }
+      : null;
   // LoRA order is insertion history, not a model-governed setting; compare as sets.
   const isAtModelDefaults = defaults
     ? areVideoValuesEqual(
@@ -45,7 +53,7 @@ export const VideoHeaderActions = ({ instance }: { instance?: { id: string } }) 
       <Tooltip content={label}>
         <IconButton
           aria-label={label}
-          disabled={isAtModelDefaults}
+          disabled={isAtModelDefaults || Boolean(region?.locked || region?.lost.length)}
           size="sm"
           variant="ghost"
           onClick={resetToModelDefaults}

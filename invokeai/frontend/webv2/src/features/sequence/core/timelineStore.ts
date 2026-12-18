@@ -85,6 +85,8 @@ export interface TimelineState {
 }
 
 const HISTORY_LIMIT = 100;
+/** How long after an edit another with its `coalesce` key still folds into it: a pause in typing starts a new step. */
+const COALESCE_MS = 1000;
 
 export const createEmptySequence = (): SequenceDocument => ({
   clips: [],
@@ -209,6 +211,8 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     viewport: { left: 0, width: 0 },
   });
   const patch = store.patchSnapshot;
+  // The last keyed edit, which the next with its key folds into while the document is still the one it made.
+  let merging: { at: number; document: SequenceDocument; key: string } | null = null;
   const step = (from: 'past' | 'future') => {
     const state = store.getSnapshot();
     const target = state[from].at(-1);
@@ -231,8 +235,11 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
   return {
     getSnapshot: store.getSnapshot,
     subscribe: store.subscribe,
-    /** Applies a core edit command; returns its error, leaving the document unchanged, when it refuses. */
-    edit: (command: (document: SequenceDocument) => EditResult): EditError | null => {
+    /**
+     * Applies a core edit command; returns its error, leaving the document unchanged, when it refuses. Edits with the
+     * same `coalesce` key in quick succession, with nothing else between them, are one undo step.
+     */
+    edit: (command: (document: SequenceDocument) => EditResult, coalesce?: string): EditError | null => {
       const state = store.getSnapshot();
       if (state.refusal) {
         return null;
@@ -247,12 +254,19 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         patch({ preview: null });
         return null;
       }
+      const now = Date.now();
+      const folds =
+        coalesce !== undefined &&
+        merging?.key === coalesce &&
+        merging.document === state.document &&
+        now - merging.at < COALESCE_MS;
+      merging = coalesce === undefined ? null : { at: now, document: result.document, key: coalesce };
       patch({
         audition: keepAudition(state, result.document),
         document: result.document,
         future: [],
         marking: keepMarking(state, result.document),
-        past: [...state.past, state.document].slice(-HISTORY_LIMIT),
+        past: folds ? state.past : [...state.past, state.document].slice(-HISTORY_LIMIT),
         preview: null,
         selectedId: keepSelection(state, result.document),
         span: keepSpan(state, result.document),
@@ -301,7 +315,12 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         past: [],
         preview: null,
         refusal: null,
-        selectedId: null,
+        // A pull from another tab keeps the selection, and the Video panel editing it, while the item is still there.
+        selectedId: [...next.clips, ...next.regions, ...next.transitions].some(
+          (item) => item.id === store.getSnapshot().selectedId
+        )
+          ? store.getSnapshot().selectedId
+          : null,
         span: null,
       }),
     /** Shows nothing and refuses edits, for `refusal`, until a document loads. */

@@ -21,6 +21,7 @@ export {
   createVideoConditioningClip,
   createVideoReferenceEntry,
   createVideoSourceClip,
+  deriveReferenceExtendClip,
   getDefaultConditioningRole,
   getDefaultReferenceConditioning,
   areFrameImagesHeld,
@@ -42,6 +43,7 @@ export {
   MINIMAX_H3_HYBRID_BLOCK_RANGE,
   MINIMAX_H3_TARGET_RESOLUTIONS,
   normalizeVideoSettings,
+  REFERENCE_EXTEND_ANCHOR_CONDITIONING,
   normalizeVideoWidgetValues,
   resolveVideoMode,
   VIDEO_REFERENCE_MAX_IMAGES,
@@ -120,10 +122,13 @@ export {
   syncVideoWidgetValuesWithModels,
 } from './core/widgetValues';
 export {
+  VideoRegionBindingContext,
   VideoUiProvider,
   useVideoUi,
   useVideoUiActions,
   type VideoSpanPlaybackPort,
   type VideoSpanPlaybackState,
+  type VideoRegionBinding,
+  type VideoRegionView,
   type VideoUiAdapter,
 } from './ui/VideoUiContext';
