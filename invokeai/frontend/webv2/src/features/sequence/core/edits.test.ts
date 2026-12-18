@@ -25,7 +25,6 @@ import {
   setClipAppearance,
   setClipSound,
   setInOut,
-  setSegmentPrompt,
   setTransitionDuration,
   soundBlend,
   transitionDurationBounds,
@@ -36,7 +35,6 @@ import {
   updateKeyframeFromSource,
   updateTrack,
 } from './edits';
-import { segmentPrompt } from './regions';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 import { createTimelineStore } from './timelineStore';
 
@@ -1061,30 +1059,6 @@ describe('setClipAppearance', () => {
       { frames: 'headTail', hideName: true },
       { frames: 'headTail', hideName: true },
     ]);
-  });
-});
-
-describe('setSegmentPrompt', () => {
-  const doc = makeDocument({
-    format: FORMAT_24,
-    regions: [
-      makeRegion('r', {
-        keyframes: [makeKeyframe('k0', 0), makeKeyframe('k1', SECOND), makeKeyframe('k2', 2 * SECOND)],
-      }),
-    ],
-  });
-
-  it("sets one segment's prompt, and blank clears it", () => {
-    const set = expectDocument(setSegmentPrompt(doc, 'r', 'r-seg1', '  a fox '));
-    expect(set.regions[0]!.segments.map((segment) => segment.prompt)).toEqual([null, 'a fox']);
-    expect(expectDocument(setSegmentPrompt(set, 'r', 'r-seg1', '  '))).toEqual(doc);
-    expect(setSegmentPrompt(doc, 'r', 'missing', 'a fox')).toMatchObject({ error: { code: 'not-found' } });
-  });
-
-  it("runs a segment on its own prompt, else the region's, else the panel's", () => {
-    const region = expectDocument(setSegmentPrompt(doc, 'r', 'r-seg1', 'a fox')).regions[0]!;
-    expect([0, 1].map((index) => segmentPrompt(region, index, 'panel'))).toEqual(['panel', 'a fox']);
-    expect(segmentPrompt({ ...region, prompt: ' a hen ' }, 0, 'panel')).toBe('a hen');
   });
 });
 

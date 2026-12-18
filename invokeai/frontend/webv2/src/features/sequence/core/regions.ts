@@ -125,13 +125,3 @@ export const modelSpanTicks = (length: number, room: number, grid: ModelFrameGri
   }
   return best;
 };
-
-/** The prompt a segment's run takes: its own, else the region's, else `fallback` (the Video panel's). */
-export const segmentPrompt = (region: Region, index: number, fallback: string): string =>
-  region.segments[index]?.prompt?.trim() || region.prompt.trim() || fallback;
-
-/** The prompt the segment playing at sequence time `at` runs on, as `segmentPrompt`. */
-export const promptAt = (region: Region, at: number, fallback: string): string => {
-  const index = segmentBounds(region).filter((bound) => region.start + bound <= at).length - 1;
-  return segmentPrompt(region, Math.min(Math.max(index, 0), region.segments.length - 1), fallback);
-};

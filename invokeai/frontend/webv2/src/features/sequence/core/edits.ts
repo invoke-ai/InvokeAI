@@ -1540,24 +1540,6 @@ export const fitRegion = (doc: SequenceDocument, regionId: string, grid: ModelFr
 export const setRegionPrompt = (doc: SequenceDocument, regionId: string, prompt: string): EditResult =>
   editRegion(doc, regionId, (region) => ({ ...region, prompt }));
 
-/** Sets one segment's own prompt, which its runs take over the region's; blank clears it. */
-export const setSegmentPrompt = (
-  doc: SequenceDocument,
-  regionId: string,
-  segmentId: string,
-  prompt: string
-): EditResult => {
-  const region = doc.regions.find((candidate) => candidate.id === regionId);
-  return region?.segments.some((segment) => segment.id === segmentId)
-    ? editRegion(doc, regionId, (current) => ({
-        ...current,
-        segments: current.segments.map((segment) =>
-          segment.id === segmentId ? { ...segment, prompt: prompt.trim() || null } : segment
-        ),
-      }))
-    : notFound(segmentId);
-};
-
 /** Puts an image at the region's start or end, replacing the keyframe already there. */
 export const setKeyframe = (
   doc: SequenceDocument,

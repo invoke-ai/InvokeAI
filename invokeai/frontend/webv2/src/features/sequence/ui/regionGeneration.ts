@@ -6,13 +6,7 @@ import type { TFunction } from 'i18next';
 
 import { galleryImages, galleryItems } from '@features/gallery';
 import { addSoundtrack, fitRegion } from '@features/sequence/core/edits';
-import {
-  highlightedTake,
-  regionMode,
-  segmentBounds,
-  segmentFrameCounts,
-  segmentPrompt,
-} from '@features/sequence/core/regions';
+import { highlightedTake, regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
   createVideoConditioningClip,
@@ -153,7 +147,7 @@ export const stubMedia = (doc: SequenceDocument, clip: Clip): GalleryVideo => ({
 });
 
 /**
- * The Video panel values for each segment: its prompt (`segmentPrompt`), its frames at the segment's
+ * The Video panel values for each segment: the region's prompt (empty keeps the panel's), its frames at the segment's
  * ends, and its length; the panel's other conditioning is dropped so the region's keyframes decide the mode.
  */
 const segmentValues = (
@@ -178,7 +172,7 @@ const segmentValues = (
     fps: grid.fps,
     lastFrameImage: frameAt(bounds[index + 1]!),
     numFrames: extension?.numFrames ?? numFrames,
-    positivePrompt: segmentPrompt(region, index, values.positivePrompt),
+    positivePrompt: region.prompt.trim() || values.positivePrompt,
     references: [],
     sourceVideo: extension?.source ?? null,
   }));
@@ -377,9 +371,9 @@ export const usePlayTake = () => {
   );
 };
 
-// What a run is built from, prompts included: takes arriving and how the region draws (its hidden name) do not count.
+// What a run is built from: takes arriving and how the region draws (its hidden name) do not count.
 const withoutCandidates = (region: Region | undefined) =>
-  region && { ...region, hideName: undefined, segments: region.segments.map(({ id, prompt }) => ({ id, prompt })) };
+  region && { ...region, hideName: undefined, segments: region.segments.map(({ id }) => id) };
 
 /** Whether a region converts the same: takes arriving do not count, a different one accepted does. */
 export const sameRegionTakes = (before: Region, after: Region | undefined) => {

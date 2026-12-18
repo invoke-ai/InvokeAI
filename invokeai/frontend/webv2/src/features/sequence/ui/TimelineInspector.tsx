@@ -1,23 +1,18 @@
-import type { BlendingType, Clip, Region, SequenceDocument, Transition } from '@features/sequence/core/document';
-import type { EditResult } from '@features/sequence/core/edits';
+import type { BlendingType, Clip, Region, Transition } from '@features/sequence/core/document';
 import type { FrameRate } from '@features/sequence/core/ticks';
-import type { ChangeEvent, KeyboardEvent } from 'react';
 
-import { Stack, Text, Textarea } from '@chakra-ui/react';
+import { Stack, Text } from '@chakra-ui/react';
 import { BLENDING_TYPES, isBlending } from '@features/sequence/core/document';
 import {
   GAIN_DB_RANGE,
   setClipSound,
   setRegionEdge,
-  setRegionPrompt,
-  setSegmentPrompt,
   setTransitionDuration,
   setTransitionType,
   soundBlend,
   soundClipOf,
   transitionDurationBounds,
 } from '@features/sequence/core/edits';
-import { promptAt } from '@features/sequence/core/regions';
 import { moveSpanEdge } from '@features/sequence/core/timelineGesture';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
 import { Button } from '@platform/ui/Button';
@@ -25,12 +20,11 @@ import { Field } from '@platform/ui/Field';
 import { ScrubberField, type ScrubberScale } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { SparklesIcon } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { TimecodeField } from './EdgeFields';
 import { useRegenerateSpan } from './regionActions';
-import { useSequenceGeneration } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 /** Edits the selected clip's sound, transition or region beside the monitor. */
@@ -260,14 +254,6 @@ const RegionFields = ({ fps, region }: { fps: FrameRate; region: Region }) => {
     ({ edge, id }: RegionEdge, at: number) => edit((doc) => setRegionEdge(doc, id, edge, at)),
     [edit]
   );
-  const regionId = region.id;
-  // What a segment without its own prompt runs on.
-  const { videoValues } = useSequenceGeneration();
-  const fallbackPrompt = region.prompt.trim() || (videoValues?.positivePrompt ?? '');
-  const regionPrompt = useCallback(
-    (prompt: string) => (doc: SequenceDocument) => setRegionPrompt(doc, regionId, prompt),
-    [regionId]
-  );
   const edges = { end: region.start + region.duration, start: region.start };
   const targets = useMemo(
     () => ({ end: { edge: 'end', id: region.id }, start: { edge: 'start', id: region.id } }) as const,
@@ -287,125 +273,13 @@ const RegionFields = ({ fps, region }: { fps: FrameRate; region: Region }) => {
           />
         </Field>
       ))}
-      <PromptField
-        helpText={t('widgets.timeline.region.promptHint')}
-        label={t('widgets.timeline.region.promptTitle')}
-        rows={4}
-        toCommand={regionPrompt}
-        value={region.prompt}
-      />
-      {/* A segment's own prompt wins over the region's for its run; one segment just has the region's. */}
-      {region.segments.length > 1
-        ? region.segments.map((segment, index) => (
-            <SegmentPromptField
-              key={segment.id}
-              label={t('widgets.timeline.region.segment', { index: index + 1 })}
-              placeholder={fallbackPrompt}
-              regionId={regionId}
-              segment={segment}
-            />
-          ))
-        : null}
     </>
   );
 };
 
-const SegmentPromptField = ({
-  label,
-  placeholder,
-  regionId,
-  segment,
-}: {
-  label: string;
-  placeholder: string;
-  regionId: string;
-  segment: Region['segments'][number];
-}) => {
-  const segmentId = segment.id;
-  const toCommand = useCallback(
-    (prompt: string) => (doc: SequenceDocument) => setSegmentPrompt(doc, regionId, segmentId, prompt),
-    [regionId, segmentId]
-  );
-  return (
-    <PromptField label={label} placeholder={placeholder} rows={2} toCommand={toCommand} value={segment.prompt ?? ''} />
-  );
-};
-
 /**
- * A prompt whose typed text shows over the saved one until it is committed: on blur, or when the field goes with the
- * selection, but not onto a document loaded since. Escape reverts it.
- */
-const PromptField = ({
-  helpText,
-  label,
-  placeholder,
-  rows,
-  toCommand,
-  value,
-}: {
-  helpText?: string;
-  label: string;
-  placeholder?: string;
-  rows: number;
-  toCommand: (prompt: string) => (doc: SequenceDocument) => EditResult;
-  value: string;
-}) => {
-  const store = useTimelineStore();
-  const edit = useTimelineEdit();
-  const [draft, setDraft] = useState<string | null>(null);
-  // Taken as it is typed, so the ref below never changes and runs only on unmount.
-  const pending = useRef<{ commit: () => void; loads: number } | null>(null);
-  const handleChange = useCallback(
-    (event: ChangeEvent<HTMLTextAreaElement>) => {
-      const command = toCommand(event.currentTarget.value.trim());
-      // An unchanged prompt makes no edit: the store leaves history alone.
-      pending.current = { commit: () => edit(command), loads: store.getSnapshot().loads };
-      setDraft(event.currentTarget.value);
-    },
-    [edit, store, toCommand]
-  );
-  const textareaRef = useCallback(
-    (_textarea: HTMLTextAreaElement) => () => {
-      const typed = pending.current;
-      pending.current = null;
-      if (typed && typed.loads === store.getSnapshot().loads) {
-        typed.commit();
-      }
-    },
-    [store]
-  );
-  const handleBlur = useCallback(() => {
-    pending.current?.commit();
-    pending.current = null;
-    setDraft(null);
-  }, []);
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      pending.current = null;
-      setDraft(null);
-      event.currentTarget.blur();
-    }
-  }, []);
-
-  return (
-    <Field helpText={helpText} label={label}>
-      <Textarea
-        ref={textareaRef}
-        placeholder={placeholder}
-        rows={rows}
-        value={draft ?? value}
-        onBlur={handleBlur}
-        onChange={handleChange}
-        onKeyDown={handleKeyDown}
-      />
-    </Field>
-  );
-};
-
-/**
- * The range span's edges, the prompt its new region runs on, and its Regenerate selection, as in the span's menu. The
- * prompt is kept on the span (view state), so a range picked anew starts without one.
+ * The range span's edges and its Regenerate selection, as in the span's menu. The new region runs on the settings of the
+ * region the span is on, else on the Video panel's.
  */
 const SelectionFields = ({ fps }: { fps: FrameRate }) => {
   const { t } = useTranslation();
@@ -413,13 +287,8 @@ const SelectionFields = ({ fps }: { fps: FrameRate }) => {
   const span = useTimeline((state) => state.span!, Object.is);
   const document = useTimeline((state) => state.document, Object.is);
   const mediaTicks = useTimeline((state) => state.mediaTicks, Object.is);
-  const { videoValues } = useSequenceGeneration();
   const { plan, run } = useRegenerateSpan();
   const planned = useMemo(() => plan(document, span, mediaTicks), [document, mediaTicks, plan, span]);
-  const panelPrompt = videoValues?.positivePrompt ?? '';
-  const region = document.regions.find((candidate) => candidate.id === span.itemId);
-  const placeholder = region ? promptAt(region, span.start, panelPrompt) : panelPrompt;
-  const [draft, setDraft] = useState<string | null>(null);
   const targets = useMemo(
     () => ({ end: { edge: 'end', id: span.itemId }, start: { edge: 'start', id: span.itemId } }) as const,
     [span.itemId]
@@ -433,47 +302,12 @@ const SelectionFields = ({ fps }: { fps: FrameRate }) => {
     },
     [store]
   );
-  const { itemId } = span;
-  // Taken as it is typed, so it is committed on unmount (inspector hidden, span cleared or moved) as well as on blur.
-  const pending = useRef<string | null>(null);
-  /** The span as it now is, with what is typed; null once it is gone or on another item, so nothing lands there. */
-  const typed = useCallback(() => {
-    const current = store.getSnapshot().span;
-    if (current?.itemId !== itemId) {
-      return null;
-    }
-    return pending.current === null ? current : { ...current, prompt: pending.current };
-  }, [itemId, store]);
-  const commit = useCallback(() => {
-    const next = pending.current === null ? null : typed();
-    pending.current = null;
-    if (next) {
-      store.setSpan(next);
-    }
-  }, [store, typed]);
-  const textareaRef = useCallback((_textarea: HTMLTextAreaElement) => commit, [commit]);
-  const handleChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
-    pending.current = event.currentTarget.value;
-    setDraft(event.currentTarget.value);
-  }, []);
-  const handleBlur = useCallback(() => {
-    commit();
-    setDraft(null);
-  }, [commit]);
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      pending.current = null;
-      setDraft(null);
-      event.currentTarget.blur();
-    }
-  }, []);
   const regenerate = useCallback(() => {
-    const next = typed();
-    if (next) {
-      void run(next);
+    const current = store.getSnapshot().span;
+    if (current) {
+      void run(current);
     }
-  }, [run, typed]);
+  }, [run, store]);
 
   return (
     <Stack aria-label={t('widgets.timeline.span.title')} gap="3" role="group">
@@ -491,19 +325,6 @@ const SelectionFields = ({ fps }: { fps: FrameRate }) => {
           />
         </Field>
       ))}
-      <Field label={t('widgets.timeline.span.promptTitle')}>
-        <Textarea
-          ref={textareaRef}
-          // What the range's Prompt… focuses.
-          data-selection-prompt=""
-          placeholder={placeholder}
-          rows={4}
-          value={draft ?? span.prompt ?? ''}
-          onBlur={handleBlur}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-        />
-      </Field>
       <Button
         size="xs"
         unavailableReason={'reason' in planned ? planned.reason : undefined}
