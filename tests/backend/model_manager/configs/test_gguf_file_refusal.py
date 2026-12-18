@@ -11,6 +11,7 @@ from pathlib import Path
 import gguf
 import numpy as np
 import pytest
+from gguf.quants import quantize
 
 from invokeai.backend.model_manager.configs.factory import ModelClassificationResult, ModelConfigFactory
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
@@ -76,3 +77,32 @@ def test_a_readable_single_file_gguf_that_no_family_claims_is_not_refused(tmp_pa
 
     assert isinstance(result.config, Unknown_Config)
     assert result.invalid_matches == []
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."], ids=["plain", "comfyui-prefixed"])
+@pytest.mark.parametrize(
+    ("keys", "family"),
+    [
+        (("audio_patch_proj.weight", "video_patch_proj.weight", "blocks.0.attn.qkv_proj.weight"), "MiniMax H3"),
+        (("video_patch_proj.weight", "blocks.0.attn.qkv_proj.weight"), "MiniMax-H3-Image"),
+    ],
+    ids=["minimax-h3", "minimax-h3-image"],
+)
+def test_a_minimax_h3_gguf_transformer_is_refused_with_the_reason(
+    tmp_path: Path, keys: tuple[str, ...], family: str, prefix: str
+) -> None:
+    qtype = gguf.GGMLQuantizationType.Q8_0
+    path = tmp_path / "transformer-Q8_0.gguf"
+    writer = gguf.GGUFWriter(str(path), "minimax_h3")
+    for name in keys:
+        writer.add_tensor(prefix + name, quantize(np.zeros((4, 32), dtype=np.float32), qtype), raw_dtype=qtype)
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    result = _identify(path)
+
+    assert result.config is None
+    assert len(result.invalid_matches) == 1
+    assert f"{family} transformers are not supported in GGUF format" in str(result.invalid_matches[0])

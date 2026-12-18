@@ -442,14 +442,14 @@ describe('refreshes after events and guesses', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
 
-    items.push(createQueueItemDTO(1, { status: 'in_progress', user_display_name: 'Ada' }));
+    items.push(createQueueItemDTO(1, { status: 'in_progress', user_username: 'Ada' }));
     applyQueueItemStatusToReadModels(client, change('in_progress'));
     await invalidateQueueQueries(client);
     const first = await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
     await invalidateQueueQueries(client);
     await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
 
-    expect(first.items[0]).toMatchObject({ hydration: 'full', userDisplayName: 'Ada' });
+    expect(first.items[0]).toMatchObject({ hydration: 'full', userUsername: 'Ada' });
     expect(server.hydratedIds).toEqual([[1]]);
   });
 

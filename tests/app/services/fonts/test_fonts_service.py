@@ -55,7 +55,7 @@ def font_bytes() -> bytes:
 
 def _create_user(database: Database, email: str) -> str:
     users = UserService(database)
-    return users.create(UserCreateRequest(email=email, password="TestPass123", display_name=email)).user_id
+    return users.create(UserCreateRequest(email=email, password="TestPass123")).user_id
 
 
 def _variable_font_bytes() -> bytes:

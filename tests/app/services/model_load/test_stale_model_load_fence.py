@@ -16,6 +16,7 @@ from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.main import Main_GGUF_QwenImage_Config
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.roles import view_as
 from invokeai.backend.model_manager.configs.siglip import SigLIP_Diffusers_Config
@@ -28,7 +29,7 @@ from invokeai.backend.model_manager.load import (
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
-from invokeai.backend.model_manager.taxonomy import AnyModel, ModelType, SubModelType
+from invokeai.backend.model_manager.taxonomy import AnyModel, ModelType, QwenImageVariantType, SubModelType
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.fixtures.model_roles import text_llm_file
 from tests.fixtures.sqlite_database import create_mock_sqlite_database
@@ -864,3 +865,60 @@ def test_a_role_view_of_a_record_that_lost_the_role_is_not_current_and_has_no_mo
 
     assert not service._config_is_current(view)
     assert service._moved_record(view) is None
+
+
+QWEN_KEY = "qwen-edit-key"
+
+
+@pytest.fixture
+def qwen_edit_record(harness) -> AnyModelConfig:
+    """A single-file Qwen Image Edit record whose file name does not say 2511."""
+    service, store, _, _ = harness
+    (service._app_config.models_path / "qwen-edit.gguf").write_bytes(b"gguf")
+    store.add_model(
+        Main_GGUF_QwenImage_Config(
+            key=QWEN_KEY,
+            path="qwen-edit.gguf",
+            name="Qwen Edit",
+            hash="abc",
+            file_size=4,
+            source="test",
+            source_type="path",
+            variant=QwenImageVariantType.Edit,
+        )
+    )
+    return store.get_model(QWEN_KEY)
+
+
+def _qwen_is_cached(cache: ModelCache) -> bool:
+    try:
+        cache.get(QWEN_KEY)
+    except IndexError:
+        return False
+    return True
+
+
+def test_renaming_a_single_file_qwen_edit_model_to_2511_drops_it_from_the_cache(harness, qwen_edit_record):
+    """The loader reads zero_cond_t off the record name, so the cached transformer built before the rename is stale."""
+    service, store, cache, _ = harness
+    with service.load_model(qwen_edit_record):
+        pass
+    assert _qwen_is_cached(cache)
+
+    service.apply_record_change(
+        QWEN_KEY, lambda: store.update_model(QWEN_KEY, changes=ModelRecordChanges(name="Qwen Edit 2511"))
+    )
+
+    assert not _qwen_is_cached(cache)
+
+
+def test_an_ordinary_rename_of_a_single_file_qwen_edit_model_keeps_it_cached(harness, qwen_edit_record):
+    service, store, cache, _ = harness
+    with service.load_model(qwen_edit_record):
+        pass
+
+    service.apply_record_change(
+        QWEN_KEY, lambda: store.update_model(QWEN_KEY, changes=ModelRecordChanges(name="Renamed Edit"))
+    )
+
+    assert _qwen_is_cached(cache)

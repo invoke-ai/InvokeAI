@@ -138,7 +138,8 @@ const getValidationIssueMessage = (issue: unknown): string | null => {
   }
 
   if (typeof record.msg === 'string' && record.msg) {
-    return field ? `${field}: ${record.msg}` : record.msg;
+    // A message that already names its field ("Username cannot contain @") needs no prefix.
+    return field && !record.msg.toLowerCase().startsWith(field.toLowerCase()) ? `${field}: ${record.msg}` : record.msg;
   }
 
   return null;
