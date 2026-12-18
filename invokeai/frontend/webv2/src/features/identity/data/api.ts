@@ -8,8 +8,8 @@ const AUTH_BASE = '/api/v1/auth';
 
 export interface UserDTO {
   user_id: string;
-  email: string;
-  display_name: string | null;
+  email: string | null;
+  username: string | null;
   is_admin: boolean;
   is_active: boolean;
   created_at: string;
@@ -26,7 +26,8 @@ export interface AuthStatus {
 }
 
 export interface LoginRequest {
-  email: string;
+  /** A username, or an email: the backend takes one with an `@` as an email. */
+  identifier: string;
   password: string;
   remember_me: boolean;
 }
@@ -37,27 +38,31 @@ export interface LoginResult {
   expires_in: number;
 }
 
+/** An account needs a username, an email, or both. */
 export interface SetupRequest {
-  email: string;
-  display_name: string | null;
+  email: string | null;
+  username: string | null;
   password: string;
 }
 
+/** A field left out stays as it is; `null` clears a username or email while the account keeps the other. */
 export interface ProfileUpdateRequest {
-  display_name?: string;
+  username?: string | null;
+  email?: string | null;
   current_password?: string;
   new_password?: string;
 }
 
 export interface UserCreateRequest {
-  email: string;
-  display_name: string | null;
+  email: string | null;
+  username: string | null;
   password: string;
   is_admin: boolean;
 }
 
 export interface UserUpdateRequest {
-  display_name?: string;
+  username?: string | null;
+  email?: string | null;
   password?: string;
   is_admin?: boolean;
   is_active?: boolean;

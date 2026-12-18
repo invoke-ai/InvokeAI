@@ -36,7 +36,7 @@ export type paths = {
          * @description Authenticate user and return access token.
          *
          *     Args:
-         *         request: Login credentials (email and password)
+         *         request: Login credentials (username or email, and password)
          *
          *     Returns:
          *         LoginResponse containing JWT token and user information
@@ -155,7 +155,9 @@ export type paths = {
          * @description Update the current user's own profile.
          *
          *     To change the password, both ``current_password`` and ``new_password`` must
-         *     be provided. The current password is verified before the change is applied.
+         *     be provided. Changing the username or email (setting a different value, or
+         *     clearing one) also needs ``current_password``; resending the stored value does
+         *     not. The current password is verified before the change is applied.
          *
          *     A password change signs out the account's *other* sessions: it bumps the
          *     revocation epoch, invalidating every previously issued token. This response
@@ -195,7 +197,7 @@ export type paths = {
          *     the first admin user for the system, who receives the work made in single-user mode.
          *
          *     Args:
-         *         request: Admin account details (email, display_name, password)
+         *         request: Admin account details (username and/or email, password)
          *
          *     Returns:
          *         SetupResponse containing the created admin user
@@ -247,7 +249,7 @@ export type paths = {
          *     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
          *
          *     Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
-         *     stays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>
+         *     stays with `system`. Before switching back to single-user mode, `invoke-usermod --user <username or email>
          *     --return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received
          *     since. Requires admin privileges.
          */
@@ -311,7 +313,7 @@ export type paths = {
          *         The created user
          *
          *     Raises:
-         *         HTTPException: 400 if email already exists or password is weak
+         *         HTTPException: 400 if it has neither username nor email, either already exists, or password is weak
          */
         post: operations["create_user_api_v1_auth_users_post"];
         delete?: never;
@@ -4979,19 +4981,19 @@ export type components = {
         };
         /**
          * AdminUserCreateRequest
-         * @description Request body for admin to create a new user.
+         * @description Request body for admin to create a new user. The account needs a username or an email.
          */
         AdminUserCreateRequest: {
             /**
              * Email
              * @description User email address
              */
-            email: string;
+            email?: string | null;
             /**
-             * Display Name
-             * @description Display name
+             * Username
+             * @description Username
              */
-            display_name?: string | null;
+            username?: string | null;
             /**
              * Password
              * @description User password
@@ -5006,14 +5008,20 @@ export type components = {
         };
         /**
          * AdminUserUpdateRequest
-         * @description Request body for admin to update any user.
+         * @description Request body for admin to update any user. A field left out stays as it is; `username` and `email` sent as
+         *     null (or blank) are cleared, if the account keeps the other.
          */
         AdminUserUpdateRequest: {
             /**
-             * Display Name
-             * @description Display name
+             * Email
+             * @description New email address; null clears it
              */
-            display_name?: string | null;
+            email?: string | null;
+            /**
+             * Username
+             * @description New username; null clears it
+             */
+            username?: string | null;
             /**
              * Password
              * @description New password
@@ -6902,7 +6910,7 @@ export type components = {
             asset_video_count?: number;
             /**
              * Owner Username
-             * @description The board owner's display name. Admins get the email of an owner without one; other callers get 'Unknown user'. Null when the owner's account no longer exists.
+             * @description The board owner's username. An owner without one shows their email to admins and to themselves; other callers get 'Unknown user'. Null when the owner's account no longer exists.
              */
             owner_username?: string | null;
             /**
@@ -24371,10 +24379,10 @@ export type components = {
             /** User Id */
             user_id: string;
             /**
-             * User Display Name
-             * @description The owner's display name, if known
+             * User Username
+             * @description The owner's username, if known
              */
-            user_display_name?: string | null;
+            user_username?: string | null;
             /**
              * User Email
              * @description The owner's email, if known
@@ -24699,10 +24707,10 @@ export type components = {
              */
             project_id?: string | null;
             /**
-             * User Display Name
-             * @description The owner's display name, if known
+             * User Username
+             * @description The owner's username, if known
              */
-            user_display_name?: string | null;
+            user_username?: string | null;
             /**
              * User Email
              * @description The owner's email, if known
@@ -33378,10 +33386,10 @@ export type components = {
          */
         LoginRequest: {
             /**
-             * Email
-             * @description User email address
+             * Identifier
+             * @description Username or email address. An identifier with an @ is an email, any other a username.
              */
-            email: string;
+            identifier: string;
             /**
              * Password
              * @description User password
@@ -52522,10 +52530,10 @@ export type components = {
              */
             project_id?: string | null;
             /**
-             * User Display Name
-             * @description The display name of the user who created this queue item, if available
+             * User Username
+             * @description The username of the user who created this queue item, if available
              */
-            user_display_name?: string | null;
+            user_username?: string | null;
             /**
              * User Email
              * @description The email of the user who created this queue item, if available
@@ -52633,10 +52641,10 @@ export type components = {
              */
             user_id: string;
             /**
-             * User Display Name
-             * @description The display name of the user who created this queue item
+             * User Username
+             * @description The username of the user who created this queue item
              */
-            user_display_name: string | null;
+            user_username: string | null;
             /**
              * User Email
              * @description The email of the user who created this queue item
@@ -52723,19 +52731,19 @@ export type components = {
         };
         /**
          * SetupRequest
-         * @description Request body for initial admin setup.
+         * @description Request body for initial admin setup. The account needs a username or an email.
          */
         SetupRequest: {
             /**
              * Email
              * @description Admin email address
              */
-            email: string;
+            email?: string | null;
             /**
-             * Display Name
-             * @description Admin display name
+             * Username
+             * @description Admin username
              */
-            display_name?: string | null;
+            username?: string | null;
             /**
              * Password
              * @description Admin password
@@ -52777,7 +52785,7 @@ export type components = {
             strict_password_checking: boolean;
             /**
              * Admin Email
-             * @description Email of the first active admin user, if any
+             * @description Email of the first active admin user, if it has one
              */
             admin_email?: string | null;
             /**
@@ -57323,14 +57331,14 @@ export type components = {
             user_id: string;
             /**
              * Email
-             * @description User email address
+             * @description User email address, if the account has one
              */
-            email: string;
+            email?: string | null;
             /**
-             * Display Name
-             * @description Display name
+             * Username
+             * @description Username: the name the account signs in with and is shown under; unique ignoring case
              */
-            display_name?: string | null;
+            username?: string | null;
             /**
              * Is Admin
              * @description Whether user has admin privileges
@@ -57404,13 +57412,18 @@ export type components = {
          */
         UserProfileUpdateRequest: {
             /**
-             * Display Name
-             * @description New display name
+             * Username
+             * @description New username; null clears it
              */
-            display_name?: string | null;
+            username?: string | null;
+            /**
+             * Email
+             * @description New email address; null clears it
+             */
+            email?: string | null;
             /**
              * Current Password
-             * @description Current password (required when changing password)
+             * @description Current password (required to change the password, username or email)
              */
             current_password?: string | null;
             /**
