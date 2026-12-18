@@ -116,6 +116,18 @@ vi.mock('@features/gallery', async (importOriginal) => ({
     upload: () => Promise.resolve({ imageName: `frame-${(uploads.count += 1)}.png` }),
   },
 }));
+// The picker's own tests cover its view; here a search field stands in, without the Gallery's providers.
+vi.mock('@features/gallery/ui/picker/GalleryPickerView', () => ({
+  GalleryPickerView: ({ searchInputRef }: { searchInputRef: { current: HTMLInputElement | null } }) => (
+    <input
+      ref={(element) => {
+        searchInputRef.current = element;
+        element?.focus();
+      }}
+      aria-label="Search"
+    />
+  ),
+}));
 vi.mock('./grabVideoFrame', () => ({
   grabVideoFrame: async () => {
     await frameGate.wait;
