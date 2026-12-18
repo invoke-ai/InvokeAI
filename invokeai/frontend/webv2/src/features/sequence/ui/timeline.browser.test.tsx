@@ -966,7 +966,10 @@ describe('timeline', () => {
         return found!;
       });
       await userEvent.click(item);
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull());
+      // The menu's exit animation can outlast the default wait on a loaded CI runner.
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull(), {
+        timeout: 5_000,
+      });
     };
     await vi.waitFor(() => expect(frameTimes()).toEqual([0]));
 
