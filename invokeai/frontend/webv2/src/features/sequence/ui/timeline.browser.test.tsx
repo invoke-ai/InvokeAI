@@ -1,5 +1,6 @@
 import type * as GalleryQueries from '@features/gallery/queries';
 import type { ModelConfig } from '@features/models';
+import type { SequenceDocument } from '@features/sequence/core/document';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
@@ -1585,6 +1586,25 @@ describe('generation regions', () => {
     await vi.waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith(['run-1'], true));
   });
 
+  it("draws an accepted take's frames in the Clip frames mode, as a clip does", async () => {
+    const regionId = withRegion();
+    offerAndAccept(regionId);
+    await render();
+    const frameTimes = () =>
+      [...regionElement().querySelectorAll('img')]
+        .filter((img) => img.src.includes('#'))
+        .map((img) => Number(img.src.split('#')[1]));
+
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0]));
+    // The 5 s region is 200 px wide at 40 px/s; a 16:9 tile is 76 px.
+    await act(() => store.setClipFrames('headTail'));
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0, 5 * SECOND - SECOND / 24]));
+    await act(() => store.setClipFrames('filmstrip'));
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0, (45 * SECOND) / 24, (91 * SECOND) / 24]));
+    await act(() => store.setClipFrames('none'));
+    await vi.waitFor(() => expect(frameTimes()).toEqual([]));
+  });
+
   it('says to convert a region that follows a clip before adding a transition to it', async () => {
     withRegion(4 * SECOND);
     await render();
@@ -1605,6 +1625,8 @@ describe('range spans', () => {
 
   it('selects part of a clip with the range tool, shows and takes its exact edges, and lets Escape clear it', async () => {
     withFox();
+    // The edge row's fields, not the inspector's, which share their names.
+    store.setInspector(false);
     await render();
     await userEvent.click(button('Range'));
     const rect = videoClip().getBoundingClientRect();
@@ -1863,7 +1885,14 @@ describe('edits made while frames are read', () => {
     expect(clipsOf('video')).toHaveLength(1);
   });
 
-  it('queues nothing when the region changed while its keyframe images were looked up', async () => {
+  it.each([
+    [
+      'a keyframe',
+      (regionId: string) => (current: SequenceDocument) =>
+        setKeyframe(current, regionId, 'start', { imageName: 'b.png' }),
+    ],
+    ['its prompt', (regionId: string) => (current: SequenceDocument) => setRegionPrompt(current, regionId, 'a hen')],
+  ])('queues nothing when %s changed while its keyframe images were looked up', async (_, change) => {
     const submit = vi.fn();
     const i2v = { ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig;
     generation = stubGenerationPort({
@@ -1882,7 +1911,7 @@ describe('edits made while frames are read', () => {
       candidate.textContent?.startsWith('Generate')
     )!;
     await userEvent.click(generate);
-    await act(() => void store.edit((current) => setKeyframe(current, region.id, 'start', { imageName: 'b.png' })));
+    await act(() => void store.edit(change(region.id)));
     await act(() => release());
     await new Promise((resolve) => {
       setTimeout(resolve, 50);
@@ -2050,8 +2079,8 @@ const anyButton = (name: string) =>
   });
 const rightClick = (element: Element) =>
   act(() => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-const offerAndAccept = (regionId: string, videoName = 'take.mp4') => {
-  const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
+const offerAndAccept = (regionId: string, videoName = 'take.mp4', segment = 0) => {
+  const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[segment]!.id;
   store.edit((current) => ({
     blockedRegionIds: [],
     document: addSegmentCandidates(
@@ -2541,5 +2570,143 @@ describe('range spans in regions', () => {
     const item = await openSpanMenu();
     expect(item.getAttribute('aria-disabled')).toBe('true');
     expect(item.textContent).toContain('Accept a take for this part');
+  });
+
+  it('regenerates a selection from the inspector on the prompt of its region, while the region’s Generate says whole region', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({
+      submit,
+      videoValues: { ...createDefaultVideoWidgetValues([WAN_I2V]), positivePrompt: 'a fox runs' },
+    });
+    const regionId = withRegionAt5();
+    store.edit((current) => setRegionPrompt(current, regionId, 'a fox leaps'));
+    offerAndAccept(regionId);
+    store.select(regionId);
+    store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
+    await render();
+    expect(
+      [...host!.querySelectorAll('button')].some((found) =>
+        found.textContent?.startsWith('Generate a take of the whole region')
+      )
+    ).toBe(true);
+
+    await userEvent.click(await anyButton('Regenerate selection'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const region = doc().regions[0]!;
+    expect(region.prompt).toBe('a fox leaps');
+    expect(submit.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ regionId: region.id }),
+        values: expect.objectContaining({ positivePrompt: 'a fox leaps' }),
+      }),
+    ]);
+  });
+});
+
+describe('inspector', () => {
+  const inspector = () =>
+    host!.querySelector<HTMLElement>(
+      '[role="group"]:is([aria-label="Clip"], [aria-label="Transition"], [aria-label="Region"])'
+    );
+  const inspectorField = (name: string) => inspector()!.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!;
+  const typeIn = async (name: string, text: string) => {
+    await userEvent.clear(inspectorField(name));
+    await userEvent.type(inspectorField(name), `${text}{Enter}`);
+  };
+
+  it("sets a picture's gain and fade on its linked sound as one edit each, and hides with its toggle", async () => {
+    withFox();
+    store.select(clipsOf('video')[0]!.id);
+    await render();
+    expect(inspector()!.getAttribute('aria-label')).toBe('Clip');
+
+    await userEvent.click(inspector()!.querySelector<HTMLButtonElement>('button[data-part="value"]')!);
+    await userEvent.type(inspector()!.querySelector<HTMLInputElement>('input[data-part="value"]')!, '-6{Enter}');
+    await vi.waitFor(() => expect(clipsOf('audio')[0]!.gainDb).toBe(-6));
+    await typeIn('Fade in', '00:00.12');
+    await vi.waitFor(() => expect(clipsOf('audio')[0]!.fadeIn).toBe(SECOND / 2));
+    expect(store.getSnapshot().past).toHaveLength(2);
+
+    await userEvent.click(button('Inspector'));
+    expect(inspector()).toBeNull();
+  });
+
+  it('gives a typed gain to the clip it was typed for when another clip is clicked first', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    const [first, second] = clipsOf('video');
+    store.select(first!.id);
+    await render();
+
+    await userEvent.click(inspector()!.querySelector<HTMLButtonElement>('button[data-part="value"]')!);
+    await userEvent.type(inspector()!.querySelector<HTMLInputElement>('input[data-part="value"]')!, '-6');
+    await userEvent.click(host!.querySelector(`[data-clip-id="${second!.id}"]`)!);
+    await vi.waitFor(() => expect(store.getSnapshot().selectedId).toBe(second!.id));
+    expect(clipsOf('audio').map((clip) => clip.gainDb)).toEqual([-6, undefined]);
+
+    // A digit pressed on the focused slider opens the editor with it, and is kept the same way.
+    await act(() => inspector()!.querySelector<HTMLElement>('[role="slider"]')!.focus());
+    await userEvent.keyboard('6');
+    await userEvent.click(host!.querySelector(`[data-clip-id="${first!.id}"]`)!);
+    await vi.waitFor(() => expect(store.getSnapshot().selectedId).toBe(first!.id));
+    expect(clipsOf('audio').map((clip) => clip.gainDb)).toEqual([-6, 6]);
+  });
+
+  it('changes a dissolve duration, sliding the next clip', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    store.edit((document) => addTransition(document, clipsOf('video')[0]!.id, 'dissolve'));
+    store.select(doc().transitions[0]!.id);
+    await render();
+
+    await typeIn('Duration', '00:02.00');
+    await vi.waitFor(() => expect(doc().clips.map((clip) => clip.start)).toEqual([0, 0, 2 * SECOND, 2 * SECOND]));
+  });
+
+  it("moves a selected region's end", async () => {
+    store.edit((current) =>
+      addRegion(current, createFreeRegion(current.tracks[0]!.id, SECOND, 2 * SECOND), {
+        fps: 24,
+        height: 720,
+        width: 1280,
+      })
+    );
+    store.select(doc().regions[0]!.id);
+    await render();
+
+    await typeIn('End', '00:04.00');
+    await vi.waitFor(() => expect(doc().regions[0]).toMatchObject({ duration: 3 * SECOND, start: SECOND }));
+  });
+
+  it('commits a typed edge to the region it was typed for when another is selected first', async () => {
+    for (const start of [0, 4 * SECOND]) {
+      store.edit((current) =>
+        addRegion(current, createFreeRegion(current.tracks[0]!.id, start, SECOND), {
+          fps: 24,
+          height: 720,
+          width: 1280,
+        })
+      );
+    }
+    const [first, second] = doc().regions.map((region) => region.id);
+    store.select(first!);
+    await render();
+
+    await userEvent.clear(inspectorField('End'));
+    await userEvent.type(inspectorField('End'), '00:02.00');
+    await act(() => store.select(second!));
+    expect(doc().regions.map((region) => region.duration)).toEqual([2 * SECOND, SECOND]);
+
+    // A document loaded under the typing (a reload from the project) takes none of it.
+    await act(() => store.select(first!));
+    const loaded = doc();
+    await userEvent.clear(inspectorField('Start'));
+    await userEvent.type(inspectorField('Start'), '00:00.12');
+    await act(() => store.load(loaded));
+    expect(doc()).toBe(loaded);
   });
 });

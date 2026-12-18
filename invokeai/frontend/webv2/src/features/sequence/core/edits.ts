@@ -332,6 +332,29 @@ export const moveClip = (
   return commit(doc, { ...doc, clips });
 };
 
+/**
+ * A blend's earlier sound when its later sound starts before it on their track: the render plays clips in start order,
+ * so the earlier one would start inside the later one, which no render can blend.
+ */
+const soundBlendedOutOfOrder = (doc: SequenceDocument, transition: Transition): Clip | undefined => {
+  const [from, to] = [transition.fromClipId, transition.toClipId].map((id) => doc.clips.find((c) => c.id === id));
+  const [earlier, later] = [from && partnerOf(doc, from), to && partnerOf(doc, to)];
+  return isBlending(transition) && earlier && later && earlier.trackId === later.trackId && later.start < earlier.start
+    ? earlier
+    : undefined;
+};
+
+/** Refuses `next` when it puts a blend's sounds out of order (`soundBlendedOutOfOrder`) that `prev`, if given, had in order. */
+const soundsOutOfOrder = (next: SequenceDocument, prev?: SequenceDocument): EditResult | undefined => {
+  for (const transition of next.transitions) {
+    const earlier = soundBlendedOutOfOrder(next, transition);
+    if (earlier && !(prev && soundBlendedOutOfOrder(prev, transition))) {
+      return invalid(`transition ${transition.id} blends the sound ${earlier.id} up to its end`);
+    }
+  }
+  return undefined;
+};
+
 /** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. A partner lined up at that edge trims alike. */
 export const trimClip = (
   doc: SequenceDocument,
@@ -358,13 +381,6 @@ export const trimClip = (
   if (inside && (edge === 'in' ? start > clipEnd(inside) - frame : end < inside.start + frame)) {
     return invalid(`trimming ${clipId} would leave its sound ${inside.id} under a frame`);
   }
-  // Blended sounds overlap in order: one starting after the next would play inside it, which no render can blend.
-  const blend = doc.transitions.find((other) => isBlending(other) && other.fromClipId === partnerOf(doc, clip)?.id);
-  const next = doc.clips.find((other) => other.id === blend?.toClipId);
-  const nextSound = next && partnerOf(doc, next);
-  if (blend && nextSound?.trackId === clip.trackId && nextSound.start < Math.min(start, end)) {
-    return invalid(`transition ${blend.id} blends the sound ${clipId} up to its end`);
-  }
   const cutsPartner = inside !== undefined && (edge === 'in' ? inside.start < start : clipEnd(inside) > end);
   const clips = doc.clips.map((other) => {
     if (other.id === clipId || other.id === partnerId) {
@@ -381,7 +397,7 @@ export const trimClip = (
     }
     return other;
   });
-  return commit(doc, { ...doc, clips });
+  return soundsOutOfOrder({ ...doc, clips }, doc) ?? commit(doc, { ...doc, clips });
 };
 
 /** Splits a clip, and its linked partner when it spans the same point, at a timeline time. */
@@ -563,8 +579,8 @@ export const addTransition = (
     toClipId: to.id,
     type,
   };
-  const rippled = ripple(doc, from, to.start, -length);
-  return commit(doc, { ...rippled, transitions: [...doc.transitions, transition] });
+  const next = { ...ripple(doc, from, to.start, -length), transitions: [...doc.transitions, transition] };
+  return soundsOutOfOrder(next) ?? commit(doc, next);
 };
 
 /** Issue prefix for a transition removal whose slide back would overlap another item. */
@@ -585,6 +601,68 @@ export const removeTransition = (doc: SequenceDocument, transitionId: string): E
   return !result.ok && result.error.code === 'invalid' && next !== doc
     ? { error: { code: 'invalid', issues: [`${SLIDE_BACK_BLOCKED}: ${result.error.issues.join('; ')}`] }, ok: false }
     : result;
+};
+
+/**
+ * Sets a blending transition's duration, its clips' overlap (a frame up to the shorter clip), sliding the later clip
+ * and everything after it on the track (with linked partners) by the change.
+ */
+export const setTransitionDuration = (doc: SequenceDocument, transitionId: string, duration: number): EditResult => {
+  const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
+  const from = doc.clips.find((clip) => clip.id === transition?.fromClipId);
+  const to = doc.clips.find((clip) => clip.id === transition?.toClipId);
+  if (!transition || !from || !to) {
+    return notFound(transitionId);
+  }
+  if (!isBlending(transition)) {
+    return invalid(`transition ${transitionId} is not a blending transition`);
+  }
+  const length = snap(doc, duration);
+  const max = Math.min(from.source.out - from.source.in, to.source.out - to.source.in);
+  if (!(length >= frameTicks(doc) && length <= max)) {
+    return invalid(`transition ${transitionId} must last a frame to ${max} ticks`);
+  }
+  const transitions = doc.transitions.map((other) =>
+    other.id === transitionId ? { ...other, duration: length } : other
+  );
+  const next = { ...ripple(doc, from, to.start, transition.duration - length), transitions };
+  return soundsOutOfOrder(next) ?? commit(doc, next);
+};
+
+/**
+ * The durations `setTransitionDuration` takes, found by trying it: from the current duration up and down the frame
+ * grid. Each end returned is accepted and the frame past it is refused. Null when the transition or its clips are
+ * missing, or the current duration itself is refused (a document saved with its sounds out of order).
+ * shortcut: a binary search assumes what is accepted is one interval, as moving items only collide further away; if
+ * a gap inside it ever shows up, step frame by frame instead.
+ */
+export const transitionDurationBounds = (
+  doc: SequenceDocument,
+  transitionId: string
+): { min: number; max: number } | null => {
+  const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
+  const from = doc.clips.find((clip) => clip.id === transition?.fromClipId);
+  const to = doc.clips.find((clip) => clip.id === transition?.toClipId);
+  const fits = (duration: number) => setTransitionDuration(doc, transitionId, duration).ok;
+  if (!transition || !from || !to || !fits(transition.duration)) {
+    return null;
+  }
+  const frame = frameTicks(doc);
+  // `fitting` is accepted and `refused` is not; they close in until a frame apart.
+  const edge = (refused: number) => {
+    let fitting = transition.duration;
+    while (Math.abs(refused - fitting) > frame) {
+      const middle = fitting + Math.trunc((refused - fitting) / 2 / frame) * frame;
+      if (fits(middle)) {
+        fitting = middle;
+      } else {
+        refused = middle;
+      }
+    }
+    return fitting;
+  };
+  const longest = Math.min(from.source.out - from.source.in, to.source.out - to.source.in);
+  return { max: edge(longest + frame), min: edge(0) };
 };
 
 /** A blending transition lets linked sounds overlap, so a link change that leaves them overlapping unlinked is refused. */
@@ -885,6 +963,92 @@ export const setClipAppearance = (
     return next;
   });
   return commit(doc, { ...doc, clips });
+};
+
+/** The clip that plays a clip's sound and carries its gain and fades: itself if audio, else its linked sound. */
+export const soundClipOf = (doc: SequenceDocument, clip: Clip): Clip | undefined =>
+  clip.source.stream === 'audio' ? clip : partnerOf(doc, clip);
+
+export const GAIN_DB_RANGE = { max: 12, min: -60 } as const;
+
+type SoundBlend = { fadeIn?: number; fadeOut?: number };
+const NO_BLEND: SoundBlend = {};
+const soundBlendCache = new WeakMap<SequenceDocument, Map<string, SoundBlend>>();
+
+/**
+ * The blend durations that fade a sound clip's start and end in place of its own fades: a blending transition's, where
+ * its clips' linked sounds overlap on one track by it, as sequence_render_graph.py joins them.
+ */
+export const soundBlend = (doc: SequenceDocument, sound: Clip): SoundBlend => {
+  let blends = soundBlendCache.get(doc);
+  if (!blends) {
+    blends = new Map();
+    for (const transition of doc.transitions.filter(isBlending)) {
+      const [from, to] = [transition.fromClipId, transition.toClipId].map((id) => doc.clips.find((c) => c.id === id));
+      const [a, b] = [from && partnerOf(doc, from), to && partnerOf(doc, to)];
+      if (a && b && a.trackId === b.trackId && b.start === clipEnd(a) - transition.duration) {
+        blends.set(a.id, { ...blends.get(a.id), fadeOut: transition.duration });
+        blends.set(b.id, { ...blends.get(b.id), fadeIn: transition.duration });
+      }
+    }
+    soundBlendCache.set(doc, blends);
+  }
+  return blends.get(sound.id) ?? NO_BLEND;
+};
+
+/**
+ * Sets the gain (dB) and fades (ticks, on the frame grid, kept within the clip together) of a clip's sound clip; 0
+ * removes a setting.
+ */
+export const setClipSound = (
+  doc: SequenceDocument,
+  clipId: string,
+  sound: { gainDb?: number; fadeIn?: number; fadeOut?: number }
+): EditResult => {
+  const clip = doc.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) {
+    return notFound(clipId);
+  }
+  const target = soundClipOf(doc, clip);
+  if (!target) {
+    return invalid(`clip ${clipId} has no sound`);
+  }
+  const { gainDb, fadeIn, fadeOut } = sound;
+  if (gainDb !== undefined && !(gainDb >= GAIN_DB_RANGE.min && gainDb <= GAIN_DB_RANGE.max)) {
+    return invalid(`gain ${gainDb} dB is outside ${GAIN_DB_RANGE.min} to ${GAIN_DB_RANGE.max}`);
+  }
+  if ([fadeIn, fadeOut].some((fade) => fade !== undefined && !Number.isFinite(fade))) {
+    return invalid(`clip ${clipId} fades must be finite`);
+  }
+  const blend = soundBlend(doc, target);
+  const blended = (['fadeIn', 'fadeOut'] as const).filter((key) => blend[key] !== undefined);
+  const refused = blended.find((key) => sound[key]);
+  if (refused) {
+    return invalid(`transition fades the sound of ${clipId} at its ${refused === 'fadeIn' ? 'start' : 'end'}`);
+  }
+  const length = target.source.out - target.source.in;
+  // Assigned in place, so a value that does not change leaves the clip's JSON, and so the undo history, alone.
+  const next: Clip = { ...target };
+  // The render ignores a fade on a blended side, so a stored one goes rather than limit the other fade.
+  blended.forEach((key) => delete next[key]);
+  const assign = (key: 'gainDb' | 'fadeIn' | 'fadeOut', value: number) => {
+    if (value === 0) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+  };
+  const fade = (ticks: number, room: number) => Math.min(Math.max(0, snap(doc, ticks)), room);
+  if (gainDb !== undefined) {
+    assign('gainDb', gainDb);
+  }
+  if (fadeIn !== undefined) {
+    assign('fadeIn', fade(fadeIn, length - (fadeOut === undefined ? (next.fadeOut ?? 0) : 0)));
+  }
+  if (fadeOut !== undefined) {
+    assign('fadeOut', fade(fadeOut, length - (next.fadeIn ?? 0)));
+  }
+  return commit(doc, { ...doc, clips: doc.clips.map((other) => (other.id === target.id ? next : other)) });
 };
 
 /** Shows or hides a region's title on the timeline, even on a locked track. */
@@ -1603,12 +1767,19 @@ const acceptSoundtrack = (
   if (!room.ok) {
     return room;
   }
+  // The new take keeps the level the user gave the sound it replaces.
+  const prior = previous ?? partner;
+  const fadeIn = prior?.fadeIn && Math.min(prior.fadeIn, length);
+  const fadeOut = prior?.fadeOut && Math.min(prior.fadeOut, length - (fadeIn ?? 0));
   const sound: Clip = {
     id: createItemId('clip'),
     linkId,
     source: { in: soundIn, out: soundIn + length, stream: 'audio', videoName: chosen.videoName },
     start,
     trackId: room.trackId,
+    ...(prior?.gainDb ? { gainDb: prior.gainDb } : {}),
+    ...(fadeIn ? { fadeIn } : {}),
+    ...(fadeOut ? { fadeOut } : {}),
   };
   return commit(doc, { ...room.document, clips: [...room.document.clips, sound] });
 };

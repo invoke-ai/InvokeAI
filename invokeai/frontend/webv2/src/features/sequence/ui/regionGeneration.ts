@@ -498,8 +498,11 @@ export const useRegionGenerate = (regionId: string) => {
   const unavailableReason = blockerText(t, region ? blocker(port, doc, region) : 'needsModel', region);
   const segments = region?.segments.length ?? 1;
   const count = port.videoValues?.batchCount ?? 1;
-  const label =
-    segments > 1
+  // A range picked on the region is regenerated from its own section: this says it is not.
+  const isSpanned = useTimeline((state) => state.span?.itemId === regionId);
+  const label = isSpanned
+    ? t('widgets.timeline.region.generateWhole', { count })
+    : segments > 1
       ? t('widgets.timeline.region.generateSegments', { count, segments })
       : t('widgets.timeline.region.generate', { count });
 

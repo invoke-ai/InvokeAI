@@ -259,14 +259,14 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     let lap = 0;
     /** The source a hidden slot is preloading, or null. */
     let preloading: string | null = null;
-    const lapped = (source: MonitorSource, pass: number): MonitorSource => ({
+    const lapped = <S extends MonitorSource>(source: S, pass: number): S => ({
       ...source,
       key: `${pass}/${source.key}`,
     });
     const frameAt = (t: number, pass = lap): MonitorFrame => {
       const { picture, sound } = monitorFrame(monitored(), t, store.getSnapshot().mediaTicks);
       return {
-        picture: picture?.kind === 'video' ? { kind: 'video', ...lapped(picture, pass) } : picture,
+        picture: picture?.kind === 'video' ? lapped(picture, pass) : picture,
         sound: sound && lapped(sound, pass),
       };
     };
@@ -500,6 +500,9 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         }
       }
 
+      if (heard) {
+        audio.el.volume = heard.volume;
+      }
       if (!heard) {
         // The clock runs on without it, so the same sound coming back is sought anew.
         halt(audio);

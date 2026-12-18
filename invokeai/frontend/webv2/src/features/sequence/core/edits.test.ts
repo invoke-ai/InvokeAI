@@ -23,7 +23,11 @@ import {
   removeTrackBlocker,
   removeTransition,
   setClipAppearance,
+  setClipSound,
   setInOut,
+  setTransitionDuration,
+  soundBlend,
+  transitionDurationBounds,
   setTransitionType,
   splitClip,
   trimClip,
@@ -32,6 +36,7 @@ import {
   updateTrack,
 } from './edits';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
+import { createTimelineStore } from './timelineStore';
 
 const MEDIA_24 = { fps: 24, height: 720, width: 1280 };
 
@@ -558,6 +563,15 @@ describe('soundtracks', () => {
     expect(takeSound(later)).toMatchObject({ source: { in: SECOND / 2, out: 2 * SECOND }, start: v.start });
   });
 
+  it('keeps the gain and fades of the sound a take replaces, its fades cut to the take', () => {
+    const { doc, segmentId } = offered();
+    const levelled = expectDocument(setClipSound(doc, 'v', { fadeIn: 1.5 * SECOND, gainDb: -6 }));
+    // The take's sound lasts 1 s, so the 1.5 s fade in stops at its end.
+    const accepted = expectDocument(acceptCandidate(levelled, 'v', segmentId, 't', SECOND));
+    expect(takeSound(accepted)).toMatchObject({ fadeIn: SECOND, gainDb: -6, source: { in: 0, out: SECOND } });
+    expect(takeSound(accepted)!.fadeOut).toBeUndefined();
+  });
+
   it('removes the accepted take’s sound and unlinks the clip when that take is discarded', () => {
     const { doc, segmentId } = offered();
     const accepted = expectDocument(acceptCandidate(doc, 'v', segmentId, 't', 2 * SECOND));
@@ -890,6 +904,120 @@ describe('blending transitions', () => {
     expect(clipById(three, 'q').start).toBe(2 * FRAME_24);
   });
 
+  it('grow and shrink, sliding the later clip, items after it and partners by the change', () => {
+    const starts = (result: EditResult) => {
+      const next = expectDocument(result);
+      return [...next.clips.map((clip) => clip.start), next.regions[0]!.start, next.transitions[0]!.duration];
+    };
+    // From 540_000: grown to 1 s everything after slides 180_000 left; shrunk to 0.5 s, 180_000 right.
+    expect(starts(setTransitionDuration(added, transitionId, SECOND))).toEqual([
+      0,
+      0,
+      360_000,
+      360_000,
+      1_800_000,
+      3_600_000,
+      SECOND,
+    ]);
+    expect(starts(setTransitionDuration(added, transitionId, 0.5 * SECOND))).toEqual([
+      0,
+      0,
+      720_000,
+      720_000,
+      2_160_000,
+      3_960_000,
+      0.5 * SECOND,
+    ]);
+    // Off the grid, a duration snaps to the nearest frame.
+    expect(starts(setTransitionDuration(added, transitionId, SECOND + 10_000)).at(-1)).toBe(SECOND);
+  });
+
+  it('refuse a duration under a frame, past the shorter clip, or on a generated transition', () => {
+    for (const duration of [10_000, 1.5 * SECOND + FRAME_24, Number.NaN]) {
+      expect(setTransitionDuration(added, transitionId, duration)).toMatchObject({ error: { code: 'invalid' } });
+    }
+    expect(setTransitionDuration(added, transitionId, 1.5 * SECOND).ok).toBe(true);
+    const generated = { ...added, transitions: [{ ...added.transitions[0]!, type: 'generate' as const }] };
+    expect(setTransitionDuration(generated, transitionId, SECOND)).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it('stop a shrink where the slid sound would reach the next item on its track', () => {
+    // wa ends at 1_980_000; unlinked y starts two frames on, so the blend can shrink by two frames at most.
+    const near = { ...added, clips: [...added.clips, makeClip('y', { start: 1_980_000 + 2 * FRAME_24 }, 'audio')] };
+    expect(transitionDurationBounds(near, transitionId)).toMatchObject({ min: 540_000 - 2 * FRAME_24 });
+    expect(setTransitionDuration(near, transitionId, 540_000 - 2 * FRAME_24).ok).toBe(true);
+    expect(setTransitionDuration(near, transitionId, 540_000 - 3 * FRAME_24)).toMatchObject({
+      error: { code: 'invalid' },
+    });
+  });
+
+  it('cap a duration so a joined later sound never starts before the earlier one, as the render requires', () => {
+    // va keeps only its last 0.5 s, still joined to wa by the 0.25 s blend: a longer blend than va would start wa first.
+    const pair = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L1' }),
+        makeClip('va', { linkId: 'L1' }, 'audio'),
+        makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+        makeClip('wa', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+      ],
+      format: FORMAT_24,
+    });
+    const trimmed = expectDocument(trimClip(pair, 'va', 'in', 1.5 * SECOND, true));
+    const blended = expectDocument(addTransition(trimmed, 'v', 'dissolve', 0.25 * SECOND));
+    const id = blended.transitions[0]!.id;
+    expect(transitionDurationBounds(blended, id)).toEqual({ max: 0.5 * SECOND, min: FRAME_24 });
+    expect(clipById(expectDocument(setTransitionDuration(blended, id, 0.5 * SECOND)), 'wa').start).toBe(1.5 * SECOND);
+    expect(setTransitionDuration(blended, id, SECOND)).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it('bound a transition among a thousand clips', () => {
+    const clips = Array.from({ length: 1000 }, (_, index) =>
+      makeClip(`c${index}`, {
+        source: { in: 0, out: FRAME_24, stream: 'video', videoName: 'c.mp4' },
+        start: 8 * SECOND + index * FRAME_24,
+      })
+    );
+    const many = { ...added, clips: [...added.clips, ...clips] };
+    expect(transitionDurationBounds(many, transitionId)).toEqual({ max: 1.5 * SECOND, min: FRAME_24 });
+  });
+
+  it('cap a duration where a slid sound would reach an unjoined sound before it', () => {
+    // va is trimmed to end at 1.5 s, so after a 0.25 s blend wa starts 0.25 s after it: the sounds are not joined.
+    const pair = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L1' }),
+        makeClip('va', { linkId: 'L1' }, 'audio'),
+        makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+        makeClip('wa', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+      ],
+      format: FORMAT_24,
+    });
+    const trimmed = expectDocument(trimClip(pair, 'va', 'out', 1.5 * SECOND, true));
+    const blended = expectDocument(addTransition(trimmed, 'v', 'dissolve', 0.25 * SECOND));
+    const id = blended.transitions[0]!.id;
+    expect(transitionDurationBounds(blended, id)).toEqual({ max: 0.5 * SECOND, min: FRAME_24 });
+    expect(setTransitionDuration(blended, id, 0.5 * SECOND).ok).toBe(true);
+    expect(setTransitionDuration(blended, id, 0.5 * SECOND + FRAME_24)).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it("cap a duration at what a blend on either clip's other side leaves", () => {
+    // a, b and c are 4 s each, joined by 1 s dissolves: a's blend into b can take at most b's 4 s less its 1 s into c.
+    const four = (id: string, start: number) =>
+      makeClip(id, { source: { in: 0, out: 4 * SECOND, stream: 'video', videoName: `${id}.mp4` }, start });
+    const chain = [
+      (d: SequenceDocument) => addTransition(d, 'a', 'dissolve', SECOND),
+      (d: SequenceDocument) => addTransition(d, 'b', 'dissolve', SECOND),
+    ].reduce(
+      (d, step) => expectDocument(step(d)),
+      makeDocument({ clips: [four('a', 0), four('b', 4 * SECOND), four('c', 8 * SECOND)], format: FORMAT_24 })
+    );
+    const first = chain.transitions.find((transition) => transition.fromClipId === 'a')!.id;
+    expect(transitionDurationBounds(chain, first)).toEqual({ max: 3 * SECOND, min: FRAME_24 });
+    expect(setTransitionDuration(chain, first, 3 * SECOND + FRAME_24)).toMatchObject({ error: { code: 'invalid' } });
+    const grown = expectDocument(setTransitionDuration(chain, first, 3 * SECOND));
+    expect(grown.clips.map((clip) => clip.start)).toEqual([0, SECOND, 4 * SECOND]);
+  });
+
   it('keep the transition on the overlapping half of a split, and drop it with either clip', () => {
     const split = expectDocument(splitClip(added, 'w', 2 * SECOND));
     expect(split.transitions[0]).toMatchObject({ fromClipId: 'v', toClipId: 'w' });
@@ -931,6 +1059,98 @@ describe('setClipAppearance', () => {
       { frames: 'headTail', hideName: true },
       { frames: 'headTail', hideName: true },
     ]);
+  });
+});
+
+describe('setClipSound', () => {
+  it("sets a picture's gain on its linked sound, and 0 removes the key", () => {
+    const set = expectDocument(setClipSound(linkedPair, 'v', { gainDb: -6 }));
+    expect(clipById(set, 'a').gainDb).toBe(-6);
+    expect(clipById(set, 'v')).toEqual(clipById(linkedPair, 'v'));
+    expect(expectDocument(setClipSound(set, 'a', { gainDb: 0 }))).toEqual(linkedPair);
+  });
+
+  it('refuses gain outside -60 to +12 dB or not finite, and a clip without sound', () => {
+    for (const gainDb of [12.5, -61, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(setClipSound(linkedPair, 'a', { gainDb })).toMatchObject({ error: { code: 'invalid' } });
+    }
+    const silent = makeDocument({ clips: [makeClip('v')], format: FORMAT_24 });
+    expect(setClipSound(silent, 'v', { gainDb: -6 })).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it('snaps fades to the frame grid and keeps both within the clip', () => {
+    const fadeOf = (doc: SequenceDocument) => [clipById(doc, 'a').fadeIn, clipById(doc, 'a').fadeOut];
+    expect(fadeOf(expectDocument(setClipSound(linkedPair, 'a', { fadeIn: 40_000 })))).toEqual([FRAME_24, undefined]);
+    expect(fadeOf(expectDocument(setClipSound(linkedPair, 'a', { fadeIn: 3 * SECOND })))).toEqual([
+      2 * SECOND,
+      undefined,
+    ]);
+    // The 2 s clip leaves the fade out 0.5 s beside a 1.5 s fade in; set together, the fade in comes first.
+    const faded = expectDocument(setClipSound(linkedPair, 'a', { fadeIn: 1.5 * SECOND }));
+    expect(fadeOf(expectDocument(setClipSound(faded, 'a', { fadeOut: SECOND })))).toEqual([1.5 * SECOND, 0.5 * SECOND]);
+    expect(fadeOf(expectDocument(setClipSound(linkedPair, 'a', { fadeIn: 2 * SECOND, fadeOut: SECOND })))).toEqual([
+      2 * SECOND,
+      undefined,
+    ]);
+  });
+
+  it('adds no history entry when nothing changes', () => {
+    const set = expectDocument(setClipSound(linkedPair, 'a', { fadeIn: SECOND, gainDb: -6 }));
+    const store = createTimelineStore(set);
+    expect(store.edit((doc) => setClipSound(doc, 'v', { fadeIn: SECOND, gainDb: -6 }))).toBeNull();
+    expect(store.getSnapshot().past).toHaveLength(0);
+  });
+
+  it("refuses a fade on a side a transition blends, as the render fades it by the blend's length", () => {
+    // v and w blend for 540_000 ticks, and so do their sounds va and wa on a1.
+    const blended = expectDocument(
+      addTransition(
+        makeDocument({
+          clips: [
+            makeClip('v', { linkId: 'L1' }),
+            makeClip('va', { linkId: 'L1' }, 'audio'),
+            makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+            makeClip('wa', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+          ],
+          format: FORMAT_24,
+        }),
+        'v',
+        'dissolve',
+        0.75 * SECOND
+      )
+    );
+    expect(soundBlend(blended, clipById(blended, 'va'))).toEqual({ fadeOut: 540_000 });
+    expect(soundBlend(blended, clipById(blended, 'wa'))).toEqual({ fadeIn: 540_000 });
+    expect(setClipSound(blended, 'w', { fadeIn: SECOND })).toMatchObject({ error: { code: 'invalid' } });
+    expect(setClipSound(blended, 'v', { fadeOut: SECOND })).toMatchObject({ error: { code: 'invalid' } });
+    expect(clipById(expectDocument(setClipSound(blended, 'w', { fadeOut: SECOND })), 'wa').fadeOut).toBe(SECOND);
+  });
+
+  it('drops a stored fade on a side a transition comes to blend, so it no longer limits the other', () => {
+    // a's 2 s fade out fills the clip; then v blends into w, so the render fades a's end by the blend instead.
+    const faded = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L1' }),
+        makeClip('a', { fadeOut: 2 * SECOND, linkId: 'L1' }, 'audio'),
+        makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+        makeClip('wa', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+      ],
+      format: FORMAT_24,
+    });
+    const blended = expectDocument(addTransition(faded, 'v', 'dissolve', 0.75 * SECOND));
+    const set = clipById(expectDocument(setClipSound(blended, 'a', { fadeIn: SECOND })), 'a');
+    expect([set.fadeIn, set.fadeOut]).toEqual([SECOND, undefined]);
+  });
+
+  it('is refused on a locked track', () => {
+    const locked = {
+      ...linkedPair,
+      tracks: linkedPair.tracks.map((track) => (track.id === 'a1' ? { ...track, locked: true } : track)),
+    };
+    expect(setClipSound(locked, 'v', { fadeIn: SECOND })).toEqual({
+      error: { code: 'locked', trackId: 'a1' },
+      ok: false,
+    });
   });
 });
 
