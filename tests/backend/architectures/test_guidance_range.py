@@ -63,6 +63,9 @@ NO_GUIDANCE_SLIDER = frozenset(
         # No generation path in webv2, and no guidance field on its denoise node: video-first, with
         # two hardcoded flow schedules.
         BaseModelType.MiniMaxH3,
+        # Guidance is distilled into its six per-step output heads: the denoise node has no guidance, CFG or
+        # scheduler field at all.
+        BaseModelType.MiniMaxH3Image,
         # A second pass over someone else's latents rather than a model you generate with.
         BaseModelType.StableDiffusionXLRefiner,
     }

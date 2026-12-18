@@ -43,3 +43,13 @@ def split_rows(value: torch.Tensor, rows: int) -> tuple[torch.Tensor, torch.Tens
         return value[:rows], value[rows:]
     data = _packed_rows(value)
     return _with_rows(value, data[:rows].clone()), _with_rows(value, data[rows:].clone())
+
+
+def chunk_rows(value: GGMLTensor, chunks: int) -> tuple[GGMLTensor, ...]:
+    """Cut a GGML tensor into ``chunks`` equal parts along its leading (output) dimension, still packed.
+
+    Each part is cloned, so it owns its storage. The caller checks that the rows divide evenly.
+    """
+    data = _packed_rows(value)
+    step = data.shape[0] // chunks
+    return tuple(_with_rows(value, data[i * step : (i + 1) * step].clone()) for i in range(chunks))

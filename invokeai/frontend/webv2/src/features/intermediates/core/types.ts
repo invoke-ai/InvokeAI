@@ -26,7 +26,7 @@ export interface IntermediatesScopeTarget {
 }
 
 export interface IntermediatesRow extends IntermediatesScopeTarget {
-  userDisplayName: string | null;
+  userUsername: string | null;
   userEmail: string | null;
   projectName: string | null;
   /** The newest durable image on the project's board, for a thumbnail; null for unassigned rows. */
@@ -109,7 +109,7 @@ export type IntermediatesAffectedDocumentKind =
 export interface IntermediatesAffectedDocument {
   kind: IntermediatesAffectedDocumentKind;
   userId: string;
-  userDisplayName: string | null;
+  userUsername: string | null;
   userEmail: string | null;
   ownerId: string;
   name: string | null;

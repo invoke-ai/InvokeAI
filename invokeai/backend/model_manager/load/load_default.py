@@ -3,11 +3,12 @@
 import copy
 import itertools
 import re
+import traceback
 from contextlib import nullcontext
 from dataclasses import dataclass
 from logging import Logger
 from pathlib import Path
-from typing import Callable, ContextManager, Optional
+from typing import Callable, ContextManager, Literal, Mapping, Optional
 
 import torch
 
@@ -18,6 +19,7 @@ from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdi
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
 from invokeai.backend.model_manager.load.memory_snapshot import GB, MemorySnapshot
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate, MappedSafetensors
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MODEL_LOAD_LOCK,
     FirstUseClaim,
@@ -25,16 +27,17 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
     get_model_cache_key,
 )
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsPin
-from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TokenizerSizing, calc_model_size_by_fs
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     SubModelType,
 )
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
-from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
+from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, safetensors_backend, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
+from invokeai.backend.util.ram import model_load_oom_boundary
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -283,6 +286,9 @@ class _LoadDecision:
 class ModelLoader(ModelLoaderBase):
     """Default implementation of ModelLoaderBase."""
 
+    # Opt in only for one mapped file with separately admitted conversions. "mmap" sizes the
+    # whole file in get_size_fs. "auto" uses safetensors_backend on the model path.
+    _safetensors_readers: Mapping[SubModelType | None, Literal["mmap", "auto"]] = {}
     # Components whose checkpoint decoding can retain float8 even without FP8 Storage.
     # Other components retain their ordinary keys, including tokenizers and VAEs.
     _fp8_checkpoint_submodels: frozenset[SubModelType] = frozenset()
@@ -337,6 +343,7 @@ class ModelLoader(ModelLoaderBase):
         cache_record, first_use_claim = self._load_and_cache(model_config, submodel_type)
         return LoadedModel(
             config=model_config,
+            model_path=model_path,
             cache_record=cache_record,
             cache=self._ram_cache,
             first_use_claim=first_use_claim,
@@ -517,7 +524,8 @@ class ModelLoader(ModelLoaderBase):
         # cache under this lock; building from a record superseded by an edit that has already invalidated
         # would re-admit what that edit evicted, so the config check is finished under the lock.
         config_check = self.config_check(config) if self.config_check is not None else nullcontext(None)
-        with config_check as still_current, MODEL_LOAD_LOCK.write_lock():
+        load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
+        with model_load_oom_boundary(load_name), config_check as still_current, MODEL_LOAD_LOCK.write_lock():
             # Double-checked locking: another worker sharing this cache may have loaded the same
             # entry while we waited for the mutex. (Workers on other devices use a different cache,
             # so they will still miss here and construct their own copy — which is intended.)
@@ -563,7 +571,12 @@ class ModelLoader(ModelLoaderBase):
                 # peak) so the surge can be attributed without guessing.
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
-                self._ram_cache.make_room(self.get_size_fs(config, Path(config.path), submodel_type))
+                model_path = Path(config.path)
+                self._ram_cache.memory_manager.admit_load(
+                    lambda include_host: self._get_load_size_estimates(
+                        config, model_path, submodel_type, include_host=include_host
+                    )
+                )
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
                 with skip_torch_weight_init():
                     loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
@@ -588,14 +601,23 @@ class ModelLoader(ModelLoaderBase):
                     execution_device=execution_device,
                     claim_admission=True,
                 )
+                del loaded_model
+            del adopted_model
             # Retrieve immediately, and hold the admission claim across the retrieval: the claim
             # shields the new record until this frame's own claim takes over, so nothing — a peer's
             # reconcile, another model's make-room, the cache's shutdown() — can evict the model
             # this loader is still holding, and a load that dies in between releases the shield by
             # dropping the claim rather than leaving a flag standing that nothing can clear.
-            cache_record, first_use_claim = self._ram_cache.get_with_first_use_claim(
-                key=cache_key, stats_name=stats_name
-            )
+            try:
+                cache_record, first_use_claim = self._ram_cache.get_with_first_use_claim(
+                    key=cache_key, stats_name=stats_name
+                )
+            except BaseException as exc:
+                # Drop the lookup frames' references to the record before abandoning the claim
+                # triggers stale-entry cleanup. Keep the traceback locations for error reporting.
+                traceback.clear_frames(exc.__traceback__)
+                admission_claim = None
+                raise
             if admission_claim is not None:
                 admission_claim.release()
 
@@ -606,10 +628,47 @@ class ModelLoader(ModelLoaderBase):
 
             return cache_record, first_use_claim
 
+    def _get_load_size_estimates(
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
+    ) -> tuple[int, HostMemoryEstimate]:
+        """Return cache and host estimates together so loaders can share metadata reads."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        if tokenizer is not None:
+            return tokenizer.estimates(include_host=include_host)
+        size_fs = self.get_size_fs(config, model_path, submodel_type)
+        host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type) if include_host else None
+        if include_host and size_fs and host_bytes_needed is None and MappedSafetensors.applies():
+            reader = self._safetensors_readers.get(submodel_type)
+            if reader == "mmap" or (
+                reader == "auto"
+                and model_path.suffix.lower() == ".safetensors"
+                and safetensors_backend(model_path) == "mmap"
+            ):
+                # A selected subset (e.g. Anima) can retain a view of the entire mapped file.
+                file_bytes = model_path.stat().st_size if reader == "auto" else size_fs
+                return size_fs, MappedSafetensors.for_load(
+                    file_bytes, layerwise_storage=self._fp8_storage_asked_for(config, submodel_type)
+                )
+        return size_fs, host_bytes_needed
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        """Return the tokenizer's directory and cold allowance, or None for other sizing policies."""
+        return None
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         """Get the size of the model on disk."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        if tokenizer is not None:
+            return tokenizer.estimates(include_host=False)[0]
         # Size the folder the model will actually be loaded from. This has to track
         # `resolve_submodel_path`, or a pipeline whose index calls its CLIP encoder `clip_encoder`
         # gets sized at the non-existent `text_encoder/` — 0 bytes — and `make_room()` reserves
@@ -631,6 +690,13 @@ class ModelLoader(ModelLoaderBase):
             subfolder=subfolder,
             variant=config.repo_variant if isinstance(config, Diffusers_Config_Base) else None,
         )
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        """Total cold-load host peak for work done before a loader can make its normal reservation."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        return tokenizer.estimates(include_host=True)[1] if tokenizer is not None else None
 
     @staticmethod
     def _fp8_storage_asked_for(config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> bool:
@@ -924,8 +990,8 @@ class ModelLoader(ModelLoaderBase):
         The exit puts back the *same tensors*, rather than re-quantizing to the storage dtype. Both
         end with a param of the storage dtype, and the difference is the whole point:
 
-        - `.to(storage_dtype)` allocates new storage. `CachedModelWithPartialLoad` keeps
-          `_cpu_state_dict = model.state_dict()` (the `keep_ram_copy_of_weights` default), so after
+        - `.to(storage_dtype)` allocates new storage. When `keep_ram_copy_of_weights` is enabled,
+          `CachedModelWithPartialLoad` keeps `_cpu_state_dict = model.state_dict()`, so after
           the first forward the param pointed at a private copy while that RAM copy pinned the
           original — both live, 2 bytes per element for every param still CPU-resident, against a
           budget snapshotted at `put()` that still said 1. It healed only when the model moved to

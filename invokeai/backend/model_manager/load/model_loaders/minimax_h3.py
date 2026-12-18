@@ -39,6 +39,10 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
     reject_float8_weights,
     reject_formats_declared_in_the_header,
 )
+from invokeai.backend.model_manager.load.model_util import (
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
+)
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -64,20 +68,61 @@ def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> N
     reject_float8_weights(sd, what, model_path, _H3_SUPPORTED_NOTE)
 
 
-def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None:
+def raise_if_no_weight_shards(submodel_path: Path, submodel_label: str, remedy: str) -> None:
     """Fail with an actionable message when a components-only (slim) install is asked for a
     submodel whose weights it does not carry.
 
     A slim MiniMax H3 install ships the shared components (tokenizer, processor, VAEs) plus bare
     config JSONs, so a generic from_pretrained() here would otherwise die on a cryptic
-    missing-shard error deep inside diffusers/transformers.
+    missing-shard error deep inside diffusers/transformers. ``remedy`` says what to select instead.
     """
     if not any(any(submodel_path.glob(pattern)) for pattern in ("*.safetensors", "*.bin", "*.pth", "*.pt", "*.ckpt")):
         raise ValueError(
             f"This MiniMax H3 model folder has no {submodel_label} weights - it is a components-only "
-            f"(slim) install. In the MiniMax H3 Model Loader, select a single-file {submodel_label} "
-            f"(for example the Comfy-Org int8 release) to use with it."
+            f"(slim) install. {remedy}"
         )
+
+
+def _video_remedy(submodel_label: str) -> str:
+    return (
+        f"In the MiniMax H3 Model Loader, select a single-file {submodel_label} "
+        "(for example the Comfy-Org int8 release) to use with it."
+    )
+
+
+def load_minimax_h3_text_submodel(
+    submodel_type: SubModelType, submodel_path: Path, dtype: torch.dtype, *, no_weights_remedy: str
+) -> AnyModel | None:
+    """The Qwen3-VL text encoder, tokenizer and processor that MiniMax H3 (video) and MiniMax-H3-Image share.
+
+    Both repos carry the same conditioner (the full 64-layer Qwen3-VL-32B; only layer 50's hidden state is used).
+    Returns None for any other submodel type, which the calling loader owns. ``no_weights_remedy`` is the loader's
+    wording for what to select instead when the text encoder folder holds no weights (a components-only install).
+    """
+    match submodel_type:
+        case SubModelType.TextEncoder:
+            raise_if_no_weight_shards(submodel_path, "text encoder", no_weights_remedy)
+
+            from transformers import AutoConfig, Qwen3VLForConditionalGeneration
+
+            te_config = normalize_qwen3vl_rope_config(AutoConfig.from_pretrained(submodel_path, local_files_only=True))
+            return Qwen3VLForConditionalGeneration.from_pretrained(
+                submodel_path,
+                config=te_config,
+                torch_dtype=dtype,
+                low_cpu_mem_usage=True,
+                local_files_only=True,
+            )
+        case SubModelType.Tokenizer:
+            from transformers import AutoTokenizer
+
+            return AutoTokenizer.from_pretrained(submodel_path, local_files_only=True)
+        case SubModelType.Processor:
+            from transformers import AutoProcessor
+
+            return AutoProcessor.from_pretrained(submodel_path, local_files_only=True)
+        case _:
+            return None
 
 
 @ModelLoaderRegistry.register(
@@ -91,6 +136,13 @@ def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None
 )
 class MiniMaxH3DiffusersModel(ModelLoader):
     """Loader for MiniMax H3 diffusers-format models (FL2VA)."""
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return TokenizerSizing(model_path / submodel_type.value, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -108,9 +160,15 @@ class MiniMaxH3DiffusersModel(ModelLoader):
         target_device = TorchDevice.choose_torch_device()
         dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
 
+        text_submodel = load_minimax_h3_text_submodel(
+            submodel_type, submodel_path, dtype, no_weights_remedy=_video_remedy("text encoder")
+        )
+        if text_submodel is not None:
+            return text_submodel
+
         match submodel_type:
             case SubModelType.Transformer:
-                _raise_if_no_weight_shards(submodel_path, "transformer")
+                raise_if_no_weight_shards(submodel_path, "transformer", _video_remedy("transformer"))
 
                 from invokeai.backend.minimax_h3 import MiniMaxH3Transformer3DModel
                 from invokeai.backend.minimax_h3.contiguous_attention import (
@@ -124,29 +182,6 @@ class MiniMaxH3DiffusersModel(ModelLoader):
                 return MiniMaxH3Transformer3DModel.from_pretrained(
                     submodel_path, torch_dtype=dtype, local_files_only=True
                 )
-            case SubModelType.TextEncoder:
-                _raise_if_no_weight_shards(submodel_path, "text encoder")
-
-                from transformers import AutoConfig, Qwen3VLForConditionalGeneration
-
-                te_config = normalize_qwen3vl_rope_config(
-                    AutoConfig.from_pretrained(submodel_path, local_files_only=True)
-                )
-                return Qwen3VLForConditionalGeneration.from_pretrained(
-                    submodel_path,
-                    config=te_config,
-                    torch_dtype=dtype,
-                    low_cpu_mem_usage=True,
-                    local_files_only=True,
-                )
-            case SubModelType.Tokenizer:
-                from transformers import AutoTokenizer
-
-                return AutoTokenizer.from_pretrained(submodel_path, local_files_only=True)
-            case SubModelType.Processor:
-                from transformers import AutoProcessor
-
-                return AutoProcessor.from_pretrained(submodel_path, local_files_only=True)
             case SubModelType.VAE:
                 from invokeai.backend.minimax_h3 import AutoencoderKLMiniMaxH3
                 from invokeai.backend.minimax_h3.rocm_causal_conv3d import patch_minimax_h3_causal_conv3d_for_rocm
@@ -179,10 +214,11 @@ class MiniMaxH3CheckpointModel(ModelLoader):
     """Loader for MiniMax H3 single-file transformer checkpoints (bf16 or Comfy int8-convrot,
     full or AdaLN-pruned).
 
-    The file holds ONLY the transformer. Quantized linears keep their int8 weights + per-channel
-    scales resident (`Int8ConvrotLinear` dequantizes and derotates per forward call); everything
-    else loads at the dtype stored in the file (the fp32 patch projections / output heads and the
-    bf16 block stack mirror the diffusers folder's mixed-precision islands).
+    The file holds ONLY the transformer. The modules in the model class's `_keep_in_fp32_modules`
+    load float32 whatever the file stores, decoded if it quantizes them, as on the diffusers-folder
+    path. Every other quantized linear keeps its int8 weight + per-channel scale resident
+    (`Int8ConvrotLinear` dequantizes and derotates per forward call), and everything else, the block
+    stack included, loads at the dtype stored in the file.
     """
 
     def _load_model(
@@ -217,6 +253,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         )
         from invokeai.backend.quantization.int8_convrot import (
             INT8_TENSORWISE_FORMAT,
+            install_int8_convrot_layers,
             swap_in_int8_linears,
         )
 
@@ -231,14 +268,6 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         _reject_float8_weights(sd, "MiniMax H3 checkpoint", model_path)
         rope_freq_dim = sd["rope.inv_freq"].shape[0] if "rope.inv_freq" in sd else 16
         sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd)
-
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
-
-        # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class).
-        if config.pruned:
-            for key in list(sd.keys()):
-                if ".adaln_proj.linear." in key or key.startswith("norm_out.linear."):
-                    sd[key] = sd[key].to(torch.float32)
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is
         # constant across every released H3 checkpoint.
@@ -284,6 +313,31 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         for module_name, marker in quant_markers.items():
             if marker.get("format") != INT8_TENSORWISE_FORMAT:
                 raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
+
+        # `assign=True` below keeps the file's dtype, so the float32 islands are widened here. Stored bf16,
+        # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
+        # silently. Stored int8, an island's forward would cast its input to the weight's dtype, int8, so
+        # those are decoded instead of kept packed. Reserves for the whole model before it allocates.
+        fp32_modules = model._keep_in_fp32_modules
+        islands = {key: sd.pop(key) for key in list(sd) if any(m in key.split(".") for m in fp32_modules)}
+        island_markers = {
+            path: quant_markers.pop(path)
+            for path in list(quant_markers)
+            if any(m in path.split(".") for m in fp32_modules)
+        }
+        install_int8_convrot_layers(
+            model,
+            islands,
+            island_markers,
+            torch.float32,
+            architecture="MiniMax H3",
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            skip_patterns=fp32_modules,
+            extra_reserved_bytes=sum(t.nelement() * t.element_size() for t in sd.values()),
+            source_tensors_mapped=True,
+        )
+        sd.update(islands)
+
         swap_in_int8_linears(model, sd, quant_markers)
 
         model.load_state_dict(sd, strict=True, assign=True)
@@ -319,6 +373,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
     residency is all-or-nothing: the int8 file needs ~26 GiB free VRAM while encoding (it
     idle-offloads afterwards); graceful partial-load degradation is the folder encoder's job.
     """
+
+    _safetensors_readers = {SubModelType.TextEncoder: "mmap"}
 
     def _load_model(
         self,
@@ -362,7 +418,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         _reject_float8_weights(sd, "MiniMax H3 text encoder", model_path)
         sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd)
 
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
+        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
 
         layer_prefix = "model.language_model.layers."
         num_layers = 1 + max(int(k.removeprefix(layer_prefix).split(".")[0]) for k in sd if k.startswith(layer_prefix))

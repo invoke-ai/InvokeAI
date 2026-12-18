@@ -17,7 +17,7 @@ describe('Identity user mutations', () => {
   });
 
   it('creates users with the backend DTO shape', async () => {
-    const request = { display_name: 'Ada', email: 'ada@example.com', is_admin: true, password: 'secret' };
+    const request = { email: null, is_admin: true, password: 'secret', username: 'Ada' };
 
     await createUser(request);
 

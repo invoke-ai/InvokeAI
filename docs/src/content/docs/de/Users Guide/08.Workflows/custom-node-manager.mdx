@@ -1,0 +1,82 @@
+---
+title: Custom Node Manager
+description: Community-Node-Packs im Nodes Manager installieren, durchsuchen und deinstallieren oder selbst in den Ordner nodes legen.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Der Nodes Manager installiert Node-Packs von einer Git-URL, listet Ihre Packs und die Nodes auf, die jedes hinzufügt, und
+deinstalliert sie. Öffnen Sie **Nodes** im Launchpad oder **Manage › Nodes** im App-Menü. Ist der Mehrbenutzermodus aktiv,
+sehen ihn nur Administratoren. [Community-Nodes](/users-guide/workflows/community-nodes/) listet installierbare Packs auf.
+
+:::caution[Installieren Sie nur Packs, denen Sie vertrauen]
+Ein Node-Pack führt Python-Code mit den Berechtigungen von InvokeAI auf Ihrem Rechner aus.
+:::
+
+## Von einer Git-URL installieren
+
+<Steps>
+
+1. Klicken Sie auf **Add Nodes**.
+
+2. Fügen Sie die Repository-URL des Packs in **Git URL** ein, etwa `https://github.com/JPPhoto/curves-node.git`, und klicken Sie auf
+   **Install** oder drücken Sie Enter. Das Feld lehnt ein Pack ab, das Sie bereits haben.
+
+3. InvokeAI klont das Repository in Ihr Nodes-Verzeichnis, in einen Ordner, der nach dem letzten Teil der URL benannt ist, und lädt
+   seine Nodes ohne Neustart. Jede Workflow-`.json` im Repository wird der Workflow-Bibliothek hinzugefügt, mit
+   allen Benutzern geteilt und mit `node-pack:<pack name>` getaggt.
+
+</Steps>
+
+Die Installation schlägt fehl, wenn das Repository auf oberster Ebene keine `__init__.py` hat, weil InvokeAI nur Ordner lädt, die eine
+haben.
+
+Die **Install Queue** unter den Panels zeigt jede Installation, während sie läuft, und danach ihr Ergebnis. Eingeklappt zeigt sie die
+laufende Installation und die Anzahl fehlgeschlagener und installierter Packs; klappen Sie sie auf, um jede Installation und Deinstallation dieser
+Sitzung aufzulisten, oder maximieren Sie sie auf Seitengröße. Jede Zeile zeigt ihr Ergebnis und eine etwaige Meldung. Eine fehlgeschlagene Installation bietet
+**Retry install**, ein installiertes Pack **Open node pack**, und **Clear finished** entfernt abgeschlossene Zeilen.
+
+InvokeAI installiert die Python-Abhängigkeiten eines Packs nicht, da das seine eigene Umgebung beschädigen könnte. Hat das Pack eine
+`requirements.txt` oder `pyproject.toml`, bleibt der Hinweis **Dependencies required** auf dem Bildschirm: Installieren Sie die Pakete in die
+Umgebung von InvokeAI, wie es die README des Packs beschreibt, und starten Sie InvokeAI dann neu.
+
+## Manuell installieren
+
+Der Abschnitt **Install manually** von **Add Nodes** zeigt das **Nodes Directory** mit einer Schaltfläche, die seinen Pfad kopiert. Es
+ist der Ordner `nodes` Ihres InvokeAI-Stammverzeichnisses, sofern die Einstellung `custom_nodes_dir` ihn nicht ändert.
+
+<Steps>
+
+1. Klonen Sie dort ein Pack mit `git clone <url>` oder entpacken Sie sein ZIP dort in einen eigenen Ordner.
+
+2. Klicken Sie über der Pack-Liste auf **Reload** oder starten Sie InvokeAI neu.
+
+</Steps>
+
+Um ein geklontes Pack zu aktualisieren, führen Sie in seinem Ordner `git pull` aus und starten Sie InvokeAI neu.
+
+## Installierte Packs verwalten
+
+| Wo | Funktion |
+| --- | --- |
+| Liste **Node Packs** | Name und Anzahl der Nodes jedes Packs. Suche nach Name oder Pfad; Filter auf **Packs with no nodes**; Sortierung nach Name, Anzahl der Nodes oder Pfad. |
+| Seite eines Packs | Anzahl der Nodes, Pfad, **Uninstall** und eine Vorschau jedes Nodes, den es hinzufügt, mit den Feldern jedes Nodes. |
+| Rechtsklick auf ein Pack | **Copy path** und **Uninstall**. |
+| **Reload** | Durchsucht das Nodes-Verzeichnis erneut und lädt Packs, die seit dem Start hinzugekommen sind. |
+
+Ein Pack ohne Nodes konnte meist nicht importiert werden: Laden Sie neu oder starten Sie neu, prüfen Sie seine Abhängigkeiten und lesen Sie den Fehler in der
+Serverkonsole.
+
+## Ein Pack deinstallieren
+
+**Uninstall** löscht den Ordner des Packs, entfernt seine Nodes aus dem Editor und löscht die Workflows, die es importiert hat.
+Workflows, die Sie selbst erstellt haben, bleiben erhalten, zeigen aber Fehler für die Nodes des Packs, bis Sie es neu installieren oder diese Nodes entfernen.
+Starten Sie InvokeAI neu, damit die Entfernung vollständig wirksam wird: Bis dahin bleibt der Python-Code des Packs geladen.
+
+## Ein eigenes Pack veröffentlichen
+
+[Nodes erstellen](/development/guides/creating-nodes/) erklärt, wie Sie ein Pack bauen und wie Sie es auf
+[Community-Nodes](/users-guide/workflows/community-nodes/) aufnehmen lassen.

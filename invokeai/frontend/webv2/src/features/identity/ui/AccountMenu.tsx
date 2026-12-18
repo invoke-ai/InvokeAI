@@ -1,6 +1,7 @@
 import type { SystemStyleObject } from '@chakra-ui/react';
 
 import { Avatar, Badge, Box, HStack, Icon, Menu, Portal, Stack, Text } from '@chakra-ui/react';
+import { getUserLabel } from '@features/identity/core/schemas';
 import { logoutSession, useAuthSession } from '@features/identity/session';
 import { Button, IconButton } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
@@ -79,9 +80,10 @@ export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
   }
 
   const user = session.user;
-  const label = user.display_name?.trim() || user.email;
-  // The email when the name is a display name; an email-only account shows its role instead of repeating itself.
-  const detail = label === user.email ? (user.is_admin ? t('users.admin') : t('users.user')) : user.email;
+  const label = getUserLabel(user);
+  // The email beside a username; an account shown by its email, or without one, shows its role instead.
+  const email = user.username?.trim() ? user.email : null;
+  const detail = email ?? (user.is_admin ? t('users.admin') : t('users.user'));
   const triggerLabel = t('auth.accountMenu', { name: label });
 
   return (
@@ -102,13 +104,7 @@ export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
               <AccountAvatar label={label} />
               <Stack flex="1" gap="0" minW="0" textAlign="start">
                 <AccountLine fontSize="md" fontWeight="600" isEmail={label === user.email} text={label} />
-                <AccountLine
-                  color="fg.muted"
-                  fontSize="xs"
-                  fontWeight="400"
-                  isEmail={detail === user.email}
-                  text={detail}
-                />
+                <AccountLine color="fg.muted" fontSize="xs" fontWeight="400" isEmail={detail === email} text={detail} />
               </Stack>
               <Icon as={ChevronRightIcon} boxSize="3" color="fg.muted" flexShrink={0} />
             </Button>
@@ -121,7 +117,7 @@ export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
                 <HStack gap="2" justify="space-between">
                   <Stack gap="0" minW="0">
                     <MiddleTruncate fontSize="md" fontWeight="600" text={label} />
-                    <MiddleTruncate color="fg.muted" fontSize="xs" text={user.email} />
+                    {email ? <MiddleTruncate color="fg.muted" fontSize="xs" text={email} /> : null}
                   </Stack>
                   {user.is_admin ? (
                     <Badge colorPalette="purple" flexShrink={0} fontSize="xs" variant="surface">
