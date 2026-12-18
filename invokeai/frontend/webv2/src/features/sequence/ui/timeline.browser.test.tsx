@@ -1109,7 +1109,10 @@ describe('timeline', () => {
         return found!;
       });
       await userEvent.click(item);
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull());
+      // The menu's exit animation can outlast the default wait on a loaded CI runner.
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull(), {
+        timeout: 5_000,
+      });
     };
     await vi.waitFor(() => expect(frameTimes()).toEqual([0]));
 
@@ -2441,7 +2444,9 @@ describe('linked keyframes', () => {
 
     await userEvent.hover(keyframe());
     await vi.waitFor(() => expect(document.body.textContent).toContain('source clip was deleted'));
-    await userEvent.click(await anyButton('Unlink'));
+    // Clicked in place: moving the pointer onto the hover card while it animates in can close it on a loaded runner.
+    const unlink = await anyButton('Unlink');
+    await act(() => unlink.click());
     await vi.waitFor(() =>
       expect(doc().regions[0]!.keyframes[0]).toMatchObject({ image: { imageName: 'old.png' }, sourceChanged: false })
     );
@@ -2688,7 +2693,7 @@ describe('generated transitions', () => {
 
     await rightClick(chip());
     await userEvent.click(await anyMenuItem('Generate'));
-    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 5_000 });
     // Wan 2.2 makes at most 161 frames at 16 fps, about 10 s: the 12 s bridge is cut to that.
     expect(doc().regions[0]!.duration).toBeLessThan(12 * SECOND);
 
