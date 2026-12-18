@@ -3,11 +3,11 @@
 import secrets
 import string
 from datetime import timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from invokeai.app.api.auth_dependencies import (
     MEDIA_TOKEN_COOKIE,
@@ -36,6 +36,11 @@ from invokeai.app.services.users.users_common import (
     SYSTEM_USER_PROTECTED_DETAIL,
     IdentityAlreadyLinkedError,
     IdentityNotFoundError,
+    LoginIdentifier,
+    OptionalEmail,
+    OptionalPlainText,
+    OptionalUsername,
+    PlainText,
     SingleUserWork,
     SingleUserWorkTransfer,
     UserCreateRequest,
@@ -44,7 +49,6 @@ from invokeai.app.services.users.users_common import (
     UserNotFoundError,
     UserUpdateRequest,
     emails_equal_ignoring_ascii_case,
-    validate_email_with_special_domains,
 )
 
 auth_router = APIRouter(prefix="/v1/auth", tags=["authentication"])
@@ -101,6 +105,38 @@ def mint_session(request: Request, response: Response, user: UserDTO, *, remembe
     return LoginResponse(token=token, user=user, expires_in=int(expires_delta.total_seconds()))
 
 
+def _identifier_changes(request: BaseModel, current: UserDTO | None = None) -> dict[str, Any]:
+    """The username and email changes a PATCH body asks for, as `UserUpdateRequest` takes them: a field left out stays,
+    one sent as null (or blank) is cleared, one with a value is set. With `current`, only what differs from it."""
+    changes: dict[str, Any] = {}
+    for name in ("username", "email"):
+        if name not in request.model_fields_set:
+            continue
+        value = getattr(request, name)
+        if current is not None and value == getattr(current, name):
+            continue
+        changes.update({f"clear_{name}": True} if value is None else {name: value})
+    return changes
+
+
+def _assert_proxy_still_names(request: Request, user: UserDTO, new_email: str | None) -> None:
+    """Refuse changing one's own email while the proxy names the account by the old one: the session would end in the
+    account's loss, as the next sign-in finds no account for the proxy's email and creates a new, non-admin one."""
+    identity = proxy_identity_of(request.scope)
+    if (
+        identity is not None
+        and new_email != user.email
+        and not proxy_identity_names_user(
+            identity, user.model_copy(update={"email": new_email}), ApiDependencies.invoker.services.users
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Single sign-on identifies you by this email, so changing it here would lock you out of this "
+            "account. Change it with invoke-usermod --new-email together with the address at your identity provider.",
+        )
+
+
 def _issue_replacement_token(http_request: Request, response: Response, user: UserDTO, remember_me: bool) -> None:
     """Hand the caller a token minted under the user's *current* revocation epoch.
 
@@ -129,15 +165,13 @@ def _issue_replacement_token(http_request: Request, response: Response, user: Us
 class LoginRequest(BaseModel):
     """Request body for user login."""
 
-    email: str = Field(description="User email address")
-    password: str = Field(description="User password")
+    # `email` is what clients that predate usernames send.
+    identifier: LoginIdentifier = Field(
+        validation_alias=AliasChoices("identifier", "email"),
+        description="Username or email address. An identifier with an @ is an email, any other a username.",
+    )
+    password: PlainText = Field(description="User password")
     remember_me: bool = Field(default=False, description="Whether to extend session duration")
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        """Validate email address, allowing special-use domains."""
-        return validate_email_with_special_domains(v)
 
 
 class LoginResponse(BaseModel):
@@ -149,17 +183,13 @@ class LoginResponse(BaseModel):
 
 
 class SetupRequest(BaseModel):
-    """Request body for initial admin setup."""
+    """Request body for initial admin setup. The account needs a username or an email."""
 
-    email: str = Field(description="Admin email address")
-    display_name: str | None = Field(default=None, description="Admin display name")
-    password: str = Field(description="Admin password")
+    model_config = ConfigDict(extra="forbid")
 
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        """Validate email address, allowing special-use domains."""
-        return validate_email_with_special_domains(v)
+    email: OptionalEmail = Field(default=None, description="Admin email address")
+    username: OptionalUsername = Field(default=None, description="Admin username")
+    password: PlainText = Field(description="Admin password")
 
 
 class SetupResponse(BaseModel):
@@ -214,7 +244,7 @@ class SetupIdentity(BaseModel):
 
     subject: str = Field(description="The proxy's id for the person, or their email in email mode")
     email: str | None = Field(default=None, description="The person's email, when the proxy sent a valid one")
-    display_name: str | None = Field(default=None, description="The person's display name")
+    name: str | None = Field(default=None, description="The name the proxy reports for the person")
     by_email: bool = Field(description="Whether the email is the account key, so the administrator must use it")
 
 
@@ -224,7 +254,7 @@ class SetupStatusResponse(BaseModel):
     setup_required: bool = Field(description="Whether initial setup is required")
     multiuser_enabled: bool = Field(description="Whether multiuser mode is enabled")
     strict_password_checking: bool = Field(description="Whether strict password requirements are enforced")
-    admin_email: str | None = Field(default=None, description="Email of the first active admin user, if any")
+    admin_email: str | None = Field(default=None, description="Email of the first active admin user, if it has one")
     has_single_user_work: bool = Field(
         default=False,
         description="Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup",
@@ -265,7 +295,8 @@ def get_setup_status(request: Request) -> SetupStatusResponse:
 
     # Only expose admin_email and has_single_user_work during initial setup, to avoid leaking
     # them on public deployments and querying for them on every app load.
-    admin_email = user_service.get_admin_email() if setup_required else None
+    admin = user_service.get_first_admin() if setup_required else None
+    admin_email = admin.email if admin else None
     has_single_user_work = setup_required and user_service.has_single_user_work()
 
     return SetupStatusResponse(
@@ -287,7 +318,7 @@ def _setup_identity(identity: ProxyIdentity | None) -> SetupIdentity | None:
     return SetupIdentity(
         subject=external.subject,
         email=external.email,
-        display_name=external.display_name,
+        name=external.name,
         by_email=external.by_email,
     )
 
@@ -301,7 +332,7 @@ def login(
     """Authenticate user and return access token.
 
     Args:
-        request: Login credentials (email and password)
+        request: Login credentials (username or email, and password)
 
     Returns:
         LoginResponse containing JWT token and user information
@@ -322,12 +353,12 @@ def login(
     user_service = ApiDependencies.invoker.services.users
     # Credentials first, so a caller without them learns nothing from the binding's answer; only a sign-in that
     # passes both is recorded.
-    user = user_service.verify_credentials(login_request.email, login_request.password)
+    user = user_service.verify_credentials(login_request.identifier, login_request.password)
 
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
+            detail="Incorrect username, email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -448,7 +479,7 @@ def setup_admin(
     the first admin user for the system, who receives the work made in single-user mode.
 
     Args:
-        request: Admin account details (email, display_name, password)
+        request: Admin account details (username and/or email, password)
 
     Returns:
         SetupResponse containing the created admin user
@@ -482,7 +513,11 @@ def setup_admin(
     if identity is not None:
         external = external_identity_of(identity)
         if external.by_email:
-            if external.email is None or not emails_equal_ignoring_ascii_case(external.email, request.email):
+            if (
+                external.email is None
+                or request.email is None
+                or not emails_equal_ignoring_ascii_case(external.email, request.email)
+            ):
                 raise _identity_mismatch()
         else:
             link = external
@@ -491,7 +526,7 @@ def setup_admin(
     try:
         user_data = UserCreateRequest(
             email=request.email,
-            display_name=request.display_name,
+            username=request.username,
             password=request.password,
             is_admin=True,
         )
@@ -524,7 +559,7 @@ def transfer_single_user_work(current_user: AdminUser) -> SingleUserWorkTransfer
     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
 
     Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
-    stays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>
+    stays with `system`. Before switching back to single-user mode, `invoke-usermod --user <username or email>
     --return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received
     since. Requires admin privileges.
     """
@@ -545,36 +580,29 @@ _PASSWORD_ALPHABET = string.ascii_letters + string.digits + string.punctuation
 
 
 class AdminUserCreateRequest(BaseModel):
-    """Request body for admin to create a new user."""
+    """Request body for admin to create a new user. The account needs a username or an email."""
 
-    email: str = Field(description="User email address")
-    display_name: str | None = Field(default=None, description="Display name")
-    password: str | None = Field(
+    model_config = ConfigDict(extra="forbid")
+
+    email: OptionalEmail = Field(default=None, description="User email address")
+    username: OptionalUsername = Field(default=None, description="Username")
+    password: OptionalPlainText = Field(
         default=None, description="User password; may be omitted only while sign-in through a proxy is enabled"
     )
     is_admin: bool = Field(default=False, description="Whether user should have admin privileges")
 
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        """Validate email address, allowing special-use domains."""
-        return validate_email_with_special_domains(v)
-
 
 class AdminUserUpdateRequest(BaseModel):
-    """Request body for admin to update any user."""
+    """Request body for admin to update any user. A field left out stays as it is; `username` and `email` sent as
+    null (or blank) are cleared, if the account keeps the other."""
 
-    email: str | None = Field(default=None, description="New email address; ends the account's sessions")
-    display_name: str | None = Field(default=None, description="Display name")
-    password: str | None = Field(default=None, description="New password")
+    model_config = ConfigDict(extra="forbid")
+
+    email: OptionalEmail = Field(default=None, description="New email address; null clears it")
+    username: OptionalUsername = Field(default=None, description="New username; null clears it")
+    password: OptionalPlainText = Field(default=None, description="New password")
     is_admin: bool | None = Field(default=None, description="Whether user should have admin privileges")
     is_active: bool | None = Field(default=None, description="Whether user account should be active")
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str | None) -> str | None:
-        """Validate email address, allowing special-use domains."""
-        return validate_email_with_special_domains(v) if v is not None else None
 
 
 class LinkProxyIdentityRequest(BaseModel):
@@ -586,9 +614,14 @@ class LinkProxyIdentityRequest(BaseModel):
 class UserProfileUpdateRequest(BaseModel):
     """Request body for a user to update their own profile."""
 
-    display_name: str | None = Field(default=None, description="New display name")
-    current_password: str | None = Field(default=None, description="Current password (required when changing password)")
-    new_password: str | None = Field(default=None, description="New password")
+    model_config = ConfigDict(extra="forbid")
+
+    username: OptionalUsername = Field(default=None, description="New username; null clears it")
+    email: OptionalEmail = Field(default=None, description="New email address; null clears it")
+    current_password: OptionalPlainText = Field(
+        default=None, description="Current password (required to change the password, username or email)"
+    )
+    new_password: OptionalPlainText = Field(default=None, description="New password")
 
 
 class GeneratePasswordResponse(BaseModel):
@@ -653,7 +686,7 @@ def create_user(
         The created user
 
     Raises:
-        HTTPException: 400 if email already exists or password is weak
+        HTTPException: 400 if it has neither username nor email, either already exists, or password is weak
     """
     user_service = ApiDependencies.invoker.services.users
     config = ApiDependencies.invoker.services.configuration
@@ -665,7 +698,7 @@ def create_user(
     try:
         user_data = UserCreateRequest(
             email=request.email,
-            display_name=request.display_name,
+            username=request.username,
             password=request.password,
             is_admin=request.is_admin,
         )
@@ -741,7 +774,7 @@ def update_user(
         request.is_active is False
         or request.is_admin is True
         or request.password is not None
-        or request.email is not None
+        or {"username", "email"} & request.model_fields_set
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -764,28 +797,12 @@ def update_user(
             detail=LAST_ADMIN_DETAIL,
         )
 
-    # Changing one's own email while the proxy names the account by the old one would end the session in the
-    # account's loss: the next sign-in finds no account for the proxy's email and creates a new, non-admin one.
-    caller_identity = proxy_identity_of(http_request.scope)
-    if (
-        request.email is not None
-        and user_id == current_user.user_id
-        and caller_identity is not None
-        and request.email != before.email
-        and not proxy_identity_names_user(
-            caller_identity, before.model_copy(update={"email": request.email}), user_service
-        )
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Single sign-on identifies you by this email, so changing it here would lock you out of this "
-            "account. Change it with invoke-usermod --new-email together with the address at your identity provider.",
-        )
+    if "email" in request.model_fields_set and user_id == current_user.user_id:
+        _assert_proxy_still_names(http_request, before, request.email)
 
     try:
         changes = UserUpdateRequest(
-            email=request.email,
-            display_name=request.display_name,
+            **_identifier_changes(request),
             password=request.password,
             is_admin=request.is_admin,
             is_active=request.is_active,
@@ -818,7 +835,7 @@ def update_user(
     # would be rejected on its next use anyway, and setting the media cookie for an
     # account this request just disabled advertises a session that does not exist.
     if (
-        (request.password is not None or request.email is not None)
+        (request.password is not None or "email" in request.model_fields_set)
         and updated.user_id == current_user.user_id
         and updated.is_active
     ):
@@ -996,7 +1013,9 @@ def update_current_user(
     """Update the current user's own profile.
 
     To change the password, both ``current_password`` and ``new_password`` must
-    be provided. The current password is verified before the change is applied.
+    be provided. Changing the username or email (setting a different value, or
+    clearing one) also needs ``current_password``; resending the stored value does
+    not. The current password is verified before the change is applied.
 
     A password change signs out the account's *other* sessions: it bumps the
     revocation epoch, invalidating every previously issued token. This response
@@ -1019,10 +1038,17 @@ def update_current_user(
     user_service = ApiDependencies.invoker.services.users
     config = ApiDependencies.invoker.services.configuration
 
-    # Verify current password when attempting a password change
-    if request.new_password is not None:
-        own = user_service.get(current_user.user_id)
-        if own is not None and not own.has_password:
+    user = user_service.get(current_user.user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # Only what differs from the stored values (after normalization) is a change.
+    identifier_changes = _identifier_changes(request, user)
+    if "email" in identifier_changes or "clear_email" in identifier_changes:
+        _assert_proxy_still_names(http_request, user, identifier_changes.get("email"))
+
+    # The current password proves the caller holds the account, not just a token, for what signs in or recovers it.
+    if request.new_password is not None or identifier_changes:
+        if not user.has_password:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This account has no password; ask an administrator to set one",
@@ -1030,33 +1056,25 @@ def update_current_user(
         if not request.current_password:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Current password is required to set a new password",
+                detail="Current password is required to set a new password"
+                if request.new_password is not None
+                else "Current password is required to change your username or email",
             )
-
-        # Re-authenticate to verify the current password
-        user = user_service.get(current_user.user_id)
-        if user is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-
-        authenticated = user_service.verify_credentials(user.email, request.current_password)
-        if authenticated is None:
+        if not user_service.verify_password(user.user_id, request.current_password):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Current password is incorrect",
             )
 
     try:
-        changes = UserUpdateRequest(
-            display_name=request.display_name,
-            password=request.new_password,
-        )
+        changes = UserUpdateRequest(**identifier_changes, password=request.new_password)
         updated = user_service.update(
             current_user.user_id, changes, strict_password_checking=config.strict_password_checking
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
-    if request.new_password is not None:
+    if updated.token_epoch != user.token_epoch:
         # Drop the account's other live sockets. They authenticated under the superseded
         # epoch and would otherwise keep streaming this user's events even though every
         # HTTP request from those sessions is now rejected. The account stays active, so

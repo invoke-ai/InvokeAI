@@ -13,7 +13,7 @@ export type ExternalRefusalCode =
   | 'unavailable';
 
 export interface ExternalIdentityInfo {
-  display_name: string | null;
+  name: string | null;
   email: string | null;
   provider: string;
   subject: string;

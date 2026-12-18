@@ -72,7 +72,6 @@ await i18n.use(initReactI18next).init({
 
 const userFor = (userId: string) => ({
   created_at: '2026-01-01T00:00:00Z',
-  display_name: null,
   email: `${userId}@example.com`,
   is_active: true,
   is_admin: false,
@@ -80,6 +79,7 @@ const userFor = (userId: string) => ({
   has_password: true,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: userId,
+  username: userId,
 });
 
 let host: HTMLDivElement;
@@ -124,7 +124,7 @@ const signInAs = async (userId: string, isAdmin = false) => {
     });
     return Promise.resolve();
   });
-  await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), `${userId}@example.com`);
+  await userEvent.fill(page.getByRole('textbox', { name: i18n.t('auth.usernameOrEmail') }), userId);
   await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'password');
   await userEvent.click(page.getByRole('button', { exact: true, name: i18n.t('auth.signIn') }));
 };
@@ -164,6 +164,32 @@ describe('login screen', () => {
     await signInAs('user-a');
 
     await expect.poll(() => router.state.location.pathname).toBe('/preferences/behavior');
+  });
+
+  it('hands whatever was typed to the sign-in as it is, a username or an email', async () => {
+    await render('/login');
+    const field = page.getByRole('textbox', { name: i18n.t('auth.usernameOrEmail') });
+
+    await expect.element(field).toHaveAttribute('autocomplete', 'username');
+    for (const identifier of ['ada', 'ada@example.com', 'admin@localhost']) {
+      identity.loginWithCredentials.mockReset().mockRejectedValue(new Error('Incorrect username, email or password'));
+      await userEvent.fill(field, identifier);
+      await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'password');
+      await userEvent.click(page.getByRole('button', { exact: true, name: i18n.t('auth.signIn') }));
+
+      await expect.poll(() => identity.loginWithCredentials.mock.calls).toEqual([[identifier, 'password', false]]);
+    }
+    await expect.element(page.getByText('Incorrect username, email or password')).toBeVisible();
+  });
+
+  it('asks for the identifier when it is empty', async () => {
+    await render('/login');
+
+    await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'password');
+    await userEvent.click(page.getByRole('button', { exact: true, name: i18n.t('auth.signIn') }));
+
+    await expect.element(page.getByText('Enter your username or email.')).toBeVisible();
+    expect(identity.loginWithCredentials).not.toHaveBeenCalled();
   });
 
   it('starts another account at Home, whatever the way back says', async () => {
@@ -246,7 +272,7 @@ describe('login screen', () => {
   });
 
   describe('with a trusted proxy', () => {
-    const identityInfo = { display_name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
+    const identityInfo = { name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
 
     it('links the identity with the account credentials instead of offering the password form', async () => {
       await act(() =>
@@ -264,7 +290,7 @@ describe('login screen', () => {
       expect(page.getByRole('checkbox').query()).toBeNull();
       await expect.element(page.getByRole('button', { name: i18n.t('auth.external.retry') })).toBeVisible();
 
-      await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), 'ada@example.com');
+      await userEvent.fill(page.getByRole('textbox', { name: i18n.t('auth.usernameOrEmail') }), 'ada@example.com');
       await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'secret');
       await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') }));
 
@@ -331,7 +357,7 @@ describe('login screen', () => {
           externalRefusal: {
             canLink: false,
             code: 'inactive',
-            identity: { display_name: null, email: null, provider: 'proxy', subject: 'alice' },
+            identity: { name: null, email: null, provider: 'proxy', subject: 'alice' },
           },
           proxyAuthEnabled: true,
         })

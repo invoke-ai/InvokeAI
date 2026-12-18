@@ -46,7 +46,7 @@ def _by_email(email: str) -> ExternalIdentity:
 
 def _by_id(subject: str = "u-1", email: str | None = "alice@example.com", verified: bool = True) -> ExternalIdentity:
     return ExternalIdentity(
-        provider=PROXY_PROVIDER, subject=subject, email=email, email_verified=verified, display_name="Alice"
+        provider=PROXY_PROVIDER, subject=subject, email=email, email_verified=verified, name="Alice"
     )
 
 
@@ -104,11 +104,11 @@ def test_email_mode_refuses_accounts_differing_in_case_without_an_exact_match(se
 
 
 def test_email_mode_creates_a_passwordless_non_admin_account(service: UserService) -> None:
-    identity = _by_email("new@example.com").model_copy(update={"display_name": "New Person"})
+    identity = _by_email("new@example.com").model_copy(update={"name": "New Person"})
 
     created = service.sign_in_external(identity, auto_create=True)
 
-    assert (created.email, created.display_name) == ("new@example.com", "New Person")
+    assert (created.email, created.username) == ("new@example.com", None)
     assert (created.is_admin, created.is_active, created.has_password) == (False, True, False)
     assert created.last_login_at is not None
     assert service.get_by_email("new@example.com") == service.get(created.user_id)
@@ -130,7 +130,7 @@ def test_email_mode_without_auto_create_refuses_an_unknown_email(service: UserSe
 def test_id_mode_creates_the_account_and_its_identity_together(service: UserService) -> None:
     created = service.sign_in_external(_by_id(), auto_create=True)
 
-    assert (created.email, created.display_name) == ("alice@example.com", "Alice")
+    assert (created.email, created.username) == ("alice@example.com", None)
     assert (created.is_admin, created.has_password) == (False, False)
     [linked] = service.list_identities(created.user_id)
     assert (linked.provider, linked.subject, linked.email) == (PROXY_PROVIDER, "u-1", "alice@example.com")

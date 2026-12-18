@@ -14,6 +14,7 @@ import { IconButton } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ImageOffIcon, StarIcon, Trash2Icon, WrenchIcon } from 'lucide-react';
 import {
+  memo,
   useCallback,
   useId,
   useLayoutEffect,
@@ -483,7 +484,7 @@ const GalleryThumbnail = ({
           ) : (
             <img
               alt={item.name}
-              decoding={item.kind === 'video' ? 'async' : undefined}
+              decoding="async"
               draggable={false}
               src={thumbnailUrl}
               style={imageStyle}
@@ -567,23 +568,24 @@ const GalleryThumbnail = ({
   );
 };
 
-/** One stable callback rather than recreated payload arrays. */
-export const GalleryThumbnailCell = ({
-  getDragItems,
+/** Memoized: a selection change re-renders only the tiles whose own props changed. */
+export const GalleryThumbnailCell = memo(function GalleryThumbnailCell({
+  dragSelection,
   item,
   onClick,
   selectionPage,
   ...props
 }: Omit<Parameters<typeof GalleryThumbnail>[0], 'dragItems' | 'onClick'> & {
-  getDragItems: (item: GalleryItem) => GalleryItemRef[];
+  /** The multi-selection a drag from this tile carries; null drags the tile's item alone. */
+  dragSelection: GalleryItemRef[] | null;
   onClick: (item: GalleryItem, event: MouseEvent, selectionPage?: number) => void;
   selectionPage?: number;
-}) => {
-  const dragItems = useMemo(() => getDragItems(item), [getDragItems, item]);
+}) {
+  const dragItems = useMemo(() => dragSelection ?? [toGalleryItemRef(item)], [dragSelection, item]);
   const handleClick = useCallback(
     (clickedItem: GalleryItem, event: MouseEvent) => onClick(clickedItem, event, selectionPage),
     [onClick, selectionPage]
   );
 
   return <GalleryThumbnail {...props} dragItems={dragItems} item={item} onClick={handleClick} />;
-};
+});

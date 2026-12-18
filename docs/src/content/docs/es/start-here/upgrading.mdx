@@ -15,6 +15,19 @@ Un servicio de Compose de ROCm antiguo con un `INVOKEAI_ROOT` personalizado pued
 
 InvokeAI ahora requiere iniciar sesión de forma predeterminada, también en localhost. Si antes trabajabas sin cuenta, termina los trabajos en cola y guarda los proyectos de Workbench, los wildcards, las plantillas de prompt privadas y las fuentes privadas que quieras usar con tu nueva cuenta **antes de cambiar de modo**. Crea el primer administrador mientras solo tú puedas acceder al servidor: hasta que exista, cualquiera que pueda acceder al servidor ve **Set up Invoke** y puede reclamar la cuenta. Con `host: 0.0.0.0` en `invokeai.yaml`, eso incluye a todos los de tu red, así que cámbialo primero a `127.0.0.1`. Las [instrucciones de actualización desde un solo usuario](/configuration/multi-user-mode/admin-guide/#upgrading-from-single-user-mode) cubren la exportación, la configuración privada y la importación. Si ya has actualizado, sigue [estos pasos](/configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded) para recuperar tu trabajo anterior.
 
+## Actualizar una instalación multiusuario
+
+El primer inicio con esta versión convierte el nombre visible de cada cuenta en su nombre de usuario, el nombre con el que inicia sesión. Un nombre que está duplicado sin distinguir mayúsculas de minúsculas (la cuenta más antigua lo conserva) o que no es un nombre de usuario válido se descarta, y el servidor registra una advertencia por cuenta. Esas cuentas inician sesión con su correo electrónico hasta que un administrador establezca un nombre de usuario en la página **Users**. Las [reglas de los nombres de usuario](/configuration/multi-user-mode/admin-guide/#usernames) están en la guía del administrador.
+
+Para scripts y clientes de la API:
+
+- `display_name` ahora es `username`; el campo antiguo recibe `422`.
+- `user_display_name` de la cola y de los intermedios ahora es `user_username`.
+- `email` puede ser `null`, porque una cuenta necesita un nombre de usuario, un correo electrónico o ambos.
+- El inicio de sesión envía `identifier`, un nombre de usuario o un correo electrónico; un cuerpo con `email` se sigue aceptando.
+
+En la línea de comandos, `invoke-usermod` e `invoke-userdel` aceptan `--user`; `--email` se sigue aceptando.
+
 ## Acceso de red con Docker Compose
 
 Después de actualizar los archivos de Compose, los demás dispositivos ya no pueden conectarse a Invoke. Para volver a compartirlo, consulta [Ejecutar el contenedor](/configuration/docker/#run-the-container).

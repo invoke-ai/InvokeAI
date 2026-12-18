@@ -1195,12 +1195,12 @@ const signInWith = async (
   }
 };
 
-export const loginWithCredentials = (email: string, password: string, rememberMe: boolean): Promise<void> =>
-  signInWith((signal) => login({ email, password, remember_me: rememberMe }, signal), 'password');
+export const loginWithCredentials = (identifier: string, password: string, rememberMe: boolean): Promise<void> =>
+  signInWith((signal) => login({ identifier, password, remember_me: rememberMe }, signal), 'password');
 
 /** Links the proxy's identity to the account these credentials open and signs in as it. */
-export const linkExternalAccount = (email: string, password: string): Promise<void> =>
-  signInWith((signal) => linkExternalIdentity({ email, password }, signal), 'external');
+export const linkExternalAccount = (identifier: string, password: string): Promise<void> =>
+  signInWith((signal) => linkExternalIdentity({ identifier, password }, signal), 'external');
 
 /**
  * Signs in with the proxy's identity, like the exchange at startup. A refusal is kept in the session for the login
@@ -1294,13 +1294,13 @@ export const logoutSession = async (): Promise<void> => {
 };
 
 export const completeAdminSetup = async (
-  email: string,
-  displayName: string | null,
+  account: { email: string | null; username: string | null },
   password: string
 ): Promise<void> => {
-  await setupAdmin({ display_name: displayName, email, password });
+  await setupAdmin({ ...account, password });
   store.patchSnapshot({ hasSingleUserWork: false, setupIdentity: null, setupRequired: false });
-  await loginWithCredentials(email, password, false);
+  // Either name signs in; the username is the one the account is shown under.
+  await loginWithCredentials(account.username ?? account.email ?? '', password, false);
 };
 
 /** Reflect a profile edit only into the authenticated lifetime that started it. */
@@ -1332,16 +1332,15 @@ export const updateOwnProfile = async (changes: ProfileUpdateRequest): Promise<U
  * and returns a replacement token, so both rotate this tab's credential like a profile change.
  */
 export const updateManagedUser = async (userId: string, changes: UserUpdateRequest): Promise<UserDTO> => {
-  const { accountEpoch } = store.getSnapshot();
+  const { accountEpoch, user: signedIn } = store.getSnapshot();
   const rotatesOwnCredential =
-    (changes.password !== undefined || changes.email !== undefined) && store.getSnapshot().user?.user_id === userId;
+    (changes.password !== undefined || changes.email !== undefined) && signedIn?.user_id === userId;
   const { user } = rotatesOwnCredential
     ? await rotateOwnCredential((signal) => updateUser(userId, changes, signal))
     : await updateUser(userId, changes);
 
-  if (rotatesOwnCredential) {
-    setSessionUser(user, accountEpoch);
-  }
+  // Editing the signed-in account shows in the account menu; another account is not the session's to hold.
+  setSessionUser(user, accountEpoch);
 
   return user;
 };

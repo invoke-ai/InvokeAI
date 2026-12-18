@@ -52,7 +52,6 @@ import { UserFormDialog, type UserFormTarget } from './UserFormDialog';
 
 const userFor = (userId: string, email: string) => ({
   created_at: '2026-01-01T00:00:00Z',
-  display_name: null,
   email,
   has_password: true,
   is_active: true,
@@ -60,6 +59,7 @@ const userFor = (userId: string, email: string) => ({
   last_login_at: null,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: userId,
+  username: null,
 });
 
 let host: HTMLDivElement;
@@ -94,7 +94,7 @@ const renderDialog = (target: UserFormTarget) =>
     )
   );
 
-const emailField = () => page.getByRole('textbox', { name: 'users.email' });
+const emailField = () => page.getByRole('textbox', { name: 'users.emailOptional' });
 
 describe('UserFormDialog', () => {
   it('sends only a changed email when editing, and warns that it ends the account sessions', async () => {

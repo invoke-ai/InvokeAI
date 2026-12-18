@@ -69,7 +69,7 @@ class Env:
         return self.users.create(UserCreateRequest(email=email, password=password, is_admin=admin))
 
     def login_token(self, email: str, password: str = "UserPass123") -> str:
-        r = TestClient(app).post("/api/v1/auth/login", json={"email": email, "password": password})
+        r = TestClient(app).post("/api/v1/auth/login", json={"identifier": email, "password": password})
         assert r.status_code == 200, r.text
         return r.json()["token"]
 
@@ -137,7 +137,7 @@ def test_id_mode_creates_an_account_without_password_and_signs_in(env: Env) -> N
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["user"]["email"] == "Alice@example.com"
-    assert body["user"]["display_name"] == "Alice"
+    assert body["user"]["username"] is None
     assert body["user"]["has_password"] is False and body["user"]["is_admin"] is False
     assert r.cookies.get("invokeai_media_token") == body["token"]
     assert client.get("/api/v1/auth/me", headers={**bearer(body["token"]), **id_headers("alice")}).status_code == 200
@@ -164,7 +164,7 @@ def test_without_auto_create_an_unknown_identity_can_link(env: Env) -> None:
         "provider": "proxy",
         "subject": "alice",
         "email": "a@example.com",
-        "display_name": "Alice",
+        "name": "Alice",
     }
     assert isinstance(detail["message"], str)
 
@@ -231,7 +231,7 @@ def test_cross_site_requests_and_non_json_bodies_are_refused(env: Env) -> None:
     assert r.status_code == 422
     r = client.post(
         "/api/v1/auth/external/link",
-        json={"email": "a@example.com", "password": "x"},
+        json={"identifier": "a@example.com", "password": "x"},
         headers={**id_headers("alice"), "Sec-Fetch-Site": "cross-site"},
     )
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "cross_site")
@@ -248,13 +248,13 @@ def test_link_flow(env: Env) -> None:
     headers = id_headers("alice", "alice@example.com")
 
     def link(email: str, password: str, h: dict[str, str] = headers) -> Any:
-        return client.post("/api/v1/auth/external/link", json={"email": email, "password": password}, headers=h)
+        return client.post("/api/v1/auth/external/link", json={"identifier": email, "password": password}, headers=h)
 
     assert link("owner@example.com", "x").json()["detail"]["code"] == "invalid_credentials"
     assert link("owner@example.com", "x").status_code == 401
     unknown = link("nobody@example.com", "x")
     assert (unknown.status_code, unknown.json()["detail"]["code"]) == (401, "invalid_credentials")
-    no_identity = client.post("/api/v1/auth/external/link", json={"email": "owner@example.com", "password": "x"})
+    no_identity = client.post("/api/v1/auth/external/link", json={"identifier": "owner@example.com", "password": "x"})
     assert (no_identity.status_code, no_identity.json()["detail"]["code"]) == (401, "no_identity")
 
     ok = link("owner@example.com", "OwnerPass123")
@@ -277,7 +277,7 @@ def test_email_mode_has_nothing_to_link(env: Env) -> None:
     env.account("admin@example.com", admin=True, password="AdminPass123")
     r = env.client().post(
         "/api/v1/auth/external/link",
-        json={"email": "admin@example.com", "password": "AdminPass123"},
+        json={"identifier": "admin@example.com", "password": "AdminPass123"},
         headers={"x-auth-email": "someone@example.com"},
     )
     assert (r.status_code, r.json()["detail"]["code"]) == (400, "not_linkable")
@@ -338,7 +338,7 @@ def test_login_checks_the_binding(env: Env) -> None:
     env.users.link_identity(a.user_id, PROXY_PROVIDER, "id-a")
     env.users.link_identity(b.user_id, PROXY_PROVIDER, "id-b")
     client = env.client()
-    creds = {"email": "a@example.com", "password": "UserPass123"}
+    creds = {"identifier": "a@example.com", "password": "UserPass123"}
     r = client.post("/api/v1/auth/login", json=creds, headers=id_headers("id-b"))
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "identity_mismatch")
     assert client.post("/api/v1/auth/login", json=creds, headers=id_headers("id-a")).status_code == 200
@@ -391,7 +391,7 @@ def test_status_exposes_only_what_the_login_screen_needs(env: Env) -> None:
     assert body["setup_identity"] == {
         "subject": "alice",
         "email": "a@example.com",
-        "display_name": "Alice",
+        "name": "Alice",
         "by_email": False,
     }
     assert client.get("/api/v1/auth/status").json()["setup_identity"] is None

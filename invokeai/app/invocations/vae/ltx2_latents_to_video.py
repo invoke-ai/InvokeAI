@@ -33,7 +33,7 @@ from invokeai.backend.ltx2.constants import (
     LTX2_DEFAULT_TILE_SIZE,
 )
 from invokeai.backend.ltx2.video_decoding import decode_audio_latents, decode_video_latents
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.vae_working_memory import (
     estimate_audio_working_memory_ltx2,
     estimate_vae_working_memory_ltx2,
@@ -149,7 +149,7 @@ class LTX2LatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
             finally:
                 writer.close()
             del decoded
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             video_dto = context.videos.save(
                 source_path=tmp_path,
@@ -192,7 +192,7 @@ class LTX2LatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                 f"at {pixel_width}x{pixel_height}"
             )
             context.util.signal_progress("Running the LTX-2 video VAE decode")
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             decoded = decode_video_latents(
                 vae,
                 latents,
@@ -200,7 +200,7 @@ class LTX2LatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                 temporal_tile=self.temporal_tile,
                 is_canceled=context.util.is_canceled,
             )
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         return decoded
 
     def _source_frames(self, context: InvocationContext) -> tuple[Iterator[np.ndarray], int, int]:

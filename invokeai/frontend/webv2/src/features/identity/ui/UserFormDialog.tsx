@@ -1,5 +1,10 @@
 import { HStack, Input, Portal, Stack, Switch, Text } from '@chakra-ui/react';
-import { createUserFormSchema, PASSWORD_RULES_HINT, type UserFormValues } from '@features/identity/core/schemas';
+import {
+  createUserFormSchema,
+  getUserLabel,
+  PASSWORD_RULES_HINT,
+  type UserFormValues,
+} from '@features/identity/core/schemas';
 import { createUser, generatePassword, type UserDTO, type UserUpdateRequest } from '@features/identity/data/api';
 import { updateManagedUser, useAuthSession } from '@features/identity/session';
 import { AuthFormAlert } from '@features/identity/ui/AuthScreen';
@@ -58,7 +63,9 @@ export const UserFormDialog = ({
                 <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle">
                   <Stack gap="0.5">
                     <Dialog.Title>{target.mode === 'create' ? t('users.addUser') : t('users.editUser')}</Dialog.Title>
-                    {target.mode === 'edit' ? <Dialog.Description>{target.user.email}</Dialog.Description> : null}
+                    {target.mode === 'edit' ? (
+                      <Dialog.Description>{getUserLabel(target.user)}</Dialog.Description>
+                    ) : null}
                   </Stack>
                 </Dialog.Header>
                 <UserForm key={getTargetKey(target)} target={target} onClose={onClose} onSaved={onSaved} />
@@ -97,10 +104,10 @@ const UserForm = ({
   );
   const initialValues: UserFormValues = useMemo(
     () => ({
-      displayName: editedUser?.display_name ?? '',
       email: editedUser?.email ?? '',
       isAdmin: editedUser?.is_admin ?? false,
       password: '',
+      username: editedUser?.username ?? '',
     }),
     [editedUser]
   );
@@ -125,23 +132,20 @@ const UserForm = ({
         try {
           if (isCreate) {
             await createUser({
-              display_name: values.displayName.trim() || null,
-              email: values.email,
+              email: values.email || null,
               is_admin: values.isAdmin,
               password: values.password === '' ? undefined : values.password,
+              username: values.username || null,
             });
           } else if (editedUser) {
             const changes: UserUpdateRequest = {};
-            const displayName = values.displayName.trim();
 
-            if (displayName !== (editedUser.display_name ?? '')) {
-              changes.display_name = displayName;
+            if (values.username !== (editedUser.username ?? '')) {
+              changes.username = values.username || null;
             }
 
-            const email = values.email.trim();
-
-            if (email !== editedUser.email) {
-              changes.email = email;
+            if (values.email !== (editedUser.email ?? '')) {
+              changes.email = values.email || null;
             }
 
             if (values.password !== '') {
@@ -170,12 +174,12 @@ const UserForm = ({
     [editedUser, form, isCreate, notify, onClose, onSaved, t]
   );
 
-  const handleEmailChange = useCallback(
-    (event: { target: { value: string } }) => form.setValue('email', event.target.value),
+  const handleUsernameChange = useCallback(
+    (event: { target: { value: string } }) => form.setValue('username', event.target.value),
     [form]
   );
-  const handleDisplayNameChange = useCallback(
-    (event: { target: { value: string } }) => form.setValue('displayName', event.target.value),
+  const handleEmailChange = useCallback(
+    (event: { target: { value: string } }) => form.setValue('email', event.target.value),
     [form]
   );
   const handlePasswordChange = useCallback(
@@ -194,22 +198,27 @@ const UserForm = ({
       <Dialog.Body>
         <Stack gap="4">
           {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
+          <Field error={form.errors.username} label={t('users.username')}>
+            <Input
+              aria-invalid={form.errors.username ? true : undefined}
+              autoComplete="off"
+              autoFocus
+              value={form.values.username}
+              onChange={handleUsernameChange}
+            />
+          </Field>
           <Field
             error={form.errors.email}
             helpText={isCreate ? undefined : t('users.emailChangeHelp')}
-            label={t('users.email')}
+            label={t('users.emailOptional')}
           >
             <Input
               aria-invalid={form.errors.email ? true : undefined}
               autoComplete="off"
-              autoFocus={isCreate}
               placeholder="user@example.com"
               value={form.values.email}
               onChange={handleEmailChange}
             />
-          </Field>
-          <Field helpText={t('users.displayNameHelp')} label={t('users.displayName')}>
-            <Input autoComplete="off" value={form.values.displayName} onChange={handleDisplayNameChange} />
           </Field>
           <Field
             error={form.errors.password}

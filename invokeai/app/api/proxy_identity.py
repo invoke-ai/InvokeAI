@@ -78,7 +78,7 @@ def external_identity_of(identity: ProxyIdentity) -> ExternalIdentity:
             subject=email or identity.subject,
             email=email,
             email_verified=True,
-            display_name=identity.name,
+            name=identity.name,
             by_email=True,
         )
     return ExternalIdentity(
@@ -86,7 +86,7 @@ def external_identity_of(identity: ProxyIdentity) -> ExternalIdentity:
         subject=identity.subject,
         email=_normalized_email(identity.email),
         email_verified=True,
-        display_name=identity.name,
+        name=identity.name,
     )
 
 
@@ -94,7 +94,11 @@ def proxy_identity_names_user(identity: ProxyIdentity, user: UserDTO, users: "Us
     """Whether the proxy says this request is `user`: the binding between a held token and the proxy's identity."""
     external = external_identity_of(identity)
     if external.by_email:
-        return external.email is not None and emails_equal_ignoring_ascii_case(external.email, user.email)
+        return (
+            external.email is not None
+            and user.email is not None
+            and emails_equal_ignoring_ascii_case(external.email, user.email)
+        )
     return users.identity_owner(PROXY_PROVIDER, external.subject) == user.user_id
 
 

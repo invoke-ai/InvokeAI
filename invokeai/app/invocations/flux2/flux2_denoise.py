@@ -45,7 +45,7 @@ from invokeai.backend.flux2.denoise_working_memory import (
     flux2_dora_patch_bytes,
 )
 from invokeai.backend.flux2.extensions.regional_prompting_extension import Flux2RegionalPromptingExtension
-from invokeai.backend.flux2.latent_norm import bn_denormalize, bn_normalize, read_vae_bn_stats
+from invokeai.backend.flux2.latent_norm import bn_denormalize, bn_normalize, load_vae_bn_stats
 from invokeai.backend.flux2.ref_image_extension import Flux2RefImageExtension
 from invokeai.backend.flux2.sampling_utils import (
     compute_empirical_mu,
@@ -186,8 +186,7 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
 
     def _get_bn_stats(self, context: InvocationContext) -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
         """Extract the latent BN statistics (bn_mean, bn_std) from the wired FLUX.2 VAE, or None if it has none."""
-        with context.models.load(self.vae.vae).model_on_device() as (_, vae):
-            return read_vae_bn_stats(vae)
+        return load_vae_bn_stats(context.models.load(self.vae.vae))
 
     def _prepare_normalized_start_latents(
         self,

@@ -1,4 +1,5 @@
 export * from './capabilities';
+export { getUserLabel } from './core/schemas';
 export {
   AuthSessionUnavailableError,
   completeAdminSetup,
