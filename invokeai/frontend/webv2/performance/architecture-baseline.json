@@ -1191,6 +1191,7 @@
           "source:src/workbench/widgets/shared/DropZoneLabel.tsx",
           "source:src/workbench/widgets/shared/useDroppedFileUpload.ts",
           "source:src/workbench/widgets/shortcuts/manifest.ts",
+          "source:src/workbench/widgets/timeline/manifest.ts",
           "source:src/workbench/widgets/upscale/manifest.ts",
           "source:src/workbench/widgets/video/manifest.ts",
           "source:src/workbench/widgets/workflow/manifest.ts",

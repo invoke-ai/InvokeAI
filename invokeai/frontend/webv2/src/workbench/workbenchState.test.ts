@@ -1523,6 +1523,16 @@ describe('workbench layout presets', () => {
     expect(project.widgetRegions.center.activeInstanceId).toBe('preview');
   });
 
+  it('opens Video Edit on the Timeline and saves it with a center view id older builds accept', () => {
+    let state = workbenchReducer(createInitialWorkbenchState(), { presetId: 'video-edit', type: 'applyPreset' });
+    state = workbenchReducer(state, { label: 'Cut', presetId: 'custom-layout-1', type: 'addLayoutPreset' });
+
+    expect(getProject(state, state.activeProjectId).widgetRegions.center.activeInstanceId).toBe('timeline');
+    expect(['canvas', 'gallery', 'preview', 'workflow']).toContain(
+      state.account.customLayoutPresets?.[0]?.snapshot.layout.centerViewId
+    );
+  });
+
   it('persists one account-wide order through reordering and custom preset deletion', () => {
     let state = createInitialWorkbenchState();
 
@@ -1532,7 +1542,14 @@ describe('workbench layout presets', () => {
       type: 'addLayoutPreset',
     });
 
-    expect(state.account.layoutPresetOrder).toEqual(['compose', 'edit', 'video', 'automate', 'custom-layout-1']);
+    expect(state.account.layoutPresetOrder).toEqual([
+      'compose',
+      'edit',
+      'video',
+      'automate',
+      'video-edit',
+      'custom-layout-1',
+    ]);
 
     state = workbenchReducer(state, {
       activeId: 'custom-layout-1',
@@ -1540,11 +1557,18 @@ describe('workbench layout presets', () => {
       type: 'reorderLayoutPresets',
     });
 
-    expect(state.account.layoutPresetOrder).toEqual(['compose', 'custom-layout-1', 'edit', 'video', 'automate']);
+    expect(state.account.layoutPresetOrder).toEqual([
+      'compose',
+      'custom-layout-1',
+      'edit',
+      'video',
+      'automate',
+      'video-edit',
+    ]);
 
     state = workbenchReducer(state, { presetId: 'custom-layout-1', type: 'deleteLayoutPreset' });
 
-    expect(state.account.layoutPresetOrder).toEqual(['compose', 'edit', 'video', 'automate']);
+    expect(state.account.layoutPresetOrder).toEqual(['compose', 'edit', 'video', 'automate', 'video-edit']);
   });
 
   it('normalizes stale and duplicate preset ids when hydrating an account', () => {
@@ -1566,7 +1590,14 @@ describe('workbench layout presets', () => {
       type: 'hydrateWorkbench',
     });
 
-    expect(state.account.layoutPresetOrder).toEqual(['compose', 'edit', 'video', 'automate', 'custom-layout-1']);
+    expect(state.account.layoutPresetOrder).toEqual([
+      'compose',
+      'edit',
+      'video',
+      'automate',
+      'video-edit',
+      'custom-layout-1',
+    ]);
   });
 
   it('drops preset snapshots with invalid widget and layout references', () => {
@@ -3938,7 +3969,7 @@ describe('workbench account and project settings', () => {
       activeLayoutPresetId: 'compose',
       customLayoutPresets: [],
       layoutPresetMetadataOverrides: {},
-      layoutPresetOrder: ['compose', 'edit', 'video', 'automate'],
+      layoutPresetOrder: ['compose', 'edit', 'video', 'automate', 'video-edit'],
       layoutPresetOverrides: {},
       layoutPresetRouteOverrides: {},
     });

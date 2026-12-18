@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+
+import type { SequenceDocument } from './document';
+
+import { FORMAT_24, FRAME_24, makeClip, makeDocument, SECOND } from './sequence.testing';
+import { gesturePreview, trimRange } from './timelineGesture';
+
+const view = (document: SequenceDocument, overrides = {}) => ({
+  document,
+  mediaTicks: {},
+  playhead: 0,
+  pps: 40,
+  snap: false,
+  ...overrides,
+});
+
+/** Picture at 2-4 s showing source 1-3 s; its sound starts a second earlier, at 1 s, from source 0. */
+const offsetPair = makeDocument({
+  clips: [
+    makeClip('v', {
+      linkId: 'L',
+      source: { in: SECOND, out: 3 * SECOND, stream: 'video', videoName: 'v.mp4' },
+      start: 2 * SECOND,
+    }),
+    makeClip(
+      'a',
+      { linkId: 'L', source: { in: 0, out: 3 * SECOND, stream: 'audio', videoName: 'v.mp4' }, start: SECOND },
+      'audio'
+    ),
+  ],
+  format: FORMAT_24,
+});
+
+describe('trimRange', () => {
+  it('stops an in-edge at the first source frame of either linked clip', () => {
+    expect(trimRange(offsetPair, offsetPair.clips[0]!, 'in', {}).min).toBe(0);
+  });
+
+  it('stops an in-edge at timeline 0 and at the clip before it', () => {
+    const late = makeDocument({
+      clips: [
+        makeClip('v', {
+          source: { in: 5 * SECOND, out: 6 * SECOND, stream: 'video', videoName: 'v.mp4' },
+          start: 2 * SECOND,
+        }),
+      ],
+      format: FORMAT_24,
+    });
+    expect(trimRange(late, late.clips[0]!, 'in', {}).min).toBe(-2 * SECOND);
+
+    const behind = {
+      ...late,
+      clips: [
+        ...late.clips,
+        makeClip('w', { start: 0, source: { in: 0, out: SECOND, stream: 'video', videoName: 'w.mp4' } }),
+      ],
+    };
+    expect(trimRange(behind, behind.clips[0]!, 'in', {}).min).toBe(-SECOND);
+  });
+
+  it('keeps one frame and stops an out-edge at the end of known media', () => {
+    const range = trimRange(offsetPair, offsetPair.clips[0]!, 'out', { 'v.mp4': 4 * SECOND });
+    expect(range).toEqual({ max: SECOND, min: FRAME_24 - 2 * SECOND });
+  });
+});
+
+describe('gesturePreview', () => {
+  it('moves no linked clip before timeline 0', () => {
+    const preview = gesturePreview(view(offsetPair), { clipId: 'v', edge: 'move' }, -400, null);
+    expect(preview).toMatchObject({ delta: -SECOND, trackId: 'v1' });
+  });
+
+  it('snaps an edge within 8 px of a target and not beyond', () => {
+    const doc = makeDocument({ clips: [makeClip('v')], format: FORMAT_24 });
+    const state = view(doc, { playhead: 3 * SECOND, snap: true });
+    // The clip ends at 2 s, 40 px short of the playhead at 3 s.
+    expect(gesturePreview(state, { clipId: 'v', edge: 'move' }, 32, null)!.delta).toBe(SECOND);
+    expect(gesturePreview(state, { clipId: 'v', edge: 'move' }, 31, null)!.delta).toBe((31 / 40) * SECOND);
+  });
+
+  it('keeps the dragged clip on its track unless a lane of its kind is under the pointer', () => {
+    expect(gesturePreview(view(offsetPair), { clipId: 'v', edge: 'move' }, 40, 'v2')!.trackId).toBe('v2');
+    expect(gesturePreview(view(offsetPair), { clipId: 'v', edge: 'in' }, 40, 'v2')!.trackId).toBe('v1');
+  });
+});

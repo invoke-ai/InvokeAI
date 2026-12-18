@@ -113,7 +113,7 @@ Each panel can be placed only where it makes sense:
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Generate, Upscale, Video | ✓ | | | | |
 | Workflow | ✓ | | ✓ | ✓ | |
-| Canvas | | | ✓ | | |
+| Canvas, Timeline | | | ✓ | | |
 | Gallery | ✓ | ✓ | ✓ | ✓ | |
 | Image Map | ✓ | ✓ | ✓ | | ✓ |
 | Preview | | ✓ | ✓ | | ✓ |
@@ -150,7 +150,7 @@ On a touchscreen, press and hold an icon briefly before dragging.
 | <kbd>Z</kbd> | Swap the Preview into or out of the center |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo the last layout change: adding, removing, moving or resizing a panel, floating or docking a window, a preset switch, a revert, a route change |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo the layout change you undid |
-| <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> | Switch to the Compose, Edit, Video or Workflow preset |
+| <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>5</kbd> | Switch to the Compose, Edit, Video, Workflow or Video Edit preset |
 
 On macOS, use <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. These shortcuts don't fire while you are typing in a text field. You can change any of them; see [Hotkeys](/users-guide/workbench/hotkeys/).
 
@@ -162,7 +162,7 @@ A **layout preset** is a saved arrangement of panels. The tabs in the middle of 
 
 ### Built-in presets
 
-Invoke comes with four presets:
+Invoke comes with five presets:
 
 | Preset | Center | Left rail | Right rail |
 | --- | --- | --- | --- |
@@ -170,6 +170,7 @@ Invoke comes with four presets:
 | **Edit**: edit and refine images | Canvas (Preview also available) | Generate, Upscale | Layers, Preview |
 | **Video**: generate video | Preview | Video, Upscale | Gallery, Queue |
 | **Workflow**: build and run workflows | Workflow editor (Preview also available) | Workflow | Queue, Preview, Gallery, Image Map |
+| **Video Edit**: edit videos on a timeline | Timeline (Preview also available) | Video | Gallery, Queue |
 
 Each preset also sets where **Invoke** takes its settings from and where results go. For example, Compose generates from the Generate panel into the Gallery, while Edit works from and into the Canvas. A route you have locked from the **Invoke** card is left alone.
 
@@ -177,7 +178,7 @@ New projects open with Compose unless you choose a different starting point when
 
 ### Switching presets
 
-Click a preset's tab, or press <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> for the built-in presets. Switching changes only the arrangement: every panel keeps its contents, so a half-written prompt or a scrolled gallery is exactly as you left it. A short notice confirms the switch with **Undo**, and says so when the switch changed what **Invoke** runs or where results go.
+Click a preset's tab, or press <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>5</kbd> for the built-in presets. Switching changes only the arrangement: every panel keeps its contents, so a half-written prompt or a scrolled gallery is exactly as you left it. The Timeline is the exception for now: its sequence is not saved yet, so closing the Timeline or reloading the page clears it, and switching to a preset without the Timeline can too. A short notice confirms the switch with **Undo**, and says so when the switch changed what **Invoke** runs or where results go.
 
 When the window is narrow, the tabs show only their icons. Hover over one to see its name.
 

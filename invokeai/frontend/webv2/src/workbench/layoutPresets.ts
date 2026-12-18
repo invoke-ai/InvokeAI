@@ -42,6 +42,7 @@ const defaultInstanceTypes: Record<WidgetInstanceId, WidgetTypeId> = {
   queue: 'queue',
   'queue-status': 'queue-status',
   'server-status': 'server-status',
+  timeline: 'timeline',
   workflow: 'workflow',
   'workflow:bottom': 'workflow',
   'workflow:center': 'workflow',
@@ -287,6 +288,42 @@ export const builtInLayoutPresetDescriptors: BuiltInLayoutPresetDescriptor[] = [
       right: createRegion({
         activeInstanceId: 'queue',
         instanceIds: ['queue', 'preview', 'gallery', 'image-map'],
+        sizePx: 450,
+      }),
+    },
+  }),
+  // `centerViewId` is only a fallback for a center region without an active view; builds before the Timeline reject
+  // an unknown one and would drop a custom preset saved from this one.
+  createPresetDescriptor({
+    centerViewId: 'preview',
+    defaultKeys: ['alt+5'],
+    defaultRoute: { destination: 'gallery', sourceId: 'video' },
+    hotkeyId: 'selectVideoEditPreset',
+    id: 'video-edit',
+    iconId: 'film',
+    label: BUILT_IN_LAYOUT_PRESET_LABELS['video-edit'],
+    panels: { isBottomOpen: false, isLeftOpen: true, isRightOpen: true },
+    widgetRegions: {
+      bottom: createRegion({
+        activeInstanceId: 'gallery:bottom',
+        alignEndInstanceIds: defaultBottomAlignEndInstanceIds,
+        instanceIds: defaultBottomInstanceIds,
+        isCollapsed: true,
+        sizePx: 180,
+      }),
+      center: createRegion({
+        activeInstanceId: 'timeline',
+        instanceIds: ['timeline', 'preview'],
+        sizePx: 0,
+      }),
+      left: createRegion({
+        activeInstanceId: 'video',
+        instanceIds: ['video'],
+        sizePx: 450,
+      }),
+      right: createRegion({
+        activeInstanceId: 'gallery',
+        instanceIds: ['gallery', 'queue'],
         sizePx: 450,
       }),
     },

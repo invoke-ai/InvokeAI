@@ -1,0 +1,190 @@
+import type { GalleryItem } from '@features/gallery';
+import type { MouseEvent } from 'react';
+
+import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
+import { GalleryPickerPopover } from '@features/gallery/picker';
+import { clipEnd } from '@features/sequence/core/document';
+import { addTrack } from '@features/sequence/core/edits';
+import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';
+import { Button, IconButton, ToggleIconButton } from '@platform/ui/Button';
+import { Slider } from '@platform/ui/Slider';
+import {
+  FilmIcon,
+  FilePlus2Icon,
+  Link2Icon,
+  MagnetIcon,
+  MinusIcon,
+  MousePointer2Icon,
+  PlusIcon,
+  Redo2Icon,
+  ScissorsIcon,
+  Undo2Icon,
+} from 'lucide-react';
+import { useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+
+export const TIMELINE_SCROLLER_ATTRIBUTE = 'data-timeline-scroller';
+export const TRACK_HEADER_WIDTH = 168;
+
+const ZOOM_STEP = 1.4;
+const SLIDER_MAX = 1000;
+
+const formatFps = ({ den, num }: { den: number; num: number }) => String(Math.round((num / den) * 100) / 100);
+
+const ACCEPT_VIDEO = ['video'] as const;
+
+export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem) => void }) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const format = useTimeline((state) => state.document.format);
+  const tool = useTimeline((state) => state.tool);
+  const snap = useTimeline((state) => state.snap);
+  const linkedSelection = useTimeline((state) => state.linkedSelection);
+  const canUndo = useTimeline((state) => state.past.length > 0);
+  const canRedo = useTimeline((state) => state.future.length > 0);
+  const pps = useTimeline((state) => state.pps);
+  const sliderValue = useMemo(() => [Math.round(ppsToSlider(pps) * SLIDER_MAX)], [pps]);
+  const sliderLabel = useMemo(() => [t('widgets.timeline.zoom')], [t]);
+
+  const addVideoTrack = useCallback(() => edit((doc) => addTrack(doc, 'video')), [edit]);
+  const addAudioTrack = useCallback(() => edit((doc) => addTrack(doc, 'audio')), [edit]);
+  const selectTool = useCallback(() => store.setTool('select'), [store]);
+  const splitTool = useCallback(() => store.setTool('split'), [store]);
+  const zoomIn = useCallback(() => store.setPps(store.getSnapshot().pps * ZOOM_STEP), [store]);
+  const zoomOut = useCallback(() => store.setPps(store.getSnapshot().pps / ZOOM_STEP), [store]);
+  const handleSlide = useCallback(
+    ({ value }: { value: number[] }) => store.setPps(sliderToPps((value[0] ?? 0) / SLIDER_MAX)),
+    [store]
+  );
+  const fit = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      const scroller = event.currentTarget
+        .closest('[role="region"]')
+        ?.querySelector(`[${TIMELINE_SCROLLER_ATTRIBUTE}]`);
+      const end = store.getSnapshot().document.clips.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0);
+      store.setPps(fitPps((scroller?.clientWidth ?? 0) - TRACK_HEADER_WIDTH - 16, end));
+      scroller?.scrollTo({ left: 0 });
+    },
+    [store]
+  );
+  const formatPps = useCallback((value: number) => String(Math.round(sliderToPps(value / SLIDER_MAX))), []);
+
+  return (
+    <HStack
+      aria-label={t('widgets.timeline.tools')}
+      borderBottomWidth="1px"
+      borderColor="border.subtle"
+      flexWrap="wrap"
+      gap="1"
+      px="2"
+      py="1.5"
+      role="toolbar"
+    >
+      <HStack bg="bg.inset" color="fg.muted" gap="1.5" h="7" px="2" rounded="md">
+        <Icon as={FilmIcon} boxSize="3" />
+        <Text fontSize="sm" fontVariantNumeric="tabular-nums">
+          {format ? `${format.width}×${format.height} · ${formatFps(format.fps)} fps` : t('widgets.timeline.noFormat')}
+        </Text>
+      </HStack>
+      <Separator h="5" orientation="vertical" />
+      <ToggleIconButton
+        checked={tool === 'select'}
+        icon={MousePointer2Icon}
+        label={t('widgets.timeline.selectTool')}
+        onCheckedChange={selectTool}
+      />
+      <ToggleIconButton
+        checked={tool === 'split'}
+        icon={ScissorsIcon}
+        label={t('widgets.timeline.splitTool')}
+        onCheckedChange={splitTool}
+      />
+      <Separator h="5" orientation="vertical" />
+      <GalleryPickerPopover accept={ACCEPT_VIDEO} label={t('widgets.timeline.addVideo')} onPick={onAddVideo}>
+        <Button size="xs" variant="ghost">
+          <Icon as={FilePlus2Icon} boxSize="3" />
+          {t('widgets.timeline.addVideo')}
+        </Button>
+      </GalleryPickerPopover>
+      <Button size="xs" variant="ghost" onClick={addVideoTrack}>
+        <Icon as={PlusIcon} boxSize="3" />
+        {t('widgets.timeline.addVideoTrack')}
+      </Button>
+      <Button size="xs" variant="ghost" onClick={addAudioTrack}>
+        <Icon as={PlusIcon} boxSize="3" />
+        {t('widgets.timeline.addAudioTrack')}
+      </Button>
+      <ToggleIconButton
+        checked={snap}
+        icon={MagnetIcon}
+        label={t('widgets.timeline.snap')}
+        onCheckedChange={store.setSnap}
+      />
+      <ToggleIconButton
+        checked={linkedSelection}
+        icon={Link2Icon}
+        label={t('widgets.timeline.linkedSelection')}
+        onCheckedChange={store.setLinkedSelection}
+      />
+      <Separator h="5" orientation="vertical" />
+      <IconButton
+        aria-label={t('widgets.timeline.undo')}
+        disabled={!canUndo}
+        size="sm"
+        tooltip={t('widgets.timeline.undo')}
+        variant="ghost"
+        onClick={store.undo}
+      >
+        <Icon as={Undo2Icon} boxSize="3.5" />
+      </IconButton>
+      <IconButton
+        aria-label={t('widgets.timeline.redo')}
+        disabled={!canRedo}
+        size="sm"
+        tooltip={t('widgets.timeline.redo')}
+        variant="ghost"
+        onClick={store.redo}
+      >
+        <Icon as={Redo2Icon} boxSize="3.5" />
+      </IconButton>
+      <HStack flex="1" />
+      <Button size="xs" variant="ghost" onClick={fit}>
+        {t('widgets.timeline.zoomFit')}
+      </Button>
+      <IconButton
+        aria-label={t('widgets.timeline.zoomOut')}
+        size="sm"
+        tooltip={t('widgets.timeline.zoomOut')}
+        variant="ghost"
+        onClick={zoomOut}
+      >
+        <Icon as={MinusIcon} boxSize="3.5" />
+      </IconButton>
+      <Slider
+        aria-label={sliderLabel}
+        formatValue={formatPps}
+        max={SLIDER_MAX}
+        min={0}
+        size="md"
+        value={sliderValue}
+        w="28"
+        onValueChange={handleSlide}
+      />
+      <IconButton
+        aria-label={t('widgets.timeline.zoomIn')}
+        size="sm"
+        tooltip={t('widgets.timeline.zoomIn')}
+        variant="ghost"
+        onClick={zoomIn}
+      >
+        <Icon as={PlusIcon} boxSize="3.5" />
+      </IconButton>
+      <Text color="fg.muted" fontSize="sm" fontVariantNumeric="tabular-nums" minW="16" textAlign="end">
+        {t('widgets.timeline.ppsReadout', { pps: Math.round(pps) })}
+      </Text>
+    </HStack>
+  );
+};

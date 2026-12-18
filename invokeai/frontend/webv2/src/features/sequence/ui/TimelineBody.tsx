@@ -1,0 +1,344 @@
+import type { Track } from '@features/sequence/core/document';
+import type { KeyboardEvent, PointerEvent } from 'react';
+
+import { Box, Flex, Text } from '@chakra-ui/react';
+import { useGalleryItemDroppable } from '@features/gallery/utility';
+import { clipEnd } from '@features/sequence/core/document';
+import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
+import { frameTicks } from '@features/sequence/core/timelineGesture';
+import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
+import { useCallback, useMemo, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+
+import { TimelineClip } from './TimelineClip';
+import { useTimeline, useTimelineStore } from './TimelineContext';
+import { acceptsTimelineDrag, TIMELINE_ORIGIN_ATTRIBUTE, type TimelineLaneDropData } from './timelineDnd';
+import { TIMELINE_SCROLLER_ATTRIBUTE, TRACK_HEADER_WIDTH } from './TimelineToolbar';
+import { TrackHeader } from './TrackHeader';
+
+const RULER_HEIGHT = 24;
+export const ROW_HEIGHT = 52;
+export const COLLAPSED_ROW_HEIGHT = 24;
+/** Room after the last clip to drop or drag into. */
+const TAIL_TICKS = 30 * TICKS_PER_SECOND;
+/** Zoom factor per wheel pixel: one 100 px notch scales by about 1.2. */
+const ZOOM_PER_WHEEL_PX = 0.002;
+const WHEEL_LINE_PX = 16;
+
+const RULER_LABEL_CSS = {
+  '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '-2px' },
+  '& > span': {
+    color: 'fg.muted',
+    fontSize: 'xs',
+    fontVariantNumeric: 'tabular-nums',
+    paddingLeft: '1',
+    pointerEvents: 'none',
+    position: 'absolute',
+    top: '0.5',
+    whiteSpace: 'nowrap',
+  },
+} as const;
+
+const tickGradient = (spacingPx: number, heightPx: number) =>
+  `repeating-linear-gradient(to right, var(--chakra-colors-border-emphasized) 0 1px, transparent 1px ${spacingPx}px) left bottom / 100% ${heightPx}px no-repeat`;
+
+export const TimelineBody = () => {
+  const { t } = useTranslation();
+  const tracks = useTimeline((state) => state.document.tracks);
+  const end = useTimeline((state) => state.document.clips.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0));
+  const pps = useTimeline((state) => state.pps);
+  const contentWidth = ticksToPx(end + TAIL_TICKS, pps);
+  const contentStyle = useMemo(() => ({ width: TRACK_HEADER_WIDTH + contentWidth }), [contentWidth]);
+  const store = useTimelineStore();
+  const pan = useRef<{ left: number; top: number; x: number; y: number } | null>(null);
+
+  // Ctrl/Cmd+wheel (and a trackpad pinch, which arrives as one) zooms about the pointer; other wheels scroll natively.
+  // Non-passive, so a ref.
+  const zoomOnWheel = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) {
+        return;
+      }
+      const handleWheel = (event: WheelEvent) => {
+        if (!(event.ctrlKey || event.metaKey) || event.deltaY === 0) {
+          return;
+        }
+        event.preventDefault();
+        const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * WHEEL_LINE_PX : event.deltaY;
+        const { pps } = store.getSnapshot();
+        const next = clampPps(pps * Math.exp(-delta * ZOOM_PER_WHEEL_PX));
+        if (next === pps) {
+          return;
+        }
+        const x = Math.max(0, event.clientX - element.getBoundingClientRect().left - TRACK_HEADER_WIDTH);
+        const seconds = (element.scrollLeft + x) / pps;
+        // Render the new width first, so the scroll position is not clamped to the old one.
+        flushSync(() => store.setPps(next));
+        element.scrollLeft = seconds * next - x;
+      };
+      element.addEventListener('wheel', handleWheel, { passive: false });
+      return () => element.removeEventListener('wheel', handleWheel);
+    },
+    [store]
+  );
+
+  // Middle-drag pans anywhere; left-drag pans on the empty area below the tracks (not the scrollbars).
+  const handlePointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const target = event.target as Element;
+    // Portalled menus bubble through React, not the DOM: leave their clicks alone.
+    if (!event.currentTarget.contains(target)) {
+      return;
+    }
+    const onEmpty =
+      event.button === 0 && target !== event.currentTarget && !target.closest('[role="listitem"], [role="slider"]');
+    if (event.button !== 1 && !onEmpty) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const { scrollLeft: left, scrollTop: top } = event.currentTarget;
+    pan.current = { left, top, x: event.clientX, y: event.clientY };
+  }, []);
+  const handlePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    if (pan.current) {
+      event.currentTarget.scrollLeft = pan.current.left - (event.clientX - pan.current.x);
+      event.currentTarget.scrollTop = pan.current.top - (event.clientY - pan.current.y);
+    }
+  }, []);
+  const endPan = useCallback(() => {
+    pan.current = null;
+  }, []);
+
+  return (
+    <Box
+      ref={zoomOnWheel}
+      {...{ [TIMELINE_SCROLLER_ATTRIBUTE]: '' }}
+      flex="1"
+      minH="0"
+      overflow="auto"
+      position="relative"
+      onLostPointerCapture={endPan}
+      onPointerCancel={endPan}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endPan}
+    >
+      <Box minH="full" position="relative" style={contentStyle}>
+        <Ruler />
+        <Box aria-label={t('widgets.timeline.tracks')} role="list">
+          {tracks.map((track) => (
+            <TrackRow key={track.id} track={track} />
+          ))}
+        </Box>
+        <NewTrackDropZone />
+        <Playhead />
+      </Box>
+    </Box>
+  );
+};
+
+const Ruler = () => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const pps = useTimeline((state) => state.pps);
+  const fps = useTimeline((state) => state.document.format?.fps ?? null);
+  const end = useTimeline((state) => state.document.clips.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0));
+  const { label, minor } = rulerSteps(pps, fps);
+  const labelCount = Math.floor((end + TAIL_TICKS) / label) + 1;
+  const background = useMemo(
+    () => ({
+      background: `${tickGradient(ticksToPx(label, pps), 10)}, ${tickGradient(ticksToPx(minor, pps), 4)}`,
+    }),
+    [label, minor, pps]
+  );
+  const dragging = useRef(false);
+
+  const seek = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const left = event.currentTarget.getBoundingClientRect().left;
+      store.setPlayhead(pxToTicks(Math.max(0, event.clientX - left), store.getSnapshot().pps));
+    },
+    [store]
+  );
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) {
+        return;
+      }
+      dragging.current = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      seek(event);
+    },
+    [seek]
+  );
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (dragging.current) {
+        seek(event);
+      }
+    },
+    [seek]
+  );
+  const handlePointerUp = useCallback(() => {
+    dragging.current = false;
+  }, []);
+  const playhead = useTimeline((state) => state.playhead);
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      const state = store.getSnapshot();
+      const step = event.shiftKey ? TICKS_PER_SECOND : frameTicks(state.document);
+      const next = {
+        ArrowLeft: state.playhead - step,
+        ArrowRight: state.playhead + step,
+        End: end,
+        Home: 0,
+      }[event.key];
+      if (next !== undefined && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        store.setPlayhead(next);
+      }
+    },
+    [end, store]
+  );
+
+  return (
+    <Flex
+      bg="bg.panel"
+      borderBottomWidth="1px"
+      borderColor="border.subtle"
+      h={`${RULER_HEIGHT}px`}
+      position="sticky"
+      top="0"
+      zIndex="3"
+    >
+      <Box bg="bg.panel" flex="none" left="0" position="sticky" w={`${TRACK_HEADER_WIDTH}px`} zIndex="1" />
+      <Box
+        {...{ [TIMELINE_ORIGIN_ATTRIBUTE]: '' }}
+        aria-label={t('widgets.timeline.playhead')}
+        aria-valuemax={end}
+        aria-valuemin={0}
+        aria-valuenow={playhead}
+        aria-valuetext={formatTimecode(playhead, fps)}
+        css={RULER_LABEL_CSS}
+        cursor="text"
+        flex="1"
+        position="relative"
+        role="slider"
+        style={background}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onPointerCancel={handlePointerUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+      >
+        {Array.from({ length: labelCount }, (_, index) => (
+          <span key={index} style={{ left: ticksToPx(index * label, pps) }}>
+            {formatTimecode(index * label, fps)}
+          </span>
+        ))}
+      </Box>
+    </Flex>
+  );
+};
+
+const Playhead = () => {
+  const playhead = useTimeline((state) => state.playhead);
+  const pps = useTimeline((state) => state.pps);
+  const style = useMemo(() => ({ left: TRACK_HEADER_WIDTH + ticksToPx(playhead, pps) }), [playhead, pps]);
+
+  return (
+    <Box
+      bg="accent.solid"
+      bottom="0"
+      data-testid="timeline-playhead"
+      pointerEvents="none"
+      position="absolute"
+      style={style}
+      top="0"
+      w="1px"
+      zIndex="2"
+    />
+  );
+};
+
+const TrackRow = ({ track }: { track: Track }) => {
+  const collapsed = useTimeline((state) => state.collapsedTrackIds.includes(track.id));
+  const height = collapsed ? COLLAPSED_ROW_HEIGHT : ROW_HEIGHT;
+
+  return (
+    <Flex borderBottomWidth="1px" borderColor="border.subtle" h={`${height}px`} role="listitem">
+      <TrackHeader collapsed={collapsed} track={track} />
+      <TrackLane collapsed={collapsed} track={track} />
+    </Flex>
+  );
+};
+
+const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) => {
+  const store = useTimelineStore();
+  // A clip dragged to another track stays rendered here, offset, so the drag is not lost to a remount.
+  const clips = useTimeline((state) => state.document.clips.filter((clip) => clip.trackId === track.id));
+  const data = useMemo<TimelineLaneDropData>(() => ({ kind: 'timeline-lane', trackId: track.id }), [track.id]);
+  const { isOver, setNodeRef } = useGalleryItemDroppable(acceptsTimelineDrag, {
+    data,
+    id: `timeline-lane:${track.id}`,
+  });
+  const seek = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      // The clip menu is portalled from inside the lane; its clicks bubble here through React.
+      if (event.button !== 0 || !event.currentTarget.contains(event.target as Node)) {
+        return;
+      }
+      store.select(null);
+      const left = event.currentTarget.getBoundingClientRect().left;
+      store.setPlayhead(pxToTicks(event.clientX - left, store.getSnapshot().pps));
+    },
+    [store]
+  );
+
+  return (
+    <Box
+      ref={setNodeRef}
+      bg={isOver ? 'accent.subtle' : undefined}
+      data-off={track.off || undefined}
+      data-timeline-lane={track.id}
+      data-track-kind={track.kind}
+      flex="1"
+      opacity={track.off ? 0.4 : 1}
+      position="relative"
+      onPointerDown={seek}
+    >
+      {clips.map((clip) => (
+        <TimelineClip key={clip.id} clip={clip} collapsed={collapsed} locked={track.locked} trackName={track.name} />
+      ))}
+    </Box>
+  );
+};
+
+const NEW_TRACK_DROP: TimelineLaneDropData = { kind: 'timeline-lane', trackId: null };
+
+const NewTrackDropZone = () => {
+  const { t } = useTranslation();
+  const { acceptsActiveDrag, isOver, setNodeRef } = useGalleryItemDroppable(acceptsTimelineDrag, {
+    data: NEW_TRACK_DROP,
+    id: 'timeline-new-track',
+  });
+  const isEmpty = useTimeline((state) => state.document.clips.length === 0);
+
+  return (
+    <Flex ref={setNodeRef} bg={isOver ? 'accent.subtle' : undefined} data-testid="timeline-new-track" h="14">
+      <Text
+        alignSelf="center"
+        color="fg.subtle"
+        fontSize="sm"
+        left="0"
+        position="sticky"
+        px="3"
+        visibility={acceptsActiveDrag || isEmpty ? 'visible' : 'hidden'}
+      >
+        {isEmpty && !acceptsActiveDrag ? t('widgets.timeline.empty') : t('widgets.timeline.newTrackDrop')}
+      </Text>
+    </Flex>
+  );
+};
