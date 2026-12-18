@@ -21,7 +21,7 @@ speeds are on each family's own page.
 
 How an unsupported file fails depends on the file. Some are not recognized at all and install as an unknown model, with
 the reason only in the server log: the Diffusers layout of LTX-2, Diffusers-named FLUX.3 single files that are not
-torchao exports, the GGUF builds of MiniMax H3, and llama.cpp GGUFs of Mistral Small 3's shape that declare scaled RoPE
+torchao exports, and llama.cpp GGUFs of Mistral Small 3's shape that declare scaled RoPE
 or an attention temperature, such as Devstral Small 2.
 Others are recognized by their layer names and fail, or misbehave, only when they load.
 
@@ -50,8 +50,8 @@ reader's error; if the file is incomplete or corrupt, download it again.
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | unsloth torchao build ✓, others R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (2.5 only) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
-| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 - **int8** means ComfyUI's `int8_convrot` (`int8_tensorwise`) builds; on NVIDIA GPUs, [int8 Compute](/configuration/optimization/int8-compute/)
   runs them on the int8 tensor cores. **int4** means their packed 4-bit counterparts, `convrot_w4a4` and

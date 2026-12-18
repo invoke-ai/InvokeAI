@@ -2057,6 +2057,15 @@ class Main_Diffusers_MiniMaxH3_Config(Diffusers_Config_Base, Main_Config_Base, C
         raise NotAMatchError("no transformer folder (`transformer/` or `transformer_ref/`)")
 
 
+def _unprefixed_gguf_keys(state_dict: dict[str | int, Any]) -> dict[str | int, Any]:
+    """A GGUF's keys without a ComfyUI `model.diffusion_model.` prefix, for the MiniMax H3 fingerprints.
+
+    Every H3 GGUF is refused, so prefixed builds must be recognized too or they install as unknown models. Safetensors
+    keep their exact keys: the loader reads only the unprefixed layout.
+    """
+    return {_strip_comfyui_key_prefix(k) if isinstance(k, str) else k: v for k, v in state_dict.items()}
+
+
 def _has_minimax_h3_keys(state_dict: dict[str | int, Any]) -> bool:
     """Fingerprint for MiniMax H3 single-file transformer checkpoints (remote-code key layout,
     as shipped by MiniMax's release and the Comfy-Org repacks, bf16 or int8 alike).
@@ -2098,11 +2107,14 @@ class Main_Checkpoint_MiniMaxH3_Config(Checkpoint_Config_Base, Main_Config_Base,
         raise_for_override_fields(cls, override_fields)
 
         state_dict = mod.load_state_dict()
-        if not _has_minimax_h3_keys(state_dict):
+        is_gguf = _has_ggml_tensors(state_dict)
+        if not _has_minimax_h3_keys(_unprefixed_gguf_keys(state_dict) if is_gguf else state_dict):
             raise NotAMatchError("state dict does not look like a MiniMax H3 transformer")
 
-        if _has_ggml_tensors(state_dict):
-            raise NotAMatchError("GGUF-quantized MiniMax H3 checkpoints are not supported yet")
+        if is_gguf:
+            raise InvalidMatchError(
+                "MiniMax H3 transformers are not supported in GGUF format. Install a .safetensors checkpoint instead."
+            )
 
         variant = MiniMaxH3VariantType(override_fields.pop("variant", None) or cls._get_variant(mod))
         pruned = "adaln_t_table" in state_dict
@@ -2308,11 +2320,14 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         raise_for_override_fields(cls, override_fields)
 
         state_dict = mod.load_state_dict()
-        if not _has_minimax_h3_image_keys(state_dict):
+        is_gguf = _has_ggml_tensors(state_dict)
+        if not _has_minimax_h3_image_keys(_unprefixed_gguf_keys(state_dict) if is_gguf else state_dict):
             raise NotAMatchError("state dict does not look like a MiniMax-H3-Image transformer")
 
-        if _has_ggml_tensors(state_dict):
-            raise NotAMatchError("GGUF-quantized MiniMax-H3-Image checkpoints are not supported yet")
+        if is_gguf:
+            raise InvalidMatchError(
+                f"MiniMax-H3-Image transformers are not supported in GGUF format. {_MINIMAX_H3_IMAGE_SUPPORTED}"
+            )
 
         # From here the file *is* this model, so a refusal is an `InvalidMatchError` the installer shows rather than a
         # fall-through to an unknown model.
