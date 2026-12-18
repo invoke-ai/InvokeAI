@@ -28,8 +28,8 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const triggerIds = useTooltipTriggerIds();
-  const canMoveUp = useTimeline((state) => isSameKindAt(state.document.tracks, track, -1));
-  const canMoveDown = useTimeline((state) => isSameKindAt(state.document.tracks, track, 1));
+  const index = useTimeline((state) => state.document.tracks.findIndex((candidate) => candidate.id === track.id));
+  const isLast = useTimeline((state) => state.document.tracks.at(-1)?.id === track.id);
   const name = { name: track.name };
 
   const toggleCollapsed = useCallback(() => store.toggleCollapsed(track.id), [store, track.id]);
@@ -39,8 +39,8 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
     (locked: boolean) => edit((doc) => updateTrack(doc, track.id, { locked })),
     [edit, track.id]
   );
-  const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, -1)), [edit, track.id]);
-  const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, 1)), [edit, track.id]);
+  const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, index - 1)), [edit, index, track.id]);
+  const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, index + 1)), [edit, index, track.id]);
 
   return (
     <HStack
@@ -67,14 +67,14 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
           <Menu.Positioner>
             <MenuContent minW="10rem">
               <MenuActionItem
-                disabled={!canMoveUp}
+                disabled={index <= 0}
                 icon={ArrowUpIcon}
                 label={t('widgets.timeline.moveUp')}
                 value="up"
                 onSelect={moveUp}
               />
               <MenuActionItem
-                disabled={!canMoveDown}
+                disabled={isLast}
                 icon={ArrowDownIcon}
                 label={t('widgets.timeline.moveDown')}
                 value="down"
@@ -137,9 +137,4 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
       />
     </HStack>
   );
-};
-
-const isSameKindAt = (tracks: readonly Track[], track: Track, direction: -1 | 1) => {
-  const index = tracks.findIndex((candidate) => candidate.id === track.id);
-  return tracks[index + direction]?.kind === track.kind;
 };

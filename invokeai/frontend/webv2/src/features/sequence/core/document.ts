@@ -56,7 +56,6 @@ const zSegment = z.object({
   ),
   id: zId,
   outOfDate: z.boolean(),
-  prompt: z.string().nullable(),
 });
 
 const zRegion = z.object({
@@ -127,12 +126,7 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     spans.set(trackId, [...(spans.get(trackId) ?? []), { end, id, start }]);
 
   claim(doc.id);
-  doc.tracks.forEach((track, index) => {
-    claim(track.id);
-    if (track.kind === 'video' && doc.tracks[index - 1]?.kind === 'audio') {
-      issues.push(`video track ${track.id} follows an audio track`);
-    }
-  });
+  doc.tracks.forEach((track) => claim(track.id));
 
   const linkGroups = new Map<string, Clip[]>();
   for (const clip of doc.clips) {

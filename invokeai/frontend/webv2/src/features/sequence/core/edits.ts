@@ -444,11 +444,19 @@ const nextTrackName = (doc: SequenceDocument, kind: TrackKind): string => {
   return `${prefix}${number}`;
 };
 
-/** Adds a track below the others of its kind, so video tracks stay above audio ones. */
-export const addTrack = (doc: SequenceDocument, kind: TrackKind, trackId = createItemId('track')): EditResult => {
-  const track: Track = { id: trackId, kind, locked: false, name: nextTrackName(doc, kind), off: false, solo: false };
+const defaultTrackIndex = (doc: SequenceDocument, kind: TrackKind): number => {
   const firstAudio = doc.tracks.findIndex((other) => other.kind === 'audio');
-  const at = kind === 'audio' || firstAudio < 0 ? doc.tracks.length : firstAudio;
+  return kind === 'audio' || firstAudio < 0 ? doc.tracks.length : firstAudio;
+};
+
+/** Adds a track at `at` in the track order; by default a video track goes above the first audio one, audio at the end. */
+export const addTrack = (
+  doc: SequenceDocument,
+  kind: TrackKind,
+  trackId = createItemId('track'),
+  at = defaultTrackIndex(doc, kind)
+): EditResult => {
+  const track: Track = { id: trackId, kind, locked: false, name: nextTrackName(doc, kind), off: false, solo: false };
   return commit(doc, { ...doc, tracks: [...doc.tracks.slice(0, at), track, ...doc.tracks.slice(at)] });
 };
 
@@ -465,21 +473,17 @@ export const updateTrack = (
       })
     : notFound(trackId);
 
-/** Swaps a track with its neighbour of the same kind. */
-export const moveTrack = (doc: SequenceDocument, trackId: string, direction: -1 | 1): EditResult => {
-  const index = doc.tracks.findIndex((track) => track.id === trackId);
-  if (index < 0) {
+/** Moves a track to `index` in the track order; video and audio tracks may be in any order. */
+export const moveTrack = (doc: SequenceDocument, trackId: string, index: number): EditResult => {
+  const track = doc.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) {
     return notFound(trackId);
   }
-  const neighbour = doc.tracks[index + direction];
-  if (neighbour?.kind !== doc.tracks[index]!.kind) {
-    return invalid(
-      `track ${trackId} has no ${direction < 0 ? 'previous' : 'next'} ${neighbour ? 'same-kind ' : ''}track`
-    );
+  if (!Number.isInteger(index) || index < 0 || index >= doc.tracks.length) {
+    return invalid(`track index ${index} is out of range`);
   }
-  const tracks = [...doc.tracks];
-  tracks[index + direction] = tracks[index]!;
-  tracks[index] = neighbour;
+  const tracks = doc.tracks.filter((other) => other.id !== trackId);
+  tracks.splice(index, 0, track);
   return commit(doc, { ...doc, tracks });
 };
 
