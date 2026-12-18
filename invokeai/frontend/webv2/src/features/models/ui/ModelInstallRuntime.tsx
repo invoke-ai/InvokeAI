@@ -5,6 +5,7 @@ import {
   refreshInstalls,
 } from '@features/models/data/installsStore';
 import { getModelsSnapshot, refreshModels } from '@features/models/data/modelsStore';
+import { refreshStartersIfLoaded } from '@features/models/data/startersStore';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getConnectionStatus, subscribeConnection } from '@platform/transport/connectionStore';
@@ -39,6 +40,7 @@ export const ModelInstallRuntime = () => {
 
       // Reconnect only refreshes previously read stores; install completions separately schedule refreshes for idle
       // stores.
+      refreshStartersIfLoaded();
       if (getModelsSnapshot().status !== 'idle') {
         void refreshModels();
       }

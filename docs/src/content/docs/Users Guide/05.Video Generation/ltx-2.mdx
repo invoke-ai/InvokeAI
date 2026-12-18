@@ -115,13 +115,13 @@ Both run on the single-pass canvases only. Guidance applies as usual on Dev; in 
 
 ## Installing LTX-2
 
-The **LTX 2.5** starter bundle installs the working set:
+In **Model Manager → Add Models**, choose **LTX-2.5 Dev** or **LTX-2.5 Distilled**, then select a build. Each int8 plan includes one transformer and two shared components.
 
-* **LTX-2.5 Dev Transformer (int8)** and **LTX-2.5 Distilled Transformer (int8)** (~18 GiB each) — single-file transformer builds. **One of these is the model you select in the Video panel**, and which one you pick decides the schedule.
+* **LTX-2.5 Dev Transformer (int8)** or **LTX-2.5 Distilled Transformer (int8)** (~18 GiB each) — single-file transformer builds. **Select the transformer in the Video panel** to set the schedule.
 * **LTX-2.5 Components** — the video VAE, audio VAE, vocoder, text connectors and the x2 latent upscaler, which go in the panel's **Model components** slot. The upscaler is what the two-stage presets need; a hand-assembled components folder without it fails when the refine pass begins, after the first pass has already run.
 * **LTX-2.5 Text Encoder (Gemma-4 12B, int8)** — the Lightricks-tuned Gemma-4 text tower, which goes in the **Gemma-4 encoder** slot. No LTX-2 model carries text-encoder weights, so this one is required rather than an override.
 
-Available separately in the starter models list:
+You can also choose a different build or install optional models separately.
 
 * **LTX-2.5 Distilled LoRA** (~8.9 GB) — the [fast path](#the-distilled-lora-fast-path-on-dev) for the Dev transformer. Not needed if you use the Distilled transformer.
 * **LTX-2.5 Dev Transformer (bf16)** (~38 GB) and **LTX-2.5 Text Encoder (Gemma-4 12B, bf16)** (~24 GB) — unquantized builds, for a 48 GB+ card or partial loading.

@@ -1,3 +1,5 @@
+import { getStarterGenerateSettings } from '@features/generation/settings';
+import { getModelsSnapshot, getStartersSnapshot, resolveStarterPreset } from '@features/models';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { areArraysEqual } from '@platform/state/selectors';
 import { useNavigate } from '@tanstack/react-router';
@@ -29,6 +31,22 @@ const HydratedSessionController = ({ search }: { search: WorkbenchSearch }) => {
       if (intent) {
         commands.layout.applyPreset(intent.presetId);
         commands.generation.setSource(intent.sourceId);
+        if (intent.id === 'generate' && search.starter) {
+          const { models, modelsByKey } = getModelsSnapshot();
+          const preset = resolveStarterPreset(search.starter, getStartersSnapshot().response, modelsByKey);
+          const settings = preset && getStarterGenerateSettings(preset, models);
+          if (settings) {
+            commands.generation.setSettings(settings);
+          } else {
+            commands.notifications.add({
+              kind: 'error',
+              title: t('models.launchpad.catalogUnavailable'),
+              titleKey: 'models.launchpad.catalogUnavailable',
+              message: t('models.launchpad.cannotApply'),
+              messageKey: 'models.launchpad.cannotApply',
+            });
+          }
+        }
       }
 
       void navigate({ replace: true, search: {}, to: '/app' });
@@ -88,7 +106,7 @@ export const WorkbenchSessionController = ({ search }: { search: WorkbenchSearch
 
   return (
     <HydratedSessionController
-      key={`${search.new === true}:${search.project ?? ''}:${search.intent ?? ''}`}
+      key={`${search.new === true}:${search.project ?? ''}:${search.intent ?? ''}:${search.starter ?? ''}`}
       search={search}
     />
   );

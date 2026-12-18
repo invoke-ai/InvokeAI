@@ -552,3 +552,9 @@ def test_select_multiple_plain_subfolders_unchanged(minimax_h3_test_files: list[
             "MiniMax-H3/tokenizer/vocab.json",
         ]
     }
+
+
+def test_catalog_gguf_path_selects_only_that_build() -> None:
+    selected = Path("LTX-2.5-GGUF/dev/ltx-2.5-22b-dev-transformer-Q4_K_M.gguf")
+    files = [selected, Path("LTX-2.5-GGUF/dev/ltx-2.5-22b-dev-transformer-Q8_0.gguf")]
+    assert filter_files(files, subfolder=selected.relative_to("LTX-2.5-GGUF")) == [selected]

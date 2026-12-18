@@ -23,13 +23,13 @@ export const InstallOptions = ({
   onSetFp8Storage: (fp8Storage: boolean) => void;
   onSetInplace?: (inplace: boolean) => void;
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTranslation('catalog');
   // A tooltip describes its trigger, the label; the focusable input needs the same text to be announced.
   const fp8StorageDescriptionId = useId();
   const inplaceLockedDescriptionId = useId();
 
   return (
-    <HStack gap="3">
+    <HStack columnGap="4" rowGap="2" wrap="wrap">
       {inplace === undefined || onSetInplace === undefined ? null : (
         <>
           <Tooltip content={t('models.installInPlaceLockedTooltip')} disabled={!inplaceLocked}>
@@ -42,7 +42,7 @@ export const InstallOptions = ({
             >
               <Checkbox.HiddenInput aria-describedby={inplaceLocked ? inplaceLockedDescriptionId : undefined} />
               <Checkbox.Control />
-              <Checkbox.Label fontSize="xs">{t('models.installInPlace')}</Checkbox.Label>
+              <Checkbox.Label fontSize="md">{t('models.installInPlace')}</Checkbox.Label>
             </Checkbox.Root>
           </Tooltip>
           {inplaceLocked ? (
@@ -59,7 +59,7 @@ export const InstallOptions = ({
         >
           <Checkbox.HiddenInput aria-describedby={fp8StorageDescriptionId} />
           <Checkbox.Control />
-          <Checkbox.Label fontSize="xs">{t('models.installFp8Storage')}</Checkbox.Label>
+          <Checkbox.Label fontSize="md">{t('models.installFp8Storage')}</Checkbox.Label>
         </Checkbox.Root>
       </Tooltip>
       <VisuallyHidden id={fp8StorageDescriptionId}>{t('models.installFp8StorageTooltip')}</VisuallyHidden>

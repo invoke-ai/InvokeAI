@@ -194,8 +194,10 @@ export const getHuggingFaceModels = (repo: string, signal?: AbortSignal): Promis
     signal,
   });
 
-export const getStarterModels = (signal?: AbortSignal): Promise<StarterModelResponse> =>
-  requestJson<StarterModelResponse>(`${MODELS_BASE}/starter_models`, { signal });
+export const getStarterModels = (signal?: AbortSignal, device?: string | null): Promise<StarterModelResponse> => {
+  const search = device ? `?device=${encodeURIComponent(device)}` : '';
+  return requestJson<StarterModelResponse>(`${MODELS_BASE}/starter_models${search}`, { signal });
+};
 
 export const getHFTokenStatus = (signal?: AbortSignal): Promise<HFTokenStatus> =>
   requestJson<HFTokenStatus>(`${MODELS_BASE}/hf_login`, { signal });

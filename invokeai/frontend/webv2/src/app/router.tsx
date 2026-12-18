@@ -387,6 +387,12 @@ const workbenchRoute = createRoute({
     // Preload the editor during the session peek; the module loader deduplicates the lazy-route import.
     void import('./WorkbenchApp');
 
+    if (cause === 'enter' && search.new && search.intent === 'generate' && search.starter) {
+      // Model defaults and companion compatibility depend on the server's architecture table.
+      const { ensureArchitectureCapabilitiesLoaded } = await import('@features/models/architecturesStore');
+      await ensureArchitectureCapabilitiesLoaded();
+    }
+
     // Only entries: search changes can precede autosave, and hover preloads must not fetch the session.
     if (cause !== 'enter' || search.project || search.new || startupRedirects.takeOpenSessionProof()) {
       return;
@@ -402,6 +408,7 @@ const workbenchRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: '/app',
   validateSearch: (search: Record<string, unknown>): WorkbenchSearch => ({
+    starter: typeof search.starter === 'string' ? search.starter : undefined,
     intent: isLaunchpadIntentId(search.intent) ? search.intent : undefined,
     new: search.new === true || search.new === 'true' || search.new === 1 ? true : undefined,
     project: typeof search.project === 'string' && search.project.length > 0 ? search.project : undefined,

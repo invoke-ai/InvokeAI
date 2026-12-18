@@ -13,7 +13,7 @@ import { getApiErrorMessage } from '@platform/transport/http';
 
 import { listModelInstalls } from './api';
 import { refreshModels } from './modelsStore';
-import { refreshStartersIfLoaded } from './startersStore';
+import { invalidateStarterPlan, refreshStartersIfLoaded } from './startersStore';
 
 /** REST owns install jobs; progress subscribes per job to limit renders. */
 
@@ -60,6 +60,26 @@ export const getInstallSourceLabel = (source: unknown): string => {
   }
 
   return 'model';
+};
+
+/** The `source` string the install endpoint accepts, so a settled job can be resubmitted as-is. */
+export const getInstallJobSourceString = (job: ModelInstallJob): string => {
+  const { source } = job;
+
+  if (typeof source === 'string') {
+    return source;
+  }
+
+  switch (source.type) {
+    case 'hf':
+      return `${source.repo_id ?? ''}${source.variant ? `:${source.variant}` : ''}${
+        source.subfolder ? `::${source.subfolder}` : ''
+      }`;
+    case 'external':
+      return `external://${source.provider_id ?? ''}/${source.provider_model_id ?? ''}`;
+    default:
+      return getInstallSourceLabel(source);
+  }
 };
 
 const REFRESH_COALESCE_MS = 250;
@@ -205,7 +225,12 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
           }
         }
 
-        const { dismissedJobIds } = store.getSnapshot();
+        // An action or list refresh may learn a completion before its socket notification.
+        const { dismissedJobIds, jobs: previous } = store.getSnapshot();
+        const unfinished = new Set(previous.filter((job) => job.status !== 'completed').map((job) => job.id));
+        if (reconciledJobs.some((job) => job.status === 'completed' && unfinished.has(job.id))) {
+          scheduleCatalogRefresh();
+        }
         const retainedDismissed = [...dismissedJobIds].filter((jobId) => activeJobIds.has(jobId));
 
         store.patchSnapshot({
@@ -255,6 +280,7 @@ const scheduleRefresh = (): void => {
 
 /** Coalesce install-completion bursts into one library/starter revalidation. */
 const scheduleCatalogRefresh = (): void => {
+  invalidateStarterPlan();
   if (catalogRefreshTimer !== null) {
     return;
   }
@@ -298,6 +324,9 @@ const projectJobStatus = (jobId: number, status: ModelInstallStatus): void => {
 
 /** Replace one job with a backend action result (e.g. pause/resume), newer than any list request in flight. */
 export const replaceInstallJob = (job: ModelInstallJob): void => {
+  if (job.status === 'completed') {
+    scheduleCatalogRefresh();
+  }
   fenceJobStatus(job.id, job.status);
   patchJob(job);
 };
@@ -349,6 +378,9 @@ export const addInstallJob = (job: ModelInstallJob): void => {
   }
 
   const added = fence === undefined || fence.status === job.status ? job : { ...job, status: fence.status };
+  if (added.status === 'completed' && !fence) {
+    scheduleCatalogRefresh();
+  }
   store.patchSnapshot({ jobs: [added, ...store.getSnapshot().jobs], status: 'loaded' });
 };
 
@@ -483,6 +515,10 @@ export const handleModelInstallSocketEvent = (
     return;
   }
 
+  if (event === 'model_install_complete') {
+    scheduleCatalogRefresh();
+  }
+
   // Fence the implied status against older list responses; the refresh fills fields events omit.
   projectJobStatus(data.id, EVENT_STATUS[event]);
 
@@ -500,7 +536,6 @@ export const handleModelInstallSocketEvent = (
       modelName: data.config?.name ?? null,
       source: getInstallSourceLabel(data.source),
     });
-    scheduleCatalogRefresh();
   } else if (event === 'model_install_error') {
     recordOutcome({
       error: data.error ?? data.error_type ?? 'Unknown install error.',

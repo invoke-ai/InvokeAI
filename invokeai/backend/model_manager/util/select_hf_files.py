@@ -58,7 +58,7 @@ def filter_files(
     # if the subfolder is a single file, then bypass the selection and just return it
     if len(filter_subfolders) == 1:
         sf = filter_subfolders[0]
-        if sf.suffix in [".safetensors", ".bin", ".onnx", ".xml", ".pth", ".pt", ".ckpt", ".msgpack"]:
+        if sf.suffix in [".safetensors", ".bin", ".onnx", ".xml", ".pth", ".pt", ".ckpt", ".msgpack", ".gguf"]:
             return [root / sf]
 
     # In a multi-entry list, entries that name a repo file exactly are explicit requests for that

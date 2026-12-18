@@ -2,6 +2,7 @@
 import { Icon, Menu, Portal } from '@chakra-ui/react';
 import { emptyModelCache } from '@features/models/data/api';
 import { getModelsSnapshot, refreshModels } from '@features/models/data/modelsStore';
+import { refreshStartersIfLoaded } from '@features/models/data/startersStore';
 import { OrphanedModelsDialog } from '@features/models/ui/library/OrphanedModelsDialog';
 import { useNotify } from '@features/models/ui/useModelsNotify';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
@@ -41,6 +42,7 @@ export const MaintenanceMenu = () => {
   const handleRefresh = () =>
     runRefresh(
       async (owner) => {
+        refreshStartersIfLoaded();
         await refreshModels(owner);
 
         assertAccountScopeCurrent(owner);

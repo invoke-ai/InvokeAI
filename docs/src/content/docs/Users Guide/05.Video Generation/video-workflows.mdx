@@ -22,7 +22,7 @@ Video generation is a prototype feature. These workflows and the models behind t
 
 ## Before you start
 
-**1. Install the video models.** Open the **Model Manager** and install a starter bundle: **Wan 2.2**, **MiniMax H3**, and/or **LTX 2.5**. The [Video Generation guide explains the bundles and what fits your GPU](/users-guide/video-generation/introduction/#the-models).
+**1. Install the video models.** Open **Model Manager → Add Models** and choose the **Wan 2.2**, **MiniMax H3** or **LTX-2.5** model your workflow uses. The [Video Generation guide explains the options and what fits your GPU](/users-guide/video-generation/introduction/#the-models).
 
 **2. You'll select models when you open a workflow.** The shipped workflows come with their model slots **left empty on purpose** — every InvokeAI install stores models a little differently, so a workflow can't point at yours automatically. When you open one, look at its **Notes** panel (the note icon in the workflow editor): it lists exactly which model to pick in each slot. Drop those in once and you're set.
 
@@ -155,7 +155,7 @@ One model family, six workflows, every conditioning mode — and every output is
 </CardGrid>
 
 :::note[Selecting the H3 models]
-The H3 workflows use the **MiniMax H3 Model Loader**, which takes three selections from the **MiniMax H3** starter bundle: the **MiniMax H3 Components** install as the main model, plus the single-file **FL2VA Transformer (int8, pruned)** and **Text Encoder (int8)** in its override fields. Each workflow's **Notes** panel lists them. H3 is the heaviest local video option — see [the hardware notes](/users-guide/video-generation/minimax-h3/#installing-minimax-h3).
+The H3 workflows use the **MiniMax H3 Model Loader**. Install **MiniMax H3 FL2VA** and select **MiniMax H3 Components** as the main model, plus **FL2VA Transformer (int8, pruned)** and **Text Encoder (int8)** in its override fields. Each workflow's **Notes** panel lists them. H3 is the heaviest local video option — see [the hardware notes](/users-guide/video-generation/minimax-h3/#installing-minimax-h3).
 :::
 
 :::caution[License restrictions]

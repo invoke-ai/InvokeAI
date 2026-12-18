@@ -96,26 +96,6 @@ export const isActiveRowStatus = (status: InstallRowStatus): status is 'download
 export const isSettledRowStatus = (status: InstallRowStatus): boolean =>
   status === 'installed' || status === 'failed' || status === 'unauthorized' || status === 'cancelled';
 
-/** The `source` string the install endpoint accepts, so a settled job can be resubmitted as-is. */
-export const getInstallJobSourceString = (job: ModelInstallJob): string => {
-  const { source } = job;
-
-  if (typeof source === 'string') {
-    return source;
-  }
-
-  switch (source.type) {
-    case 'hf':
-      return `${source.repo_id ?? ''}${source.variant ? `:${source.variant}` : ''}${
-        source.subfolder ? `::${source.subfolder}` : ''
-      }`;
-    case 'external':
-      return `external://${source.provider_id ?? ''}/${source.provider_model_id ?? ''}`;
-    default:
-      return getInstallSourceLabel(source);
-  }
-};
-
 const lastSegment = (value: string): string => value.split(/[\\/]/).filter(Boolean).at(-1) ?? value;
 
 /** Where the model comes from: repo id (with subfolder), URL, or path. */

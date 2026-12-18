@@ -22,6 +22,8 @@ it('loads cold namespaces only on demand under the deployment prefix with Englis
     'fr.metadata.json': {},
     'en.fonts.json': { fonts: { title: 'Fonts' } },
     'fr.fonts.json': {},
+    'en.catalog.json': { models: { catalog: { family: 'Family' } } },
+    'fr.catalog.json': {},
   };
   const request = vi.fn((input: RequestInfo | URL) => {
     const url = new URL(String(input));
@@ -55,5 +57,14 @@ it('loads cold namespaces only on demand under the deployment prefix with Englis
   expect(request.mock.calls.slice(-2).map(([url]) => new URL(String(url)).pathname)).toEqual([
     '/studio/locales/fr.fonts.json',
     '/studio/locales/en.fonts.json',
+  ]);
+
+  await i18n.loadNamespaces('catalog');
+  const catalog = i18n.getFixedT('fr', 'catalog');
+  expect(catalog('models.catalog.family')).toBe('Family');
+  expect(catalog('common.copy')).toBe('Copier');
+  expect(request.mock.calls.slice(-2).map(([url]) => new URL(String(url)).pathname)).toEqual([
+    '/studio/locales/fr.catalog.json',
+    '/studio/locales/en.catalog.json',
   ]);
 });

@@ -109,6 +109,12 @@ test('cold namespaces load separately in production and development, preserving 
   const translations = {
     common: { retry: 'Retry' },
     fonts: { title: 'Fonts 🎨' },
+    models: {
+      starter: { firstImage: 'Make your first image' },
+      catalog: { family: 'Family' },
+      importPanel: { file: 'Local file…' },
+      installFp8StorageTooltip: 'Store weights in FP8',
+    },
     widgets: { preview: { details: 'Details', metadataLabels: { control_layers: 'Control layers 🎨' } } },
   };
   await writeFile(resolve(projectRoot, 'public/locales/en.json'), JSON.stringify(translations));
@@ -116,6 +122,7 @@ test('cold namespaces load separately in production and development, preserving 
   await buildFixture(projectRoot);
   assert.deepEqual(JSON.parse(await readFile(resolve(projectRoot, 'dist/locales/en.json'), 'utf8')), {
     common: translations.common,
+    models: { starter: translations.models.starter },
     widgets: { preview: { details: 'Details' } },
   });
   assert.deepEqual(JSON.parse(await readFile(resolve(projectRoot, 'dist/locales/en.fonts.json'), 'utf8')), {
@@ -126,6 +133,19 @@ test('cold namespaces load separately in production and development, preserving 
     widgets: { preview: { metadataLabels: translations.widgets.preview.metadataLabels } },
   });
   assert.deepEqual(JSON.parse(await readFile(resolve(projectRoot, 'dist/locales/fr.metadata.json'), 'utf8')), {});
+  assert.deepEqual(JSON.parse(await readFile(resolve(projectRoot, 'dist/locales/en.catalog.json'), 'utf8')), {
+    models: {
+      catalog: translations.models.catalog,
+      importPanel: translations.models.importPanel,
+      installFp8StorageTooltip: translations.models.installFp8StorageTooltip,
+    },
+  });
+  assert.deepEqual(JSON.parse(await readFile(resolve(projectRoot, 'dist/locales/fr.catalog.json'), 'utf8')), {});
+  const { define } = await localeAssetsPlugin({ projectRoot }).config();
+  assert.deepEqual(JSON.parse(JSON.parse(define['import.meta.env.LOCALE_AVAILABILITY'])), {
+    en: { translated: 6, ready: true },
+    fr: { translated: 1 },
+  });
   const originalVersion = await readBuiltLocaleVersion(projectRoot);
   const originalRoot = await readFile(resolve(projectRoot, 'dist/locales/en.json'), 'utf8');
   translations.widgets.preview.metadataLabels.control_layers = 'Control adapters';
@@ -145,7 +165,15 @@ test('cold namespaces load separately in production and development, preserving 
   try {
     await server.listen();
     const origin = server.resolvedUrls.local[0];
-    for (const filename of ['en.json', 'en.fonts.json', 'fr.fonts.json', 'en.metadata.json', 'fr.metadata.json']) {
+    for (const filename of [
+      'en.json',
+      'en.fonts.json',
+      'fr.fonts.json',
+      'en.metadata.json',
+      'fr.metadata.json',
+      'en.catalog.json',
+      'fr.catalog.json',
+    ]) {
       // Versioned like the client's requests.
       const response = await fetch(new URL(`locales/${filename}?v=0123456789ab`, origin));
       assert.equal(response.status, 200);

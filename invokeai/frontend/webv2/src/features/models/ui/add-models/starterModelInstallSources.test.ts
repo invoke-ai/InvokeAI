@@ -1,10 +1,10 @@
-import type { StarterModel, StarterModelBundle } from '@features/models/core/types';
+import type { StarterModel, StarterBuild } from '@features/models/core/types';
 
 import { describe, expect, it } from 'vitest';
 
 import type { StarterInstallSource } from './starterModelInstallSources';
 
-import { getStarterBundleInstallSources, getStarterModelInstallSources } from './starterModelInstallSources';
+import { getPlanInstallSources, getStarterModelInstallSources } from './starterModelInstallSources';
 
 const model = (source: string, overrides: Partial<StarterModel> = {}): StarterModel => ({
   base: 'sdxl',
@@ -60,23 +60,33 @@ describe('starter model install sources', () => {
     ]);
   });
 
-  it('skips dependency sources already visible in the opened bundle', () => {
-    const sources = getStarterModelInstallSources(model('main', { dependencies: [model('vae'), model('encoder')] }), {
-      dependencySourcesToSkip: new Set(['vae']),
-    });
-
-    expect(sourcesOf(sources)).toEqual(['encoder', 'main']);
-  });
-
-  it('deduplicates sources across bundle models', () => {
-    const bundle: StarterModelBundle = {
-      models: [
-        model('main-a', { dependencies: [model('shared-vae')] }),
-        model('main-b', { dependencies: [model('shared-vae')] }),
+  it('uses resolved reuse over stale starter flags and applies FP8 only to the primary model', () => {
+    const bySource = new Map(['main', 'encoder', 'vae'].map((source) => [source, model(source)]));
+    const build: StarterBuild = {
+      source: 'main',
+      label: 'Full',
+      meaning: '',
+      fit: 'fits',
+      estimated: true,
+      reason: null,
+      gated: false,
+      download_bytes: 5,
+      memory_bytes: 5,
+      files: [
+        { source: 'main', role: 'Model', size_bytes: 3, installed_key: null },
+        { source: 'encoder', role: 'Text encoder', size_bytes: 2, installed_key: null },
+        { source: 'vae', role: 'VAE', size_bytes: 1, installed_key: 'shared-key' },
       ],
-      name: 'Bundle',
     };
-
-    expect(sourcesOf(getStarterBundleInstallSources(bundle))).toEqual(['shared-vae', 'main-a', 'main-b']);
+    const requests = getPlanInstallSources(build, bySource, true)!;
+    expect(sourcesOf(requests)).toEqual(['encoder', 'main']);
+    expect(requests.map((request) => request.config.default_settings)).toEqual([undefined, { fp8_storage: true }]);
+    build.files[0]!.installed_key = 'main-key';
+    expect(sourcesOf(getPlanInstallSources(build, bySource, false)!)).toEqual(['encoder']);
+    build.files[1]!.missing_key = 'registered-without-weights';
+    expect(getPlanInstallSources(build, bySource, false)).toBeNull();
+    build.files[1]!.missing_key = null;
+    bySource.delete('encoder');
+    expect(getPlanInstallSources(build, bySource, false)).toBeNull();
   });
 });

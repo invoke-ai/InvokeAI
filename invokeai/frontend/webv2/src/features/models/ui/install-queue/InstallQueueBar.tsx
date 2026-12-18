@@ -261,7 +261,12 @@ export const InstallQueueBar = () => {
         restoreTooltip={t('models.restoreQueueTooltip')}
         title={t('models.installQueue')}
         onClearFinished={handlePrune}
-        onExpandedChange={setQueueExpanded}
+        onExpandedChange={(expanded) => {
+          setQueueExpanded(expanded);
+          if (!expanded) {
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-install-queue-trigger]')?.focus());
+          }
+        }}
         onMaximizedChange={setQueueMaximized}
       >
         <InstallQueueTable error={error} rows={rows} status={status} />

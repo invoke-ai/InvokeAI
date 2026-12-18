@@ -1,30 +1,17 @@
 ---
 /*
- * The Model Manager (`invokeai/frontend/webv2/src/features/models/ui/ModelManagerView.tsx`) as an annotated app
- * sketch, on its Add Models tab with one starter bundle chosen. Text is drawn as skeleton bars, so the sketch needs no
- * translation; the callouts passed as children name the controls.
- *
- * Layout follows the app at roughly 1 stage unit per pixel of a narrow window: the library column
- * (`manager/LibraryColumn.tsx`) with its header and maintenance menu, search and filter bar, select-all bar and model
- * rows (cover, name, base and format badges, size); the detail pane (`manager/DetailPane.tsx`) with its three tabs;
- * the Add Models view (`add-models/AddModelsView.tsx`): the search-or-add field, the models-folder scan row, the
- * bundle chips with the starter filter menu, the selected bundle's Install bundle bar and starter rows with Install
- * buttons or an Installed badge; and the collapsed install queue (`install-queue/InstallQueueBar.tsx`) under the
- * detail pane.
+ * The Model Manager on Add Models. Skeleton bars leave the labels to the translated callouts.
+ * Measurements match the library, hardware and queue strip, import field, first image setup and catalog.
  */
 import Box from '@lucide/astro/icons/box';
 import Check from '@lucide/astro/icons/check';
-import ChevronUp from '@lucide/astro/icons/chevron-up';
+import ChevronDown from '@lucide/astro/icons/chevron-down';
 import Download from '@lucide/astro/icons/download';
 import Ellipsis from '@lucide/astro/icons/ellipsis';
-import Folder from '@lucide/astro/icons/folder';
-import FolderSearch from '@lucide/astro/icons/folder-search';
 import KeyRound from '@lucide/astro/icons/key-round';
-import Pause from '@lucide/astro/icons/pause';
 import Plus from '@lucide/astro/icons/plus';
 import Search from '@lucide/astro/icons/search';
 import SlidersHorizontal from '@lucide/astro/icons/sliders-horizontal';
-import X from '@lucide/astro/icons/x';
 import { Image } from 'astro:assets';
 
 import landscape from '../../../assets/whats-new-landscape.webp';
@@ -58,20 +45,17 @@ const libraryRowTop = (index: number) => 98 + index * 46;
 const left = LIBRARY + 12;
 const right = WIDTH - 12;
 const chips = [
-  { w: 18, count: 14 },
+  { w: 28, count: 14, selected: true },
   { w: 30, count: 10 },
-  { w: 24, count: 10 },
-  { w: 30, count: 12, selected: true },
+  { w: 42, count: 12 },
   { w: 34, count: 8 },
 ];
 const starterRows = [
   { name: 112, description: 220, installed: false },
   { name: 86, description: 196, installed: true },
   { name: 128, description: 236, installed: false },
-  { name: 74, description: 180, installed: false },
 ];
-const starterRowTop = (index: number) => 166 + index * 46;
-const QUEUE_TOP = 356;
+const starterRowTop = (index: number) => 238 + index * 54;
 ---
 
 <Annotated label={label} width={WIDTH} height={HEIGHT}>
@@ -123,41 +107,56 @@ const QUEUE_TOP = 356;
       </div>
       <div class="wn-abs row tab" style={box(416, 0, 52, 34)}><KeyRound /><i class="sk" style={sk(34)}></i></div>
 
-      <!-- Search or add -->
-      <div class="wn-abs field field--large" style={box(left, 46, 364, 26)}>
-        <Search /><i class="sk" style={sk(220)}></i>
+      <!-- Runs on and Queue -->
+      <div class="wn-abs row rule" style={`${box(left, 38, right - left, 32)}; border-bottom-width: 1px`}>
+        <i class="sk sk--strong" style={sk(42)}></i><ChevronDown />
+        <i class="sk" style={sk(106)}></i><i class="sk" style={sk(54)}></i>
+        <i class="spacer"></i><Download /><i class="sk sk--strong" style={sk(54)}></i>
       </div>
 
-      <!-- Models folder scan -->
-      <div class="wn-abs row outline-button" style={box(left, 80, 98, 20)}>
-        <FolderSearch /><i class="sk" style={sk(62)}></i>
+      <!-- Search and Import -->
+      <div class="wn-abs field field--large" style={box(left, 78, 316, 24)}>
+        <Search /><i class="sk" style={sk(210)}></i>
       </div>
-      <i class="wn-abs sk sk--mono" style={box(left + 106, 88, 120, 3.5)}></i>
+      <div class="wn-abs row outline-button" style={box(right - 68, 78, 68, 24)}>
+        <i class="sk sk--strong" style={sk(32)}></i><ChevronDown />
+      </div>
 
-      <!-- Bundle chips and the starter filter menu -->
-      <div class="wn-abs row chips" style={box(left, 108, 320, 22)}>
+      <!-- First image setup -->
+      <div class="wn-abs setup" style={box(left, 110, right - left, 60)}></div>
+      <i class="wn-abs sk sk--strong" style={box(left + 10, 120, 80, 4)}></i>
+      <div class="wn-abs row" style={box(left + 10, 132, right - left - 20, 28)}>
+        <div class="body">
+          <i class="sk sk--title" style={sk(146)}></i>
+          <i class="sk" style={sk(182)}></i>
+        </div>
+        <span class="row outline-button"><i class="sk" style={sk(36)}></i><ChevronDown /></span>
+        <span class="row outline-button install"><i class="sk" style={sk(54)}></i></span>
+      </div>
+
+      <!-- Catalog scopes and filters -->
+      <div class="wn-abs row chips" style={box(left, 178, right - left, 22)}>
         {
           chips.map(({ w, count, selected }) => (
             <span class:list={['row chip', { 'chip--selected': selected }]}>
-              <Folder />
               <i class="sk" style={sk(w)} />
               <span class="count">{count}</span>
             </span>
           ))
         }
       </div>
-      <div class="wn-abs icon-button" style={box(right - 22, 108, 22, 22)}><SlidersHorizontal /></div>
-
-      <!-- Selected bundle bar -->
-      <i class="wn-abs sk" style={box(left, 146, 150, 3.5)}></i>
-      <div class="wn-abs row outline-button" style={box(right - 80, 138, 80, 20)}>
-        <Download /><i class="sk sk--strong" style={sk(48)}></i>
+      <div class="wn-abs row" style={box(left, 206, right - left, 22)}>
+        {[36, 26, 32].map((width) => (
+          <span class="row outline-button"><i class="sk" style={sk(width)}></i><ChevronDown /></span>
+        ))}
+        <i class="spacer"></i>
+        <span class="row outline-button"><i class="sk" style={sk(54)}></i><ChevronDown /></span>
       </div>
 
       <!-- Starter rows -->
       {
         starterRows.map(({ name, description, installed }, index) => (
-          <div class="wn-abs row starter-row" style={box(left, starterRowTop(index), right - left, 46)}>
+          <div class="wn-abs row starter-row" style={box(left, starterRowTop(index), right - left, 54)}>
             <span class="body">
               <span class="row">
                 <i class="sk sk--strong" style={sk(name)} />
@@ -177,23 +176,13 @@ const QUEUE_TOP = 356;
               </span>
             ) : (
               <span class="row outline-button">
-                <Download />
-                <i class="sk sk--strong" style={sk(26)} />
+                <i class="sk sk--strong" style={sk(32)} />
+                <ChevronDown />
               </span>
             )}
           </div>
         ))
       }
-
-      <!-- Install queue, collapsed -->
-      <div class="wn-abs rule queue" style={`${box(LIBRARY, QUEUE_TOP, WIDTH - LIBRARY, HEIGHT - QUEUE_TOP)}; border-top-width: 1px`}></div>
-      <div class="wn-abs row queue-row" style={box(left, QUEUE_TOP, right - left, HEIGHT - QUEUE_TOP)}>
-        <ChevronUp /><i class="sk sk--title" style={sk(62)}></i>
-        <i class="sk" style={sk(70)}></i>
-        <span class="progress"><span></span></span>
-        <i class="spacer"></i>
-        <Pause /><X />
-      </div>
     </div>
   </Fragment>
   <slot />
@@ -254,16 +243,6 @@ const QUEUE_TOP = 356;
     background-color: color-mix(in oklab, var(--wn-strong) 55%, transparent);
   }
 
-  .sk--mono {
-    border-radius: 0;
-    background-image: repeating-linear-gradient(
-      90deg,
-      var(--wn-faint) 0 calc(var(--u) * 5),
-      transparent 0 calc(var(--u) * 6)
-    );
-    background-color: transparent;
-  }
-
   .field {
     --i: 8;
     display: flex;
@@ -292,8 +271,23 @@ const QUEUE_TOP = 356;
     border-color: transparent;
   }
 
+  .setup {
+    border: 1px solid color-mix(in oklab, var(--docs-accent) 45%, transparent);
+    border-radius: calc(var(--u) * 5);
+    background-color: color-mix(in oklab, var(--docs-accent) 8%, transparent);
+  }
+
+  .install {
+    background-color: var(--docs-accent);
+
+    .sk {
+      background-color: var(--wn-panel);
+    }
+  }
+
   .outline-button {
     --i: 8;
+    height: calc(var(--u) * 20);
     gap: calc(var(--u) * 5);
     justify-content: center;
     padding-inline: calc(var(--u) * 7);
@@ -434,7 +428,21 @@ const QUEUE_TOP = 356;
       gap: calc(var(--u) * 4);
     }
 
-    .outline-button {
+    .setup {
+    border: 1px solid color-mix(in oklab, var(--docs-accent) 45%, transparent);
+    border-radius: calc(var(--u) * 5);
+    background-color: color-mix(in oklab, var(--docs-accent) 8%, transparent);
+  }
+
+  .install {
+    background-color: var(--docs-accent);
+
+    .sk {
+      background-color: var(--wn-panel);
+    }
+  }
+
+  .outline-button {
       height: calc(var(--u) * 20);
     }
   }
@@ -450,29 +458,6 @@ const QUEUE_TOP = 356;
 
     .sk {
       background-color: oklch(65% 0.14 150 / 0.7);
-    }
-  }
-
-  .queue-row {
-    --i: 9;
-    gap: calc(var(--u) * 8);
-    color: var(--wn-strong);
-  }
-
-  .progress {
-    display: block;
-    flex: none;
-    overflow: hidden;
-    width: calc(var(--u) * 100);
-    height: calc(var(--u) * 4);
-    border-radius: calc(var(--u) * 2);
-    background-color: var(--wn-raised);
-
-    span {
-      display: block;
-      width: 62%;
-      height: 100%;
-      background-color: var(--docs-accent);
     }
   }
 </style>
