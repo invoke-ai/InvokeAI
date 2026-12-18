@@ -65,6 +65,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     iter_weight_scale_pairs,
 )
 from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
+from invokeai.backend.quantization.nvfp4_matmul import can_use_nvfp4_matmul, nvfp4_native_linear
 from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 NVFP4_FORMAT = "nvfp4"
@@ -202,6 +203,30 @@ class NVFP4Linear(DequantizingLinear):
             self.register_buffer("bias", bias)
         else:
             self.bias = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Dispatch per forward: native NVFP4 compute where it is enabled and eligible, the decode path
+        everywhere else.
+
+        The decision is :mod:`invokeai.backend.quantization.nvfp4_matmul`'s:
+        :func:`~invokeai.backend.quantization.nvfp4_matmul.can_use_nvfp4_matmul` consults
+        ``nvfp4_compute``, the torch build gate and the device capability -- all cached, all explained
+        once -- then the per-forward checks; an ineligible call delegates to
+        :meth:`DequantizingLinear.forward`, which decodes to the compute dtype, multiplies and drops the
+        temporary. On every configuration this branch ships the gates reject (the torch 2.13 build
+        gate; no Blackwell GPU here), so the decode fallback runs; native execution is UNVERIFIED on
+        this branch and its ``scaled_mm`` launch body lands with M07.
+        """
+        if not can_use_nvfp4_matmul(x, self.in_features):
+            return super().forward(x)
+        return nvfp4_native_linear(
+            x,
+            self.weight,
+            self.weight_scale,
+            self.weight_scale_2,
+            self.bias,
+            fallback=functools.partial(DequantizingLinear.forward, self),
+        )
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
