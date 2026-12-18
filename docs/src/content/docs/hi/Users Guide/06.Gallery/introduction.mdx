@@ -86,7 +86,7 @@ Search, starred filter और sort order चुने गए board और मौ
 
 नतीजों को तारीख से सीमित करने के लिए, एक date token जोड़ें। Search field में **?** बटन syntax दिखाता है:
 
-<Image src={searchHelp} alt="Search syntax help, जिसमें उदाहरणों के साथ from:, to: और date: tokens सूचीबद्ध हैं।" width={420} />
+<Image src={searchHelp} alt="Search syntax की मदद में तारीख और semantic filters के उदाहरण हैं। Search field में semantic:&quot;wizard holding a torch&quot; from:7d लिखा है।" width={420} />
 
 * `from:` — किसी दिन या उसके बाद, जैसे `from:2026-07-14`
 * `to:` — किसी दिन या उससे पहले, जैसे `to:yesterday`
@@ -98,14 +98,17 @@ Search, starred filter और sort order चुने गए board और मौ
 
 जब इमेज indexing चालू हो, तो Gallery इससे भी खोज सकती है कि media में क्या *दिखता* है, prompt में चाहे जो कहा गया हो: "sunset on the beach" उन इमेज में भी ढूँढें जिन्हें कभी उन शब्दों से prompt नहीं किया गया। यह **semantic search** वही index इस्तेमाल करती है जो [Image Map](/users-guide/image-map/introduction/) करता है। Indexing शुरू करने के लिए, starter models से `DFN2B-CLIP-ViT-L-14-39B` model इंस्टॉल करें; रीस्टार्ट की ज़रूरत नहीं। [Image Map को सक्रिय करना](/users-guide/image-map/introduction/#activating-the-image-map) देखें। जब indexing बंद हो, तो semantic search बटन नहीं दिखता।
 
-<Image src={semanticSearch} alt="&quot;a wizard holding a torch&quot; के लिए semantic search, जिसमें सबसे मिलती-जुलती इमेज पहले हैं।" width={420} />
+**Search items** में एक शब्द के लिए `semantic:dog` टाइप करें। कई शब्दों वाले विवरण को दोहरे उद्धरण चिह्नों में लिखें, जैसे `semantic:"dog on a beach"`। Sparkle बटन `semantic:""` जोड़ता है या आपके मौजूदा विवरण को चुनता है ताकि आप उसे बदल सकें। टाइप करते हुए रुकते ही नतीजे अपडेट होते हैं। तुरंत खोजने के लिए **Enter** दबाएँ।
 
-* **Text से खोजें।** Search field के दाएँ सिरे पर sparkle बटन (**Search semantically**) क्लिक करें। Field **Describe what to find…** में बदल जाता है; जो आप ढूँढ रहे हैं उसका वर्णन करें। Field में पहले से मौजूद कोई भी text तुरंत इस्तेमाल होता है।
-* **Image से खोजें।** किसी इमेज को search field पर खींचें: Gallery का कोई thumbnail, Preview की कोई इमेज, आपके computer की कोई इमेज फ़ाइल, या किसी दूसरे browser टैब की इमेज। तब Gallery उससे सबसे मिलता-जुलता media दिखाती है, **Similar to …** label के साथ।
+<Image src={semanticSearch} alt="Gallery में semantic:&quot;wizard holding a torch&quot; from:7d के नतीजे। सबसे पहले हाथ में मशाल लिए एक जादूगर दिखता है।" width={420} />
 
-नतीजे समानता के अनुसार क्रम में होते हैं, सबसे मिलते-जुलते पहले, चुने गए board से 500 items तक, या [All boards](#searching-all-boards) के साथ हर board से। वीडियो शामिल होते हैं, जब तक media type filter उन्हें न छिपाए। Media और Uploads टैब, sort order, starred filter और date tokens क्रमबद्ध नतीजों पर लागू नहीं होते।
+विवरण के साथ दूसरे filters भी इस्तेमाल कर सकते हैं। उदाहरण के लिए, `watercolor semantic:"dog on a beach" from:7d` पिछले हफ़्ते का ऐसा media खोजता है जिसके metadata में `watercolor` है। विवरण से सबसे ज़्यादा मेल खाने वाले नतीजे पहले दिखते हैं। **Starred only** और media type filter भी लागू होते हैं।
 
-Semantic search छोड़ने के लिए, search field में **✕** क्लिक करें, sparkle बटन फिर से क्लिक करें (**Exit semantic search**), या टैब बदलें। अगर index model इंस्टॉल नहीं है, तो खोजने की कोशिश करने पर Gallery यह बताती है। Archived boards index नहीं किए जाते।
+सिर्फ़ metadata और तारीख वाले शब्द बनाए रखने के लिए `semantic:` फ़िल्टर हटाएँ या टैब बदलें। पूरा search field साफ़ करने के लिए **✕** क्लिक करें।
+
+**इमेज से खोजने** के लिए Gallery का thumbnail, Preview की इमेज, अपने computer की इमेज फ़ाइल या किसी दूसरे browser टैब की इमेज खींचकर search field पर छोड़ें। इससे text search की जगह **Similar to …** दिखता है।
+
+Gallery चुने गए board से या [All boards](#searching-all-boards) के साथ सभी boards से समानता के क्रम में 500 तक नतीजे दिखाती है। Media और Uploads टैब और सामान्य sort order का इस क्रम पर असर नहीं पड़ता। Archived boards शामिल नहीं होते। अगर index model इंस्टॉल नहीं है, तो Gallery खोजते समय आपको बताती है।
 
 ### सभी boards में खोजना
 
@@ -148,9 +151,11 @@ Starred items board के सबसे ऊपर, बाकी media के ऊ
 
 ## Media चुनना, move और डिलीट करना
 
-किसी item को चुनने के लिए उस पर क्लिक करें, और उसे workbench के बीच में Preview में खोलने के लिए डबल-क्लिक करें (या उसके thumbnail पर keyboard focus होने पर **Enter** दबाएँ)। **Shift**-click एक range चुनता है, और **Ctrl**-click (macOS पर **Cmd**-click) अलग-अलग items जोड़ता या हटाता है। **Ctrl+A** पेज पर लोड हुई हर चीज़ चुनता है। किसी इमेज की चुनी गई इमेज से तुलना करने के लिए क्लिक करते समय **Alt** (macOS पर **Option**) दबाए रखें।
+किसी item को चुनने के लिए उस पर क्लिक करें, और उसे workbench के बीच में Preview में खोलने के लिए डबल-क्लिक करें (या उसके thumbnail पर keyboard focus होने पर **Enter** दबाएँ)। **Shift**-click एक range चुनता है, और **Ctrl**-click (macOS पर **Cmd**-click) अलग-अलग items जोड़ता या हटाता है। **Ctrl+A** (macOS पर **Cmd+A**) से मौजूदा board, search और filters के हिसाब से इस view के सभी items चुने जाते हैं, वे भी जिन तक आपने अभी scroll नहीं किया है। चयन पूरा होने तक नीचे के bar में **Selecting all…** दिखता है। एक बार में ज़्यादा से ज़्यादा 10,000 items चुने जा सकते हैं। इस सीमा पर Select all रुकने पर एक सूचना दिखती है। किसी इमेज की चुनी गई इमेज से तुलना करने के लिए क्लिक करते समय **Alt** (macOS पर **Option**) दबाए रखें।
 
-Selection उस चीज़ से जुड़ा है जो Gallery दिखाती है: boards या टैब बदलना, search टाइप करना या साफ़ करना, या starred या media type filter बदलना इसे साफ़ कर देता है, जबकि Preview में खुला item वहीं रहता है। **Delete** जैसे keyboard actions सिर्फ़ मौजूदा view में सूचीबद्ध items पर काम करते हैं।
+Selection उस चीज़ से जुड़ा है जो Gallery दिखाती है: boards या टैब बदलना, search टाइप करना या साफ़ करना, या starred या media type filter बदलना इसे साफ़ कर देता है, जबकि Preview में खुला item वहीं रहता है। **Delete** जैसे keyboard actions सिर्फ़ मौजूदा view में सूचीबद्ध items पर काम करते हैं। जो items view से हटते हैं, वे selection से भी हट जाते हैं। ऐसा तब होता है जब आप उन्हें दूसरे board पर ले जाते हैं, डिलीट करते हैं या starred filter चालू होने पर star लगाते या हटाते हैं। अगर items को दूसरे board पर ले जाना विफल हो जाए, तो वे view में वापस दिखते हैं और उनका चयन हटा रहता है।
+
+किसी item को star करने पर वह grid के सबसे ऊपर starred items की पंक्ति में चला जाता है। दूसरे board पर ले जाने पर वह मौजूदा board से हट जाता है। Arrow keys से आप उसकी पुरानी जगह से आगे या पीछे जा सकते हैं। **दायाँ तीर** उसकी जगह आए item को चुनता है और **बायाँ तीर** उससे पहले वाले को। तब तक Preview में वही item दिखता है जिसे आपने star किया या दूसरे board पर ले गए। किसी item को डिलीट करते ही उसकी जगह आने वाला item चुन लिया जाता है।
 
 जब कुछ भी चुना हो, तो Gallery के नीचे एक bar दिखाता है कि कितने items चुने गए हैं, selection साफ़ करने, items को star करने, उन्हें दूसरे board पर move करने, डाउनलोड करने या डिलीट करने के बटनों के साथ। आप Preview के title में item के नाम के बाद **×** से भी selection साफ़ कर सकते हैं। Star, move और archive करने पर एक **Undo** बटन के साथ बताया जाता है कि क्या किया गया, जो हर item को उस action से पहले जैसा था वैसा वापस कर देता है, भले ही आपने उसे बाद में फिर बदला हो।
 

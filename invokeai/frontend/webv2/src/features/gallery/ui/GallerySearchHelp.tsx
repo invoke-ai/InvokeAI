@@ -15,8 +15,7 @@ const DATE_TOKEN_EXAMPLES = [
   { descriptionKey: 'widgets.gallery.searchHelpRelative', key: 'from:7d' },
 ] as const;
 
-/** What the search box does: plain text, the closed date-token grammar, and dropping an image to find similar ones. */
-export const GallerySearchHelp = () => {
+export const GallerySearchHelp = ({ semantic = false }: { semantic?: boolean }) => {
   const { t } = useTranslation();
   const triggerIds = useTooltipTriggerIds();
 
@@ -54,6 +53,21 @@ export const GallerySearchHelp = () => {
                   </HStack>
                 ))}
               </Stack>
+              {semantic ? (
+                <Stack gap="1">
+                  <Text color="fg.muted" fontSize="xs">
+                    {t('widgets.gallery.searchHelpSemantic')}
+                  </Text>
+                  <HStack gap="1">
+                    <Code fontSize="xs" px="1">
+                      semantic:dog
+                    </Code>
+                    <Code fontSize="xs" px="1">
+                      semantic:"red fox"
+                    </Code>
+                  </HStack>
+                </Stack>
+              ) : null}
               <Text color="fg.muted" fontSize="xs">
                 {t('widgets.gallery.searchHelpDrop')}
               </Text>

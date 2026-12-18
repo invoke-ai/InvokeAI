@@ -83,7 +83,7 @@ export interface GalleryItemsFilter {
   mediaKind?: GalleryItemKind;
   orderDir?: GalleryOrderDir;
   searchTerm: string;
-  /** Relevance order over the board, where order and starred do not apply. */
+  /** Relevance order over the board. */
   semanticQuery?: GallerySemanticReference | null;
   /** Absent = all. */
   starred?: boolean;
@@ -141,7 +141,7 @@ const canonicalizeBoardsQuery = (query: GalleryBoardsQuery): CanonicalGalleryBoa
 export const canonicalizeGalleryItemsFilter = (filter: GalleryItemsFilter): CanonicalGalleryItemsFilter => {
   const semantic = filter.semanticQuery ? toGallerySemanticQuery(filter.semanticQuery) : undefined;
 
-  if (semantic) {
+  if (semantic && semantic.kind !== 'text') {
     // Pin irrelevant filter fields to canonical values: distinct keys would repeat uploads or downloads.
     return {
       boardId: semantic.kind === 'cluster' ? '' : filter.boardId,
@@ -157,11 +157,13 @@ export const canonicalizeGalleryItemsFilter = (filter: GalleryItemsFilter): Cano
     boardId: filter.boardId,
     ...(filter.createdFrom ? { createdFrom: filter.createdFrom } : {}),
     ...(filter.createdTo ? { createdTo: filter.createdTo } : {}),
-    galleryView: filter.galleryView,
+    galleryView: semantic ? 'images' : filter.galleryView,
     ...(filter.mediaKind ? { mediaKind: filter.mediaKind } : {}),
-    orderDir: filter.orderDir ?? 'DESC',
+    orderDir: semantic ? 'DESC' : (filter.orderDir ?? 'DESC'),
     searchTerm: filter.searchTerm.trim(),
-    ...(filter.starred !== undefined ? { starred: filter.starred } : {}),
+    ...(semantic ? { semantic } : {}),
+    // Unstarred-only partitions the ordinary grid from its strip. A ranking has no strip.
+    ...(filter.starred !== undefined && (!semantic || filter.starred) ? { starred: filter.starred } : {}),
   };
 };
 
@@ -333,8 +335,12 @@ const galleryItemNamesOptionsForOwner = (owner: AccountScope, filter: CanonicalG
       const result = await (filter.semantic
         ? listSemanticGalleryItemNames({
             boardId: filter.boardId,
+            createdFrom: filter.createdFrom,
+            createdTo: filter.createdTo,
             mediaKind: filter.mediaKind,
             query: filter.semantic,
+            searchTerm: filter.searchTerm,
+            starred: filter.starred,
             signal: requestSignal,
           })
         : isDateBoardId(filter.boardId)

@@ -18,6 +18,7 @@ from invokeai.app.api.routers._access import (
     assert_image_read_access,
     assert_video_read_access,
 )
+from invokeai.app.api.routers._limits import MAX_SEARCH_TEXT_LENGTH
 from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
 from invokeai.app.services.image_index.cluster_labels import (
     MAX_CUSTOM_VOCAB_TERM_LENGTH,
@@ -359,7 +360,15 @@ SearchCreatedDateQuery = Query(
 
 
 def _search_scope(
-    board_id: Optional[str], created_date: Optional[date], current_user: CurrentUserOrDefault
+    board_id: Optional[str],
+    created_date: Optional[date],
+    current_user: CurrentUserOrDefault,
+    *,
+    created_from: Optional[date] = None,
+    created_to: Optional[date] = None,
+    search_term: Optional[str] = None,
+    starred: Optional[bool] = None,
+    media_kind: Optional[MediaKind] = None,
 ) -> Optional[AbstractSet[str]]:
     """The item names a scoped search may return, or None when the search covers everything accessible.
 
@@ -368,8 +377,11 @@ def _search_scope(
     collide, so a flat name set is enough.
     """
     if board_id is None and created_date is None:
-        return None
-    if board_id is not None and board_id != "none":
+        if created_from is None and created_to is None and not search_term and starred is None:
+            return None
+        # The gallery's default scope is the caller's own items. A filtered search also includes shared boards.
+        board_id = "all"
+    elif board_id is not None and board_id != "none":
         assert_board_read_access(board_id, current_user)
     names = ApiDependencies.invoker.services.gallery.get_item_names(
         starred_first=False,
@@ -378,6 +390,11 @@ def _search_scope(
         user_id=current_user.user_id,
         is_admin=current_user.is_admin,
         created_date=created_date.isoformat() if created_date is not None else None,
+        created_from=created_from.isoformat() if created_from else None,
+        created_to=created_to.isoformat() if created_to else None,
+        search_term=search_term,
+        starred=starred,
+        media_kind=media_kind,
     )
     return frozenset(names.item_names)
 
@@ -625,6 +642,12 @@ async def search_image_map(
     media_kind: Optional[MediaKind] = MediaKindQuery,
     board_id: Optional[str] = SearchBoardQuery,
     created_date: Optional[date] = SearchCreatedDateQuery,
+    created_from: Optional[date] = Query(default=None, description="Inclusive start date (YYYY-MM-DD) for results."),
+    created_to: Optional[date] = Query(default=None, description="Inclusive end date (YYYY-MM-DD) for results."),
+    search_term: Optional[str] = Query(
+        default=None, max_length=MAX_SEARCH_TEXT_LENGTH, description="Gallery text filter applied before ranking."
+    ),
+    starred: Optional[bool] = Query(default=None, description="Restrict results to starred or unstarred items."),
 ) -> ImageMapSearchResponse:
     """Ranks the user's accessible images and videos by semantic similarity.
 
@@ -647,8 +670,19 @@ async def search_image_map(
 
     user_id, is_admin = _scope(current_user)
     scope_user = None if is_admin else user_id
+    kinds = _served_kinds(include_videos, media_kind)
     # Resolved before embedding so an unreadable or empty scope costs no encoder pass.
-    within = await asyncio.to_thread(_search_scope, board_id, created_date, current_user)
+    within = await asyncio.to_thread(
+        _search_scope,
+        board_id,
+        created_date,
+        current_user,
+        created_from=created_from,
+        created_to=created_to,
+        search_term=search_term,
+        starred=starred,
+        media_kind=kinds[0] if len(kinds) == 1 else None,
+    )
     if within is not None and not within:
         return ImageMapSearchResponse(results=[])
 
@@ -720,7 +754,7 @@ async def search_image_map(
         scope_user,
         query_embedding,
         limit,
-        _served_kinds(include_videos, media_kind),
+        kinds,
         within,
     )
     return ImageMapSearchResponse(
