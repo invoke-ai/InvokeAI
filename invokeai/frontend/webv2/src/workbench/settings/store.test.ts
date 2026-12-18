@@ -295,6 +295,15 @@ describe('normalizeWorkbenchPreferences boolean preferences', () => {
     expect(read(key, fallback)).toBe(fallback);
     expect(read(key, nonBoolean)).toBe(fallback);
   });
+
+  it('reads confirmImageDeletion stored as a boolean before the modes existed as always', () => {
+    expect(store.normalizeWorkbenchPreferences({ confirmImageDeletion: false as never }).confirmImageDeletion).toBe(
+      'always'
+    );
+    expect(store.normalizeWorkbenchPreferences({ confirmImageDeletion: 'starred' }).confirmImageDeletion).toBe(
+      'starred'
+    );
+  });
 });
 
 describe('normalizeWorkbenchPreferences workflow library', () => {

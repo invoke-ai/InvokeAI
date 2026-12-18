@@ -15,6 +15,21 @@ import type { GalleryWidgetContextValue } from './GalleryWidgetContext';
 import { GalleryBoardMenu } from './GalleryBoardMenu';
 import { GalleryWidgetContext } from './GalleryWidgetContext';
 
+const mocks = vi.hoisted(() => ({ starredCount: 0, starredCountGate: null as Promise<void> | null }));
+
+vi.mock('@features/gallery/data/queries', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  galleryBoardStarredCountOptions: (boardId: string) => ({
+    queryFn: async () => {
+      await mocks.starredCountGate;
+
+      return mocks.starredCount;
+    },
+    queryKey: ['board-starred-count', boardId],
+    retry: false,
+  }),
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) => {
@@ -24,18 +39,27 @@ vi.mock('react-i18next', () => ({
         'common.retry': 'Retry',
         'widgets.gallery.deleteBoard': 'Delete board',
         'widgets.gallery.deleteBoardAndMedia': `Delete board and ${String(values?.count)} items`,
-        'widgets.gallery.deleteBoardDescription': `Its ${String(values?.media)} move to Uncategorized.`,
+        'widgets.gallery.deleteBoardChoices': 'What happens to the items',
+        'widgets.gallery.deleteBoardDeleteAll': `Delete all ${String(values?.count)} items`,
+        'widgets.gallery.deleteBoardDeleteAllWithStarred': `Delete all ${String(values?.count)} items, including ${String(
+          values?.starred
+        )} starred`,
+        'widgets.gallery.deleteBoardDeleteOwn': `Delete your ${String(values?.count)} items`,
+        'widgets.gallery.deleteBoardDeleteOwnNone': 'Delete your items',
+        'widgets.gallery.deleteBoardDescription': `Choose what happens to its ${String(values?.media)}.`,
         'widgets.gallery.deleteBoardEmptyDescription': 'The board is empty.',
-        'widgets.gallery.deleteBoardWithMediaDescription': `Its ${String(values?.media)} are deleted with it.`,
+        'widgets.gallery.deleteBoardKeepStarred': `Delete ${String(values?.count)} items, move ${String(
+          values?.starred
+        )} starred to Uncategorized`,
+        'widgets.gallery.deleteBoardKeepStarredUnavailable': 'Delete all but the starred items',
+        'widgets.gallery.deleteBoardMoveAll': `Move ${String(values?.count)} items to Uncategorized`,
+        'widgets.gallery.deleteBoardNoStarred': 'No starred items.',
         'widgets.gallery.deleteBoardWithOwnMediaDescription': `Your ${String(
           values?.media
         )} on it are deleted with it; the rest move to Uncategorized.`,
         'widgets.gallery.deleteBoardWithNoOwnMediaDescription':
           'None of its media is yours; all of it moves to Uncategorized.',
-        'widgets.gallery.deleteBoardIncludeOwnMedia': `Also permanently delete your ${String(values?.count)} items`,
-        'widgets.gallery.deleteBoardIncludeOwnMediaNone': 'Also permanently delete your items',
         'widgets.gallery.deleteBoardAndOwnMedia': `Delete board and your ${String(values?.count)} items`,
-        'widgets.gallery.deleteBoardIncludeMedia': `Also permanently delete its ${String(values?.count)} items`,
         'widgets.gallery.deleteBoardQuestion': `Delete board "${String(values?.name)}"?`,
         'widgets.gallery.deleteBoardTypeName': `Type "${String(values?.name)}" to confirm`,
         'widgets.gallery.deleteInUse.checking': 'Checking where this media is used…',
@@ -111,6 +135,8 @@ let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(async () => {
+  mocks.starredCount = 0;
+  mocks.starredCountGate = null;
   queryClient = new QueryClient();
   host = document.createElement('div');
   document.body.append(host);
@@ -154,43 +180,90 @@ const dialogButton = (label: string) =>
     (button) => button.textContent === label
   );
 
-it('deletes the board and keeps its media unless the user also asks to delete the media', async () => {
+/** The radio of a delete-dialog choice, found by its label. */
+const choiceRadio = (dialog: HTMLElement, label: string) =>
+  Array.from(dialog.querySelectorAll<HTMLElement>('[data-part="item"]')).find((item) =>
+    item.textContent?.includes(label)
+  )!;
+
+const chooseRadio = (dialog: HTMLElement, label: string) => act(() => userEvent.click(choiceRadio(dialog, label)));
+
+const radioInput = (dialog: HTMLElement, label: string) =>
+  choiceRadio(dialog, label).querySelector<HTMLInputElement>('input[type="radio"]')!;
+
+const nameInput = (dialog: HTMLElement) => dialog.querySelector<HTMLInputElement>('input:not([type="radio"])');
+
+it('deletes the board and moves its media to Uncategorized unless the user picks another choice', async () => {
   const dialog = await openDeleteDialog();
 
-  // Only the kinds the board holds, and where they go.
-  expect(dialog.textContent).toContain('Its 2 images and 1 videos move to Uncategorized.');
-  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+  // Only the kinds the board holds.
+  expect(dialog.textContent).toContain('Choose what happens to its 2 images and 1 videos.');
+  expect(radioInput(dialog, 'Move 3 items to Uncategorized').checked).toBe(true);
   await act(() => userEvent.click(dialogButton('Delete board')!));
 
-  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', false);
+  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', false, false);
 });
 
-it('deletes the media too only behind its checkbox, naming how many items go', async () => {
+it('deletes the media too only behind its choice, naming how many items go', async () => {
   const dialog = await openDeleteDialog();
 
-  await act(() => userEvent.click(dialog.querySelector<HTMLElement>('[data-part="label"]')!));
-  expect(dialog.textContent).toContain('Also permanently delete its 3 items');
-  // The description follows the choice: the media no longer moves anywhere.
-  expect(dialog.textContent).toContain('Its 2 images and 1 videos are deleted with it.');
-  expect(dialog.textContent).not.toContain('move to Uncategorized');
+  await chooseRadio(dialog, 'Delete all 3 items');
   await act(() => userEvent.click(dialogButton('Delete board and 3 items')!));
 
-  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true);
+  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true, false);
 });
 
-it('asks for the board name before deleting many items with it', async () => {
+it('offers to keep the starred items, naming what goes and what stays, once the board is known to hold some', async () => {
+  mocks.starredCount = 1;
+  const dialog = await openDeleteDialog();
+
+  await vi.waitFor(() => expect(radioInput(dialog, 'Delete 2 items, move 1 starred').disabled).toBe(false));
+  expect(dialog.textContent).toContain('Delete all 3 items, including 1 starred');
+  await chooseRadio(dialog, 'Delete 2 items, move 1 starred');
+  await act(() => userEvent.click(dialogButton('Delete board and 2 items')!));
+
+  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true, true);
+});
+
+it('holds deleting media until the starred count is known, so the choice names the stars it takes along', async () => {
+  let releaseCount!: () => void;
+  mocks.starredCountGate = new Promise<void>((resolve) => {
+    releaseCount = resolve;
+  });
+  mocks.starredCount = 1;
+  const dialog = await openDeleteDialog();
+
+  await chooseRadio(dialog, 'Delete all 3 items');
+  expect(dialogButton('Delete board and 3 items')!.disabled).toBe(true);
+
+  await act(() => {
+    releaseCount();
+  });
+
+  await vi.waitFor(() => expect(dialog.textContent).toContain('Delete all 3 items, including 1 starred'));
+  expect(dialogButton('Delete board and 3 items')!.disabled).toBe(false);
+});
+
+it('asks for the board name before deleting many items, counting the ones that actually go', async () => {
+  mocks.starredCount = 20;
   await renderMenuFor({ ...board, assetCount: 40, imageCount: 20 } as GalleryBoard);
   const dialog = await openDeleteDialog();
 
-  await act(() => userEvent.click(dialog.querySelector<HTMLElement>('[data-part="label"]')!));
+  await vi.waitFor(() => expect(radioInput(dialog, 'move 20 starred').disabled).toBe(false));
+  // 61 items, 20 starred: keeping those deletes 41, under the limit.
+  await chooseRadio(dialog, 'move 20 starred');
+  expect(nameInput(dialog)).toBeNull();
+  expect(dialogButton('Delete board and 41 items')!.disabled).toBe(false);
+
+  await chooseRadio(dialog, 'Delete all 61 items');
   const confirm = dialogButton('Delete board and 61 items')!;
   expect(confirm.disabled).toBe(true);
 
-  await act(() => userEvent.type(dialog.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!, 'Board 1'));
+  await act(() => userEvent.type(nameInput(dialog)!, 'Board 1'));
   expect(confirm.disabled).toBe(false);
   await act(() => userEvent.click(confirm));
 
-  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true);
+  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true, false);
 });
 
 const boardUsageReport: GalleryMediaUsageReport = {
@@ -205,8 +278,9 @@ const boardUsageReport: GalleryMediaUsageReport = {
 /** The report's code loads lazily on the first settled check; a cold transform under a busy run can take a while. */
 const REPORT_WAIT = { timeout: 5000 };
 
+/** Picks the last choice, deleting every item the caller may delete, whatever its label says. */
 const tickDeleteMedia = (dialog: HTMLElement) =>
-  act(() => userEvent.click(dialog.querySelector<HTMLElement>('[data-part="label"]')!));
+  act(() => userEvent.click(Array.from(dialog.querySelectorAll<HTMLElement>('[data-part="item"]')).at(-1)!));
 
 it('checks where the media is used once deleting it is asked for, and shows the report beside the choice', async () => {
   const getBoardMediaUsage = vi.mocked(context.actions.getBoardMediaUsage);
@@ -236,7 +310,7 @@ it('checks where the media is used once deleting it is asked for, and shows the 
   expect(dialog.textContent).toContain('Project “Harbor Tower”2 items');
   expect(dialog.textContent).toContain('Canvas raster layers2 items');
   await act(() => userEvent.click(dialogButton('Delete board and 3 items')!));
-  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true);
+  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true, false);
 });
 
 it('warns when the check failed, still lets the board and its media go, and checks again on Retry', async () => {
@@ -341,27 +415,27 @@ const answerWithCheckedCount = async (menuBoard: GalleryBoard, checkedCount: num
   return { before, dialog, regionBefore, regionBeforePosition };
 };
 
-it('names only the caller’s own items once the check says only those go, and keeps saying so when unticked', async () => {
+it('names only the caller’s own items once the check says only those go, and keeps saying so after moving', async () => {
   // A shared board of 61 items; the caller added two of them.
   const shared = { ...board, assetCount: 40, imageCount: 20 } as GalleryBoard;
   const { before, dialog } = await answerWithCheckedCount(shared, 2);
 
   // Until the check answers, the board's own counts are all there is, and so many items need the name typed.
-  expect(before).toContain('Its 20 images, 1 videos and 40 uploads are deleted with it.');
+  expect(before).toContain('Delete all 61 items');
   expect(before).toContain('Type "Board 1" to confirm');
 
   expect(dialog.textContent).toContain('Your 2 images on it are deleted with it; the rest move to Uncategorized.');
-  expect(dialog.textContent).toContain('Also permanently delete your 2 items');
+  expect(dialog.textContent).toContain('Delete your 2 items');
   expect(dialog.textContent).toContain('1 of the 2 images this deletes are still in use:');
   // Two items are not many: no name to type.
   expect(dialog.textContent).not.toContain('to confirm');
   expect(dialogButton('Delete board and your 2 items')!.disabled).toBe(false);
 
-  await tickDeleteMedia(dialog);
-  expect(dialog.textContent).toContain('Also permanently delete your 2 items');
-  await tickDeleteMedia(dialog);
+  await chooseRadio(dialog, 'Move 61 items');
+  expect(dialog.textContent).toContain('Delete your 2 items');
+  await chooseRadio(dialog, 'Delete your 2 items');
   await act(() => userEvent.click(dialogButton('Delete board and your 2 items')!));
-  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true);
+  expect(context.actions.deleteBoard).toHaveBeenLastCalledWith('board-1', true, false);
 });
 
 it('keeps counting every item for an administrator overriding, who deletes them all', async () => {
@@ -377,8 +451,7 @@ it('keeps counting every item for an administrator overriding, who deletes them 
   // The board's counts went stale: one item left since they were read.
   const { dialog } = await answerWithCheckedCount(overridden, 2, false);
 
-  expect(dialog.textContent).toContain('Its 2 items are deleted with it.');
-  expect(dialog.textContent).toContain('Also permanently delete its 2 items');
+  expect(dialog.textContent).toContain('Delete all 2 items');
   expect(dialog.textContent).not.toContain('your');
   expect(dialogButton('Delete board and 2 items')).toBeDefined();
 });

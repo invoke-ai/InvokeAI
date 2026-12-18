@@ -22,6 +22,8 @@ export interface DeletionConfirmationOptions {
   canSkipFutureConfirmations?: boolean;
   /** Where focus goes when the dialog closes; without it, back to the control that opened it. */
   returnFocus?: () => HTMLElement | null;
+  /** How many of the items are known to be starred; the dialog says so, since deleting them is not routine. */
+  starredCount?: number;
   /**
    * Where the items are still used, checked as the dialog opens: it shows the check running, then its report, so the
    * user sees what the deletion breaks. Aborted when the dialog closes. The dialog's Retry runs it again.
@@ -43,6 +45,7 @@ interface PendingDeletion {
   executeDeletion: () => Promise<void>;
   itemRefs: readonly GalleryItemRef[];
   resolve: () => void;
+  starredCount: number;
   /** Stops the running usage check: replaced by a retry, aborted once the request settles. */
   usageCheckController: AbortController;
 }
@@ -131,9 +134,11 @@ export const useDeletionConfirmation = (): {
   const [isDeleting, setIsDeleting] = useState(false);
   // Read only when deletion is confirmed, so ticking it and then cancelling changes nothing.
   const [skipFutureConfirmations, setSkipFutureConfirmations] = useState(false);
-  // With routine confirmations already off, the dialog only appears because the media is in use or the request cannot
-  // skip it, which the opt-out does not cover.
-  const confirmsRoutineDeletions = useWorkbenchPreferenceSelector((preferences) => preferences.confirmImageDeletion);
+  // Only `always` has a routine confirmation to opt out of. In the other modes the dialog appears because starred media
+  // is involved, the media is in use or the request cannot skip it, which the opt-out does not cover.
+  const confirmsRoutineDeletions = useWorkbenchPreferenceSelector(
+    (preferences) => preferences.confirmImageDeletion === 'always'
+  );
   const skipHintId = useId();
 
   /** Runs the request's check; its answer lands only in that request's dialog, and only from its latest run. */
@@ -189,7 +194,7 @@ export const useDeletionConfirmation = (): {
     (
       itemRefs,
       executeDeletion,
-      { canSkipFutureConfirmations = false, checkUsage, returnFocus: getReturnFocus, usage } = {}
+      { canSkipFutureConfirmations = false, checkUsage, returnFocus: getReturnFocus, starredCount = 0, usage } = {}
     ) => {
       if (pendingDeletionRef.current) {
         // One dialog at a time. A second request is refused, and says so: with routine confirmations off it comes from
@@ -217,6 +222,7 @@ export const useDeletionConfirmation = (): {
           executeDeletion,
           itemRefs: [...itemRefs],
           resolve,
+          starredCount,
           usageCheckController: new AbortController(),
         };
 
@@ -256,7 +262,7 @@ export const useDeletionConfirmation = (): {
     setIsDeleting(true);
 
     if (skipFutureConfirmations && pending.canSkipFutureConfirmations) {
-      void patchWorkbenchPreferences({ confirmImageDeletion: false });
+      void patchWorkbenchPreferences({ confirmImageDeletion: 'starred' });
     }
 
     // Deleting anyway while the check runs: its answer no longer matters, and the panel stops saying it is checking. A
@@ -293,6 +299,7 @@ export const useDeletionConfirmation = (): {
   const isImageOnly = pendingDeletion?.itemRefs.every((item) => item.kind === 'image') ?? false;
   const titleKey = isImageOnly ? 'widgets.gallery.deleteImagesConfirmTitle' : 'widgets.gallery.deleteItemsConfirmTitle';
   const bodyKey = isImageOnly ? 'widgets.gallery.deleteImagesConfirmBody' : 'widgets.gallery.deleteItemsConfirmBody';
+  const starredCount = pendingDeletion?.starredCount ?? 0;
   // Kept past the request like the rest of the body, so the closing dialog does not drop its report mid-animation.
   const shownUsageCheck = usageCheck?.check ?? null;
   const canRetryUsageCheck = usageCheck !== null && usageCheck.pending.checkUsage !== undefined;
@@ -314,6 +321,13 @@ export const useDeletionConfirmation = (): {
               </Text>
               <DeletionTargets itemRefs={itemRefs} />
             </Stack>
+            {starredCount > 0 ? (
+              <Text color="fg.warning" fontSize="md">
+                {itemRefs.length === 1
+                  ? t('widgets.gallery.deleteStarredNoticeSingle')
+                  : t('widgets.gallery.deleteStarredNotice', { count: starredCount })}
+              </Text>
+            ) : null}
             {shownUsageCheck ? (
               <GalleryMediaUsagePanel
                 check={shownUsageCheck}
