@@ -47,6 +47,7 @@ at 0.06. A loader opts into the 4-bit layouts (``accept_int4``): without a check
 to check a model family against, it keeps refusing them.
 """
 
+import contextlib
 import functools
 import json
 import struct
@@ -388,12 +389,18 @@ def quantize_dense_to_int8convrot(
     """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
 
     The numbers are the independent reference encoder of the project checklist's runnable reference
-    (``encode_int8``), byte for byte: the normalized regular Hadamard rotated in groups of 256 along K,
-    one fp32 scale per rotated output row -- ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to
-    nearest even and clamped to [-127, 127], IEEE fp32 throughout with autocast off. Rows are processed
-    in chunks of ``row_chunk`` so a whole layer never holds an fp32 copy at once, and no byte of the
-    payload depends on that chunk size: the rotation is row-independent and every chunk runs the same
-    arithmetic.
+    (``encode_int8``), byte for byte for every input whose fp32 rotation stays finite: the normalized
+    regular Hadamard rotated in groups of 256 along K, one fp32 scale per rotated output row --
+    ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to nearest even and clamped to [-127, 127],
+    IEEE fp32 throughout with autocast off. The reference's own fp32 arithmetic overflows the same
+    way on extreme finite magnitudes (fp32 near 2e38, or bf16's max) and emits a non-finite scale
+    with undefined codes there; the encoder refuses such weights instead.
+
+    Rows are processed in chunks of ``row_chunk`` so a whole layer never holds an fp32 copy at once.
+    The codes never depend on that chunk size -- the rotation is row-independent and every chunk runs
+    the same arithmetic -- while the scales can drift by a few ulps where a chunk size switches the
+    BLAS kernel regime (measured: at most 10 ulps across the chunkings the tests pin; the codes
+    never differ).
 
     ``K`` must be a positive multiple of 256 -- the rotation group divides no other width -- and the
     weight must be a 2-D fp32/bf16/fp16 tensor of finite values. Anything else is refused naming
@@ -422,12 +429,20 @@ def quantize_dense_to_int8convrot(
         scales = torch.empty(rows, 1, dtype=torch.float32, device=device)
         for start in range(0, rows, row_chunk):
             stop = min(start + row_chunk, rows)
-            rotated = (weight[start:stop].float().reshape(-1, CONVROT_GROUP_SIZE) @ rotation).reshape(
-                stop - start, cols
-            )
+            source = weight[start:stop]
+            rotated = (source.float().reshape(-1, CONVROT_GROUP_SIZE) @ rotation).reshape(stop - start, cols)
             scale = rotated.abs().amax(dim=1, keepdim=True).clamp_min(1e-8) / 127.0
-            # A NaN or an infinite source weight reaches here as a non-finite scale; refuse it by name.
+            # A non-finite scale has two causes, and the refusal says which: a NaN or an infinite
+            # source weight, or finite weights of extreme magnitude whose fp32 rotation overflowed
+            # (the rotated partial sums leave fp32's range). The source check runs only on this
+            # path, so the common path keeps its single pass.
             if not torch.isfinite(scale).all():
+                if torch.isfinite(source).all():
+                    raise ValueError(
+                        f"int8_convrot layer '{name}': finite weights of extreme magnitude overflow the fp32 "
+                        "rotation, so their scale would be non-finite; refusing to quantize them. Leave such a "
+                        "layer dense."
+                    )
                 raise ValueError(f"int8_convrot layer '{name}': has non-finite weights; refusing to quantize them.")
             rotated.div_(scale).round_().clamp_(-127.0, 127.0)
             codes[start:stop] = rotated.to(torch.int8)
@@ -587,23 +602,36 @@ def _dequantize_fp16_rows(
     fp16 once -- the fp32 decode's numbers with the result's single final cast, which is what the
     checklist's fp16 boundary cases pin.
 
-    Autocast is off around it: the model cache forwards under autocast, and CPU autocast recasts an fp32
-    matmul to bf16, which would answer an fp16 request with bf16-rounded values. The codes stream from
-    the weight's device a chunk at a time under partial load, as the compute-dtype path does for the
-    whole weight. Rows pass at most ``out_features // 8`` at a time, capped at
-    :data:`DEQUANTIZE_ROWS_PER_PASS`, so the two fp32 chunk buffers stay inside the headroom
-    :meth:`Int8ConvrotLinear.dequant_transient_bytes` reserves beside the result.
+    Autocast is off around it: the model cache forwards under autocast, and autocast recasts the
+    decode's fp32 matmuls -- CPU to bf16, CUDA to fp16 (measured: the decoded weight then differs
+    from the fp32 decode's by up to 2.7e-2) -- which would answer an fp16 request with wrongly-
+    rounded values. Meta devices carry no compute for autocast to recast, and ``torch.autocast``
+    rejects ``device_type="meta"``, so the guard is skipped there. The codes stream from the
+    weight's device a chunk at a time under partial load, as the compute-dtype path does for the
+    whole weight. A per-tensor scale (scalar, ``[1]``, ``[1, 1]``) broadcasts whole and a per-row
+    scale is sliced per chunk, as :func:`dequantize_convrot_weight` does. Rows pass at most
+    ``out_features // 8`` at a time, capped at :data:`DEQUANTIZE_ROWS_PER_PASS`, so the two fp32
+    chunk buffers stay inside the headroom :meth:`Int8ConvrotLinear.dequant_transient_bytes`
+    reserves beside the result.
     """
     rows, cols = weight_q.shape
-    with torch.autocast(device_type=device.type, enabled=False):
+    # torch.autocast rejects device_type="meta"; everywhere else the guard applies.
+    autocast_guard = (
+        torch.autocast(device_type=device.type, enabled=False) if device.type != "meta" else contextlib.nullcontext()
+    )
+    with autocast_guard:
         result = torch.empty((rows, cols), dtype=torch.float16, device=device)
         scale = copy_weight_to_device(as_column_scale(weight_q, weight_scale), device)
+        # Slice only per-row scales, as dequantize_convrot_weight does: a per-tensor scale
+        # (scalar, [1], [1, 1] -- layouts check_int8_scale_layout supports) broadcasts whole, and a
+        # chunked slice of it is out of range or empty from the second chunk on.
+        per_row = scale.dim() == 2 and scale.shape[0] == rows
         hadamard = shared_regular_hadamard(group_size, device, torch.float32) if convrot else None
         chunk = max(1, min(rows // 8, DEQUANTIZE_ROWS_PER_PASS))
         for start in range(0, rows, chunk):
             stop = min(start + chunk, rows)
             w = copy_weight_to_device(weight_q[start:stop], device).to(torch.float32)
-            w.mul_(scale[start:stop])
+            w.mul_(scale[start:stop] if per_row else scale)
             if hadamard is not None:
                 w = (w.view(stop - start, cols // group_size, group_size) @ hadamard).view(stop - start, cols)
             result[start:stop].copy_(w)

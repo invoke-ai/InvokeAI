@@ -1,18 +1,22 @@
 """The automatic INT8 convrot weight encoder, and the fp16 fallback decode it must feed.
 
-No expected value here comes from ``int8_convrot.py``. Every byte of the encoder is held to the
-independent numpy reference the project checklist ships as its runnable reference -- ``encode_int8``,
-mirrored below -- and the boundary cases pin the decisions a plausible implementation gets wrong:
+No expected value here comes from ``int8_convrot.py``. The encoder's codes are held byte for byte to
+the independent numpy reference the project checklist ships as its runnable reference -- ``encode_int8``,
+mirrored below -- and its scales to the same reference within the documented ulp bound (torch-CPU and
+numpy matmuls may pick different BLAS accumulation orders; the measured drift is 10 ulps worst, the
+bound 32). The boundary cases pin the decisions a plausible implementation gets wrong:
 
 - The exact tie: a rotated row of ``[127, 2.5]`` gives the scale exactly 1.0 and the ratio exactly
   2.5, which round-to-nearest-EVEN resolves down to 2 while round-half-up would give 3 (and -2.5
-  resolves to -2, not -3). The codes and the scale's bits are pinned.
+  resolves to -2, not -3). The codes and the scale's bits are pinned: every partial sum of the
+  rotation is an exact fp32 multiple of 1/512, so any accumulation order lands on the same bits.
 - The fp16 fallback: a constant FP16 row of width 256 and value ``1e-6`` has the scale
   ``1e-6 / 127 ~ 7.9e-9``, below fp16's smallest subnormal (5.96e-8). Widening the codes and
   multiplying the scale in fp16 flushes the product to zero and the round trip decodes zeros; the
   fallback must apply the scale and the derotation in fp32 and cast once per chunk.
-- Chunk size: the rotation is row-independent, so no byte of the payload may depend on the row
-  chunk a layer was encoded in -- pinned at a small shape and at a production width.
+- Chunk size: the rotation is row-independent, so the payload's codes may not depend on the row
+  chunk a layer was encoded in -- pinned at a small shape and at a production width; the scales can
+  drift by a few ulps where a chunk size switches the BLAS kernel regime.
 
 The routing fixtures mirror ``test_int8_matmul.py``: fake kernels stand in for the Triton ones on
 the CPU, so they establish the policy and the routing, not how the kernels compute.
@@ -150,8 +154,10 @@ def _served_by_the_kernels(caplog) -> bool:
 def test_an_exact_tie_rounds_to_even_and_the_codes_stay_within_127() -> None:
     """A rotated row of [127, 2.5] gives the scale exactly 1.0 and the second element the exact tie
     2.5: round-to-nearest-EVEN keeps it at 2 (round-half-up would give 3), and -2.5 keeps -2 (away
-    from zero would give -3). The scale itself must be exactly 1.0 -- the construction is chosen so
-    every partial sum of the rotation is an exact multiple of 1/512 in fp32."""
+    from zero would give -3). The scale itself must be exactly 1.0, in every chunking: the
+    construction is chosen so every partial sum of the rotation is an exact fp32 multiple of 1/512,
+    so any BLAS accumulation order lands on the same bits -- no ulp bound is needed here, unlike
+    the noisy weights' scales."""
     rotated_target = torch.zeros(2, GROUP)
     rotated_target[0, 0] = 127.0
     rotated_target[0, 1] = 2.5
@@ -159,6 +165,14 @@ def test_an_exact_tie_rounds_to_even_and_the_codes_stay_within_127() -> None:
     rotated_target[1, 1] = -2.5
     # H is symmetric and orthonormal, so rotating this weight lands exactly on the target.
     weight = rotated_target @ build_regular_hadamard(GROUP)
+
+    for row_chunk in range(1, 49):
+        payload = int8_convrot.quantize_dense_to_int8convrot(weight, "tie", row_chunk=row_chunk)
+        assert payload.weight[0, :3].tolist() == [127, 2, 0]
+        assert payload.weight[1, :3].tolist() == [-127, -2, 0]
+        assert payload.weight_scale.shape == (2, 1)
+        assert payload.weight_scale[0, 0].item() == 1.0
+        assert payload.weight_scale[1, 0].item() == 1.0
 
     payload = int8_convrot.quantize_dense_to_int8convrot(weight, "tie")
 
@@ -200,9 +214,17 @@ def test_the_payload_matches_the_reference_encoder_byte_for_byte(
     rows: int, cols: int, seed: int, flavor: str, dtype: torch.dtype
 ) -> None:
     """Checklist §3: zero rows, outliers, multiple groups, single and many groups, at three source
-    widths -- codes and scales byte for byte the reference's, and the payload shaped as the storage
+    widths -- the codes byte for byte the reference's (the quantization contract: no code flipped
+    across the reviewers' ~5,000-case sweeps or this file's), and the payload shaped as the storage
     contract says: int8 codes [N, K], fp32 scales [N, 1], one resident byte per element plus 4 per
-    row."""
+    row.
+
+    The scales get the tiny-layer test's ulp bound rather than a strict bit pin: torch-CPU and numpy
+    matmuls may pick different BLAS accumulation orders and the rotation's last bits can differ --
+    measured 0 ulps at these single-chunk shapes and 10 worst across the chunkings, against a bound
+    of 32 that leaves room for another platform's BLAS. A flipped code would be a real contract
+    break, not an accumulation-order artifact, so the codes stay a strict pin.
+    """
     weight = _make_weight(rows, cols, seed, flavor, dtype)
 
     payload = int8_convrot.quantize_dense_to_int8convrot(weight, "blocks.0.proj")
@@ -213,7 +235,7 @@ def test_the_payload_matches_the_reference_encoder_byte_for_byte(
     assert torch.equal(payload.weight, torch.from_numpy(q_ref))
     assert payload.weight_scale.dtype is torch.float32
     assert payload.weight_scale.shape == (rows, 1)
-    assert torch.equal(payload.weight_scale.view(torch.int32), torch.from_numpy(s_ref.view(np.int32)))
+    assert _ulp_distance(payload.weight_scale, torch.from_numpy(s_ref)) <= 32
     assert payload.out_features == rows
     assert payload.in_features == cols
     assert payload.nbytes() == rows * cols + 4 * rows
@@ -307,6 +329,32 @@ def test_a_nonfinite_weight_is_refused_naming_the_layer(bad: float) -> None:
         int8_convrot.quantize_dense_to_int8convrot(weight, "blocks.2.mlp")
 
 
+@pytest.mark.parametrize(
+    ("value", "dtype"),
+    [(2.0e38, torch.float32), (float(torch.finfo(torch.bfloat16).max), torch.bfloat16)],
+    ids=["fp32_extreme", "bf16_max"],
+)
+def test_extreme_finite_weights_are_refused_as_rotation_overflow(value: float, dtype: torch.dtype) -> None:
+    """A constant row of 2e38 (fp32) or bf16's max is FINITE source whose fp32 rotation overflows:
+    the rotated partial sums leave fp32's range, so the scale comes out non-finite. Refusing is
+    correct -- the reference's own fp32 arithmetic overflows the same way and emits a non-finite
+    scale with undefined codes there -- but the message must name the overflow cause: telling the
+    caller their weights are non-finite misdescribes a finite source. A NaN source keeps the
+    non-finite wording, so the two causes stay distinguishable. The layer stays dense either way."""
+    extreme = torch.full((12, 512), value, dtype=dtype)
+
+    with pytest.raises(ValueError) as refused:
+        int8_convrot.quantize_dense_to_int8convrot(extreme, "blocks.3.mlp")
+    message = str(refused.value)
+    assert "blocks.3.mlp" in message
+    assert "overflow" in message
+
+    nan_weight = torch.zeros(12, 512)
+    nan_weight[3, 7] = float("nan")
+    with pytest.raises(ValueError, match="non-finite"):
+        int8_convrot.quantize_dense_to_int8convrot(nan_weight, "blocks.3.mlp")
+
+
 @pytest.mark.parametrize("row_chunk", [0, -1])
 def test_a_nonpositive_row_chunk_is_refused(row_chunk: int) -> None:
     weight = torch.zeros(12, 512)
@@ -362,6 +410,44 @@ def test_the_fp16_fallback_decode_is_the_fp32_decode_with_one_final_cast(rows: i
     assert torch.equal(fp16, fp32.to(torch.float16))
 
 
+@pytest.mark.parametrize(
+    "scale",
+    [torch.tensor(0.01), torch.tensor([0.01]), torch.tensor([[0.01]])],
+    ids=["scalar", "one_dimensional", "unit_square"],
+)
+def test_the_fp16_fallback_decode_handles_per_tensor_scales(scale: torch.Tensor) -> None:
+    """``check_int8_scale_layout`` documents per-tensor scales -- a scalar, ``[1]``, ``[1, 1]`` -- as
+    a supported layout, and the base decode slices only per-row scales (``dequantize_convrot_weight``'s
+    ``per_row`` check), broadcasting a per-tensor scale whole. The fp16 fallback must do the same: a
+    chunked slice of a per-tensor scale is out of range or empty from the second chunk on. 32 rows
+    make the chunk 4, so the crash is reached rather than masked by a single-chunk layer."""
+    torch.manual_seed(23)
+    weight = torch.randn(32, 2 * GROUP)
+    q, _ = _quantize(weight)
+    layer = Int8ConvrotLinear(q, scale, convrot=True)
+
+    fp32 = layer._dequantized_weight(CPU, torch.float32)
+    fp16 = layer._dequantized_weight(CPU, torch.float16)
+
+    assert fp16.dtype is torch.float16
+    assert torch.equal(fp16, fp32.to(torch.float16))
+
+
+def test_the_fp16_fallback_decode_scales_a_one_dimensional_per_row_scale() -> None:
+    """``check_int8_scale_layout`` also accepts the per-row scale as ``[out]``; ``as_column_scale``
+    shapes it ``[out, 1]`` before the chunk loop, so the per-row slice is unchanged. Pinned next to
+    the per-tensor test because that fix touches exactly this branch."""
+    torch.manual_seed(24)
+    weight = torch.randn(32, 2 * GROUP)
+    q, s = _quantize(weight)
+    layer = Int8ConvrotLinear(q, s.squeeze(1), convrot=True)
+
+    fp32 = layer._dequantized_weight(CPU, torch.float32)
+    fp16 = layer._dequantized_weight(CPU, torch.float16)
+
+    assert torch.equal(fp16, fp32.to(torch.float16))
+
+
 def test_the_fp16_decode_is_not_recast_by_a_callers_autocast() -> None:
     """The model cache runs forwards under autocast, and CPU autocast casts an fp32 matmul to bf16:
     an unguarded derotation would hand back a bf16 tensor from an fp16 request. A non-degenerate
@@ -377,6 +463,24 @@ def test_the_fp16_decode_is_not_recast_by_a_callers_autocast() -> None:
 
     assert decoded.dtype is torch.float16
     assert torch.equal(decoded, fp32.to(torch.float16))
+
+
+def test_the_fp16_fallback_decode_runs_on_meta_devices_where_bf16_does() -> None:
+    """``torch.autocast`` rejects ``device_type="meta"``, so the fp16 branch's autocast guard must not
+    apply there: meta carries no compute for autocast to recast, and the guardless bf16 path already
+    decodes on meta shape-only (the streaming test in ``test_int8_convrot.py``). Same construction:
+    CPU buffers, decode requested on the meta device."""
+    torch.manual_seed(25)
+    weight = torch.randn(16, GROUP)
+    q, s = _quantize(weight)
+    layer = Int8ConvrotLinear(q, s, convrot=True)
+    meta = torch.device("meta")
+
+    bf16 = layer._dequantized_weight(meta, torch.bfloat16)
+    fp16 = layer._dequantized_weight(meta, torch.float16)
+
+    assert bf16.shape == (16, GROUP) and bf16.device.type == "meta"
+    assert fp16.dtype is torch.float16 and fp16.shape == (16, GROUP) and fp16.device.type == "meta"
 
 
 def test_the_fp32_fallback_decode_is_unchanged() -> None:
