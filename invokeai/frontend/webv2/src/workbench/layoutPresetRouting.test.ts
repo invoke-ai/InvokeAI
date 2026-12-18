@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getLayoutPresetSourceOptions } from './layoutPresetRouting';
+import { getInvocationAfterLayoutPreset, getLayoutPresetSourceOptions } from './layoutPresetRouting';
 import { layoutPresets } from './layoutPresets';
 
 describe('layout preset routing', () => {
@@ -28,5 +28,37 @@ describe('layout preset routing', () => {
     expect(getLayoutPresetSourceOptions(generateOnly)).toEqual([
       { label: 'Generate', sourceId: 'generate', typeId: 'generate' },
     ]);
+  });
+
+  it('routes Video to the Video editor only into an arrangement that holds the Timeline', () => {
+    const videoEdit = layoutPresets.find((preset) => preset.id === 'video-edit')!;
+    const withoutTimeline = {
+      ...videoEdit,
+      snapshot: {
+        ...videoEdit.snapshot,
+        widgetRegions: {
+          ...videoEdit.snapshot.widgetRegions,
+          center: { ...videoEdit.snapshot.widgetRegions.center, activeInstanceId: 'preview', instanceIds: ['preview'] },
+        },
+      },
+    };
+    const route = {
+      destination: 'canvas',
+      destinationLocked: false,
+      sourceId: 'generate',
+      sourceLocked: false,
+    } as const;
+
+    expect(getInvocationAfterLayoutPreset(route, videoEdit)).toMatchObject({
+      destination: 'timeline',
+      sourceId: 'video',
+    });
+    expect(getInvocationAfterLayoutPreset(route, withoutTimeline)).toMatchObject({
+      destination: 'gallery',
+      sourceId: 'video',
+    });
+    expect(
+      getInvocationAfterLayoutPreset({ ...route, destination: 'timeline', sourceId: 'video' }, withoutTimeline)
+    ).toMatchObject({ destination: 'gallery', sourceId: 'video' });
   });
 });

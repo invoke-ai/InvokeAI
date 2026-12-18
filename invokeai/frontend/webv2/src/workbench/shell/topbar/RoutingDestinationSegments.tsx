@@ -2,7 +2,7 @@ import type { ResultDestination } from '@workbench/invocationContracts';
 
 import { SegmentGroup } from '@chakra-ui/react';
 import { WidgetIcon } from '@workbench/iconResolver';
-import { getDestinationLabel, resultDestinations } from '@workbench/invocation';
+import { getDestinationLabel } from '@workbench/invocation';
 import { getWidgetById } from '@workbench/widgetRegistry';
 import { useCallback } from 'react';
 
@@ -10,12 +10,15 @@ export const RoutingDestinationSegments = ({
   ariaLabel,
   disabled,
   onChange,
+  options,
   size,
   value,
 }: {
   ariaLabel: string;
   disabled?: boolean;
   onChange: (destination: ResultDestination) => void;
+  /** The destinations the route's source can send to (`getSourceDestinations`). */
+  options: readonly ResultDestination[];
   /** `xs` fits the dense Invoke card; unset keeps the dialog's working size. */
   size?: 'xs';
   value: ResultDestination | null;
@@ -38,12 +41,12 @@ export const RoutingDestinationSegments = ({
       onValueChange={handleChange}
     >
       <SegmentGroup.Indicator />
-      {resultDestinations.map((destination) => (
-        <SegmentGroup.Item key={destination.id} flex="1" justifyContent="center" value={destination.id}>
+      {options.map((destination) => (
+        <SegmentGroup.Item key={destination} flex="1" justifyContent="center" value={destination}>
           <SegmentGroup.ItemHiddenInput />
           <SegmentGroup.ItemText alignItems="center" display="flex" fontSize={size} gap={size === 'xs' ? '1' : '1.5'}>
-            <WidgetIcon boxSize={size === 'xs' ? '3' : '3.5'} icon={getWidgetById(destination.id)?.manifest.icon} />
-            {getDestinationLabel(destination.id)}
+            <WidgetIcon boxSize={size === 'xs' ? '3' : '3.5'} icon={getWidgetById(destination)?.manifest.icon} />
+            {getDestinationLabel(destination)}
           </SegmentGroup.ItemText>
         </SegmentGroup.Item>
       ))}

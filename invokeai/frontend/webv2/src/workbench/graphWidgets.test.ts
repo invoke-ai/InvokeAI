@@ -63,8 +63,8 @@ describe('graph widget sources', () => {
   });
 
   it('maps each source to its natural output target', () => {
-    expect(getNaturalDestination('canvas')).toBe('canvas');
-    expect(getNaturalDestination('generate')).toBe('gallery');
-    expect(getNaturalDestination('workflow')).toBe('gallery');
+    expect(getNaturalDestination('canvas', false)).toBe('canvas');
+    expect(getNaturalDestination('generate', false)).toBe('gallery');
+    expect(getNaturalDestination('workflow', false)).toBe('gallery');
   });
 });

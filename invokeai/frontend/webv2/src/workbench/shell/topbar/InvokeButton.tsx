@@ -356,8 +356,7 @@ export const InvokeButton = ({
   const unavailable = useUnavailableControl(isPreparing ? t('topbar.invoke.preparing') : undefined, undefined);
   // The route and its lock show only in the card and a decorative mark, so the description carries them.
   const routeLabels = {
-    // Video results always land in the Gallery, whatever destination the route holds.
-    destination: t(ROUTE_LABEL_KEYS[state.invocation.sourceId === 'video' ? 'gallery' : state.invocation.destination]),
+    destination: t(ROUTE_LABEL_KEYS[state.invocation.destination]),
     source: t(ROUTE_LABEL_KEYS[state.invocation.sourceId]),
   };
   const routeDescription = `${state.invokeTarget ? `${state.invokeTarget} ` : ''}${t(

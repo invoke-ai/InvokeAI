@@ -16,8 +16,15 @@ export type InvocationIssueTarget =
   | { kind: 'workflowNode'; nodeId: string }
   /** The source's widget is not in the layout: add it, or run another source. */
   | { kind: 'mountSource'; sourceId: InvocationSourceId }
-  /** The destination cannot take this source's results. */
-  | { kind: 'destination'; destination: ResultDestination }
+  /**
+   * The destination cannot take this source's results: send them to `destination`, or first `open` the widget that
+   * would take them (`add` it to the layout, or `show` it).
+   */
+  | {
+      kind: 'destination';
+      destination: ResultDestination;
+      open?: { action: 'add' | 'show'; widgetId: WidgetTypeId };
+    }
   /** Fixed somewhere in a widget: open it. */
   | { kind: 'widget'; widgetId: WidgetTypeId };
 
@@ -40,11 +47,16 @@ export const getInvocationIssueTarget = (
       return { issue: reason.generationIssue, kind: 'generation' };
     }
     if ('routeIssue' in reason) {
-      return reason.routeIssue.kind === 'sourceNotMounted'
-        ? { kind: 'mountSource', sourceId: reason.routeIssue.sourceId }
-        : reason.routeIssue.kind === 'videoNeedsGallery'
-          ? { destination: 'gallery', kind: 'destination' }
-          : { kind: 'widget', widgetId: 'canvas' };
+      switch (reason.routeIssue.kind) {
+        case 'sourceNotMounted':
+          return { kind: 'mountSource', sourceId: reason.routeIssue.sourceId };
+        case 'emptyCanvasFrame':
+          return { kind: 'widget', widgetId: 'canvas' };
+        case 'timelineNotMounted':
+          return { destination: 'gallery', kind: 'destination', open: { action: 'add', widgetId: 'timeline' } };
+        default:
+          return { destination: 'gallery', kind: 'destination' };
+      }
     }
     if ('workflowIssue' in reason && reason.workflowIssue.nodeId !== undefined) {
       return { kind: 'workflowNode', nodeId: reason.workflowIssue.nodeId };
