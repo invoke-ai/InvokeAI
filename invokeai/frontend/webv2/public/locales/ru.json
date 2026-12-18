@@ -1,1 +1,1775 @@
-{}
+{
+  "commandPalette": {
+    "title": "Палитра команд",
+    "buttonLabel": "Палитра команд",
+    "buttonTooltip": "Палитра команд ({{hotkey}})",
+    "inputLabel": "Поиск команд и настроек",
+    "layoutPresetCommand": "{{name}} Макет",
+    "resultsLabel": "Результаты палитры команд",
+    "opensInNewTab": "Открывается в новой вкладке",
+    "showWidget": "Показать {{label}}",
+    "widgetKeywords": "виджет панель окно открыть добавить",
+    "placeholders": {
+      "root": "Поиск команд, настроек и прочего…",
+      "scope": "Поиск {{label}}…",
+      "stage": "Выберите значение…"
+    },
+    "actions": {
+      "backToAll": "Назад ко всем результатам",
+      "closeScope": "Закрыть {{label}} — назад ко всем результатам",
+      "openInSettings": "Открыть в настройках",
+      "openModelManager": "Открыть в менеджере моделей",
+      "revealInGallery": "Показать в галерее"
+    },
+    "footer": {
+      "back": "Назад",
+      "close": "Закрыть",
+      "navigate": "Навигация",
+      "pick": "Выбрать",
+      "run": "Выполнить",
+      "scope": "Раздел"
+    },
+    "states": {
+      "couldNotSearch": "Не удалось выполнить поиск: {{label}}",
+      "invalidDate": "Некорректная дата: “{{value}}”",
+      "noItemsYet": "Пока нет: {{label}}",
+      "noResults": "Нет результатов по запросу “{{query}}”",
+      "partialFailure": "{{count}} результатов. {{failed}} поисковых запросов не выполнено.",
+      "projectsUnavailable": "Не удалось загрузить ваши проекты.",
+      "resultCount": "Результатов: {{count}}.",
+      "retrySearch": "Повторить поиск: {{label}}",
+      "searching": "Поиск…",
+      "searchingSection": "{{label}} — Поиск…",
+      "semanticTextUnavailable": "Индекс изображений сейчас не поддерживает поиск по тексту. Возможно, у его модели эмбеддингов отсутствует текстовый кодировщик; поиск по изображению в галерее по-прежнему работает."
+    },
+    "date": {
+      "aWeekAgo": "Неделю назад",
+      "date": "Дата",
+      "day": "{{date}}",
+      "formatHint": "Или введите дату — ГГГГ-ММ-ДД, 7d, 2w, 1m",
+      "from": "С {{date}}",
+      "pastWeek": "За прошлую неделю",
+      "range": "{{from}} – {{to}}",
+      "through": "По {{date}}",
+      "today": "Сегодня",
+      "yesterday": "Вчера"
+    },
+    "syntax": {
+      "commands": "Введите > для вызова команд",
+      "commandsAndDates": "Введите > для вызова команд · from:/date: для фильтрации по дате"
+    },
+    "search": {
+      "byDate": "Поиск по дате: {{label}}",
+      "forQuery": "Поиск «{{query}}» в разделе «{{label}}»",
+      "in": "Искать в",
+      "provider": "Поиск: {{label}}…"
+    },
+    "groups": {
+      "app": "Приложение",
+      "boards": "Доски",
+      "canvas": "Холст",
+      "commands": "Команды",
+      "date": "Дата",
+      "docs": "Документация",
+      "gallery": "Галерея",
+      "generation": "Генерация",
+      "images": "Изображения",
+      "layout": "Макет",
+      "models": "Модели",
+      "navigation": "Навигация",
+      "projects": "Проекты",
+      "promptHistory": "История промптов",
+      "queue": "Очередь",
+      "queueItems": "Элементы очереди",
+      "recent": "Недавние",
+      "settings": "Настройки",
+      "viewer": "Просмотрщик",
+      "workflows": "Рабочие процессы"
+    },
+    "launchpad": {
+      "goToFonts": "Перейти к шрифтам",
+      "goToModels": "Перейти к моделям",
+      "goToNodes": "Перейти к нодам",
+      "goToProjects": "Перейти к проектам",
+      "goToUsers": "Перейти к пользователям",
+      "openEditor": "Открыть редактор"
+    },
+    "appEntries": {
+      "keyboardShortcuts": "Горячие клавиши",
+      "openSettings": "Открыть настройки"
+    },
+    "providers": {
+      "boardSubtitle": "Коллекция · изображений: {{count}}",
+      "defaultWorkflow": "Рабочий процесс по умолчанию",
+      "docs": "Документация",
+      "images": "Изображения",
+      "models": "Модели",
+      "noTitle": "Генерация без названия",
+      "projectOpen": "Уже открыто",
+      "promptHistory": "История промптов",
+      "queueItems": "Элементы очереди",
+      "semanticImages": "Изображения по смыслу",
+      "uncategorized": "Без категории",
+      "workflow": "Рабочий процесс",
+      "workflows": "Рабочие процессы"
+    },
+    "queueStatuses": {
+      "canceled": "Отменено",
+      "completed": "Завершено",
+      "failed": "Ошибка",
+      "in_progress": "Выполняется",
+      "pending": "В ожидании",
+      "waiting": "Ожидание"
+    },
+    "settings": {
+      "current": "Текущее",
+      "off": "выкл.",
+      "on": "Вкл.",
+      "sections": {
+        "appearance": "Внешний вид",
+        "behavior": "Поведение",
+        "developer": "Для разработчиков",
+        "hotkeys": "Горячие клавиши",
+        "project": "Проект",
+        "queue": "Очередь",
+        "workflow": "Рабочий процесс",
+        "workspace": "Рабочее пространство"
+      },
+      "settingsSection": "Настройки: {{section}}",
+      "toggles": {
+        "confirmImageDeletion": "Подтверждать удаление изображений",
+        "developerLogEnabled": "Журнал разработчика",
+        "enableInformationalPopovers": "Информационные подсказки",
+        "enableModelDescriptions": "Описания моделей",
+        "reduceMotion": "Уменьшить движение",
+        "showFocusRegionHighlight": "Подсветка области фокуса",
+        "workflowShowMinimap": "Мини-карта рабочего процесса",
+        "workflowSnapToGrid": "Привязка нод к сетке",
+        "workflowValidateConnections": "Проверять соединения в рабочем процессе"
+      },
+      "values": {
+        "activeProject": "Активный проект",
+        "allProjects": "Все проекты",
+        "curved": "Изогнутые",
+        "language": "Язык",
+        "queueJobsScope": "Область задач очереди",
+        "square": "Прямоугольные",
+        "theme": "Тема",
+        "workflowEdgeStyle": "Стиль соединений рабочего процесса"
+      }
+    },
+    "workflowLoad": {
+      "couldNotLoad": "Не удалось загрузить схему.",
+      "failed": "Ошибка загрузки схемы",
+      "loaded": "Схема «{{name}}» загружена из библиотеки",
+      "warning": "Предупреждение при загрузке схемы"
+    }
+  },
+  "common": {
+    "requestTimedOut": "Время ожидания запроса истекло. Повторите операцию.",
+    "donateToInvokeAI": "Поддержать Invoke",
+    "actions": "Действия",
+    "active": "Активные",
+    "activeFilterCount_one": "Активен {{count}} фильтр",
+    "activeFilterCount_few": "Активно {{count}} фильтра",
+    "activeFilterCount_many": "Активно {{count}} фильтров",
+    "activeFilterCount_other": "{{count}} filters active",
+    "add": "Добавить",
+    "all": "Все",
+    "apply": "Применить",
+    "archived": "В архиве",
+    "asc": "По возрастанию",
+    "assets": "Загрузки",
+    "auto": "Авто",
+    "cancel": "Отмена",
+    "cancelFailed": "Не удалось отменить",
+    "canceled": "Отменено",
+    "clear": "Очистить",
+    "clearSearch": "Очистить поиск",
+    "dismissNotification": "Закрыть уведомление",
+    "dontShowMeThese": "Больше не показывать",
+    "learnMore": "Подробнее",
+    "noOptionsFound": "Совпадений не найдено",
+    "matchCount_one": "{{count}} совпадение",
+    "matchCount_few": "{{count}} совпадения",
+    "matchCount_many": "{{count}} совпадений",
+    "matchCount_other": "{{count}} matches",
+    "openSelector": "Открыть список",
+    "searchOptions": "Поиск…",
+    "undo": "Отменить",
+    "close": "Закрыть",
+    "colorPicker": {
+      "format": "Формат цвета: {{format}}",
+      "sampleFromCanvas": "Выбрать цвет с холста",
+      "sampleFromScreen": "Выбрать цвет с экрана",
+      "opacity": "Непрозрачность (%)",
+      "hue": "Оттенок",
+      "saturationValue": "Насыщенность и яркость",
+      "saturationValueText": "Насыщенность {{saturation}}%, яркость {{value}}%"
+    },
+    "scrollToEnd": "Прокрутить в конец",
+    "scrollToStart": "Прокрутить в начало",
+    "scrubber": {
+      "editValue": "• Изменить «{{label}}»: {{value}}"
+    },
+    "list": {
+      "reorderCancelled": "Изменение порядка отменено. Элемент «{{name}}» возвращён на позицию {{position}} из {{count}}.",
+      "reorderDropped": "Элемент «{{name}}» помещён на позицию {{position}} из {{count}}.",
+      "reorderInstructions": "Чтобы захватить строку, нажмите Пробел или Enter. Используйте клавиши со стрелками вверх и вниз для перемещения, затем нажмите Пробел или Enter, чтобы зафиксировать, или Escape для отмены.",
+      "reorderMoved": "Элемент «{{name}}» перемещён на позицию {{position}} из {{count}}.",
+      "reorderPickedUp": "Захвачен элемент «{{name}}» на позиции {{position}} из {{count}}.",
+      "reorderRole": "сортируемый список",
+      "selectItem": "Выбрать «{{name}}»"
+    },
+    "configure": "Настроить",
+    "copy": "Копировать",
+    "crop": "Обрезать",
+    "clipboardBlocked": "Браузер заблокировал доступ к буферу обмена.",
+    "couldNotCopy": "Не удалось скопировать",
+    "copyUnavailable": "Для копирования требуется HTTPS или localhost",
+    "countOfTotal": "{{count}} из {{total}}",
+    "created": "Создано",
+    "delete": "Удалить",
+    "desc": "По убыванию",
+    "discard": "Отклонить",
+    "discardAll": "Отклонить всё",
+    "done": "Готово",
+    "duplicate": "Дублировать",
+    "edit": "Редактировать",
+    "error": "Ошибка",
+    "export": "Экспорт",
+    "failed": "Не удалось",
+    "generating": "Генерация",
+    "graph": "Граф",
+    "import": "Импорт",
+    "item": "Элемент",
+    "json": "JSON",
+    "loadingApplication": "Загрузка приложения",
+    "managerQueue": {
+      "actions": "Действия",
+      "clearFinished": "Очистить завершённые",
+      "maximize": "Развернуть",
+      "name": "Имя",
+      "progress": "Прогресс",
+      "restore": "Восстановить",
+      "state": "Состояние",
+      "status": "Статус"
+    },
+    "media": "Медиа",
+    "negative": "Негативный",
+    "name": "Имя",
+    "nothingHereYet": "Здесь пока пусто.",
+    "none": "Отсутствует",
+    "open": "Открыть",
+    "pageNumber": "Страница {{page}}",
+    "pages": "Страницы",
+    "pasteUnavailable": "Для вставки требуется HTTPS или localhost",
+    "previousPage": "Предыдущая страница",
+    "prompt": "Промпт",
+    "project": "Проект",
+    "recent": "Недавние",
+    "rename": "Переименовать",
+    "required": "Обязательно",
+    "refresh": "Обновить",
+    "reload": "Перезагрузить",
+    "reset": "Сбросить",
+    "resetFilters": "Сбросить фильтры",
+    "retry": "Повторить",
+    "saved": "Сохранено",
+    "save": "Сохранить",
+    "seed": "Сид",
+    "settings": "Настройки",
+    "nextPage": "Следующая страница",
+    "somethingWentWrong": "Что-то пошло не так.",
+    "swap": "Поменять местами",
+    "status": {
+      "canceled": "Отменено",
+      "completed": "Завершено",
+      "failed": "Не удалось",
+      "pending": "В ожидании"
+    },
+    "unknownError": "Неизвестная ошибка.",
+    "view": "Просмотр",
+    "viewJson": "Посмотреть JSON",
+    "widgetViewUnavailable": "Отображение виджета недоступно.",
+    "loading": "Загрузка…",
+    "menuPartLoadFailed": "Не удалось загрузить эти элементы",
+    "menuPartLoadFailedReason": "Откройте меню снова, чтобы повторить попытку. Если ошибка повторится, перезагрузите страницу.",
+    "menuPartLoading": "Эти элементы всё ещё загружаются.",
+    "seedMode": {
+      "label": "Режим сида",
+      "random": "Случайный",
+      "randomDescription": "Выбирать новое начальное зерно при каждой отправке.",
+      "fixed": "Фиксированное",
+      "fixedDescription": "• Повторно использовать введённое зерно.",
+      "increment": "Увеличение",
+      "incrementDescription": "Для каждой партии значение увеличивается на 1 от введённого зерна.",
+      "decrement": "Уменьшение",
+      "decrementDescription": "Для каждой партии значение уменьшается на 1 от введённого зерна."
+    },
+    "newSeed": "Новое зерно",
+    "shuffle": "Перемешать",
+    "seedNextBatch": "Следующая партия: {{seed}}",
+    "seedNextBatchRange": "Следующая партия: {{first}} → {{last}}",
+    "seedIdenticalIterations": "Фиксированное зерно: все итерации ({{count}}) будут одинаковыми.",
+    "seedIdenticalIterationsStatus": "Одинаковые результаты",
+    "seedUseIncrement": "Использовать увеличение",
+    "decreaseValue": "Уменьшить значение",
+    "increaseValue": "Увеличить значение",
+    "on": "вкл.",
+    "off": "выкл.",
+    "videoPlayer": {
+      "buffering": "Буферизация",
+      "exitFullscreen": "Выход из полноэкранного режима",
+      "pause": "Пауза"
+    }
+  },
+  "app": {
+    "name": "Сгенерировать"
+  },
+  "errorScreen": {
+    "title": "Что-то пошло не так"
+  },
+  "auth": {
+    "administrator": "Администратор",
+    "changePassword": "Изменить пароль",
+    "confirmNewPassword": "Подтвердите новый пароль",
+    "confirmPassword": "Подтвердите пароль",
+    "createAdminAccount": "Создать главный аккаунт",
+    "currentPassword": "Текущий пароль",
+    "hidePassword": "Скрыть пароль",
+    "password": "Пароль",
+    "showPassword": "Показать пароль",
+    "signIn": "Войти"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Ошибка",
+      "info": "Метаданные"
+    },
+    "run": {
+      "completedImagesUnlabeled_one": "{{count}} изображение",
+      "completedImagesUnlabeled_few": "{{count}} изображения",
+      "completedImagesUnlabeled_many": "{{count}} изображений"
+    }
+  },
+  "topbar": {
+    "appMenu": {
+      "launchpad": "Стартовая"
+    },
+    "invoke": {
+      "actions": {
+        "openModelManager": "Открыть менеджер моделей",
+        "sendToGallery": "Отправить в галерею"
+      },
+      "addToQueue": "Добавить в очередь",
+      "invoke": "Сгенерировать",
+      "unableToQueue": "Невозможно поставить в очередь"
+    },
+    "iterations": {
+      "label": "Кол-во"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "Рабочий процесс",
+        "edit": "Редактировать"
+      },
+      "saveChanges": "Сохранить изменения"
+    },
+    "routing": {
+      "source": "Источник"
+    }
+  },
+  "projects": {
+    "importFailed": "Импорт неудачен",
+    "sort": {
+      "name": "Название"
+    },
+    "unpin": "Открепить"
+  },
+  "users": {
+    "admin": "Администратор",
+    "administrator": "Администратор",
+    "cannotDeactivateSelf": "Вы не можете отключить свой аккаунт",
+    "cannotDeleteSelf": "Вы не можете удалить свой аккаунт",
+    "createUser": "Создать пользователя",
+    "deleteUser": "Удалить пользователя",
+    "displayName": "Отображаемое имя",
+    "editUser": "Изменить пользователя",
+    "email": "Почта",
+    "management": "Управление пользователями",
+    "newPassword": "Новый пароль",
+    "password": "Пароль",
+    "role": "Роль",
+    "saveChanges": "Сохранить изменения",
+    "user": "Пользователь",
+    "you": "Вы"
+  },
+  "fonts": {
+    "filters": {
+      "shared": "Общая"
+    },
+    "scope": {
+      "shared": "Общая"
+    },
+    "uploadFailed": "Загрузка не удалась",
+    "details": "Детали"
+  },
+  "graphPreview": {
+    "cfgScale": "Шкала точности",
+    "editInEditor": "Открыть в редакторе узлов",
+    "loras": "LoRAs",
+    "model": "Модель",
+    "scheduler": "Планировщик",
+    "seed": "Сид",
+    "seedRandomValue": "Случайное",
+    "size": "Размер",
+    "steps": "Шаги"
+  },
+  "hotkeys": {
+    "addHotkey": "Горячая клавиша добавления",
+    "categories": {
+      "app": "Приложение",
+      "canvas": "Холст",
+      "gallery": "Gallery",
+      "queue": "Очередь",
+      "workflows": "Workflows"
+    },
+    "disable": "Отключить",
+    "disabled": "Отключено",
+    "pressKeys": "Нажимайте клавиши...",
+    "searchPlaceholder": "Поиск горячих клавиш",
+    "title": "Горячие клавиши"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "Множитель масштабирования CFG"
+    },
+    "cfgScale": {
+      "heading": "Шкала CFG"
+    },
+    "clipSkip": {
+      "heading": "CLIP пропуск"
+    },
+    "colorCompensation": {
+      "heading": "Цветокоррекция"
+    },
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "creativity": {
+      "heading": "Креативность"
+    },
+    "denoisingStrength": {
+      "heading": "Шумоподавление"
+    },
+    "guidance": {
+      "heading": "Точность"
+    },
+    "height": {
+      "heading": "Высота"
+    },
+    "dypePreset": {
+      "heading": "DyPE (высокое разрешение)"
+    },
+    "encoderQuantization": {
+      "heading": "Квантование кодировщика"
+    },
+    "imageInfluence": {
+      "heading": "Влияние изображения"
+    },
+    "hidiffusion": {
+      "heading": "HiDiffusion"
+    },
+    "hidiffusionRauNet": {
+      "heading": "HiDiffusion: RAU-Net"
+    },
+    "hidiffusionT1Ratio": {
+      "heading": "HiDiffusion: T1 Ratio"
+    },
+    "hidiffusionT2Ratio": {
+      "heading": "HiDiffusion: T2 Ratio"
+    },
+    "hidiffusionWindowAttn": {
+      "heading": "HiDiffusion: Window Attention"
+    },
+    "seedVarianceStrength": {
+      "heading": "Сила вариативности"
+    },
+    "layerStackRegionalGuidance": {
+      "heading": "Направляющие области"
+    },
+    "mistralEncoder": {
+      "heading": "Mistral Encoder"
+    },
+    "model": {
+      "heading": "Модель"
+    },
+    "negativePrompt": {
+      "heading": "Негативный запрос"
+    },
+    "positivePrompt": {
+      "heading": "Запрос"
+    },
+    "qwen3Encoder": {
+      "heading": "Qwen3 Encoder"
+    },
+    "qwen3VlEncoder": {
+      "heading": "Qwen3-VL Encoder"
+    },
+    "referenceImage": {
+      "heading": "Глобальное референсное изображение"
+    },
+    "scheduler": {
+      "heading": "Планировщик"
+    },
+    "seed": {
+      "heading": "Сид"
+    },
+    "stepRange": {
+      "heading": "Процент начала/конца шага"
+    },
+    "steps": {
+      "heading": "Шаги"
+    },
+    "structure": {
+      "heading": "Структура"
+    },
+    "clipEmbed": {
+      "heading": "CLIP Embed"
+    },
+    "t5Encoder": {
+      "heading": "T5 энкодер"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileOverlap": {
+      "heading": "Нахлёст плиток"
+    },
+    "tileSize": {
+      "heading": "Размер плитки"
+    },
+    "upscaleModel": {
+      "heading": "Модель увеличения"
+    },
+    "upscaleScale": {
+      "heading": "Масштаб"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "Точность VAE"
+    },
+    "width": {
+      "heading": "Ширина"
+    },
+    "refinerModel": {
+      "heading": "Модель доработчик"
+    },
+    "refinerSteps": {
+      "heading": "Шаги доработчика"
+    },
+    "refinerStart": {
+      "heading": "Запуск доработки"
+    }
+  },
+  "models": {
+    "addModels": "Добавить модели",
+    "allModels": "Все модели",
+    "apiKey": "API-ключ",
+    "apiKeyConfigured": "API-ключ настроен",
+    "base": "Основная модель",
+    "currentPath": "Текущий путь",
+    "cancelAllWithEllipsis": "Отменить все",
+    "convert": "Преобразовать",
+    "convertToDiffusers": "Преобразовать в Diffusers",
+    "starterModelsList": "Стартовые модели",
+    "countToInstall": "{{count}} устанавливаются",
+    "defaultFields": {
+      "cfgScale": "Шкала точности (CFG)",
+      "fp8Storage": "Хранить в FP8",
+      "guidance": "Точность",
+      "height": "Высота",
+      "scheduler": "Планировщик",
+      "steps": "Шаги",
+      "vae": "VAE",
+      "vaePrecision": "Точность VAE",
+      "weight": "Вес",
+      "width": "Ширина"
+    },
+    "defaultSettings": "Стандартные настройки",
+    "defaultVae": "Стандартное VAE",
+    "defaultSettingsSaved": "Стандартные настройки сохранены",
+    "deleteModel": "Удалить модель",
+    "description": "Описание",
+    "exportSettings": "Экспорт настроек",
+    "fileCount_one": "{{count}} файл",
+    "fileCount_few": "{{count}} файла",
+    "fileCount_many": "{{count}} файлов",
+    "fileSize": "Размер файла",
+    "format": "Формат",
+    "hash": "Хэш",
+    "install": "Установить",
+    "installFp8Storage": "Хранить в FP8",
+    "installQueue": "Очередь установки",
+    "installed": "Установлено",
+    "importSettings": "Импорт настроек",
+    "keyStatus": {
+      "configured": "Настроен"
+    },
+    "launchpad": {
+      "openQueue": "Открыть очередь",
+      "starterBundles": "Стартовые пакеты"
+    },
+    "manageModels": "Управление моделями",
+    "modelCount_one": "{{count}} Модель",
+    "modelCount_few": "{{count}} Модели",
+    "modelCount_many": "{{count}} Моделей",
+    "modelDeleted": "Модель удалена",
+    "modelImageUpdated": "Изображение модели обновлено",
+    "modelManager": "Менеджер моделей",
+    "modelType": "Тип модели",
+    "modelUpdated": "Модель обновлена",
+    "newPath": "Новый путь",
+    "noneInstalled": "Нет установленных моделей",
+    "overrideBaseUrl": "Переопределить основной URL",
+    "path": "Путь",
+    "pauseAll": "Приостановить все",
+    "predictionType": "Тип прогноза",
+    "providerModelId": "ID модели провайдера",
+    "externalProvider": "Внешний провайдер",
+    "externalModes": {
+      "txt2img": "Текст в изображение (txt2img)",
+      "img2img": "Изображение в изображение (img2img)",
+      "inpaint": "Перерисовать"
+    },
+    "externalFields": {
+      "supportedModes": "Поддерживаемые режимы",
+      "maxReferenceImages": "Макс. референсных изображений"
+    },
+    "repoVariant": "Вариант репозитория",
+    "relatedModels": "Связанные модели",
+    "resumeAll": "Возобновить все",
+    "scopeConcepts": "LoRA",
+    "scopeModels": "Модели",
+    "selectAll": "Выделить все",
+    "selectModel": "Выберите модель",
+    "someCouldNotBeDeleted": "Некоторые модели не удалось удалить",
+    "sort": {
+      "added": "Дата добавления",
+      "base": "Основная модель",
+      "default": "По умолчанию",
+      "format": "Формат",
+      "name": "Название",
+      "path": "Путь",
+      "size": "Размер",
+      "type": "Тип"
+    },
+    "source": "Источник",
+    "sourceUrl": "Источник",
+    "statusPaused": "Приостановлено",
+    "title": "Модели",
+    "triggerPhrases": "Триггерные фразы",
+    "type": "Тип",
+    "updatePath": "Изменить путь",
+    "variant": "Вариант",
+    "workingMemory": {
+      "columnSize": "Размер"
+    }
+  },
+  "nodes": {
+    "resetToDefault": "Сбросить к стандартному значкнию",
+    "useCache": "Использовать кэш",
+    "saveToGallery": "Сохранить в галерею",
+    "batch": "Партия",
+    "input": "Вход",
+    "install": "Установить",
+    "installQueue": "Очередь установки",
+    "installed": "Установлено",
+    "nodePack": "Пакет узлов",
+    "savedWorkflowUnsupported": "Не поддерживается",
+    "savedWorkflowDefaultBadge": "По умолчанию",
+    "savedWorkflowShared": "Общая",
+    "executionCompleted": "Выполнено",
+    "executionFailed": "Неудачно",
+    "imageCollectionCount_one": "{{count}} изображение",
+    "imageCollectionCount_few": "{{count}} изображения",
+    "imageCollectionCount_many": "{{count}} изображений",
+    "addItem": "Добавить элемент",
+    "recordListLoading": "Загрузка...",
+    "updateNode": "Обновить узел",
+    "contextPaste": "Paste",
+    "contextCollapse": "Свернуть",
+    "contextExpand": "Развернуть",
+    "contextAddConnector": "Добавить соединение",
+    "arithmeticSequence": "Арифметическая последовательность",
+    "linearDistribution": "Линейное распределение",
+    "uniformRandomDistribution": "Равномерное случайное распределение",
+    "parseString": "Обработать строку",
+    "splitOn": "Разделить по",
+    "dynamicPromptsRandom": "Динамические промты (случайные)",
+    "dynamicPromptsCombinatorial": "Динамические промты (комбинаторные)",
+    "generatorImagesFromBoard": "Изображения из коллекции",
+    "generatorImagesCategory": "Категория",
+    "generatorCategoryImages": "Изображения",
+    "generatorImages_one": "{{count}} изображение",
+    "generatorImages_few": "{{count}} изображения",
+    "generatorImages_many": "{{count}} изображений",
+    "generatorNRandomValues_one": "{{count}} случайное значение",
+    "generatorNRandomValues_few": "{{count}} случайных значения",
+    "generatorNRandomValues_many": "{{count}} случайных значений",
+    "generatorNoValues": "пусто",
+    "generatorLoading": "загрузка",
+    "generatorLoadFromFile": "Загрузить из файла",
+    "generatorStart": "Начать",
+    "generatorStep": "Шаг",
+    "generatorEnd": "Конец",
+    "generatorCount": "Количество",
+    "generatorMin": "Минимум",
+    "generatorMax": "Максимум",
+    "generatorSeed": "Сид",
+    "generatorMaxPrompts": "Максимум запросов",
+    "generatorInput": "Вход",
+    "generatorBoard": "Коллекция",
+    "generatorSelectBoard": "Выбрать коллекцию",
+    "noBatchGroup": "без группы",
+    "sort": {
+      "name": "Название",
+      "path": "Путь"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Отключен"
+    },
+    "help": {
+      "community": "Сообщество",
+      "discord": "Discord"
+    },
+    "home": {
+      "resumeAction": "Возобновить"
+    },
+    "openProjects": {
+      "current": "Текущий"
+    },
+    "sections": {
+      "models": "Модели"
+    }
+  },
+  "settings": {
+    "informationalPopoversDisabled": "Информационные всплывающие окна отключены",
+    "title": "Настройки",
+    "language": "Язык",
+    "tabs": {
+      "about": "О программе",
+      "behavior": "Поведение",
+      "developer": "Разработчик",
+      "hotkeys": "Горячие клавиши",
+      "queue": "Очередь",
+      "workflow": "Рабочий процесс"
+    },
+    "about": {
+      "discord": "Discord",
+      "systemInformation": "Информация о системе"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "planned": "Запланировано",
+        "moving": "Перемещение",
+        "moved": "Перемещено",
+        "committed": "Выполнено",
+        "error": "Неудачно"
+      },
+      "startMove": "Начать перемещение",
+      "recover": "Восстановить"
+    },
+    "catalog": {
+      "showFocusRegionHighlight": {
+        "label": "Подсвечивать выделенные области"
+      },
+      "enableInformationalPopovers": {
+        "label": "Включить информационные всплывающие окна"
+      },
+      "preferNumericAttentionStyle": {
+        "label": "Предпочитать числовой стиль внимания (Attention)"
+      },
+      "useCpuNoise": {
+        "label": "Использовать шум CPU"
+      },
+      "antialiasProgressImages": {
+        "label": "Сглаживать предпоказ процесса генерации"
+      },
+      "workflowShowMinimap": {
+        "label": "Показать миникарту"
+      },
+      "developerLogNamespaces": {
+        "label": "Пространства имен логов"
+      },
+      "language": {
+        "label": "Язык"
+      },
+      "options": {
+        "small": "Маленькая",
+        "default": "По умолчанию",
+        "large": "Большая",
+        "launchpad": "Стартовая",
+        "trace": "Трассировка",
+        "debug": "Отладка",
+        "info": "Метаданные",
+        "warn": "Предупреждение",
+        "error": "Ошибка",
+        "fatal": "Фатальное"
+      },
+      "developerLogLevel": {
+        "label": "Уровень логов"
+      },
+      "sections": {
+        "behavior": "Поведение",
+        "gallery": "Галерея",
+        "preview": "Предпросмотр",
+        "workflow": "Рабочий процесс",
+        "queue": "Очередь",
+        "developer": "Разработчик",
+        "about": "О программе"
+      },
+      "resetLoggingDefaults": "Сбросить по умолчанию"
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "Добавить"
+    },
+    "queueRecovery": {
+      "next": "Следующий",
+      "previous": "Предыдущий"
+    },
+    "pasteMedia": {
+      "reference": "Использовать в качестве референсного изображения"
+    }
+  },
+  "widgets": {
+    "floating": {
+      "shade": "Свернуть",
+      "unshade": "Развернуть"
+    },
+    "properties": {
+      "groups": {
+        "settings": "Настройки",
+        "input": "Вход",
+        "font": "Шрифт"
+      },
+      "rows": {
+        "color": "Цвет",
+        "size": "Размер",
+        "weight": "Вес",
+        "aspect": "Соотношение",
+        "mode": "Режим"
+      },
+      "sections": {
+        "layer": "Слой"
+      }
+    },
+    "transform": {
+      "fitMode": "Режим подгонки",
+      "contain": "Уместить",
+      "fill": "Заполнить",
+      "anchors": {
+        "topLeft": "Сверху слева",
+        "topRight": "Сверху справа",
+        "right": "Правое",
+        "bottomLeft": "Снизу слева",
+        "bottomRight": "Снизу справа"
+      },
+      "title": "Transform"
+    },
+    "labels": {
+      "canvas": "Холст",
+      "gallery": "Галерея",
+      "transform": "Transform",
+      "notifications": "Уведомления",
+      "preview": "Предпросмотр",
+      "queue": "Очередь",
+      "upscale": "Увеличить",
+      "workflow": "Рабочий процесс",
+      "color": "Цвет"
+    },
+    "generate": {
+      "activeStepsShort": "Шаги",
+      "addPromptTrigger": "Добавить триггер запроса",
+      "advanced": "Расширенные",
+      "aspectRatio": "Соотношение сторон",
+      "clipSkip": "CLIP Пропуск",
+      "colorCompensation": "Цветокоррекция",
+      "compatibleEmbeddings": "Совместимые встраивания",
+      "compositing": "Композиция",
+      "compositingOptions": {
+        "infillMethod": "Способ заполнения",
+        "coherenceModes": {
+          "Gaussian Blur": "Размытие по Гауссу",
+          "Box Blur": "Box Blur",
+          "Staged": "Инсценировка"
+        },
+        "maskBlur": "Размытие маски"
+      },
+      "conceptMenu": {
+        "disable": "Отключить",
+        "enable": "Включить"
+      },
+      "concepts": "LoRA",
+      "cropZoomIn": "Приблизить",
+      "cropZoomOut": "Отдалить",
+      "denoisingStrength": "Сила зашумления",
+      "dynamicPrompts": {
+        "selectAllWildcards": "Выделить все",
+        "title": "Динамические запросы",
+        "showPrompts": "Показать динамические запросы",
+        "maxPrompts": "Максимум запросов",
+        "promptsPreview": "Предпросмотр запросов",
+        "preview": "Предпросмотр",
+        "wildcardName": "Название",
+        "wildcardValues": "Значения",
+        "mode": "Режим",
+        "importReplace": "Заменить",
+        "off": "Выкл"
+      },
+      "enabled": "Включено",
+      "expand": "Развернуть",
+      "expandPrompt": "Расширить промпт",
+      "generatePrompt": "Сгенерировать промпт",
+      "guidance": "Точность",
+      "height": "Высота",
+      "hiDiffusion": "HiDiffusion",
+      "hiDiffusionRauNet": "HiDiffusion: RAU-Net",
+      "hiDiffusionT1Ratio": "HiDiffusion: T1 Ratio",
+      "hiDiffusionT2Ratio": "HiDiffusion: T2 Ratio",
+      "hiDiffusionWindowAttn": "HiDiffusion: Window Attention",
+      "ideogram4GuidanceScale": "Точность",
+      "ideogram4Steps": "Шаги",
+      "imageInfluence": "Влияние изображения",
+      "imageToPrompt": "Изображение в промпт",
+      "krea2RebalancePresetSaveAction": "Сохранить",
+      "dypePreset": "DyPE",
+      "dypePresetOff": "Выкл",
+      "dypePresetManual": "Ручное",
+      "dypeScale": "Шкала DyPE (λs)",
+      "dypeExponent": "Экспонента DyPE (λt)",
+      "encoderQuantization": "Квантование кодировщика",
+      "encoderQuantizationNone": "None (bf16)",
+      "encoderQuantizationInt8": "8-bit (int8)",
+      "encoderQuantizationNf4": "4-bit (nf4)",
+      "timestepShift": "Смещение (Shift)",
+      "seedVarianceStrength": "Сила вариативности",
+      "llmTaskGenerating": "Генерация",
+      "llmTaskLoadingModel": "Модель загружается",
+      "lockAspectRatio": "Заблокировать соотношение",
+      "mode": "Режим",
+      "modeBoth": "Оба",
+      "modeEdit": "Редактировать",
+      "model": "Модель",
+      "negativePrompt": "Исключающий запрос",
+      "negativePromptAdd": "Исключающий запрос",
+      "noMatchingTriggers": "Нет соответствующих триггеров",
+      "openModelManager": "Открыть менеджер моделей",
+      "positivePrompt": "Запрос",
+      "promptHistory": "Историия промптов",
+      "resetToDefault": "Сбросить по умолчанию",
+      "savePresetAction": "Сохранить",
+      "sectionMenu": {
+        "expandAll": "Раскрыть все"
+      },
+      "systemPrompts": {
+        "new": "Новый",
+        "name": "Название",
+        "shared": "Общая",
+        "duplicate": "Дублировать"
+      },
+      "promptTemplates": {
+        "editTemplate": "Редактировать шаблон",
+        "sharedTemplates": "Общие шаблоны",
+        "noMatches": "Нет подходящих шаблонов",
+        "clear": "Очистить",
+        "name": "Название",
+        "deleteTitle": "Удалить шаблон",
+        "preview": "Предпросмотр"
+      },
+      "referenceImageMenu": {
+        "crop": "Обрезать"
+      },
+      "scheduler": "Планировщик",
+      "selectModel": "Выберите модель",
+      "selectTextLlm": "Выберите текстовую языковую модель...",
+      "selectVisionModel": "Выберите визуально-языковую модель...",
+      "size": "Размер",
+      "steps": "Шаги",
+      "strength": "Сила",
+      "styleVariantPreciseDesc": "Переносит точный визуальный стиль, исключая влияние объектов.",
+      "styleVariantStandardDesc": "Переносит визуальный стиль (цвета, текстуры) без учёта расположения объектов.",
+      "styleVariantStrongDesc": "Перенос с упором на визуальный стиль и слабым влиянием композиции.",
+      "upload": "Загрузить",
+      "usePrompt": "Использовать запрос",
+      "useSize": "Использовать размер",
+      "vae": "VAE",
+      "vaePrecision": "Точность VAE",
+      "weight": "Вес",
+      "width": "Ширина",
+      "pidOff": "Выкл",
+      "providerOptions": {
+        "openaiQuality": "Качество",
+        "openaiQualityOptions": {
+          "auto": "Авто",
+          "high": "Высокое",
+          "medium": "Среднее",
+          "low": "Низкое"
+        },
+        "openaiBackground": "Фон",
+        "openaiBackgroundOptions": {
+          "auto": "Авто",
+          "transparent": "Прозрачность",
+          "opaque": "Непрозрачность"
+        },
+        "openaiInputFidelity": "Достоверность ввода",
+        "openaiInputFidelityOptions": {
+          "low": "Низкая",
+          "high": "Высокая"
+        },
+        "geminiTemperature": "Температура",
+        "geminiThinkingLevel": "Уровень размышлений",
+        "geminiThinkingLevelOptions": {
+          "minimal": "Минимальный",
+          "high": "Высокий"
+        },
+        "seedreamWatermark": "Водный знак",
+        "seedreamOptimizePrompt": "Оптимизация промпта"
+      },
+      "refiner": "Доработчик",
+      "refinerModel": "Модель доработчик",
+      "refinerNone": "Ничего",
+      "refinerSteps": "Шаги доработчика",
+      "refinerStart": "Запуск доработчика",
+      "refinerPositiveAestheticScore": "Положительная эстетическая оценка",
+      "refinerNegativeAestheticScore": "Отрицательная эстетическая оценка",
+      "issueFixes": {
+        "clear": "Очистить"
+      },
+      "switchSubjects": {
+        "clipEmbedModel": "CLIP Embed",
+        "clipSkip": "CLIP Пропуск",
+        "colorCompensation": "Цветокоррекция",
+        "guidance": "Точность",
+        "hiDiffusion": "HiDiffusion",
+        "qwen3EncoderModel": "Qwen3 кодировщик",
+        "t5EncoderModel": "T5 энкодер",
+        "vae": "VAE",
+        "vaePrecision": "Точность VAE"
+      }
+    },
+    "upscale": {
+      "concepts": "LoRA",
+      "advanced": "Расширенные",
+      "cfgScale": "Шкала точности",
+      "clipSkip": "CLIP Пропуск",
+      "creativity": "Креативность",
+      "generation": "Генерация",
+      "inputSize": "Вход",
+      "negativePrompt": "Негативный запрос",
+      "negativePromptAdd": "Негативный запрос",
+      "positivePrompt": "Запрос",
+      "scale": "Масштаб",
+      "mode": "Режим",
+      "scheduler": "Планировщик",
+      "seed": "Сид",
+      "shared": "Общая",
+      "steps": "Шаги",
+      "structure": "Структура",
+      "clipEmbed": "CLIP Embed",
+      "t5Encoder": "T5 энкодер",
+      "qwen3Encoder": "Qwen3 Encoder",
+      "qwen3VlEncoder": "Qwen3-VL Encoder",
+      "mistralEncoder": "Mistral Encoder",
+      "tileOverlap": "Нахлёст плиток",
+      "tileSize": "Размер плитки",
+      "upscale": "Увеличить",
+      "vae": "VAE",
+      "vaePrecision": "Точность VAE"
+    },
+    "preview": {
+      "commands": {
+        "nextComparisonMode": "Следующий режим сравнения"
+      },
+      "details": "Детали",
+      "fields": {
+        "cfgScale": "Шкала точности (CFG)",
+        "clipSkip": "CLIP Пропуск",
+        "guidance": "Точность",
+        "model": "Модель",
+        "negativePrompt": "Негативный запрос",
+        "prompt": "Промпт",
+        "scheduler": "Планировщик",
+        "seed": "Сид",
+        "size": "Размер",
+        "steps": "Шаги"
+      },
+      "graph": "График",
+      "exitCompare": "Выйти из сравнения",
+      "imageCount_one": "{{count}} изображение",
+      "imageCount_few": "{{count}} изображения",
+      "imageCount_many": "{{count}} изображений",
+      "loadingMetadata": "Метаданные загружаются...",
+      "metadata": "Метаданные",
+      "slider": "Слайдер",
+      "hover": "Наведение",
+      "workflow": "Рабочий процесс",
+      "selectForCompare": "Выбрать для сравнения",
+      "imageActions": "Действия с изображениями",
+      "starVideo": "Добавить видео в избранное",
+      "unstarVideo": "Убрать видео из избранного",
+      "metadataLabels": {
+        "app_version": "Сделано",
+        "generation_mode": "Режим генерации",
+        "cfg_rescale_multiplier": "Множитель масштабирования CFG",
+        "color_compensation": "Цветокоррекция",
+        "strength": "Шумоподавление",
+        "refiner_steps": "Шаги доработчика",
+        "refiner_start": "Запуск доработчика",
+        "image_size": "Размер изображения",
+        "gemini_temperature": "Температура Gemini",
+        "gemini_thinking_level": "Уровень мышления Gemini",
+        "openai_quality": "Качество OpenAI",
+        "openai_background": "OpenAI фон",
+        "openai_input_fidelity": "OpenAI точность ввода",
+        "seedream_watermark": "Водяной знак Seedream",
+        "seedream_optimize_prompt": "Seedream оптимизировать промпт",
+        "duration": "Длительность",
+        "resolution": "Разрешение",
+        "aspect_ratio": "Соотношение сторон",
+        "vae": "VAE",
+        "refiner_model": "Модель доработчик",
+        "t5_encoder": "T5 энкодер",
+        "qwen3_encoder": "Qwen3 кодировщик",
+        "loras": "LoRAs",
+        "canvas_layers": "Слои холста"
+      }
+    },
+    "queue": {
+      "batch": "Партия",
+      "cancelAllExceptCurrent": "Отменить все кроме текущего элемента",
+      "cancelBatch": "Отменить партию",
+      "cache": {
+        "clear": "Очистить",
+        "clearModels": "Очистить кэш моделей",
+        "disable": "Отключить",
+        "enable": "Включить",
+        "loading": "Загрузка...",
+        "models": "Модели"
+      },
+      "cancelCurrentItem": "Отменить текущий элемент",
+      "detailViews": {
+        "error": "Ошибка",
+        "graph": "График",
+        "item": "Элемент",
+        "workflow": "Рабочий процесс"
+      },
+      "invocationCache": {
+        "clearDone": "Кэш вызовов очищен",
+        "disableDone": "Кэш вызовов отключен",
+        "enableDone": "Кэш вызовов включен",
+        "off": "Выкл"
+      },
+      "modelCache": {
+        "cleared": "Кэш моделей очищен"
+      },
+      "openQueue": "Открыть очередь",
+      "pauseProcessor": "Приостановить рендеринг",
+      "processorPaused": "Рендеринг приостановлен",
+      "processorResumed": "Рендеринг возобновлен",
+      "queueCleared": "Очередь очищена",
+      "resumeProcessor": "Возобновить рендеринг"
+    },
+    "autosaveStatus": {
+      "error": "Неудачно"
+    },
+    "canvas": {
+      "commands": {
+        "newRasterLayer": "Новый растровый слой",
+        "mergeDown": "Слияние со слоем ниже",
+        "selectAll": "Выделить все",
+        "zoomTo100": "Zoom to 100%",
+        "zoomTo200": "Zoom to 200%",
+        "zoomTo400": "Zoom to 400%",
+        "zoomTo800": "Zoom to 800%"
+      },
+      "contextMenu": {
+        "newControlLayer": "Новый контрольный слой",
+        "newGlobalReferenceImage": "Новое глобальное референсное изображение",
+        "newRasterLayer": "Новый растровый слой",
+        "newRegionalReferenceImage": "Новое региональное эталонное изображение",
+        "saveCanvasToGallery": "Сохранить холст в галерею",
+        "saveToGallery": "Сохранить в галерею",
+        "saved": "Сохранено в галерею"
+      },
+      "controls": {
+        "redo": "Вернуть",
+        "undo": "Отменить"
+      },
+      "import": {
+        "control": "Слой управления",
+        "inpaintMask": "Маска перерисовки",
+        "raster": "Растровый слой",
+        "regionalGuidance": "Направляющие области",
+        "regionalReference": "Региональное референсное изображение"
+      },
+      "settings": {
+        "clearCaches": "Очистить кэши",
+        "invertBrushScroll": "Инвертировать прокрутку для размера кисти",
+        "logDebugInfo": "Писать отладочную информацию",
+        "outputOnlyMaskedRegions": "Выводить только сгенерированные области",
+        "sections": {
+          "behavior": "Поведение",
+          "debug": "Отладка",
+          "display": "Отображение",
+          "grid": "Сетка"
+        },
+        "showProgressOnCanvas": "Показать прогресс на холсте",
+        "snapToGrid": "Привязка к сетке"
+      },
+      "staging": {
+        "autoSwitchOff": "Выкл",
+        "autoSwitchProgress": "В процессе",
+        "generating": "Генерация…",
+        "saveToGallery": "Сохранить в галерею",
+        "saved": "Сохранено в галерею"
+      },
+      "toolOptions": {
+        "gradientLinear": "Линейный",
+        "gradientRadial": "Радиальный",
+        "lassoFreehand": "Свободно",
+        "lassoPolygon": "Многоугольник",
+        "opacity": "Непрозрачность",
+        "selectAll": "Выделить все",
+        "selectionActions": "Действия",
+        "selectionAdd": "Добавить",
+        "selectionIntersect": "Пересечь",
+        "selectionReplace": "Заменить",
+        "shapeFreehand": "Свободно",
+        "shapePolygon": "Многоугольник",
+        "shapeRect": "Прямоугольник",
+        "textAlignCenter": "По центру",
+        "textAlignLeft": "По левому краю",
+        "textAlignRight": "По правому краю",
+        "textFontDefaultPreset": "По умолчанию",
+        "textFontStyleItalic": "Курсив",
+        "textWeight": "Вес"
+      },
+      "tools": {
+        "brush": "Кисть",
+        "colorPicker": "Пипетка",
+        "eraser": "Ластик",
+        "move": "Перемещение",
+        "text": "Текст",
+        "transform": "Трансформировать"
+      },
+      "controlView": {
+        "overlay": "Перекрытие"
+      }
+    },
+    "workflow": {
+      "about": "О программе",
+      "addNode": "Добавить узел",
+      "addNodeDialog": {
+        "collapseAll": "Свернуть все",
+        "currentImageTitle": "Текущее изображение",
+        "expandAll": "Раскрыть все",
+        "loading": "Загрузка узлов...",
+        "notesTitle": "Примечания",
+        "search": "Поиск узлов",
+        "searchPlaceholder": "Поиск узлов"
+      },
+      "author": "Автор",
+      "contact": "Контакт",
+      "description": "Описание",
+      "details": "Детали",
+      "detailsWithEllipsis": "Детали",
+      "formBuilder": {
+        "addOption": "Добавить опцию",
+        "control": "Контроль",
+        "controlDropdown": "Выпадающее меню",
+        "controlNumberInput": "Вход",
+        "controlSlider": "Ползунок",
+        "controlTextInput": "Вход",
+        "maximum": "Максимум",
+        "minimum": "Минимум",
+        "optionLabelPlaceholder": "Название",
+        "optionValuePlaceholder": "Значение",
+        "step": "Шаг",
+        "elements": {
+          "divider": "Разделитель",
+          "heading": "Заголовок",
+          "nodeField": "Поле узла",
+          "text": "Текст"
+        },
+        "headingPlaceholder": "Заголовок",
+        "remove": "Удалить из формы",
+        "textPlaceholder": "Текст"
+      },
+      "generating": "Генерация…",
+      "inspectorTabs": {
+        "data": "Данные",
+        "details": "Детали",
+        "outputs": "Выходы",
+        "template": "Шаблон"
+      },
+      "library": "Библиотека схем генерации",
+      "libraryWithEllipsis": "Библиотека схем генерации",
+      "newWorkflow": "Новый рабочий процесс",
+      "nodeData": "Данные узла",
+      "nodeTemplate": "Шаблон узла",
+      "notes": "Примечания",
+      "runStatus": {
+        "completed": "Выполнено",
+        "failed": "Неудачно"
+      },
+      "status": "Статус",
+      "tags": "Теги",
+      "toolbar": {
+        "fitView": "Уместить в экран",
+        "nodeOpacity": "Непрозрачность узла",
+        "redo": "Вернуть",
+        "zoomIn": "Приблизить",
+        "zoomOut": "Отдалить",
+        "undo": "Отменить"
+      },
+      "type": "Тип",
+      "version": "Версия"
+    },
+    "layers": {
+      "actions": {
+        "addControlLayer": "Слой управления",
+        "addInpaintMask": "Маска перерисовки",
+        "addRasterLayer": "Растровый слой",
+        "addRegionalGuidance": "Направляющие области",
+        "addRegionalReferenceImage": "Региональное референсное изображение",
+        "blendMode": "Режим смешивания",
+        "bookmarkForQuickSwitch": "Закладка для быстрого переключения",
+        "mergeDown": "Объединить с предыдущим",
+        "moveBackward": "Переместить назад",
+        "moveForward": "Переместить вперёд",
+        "moveToBack": "На задний план",
+        "moveToFront": "На передний план",
+        "opacity": "Непрозрачность",
+        "runWorkflow": "Запустить схему",
+        "transform": "Трансформировать"
+      },
+      "control": {
+        "apply": "Применить",
+        "cancel": "Отменить",
+        "filter": "Фильтр",
+        "filterParams": {
+          "coarse": "Грубый",
+          "distance_threshold": "Порог расстояния",
+          "draw_body": "Рисовать тело",
+          "draw_face": "Рисовать лицо",
+          "draw_hands": "Рисовать руки",
+          "high_threshold": "Высокий порог",
+          "low_threshold": "Низкий порог",
+          "max_faces": "Максимум лиц",
+          "min_confidence": "Минимальная уверенность",
+          "model": "Модель img2img",
+          "model_size": "Размер модели",
+          "quantize_edges": "Квантизация краев",
+          "scale_factor": "Коэффициент",
+          "scale": "Масштаб",
+          "score_threshold": "Пороговый балл",
+          "scribble": "Штрих",
+          "tile_size": "Размер плитки",
+          "size": "Размер",
+          "value": "Значение"
+        },
+        "filterOptions": {
+          "model_size": {
+            "base": "Базовая",
+            "large": "Большая",
+            "small": "Маленькая",
+            "small_v2": "Маленькая v2"
+          }
+        },
+        "filters": {
+          "color_map": "Цветная карта",
+          "content_shuffle": "Перетасовка контента",
+          "depth_anything_depth_estimation": "Анализ глубины",
+          "normal_map": "Карта нормалей",
+          "scribble_edge_detection": "Штрих"
+        },
+        "kinds": {
+          "control_lora": "Контрольная LoRA",
+          "controlnet": "ControlNet",
+          "t2i_adapter": "T2I адаптер"
+        },
+        "model": "Модель",
+        "validation": {
+          "flux_fill_control_lora": "Контрольная LoRA не совместима с заливкой FLUX"
+        },
+        "weight": "Вес",
+        "families": {
+          "normal": "Карта нормалей",
+          "scribble": "Штрих",
+          "color": "Цветная карта",
+          "shuffle": "Перетасовка контента"
+        },
+        "modelAction": {
+          "reset": "Сбросить"
+        },
+        "priorityModes": {
+          "more_prompt": "Промпт",
+          "more_control": "Контроль"
+        },
+        "rows": {
+          "image": "Изображение",
+          "type": "Тип",
+          "steps": "Шаги"
+        },
+        "source": {
+          "upload": "Загрузить",
+          "replace": "Заменить"
+        },
+        "typeHint": {
+          "models_one": "{{count}} Модель",
+          "models_few": "{{count}} Модели",
+          "models_many": "{{count}} Моделей"
+        },
+        "typeNouns": {
+          "color": "Цвет"
+        },
+        "types": {
+          "color": "Цвет"
+        }
+      },
+      "rasterFilter": {
+        "categories": {
+          "upscale": "Увеличить"
+        },
+        "cancel": "Отменить",
+        "copy": "Копировать",
+        "preview": "Предпросмотр",
+        "process": "Обработать",
+        "replace": "Заменить",
+        "title": "Фильтр"
+      },
+      "selectObject": {
+        "exclude": "Исключить",
+        "model": "Модель",
+        "prompt": "Промпт",
+        "promptMode": "Промпт",
+        "saveAs": "Сохранить как",
+        "saveAs_control": "Слой управления",
+        "saveAs_inpaint_mask": "Маска перерисовки",
+        "saveAs_raster": "Растровый слой",
+        "saveAs_regional_guidance": "Направляющие области"
+      },
+      "runWorkflow": {
+        "cancel": "Отменить",
+        "gallery": "Галерея",
+        "replace": "Заменить слой"
+      },
+      "addLayer": "Добавить слой",
+      "adjustments": {
+        "brightness": "Яркость",
+        "channels": {
+          "r": "Красный",
+          "g": "Зеленый",
+          "b": "Синий"
+        },
+        "contrast": "Контраст",
+        "curves": "Кривые",
+        "hue": "Тон",
+        "noiseGrains": {
+          "color": "Цвет"
+        },
+        "noiseSize": "Размер",
+        "saturation": "Насыщенность",
+        "size": "Размер"
+      },
+      "blendModes": {
+        "color": "Цвет",
+        "color-burn": "Затемнение основы",
+        "color-dodge": "Осветление основы",
+        "darken": "Затемнение",
+        "difference": "Разница",
+        "hard-light": "Жёсткий свет",
+        "hue": "Тон",
+        "lighten": "Осветлить",
+        "luminosity": "Светимость",
+        "multiply": "Умножение",
+        "normal": "Обычный",
+        "overlay": "Перекрытие",
+        "saturation": "Насыщенность",
+        "screen": "Экран",
+        "soft-light": "Мягкий свет"
+      },
+      "groupActions": {
+        "mergeVisible": "Объединить видимые"
+      },
+      "groups": {
+        "regional_guidance": "Направляющие области"
+      },
+      "maskFill": {
+        "color": "Цвет заливки",
+        "denoiseLimit": "Лимит шумоподавления",
+        "invert": "Инвертировать маску",
+        "style": "Стиль заливки",
+        "styles": {
+          "crosshatch": "Штриховка",
+          "grid": "Сетка",
+          "horizontal": "Горизонтальная",
+          "solid": "Сплошной",
+          "vertical": "Вертикальная"
+        }
+      },
+      "menuGroups": {
+        "regional": "Региональный"
+      },
+      "menu": {
+        "booleanOperations": "Булевы операции"
+      },
+      "labels": {
+        "none": "Ничего",
+        "red": "Красный",
+        "green": "Зеленый",
+        "blue": "Синий"
+      },
+      "regionalGuidance": {
+        "addNegativePrompt": "Добавить негативный промпт",
+        "layoutKinds": {
+          "text": "Текст"
+        },
+        "methods": {
+          "style_precise": "Стиль (Точный)",
+          "style_strong": "Стиль (Сильный)"
+        },
+        "model": "Модель",
+        "negativePrompt": "Негативный промпт",
+        "negativePromptAdd": "Негативный промпт",
+        "positivePrompt": "Запрос",
+        "referenceImage": "Референсное изображение",
+        "removeNegativePrompt": "Удалить негативный промпт",
+        "selectModel": "Выберите модель",
+        "weight": "Вес"
+      },
+      "types": {
+        "control": "Контроль",
+        "image": "Изображение",
+        "inpaint_mask": "Перерисовать",
+        "text": "Текст"
+      },
+      "vector": {
+        "fillColor": "Цвет заливки",
+        "edit": "Редактировать",
+        "apply": "Применить",
+        "cancel": "Отменить",
+        "reset": "Сбросить",
+        "undo": "Отменить",
+        "redo": "Вернуть",
+        "delete": "Удалить",
+        "discard": "Отбросить"
+      },
+      "colorPane": {
+        "background": "Цвет фона",
+        "channels": {
+          "blue": "Синий",
+          "brightness": "Яркость",
+          "green": "Зеленый",
+          "hue": "Тон",
+          "red": "Красный",
+          "saturation": "Насыщенность"
+        },
+        "foreground": "Цвет переднего плана"
+      },
+      "historyPane": {
+        "start": "Начать",
+        "clear": "Очистить историю",
+        "pointCanvas": "Холст"
+      },
+      "modifiers": {
+        "disable": "Отключить",
+        "enable": "Включить",
+        "denoise": "Лимит шумоподавления"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "Архивировать коллекцию",
+      "boardGroups": {
+        "byDate": "По дате"
+      },
+      "deleteBoard": "Удалить коллекцию",
+      "deleteConfirmLabel": "Delete",
+      "deleteSelection": "Удалить выделенное",
+      "downloadReady": "Готово к скачиванию",
+      "downloadSelection": "Скачать выделенное",
+      "imageCount_one": "{{count}} изображение",
+      "imageCount_few": "{{count}} изображения",
+      "imageCount_many": "{{count}} изображений",
+      "imageSize": "Размер изображений",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "Загрузить рабочий процесс"
+        },
+        "download": {
+          "success": "Готово к скачиванию"
+        },
+        "recall": {
+          "fields": {
+            "loras": "LoRA",
+            "model": "Модель",
+            "seed": "Сид",
+            "size": "Размер",
+            "steps": "Шаги"
+          },
+          "verbs": {
+            "clipSkip": "Использовать CLIP Skip",
+            "dimensions": "Использовать размер",
+            "prompts": "Использовать промпт",
+            "remix": "Ремикс изображения",
+            "seed": "Использовать сид"
+          }
+        },
+        "upscale": {
+          "label": "Увеличить",
+          "sendTo": "Отправить на увеличение"
+        }
+      },
+      "picker": {
+        "boardsLabel": "Коллекции",
+        "replaceMedia": "Заменить",
+        "upload": "Загрузить"
+      },
+      "preparingDownload": "Подготовка к скачиванию",
+      "missingFile": {
+        "remove": "Удалить изображение"
+      },
+      "settings": "Настройка галереи",
+      "settingsGridSize": "Сетка",
+      "mediaFilterAll": "Оба",
+      "statusChipUnknown": "Галерея",
+      "thumbnailFitAspect": "Соотношение",
+      "unarchiveBoard": "Разархивировать коллекцию",
+      "uncategorized": "Без категории",
+      "videoCount_one": "{{count}} видео",
+      "videoCount_few": "{{count}} видео",
+      "videoCount_many": "{{count}} видео",
+      "inProgress": "В процессе",
+      "destinationDefault": "По умолчанию",
+      "itemMenu": {
+        "copyToClipboard": "Копировать в буфер обмена",
+        "deleteImage": "Удалить изображение",
+        "deleteVideo": "Удалить видео",
+        "downloadImage": "Скачать изображение",
+        "downloadVideo": "Скачать видео",
+        "openInNewTab": "Открыть в новой вкладке",
+        "useAsReferenceImage": "Использовать в качестве референсного изображения"
+      }
+    },
+    "serverStatus": {
+      "connected": "Подключено к серверу"
+    },
+    "video": {
+      "aspectRatio": "Соотношение сторон",
+      "mainModel": "Модель",
+      "seed": "Сид",
+      "steps": "Шаги",
+      "trimEndShort": "Конец",
+      "trimStartShort": "Начать",
+      "uploadImageReference": "Загрузить изображение",
+      "clearStaleMedia": "Очистить",
+      "concepts": "LoRA"
+    },
+    "diagnostics": {
+      "details": "Детали"
+    },
+    "imageMap": {
+      "updating": "Обновляется..."
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "Активно",
+    "clearTags": "Очистить",
+    "layoutGrid": "Сетка",
+    "delete": "Удалить",
+    "deleteConfirmTitle": "Удалить рабочий процесс",
+    "duplicate": "Дублировать",
+    "preview": {
+      "action": "Предпросмотр",
+      "actionHint": "Предпросмотр",
+      "downloadJson": "Скачать JSON рабочего процесса",
+      "emptyValue": "пусто",
+      "findNone": "Нет совпадений",
+      "graph": "График",
+      "inputs": "Входы",
+      "kindShared": "Общая",
+      "kindTemplate": "Шаблон",
+      "unknownNodeMarker": "Неизвестный тип узла",
+      "valueOff": "Выкл",
+      "valueOn": "Вкл",
+      "zoomIn": "Приблизить",
+      "zoomOut": "Отдалить"
+    },
+    "loading": "Схемы загружаются...",
+    "newWorkflow": "Новый рабочий процесс",
+    "copyChoice": {
+      "copy": "Копировать"
+    },
+    "private": "Приватная",
+    "public": "Публичная",
+    "requirementInstalled": "Установлено",
+    "retryDiscard": "Отбросить",
+    "saveToLibraryConfirm": "Сохранить",
+    "saved": "Рабочий процесс сохранен",
+    "sortNewestFirst": "Сначала новые",
+    "sortOldestFirst": "Сначала старые",
+    "tags": "Теги",
+    "title": "Workflows",
+    "workflowName": "Имя рабочего процесса",
+    "sortName": "Название",
+    "thumbnailFitCover": "Заполнить",
+    "factCreated": "Создано",
+    "factUpdated": "Обновлен",
+    "projectCopiesNone": "Ничего",
+    "sortDirectionGroup": "Направление"
+  },
+  "settingsDialog": {
+    "clearSearch": "Очистить поиск",
+    "groups": {
+      "system": "Система"
+    },
+    "fields": {
+      "clusterStrengthAuto": "Авто"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Удалить"
+    },
+    "operation": {
+      "failed": "Неудачно"
+    },
+    "list": {
+      "selectAll": "Выделить все",
+      "delete": "Удалить"
+    }
+  },
+  "whatsNew": {
+    "whatsNewInInvoke": "Что нового в Invoke"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "undo": "Отменить",
+        "nextImage": "Следующее изображение",
+        "selectAll": "Выделить все",
+        "addNode": "Добавить узел",
+        "swapImages": "Поменять местами",
+        "invoke": "Сгенерировать"
+      }
+    }
+  }
+}
