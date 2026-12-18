@@ -58134,7 +58134,7 @@
         "tags": ["image", "inpaint"],
         "title": "PatchMatch Infill",
         "type": "object",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
