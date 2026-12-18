@@ -1,0 +1,175 @@
+---
+title: Guide de sélection des paramètres
+description: Comment choisir les étapes, l'échelle CFG ou le guidage, les planificateurs, les graines, la taille et la force de débruitage pour le modèle que vous utilisez, avec une étude historique de la convergence des échantillonneurs.
+lastUpdated: 2026-10-19
+sidebar:
+  order: 5
+---
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+Les bons réglages dépendent bien plus du modèle que d'une règle générale. Ce guide explique comment les choisir, en partant des recommandations propres au modèle. Pour savoir où se trouve chaque réglage dans le panneau **Generate**, consultez [Réglages de rendu](/users-guide/image-generation/generate-panel/#render-settings).
+
+## Partir des valeurs par défaut du modèle
+
+Chaque modèle a des réglages recommandés, affichés sous forme de repères sur les curseurs et que vous pouvez modifier dans le gestionnaire de modèles. Lorsque vous changez de modèle, InvokeAI conserve vos réglages actuels s'ils sont compatibles ; après avoir changé de modèle, ouvrez donc **Reset settings** (le bouton ↺ dans la barre de titre du panneau **Generate**) et choisissez **Apply model defaults** pour reprendre les valeurs que le nouveau modèle définit dans ses réglages par défaut, ou **Reset everything to defaults** pour repartir des valeurs par défaut du modèle et de sa famille. La page de chaque famille de modèles sous [Modèles locaux](/users-guide/models/model-families/#model-families) indique ses valeurs typiques.
+
+## Étapes
+
+Davantage d'étapes affinent une image jusqu'à un certain point ; au-delà, l'image change peu et la génération ne fait que durer plus longtemps.
+
+* Les **modèles distillés** — variantes Turbo, Lightning et Schnell, et modèles utilisés avec un LoRA Lightning ou Turbo — sont entraînés pour un petit nombre d'étapes précis, généralement de 4 à 9. En utiliser beaucoup plus n'aide pas et peut dégrader les résultats.
+* Les **modèles standard** ont généralement besoin de 25 à 50 étapes. SD 1.5 et SDXL donnent de bons résultats autour de 30.
+* Pour explorer des idées rapidement, générez un lot avec moins d'étapes, puis rappelez la graine de l'image qui vous plaît et générez-la à nouveau avec le nombre d'étapes complet (voir [Graines](#seeds) ci-dessous).
+
+## CFG et guidage
+
+**CFG** détermine avec quelle rigueur le modèle suit le prompt. Des valeurs élevées le suivent plus littéralement mais donnent un rendu plus dur ; des valeurs basses sont plus libres et plus naturelles.
+
+* SD 1.5 et SDXL : environ 5 à 8.
+* Les modèles standard plus récents, comme SD 3.5, Qwen Image, ERNIE-Image et Krea-2 Raw : environ 3,5 à 6.
+* MOSS-Image : 3 par défaut, jusqu'à environ 6 pour les prompts courts.
+* Modèles distillés : 1. Avec un CFG de 1, le prompt négatif n'a aucun effet ; plusieurs familles de modèles le masquent donc ou l'ignorent.
+* FLUX.1 et quelques autres familles affichent à la place **Guidance**, une valeur intégrée au modèle ; environ 3,5 pour FLUX.1 dev.
+
+Si une image paraît saturée ou « brûlée », baissez le CFG ; si elle ignore une partie du prompt, augmentez-le légèrement ou améliorez le prompt.
+
+## Planificateurs
+
+Le planificateur décide de la quantité de bruit retirée à chaque étape. Ceux qui sont proposés dépendent du modèle :
+
+* **SD 1.5, SD 2.x et SDXL** proposent la liste complète. **DPM++ 2M Karras** et **Euler** sont de bons choix génériques ; **Euler Ancestral** et les autres planificateurs *Ancestral* et *SDE* ajoutent de la variété et continuent de faire évoluer l'image à mesure que le nombre d'étapes augmente ; **UniPC** et **DPM++ 3M** atteignent de bons résultats en moins d'étapes. **LCM** et **TCD** sont réservés aux modèles distillés LCM et TCD.
+* Les **modèles Flow**, comme FLUX.1, FLUX.2, Z-Image et ERNIE-Image, proposent **Euler**, **Heun (2nd order)**, plus lent par étape mais qui peut demander moins d'étapes, et **LCM** pour les modèles distillés.
+* **Anima** dispose de sa propre liste courte, qui commence par **Euler**.
+* Certaines familles, dont SD 3.5, Qwen Image, Qwen-Image-2.1, CogView4, Krea-2, FLUX.3, Ideogram 4 et MOSS-Image, utilisent un plan fixe et n'affichent pas le champ.
+
+Une fois que vous avez choisi un autre planificateur, le point à gauche du champ revient au choix propre au modèle.
+
+## Graines
+
+La graine détermine le bruit de départ : un même modèle, un même prompt, une même graine et les mêmes réglages reproduisent la même image.
+
+* Pendant l'exploration, laissez **Seed mode** sur **Random** pour obtenir une image différente à chaque fois.
+* Pour affiner un résultat, réglez la graine sur **Fixed**, par exemple en cliquant sur la vignette de l'image sous **Recent seeds**, puis modifiez un réglage à la fois afin de voir précisément son effet.
+* Pour peaufiner une ébauche prometteuse, rappelez sa graine avec **Use Seed** dans le menu **Recall Metadata** de l'image et générez-la à nouveau avec plus d'étapes ou une taille plus grande.
+
+## Taille
+
+Chaque modèle a une surface d'image optimale, autour d'un mégapixel pour la plupart des modèles actuels et moins pour SD 1.5. Les résultats sont meilleurs près de cette taille ; des images nettement plus grandes peuvent répéter les sujets ou déformer l'anatomie. Utilisez **Reset size → Optimal for** *ratio* (par exemple **Optimal for 3:2**) dans la section Size, puis agrandissez l'image pour obtenir un plus grand format. En 1:1, cette entrée est absente ; utilisez **Native square**, le carré optimal du modèle.
+
+## Force de débruitage
+
+Pour l'image vers image, l'inpainting et l'outpainting sur le canevas, **Denoising strength** détermine dans quelle mesure l'image existante peut changer. Entre 30 % et 50 %, la composition et les couleurs sont conservées tandis que les détails changent ; à partir de 70 % (la valeur par défaut est 75 %), l'image est largement retravaillée et seule sa disposition générale est conservée.
+
+## Annexe : convergence des échantillonneurs sur SD 1.x (historique)
+
+:::note[Étude historique]
+Cette étude a été réalisée en 2022 avec Stable Diffusion 1.4 et l'interface en ligne de commande de l'époque. Ses prompts utilisent les options de cette interface : `-s` pour les étapes, `-C` pour le CFG, `-S` pour la graine, `-W` et `-H` pour la taille, et `-n` pour le nombre d'images ; `K_LMS`, `K_HEUN`, `K_EULER_A` et ainsi de suite sont les échantillonneurs aujourd'hui appelés LMS, Heun, Euler Ancestral, etc. Les chiffres précis ne s'appliquent pas aux modèles actuels, mais la leçon générale reste valable : les images convergent à mesure que le nombre d'étapes augmente, et un aperçu rapide en peu d'étapes est souvent un bon indicateur du résultat final.
+:::
+
+<Card title="Résumé" icon="rocket">
+  - Les résultats convergent à mesure que le nombre d'étapes augmente, sauf avec les échantillonneurs ancestraux (`K_DPM_2_A` et `K_EULER_A`). Souvent à 100 étapes ou plus, mais parfois seulement à 700.
+  - Produire un lot d'images candidates avec peu d'étapes (8 à 30) peut économiser des heures de calcul.
+  - `K_HEUN` et `K_DPM_2` convergent en moins d'étapes, mais sont plus lents par étape.
+  - `K_DPM_2_A` et `K_EULER_A` intègrent beaucoup de créativité et de variabilité.
+</Card>
+
+### Vitesse des échantillonneurs
+
+*(Testé sur un M1 Max avec 64 Go, en 512×512, moyenne sur 3 échantillons.)*
+
+| Échantillonneur | it/s |
+| :--- | :--- |
+| `DDIM` | 1,89 |
+| `PLMS` | 1,86 |
+| `K_EULER` | 1,86 |
+| `K_LMS` | **1,91** (le plus rapide) |
+| `K_EULER_A` | 1,86 |
+| `K_HEUN` | 0,95 *(plus lent)* |
+| `K_DPM_2` | 0,95 *(plus lent)* |
+| `K_DPM_2_A` | 0,95 *(plus lent)* |
+
+### Résultats des échantillonneurs par sujet
+
+Commençons par choisir un prompt et par l'utiliser avec chacun de nos 8 échantillonneurs, en le lançant sur 10, 20, 30, 40, 50 et 100 étapes.
+
+#### Anime
+> `"an anime girl" -W512 -H512 -C7.5 -S3031912972`
+
+![Grille de comparaison anime](https://user-images.githubusercontent.com/50542132/191868725-7f7af991-e254-4c1f-83e7-bed8c9b2d34f.png)
+
+Vous remarquez tout de suite que les résultats tendent à converger — c'est-à-dire qu'à mesure que les valeurs de `-s` (nombre d'étapes) augmentent, les images se ressemblent de plus en plus, jusqu'à un point où l'image ne change plus.
+
+Vous remarquez aussi que `DDIM` et `PLMS` finissent par converger vers les résultats des échantillonneurs K à mesure que le nombre d'étapes augmente. Parmi les échantillonneurs K, `K_HEUN` et `K_DPM_2` semblent demander le moins d'étapes pour converger, et même avec peu d'étapes ils annoncent bien le résultat final. Enfin, `K_DPM_2_A` et `K_EULER_A` semblent faire un peu à leur façon et ne conservent pas beaucoup de similarité avec les autres échantillonneurs.
+
+#### Nature
+Ces résultats semblent intéressants, mais tiennent-ils pour d'autres sujets ? Essayons !
+
+> `"valley landscape wallpaper, d&d art, fantasy, painted, 4k, high detail, sharp focus, washed colors, elaborate excellent painted illustration" -W512 -H512 -C7.5 -S1458228930`
+
+![Grille de comparaison nature](https://user-images.githubusercontent.com/50542132/191868763-b151c69e-0a72-4cf1-a151-5a64edd0c93e.png)
+
+Avec la nature, vous voyez que les premiers résultats annoncent encore mieux le résultat final — davantage qu'avec des personnages ou des personnes. `K_HEUN` et `K_DPM_2` sont de nouveau les indicateurs les plus rapides, presque dès le départ. Les résultats convergent aussi plus vite (par exemple, `K_HEUN` a convergé à `-s21`).
+
+#### Nourriture
+> `"a hamburger with a bowl of french fries" -W512 -H512 -C7.5 -S4053222918`
+
+![Grille de comparaison nourriture](https://user-images.githubusercontent.com/50542132/191868898-98801a62-885f-4ea1-aee8-563503522aa9.png)
+
+Là encore, `K_HEUN` et `K_DPM_2` demandent le moins d'étapes pour bien annoncer le résultat final. `K_DPM_2_A` et `K_EULER_A` semblent intégrer beaucoup de créativité et de variabilité : ils peuvent produire des hamburgers avariés, mais aussi ajouter de la salade à l'ensemble. Et ce sont les seuls échantillonneurs à avoir produit un véritable « bol de frites » !
+
+#### Animaux
+> `"grown tiger, full body" -W512 -H512 -C7.5 -S3721629802`
+
+![Grille de comparaison animaux](https://user-images.githubusercontent.com/50542132/191868870-9e3b7d82-b909-429f-893a-13f6ec343454.png)
+
+`K_HEUN` et `K_DPM_2` demandent une fois de plus le moins d'étapes pour annoncer le résultat final (environ `-s30`), alors que les autres échantillonneurs se débattent encore avec plusieurs queues ou des pattes arrière malformées.
+
+La convergence demande aussi plus de temps (à titre de comparaison, `K_HEUN` a nécessité environ 150 étapes pour converger). C'est normal : produire des visages et des corps humains ou animaux fait partie des choses avec lesquelles le modèle a le plus de mal. Pour ces sujets, un plus grand nombre d'étapes augmente souvent la cohérence de la composition.
+
+#### Personnes
+> `"Ultra realistic photo, (Miranda Bloom-Kerr), young, stunning model, blue eyes, blond hair, beautiful face, intricate, highly detailed, smooth, art by artgerm and greg rutkowski and alphonse mucha, stained glass" -W512 -H512 -C7.5 -S2131956332`. *(Cette fois, nous allons jusqu'à 300 étapes.)*
+
+![Grille de comparaison personnes 1](https://user-images.githubusercontent.com/50542132/191871743-6802f199-0ffd-4986-98c5-df2d8db30d18.png)
+
+À l'observation des résultats, tous les échantillonneurs mettent là encore plus de temps à converger (`K_HEUN` a demandé environ 150 étapes), mais de bons résultats indicatifs apparaissent bien plus tôt (voir `K_HEUN`). À l'inverse, `DDIM` et `PLMS` subissent encore des changements modérés (voir la dentelle autour de son cou), même à `-s300`.
+
+En fait, comme le montre cette autre expérience, certains échantillonneurs peuvent demander plus de 700 étapes pour converger lorsqu'ils génèrent des personnes.
+
+![Grille de comparaison personnes 2](https://user-images.githubusercontent.com/50542132/191992123-7e0759d6-6220-42c4-a961-88c7071c5ee6.png)
+
+Notez aussi que le point de convergence n'est pas forcément l'état le plus souhaitable (par exemple, vous préférez peut-être une version antérieure du visage, plus arrondie), mais ce sera probablement l'état le plus cohérent pour les bras, les mains et les traits du visage. Vous pouvez toujours fusionner différentes images avec un outil de retouche photo et les passer dans `img2img` pour lisser la composition.
+
+---
+
+### Accélérer la génération par lots
+
+Cette constatation sur la convergence est très utile, car elle signifie que vous n'avez pas besoin de créer un lot de 100 images (`-n100`) à `-s100` simplement pour choisir vos 2 ou 3 images préférées.
+
+Vous pouvez produire ces mêmes 100 images à `-s10` ou `-s30` avec un échantillonneur K (puisqu'ils convergent plus vite), avoir une idée approximative du résultat final, choisir vos 2 ou 3 images préférées, puis relancer `-s100` sur ces images précises pour peaufiner les détails. Cette technique est **3 à 8 fois plus rapide**.
+
+:::tip[Exemple de gain de temps]
+  En supposant 60 secondes pour 100 étapes :
+
+  - **Méthode A :** 60 s * 100 images = **6000 s** (100 images à `-s100`, sélection manuelle de 3 favorites). Durée totale : **1 heure et 40 minutes.**
+  - **Méthode B :** 6 s * 100 images + 60 s * 3 images = **780 s** (100 images à `-s10`, sélection manuelle de 3 favorites, puis exécution de ces 3 images à `-s100` pour peaufiner les détails). Durée totale : **13 minutes.**
+:::
+
+### Trois points clés à retenir
+
+Enfin, il convient de mentionner qu'en général, trois moments importants marquent la formation de l'image à mesure que le nombre d'étapes augmente :
+
+<Steps>
+1. **Le stade indicateur :**
+   Le moment le plus précoce où une image devient un bon indicateur du résultat final. Il est utile pour la génération par lots à faible nombre d'étapes, afin de prévisualiser les résultats avant de passer à des valeurs plus élevées.
+2. **Le stade de cohérence :**
+   Le moment où une image devient cohérente, même si elle diffère du résultat final convergé. Il est utile pour la génération par lots à faible nombre d'étapes, où la qualité s'améliore par d'autres techniques (comme l'inpainting) plutôt que par le seul nombre d'étapes.
+3. **Le stade de convergence :**
+   Le moment où une image converge complètement et cesse de changer.
+</Steps>
+
+:::note[Le workflow dicte la stratégie]
+  Rappelez-vous que votre workflow et votre stratégie doivent définir votre nombre d'étapes optimal, même pour un prompt et une graine identiques. Par exemple, si vous recherchez la convergence complète, vous pouvez lancer `K_LMS` sur `-s200`. Cependant, lancer `K_LMS` sur `-s20` (un dixième du temps) peut donner d'aussi bons résultats si votre workflow prévoit d'ajouter les petits détails manquants via `img2img`.
+:::
+
+![Comparaison des échantillonneurs à faible nombre d'étapes](https://user-images.githubusercontent.com/50542132/192046823-2714cb29-bbf3-4eb1-9213-e27a0963905c.png)

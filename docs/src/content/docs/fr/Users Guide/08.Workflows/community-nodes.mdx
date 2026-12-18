@@ -1,0 +1,81 @@
+---
+title: Nœuds de la communauté
+description: Des packs de nœuds écrits par la communauté InvokeAI, et comment les installer avec le gestionnaire Nodes ou avec Git.
+lastUpdated: 2026-10-26
+---
+
+import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import CommunityNodes from '@components/CommunityNodes.astro';
+
+Les packs de nœuds ajoutent de nouveaux nœuds à l'[éditeur de workflows](/users-guide/workflows/introduction/). Les packs ci-dessous sont écrits
+et maintenus par des membres de la communauté.
+
+:::caution[N'installez que des packs de confiance]
+Un pack de nœuds exécute du code Python sur votre machine avec les droits d'InvokeAI. Invoke ne vérifie ni ne garantit les packs
+de la communauté. Signalez les problèmes d'un pack à son auteur, sur son dépôt.
+:::
+
+## Installer un pack de nœuds
+
+<Tabs syncKey="node-install">
+<TabItem label="Gestionnaire Nodes">
+
+<Steps>
+
+1. Ouvrez **Nodes** dans le Launchpad, ou **Manage › Nodes** dans le menu de l'application. Lorsque le mode multi-utilisateur est activé, seuls
+   les administrateurs le voient.
+
+2. Cliquez sur **Add Nodes**.
+
+3. Collez l'URL Git du pack, que **Copy Git URL** sur une carte ci-dessous place dans votre presse-papiers, puis cliquez sur **Install**.
+
+   InvokeAI clone le dépôt dans votre répertoire de nœuds et charge ses nœuds sans redémarrage. Les workflows fournis par le pack
+   sont ajoutés à votre bibliothèque de workflows.
+
+4. Si un avis **Dependencies required** apparaît, installez dans l'environnement d'InvokeAI les paquets Python que le README du pack
+   énumère, puis redémarrez InvokeAI.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Git">
+
+<Steps>
+
+1. Ouvrez un terminal dans le dossier `nodes` de la racine de votre installation d'InvokeAI. La vue **Add Nodes** du gestionnaire Nodes
+   en indique le chemin sous **Nodes Directory** ; le réglage `custom_nodes_dir` le modifie.
+
+2. Clonez le pack :
+
+   ```sh
+   git clone https://github.com/JPPhoto/cinematic-effects-pack.git
+   ```
+
+   Pour le mettre à jour, exécutez `git pull` dans le dossier du pack et redémarrez InvokeAI.
+
+3. Cliquez sur **Reload** dans le gestionnaire Nodes, ou redémarrez InvokeAI.
+
+</Steps>
+
+Vous pouvez aussi télécharger le code source d'un pack sous forme de ZIP et l'extraire dans son propre dossier dans `nodes`. InvokeAI ne charge un dossier
+que s'il contient un fichier `__init__.py` à sa racine.
+
+</TabItem>
+</Tabs>
+
+La page [gestionnaire de nœuds personnalisés](/users-guide/workflows/custom-node-manager/) explique comment parcourir, recharger et désinstaller
+des packs. Un workflow qui utilise des nœuds de la communauté se charge comme n'importe quel autre : importez son fichier `.json` dans la bibliothèque de workflows.
+
+## Parcourir les packs de nœuds
+
+<CommunityNodes />
+
+## Ajouter votre pack de nœuds
+
+Chaque pack de cette page correspond à un fichier YAML dans
+[`docs/src/content/community-nodes/`](https://github.com/invoke-ai/InvokeAI/tree/main/docs/src/content/community-nodes).
+Pour y référencer le vôtre, ajoutez un fichier à cet endroit dans une pull request ; le
+[README de ce dossier](https://github.com/invoke-ai/InvokeAI/blob/main/docs/src/content/community-nodes/README.md)
+liste les champs. [Création de nœuds](/development/guides/creating-nodes/) explique comment construire un pack.
+
+Pour obtenir de l'aide sur un pack, posez votre question sur le [Discord d'InvokeAI](https://discord.gg/ZmtBAhwWhy).

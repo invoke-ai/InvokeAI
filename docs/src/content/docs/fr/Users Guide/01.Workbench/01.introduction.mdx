@@ -1,0 +1,235 @@
+---
+title: Visite guidée
+description: Comment le workbench d'Invoke est agencé, comment disposer les panneaux dans les rails et au centre, et comment enregistrer vos agencements préférés comme presets de disposition.
+lastUpdated: 2026-10-30
+---
+
+import WorkbenchLayout from '@components/WorkbenchLayout.astro';
+
+La fenêtre principale d'Invoke, le **workbench**, se compose de panneaux que vous disposez selon la tâche en cours. Placez côte à côte les outils que vous utilisez ensemble, déplacez la galerie du côté que vous préférez, affichez la Preview en fenêtre flottante au-dessus du canevas et enregistrez le résultat comme **preset de disposition** pour y revenir d'un clic.
+
+## Les éléments du workbench
+
+<WorkbenchLayout
+  role="group"
+  aria-label="Schéma du workbench d'Invoke : la barre supérieure en haut, un rail d'icônes et un panneau de chaque côté, le panneau central au milieu avec une fenêtre flottante Image Map, et la barre d'état le long du bas. Des repères numérotés signalent les commandes décrites ci-dessous."
+  style="width: 100%; height: auto;"
+/>
+
+Survolez un cercle numéroté, ou touchez-le sur un écran tactile, pour obtenir une courte description. Le tableau ci-dessous décrit chacun en détail.
+
+| | Élément | Fonction |
+| --- | --- | --- |
+| 1 | **App menu** | Liens vers le Launchpad, **Settings** et la palette de commandes, puis le groupe **Manage** (Projects, Models, Nodes, Fonts, Users, Queue et **Widgets…**) et l'aide. Models, Nodes et Users n'apparaissent que pour les comptes autorisés à les gérer. Le bouton de recherche à côté du sélecteur de projet ouvre aussi la palette de commandes. |
+| 2 | **Project switcher** | Affiche le projet actif et permet de passer d'un projet à l'autre. Voir [Travailler avec les projets](/users-guide/projects/introduction/). |
+| 3 | **Layout preset tabs** | Un onglet par disposition enregistrée. Un point sur l'icône d'un onglet signale que cette disposition comporte des modifications non enregistrées dans ce projet ; la flèche de l'onglet actif ouvre le menu des presets. Quand les onglets dépassent la place disponible, la rangée s'estompe sur son bord et une flèche fait défiler jusqu'aux autres. |
+| 4 | **Save as new preset** | Enregistre la disposition actuelle dans un nouveau preset. |
+| 5 | **Invoke controls** | Le nombre d'itérations et le bouton **Invoke**. Sa carte, affichée au survol, définit la route : l'origine des réglages et la destination des résultats. Voir [Quand Invoke est bloqué](#when-invoke-is-blocked). |
+| 6 | **Rails** | Une bande d'icônes le long de chaque bord de la fenêtre, une icône par panneau placé de ce côté. |
+| 7 | **Rail menu (…)** | Ajoute des panneaux à un rail ou les en retire. **Widgets…**, en bas du menu, liste tous les panneaux. |
+| 8 | **Side panels** | Affichent le panneau sélectionné dans le rail voisin. |
+| 9 | **Resize handle** | Faites-le glisser pour élargir ou rétrécir un panneau latéral, ou pour le replier. |
+| 10 | **Center panel** | La zone de travail principale : Preview, Canvas, Gallery, éditeur de workflow ou Image Map. |
+| 11 | **Center view menu** | Change ce qu'affiche le panneau central et ajoute ou ferme des vues centrales. |
+| 12 | **Floating window** | Un panneau détaché de son rail, que vous pouvez déplacer et redimensionner librement. |
+| 13 | **Floating panel's rail slot** | Une icône en pointillés qui marque l'origine d'un panneau flottant. Cliquez dessus pour amener la fenêtre au premier plan ; cliquez avec le bouton droit pour ancrer ou retirer le panneau. |
+| 14 | **Status bar** | De petites pastilles d'état : connexion au serveur, file d'attente, galerie, enregistrement automatique et notifications. |
+
+### Rails et panneaux latéraux
+
+Le **left rail** sert aux panneaux avec lesquels vous *créez*, comme **Generate**, **Upscale** et **Video**. Le **right rail** sert aux panneaux avec lesquels vous *inspectez* les résultats, comme **Gallery**, **Layers** et **Queue**. Chaque rail peut contenir plusieurs panneaux, mais son panneau latéral n'en affiche qu'un à la fois :
+
+- Cliquez sur une icône de rail pour afficher ce panneau. Survolez une icône pour voir son nom.
+- Cliquez sur l'icône du panneau déjà affiché pour replier le panneau latéral et donner plus de place au panneau central. Cliquez à nouveau pour rouvrir le panneau à la même largeur.
+- Faites glisser la **resize handle** entre un panneau latéral et le panneau central pour modifier sa largeur. Un glissement bien au-delà de sa taille minimale le replie.
+
+Les panneaux latéraux se réduisent au besoin quand la fenêtre devient étroite, de sorte que le panneau central conserve toujours une largeur utilisable.
+
+### Le panneau central
+
+Le panneau central affiche une **vue** à la fois. Le bouton dans son coin supérieur gauche (par exemple **Preview**) indique la vue en cours ; cliquez dessus pour ouvrir le menu des vues centrales :
+
+- **Center views** liste les vues déjà placées au centre. Choisissez-en une pour y basculer.
+- **Add to center** liste les autres panneaux qui peuvent être affichés au centre.
+- **Close** supprime la vue en cours. Le centre conserve toujours au moins une vue.
+
+Appuyez sur <kbd>Z</kbd> pour faire passer la Preview au centre, puis revenir à la vue précédente. C'est un moyen rapide de vérifier un résultat pendant que vous travaillez sur le canevas ou un workflow.
+
+Le bouton **Auto-switch** de l'en-tête de la Preview affiche le mode en cours sous forme d'icône (survolez-la pour voir son nom) et ouvre un menu qui détermine ce que montre la Preview pendant l'exécution :
+
+- **In progress** : chaque image au fil de sa génération, puis le résultat final. Le résultat final reste à l'écran jusqu'à ce que l'image suivante affiche son premier aperçu ; jusque-là, pendant que l'image charge son modèle ou se prépare, une note en haut de la Preview indique *Starting…* ou affiche le message de progression rapporté par l'exécution. Les nouveaux projets démarrent sur ce mode.
+- **Newest** : chaque résultat final, sans les images en cours de génération.
+- **Off** : la Preview reste sur ce que vous avez choisi ; les nouveaux résultats n'apparaissent que dans la Gallery.
+
+Si vous choisissez vous-même un élément terminé, dans la Gallery ou avec les flèches de la Preview, Auto-switch se met en pause sans changer de mode : votre choix reste à l'écran pendant que le travail en cours se termine, le bouton affiche une icône de pause et son nom indique, par exemple, *Auto-switch: In progress, paused until the next Invoke to the Gallery*. Votre prochain **Invoke** dont les résultats vont dans la Gallery le reprend, de même que le choix d'un mode dans le menu, même celui qui est déjà actif. Choisir une image encore en cours de génération, une vignette en cours de génération dans la Gallery ou dans la pellicule passe sur **In progress** et garde cette image à l'écran pendant sa génération, même si une autre démarre à côté. L'Auto-switch de la zone de préparation du canevas suit les mêmes règles. Le mode est enregistré avec le projet ; une pause ne l'est pas et prend fin au rechargement. Les projets créés avant l'existence de ce réglage s'ouvrent avec la valeur **Off**. Seuls le choix d'un mode dans le menu ou le choix d'une image encore en cours de génération changent le mode.
+
+L'en-tête de la Preview regroupe les étapes suivantes pour l'image affichée. Cliquez sur le nom du tableau et de l'élément au début de l'en-tête pour ouvrir une mini-galerie et passer à une autre image ou vidéo. **Edit** ouvre Edit on Canvas, Upscale, Send to Video, Add to Canvas as… et New project from image ; **Use** propose l'image comme référence, comme contrôle ou comme gabarit de prompt, et réutilise ses réglages : **Remix image** (<kbd>R</kbd>), **All settings** (<kbd>A</kbd>), **Use prompt** (<kbd>P</kbd>), **Use seed** (<kbd>S</kbd>), **Use size** (<kbd>D</kbd>) et **Use CLIP skip**. Chaque entrée indique ce qu'elle fait. Le menu **⋮** contient le reste : copier, télécharger, Load workflow, Select for compare, Move to board, Delete et plus encore. Une Preview de moins de 560 pixels de large, ainsi qu'une Preview placée dans un rail latéral quelle que soit sa largeur, affiche **Edit** et **Use** sous forme d'icônes et déplace **Select for compare** dans **⋮**. En dessous de 280 pixels, il ne reste que l'étoile et **⋮**, et **⋮** contient tout.
+
+**Select for compare** conserve l'image affichée pour la comparer à la prochaine image que vous sélectionnez. Pendant l'attente, le bouton reste enfoncé, la Preview affiche *Pick another image to compare with this one* et la vignette de l'image dans la Gallery porte le libellé **Compare**. Sélectionnez une autre image dans la Gallery ou la pellicule, ou passez à une image avec les flèches du clavier : la comparaison s'ouvre. Pour l'annuler, cliquez à nouveau sur le bouton, cliquez sur **Cancel** dans la Preview ou appuyez sur <kbd>Esc</kbd> ; sélectionner plusieurs éléments, vider la sélection, ou choisir un mode Auto-switch autre que **Off** l'annule aussi. Elle continue d'attendre pendant que vous lancez un **Invoke**, et Auto-switch reste alors en pause : vous pouvez ainsi comparer avec la prochaine image que vous générez. <kbd>Esc</kbd> ferme également une comparaison ouverte, et sélectionner l'image **Compare** pendant la comparaison échange les deux images.
+
+Pour ouvrir dans la Preview un média stocké sur votre ordinateur, faites glisser des fichiers image ou vidéo depuis votre gestionnaire de fichiers ou le bureau et déposez-les sur **Drop to show**. Ils sont importés dans la Gallery, vers le tableau où arrivent les nouveaux résultats, et le plus récent est affiché. Quand la Preview affiche une image, une seconde zone, **Drop to compare**, la compare à la première image que vous y déposez, comme le fait le glissement d'une image de la Gallery sur la Preview. Les fichiers que la Gallery ne peut pas contenir sont refusés avec un message. Un import lent affiche sa progression dans un message ; tant qu'il n'est pas terminé, tout autre dépôt sur la Preview est refusé.
+
+Pour parcourir les éléments de la Gallery dans la Preview, appuyez sur les flèches du clavier, ou survolez l'image et cliquez sur les flèches à ses bords gauche et droit. Pour afficher ou masquer la pellicule le long du bord inférieur de la Preview, activez ou désactivez **Show filmstrip** dans les réglages accessibles par l'engrenage de l'en-tête de la Preview, ou appuyez sur <kbd>T</kbd>.
+
+### La barre d'état et le panneau inférieur
+
+La barre d'état, en bas, contient de petites pastilles. Survolez **Server Status**, la pastille de file d'attente ou **Autosave** pour obtenir des détails ; cliquez sur **Notifications** pour voir les messages récents. Certaines pastilles, comme **Gallery**, ouvrent un **bottom panel** au-dessus de la barre d'état. Faites glisser le bord supérieur du panneau inférieur pour le redimensionner.
+
+### Fenêtres flottantes
+
+**Preview** et **Image Map** peuvent s'afficher dans leur propre fenêtre flottante au-dessus du reste du workbench. Cliquez sur **Float Window** dans l'en-tête du panneau pour le détacher. Ensuite :
+
+- Faites glisser la barre de titre pour déplacer la fenêtre, et n'importe quel bord ou coin pour la redimensionner.
+- Au clavier, placez le focus sur la barre de titre et appuyez sur les flèches pour déplacer la fenêtre, ou placez le focus sur la poignée dans le coin inférieur droit et appuyez sur les flèches pour la redimensionner. Maintenez <kbd>Shift</kbd> pour des pas plus grands ; <kbd>Home</kbd> sur la poignée réduit la fenêtre à sa taille minimale.
+- Double-cliquez sur la barre de titre, ou utilisez **Maximize**, pour remplir le workbench ; double-cliquez à nouveau, ou utilisez **Restore**, pour revenir à la taille et à la position précédentes. Un double-clic sur la barre de titre d'une fenêtre repliée la déploie.
+- **Collapse** réduit la fenêtre à sa seule barre de titre et **Expand** la rouvre. Le panneau conserve votre travail pendant qu'il est replié.
+- Cliquez sur une fenêtre, ou déplacez-y le focus clavier, pour la rendre active : elle passe au premier plan et s'entoure d'un contour comme un panneau qui a le focus, et les raccourcis clavier de son panneau s'appliquent.
+- Le bouton d'ancrage de la barre de titre, nommé d'après l'origine de la fenêtre (par exemple **Dock to right panel**), ramène le panneau à l'emplacement d'où il a été détaché.
+- Le bouton **×** ferme la fenêtre et retire le panneau de la disposition. **Undo** dans le message qui suit le rétablit.
+- L'icône en pointillés du panneau dans le rail garde sa place tant que la fenêtre flotte. Cliquez dessus pour amener la fenêtre au premier plan et la déployer ; cliquez avec le bouton droit pour ancrer ou retirer le panneau.
+
+Une fenêtre se souvient de son emplacement. Ancrez ou retirez un panneau flottant, puis affichez-le de nouveau en fenêtre flottante plus tard : il se rouvre à la même position et à la même taille.
+
+Si le panneau que vous détachez était aussi la seule vue du centre, le centre indique où il est passé, avec **Show window** et un bouton d'ancrage. Ancrer ou retirer la fenêtre rend sa vue au centre.
+
+Une Preview flottante est pratique dans la disposition **Edit** : gardez le canevas au centre et suivez les résultats dans une petite fenêtre à côté de votre travail.
+
+### Quand Invoke est bloqué
+
+Quand quelque chose fait obstacle, **Invoke** passe en gris et indique le nombre de problèmes, par exemple *Invoke · 2 issues*. Survolez-le pour les voir ; cliquez dessus, ou appuyez sur <kbd>Enter</kbd>, pour ouvrir la liste et y déplacer le focus. La liste affiche :
+
+- **Source** et **Destination** : le panneau dont Invoke tire ses réglages (Generate, Canvas, Workflow, Upscale ou Video) et l'endroit où vont les résultats. Si ce panneau n'est pas dans la disposition, ou n'est pas celui que vous vouliez, choisissez une autre source sur place parmi les panneaux que contient la disposition.
+- Chaque problème, avec un moyen de le corriger : **Show** ouvre le panneau et la section à vérifier (un réglage de Generate, le prompt, un widget), **Show node** sélectionne le nœud du workflow et zoome dessus, **Show layer** sélectionne le calque du canevas, **Open Model Manager** quand aucun modèle utilisable n'est installé, **Add** pour un panneau source manquant, et une correction en un clic quand Generate en propose une (par exemple une taille adaptée au modèle). Une connexion au serveur perdue est listée sans bouton ; elle disparaît quand la connexion revient.
+
+<kbd>Ctrl</kbd>+<kbd>Enter</kbd> met toujours en file d'attente quand rien ne fait obstacle.
+
+## Organiser les panneaux
+
+### Panneaux disponibles
+
+Chaque panneau ne peut être placé qu'aux endroits pertinents :
+
+| Panneau | Rail gauche | Rail droit | Centre | Bas | Peut flotter |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Generate, Upscale, Video | ✓ | | | | |
+| Workflow | ✓ | | ✓ | ✓ | |
+| Canvas | | | ✓ | | |
+| Gallery | ✓ | ✓ | ✓ | ✓ | |
+| Image Map | ✓ | ✓ | ✓ | | ✓ |
+| Preview | | ✓ | ✓ | | ✓ |
+| Layers, Queue | | ✓ | | | |
+| Diagnostics | | ✓ | | | |
+
+Un panneau peut apparaître à plusieurs endroits à la fois, par exemple la Gallery dans le rail droit *et* au centre, mais une seule fois à chaque endroit.
+
+### Ajouter et retirer des panneaux
+
+Cliquez sur le bouton **…** en bas d'un rail, ou faites un clic droit sur une zone vide du rail, pour ouvrir son menu (**Left panel widgets** ou **Right panel widgets**). Le bouton **…** après les pastilles de la barre d'état ouvre le même menu pour la barre d'état (**Status bar widgets**). Chaque menu liste tous les panneaux que son rail ou la barre d'état peut contenir, avec une coche à côté de ceux déjà placés. Choisissez un panneau pour l'ajouter, ou choisissez un panneau coché pour le retirer.
+
+Pour retirer un panneau rapidement, faites un clic droit sur son icône dans le rail et choisissez **Remove**. Retirer un panneau ne fait que l'enlever de la disposition. Son contenu et ses réglages sont conservés, et il revient tel que vous l'avez laissé quand vous l'ajoutez de nouveau. Un message confirme le retrait avec un bouton **Undo**.
+
+**Widgets…**, dans le menu de l'application, au bas de chaque menu de rail et dans la palette de commandes (**Show widgets**), ouvre une liste unique de tous les panneaux, répartis entre ceux présents dans cette disposition et ceux qui ne le sont pas. Chaque ligne indique où se trouve le panneau (un rail, le centre, la barre d'état ou une fenêtre flottante) et propose **Show** pour l'afficher au premier plan, **Add** pour le remettre dans la disposition, **Dock** pour une fenêtre flottante, et **Remove**. La palette de commandes comporte aussi une entrée **Show** pour chaque panneau, comme **Show Image Map**.
+
+Les vues centrales s'ajoutent et se ferment depuis le [menu des vues centrales](#the-center-panel).
+
+### Déplacer des panneaux d'un rail à l'autre
+
+Faites glisser une icône de rail pour la réordonner dans son rail, ou déposez-la sur l'autre rail pour déplacer le panneau de l'autre côté. Le panneau latéral s'ouvre sur le panneau que vous avez déplacé. Vous pouvez aussi faire glisser une icône sur la barre d'état pour loger le panneau dans le panneau inférieur, et faire glisser une pastille vers un rail.
+
+Pendant le glissement, chaque emplacement affiche **Drop here** si le panneau peut y aller, **Unavailable** si ce panneau n'y est pas autorisé, ou **Already placed** s'il s'y trouve déjà.
+
+Sur un écran tactile, maintenez brièvement une icône enfoncée avant de la faire glisser.
+
+### Raccourcis de disposition
+
+| Touches | Action |
+| --- | --- |
+| <kbd>T</kbd> ou <kbd>O</kbd> | Replie ou déploie le panneau gauche |
+| <kbd>G</kbd> | Replie ou déploie le panneau droit |
+| <kbd>F</kbd> | Replie ou déploie d'un coup tous les panneaux latéraux et le panneau inférieur, pour dégager la vue du centre |
+| <kbd>Z</kbd> | Fait entrer la Preview au centre ou l'en fait sortir |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Annule la dernière modification de disposition : ajout, retrait, déplacement ou redimensionnement d'un panneau, passage en fenêtre flottante ou ancrage d'une fenêtre, changement de preset, retour à la disposition enregistrée, changement de route |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Rétablit la modification de disposition que vous avez annulée |
+| <kbd>Alt</kbd>+<kbd>1</kbd> à <kbd>Alt</kbd>+<kbd>4</kbd> | Passe au preset Compose, Edit, Video ou Workflow |
+
+Sous macOS, utilisez <kbd>Cmd</kbd> à la place de <kbd>Ctrl</kbd>. Ces raccourcis ne s'activent pas pendant la saisie dans un champ de texte. Vous pouvez les modifier tous ; voir [Raccourcis clavier](/users-guide/workbench/hotkeys/).
+
+L'annulation de disposition ne replace que les panneaux, les fenêtres et le routage. Ce que vous avez saisi ou réglé dans un panneau depuis lors, comme un prompt, reste en l'état, et un panneau que l'annulation retire de la disposition conserve ses réglages pour quand vous l'ajouterez de nouveau. Le bouton **Undo** d'un message de disposition fonctionne tant que cette modification est encore la plus récente ; après une autre modification de disposition, ou une fois que vous l'avez annulée avec le raccourci, le message disparaît.
+
+## Presets de disposition
+
+Un **preset de disposition** est un agencement de panneaux enregistré. Les onglets au milieu de la barre supérieure permettent de passer de l'un à l'autre, pour aller de la génération à l'édition sur canevas puis à la construction de workflows sans rien réorganiser à la main.
+
+### Presets intégrés
+
+Invoke fournit quatre presets :
+
+| Preset | Centre | Rail gauche | Rail droit |
+| --- | --- | --- | --- |
+| **Compose** : générer des images à partir de texte | Preview (Gallery aussi disponible) | Generate, Upscale | Gallery, Image Map, Queue |
+| **Edit** : modifier et affiner des images | Canvas (Preview aussi disponible) | Generate, Upscale | Layers, Preview |
+| **Video** : générer de la vidéo | Preview | Video, Upscale | Gallery, Queue |
+| **Workflow** : construire et exécuter des workflows | Éditeur de workflow (Preview aussi disponible) | Workflow | Queue, Preview, Gallery, Image Map |
+
+Chaque preset définit aussi la source des réglages d'**Invoke** et la destination des résultats. Par exemple, Compose génère depuis le panneau Generate vers la Gallery, tandis qu'Edit travaille depuis le Canvas et vers le Canvas. Une route que vous avez verrouillée depuis la carte **Invoke** n'est pas modifiée.
+
+Les nouveaux projets s'ouvrent avec Compose, sauf si vous choisissez un autre point de départ à leur création.
+
+### Changer de preset
+
+Cliquez sur l'onglet d'un preset, ou appuyez sur <kbd>Alt</kbd>+<kbd>1</kbd> à <kbd>Alt</kbd>+<kbd>4</kbd> pour les presets intégrés. Le changement ne modifie que la disposition : chaque panneau conserve son contenu, si bien qu'un prompt à moitié écrit ou une galerie défilée restent exactement comme vous les avez laissés. Un court message confirme le changement avec **Undo** et précise si le changement a modifié ce qu'exécute **Invoke** ou la destination des résultats.
+
+Quand la fenêtre est étroite, les onglets n'affichent que leur icône. Survolez-en un pour voir son nom.
+
+### Modifier un preset
+
+Dès que vous déplacez, ajoutez ou retirez des panneaux, l'onglet du preset actif affiche un point sur son icône pour signaler que la disposition ne correspond plus au preset enregistré ; survolez l'onglet ou placez-y le focus pour voir **Unsaved layout changes**. Rien n'est perdu si vous changez de preset : chacun conserve l'agencement dans lequel vous l'avez laissé, fenêtres flottantes comprises, et revenir en arrière le rétablit, si bien que plusieurs presets peuvent avoir des modifications non enregistrées en même temps. Ces agencements de travail appartiennent au projet et sont enregistrés avec lui ; les autres projets ouvrent chaque preset tel qu'il a été enregistré.
+
+Cliquez sur la flèche de l'onglet actif, ou faites un clic droit sur n'importe quel onglet, pour ouvrir le menu du preset :
+
+- **Save changes** enregistre l'agencement du preset dans le preset, qui s'ouvrira ainsi désormais. Sur un onglet inactif, il enregistre l'agencement dans lequel ce preset a été laissé, sans y basculer.
+- **Revert layout to saved preset** remet les panneaux dans l'état enregistré du preset. Choisir à nouveau le preset actif avec son raccourci (<kbd>Alt</kbd>+<kbd>1</kbd> à <kbd>Alt</kbd>+<kbd>4</kbd>) ou depuis la palette de commandes produit le même effet. Sur un onglet inactif, l'action oublie l'agencement non enregistré de ce preset. Dans les deux cas, **Undo** dans le message, ou <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd>, rétablit l'agencement.
+- **Edit preset…** modifie le nom, l'icône et le routage par défaut du preset.
+- **Delete preset…** supprime un preset que vous avez créé.
+- **Manage presets** ouvre la liste de tous les presets.
+- Sur un onglet inactif, **Switch to this layout** permet d'y basculer.
+
+Vous pouvez aussi enregistrer des modifications dans les presets intégrés. Votre version remplace l'originale pour votre compte uniquement, et vous pouvez restaurer l'originale à tout moment depuis **Manage presets**.
+
+### Créer votre propre preset
+
+1. Disposez les panneaux comme vous le souhaitez.
+2. Cliquez sur le bouton **+** à droite des onglets de presets (**Save this layout as a new preset**).
+3. Dans **Save as new preset**, saisissez un **Preset name** et choisissez une **Icon** pour son onglet.
+4. Choisissez la **Default source**, le panneau dont **Invoke** lit les réglages (par exemple Generate ou Workflow), et la **Default destination**, **Canvas** ou **Gallery**.
+5. Cliquez sur **Save preset**.
+
+Le nouveau preset capture l'agencement complet, fenêtres flottantes et leurs positions comprises. Il devient le preset actif et reçoit un onglet en fin de rangée ; le preset d'origine conserve son agencement enregistré.
+
+### Gérer les presets
+
+**Manage presets** liste tous les presets dans l'ordre des onglets. Vous pouvez ensuite :
+
+- faire glisser les presets par leur poignée pour changer l'ordre des onglets ;
+- cliquer sur le crayon pour modifier le nom, l'icône et le routage d'un preset ;
+- restaurer l'agencement d'origine d'un preset intégré que vous avez modifié. Les presets intégrés modifiés sont marqués d'un point ;
+- supprimer les presets que vous avez créés. Les presets intégrés ne peuvent pas être supprimés.
+
+Vous pouvez aussi réordonner les onglets en les faisant glisser dans la barre supérieure. Au clavier, placez le focus sur un onglet, appuyez sur <kbd>Space</kbd>, déplacez-le avec les flèches, puis appuyez de nouveau sur <kbd>Space</kbd> pour le déposer.
+
+Supprimer un preset ne retire que le preset enregistré. Les projets qui l'utilisaient conservent leur agencement actuel.
+
+## Ce qui est enregistré où
+
+- **L'agencement actuel appartient au projet.** Chaque projet mémorise ses propres panneaux, tailles, vue centrale et fenêtres flottantes, si bien que changer de projet change aussi de disposition. Voir [Travailler avec les projets](/users-guide/projects/introduction/).
+- **Les presets appartiennent à votre compte.** Les presets personnalisés, les modifications des presets intégrés et l'ordre des onglets sont disponibles dans tous vos projets. Avec [plusieurs utilisateurs](/configuration/multi-user-mode/user-guide/), chaque personne a ses propres presets.
+
+Pour repartir de zéro, choisissez **Revert layout to saved preset** dans la palette de commandes, ou **Reset layout** sous **Data & workspace** dans Settings. Les deux remettent les panneaux du projet actif dans l'état enregistré du preset actif, et le message qui suit propose **Undo**. Cela diffère de **Restore built-in** dans **Manage presets**, qui ramène le *preset intégré lui-même* à la version fournie avec Invoke.
+
+## Astuces
+
+- **Créez un preset pour chaque type de travail.** Un preset « Portraits » peut garder Generate et la Gallery côte à côte avec une Preview flottante ; un preset « Inpainting » peut garder Layers et Preview à droite du canevas.
+- **Gardez le centre pour le travail lui-même.** Utilisez <kbd>F</kbd> pour masquer tous les panneaux latéraux quand vous avez besoin de toute la fenêtre pour le canevas, et appuyez à nouveau pour les rétablir.
+- **Utilisez la Gallery au centre pour trier.** Ajoutez la Gallery au centre pour examiner un gros lot sur toute la largeur, puis appuyez sur <kbd>Z</kbd> pour passer de l'une à l'autre avec la Preview.
+- **Enregistrez les modifications des presets intégrés qui vous plaisent.** Si vous déplacez toujours la Queue vers la gauche, enregistrez cette modification dans le preset plutôt que de la répéter dans chaque projet.
+- **Mettez en évidence la zone qui a le focus.** **Highlight focused regions** dans Settings (activé par défaut) entoure la partie du workbench sur laquelle agiront les raccourcis clavier. Le centre a le focus à l'ouverture d'un projet, jusqu'à ce que vous cliquiez ailleurs ou déplaciez le focus, et il reprend le focus quand une fenêtre qui avait le focus est ancrée ou fermée.

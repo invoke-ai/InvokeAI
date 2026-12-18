@@ -1,0 +1,122 @@
+---
+title: Référence de la galerie
+description: Détails de la galerie — le menu des tableaux, l'archivage, le téléchargement et la suppression des tableaux, le menu des médias, les réglages de la galerie et les raccourcis clavier.
+lastUpdated: 2026-10-15
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import boardMenu from '../assets/gallery-board-menu.png';
+import deleteBoard from '../assets/gallery-delete-board.png';
+import imageMenu from '../assets/gallery-image-menu.png';
+import gallerySettings from '../assets/gallery-settings.png';
+
+Cette page décrit en détail les menus, les réglages et les raccourcis de la galerie. Pour une introduction aux tableaux, à la recherche, aux étoiles, à l'import, ainsi qu'au déplacement et à la suppression des médias, consultez [Organiser vos médias](/users-guide/gallery/introduction/).
+
+## Gérer les tableaux
+
+### Le menu d'un tableau
+
+Survolez un tableau et cliquez sur son bouton **⋮**, ou faites un clic droit dessus, pour ouvrir son menu :
+
+<Image src={boardMenu} alt="Le menu d'un tableau avec Save new results here, Download board, Rename board, Archive board et Delete board." width={420} />
+
+* **Save new results here** — fait de ce tableau celui qui reçoit les nouveaux résultats, signalé dans la liste des tableaux par la même icône que **Saving to**, quel que soit le tableau que vous consultez ; cela désactive aussi **Follow the selected board**. Sur ce tableau, l'entrée devient **Stop saving new results here**, qui renvoie les résultats vers l'Inbox du projet. Non proposé pour l'Inbox elle-même, les tableaux par date, les tableaux archivés ni les tableaux que vous pouvez seulement consulter. Voir [Choisir où vont les nouveaux médias](/users-guide/gallery/introduction/#choosing-where-new-media-goes).
+* **Download Board** — télécharge le tableau (voir [plus bas](#downloading-a-board)).
+* **Rename board** — ouvre une boîte de dialogue pour changer le nom.
+* **Access** — sur une installation multi-utilisateur, qui d'autre peut ouvrir le tableau : **Restricted**, **Everyone can view** ou **Everyone can contribute**. Seuls le propriétaire du tableau et les administrateurs le voient. Voir [Image Boards](/configuration/multi-user-mode/user-guide/#image-boards).
+* **Move to…** — déplace l'un de vos propres tableaux vers la **Library**, dans le projet ouvert ou dans l'un de vos autres projets, que le menu liste sous **Projects** ; un administrateur ne peut pas déplacer les tableaux d'une autre personne. Un tableau conserve son accès général lorsqu'il est déplacé. Vous pouvez aussi glisser votre tableau sur un autre groupe : celui du projet ouvert, la **Library**, ou l'un de vos projets sous **Other projects**. Lorsque le nouveau projet du tableau est masqué parce que **Other projects' boards** est désactivé : si c'était le tableau sélectionné, la galerie sélectionne **Uncategorized** ; si les nouveaux résultats y allaient, ils retournent à l'Inbox du projet.
+* **Archive Board** / **Unarchive Board** — voir [plus bas](#archiving-a-board).
+* **Delete Board** — voir [plus bas](#deleting-a-board).
+
+Sur un tableau qui appartient à quelqu'un d'autre, le menu commence par indiquer à qui il appartient et ce que vous pouvez y faire, et il ne propose que ce que votre rôle permet. Un lecteur peut télécharger le tableau ; un contributeur peut aussi en faire la destination des nouveaux résultats ; un éditeur peut aussi le renommer et l'archiver. Seuls le propriétaire et les administrateurs le partagent ou le suppriment, et seul le propriétaire le déplace entre la Library et ses projets.
+
+L'**Inbox** d'un projet se gère par le projet : son menu propose **Export project (.invk)** et **Download Board** à la place, et renommer le projet renomme l'Inbox. **Uncategorized** ne propose que **Save new results here** et **Download Board**, et les tableaux par date n'ont pas de menu. Si le tableau qui reçoit les nouveaux résultats est supprimé ou archivé, ils retournent à l'Inbox du projet. Il en va de même lorsque vous ouvrez un projet après qu'un tableau qu'il utilisait a été supprimé ailleurs — dans un autre onglet, ou avec un projet supprimé depuis le Launchpad — ou après que vous avez perdu l'accès à ce tableau : le projet cesse de le sélectionner, d'y enregistrer les nouveaux résultats et d'y envoyer les résultats en file d'attente.
+
+### Archiver un tableau
+
+L'archivage masque un tableau que vous n'utilisez plus, sans rien supprimer. Choisissez **Archive Board** dans son menu : le tableau disparaît de la liste. Pour revoir les tableaux archivés, activez **Archived boards** dans le menu **Filter & sort boards** ; ils apparaissent dans leur propre groupe **Archived**, où **Unarchive Board** les remet dans la liste.
+
+Les tableaux archivés ne sont pas inclus dans la [recherche sémantique](/users-guide/gallery/introduction/#searching-by-content).
+
+### Télécharger un tableau
+
+**Download Board** regroupe les images du tableau, issues de ses onglets Media et Uploads, dans un fichier `.zip`. Un avis s'affiche pendant la préparation de l'archive, puis le navigateur enregistre le fichier lorsqu'il est prêt. Si un rechargement de la page ou une session expirée interrompt l'attente, l'archive est enregistrée dès que vous rouvrez la page ou que vous vous reconnectez. Elle n'est pas récupérée si son transfert vers le navigateur avait déjà commencé, ni si le serveur a redémarré entre-temps. Les vidéos ne sont pas incluses, et l'entrée du menu indique combien seront laissées de côté, par exemple **Download Board (1 video omitted)**. Pour enregistrer une vidéo, téléchargez-la seule depuis son menu.
+
+### Supprimer un tableau
+
+Choisissez **Delete board** dans le menu du tableau. La boîte de dialogue de confirmation indique ce que contient le tableau, par exemple **98 images and 1 video**, et précise que supprimer le tableau le conserve : ses médias passent dans **Uncategorized**, dans la Library.
+
+<Image src={deleteBoard} alt="La boîte de dialogue Delete board avec les médias qu'il contient, la case Also permanently delete its items, et les boutons Cancel et Delete board." width={500} />
+
+* **Delete board** — supprime le tableau et déplace tout son contenu dans **Uncategorized**. C'est le choix par défaut.
+* **Also permanently delete its items** — cochez-la pour supprimer avec lui les images et les vidéos du tableau ; le bouton indique alors leur nombre, par exemple **Delete board and 99 items**. Pour un tableau de 50 éléments ou plus, vous saisissez aussi le nom du tableau pour confirmer ; une fois la vérification terminée, seuls les éléments qui seront réellement supprimés comptent pour cela. La cocher vérifie aussi ce qui utilise encore les médias du tableau et le liste, comme le fait [la suppression de médias](/users-guide/gallery/introduction/#deleting-media).
+
+Un tableau supprimé ne peut pas être restauré, et des médias supprimés ne peuvent pas être récupérés. Pendant la suppression des médias, un avis l'indique ; à la fin, un autre précise ce qui a été déplacé ou supprimé, et ce qui n'a pas pu être supprimé, le cas échéant.
+
+Les tâches en file d'attente ou en cours qui envoyaient leurs résultats vers le tableau supprimé les envoient à la place dans **Uncategorized**. L'Inbox d'un projet ne peut pas être supprimée depuis la galerie ; supprimez plutôt le projet, ce qui demande aussi quoi faire des autres tableaux du projet.
+
+Sur une installation multi-utilisateur, seuls le propriétaire d'un tableau ou un administrateur peuvent le supprimer. Lorsqu'un propriétaire supprime un tableau partagé avec ses médias, seuls ses propres médias sont supprimés, et les éléments des autres personnes passent dans Uncategorized ; une fois la vérification de ce qui utilise les médias terminée, la boîte de dialogue ne nomme que les éléments du propriétaire, par exemple **Also permanently delete your 2 items** et **Delete board and your 2 items**, et lorsqu'aucun média ne lui appartient, elle indique que tout passe dans Uncategorized. La suppression par un administrateur retire tout. Si certains fichiers ne peuvent pas être retirés, ces éléments sont conservés dans Uncategorized et un avertissement précise leur nombre.
+
+## Le menu des médias
+
+Faites un clic droit sur un élément, ou sur plusieurs éléments sélectionnés, pour ouvrir son menu.
+
+<Image src={imageMenu} alt="Le menu contextuel d'une image : des icônes d'actions rapides en haut, puis Load workflow ; sous Continue working, Edit on Canvas, Upscale, Send to Video, Add to Canvas as… et New project from image ; sous Use image as, Use as reference image, Use as control et Use as prompt template ; puis Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board et Delete image." width={420} />
+
+Pour une image, le menu propose :
+
+* **Quick actions** (les icônes en haut) — ouvrir dans un nouvel onglet, copier dans le presse-papiers, télécharger, ouvrir dans l'aperçu (Preview) et ajouter une étoile.
+* **Load workflow** — ouvre le workflow qui a produit l'image. Indisponible pour les images qui n'en ont pas.
+* **Continue working** — **Edit on Canvas** ajoute l'image au canevas du projet ouvert comme calque d'image et ouvre Canvas ; **Upscale** l'envoie au panneau Upscale ou l'agrandit immédiatement ; **Send to Video** l'utilise comme première image dans le panneau Video ; **Add to Canvas as…** l'ajoute comme calque du type que vous choisissez ; **New project from image** démarre un nouveau projet dont le canevas contient l'image, à sa taille.
+* **Use image as** — **Use as reference image**, **Use as control** et **Use as prompt template**. Son sous-menu **Reuse from image** restaure les réglages qui ont produit l'image : **Remix image**, **All settings**, **Use prompt**, **Use seed**, **Use size** et **Use CLIP skip** ; voir [Réinitialiser aux valeurs par défaut](/users-guide/image-generation/generate-panel/#resetting-to-defaults). Les réglages qu'une image n'enregistre pas sont indisponibles.
+* **Select for compare** — compare l'image avec l'image sélectionnée ; un clic avec **Alt** (**Option** sur macOS) sur une vignette fait la même chose. Sur l'image sélectionnée elle-même, l'entrée attend la prochaine image que vous sélectionnez et affiche **Cancel compare** en attendant.
+* **Generate PBR maps** — met en file d'attente les cartes de normales, de rugosité et de déplacement de l'image. Elles sont enregistrées dans le tableau qui reçoit les nouveaux résultats, ou dans l'Inbox du projet si vous ne pouvez pas ajouter à ce tableau (Uncategorized s'il n'y a ni l'un ni l'autre), et un avis signale quand elles sont prêtes. La première exécution télécharge les modèles PBR.
+* **Find in Gallery** — sélectionne l'image dans son propre tableau et fait défiler la grille jusqu'à elle, en effaçant une recherche ou un filtre qui la masquerait.
+* **Move to board** et **Delete image**.
+
+Le menu d'une vidéo propose les actions équivalentes pour la vidéo, dont **Extend in Video**, **Use as reference video** et **Use as conditioning clip**. Lorsque plusieurs éléments sont sélectionnés, le menu propose les actions qui s'appliquent à tous, comme **Star selection**, **Download selection**, **Move to board** et **Delete selection** ; pour plusieurs images, il commence aussi par **Add to Canvas as…** et **New project from images**. **Download selection** enregistre les images sélectionnées dans un fichier `.zip` et chaque vidéo séparément ; une sélection de plus de 1 000 images se télécharge en plusieurs fichiers `.zip` de 1 000 images au plus, et un avis indique combien arrivent. Votre navigateur peut vous demander d'autoriser plusieurs téléchargements depuis le site.
+
+Dans l'onglet **Details** de l'aperçu (Preview), **Use positive prompt** et **Use negative prompt** restaurent dans Generate le prompt enregistré correspondant, en conservant l'autre texte de prompt. **Use prompt**, dans le menu de l'image, restaure les deux. Restaurer des prompts enregistrés efface le modèle de prompt actif, car son texte est déjà inclus dans l'enregistrement.
+
+Chaque image générée par InvokeAI stocke aussi ses métadonnées de génération dans le fichier : le prompt et les réglages la suivent donc lorsque vous la téléchargez.
+
+## Réglages de la galerie
+
+Le bouton en forme d'engrenage de l'en-tête de la galerie ouvre ses réglages :
+
+<Image src={gallerySettings} alt="La fenêtre des réglages de la galerie avec Image size, Thumbnails, Always show dimensions, Show in-progress section et Pagination." width={420} />
+
+* **Image size** — la taille des vignettes.
+* **Thumbnails** — **Square** recadre les vignettes en carrés ; **Aspect** montre la forme complète de chaque élément.
+* **Always show dimensions** — affiche la largeur et la hauteur de chaque élément sur sa vignette, et pas seulement au survol.
+* **Show in-progress section** — affiche en haut de la grille les générations encore en cours.
+* **Pagination** — défilement **Infinite** ou **Pages** numérotées.
+
+**All Gallery settings…**, en bas, ouvre les réglages complets. Ils comprennent aussi **Middle-click opens media in a new tab** (sous **Thumbnails**), désactivé par défaut, qui fait qu'un clic du milieu sur une vignette d'image ou de vidéo l'ouvre dans un nouvel onglet du navigateur, et **Follow the selected board** (sous **Destination**), désactivé par défaut ; activez-le pour envoyer les nouveaux résultats vers le tableau que la galerie affiche, plutôt que vers celui nommé sous **Saving to**. Les réglages complets comprennent aussi l'ordre de tri et les options de visibilité et de tri des tableaux du menu [Filter & sort boards](/users-guide/gallery/introduction/#finding-filtering-and-sorting-boards). Tous les réglages de la galerie sont enregistrés avec le projet.
+
+## Raccourcis clavier
+
+Ils fonctionnent lorsque la galerie a le focus :
+
+| Raccourci | Action |
+|---|---|
+| Touches fléchées | Se déplacer dans la grille |
+| **Enter** / double-clic | Ouvrir l'élément dans l'aperçu (Preview) |
+| **Shift**-clic / **Ctrl**-clic | Sélectionner une plage / ajouter ou retirer un élément |
+| **Ctrl+A** | Tout sélectionner : tous les éléments de la vue actuelle, y compris ceux vers lesquels vous n'avez pas encore fait défiler |
+| **.** (point) | Ajouter ou retirer l'étoile de la sélection |
+| **Delete** / **Backspace** | Supprimer la sélection |
+| **A** | Restaurer tous les réglages de l'image sélectionnée |
+| **R** | Remixer l'image sélectionnée : restaurer ses réglages, sauf la graine, et passer le mode de graine sur Random |
+| **P** | Restaurer les prompts de l'image sélectionnée |
+| **S** | Restaurer la graine de l'image sélectionnée |
+| **D** | Utiliser la taille de l'image sélectionnée |
+| **W** | Charger le workflow enregistré avec l'image sélectionnée |
+
+**A**, **R**, **P**, **S**, **D** et **W** fonctionnent aussi lorsque l'aperçu (Preview) a le focus.
+
+Effacer la sélection n'a pas de raccourci par défaut : cliquez sur le **×** après le nom de l'élément dans le titre de l'aperçu (Preview), ou attribuez une touche à **Clear gallery selection** dans [Keyboard shortcuts](/users-guide/workbench/hotkeys/).
+
+Sur macOS, utilisez **Cmd** à la place de **Ctrl**. Consultez les [raccourcis clavier](/users-guide/workbench/hotkeys/) pour tous les raccourcis.

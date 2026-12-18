@@ -1,0 +1,58 @@
+---
+title: Utiliser des modèles externes
+---
+
+Les modèles externes vous permettent de générer des images dans Invoke en appelant les API de génération d'images de fournisseurs tiers, au lieu d'exécuter un modèle en local. C'est utile dans les cas suivants :
+
+- Vous n'avez pas le GPU ou la VRAM nécessaires pour exécuter un modèle en local.
+- Vous voulez accéder à des modèles propriétaires (par exemple GPT Image, Gemini).
+- Vous avez besoin d'une capacité propre à un fournisseur (très hautes résolutions, lots rapides, rendu de texte bilingue, etc.).
+
+Les modèles externes apparaissent dans le sélecteur de modèle, à côté des modèles installés localement. Les générations sont envoyées à l'API du fournisseur et facturées sur votre compte chez lui ; les images obtenues sont ensuite importées dans Invoke comme n'importe quelle autre génération.
+
+## Fournisseurs pris en charge
+
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max / Edit Max, Wan 2.6 T2I
+
+## Configurer les clés d'API
+
+Les identifiants des fournisseurs externes sont stockés dans un fichier dédié, `api_keys.yaml`, placé à côté de `invokeai.yaml` dans le répertoire racine d'Invoke.
+
+```yaml
+# api_keys.yaml
+external_gemini_api_key: "your-gemini-api-key"
+external_openai_api_key: "your-openai-api-key"
+
+# Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
+external_gemini_base_url: "https://generativelanguage.googleapis.com"
+external_openai_base_url: "https://api.openai.com"
+```
+
+Redémarrez Invoke après avoir modifié `api_keys.yaml` pour que les nouvelles valeurs soient prises en compte.
+
+!!! warning "Gardez vos clés privées"
+    `api_keys.yaml` contient des secrets. Ne l'ajoutez pas au gestionnaire de versions et ne le partagez pas avec les autres utilisateurs de votre machine.
+
+## Installer des modèles externes
+
+Les modèles externes figurent dans la boîte de dialogue des modèles de démarrage, sous leur fournisseur. Installez-les comme n'importe quel autre modèle de démarrage : Invoke enregistre une référence au modèle, mais ne télécharge aucun poids (il n'y a pas de poids à télécharger).
+
+Une fois installés, les modèles externes apparaissent partout où l'on peut choisir un modèle. Choisissez-en un, réglez les paramètres habituels (prompt, dimensions, nombre d'images, etc.) et lancez la génération comme d'habitude.
+
+## Capacités et visibilité des réglages
+
+Chaque modèle externe déclare ses propres **capacités**, par exemple :
+
+- Les modes de génération qu'il prend en charge (`txt2img`, `img2img`). Aucun fournisseur externe ne prend actuellement en charge l'inpainting.
+- S'il accepte des images de référence, et combien.
+- Les rapports d'aspect et les résolutions qu'il autorise.
+- S'il prend en charge un prompt négatif, une graine ou une taille de lot supérieure à 1.
+
+Invoke s'appuie sur ces capacités pour piloter l'interface : seuls les réglages que le modèle choisi prend réellement en charge s'affichent dans le panneau des paramètres. Si un champ attendu est absent, c'est que le modèle sélectionné ne le prend pas en charge.
+
+## Coûts et limites de débit
+
+Les fournisseurs externes facturent chaque requête. Consultez la page de tarifs du fournisseur avant de lancer de gros lots. Les erreurs de limite de débit renvoyées par le fournisseur apparaissent dans Invoke comme des échecs de génération : patientez un instant et réessayez, ou réduisez la taille de vos lots simultanés.

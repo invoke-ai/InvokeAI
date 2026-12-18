@@ -1,0 +1,1343 @@
+---
+title: Guide de l'API multi-utilisateur
+description: Comment s'authentifier et interagir avec l'API d'InvokeAI en mode multi-utilisateur.
+sidebar:
+  order: 5
+---
+import { Steps } from '@astrojs/starlight/components'
+
+## Vue d'ensemble
+
+Ce guide explique comment interagir avec l'API d'InvokeAI en mode mono-utilisateur comme en mode multi-utilisateur. Le comportement de l'API dépend du paramètre de configuration `multiuser`.
+
+### Mode mono-utilisateur et mode multi-utilisateur
+
+**Mode mono-utilisateur** (`multiuser: false` ; obsolète) :
+
+- Les requêtes de projets, de génération et de galerie utilisent le compte interne `system`, sans jeton.
+- Laissez le serveur accessible uniquement depuis votre ordinateur, car toute personne qui peut l'atteindre dispose des privilèges d'administrateur.
+
+**Mode multi-utilisateur** (`multiuser: true` ou option absente, le réglage par défaut) :
+
+- Authentification par jeton JWT obligatoire
+- Accès aux ressources limité à l'utilisateur
+- Autorisation fondée sur les rôles (administrateur ou utilisateur ordinaire)
+- Isolation des données entre utilisateurs
+
+## Authentification (mode multi-utilisateur uniquement)
+
+### Déroulement de l'authentification
+
+Quand le mode multi-utilisateur est activé, la plupart des points d'accès de l'API exigent une authentification par jeton JWT de type bearer. Les points d'accès d'authentification qui n'exigent pas de jeton sont `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` et `POST /api/v1/auth/login`.
+
+**Processus d'authentification :**
+
+<Steps>
+1. **Obtenir un jeton** : envoyez les identifiants par POST à `/api/v1/auth/login`
+2. **Conserver le jeton** : enregistrez le jeton JWT de façon sécurisée
+3. **Utiliser le jeton** : incluez le jeton dans l'en-tête `Authorization` de toutes les requêtes
+4. **Renouveler** : authentifiez-vous de nouveau quand le jeton expire
+</Steps>
+
+:::note[Mode mono-utilisateur]
+En mode mono-utilisateur, `GET /api/v1/auth/status` indique `multiuser_enabled: false`. La connexion et la configuration initiale renvoient `403`.
+:::
+
+### Point d'accès de connexion
+
+**Point d'accès :** `POST /api/v1/auth/login`
+
+**Requête :**
+
+```json
+{
+  "identifier": "john",
+  "password": "SecurePassword123",
+  "remember_me": false
+}
+```
+
+`identifier` est obligatoire : un nom d'utilisateur ou une adresse e-mail, et le serveur les distingue grâce au `@` : un identifiant avec un `@` est un e-mail, tout autre est un nom d'utilisateur. Un nom d'utilisateur correspond sans tenir compte de la casse. Un identifiant vide reçoit `422`. Un corps qui contient l'ancien champ `email` à sa place est toujours accepté, mais envoyez `identifier`.
+
+**Réponse (succès) :**
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": {
+    "user_id": "abc123",
+    "email": "user@example.com",
+    "username": "john",
+    "is_admin": false,
+    "is_active": true,
+    "created_at": "2024-01-15T10:00:00Z",
+    "updated_at": "2024-01-15T10:00:00Z",
+    "last_login_at": "2024-01-15T15:30:00Z"
+  },
+  "expires_in": 86400
+}
+```
+
+**Réponse (erreur) :**
+
+```json
+{
+  "detail": "Incorrect username, email or password"
+}
+```
+
+Un objet utilisateur a un `username`, un `email`, ou les deux : celui qu'un compte n'a pas vaut `null`.
+
+**Codes d'état :**
+
+- `200 OK` — Authentification réussie
+- `401 Unauthorized` — Identifiants invalides
+- `403 Forbidden` — Compte désactivé
+- `422 Unprocessable Entity` — Format de requête invalide
+
+### Utiliser le jeton
+
+Incluez le jeton JWT dans l'en-tête `Authorization`, avec le schéma `Bearer` :
+
+**En-tête HTTP :**
+
+```
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+```
+
+**Exemple de requête HTTP :**
+
+```http
+GET /api/v1/boards HTTP/1.1
+Host: localhost:9090
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+Content-Type: application/json
+```
+
+### Expiration du jeton
+
+Les jetons ont une durée de vie limitée :
+
+- **Par défaut** : 24 heures (86400 secondes)
+- **Remember Me** : 7 jours (604800 secondes)
+
+**Gérer l'expiration :**
+
+```python
+import requests
+import time
+
+def api_request(url, token, max_retries=1):
+    headers = {"Authorization": f"Bearer {token}"}
+    response = requests.get(url, headers=headers)
+
+    if response.status_code == 401:  # Token expired
+        # Re-authenticate and retry
+        new_token = login()
+        headers = {"Authorization": f"Bearer {new_token}"}
+        response = requests.get(url, headers=headers)
+
+    return response
+```
+
+### Point d'accès de déconnexion
+
+**Point d'accès :** `POST /api/v1/auth/logout`
+
+**Requête :**
+
+```http
+POST /api/v1/auth/logout HTTP/1.1
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+```
+
+**Réponse :**
+
+```json
+{
+  "success": true
+}
+```
+
+**Remarque :** avec les jetons JWT, la déconnexion se fait surtout côté client (supprimez le jeton). L'invalidation de la session côté serveur pourra être ajoutée dans de futures versions.
+
+## Exemples de code
+
+### Python
+
+**Avec la bibliothèque `requests` :**
+
+```python
+import requests
+import json
+
+class InvokeAIClient:
+    def __init__(self, base_url="http://localhost:9090"):
+        self.base_url = base_url
+        self.token = None
+
+    def login(self, identifier, password, remember_me=False):
+        """Authenticate and store token."""
+        url = f"{self.base_url}/api/v1/auth/login"
+        payload = {
+            "identifier": identifier,
+            "password": password,
+            "remember_me": remember_me
+        }
+
+        response = requests.post(url, json=payload)
+        response.raise_for_status()
+
+        data = response.json()
+        self.token = data["token"]
+        return data["user"]
+
+    def _get_headers(self):
+        """Get headers with authentication token."""
+        if not self.token:
+            raise Exception("Not authenticated. Call login() first.")
+
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json"
+        }
+
+    def get_boards(self):
+        """Get user's boards."""
+        url = f"{self.base_url}/api/v1/boards/"
+        response = requests.get(url, headers=self._get_headers())
+        response.raise_for_status()
+        return response.json()
+
+    def create_board(self, board_name):
+        """Create a new board."""
+        url = f"{self.base_url}/api/v1/boards/"
+        response = requests.post(
+            url,
+            params={"board_name": board_name},
+            headers=self._get_headers()
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def logout(self):
+        """Logout and clear token."""
+        url = f"{self.base_url}/api/v1/auth/logout"
+        response = requests.post(url, headers=self._get_headers())
+        self.token = None
+        return response.json()
+
+# Usage
+client = InvokeAIClient()
+user = client.login("john", "SecurePassword123")
+print(f"Logged in as: {user['username'] or user['email']}")
+
+boards = client.get_boards()
+print(f"User has {len(boards['items'])} boards")
+
+new_board = client.create_board("My New Board")
+print(f"Created board: {new_board['board_name']}")
+
+client.logout()
+```
+
+**Gestion des erreurs :**
+
+```python
+import requests
+from requests.exceptions import HTTPError
+
+def safe_api_call(client, method, *args, **kwargs):
+    """Make API call with error handling."""
+    try:
+        func = getattr(client, method)
+        return func(*args, **kwargs)
+
+    except HTTPError as e:
+        if e.response.status_code == 401:
+            print("Authentication failed or token expired")
+            # Re-authenticate
+            client.login(identifier, password)
+            # Retry
+            return func(*args, **kwargs)
+        elif e.response.status_code == 403:
+            print("Permission denied")
+        elif e.response.status_code == 404:
+            print("Resource not found")
+        else:
+            print(f"API error: {e.response.status_code}")
+            print(e.response.text)
+
+        raise
+
+# Usage
+try:
+    boards = safe_api_call(client, "get_boards")
+except Exception as e:
+    print(f"Failed to get boards: {e}")
+```
+
+### JavaScript/TypeScript
+
+**Avec l'API `fetch` :**
+
+```javascript
+class InvokeAIClient {
+  constructor(baseUrl = 'http://localhost:9090') {
+    this.baseUrl = baseUrl;
+    this.token = null;
+  }
+
+  async login(identifier, password, rememberMe = false) {
+    const response = await fetch(`${this.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        identifier,
+        password,
+        remember_me: rememberMe,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Login failed: ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    this.token = data.token;
+
+    // Store token in localStorage
+    localStorage.setItem('invokeai_token', data.token);
+
+    return data.user;
+  }
+
+  getHeaders() {
+    if (!this.token) {
+      throw new Error('Not authenticated. Call login() first.');
+    }
+
+    return {
+      'Authorization': `Bearer ${this.token}`,
+      'Content-Type': 'application/json',
+    };
+  }
+
+  async getBoards() {
+    const response = await fetch(`${this.baseUrl}/api/v1/boards/`, {
+      headers: this.getHeaders(),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to get boards: ${response.statusText}`);
+    }
+
+    return response.json();
+  }
+
+  async createBoard(boardName) {
+    const url = new URL(`${this.baseUrl}/api/v1/boards/`);
+    url.searchParams.set('board_name', boardName);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to create board: ${response.statusText}`);
+    }
+
+    return response.json();
+  }
+
+  async logout() {
+    const response = await fetch(`${this.baseUrl}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    });
+
+    this.token = null;
+    localStorage.removeItem('invokeai_token');
+
+    return response.json();
+  }
+}
+
+// Usage
+(async () => {
+  const client = new InvokeAIClient();
+
+  try {
+    const user = await client.login('john', 'SecurePassword123');
+    console.log(`Logged in as: ${user.username ?? user.email}`);
+
+    const boards = await client.getBoards();
+    console.log(`User has ${boards.items.length} boards`);
+
+    const newBoard = await client.createBoard('My New Board');
+    console.log(`Created board: ${newBoard.board_name}`);
+
+    await client.logout();
+  } catch (error) {
+    console.error('Error:', error.message);
+  }
+})();
+```
+
+**TypeScript avec types :**
+
+```typescript
+interface LoginRequest {
+  identifier: string; // a username or an email
+  password: string;
+  remember_me?: boolean;
+}
+
+interface User {
+  user_id: string;
+  email: string | null;
+  username: string | null;
+  is_admin: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+interface LoginResponse {
+  token: string;
+  user: User;
+  expires_in: number;
+}
+
+interface Board {
+  board_id: string;
+  board_name: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string;
+  cover_image_name?: string;
+}
+
+class InvokeAIClient {
+  private baseUrl: string;
+  private token: string | null = null;
+
+  constructor(baseUrl: string = 'http://localhost:9090') {
+    this.baseUrl = baseUrl;
+  }
+
+  async login(
+    identifier: string,
+    password: string,
+    rememberMe: boolean = false
+  ): Promise<User> {
+    const response = await fetch(`${this.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, password, remember_me: rememberMe }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.detail || 'Login failed');
+    }
+
+    const data: LoginResponse = await response.json();
+    this.token = data.token;
+    return data.user;
+  }
+
+  private getHeaders(): HeadersInit {
+    if (!this.token) {
+      throw new Error('Not authenticated');
+    }
+    return {
+      'Authorization': `Bearer ${this.token}`,
+      'Content-Type': 'application/json',
+    };
+  }
+
+  async getBoards(): Promise<{ items: Board[] }> {
+    const response = await fetch(`${this.baseUrl}/api/v1/boards/`, {
+      headers: this.getHeaders(),
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to get boards');
+    }
+
+    return response.json();
+  }
+}
+```
+
+### cURL
+
+**Connexion :**
+
+```bash
+# Login and extract token
+TOKEN=$(curl -X POST http://localhost:9090/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "identifier": "john",
+    "password": "SecurePassword123",
+    "remember_me": false
+  }' | jq -r '.token')
+
+echo "Token: $TOKEN"
+```
+
+**Obtenir les boards :**
+
+```bash
+curl -X GET http://localhost:9090/api/v1/boards/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json"
+```
+
+**Créer un board :**
+
+```bash
+curl -X POST "http://localhost:9090/api/v1/boards/?board_name=My%20API%20Board" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+## Changements dans les points d'accès de l'API
+
+### Authentification requise
+
+En mode multi-utilisateur, les clients peuvent utiliser les points d'accès suivants sans jeton :
+
+- `GET /api/v1/auth/status` — Vérifier si la configuration multi-utilisateur est requise
+- `POST /api/v1/auth/setup` — Configuration initiale de l'administrateur
+- `POST /api/v1/auth/login` — Connexion de l'utilisateur
+- `GET /api/v1/workflows/i/{workflow_id}/thumbnail` — Vignette d'un workflow
+
+Les images en taille réelle (`GET /api/v1/images/i/{image_name}/full`) et les vignettes d'images (`GET /api/v1/images/i/{image_name}/thumbnail`) exigent une authentification et un droit de lecture sur l'image. Les clients de l'API peuvent envoyer leur jeton bearer. Les navigateurs peuvent utiliser le cookie multimédia HttpOnly, limité à un chemin, défini à la connexion.
+
+### Ressources propres à l'utilisateur
+
+Les ressources sont désormais filtrées selon l'utilisateur authentifié :
+
+**Boards :**
+
+```python
+# Before (single-user)
+GET /api/v1/boards/?all=true  # Returns all boards
+
+# After (multi-user)
+GET /api/v1/boards/?all=true  # Returns boards the current user can access, including their own boards, boards they are a member of and boards with general access; admins can see all boards
+```
+
+**Images :**
+
+```python
+# Images are filtered by board ownership
+GET /api/v1/images/  # Only shows images on user's boards
+```
+
+**Workflows :**
+
+```python
+# Returns user's workflows + public workflows
+GET /api/v1/workflows/
+```
+
+**File d'attente :**
+
+```python
+# Regular users see their own queue items in full and may see redacted details for other users' items on queue-status endpoints
+GET /api/v1/queue/...  # Queue data, sanitized for non-admin viewers
+
+# With origin_prefix, item_ids, current, next and status cover only the caller's own items
+GET /api/v1/queue/{queue_id}/status?origin_prefix=webv2:p:<project_id>:q:
+
+# Administrators see all queue items in full
+GET /api/v1/queue/...  # Full queue data
+```
+
+### Points d'accès réservés aux administrateurs
+
+Certains points d'accès exigent des privilèges d'administrateur :
+
+**Gestion des utilisateurs :**
+
+```python
+GET    /api/v1/auth/users           # List users (admin only)
+POST   /api/v1/auth/users           # Create user (admin only)
+GET    /api/v1/auth/users/{id}      # Get user (admin only)
+PATCH  /api/v1/auth/users/{id}      # Update user (admin only)
+DELETE /api/v1/auth/users/{id}      # Delete user (admin only)
+```
+
+**Gestion des modèles (écriture) :**
+
+```python
+POST   /api/v2/models/install          # Install model (admin only)
+DELETE /api/v2/models/i/{key}          # Delete model (admin only)
+PATCH  /api/v2/models/i/{key}          # Update model (admin only)
+PUT    /api/v2/models/convert/{key}    # Convert model (admin only)
+```
+
+**Gestion des modèles (lecture) :**
+
+```python
+GET /api/v2/models/                    # List models (all users)
+GET /api/v2/models/i/{key}             # Get model details (all users)
+```
+
+### Réponses d'erreur
+
+**401 Unauthorized :**
+
+```json
+{
+  "detail": "Invalid authentication credentials"
+}
+```
+
+Se produit quand :
+
+- Le jeton est absent
+- Le jeton est invalide
+- Le jeton a expiré
+- La signature du jeton est invalide
+
+**403 Forbidden :**
+
+```json
+{
+  "detail": "Admin privileges required"
+}
+```
+
+Se produit quand :
+
+- L'utilisateur tente une opération réservée aux administrateurs
+- Le compte est désactivé
+- Les permissions sont insuffisantes
+
+**404 Not Found :**
+
+```json
+{
+  "detail": "Resource not found"
+}
+```
+
+Se produit quand :
+
+- La ressource n'existe pas
+- L'utilisateur n'a pas accès à la ressource
+
+## Points d'accès de l'API multi-utilisateur
+
+### Points d'accès d'authentification
+
+#### Vérifier si la configuration initiale de l'administrateur est requise
+
+**Point d'accès :** `GET /api/v1/auth/status`
+
+**Description :** renvoie un SetupStatusResponse qui indique si la configuration est nécessaire et si le mode multi-utilisateur est actif.
+
+**Requête :** aucun paramètre
+
+**Réponse (configuration initiale pas encore terminée) :**
+```json
+{
+  "setup_required": true,
+  "multiuser_enabled": true,
+  "strict_password_checking": true,
+  "admin_email": null,
+  "has_single_user_work": true
+}
+```
+
+**Réponse (configuration déjà terminée, ou mode multi-utilisateur désactivé) :**
+```json
+{
+  "setup_required": false,
+  "multiuser_enabled": true,
+  "strict_password_checking": true,
+  "admin_email": null,
+  "has_single_user_work": false
+}
+```
+
+:::note
+`admin_email` vaut `null` dans les deux cas. Le serveur ne le renseigne que tant que `setup_required` vaut `true`, et la
+configuration n'est requise que tant qu'aucun administrateur actif n'existe : il n'y a donc aucune adresse à renvoyer.
+Dès qu'un administrateur existe, et chaque fois que le mode multi-utilisateur est désactivé, il reste à `null` pour
+qu'un serveur public ne révèle pas l'adresse d'un administrateur.
+
+`has_single_user_work` vaut `true` seulement tant que `setup_required` vaut `true` et que le compte interne `system`
+possède du travail que l'administrateur créé à la configuration reçoit (voir
+[Le travail antérieur du mode mono-utilisateur](/configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode)).
+L'écran de configuration affiche alors l'avis **Your earlier work comes with you**. Une fois la configuration terminée, les administrateurs
+utilisent à la place [les points d'accès du travail mono-utilisateur](#single-user-work).
+:::
+
+
+#### Configurer l'administrateur
+
+**Point d'accès :** `POST /api/v1/auth/setup`
+
+**Description :** crée le compte administrateur initial (ne fonctionne que si aucun administrateur n'existe). Le nouvel administrateur reçoit
+le travail du mode mono-utilisateur dans la même transaction. Tant qu'une tâche du mode mono-utilisateur s'exécute, seul l'état enregistré de l'interface
+est déplacé ; le reste attend le [transfert](#single-user-work).
+
+**Requête :**
+
+```json
+{
+  "username": "admin",
+  "email": "admin@example.com",
+  "password": "SecureAdminPass123"
+}
+```
+
+Le compte a besoin d'un `username`, d'un `email`, ou des deux. Une requête sans aucun des deux reçoit `400` avec le détail `An account needs a username or an email`, et un nom d'utilisateur ou un e-mail déjà pris reçoit `400` avec le détail `... already exists`. Un nom d'utilisateur ou un e-mail invalide reçoit `422` avec un détail structuré qui nomme le champ, par exemple `loc` `["body", "username"]` et le message `Username cannot contain @`. Les [règles des noms d'utilisateur](/configuration/multi-user-mode/admin-guide/#usernames) figurent dans le guide de l'administrateur. Le corps ne peut pas contenir de champs inconnus : un tel champ reçoit `422`.
+
+**Réponse :**
+
+```json
+{
+  "success": true,
+  "user": {
+    "user_id": "abc123",
+    "email": "admin@example.com",
+    "username": "admin",
+    "is_admin": true,
+    "is_active": true
+  }
+}
+```
+
+
+#### Obtenir l'utilisateur courant
+
+**Point d'accès :** `GET /api/v1/auth/me`
+
+**Description :** obtient les informations de l'utilisateur actuellement authentifié
+
+**Requête :**
+
+```http
+GET /api/v1/auth/me
+Authorization: Bearer <token>
+```
+
+**Réponse :**
+
+```json
+{
+  "user_id": "abc123",
+  "email": "user@example.com",
+  "username": "john",
+  "is_admin": false,
+  "is_active": true,
+  "created_at": "2024-01-15T10:00:00Z",
+  "updated_at": "2024-01-15T10:00:00Z",
+  "last_login_at": "2024-01-15T15:30:00Z"
+}
+```
+
+### Points d'accès de gestion des utilisateurs (administrateurs uniquement)
+
+#### Lister les utilisateurs
+
+**Point d'accès :** `GET /api/v1/auth/users`
+
+**Requête :**
+
+```http
+GET /api/v1/auth/users
+Authorization: Bearer <admin_token>
+```
+
+**Réponse :**
+
+```json
+[
+  {
+    "user_id": "abc123",
+    "email": "user@example.com",
+    "username": "john",
+    "is_admin": false,
+    "is_active": true,
+    "created_at": "2024-01-15T10:00:00Z",
+    "updated_at": "2024-04-25T17:23:00Z",
+    "last_login_at": "2024-01-15T15:30:00Z"
+  }
+]
+```
+
+#### Travail du mode mono-utilisateur
+
+**Point d'accès :** `GET /api/v1/auth/single-user-work`
+
+**Description :** ce qu'un transfert déplacerait du compte interne `system` vers l'administrateur appelant, par type.
+Les lignes dont la clé est déjà utilisée par l'administrateur ne sont pas comptées, puisqu'un transfert les laisse en place.
+
+**Réponse :**
+
+```json
+{
+  "projects": 2,
+  "project_workspaces": 2,
+  "boards": 3,
+  "images": 120,
+  "videos": 0,
+  "workflows": 1,
+  "style_presets": 0,
+  "system_prompts": 0,
+  "wildcards": 3,
+  "fonts": 0,
+  "queue_items": 15
+}
+```
+
+**Point d'accès :** `POST /api/v1/auth/single-user-work/transfer`
+
+**Description :** déplace ce travail vers l'administrateur appelant. `invoke-usermod --user <username or email> --return-to-single-user`
+ramène le travail d'un compte vers `system` avant un retour au mode mono-utilisateur. Une répétition ne déplace que ce que `system` a reçu depuis.
+La réponse indique ce qui a été déplacé, sous la forme ci-dessus, et ce qui est resté chez `system` parce que l'administrateur utilise déjà
+sa clé : un nom de wildcard ou le fichier d'une police privée. L'état enregistré de l'interface reste chez `system`.
+
+```json
+{
+  "moved": {
+    "projects": 2,
+    "project_workspaces": 2,
+    "boards": 3,
+    "images": 120,
+    "videos": 0,
+    "workflows": 1,
+    "style_presets": 0,
+    "system_prompts": 0,
+    "wildcards": 3,
+    "fonts": 0,
+    "queue_items": 15
+  },
+  "skipped": { "wildcards": 1, "fonts": 0 }
+}
+```
+
+Ces deux points d'accès exigent le jeton d'un administrateur : une requête sans jeton valide reçoit `401`, et un compte qui n'est pas
+administrateur reçoit `403`. Seul le mode multi-utilisateur émet des jetons ; un jeton émis avant le passage du serveur au mode
+mono-utilisateur reçoit `403`. Le transfert répond `409`, sans rien déplacer, tant qu'une tâche de `system` s'exécute (réessayez
+quand elle est terminée) ou si l'administrateur a modifié entre-temps une ligne en conflit.
+
+#### Créer un utilisateur
+
+**Point d'accès :** `POST /api/v1/auth/users`
+
+**Requête :**
+
+```json
+{
+  "username": "newuser",
+  "email": "newuser@example.com",
+  "password": "TempPassword123",
+  "is_admin": false
+}
+```
+
+Comme pour la configuration initiale, `username` et `email` sont chacun facultatifs, mais l'un des deux est obligatoire (`400` sinon), un nom déjà pris reçoit `400` avec le détail `... already exists`, une valeur invalide reçoit `422`, et un champ inconnu reçoit `422`. Un compte qui n'a qu'un nom d'utilisateur envoie `{"username": "newuser", "password": "TempPassword123"}`.
+
+**Réponse :**
+
+```json
+{
+  "user_id": "xyz789",
+  "email": "newuser@example.com",
+  "username": "newuser",
+  "is_admin": false,
+  "is_active": true,
+  "created_at": "2024-01-15T16:00:00Z"
+}
+```
+
+#### Mettre à jour un utilisateur
+
+**Point d'accès :** `PATCH /api/v1/auth/users/{user_id}`
+
+**Requête :**
+
+```json
+{
+  "username": "renamed",
+  "email": null,
+  "is_active": true,
+  "is_admin": false
+}
+```
+
+Seuls les champs du corps changent : envoyez uniquement ce que vous modifiez. `username` et `email` valant `null` (ou `""`) sont effacés, ce qui fonctionne tant que le compte garde l'autre (`400` sinon). Les valeurs invalides et les champs inconnus reçoivent `422`. `PATCH /api/v1/auth/me` accepte de la même façon `username`, `email`, `current_password` et `new_password`, pour l'utilisateur connecté. Changer le nom d'utilisateur ou l'e-mail par ce point d'accès, y compris en effaçant l'un d'eux, exige `current_password` : sans lui, ou avec un mauvais mot de passe, la réponse est `400`.
+
+**Réponse :**
+
+```json
+{
+  "user_id": "xyz789",
+  "email": null,
+  "username": "renamed",
+  "is_admin": false,
+  "is_active": true
+}
+```
+
+#### Supprimer un utilisateur
+
+**Point d'accès :** `DELETE /api/v1/auth/users/{user_id}`
+
+**Réponse :**
+
+Renvoie `204 No Content` en cas de succès.
+
+En cas d'erreur, renvoie `422 Unprocessable Content` et le JSON suivant :
+
+```json
+{
+  "detail": [
+    {
+      "loc": [
+        "string",
+        0
+      ],
+      "msg": "string",
+      "type": "string"
+    }
+  ]
+}
+```
+
+### Points d'accès des boards
+
+Les boards sont accessibles à tout utilisateur authentifié ; ce que chaque appelant peut faire sur l'un d'eux dépend de son rôle sur ce board.
+
+#### Lister les boards d'images
+
+**Point d'accès :** `GET /api/v1/boards/`
+
+**Réponse :**
+
+```json
+{
+  "limit": 0,
+  "offset": 0,
+  "total": 0,
+  "items": [
+    {
+      "board_id": "8b31a33d-0acb-46fe-8612-83601481cf2c",
+      "board_name": "Testing Board",
+      "user_id": "string",
+      "created_at": "2026-05-07T03:04:00.738Z",
+      "updated_at": "2026-05-07T03:04:00.738Z",
+      "deleted_at": "2026-05-07T03:04:00.738Z",
+      "cover_image_name": "string",
+      "archived": false,
+      "general_access": "restricted",
+      "board_visibility": "private",
+      "my_role": "owner",
+      "allowed_actions": ["read", "add_media", "manage_items", "rename", "set_cover", "archive", "set_general_access", "move", "delete"],
+      "admin_override": false,
+      "image_count": 0,
+      "asset_count": 0,
+      "owner_username": "string"
+    }
+  ]
+}
+```
+
+Cette réponse est paginée. Consultez la page Swagger (`http://localhost:9090/docs#/boards/list_boards`) pour les détails.
+Chaque board décrit l'accès de l'appelant à ce board :
+
+- `general_access` -- le rôle que reçoit chaque autre utilisateur : `restricted` (aucun), `viewer` ou `contributor`. Seul le propriétaire ou un administrateur peut le modifier, avec `PATCH /api/v1/boards/{board_id}`.
+- `my_role` -- le rôle propre à l'appelant : `viewer`, `contributor`, `editor` ou `owner` ; `null` quand seuls les droits d'administrateur donnent accès.
+- `allowed_actions` -- les actions sur le board que l'appelant peut effectuer. Les clients doivent décider de ce qu'ils proposent à partir de cette liste plutôt que de `my_role`.
+- `admin_override` -- `true` quand les droits d'administrateur donnent à l'appelant plus que `my_role`.
+- `owner_username` -- le nom d'utilisateur du propriétaire. Les administrateurs, et le propriétaire, voient l'e-mail d'un propriétaire qui n'a pas de nom d'utilisateur ; les autres utilisateurs voient `Unknown user`.
+- `project_id` -- visible seulement par le propriétaire du board et par les administrateurs. De même, le `project_id` d'un DTO d'image ou de vidéo ne nomme le projet où elle a été créée que pour le propriétaire de ce projet et pour les administrateurs ; tous les autres lisent `null`.
+
+Seul un board qui n'existe pas répond `404`. Un board que l'appelant ne peut pas ouvrir répond `403` avec le détail `{"code": "board_unreadable", "message": "Not authorized to access this board"}`, et une action que le rôle de l'appelant n'autorise pas répond `403` avec le code `board_action_denied` et le message `Not authorized to change this board` : le propriétaire du board peut annuler un refus, donc les clients ne doivent pas le traiter comme si le board avait disparu, et le code permet de distinguer un accès perdu d'un rôle périmé sans comparer le message. L'inbox d'un projet refuse le renommage, l'archivage, le déplacement, la suppression et toute modification de l'accès général avec `409` ; ces opérations suivent son projet.
+
+:::caution[Obsolète]
+`board_visibility` est `general_access` sous son nom d'avant la 7.0 (`private` = `restricted`, `shared` = `viewer`, `public` = `contributor`). Il est toujours renvoyé et accepté lors d'une mise à jour, mais l'envoyer en même temps que `general_access` est refusé avec `422`. Il sera supprimé dans la 8.0.
+:::
+
+#### Obtenir un board
+
+**Point d'accès :** `GET /api/v1/boards/{board_id}`
+
+**Réponse :**
+
+```json
+{
+  "board_id": "8b31a33d-0acb-46fe-8612-83601481cf2c",
+  "board_name": "Testing Board",
+  "user_id": "3c59a0ba-f4c7-4275-b96f-82179e8aaff8",
+  "created_at": "2026-03-09 16:10:47.095",
+  "updated_at": "2026-03-09 16:10:55",
+  "deleted_at": null,
+  "cover_image_name": "08689e4b-f084-4c49-83a8-4fc1edb167c4.png",
+  "archived": false,
+  "general_access": "viewer",
+  "board_visibility": "shared",
+  "my_role": "viewer",
+  "allowed_actions": ["read"],
+  "admin_override": false,
+  "image_count": 55,
+  "asset_count": 0,
+  "owner_username": "Sam"
+}
+```
+
+### Points d'accès des projets
+
+Les projets sont privés pour le compte qui les a créés. Le protocole complet d'enregistrement, y compris les moitiés contenu et espace de travail et les seuils de schéma, est décrit dans [Project Files (.invk)](/development/front-end/project-files/).
+
+#### Créer un projet
+
+**Point d'accès :** `POST /api/v1/projects`
+
+Crée le projet et son board inbox, et répond `201` avec l'enregistrement et `workspace`. Le champ facultatif `workspace` est le premier espace de travail de l'appelant dans le projet, c'est-à-dire le document d'espace de travail lui-même (l'espace de travail d'une création est toujours la première ligne : il ne porte donc pas de `expected_revision`), stocké dans la même transaction que le contenu, si bien qu'aucun projet n'est créé sans l'espace de travail de son créateur. Il est vérifié comme sur `PUT /api/v1/projects/{project_id}/workspace`, sauf que le `max_canvas_schema_version` de la création le couvre, et qu'il exige un `minimum_document_schema_version` de 4 ou plus : à côté d'un document entier, il est refusé avec `400` et le code `workspace_needs_split_document`, et rien n'est créé. Le `workspace` de la réponse est l'espace de travail stocké (`data`, `revision` 1, `updated_at`), ou `null` quand la requête n'en contenait pas.
+
+#### Enregistrer un projet
+
+**Point d'accès :** `PUT /api/v1/projects/{project_id}`
+
+Enregistre le contenu du projet et répond avec l'enregistrement et `workspace`. Le champ facultatif `workspace` (`{data, expected_revision}`) stocke l'espace de travail de l'appelant dans la même transaction ; il sert à l'enregistrement qui scinde un projet entier (schéma de document 3 ou antérieur) en contenu et espace de travail : le seuil de document relevé, le contenu et la première ligne d'espace de travail arrivent alors ensemble ou pas du tout. Sa révision est vérifiée comme sur `PUT /api/v1/projects/{project_id}/workspace`, et un désaccord refuse tout l'enregistrement avec `409` et le `current_revision` de l'espace de travail. Omettez-le pour tout autre enregistrement : un `workspace` envoyé avec un enregistrement qui laisse le seuil de document sous 4 est refusé avec `400` et le code `workspace_needs_split_document`. La scission ne peut pas non plus se faire sans lui : un enregistrement qui relève le seuil de moins de 4 à 4 ou plus sans `workspace` est refusé avec `400` et le code `split_needs_workspace`, si bien que la scission d'un projet entier n'aboutit jamais sans l'espace de travail de l'appelant.
+
+Les enregistrements d'espace de travail déclarent `max_canvas_schema_version` (2 par défaut) ainsi que `max_document_schema_version` ; un client en dessous du seuil de canevas du projet reçoit `412` avec le code `canvas_schema_unsupported`.
+
+
+## Bonnes pratiques
+
+### Stockage des jetons
+
+**À faire :**
+
+- Stockez les jetons de façon sécurisée (trousseau, stockage sécurisé)
+- Utilisez HTTPS pour transmettre les jetons
+- Effacez les jetons à la déconnexion
+- Gérez l'expiration des jetons avec souplesse
+
+**À ne pas faire :**
+
+- Ne stockez pas de jetons dans les paramètres d'URL
+- N'écrivez pas de jetons en clair dans les journaux
+- Ne partagez pas de jetons entre utilisateurs
+- Ne stockez pas de jetons dans le contrôle de version
+
+### Gestion des erreurs
+
+Gérez toujours les erreurs d'authentification :
+
+```python
+def make_request(client, func, *args, **kwargs):
+    max_retries = 3
+    retry_count = 0
+
+    while retry_count < max_retries:
+        try:
+            return func(*args, **kwargs)
+        except AuthenticationError:
+            if retry_count >= max_retries - 1:
+                raise
+            # Re-authenticate
+            client.login(identifier, password)
+            retry_count += 1
+        except Exception as e:
+            logger.error(f"Request failed: {e}")
+            raise
+```
+
+### Limitation du débit
+
+Tenez compte des limites de débit de l'API :
+
+- Appliquez un recul exponentiel pour les nouvelles tentatives
+- Mettez en cache les données consultées fréquemment
+- Regroupez les requêtes quand c'est possible
+- Ne martelez pas le point d'accès de connexion
+
+### Gestion des connexions
+
+```python
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+def create_session():
+    """Create session with retry logic."""
+    session = requests.Session()
+
+    retry = Retry(
+        total=3,
+        backoff_factor=0.3,
+        status_forcelist=[500, 502, 503, 504],
+    )
+
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount('http://', adapter)
+    session.mount('https://', adapter)
+
+    return session
+```
+
+## Guide de migration
+
+### Mettre à jour le code existant
+
+**Avant (mode mono-utilisateur) :**
+
+```python
+import requests
+
+def get_boards():
+    response = requests.get("http://localhost:9090/api/v1/boards/")
+    return response.json()
+```
+
+**Après (mode multi-utilisateur) :**
+
+```python
+import requests
+
+class APIClient:
+    def __init__(self):
+        self.token = None
+
+    def login(self, identifier, password):
+        response = requests.post(
+            "http://localhost:9090/api/v1/auth/login",
+            json={"identifier": identifier, "password": password}
+        )
+        self.token = response.json()["token"]
+
+    def get_boards(self):
+        headers = {"Authorization": f"Bearer {self.token}"}
+        response = requests.get(
+            "http://localhost:9090/api/v1/boards/",
+            headers=headers
+        )
+        return response.json()
+
+# Usage
+client = APIClient()
+client.login("user@example.com", "password")
+boards = client.get_boards()
+```
+
+### Rétrocompatibilité
+
+InvokeAI prend en charge le mode mono-utilisateur comme le mode multi-utilisateur grâce à l'option de configuration `multiuser`.
+
+Le mode multi-utilisateur est le réglage par défaut. Pour une installation mono-utilisateur obsolète accessible uniquement depuis cet ordinateur, définissez explicitement l'option dans `invokeai.yaml` :
+
+```yaml
+multiuser: false
+```
+
+**Vérifier le mode par programmation :**
+
+```python
+def is_multiuser_enabled(base_url):
+     response = requests.get(f"{base_url}/api/v1/auth/status")
+     response.raise_for_status()
+     return response.json()["multiuser_enabled"]
+
+# Example usage
+base_url = "http://localhost:9090"
+if is_multiuser_enabled(base_url):
+    print("Multi-user mode: authentication required")
+    # Use authenticated API calls
+else:
+    print("Single-user mode: no authentication needed")
+    # Use direct API calls
+```
+
+**Client adaptatif :**
+
+```python
+class AdaptiveInvokeAIClient:
+    def __init__(self, base_url="http://localhost:9090"):
+        self.base_url = base_url
+        self.token = None
+        self.multiuser_mode = self._check_multiuser_mode()
+
+    def _check_multiuser_mode(self):
+        """Detect if multi-user mode is enabled."""
+        try:
+            response = requests.get(f"{self.base_url}/api/v1/boards/")
+            return response.status_code == 401
+        except:
+            return False
+
+    def login(self, identifier, password):
+        """Login (only needed in multi-user mode)."""
+        if not self.multiuser_mode:
+            print("Single-user mode: login not required")
+            return
+
+        response = requests.post(
+            f"{self.base_url}/api/v1/auth/login",
+            json={"identifier": identifier, "password": password}
+        )
+        self.token = response.json()["token"]
+
+    def _get_headers(self):
+        """Get headers (with auth token if in multi-user mode)."""
+        if self.multiuser_mode and self.token:
+            return {"Authorization": f"Bearer {self.token}"}
+        return {}
+
+    def get_boards(self):
+        """Get boards (works in both modes)."""
+        response = requests.get(
+            f"{self.base_url}/api/v1/boards/",
+            headers=self._get_headers()
+        )
+        return response.json()
+```
+
+## Exécution de graphes par programmation
+
+Si vous développez un client externe pour l'API HTTP, consultez le [guide d'exécution des workflows](/development/guides/workflow-api/) qui lui est consacré.
+
+En mode multi-utilisateur, n'oubliez pas d'inclure votre en-tête `Authorization: Bearer <token>` dans les requêtes de file d'attente et de workflow.
+
+## Documentation OpenAPI/Swagger
+
+InvokeAI fournit une documentation OpenAPI pour tous les points d'accès.
+
+**Accéder à l'interface Swagger :**
+
+```
+http://localhost:9090/docs
+```
+
+**Télécharger le schéma OpenAPI :**
+
+```bash
+curl http://localhost:9090/openapi.json > invokeai_openapi.json
+```
+
+**Générer du code client :**
+
+Utilisez des outils comme `openapi-generator` pour générer des bibliothèques clientes :
+
+```bash
+# Generate Python client
+openapi-generator generate \
+  -i http://localhost:9090/openapi.json \
+  -g python \
+  -o ./invokeai-client
+
+# Generate TypeScript client
+openapi-generator generate \
+  -i http://localhost:9090/openapi.json \
+  -g typescript-fetch \
+  -o ./invokeai-client-ts
+```
+
+## Considérations de sécurité
+
+### HTTPS
+
+Utilisez toujours HTTPS en production :
+
+```python
+# Development
+client = InvokeAIClient("http://localhost:9090")
+
+# Production
+client = InvokeAIClient("https://invoke.example.com")
+```
+
+### Sécurité des jetons
+
+Protégez les jetons JWT :
+
+```python
+# Never log tokens
+logger.info(f"User logged in")  # Good
+logger.info(f"Token: {token}")  # Bad!
+
+# Use environment variables for credentials
+import os
+identifier = os.environ.get("INVOKEAI_USERNAME")
+password = os.environ.get("INVOKEAI_PASSWORD")
+```
+
+### Validation des entrées
+
+Validez toujours les entrées de l'utilisateur :
+
+```python
+def validate_username(username):
+    """A username has 1 to 64 characters and no @."""
+    return 1 <= len(username.strip()) <= 64 and "@" not in username
+
+def validate_password(password):
+    """Check password meets requirements."""
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters"
+    if not any(c.isupper() for c in password):
+        return False, "Password must contain uppercase letters"
+    if not any(c.islower() for c in password):
+        return False, "Password must contain lowercase letters"
+    if not any(c.isdigit() for c in password):
+        return False, "Password must contain numbers"
+    return True, ""
+```
+
+## Dépannage
+
+### Problèmes courants
+
+**Problème : « Invalid authentication credentials »**
+
+- Le jeton a expiré — authentifiez-vous de nouveau
+- Le jeton est mal formé — vérifiez la chaîne du jeton
+- La signature du jeton est invalide — vérifiez que la clé secrète n'a pas changé
+
+**Problème : « Admin privileges required »**
+
+- L'utilisateur n'est pas administrateur
+- Utilisez un compte administrateur pour cette opération
+
+**Problème : le jeton n'est pas envoyé**
+
+- Vérifiez que l'en-tête `Authorization` est présent
+- Vérifiez que le préfixe `Bearer` est inclus
+- Vérifiez que le jeton n'est pas tronqué
+
+**Problème : erreurs CORS**
+
+Configurez CORS dans InvokeAI :
+
+```yaml
+# invokeai.yaml
+allow_origins:
+  - "http://localhost:3000"
+  - "https://myapp.example.com"
+allow_credentials: true
+allow_methods:
+  - "*"
+allow_headers:
+  - "*"
+```
+
+## Ressources complémentaires
+
+- [Guide de l'utilisateur](/configuration/multi-user-mode/user-guide/) — Pour les utilisateurs finaux
+- [Guide de l'administrateur](/configuration/multi-user-mode/admin-guide/) — Pour les administrateurs
+- [Dépôt GitHub](https://github.com/invoke-ai/InvokeAI) — Code source
+
+---
+
+**Des questions ?** Rendez-vous sur le [Discord d'InvokeAI](https://discord.gg/ZmtBAhwWhy) ou consultez la [FAQ](/troubleshooting/faq/).

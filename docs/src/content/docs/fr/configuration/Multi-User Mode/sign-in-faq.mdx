@@ -1,0 +1,80 @@
+---
+title: FAQ de connexion
+description: Pourquoi une installation locale d'Invoke vous demande de vous connecter, ce qu'il advient de votre e-mail et de votre mot de passe, et ce qui reste sur votre ordinateur.
+lastUpdated: 2026-12-16
+sidebar:
+  order: 2
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Depuis Invoke 7, une installation neuve ou mise à jour s'ouvre sur **Set up Invoke** et demande un nom d'utilisateur ou une adresse e-mail, et un mot de passe. Cette page répond aux questions que cet écran soulève. En bref : c'est un compte local. Invoke le conserve dans sa propre base de données, sur l'ordinateur où il s'exécute, et n'envoie rien à son sujet.
+
+## Pourquoi Invoke vous demande de vous connecter
+
+### Pourquoi une installation locale demande-t-elle un e-mail et un mot de passe ?
+
+La connexion est activée par défaut. Plusieurs personnes peuvent alors partager un même serveur Invoke, chacune avec ses propres projets, boards et workflows, et une personne qui atteint le serveur par un réseau ne peut pas en prendre le contrôle. La première personne qui ouvre Invoke crée le compte administrateur sur **Set up Invoke**. Si vous utilisez Invoke seul, c'est vous, et ce compte unique suffit.
+
+### Ai-je téléchargé une version modifiée ou malveillante ?
+
+Pas à cause de cet écran : toutes les versions d'Invoke depuis la 7.0 l'affichent. Téléchargez Invoke uniquement comme le décrit le [guide d'installation](/start-here/installation/).
+
+### Invoke a-t-il été vendu ? Ai-je besoin d'un compte en ligne ou d'un abonnement ?
+
+Non. Invoke est open source sous licence Apache 2.0, maintenu par sa communauté, et n'a aucun produit payant. Il n'existe pas de compte Invoke en ligne : le compte que vous créez n'existe que dans votre installation. Générer avec vos modèles installés reste local et gratuit. Les [modèles externes](/users-guide/models/external-models/introduction/) sont facultatifs : vous les utilisez avec votre propre clé d'API, et le fournisseur vous facture directement.
+
+### Puis-je désactiver la connexion ?
+
+Oui, avec `multiuser: false` dans `invokeai.yaml`, mais ce mode mono-utilisateur est obsolète et sera supprimé. Toute personne qui peut atteindre le serveur en a alors le contrôle complet. Le travail réalisé en étant connecté reste attaché à son compte tant que vous ne le rendez pas au mode mono-utilisateur. Suivez [Mode mono-utilisateur](/configuration/multi-user-mode/admin-guide/#single-user-mode) dans le guide de l'administrateur.
+
+## E-mail et mot de passe
+
+### Pourquoi Invoke demande-t-il une adresse e-mail ?
+
+Pour prendre en charge de futures fonctions de connexion, comme les passkeys, la connexion avec votre compte Google et la récupération d'un mot de passe perdu. Pour l'instant, c'est seulement une seconde façon de vous connecter : vous pouvez donc laisser le champ vide. Si vous voulez utiliser l'une de ces fonctions plus tard, vous pourrez ajouter ou changer l'adresse dans **Account settings**.
+
+### Dois-je saisir ma vraie adresse e-mail ?
+
+Non. L'e-mail est facultatif : un nom d'utilisateur et un mot de passe suffisent, et vous pouvez vous connecter avec l'un ou l'autre. Si vous donnez un e-mail, il doit ressembler à une adresse e-mail, mais Invoke ne vérifie jamais qu'elle existe et n'y envoie jamais rien : `me@localhost` fonctionne. Vous pouvez le changer ou le supprimer plus tard dans **Account settings**, tant que le compte garde un nom d'utilisateur ou un e-mail.
+
+### Vais-je recevoir du spam si j'utilise ma vraie adresse ?
+
+Non. L'adresse reste dans la base de données d'Invoke, sur votre ordinateur. Invoke n'a pas de serveur de messagerie et n'envoie l'adresse nulle part.
+
+### Que faire si j'oublie l'adresse e-mail que j'ai utilisée ?
+
+Exécutez `invoke-userlist` pour lister tous les comptes avec leur nom d'utilisateur et leur e-mail. Exécutez-la, comme les autres commandes de compte, dans l'environnement d'Invoke : dans le lanceur, ouvrez sa ligne de commande avec le bouton `>`. Vos projets et vos images restent où ils sont.
+
+### Que faire si j'oublie mon mot de passe ?
+
+Définissez-en un nouveau avec `invoke-usermod --user <your username or email> --password <new password>`, dans l'environnement d'Invoke comme ci-dessus. La commande fonctionne que Invoke tourne ou non. Un mot de passe défini ainsi doit comporter au moins 8 caractères, avec une majuscule, une minuscule et un chiffre. Vos projets, images et modèles restent tels quels.
+
+### Ai-je besoin d'un mot de passe robuste ou d'un gestionnaire de mots de passe ?
+
+Pas pour une installation que seul votre ordinateur peut atteindre, ce qui est le cas par défaut : un mot de passe ordinaire dont vous vous souvenez suffit. Invoke accepte n'importe quel mot de passe et en affiche la robustesse. Utilisez-en un robuste dès que d'autres personnes ou appareils peuvent atteindre votre serveur Invoke. Les administrateurs peuvent exiger des mots de passe robustes avec `strict_password_checking: true`.
+
+### Mon mot de passe est-il stocké sur mon disque ?
+
+Seulement sous forme de hachage bcrypt dans la base de données d'Invoke, jamais le mot de passe lui-même. Votre navigateur n'en garde une copie que si vous le laissez enregistrer le mot de passe. Gardez tout de même les copies de la base de données privées : toute personne qui en possède une peut se connecter sous n'importe quel utilisateur (voir [Clé de signature](/configuration/multi-user-mode/admin-guide/#signing-key)).
+
+### Dois-je me connecter à chaque fois ?
+
+Vous restez connecté pendant 24 heures après votre dernière modification, ou plus longtemps avec **Keep me signed in** ; la case indique la durée. Si plus de temps passe sans modification, vous vous connectez de nouveau. Laisser votre navigateur enregistrer le mot de passe rend cela rapide.
+
+## Confidentialité et accès réseau
+
+### Mon installation d'Invoke est-elle exposée à Internet ?
+
+Non. Invoke s'exécute sur votre ordinateur et, par défaut, n'accepte que les connexions venant de cet ordinateur (`host: 127.0.0.1`). Les autres appareils de votre réseau ne peuvent l'atteindre que si vous réglez `host` dans `invokeai.yaml` sur `0.0.0.0` ou sur l'adresse réseau de l'ordinateur ; avec le fichier Docker Compose fourni, seulement si vous réglez `HOST_INVOKEAI_IP`. Internet ne peut l'atteindre que si vous redirigez aussi un port sur votre routeur ou lancez un tunnel. La page de connexion elle-même est servie par votre propre serveur Invoke.
+
+### Mes prompts ou mes images sont-ils suivis ?
+
+Non. Invoke n'a ni télémétrie ni suivi d'usage. Votre compte, vos prompts et vos images restent sur votre ordinateur. Invoke ne contacte d'autres services que pour les modèles : pour télécharger un modèle que vous installez, pour récupérer des fichiers dont certains modèles ont besoin à leur premier chargement, et pour générer avec un modèle externe, ce qui envoie ce prompt et ses images d'entrée au fournisseur que vous avez choisi. Aucune de ces requêtes ne porte votre compte.
+
+## Pour aller plus loin
+
+<CardGrid>
+  <LinkCard title="Guide multi-utilisateur" href="/configuration/multi-user-mode/user-guide/" description="Connexion, partage de boards et de workflows, et file d'attente, pour chaque utilisateur." />
+  <LinkCard title="Guide de l'administrateur multi-utilisateur" href="/configuration/multi-user-mode/admin-guide/" description="Créez le premier administrateur, gérez les comptes et protégez un serveur partagé." />
+</CardGrid>

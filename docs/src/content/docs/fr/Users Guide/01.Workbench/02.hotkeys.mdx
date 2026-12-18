@@ -1,0 +1,220 @@
+---
+title: Raccourcis clavier
+description: Tous les raccourcis clavier par défaut d'Invoke, la zone où chacun s'applique, et comment modifier, ajouter, désactiver ou réinitialiser les raccourcis dans Settings.
+lastUpdated: 2026-11-14
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+La plupart des commandes d'Invoke disposent d'un raccourci clavier, et vous pouvez modifier n'importe lequel d'entre eux. Cette page explique où les raccourcis s'appliquent, comment les modifier, et répertorie tous les raccourcis par défaut.
+
+Dans les tableaux, <kbd>Mod</kbd> désigne <kbd>Ctrl</kbd> sous Windows et Linux, et <kbd>Cmd</kbd> sous macOS. Sous macOS, <kbd>Alt</kbd> correspond à la touche <kbd>Option</kbd>. Invoke affiche chaque raccourci avec les noms de touches de votre plateforme.
+
+## Où les raccourcis s'appliquent
+
+- Les raccourcis **App** s'appliquent partout dans le workbench.
+- Les raccourcis **Panel** (Canvas, Workflows, Viewer, Gallery, Queue) ne s'appliquent que lorsque ce panneau a le focus clavier. Cliquez dans un panneau, ou déplacez le focus vers lui, pour donner la priorité à ses touches. Le panneau central a le focus à l'ouverture d'un projet, et le récupère lorsqu'une fenêtre ayant le focus se réancre ou se ferme. Les raccourcis Viewer appartiennent au panneau **Preview**.
+- Lorsqu'un raccourci de panneau utilise la même touche qu'un raccourci App, le raccourci du panneau l'emporte tant que ce panneau a le focus, et le raccourci App s'applique partout ailleurs. Par exemple, <kbd>T</kbd> sélectionne l'outil Texte sur le canevas et replie le panneau de gauche ailleurs.
+- Pendant que vous tapez dans un champ de texte, les raccourcis à une seule touche ne font rien, pour ne jamais interrompre votre saisie. Les raccourcis qui ont du sens pendant la rédaction d'un prompt fonctionnent toujours à cet endroit : Invoquer, Invoquer en tête de file, Invoquer vers l'autre destination, Placer le curseur dans le prompt, les touches d'historique et de pondération du prompt, Ouvrir le sélecteur de projet, Ouvrir Settings, la palette de commandes, ainsi que les touches de focus de région et de widget.
+- Pendant qu'une boîte de dialogue est ouverte, seul le raccourci de la palette de commandes fonctionne.
+- Un menu ou une liste ouverte conserve ses propres touches fléchées, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> et touches de lettres.
+- Une pression simple sur <kbd>Space</kbd> ou <kbd>Enter</kbd> sur un bouton ou une vignette ayant le focus l'active toujours, quel que soit le raccourci. Un curseur ou un groupe de boutons radio ayant le focus conserve de même ses touches fléchées, <kbd>Home</kbd> et <kbd>End</kbd>.
+- Certains raccourcis, comme le zoom <kbd>Mod</kbd>+<kbd>1</kbd> du canevas, sont aussi des raccourcis du navigateur. Ils ne fonctionnent que si le navigateur transmet les touches à la page.
+
+La pastille **Shortcuts** de la barre d'état liste les touches correspondant à l'élément qui a le focus, y compris les gestes de pointeur du canevas et les touches à maintenir qui ne sont pas personnalisables, comme le maintien de <kbd>C</kbd> pour l'outil Cadre.
+
+## Modifier les raccourcis
+
+Ouvrez **Settings** (<kbd>Mod</kbd>+<kbd>,</kbd>, ou le menu de l'application) et choisissez **Keyboard shortcuts**. Vous pouvez aussi choisir **Keyboard Shortcuts** dans la [palette de commandes](#app), ou **Keyboard shortcut settings** dans la pastille **Shortcuts** de la barre d'état.
+
+La liste **Hotkeys** regroupe tous les raccourcis sous App, Canvas, Workflows, Viewer, Gallery et Queue, que ce panneau fasse ou non partie de votre disposition. **Search hotkeys** filtre la liste par nom de commande ou par touche par défaut. Vos raccourcis sont enregistrés avec votre compte et s'appliquent à tous les projets.
+
+<Steps>
+1. Cliquez sur une pastille de touche dans une ligne pour la modifier. La pastille affiche **Press keys** : appuyez sur la nouvelle combinaison. Appuyez sur <kbd>Esc</kbd> pour arrêter l'enregistrement sans modifier la pastille, ou cliquez sur le bouton corbeille pour supprimer cette touche.
+2. Cliquez sur **+** (**Add hotkey**) pour attribuer une autre touche à la commande. Une commande peut en avoir plusieurs.
+3. Cliquez sur la coche (**Save hotkey edit**) pour conserver la modification, ou sur **×** (**Cancel hotkey edit**) pour l'abandonner.
+</Steps>
+
+- **Disable** retire toutes les touches d'une commande. La ligne affiche alors **Disabled**.
+- Un point à côté du nom d'une commande signale un raccourci différent de sa valeur par défaut. Le bouton **Reset hotkey** de la ligne le rétablit par défaut ; **Reset all**, en haut de la liste, réinitialise tous les raccourcis.
+
+Invoke vérifie chaque modification avant de l'enregistrer :
+
+- **Conflicts with …** (en rouge) signifie qu'une autre commande utilise déjà cette touche là où celle-ci s'applique : la touche ferait donc deux choses à la fois. La coche reste désactivée jusqu'à ce que vous choisissiez une autre touche ou modifiiez d'abord l'autre commande.
+- **Duplicate binding in this hotkey** signifie que la même touche figure deux fois sur une même ligne.
+- **Takes this key from … while … has focus** et **… takes this key while … has focus** (en jaune) signifient qu'un raccourci de panneau et un raccourci App partagent la touche. C'est autorisé : chacun continue de fonctionner à sa place, comme décrit dans [Où les raccourcis s'appliquent](#where-shortcuts-work).
+
+## App
+
+Ces raccourcis s'appliquent partout dans le workbench.
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>Mod</kbd>+<kbd>K</kbd> | Ouvrir la palette de commandes | Ouvre ou ferme la palette de commandes, même pendant la saisie ou lorsqu'une boîte de dialogue est ouverte |
+| <kbd>Mod</kbd>+<kbd>Enter</kbd> | Invoquer | Met en file d'attente la route active |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Invoquer en tête de file | Place en file d'attente avant vos éléments en attente |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Invoquer vers l'autre destination | Met une fois en file d'attente avec les résultats envoyés vers l'autre destination (Gallery au lieu du Canvas, ou Canvas au lieu de la Gallery). La route enregistrée ne change pas. |
+| <kbd>Shift</kbd>+<kbd>X</kbd> | Annuler l'élément en cours ou le suivant de la file d'attente | Annule l'élément en cours ou, entre deux éléments, celui qui attend. Maintenir la touche annule un seul élément |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Annuler tous les éléments de la file d'attente | Annule tous les éléments inachevés, après confirmation |
+| <kbd>Alt</kbd>+<kbd>A</kbd> | Placer le curseur dans le prompt | Ouvre Generate et place le curseur dans le prompt |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Historique du prompt : précédent / suivant | Parcourt l'historique de vos prompts |
+| <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Augmenter la pondération du prompt / Diminuer la pondération du prompt | Augmente ou diminue le poids d'attention au niveau du curseur dans un champ de prompt. Ne fonctionne que si le modèle sélectionné comprend la syntaxe d'attention ; <kbd>Ctrl</kbd> correspond aussi à Control sous macOS. |
+| <kbd>Mod</kbd>+<kbd>P</kbd> | Ouvrir le sélecteur de projet | Ouvre le sélecteur de projet |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Ouvrir Settings | Ouvre Settings |
+| <kbd>1</kbd> | Ouvrir Generate | Affiche le panneau Generate |
+| <kbd>2</kbd> | Ouvrir Canvas | Affiche le Canvas au centre |
+| <kbd>3</kbd> | Ouvrir Upscale | Affiche le panneau Upscale |
+| <kbd>4</kbd> | Ouvrir l'éditeur de workflow | Affiche l'éditeur de workflow au centre |
+| <kbd>5</kbd> | Ouvrir le gestionnaire de modèles | Ouvre le gestionnaire de modèles |
+| <kbd>6</kbd> | Ouvrir Queue | Affiche le panneau Queue |
+
+### Disposition et focus
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>T</kbd> ou <kbd>O</kbd> | Basculer le panneau de gauche | Replie ou déplie le panneau de gauche |
+| <kbd>G</kbd> | Basculer le panneau de droite | Replie ou déplie le panneau de droite |
+| <kbd>F</kbd> | Basculer les panneaux | Replie ou déplie d'un coup tous les panneaux latéraux et inférieurs |
+| <kbd>Z</kbd> | Basculer Preview | Place le Preview au centre ou l'en retire |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Annuler la modification de disposition | Annule la dernière modification de la disposition |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Rétablir la modification de disposition | Rétablit la modification de disposition que vous avez annulée |
+| <kbd>Alt</kbd>+<kbd>1</kbd> à <kbd>Alt</kbd>+<kbd>4</kbd> | Sélectionner le preset Compose, Sélectionner le preset Edit, Sélectionner le preset Video, Sélectionner le preset Workflow | Bascule vers ce preset de disposition intégré |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+touches fléchées (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+touches fléchées sous macOS) | Placer le focus sur la région gauche, droite, haut, bas | Déplace le focus clavier vers la région voisine du workbench |
+| <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Sélectionner le widget précédent / Sélectionner le widget suivant | Affiche le panneau précédent ou suivant dans la région qui a le focus |
+
+**Revert layout to saved preset**, **Save Layout Preset** et **Show widgets** n'ont pas de touches par défaut ; attribuez-leur-en dans Settings si vous les utilisez souvent. Voir [Visite guidée](/users-guide/workbench/introduction/) pour les dispositions et les presets.
+
+## Canvas
+
+Ces raccourcis s'appliquent lorsque le Canvas a le focus. Les touches d'outil, de taille de brosse, de couleur et d'annulation s'appliquent aussi lorsque le panneau **Layers** a le focus.
+
+### Outils et couleurs
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>H</kbd> | Sélectionner l'outil Main | Outil Main |
+| <kbd>V</kbd> | Sélectionner l'outil Déplacement | Outil Déplacement |
+| <kbd>Shift</kbd>+<kbd>T</kbd> | Transformer le calque sélectionné | Lance la transformation du calque sélectionné, ou sélectionne l'outil Transformation lorsqu'aucun calque n'est sélectionné |
+| <kbd>B</kbd> | Sélectionner l'outil Pinceau | Outil Pinceau |
+| <kbd>E</kbd> | Sélectionner l'outil Gomme | Outil Gomme |
+| <kbd>L</kbd> | Sélectionner l'outil Lasso | Outil Lasso ; appuyez à nouveau pour passer entre main levée et polygone |
+| <kbd>M</kbd> | Sélectionner l'outil Sélection | Outil Sélection ; appuyez à nouveau pour passer du rectangle à l'ellipse |
+| <kbd>U</kbd> | Sélectionner l'outil Forme | Outil Forme ; appuyez à nouveau pour parcourir rectangle, ellipse, triangle, étoile, polygone et main levée |
+| <kbd>T</kbd> | Sélectionner l'outil Texte | Outil Texte |
+| <kbd>G</kbd> | Sélectionner l'outil Dégradé | Outil Dégradé |
+| <kbd>I</kbd> | Sélectionner la pipette | Outil Pipette |
+| <kbd>[</kbd> / <kbd>]</kbd> | Diminuer la taille de la brosse ou de la gomme / Augmenter la taille de la brosse ou de la gomme | Modifie la taille de la brosse ou de la gomme |
+| <kbd>X</kbd> | Inverser les couleurs de premier plan et d'arrière-plan | Inverse la paire de couleurs |
+| <kbd>D</kbd> | Réinitialiser les couleurs en noir et blanc | Réinitialise la paire de couleurs |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Annuler une modification du canevas | Annule la dernière modification du canevas |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> ou <kbd>Mod</kbd>+<kbd>Y</kbd> | Rétablir une modification du canevas | Rétablit la modification du canevas que vous avez annulée |
+
+**Select generation frame tool** n'a pas de touche par défaut, car <kbd>C</kbd> sélectionne déjà l'outil Cadre lorsqu'on le maintient.
+
+### Calques et sélection
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>Alt</kbd>+<kbd>[</kbd> / <kbd>Alt</kbd>+<kbd>]</kbd> | Entité de canevas précédente / Entité de canevas suivante | Avec plusieurs résultats mis en attente ou en cours de génération, parcourt les résultats. Sinon, sélectionne le calque précédent ou suivant. |
+| <kbd>Q</kbd> | Basculer rapidement vers le calque marqué ou le précédent | Sélectionne le calque marqué d'un signet, ou le calque que vous aviez sélectionné auparavant |
+| Touches fléchées | Décaler le calque vers la gauche, la droite, le haut, le bas | Déplace le calque sélectionné de 1 px. Avec plusieurs résultats mis en attente ou en cours de génération, <kbd>←</kbd> et <kbd>→</kbd> parcourent les résultats à la place, sauf si l'outil Déplacement ou Transformation est actif. |
+| <kbd>Shift</kbd>+touches fléchées | Décaler le calque vers la gauche, la droite, le haut, le bas de 10 px | Déplace le calque sélectionné de 10 px |
+| <kbd>Delete</kbd> ou <kbd>Backspace</kbd> | Supprimer l'élément de canevas sélectionné | Efface les pixels sélectionnés lorsqu'une sélection existe ; sinon, supprime les calques sélectionnés |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Effacer le masque sélectionné | Efface le calque de masque sélectionné |
+| <kbd>Shift</kbd>+<kbd>H</kbd> | Masquer les calques de contrôle, de guidage et de masque | Masque ou affiche les calques de contrôle, de guidage et de masque |
+| <kbd>Mod</kbd>+<kbd>C</kbd> / <kbd>Mod</kbd>+<kbd>X</kbd> | Copier la sélection / Couper la sélection | Copie ou coupe la sélection |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Coller une image | Colle une image depuis le presse-papiers |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Tout sélectionner | Sélectionne tout le contenu du canevas |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Désélectionner | Efface la sélection |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Inverser la sélection | Inverse la sélection |
+| <kbd>Mod</kbd>+<kbd>J</kbd> | Dupliquer le calque | Duplique les calques sélectionnés ou, en présence d'une sélection, copie les pixels sélectionnés dans un nouveau calque |
+| <kbd>Mod</kbd>+<kbd>G</kbd> | Grouper les calques sélectionnés | Groupe les calques sélectionnés |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | Dégrouper les calques sélectionnés | Dégroupe un groupe sélectionné ou sort les calques sélectionnés de leur groupe |
+| <kbd>Mod</kbd>+<kbd>E</kbd> | Fusionner le calque vers le bas | Fusionne le calque sélectionné dans celui du dessous |
+| <kbd>Mod</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>[</kbd> | Avancer le calque / Reculer le calque | Déplace les calques sélectionnés d'un cran vers le haut ou vers le bas |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> | Placer le calque au premier plan / Placer le calque à l'arrière-plan | Déplace les calques sélectionnés tout en haut ou tout en bas |
+
+### Cadre et affichage
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>N</kbd> | Ajuster le cadre aux calques | Ajuste le cadre de génération autour des calques, puis ajuste la vue |
+| <kbd>Shift</kbd>+<kbd>B</kbd> | Ajuster le cadre aux masques | Ajuste le cadre de génération autour des masques |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | Effacer le canevas | Demande la confirmation de l'effacement du canevas |
+| <kbd>Mod</kbd>+<kbd>1</kbd> à <kbd>Mod</kbd>+<kbd>4</kbd> | Zoomer à 100 %, 200 %, 400 %, 800 % | Zoome autour du centre de la vue |
+
+**Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** et **Save Frame to Gallery** n'ont pas de touches par défaut.
+
+### Barre de mise en attente
+
+Lorsque la barre de mise en attente sous le Canvas a le focus, ce sont ses propres touches qui s'appliquent à la place de celles du Canvas, et elles ne sont pas modifiables :
+
+| Touches | Effet |
+| --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Avec plusieurs résultats, passe au résultat précédent ou suivant |
+| <kbd>Delete</kbd> ou <kbd>Backspace</kbd> | Écarte le résultat sélectionné |
+
+Les touches fléchées ne décalent jamais un calque lorsque le focus est dans la barre de mise en attente.
+
+## Workflows
+
+Ces raccourcis s'appliquent lorsque l'éditeur de workflow a le focus.
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>A</kbd> ou <kbd>Space</kbd> | Ajouter un nœud de workflow | Ouvre le sélecteur de nœuds |
+| <kbd>Mod</kbd>+<kbd>C</kbd> | Copier la sélection du workflow | Copie la sélection courante |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Coller la sélection du workflow | Colle les nœuds copiés et leurs connexions internes |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Coller la sélection du workflow avec les connexions | Rétablit aussi les connexions entrantes depuis les nœuds extérieurs toujours présents dans le workflow |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Dupliquer la sélection du workflow | Duplique la sélection |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Sélectionner tous les nœuds du workflow | Sélectionne tous les nœuds |
+| <kbd>Delete</kbd> ou <kbd>Backspace</kbd> | Supprimer la sélection du workflow | Supprime la sélection |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Annuler une modification du workflow | Annule la dernière modification du workflow |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> ou <kbd>Mod</kbd>+<kbd>Y</kbd> | Rétablir une modification du workflow | Rétablit la dernière modification du workflow |
+
+## Viewer
+
+Ces raccourcis s'appliquent lorsque le Preview a le focus. Les touches de rappel et **Load Workflow** fonctionnent aussi dans la Gallery, où elles agissent sur l'image sélectionnée ; il en va de même pour **Afficher ou masquer les détails**, qui affiche ou masque les détails de la Preview.
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Afficher l'élément précédent / Afficher l'élément suivant | Parcourt les éléments de la Gallery, sauf pendant une comparaison |
+| <kbd>Delete</kbd> ou <kbd>Backspace</kbd> | Supprimer l'image de l'aperçu | Supprime l'élément affiché |
+| <kbd>T</kbd> | Afficher ou masquer la bande de vignettes | Affiche ou masque la bande de vignettes |
+| <kbd>I</kbd> | Afficher ou masquer les détails | Affiche ou masque les détails. Depuis la Gallery, quand la Preview n'est pas visible, l'affiche avec ses détails ouverts et garde le focus dans la Gallery. Une Preview placée dans un onglet derrière la Gallery, ou sous une fenêtre Gallery agrandie, reste où elle est |
+| <kbd>1</kbd> | Zoomer l'aperçu à 100 % | Affiche une image à sa taille réelle |
+| <kbd>F</kbd> | Ajuster le zoom de l'aperçu | Ajuste une image à la taille du Preview |
+| <kbd>C</kbd> | Permuter les images de comparaison | Permute les deux images en cours de comparaison |
+| <kbd>M</kbd> | Mode de comparaison suivant | Passe au mode de comparaison suivant pendant une comparaison |
+| <kbd>Esc</kbd> | Annuler ou quitter la comparaison | Annule **Select for compare** tant qu'il attend une seconde image, ou ferme la comparaison |
+| <kbd>R</kbd> | Remixer | Rappelle les réglages de l'image, sauf la graine, et passe le mode de graine sur Random |
+| <kbd>A</kbd> | Tout rappeler | Rappelle tous les réglages de l'image |
+| <kbd>S</kbd> | Rappeler la graine | Rappelle la graine |
+| <kbd>P</kbd> | Rappeler les prompts | Rappelle les prompts |
+| <kbd>D</kbd> | Utiliser la taille | Rappelle la taille de l'image |
+| <kbd>W</kbd> | Charger le workflow | Ouvre dans l'éditeur de workflow le workflow enregistré dans l'image ou la vidéo |
+
+## Gallery
+
+Ces raccourcis s'appliquent lorsque la Gallery a le focus. Voir [Référence de la Gallery](/users-guide/gallery/gallery-reference/) pour le fonctionnement de la sélection.
+
+| Touches | Commande | Effet |
+| --- | --- | --- |
+| Touches fléchées, ou <kbd>Alt</kbd>+touches fléchées | Navigation dans la galerie vers le haut, la droite, le bas, la gauche | Passe à l'élément suivant et le sélectionne |
+| <kbd>Shift</kbd>+touches fléchées | Étendre la sélection de la galerie vers le haut, la droite, le bas, la gauche | Étend la sélection |
+| <kbd>Mod</kbd>+touches fléchées | Déplacer le focus dans la galerie vers le haut, la droite, le bas, la gauche sans sélectionner | Déplace le focus sans modifier la sélection |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Sélectionner tous les éléments de la galerie | Sélectionne tous les éléments de la vue actuelle, y compris ceux qui ne sont pas encore chargés, jusqu'à 10 000 |
+| <kbd>Delete</kbd> ou <kbd>Backspace</kbd> | Supprimer la sélection de la galerie | Supprime les éléments sélectionnés |
+| <kbd>R</kbd> | Remixer | Rappelle les réglages de l'image sélectionnée, sauf la graine, et passe le mode de graine sur Random |
+| <kbd>.</kbd> | Ajouter ou retirer l'étoile d'une image de la galerie | Ajoute ou retire l'étoile des éléments sélectionnés |
+| <kbd>Esc</kbd> | Annuler ou quitter la comparaison | Annule **Select for compare** tant qu'il attend une seconde image, ou ferme la comparaison |
+
+**Clear gallery selection**, **Add or remove the focused gallery item from the selection** et **Toggle gallery starred-only filter** n'ont pas de touches par défaut.
+
+## Queue
+
+Lorsqu'une ligne du panneau Queue a le focus, <kbd>A</kbd> exécute **Recall All** : tous les réglages de cette tâche sont rappelés dans le panneau Generate, ou dans le panneau Video pour une tâche vidéo. Ailleurs dans la Queue, la touche n'a aucun effet. Voir [Générer et modifier des images fixes](/users-guide/image-generation/introduction/) pour savoir ce qu'une tâche peut rappeler.
+
+## Image Map
+
+Lorsque l'Image Map a le focus, <kbd>Esc</kbd> exécute **Clear cluster selection**. La commande est listée sous App dans Settings tant qu'une Image Map est ouverte.

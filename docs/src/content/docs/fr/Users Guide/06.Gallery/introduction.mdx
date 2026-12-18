@@ -1,0 +1,185 @@
+---
+title: Organiser vos médias
+description: Utilisez la galerie pour organiser vos images et vos vidéos en tableaux, choisir où vont les nouveaux résultats, rechercher par métadonnées ou par contenu, importer des médias, et les déplacer, y ajouter une étoile, les télécharger ou les supprimer.
+lastUpdated: 2026-10-19
+sidebar:
+  order: 1
+---
+
+import { Image } from 'astro:assets';
+import overview from '../assets/gallery-overview.webp';
+import createBoard from '../assets/gallery-create-board.png';
+import boardFilters from '../assets/gallery-board-filters.png';
+import searchHelp from '../assets/gallery-search-help.png';
+import semanticSearch from '../assets/gallery-semantic-search.png';
+import selection from '../assets/gallery-selection.webp';
+
+La **Gallery** (galerie) contient toutes les images et toutes les vidéos que vous générez ou importez. Elle est organisée en **tableaux** (boards). Chaque tableau appartient soit à un projet — chacun a une **Inbox** pour les nouveaux résultats, plus les tableaux que vous y ajoutez — soit à la **Library**, dont les tableaux sont disponibles dans tous les projets et qui comprend le tableau toujours présent **Uncategorized**. Depuis la galerie, vous choisissez où vont les nouveaux résultats, vous retrouvez un média par son prompt ou par ce qu'il montre, et vous le déplacez, y ajoutez une étoile, le téléchargez ou le supprimez.
+
+<Image src={overview} alt="La galerie avec le tableau Concept Art sélectionné : la liste des tableaux en haut, les onglets Media et Uploads, le champ de recherche, et une grille d'images avec les éléments marqués d'une étoile épinglés en haut." width={420} />
+
+## La galerie en un coup d'œil
+
+La galerie se compose de trois parties :
+
+* **L'en-tête** affiche le tableau sélectionné après *Gallery /*. Cliquez sur le nom du tableau pour masquer ou afficher la liste des tableaux. Le bouton en forme d'engrenage ouvre les [réglages de la galerie](/users-guide/gallery/gallery-reference/#gallery-settings).
+* **La liste des tableaux** comprend un champ de recherche (**Search or create boards**), un bouton **Filter & sort boards** et les tableaux eux-mêmes, regroupés sous le nom du projet ouvert, **Library** et, lorsqu'ils sont activés, **Other projects**, **By Date** et **Archived**. Chaque groupe peut être replié ; le groupe du projet indique combien de tableaux il contient, Inbox comprise, la **Library** combien elle en contient en plus de **Uncategorized**, et **Other projects** combien de projets elle liste.
+* **La zone des médias** affiche le contenu du tableau sélectionné, sur deux onglets :
+  * **Media** — les images et les vidéos générées dans InvokeAI.
+  * **Uploads** — les images, les vidéos et les fichiers audio que vous avez importés.
+
+  Au-dessus de la grille se trouvent le champ **Search items**, le filtre **Starred only**, le bouton **Filter & sort media** et le bouton d'import.
+
+Lorsque la galerie est étroite, ou ancrée dans un rail latéral, la liste des tableaux se place au-dessus de la grille des médias. Lorsqu'elle est large, la liste des tableaux devient une colonne à gauche. Glissez la séparation entre les deux pour redimensionner la liste.
+
+Chaque tableau affiche son image de couverture, son nom et un compteur tel que **76 | 12** : 76 éléments sur l'onglet Media et 12 sur l'onglet Uploads. L'Inbox d'un projet est épinglée en haut de son groupe, avec une icône de boîte de réception. Sur une installation multi-utilisateur, les tableaux que d'autres personnes vous laissent ouvrir sont listés sous **Shared with me**, chacun avec son propriétaire et ce que vous pouvez y faire, par exemple **Ana · Can view** ; les administrateurs voient aussi **Other users' boards**.
+
+## Les tableaux
+
+### Créer un tableau
+
+Saisissez un nom dans **Search or create boards**. Si aucun tableau ne porte ce nom, une ligne **Create board "…" in …** apparaît à la fois dans le groupe du projet ouvert et dans le groupe **Library** ; cliquez sur celle où le tableau doit se trouver, ou appuyez sur **Enter** pour le créer dans le projet. Chacun de ces deux groupes a aussi un bouton **+**, qui demande le nom du tableau et le crée dans ce groupe ; ce que vous avez déjà saisi dans le champ de recherche est repris automatiquement.
+
+<Image src={createBoard} alt="Saisir Seascapes dans le champ de recherche des tableaux affiche une ligne Create board &quot;Seascapes&quot;." width={420} />
+
+Le nouveau tableau est sélectionné aussitôt : il devient donc aussi la destination des nouveaux résultats. La couverture d'un tableau est choisie automatiquement : son élément le plus récent portant une étoile, ou son élément le plus récent si aucun n'en porte.
+
+### Choisir où vont les nouveaux médias
+
+**Les nouveaux résultats vont dans le tableau nommé sous Saving to dans l'en-tête de la galerie**, par défaut l'**Inbox** du projet ouvert, que la liste des tableaux signale par la même icône que **Saving to**. Tant que **Follow the selected board** est désactivé, parcourir d'autres tableaux, **Find in Gallery**, l'**Open Gallery** d'un sélecteur et les résultats révélés depuis d'autres applications ne la changent jamais. La destination est figée au moment où vous appuyez sur Invoke : vous pouvez donc la changer et mettre d'autres travaux en file d'attente pendant que les précédents tournent encore, sans les rediriger.
+
+* Pour envoyer les résultats ailleurs, ouvrez **Saving to** et choisissez un tableau, ou choisissez **Save new results here** dans le menu d'un tableau. Les nouvelles générations, les enregistrements du Canvas, les médias collés et les résultats des nœuds de workflow dont le champ **Board** est sur **Auto** y vont tous. **Stop saving new results here**, dans le menu de ce tableau, revient à l'Inbox.
+* Pour que les résultats suivent le tableau que vous consultez, activez **Follow the selected board** dans le menu **Saving to** ou dans les [réglages de la galerie](/users-guide/gallery/gallery-reference/#gallery-settings). Tant qu'il est activé, un tableau par date envoie les résultats vers l'Inbox du projet, car les tableaux par date ne sont que des vues. Choisir un tableau sous **Saving to** le désactive.
+* Si la destination est un tableau que quelqu'un partage avec vous et que vous pouvez seulement consulter, les résultats vont dans l'Inbox du projet, que la liste des tableaux signale alors par cette icône.
+* Si vous archivez ou supprimez le tableau où vont les résultats, ils retournent dans l'Inbox.
+* La première fois que vous quittez la destination pour parcourir un autre tableau, un avis précise que parcourir ne déplace pas les nouveaux résultats.
+
+Les imports faits dans la galerie vont dans le tableau sélectionné ; un tableau que vous pouvez seulement consulter n'accepte aucun import.
+
+### Rechercher, filtrer et trier les tableaux
+
+Saisir du texte dans **Search or create boards** réduit la liste aux tableaux dont le nom contient ce texte. Sélectionner un tableau efface la recherche.
+
+Le bouton **Filter & sort boards**, à côté du champ de recherche, contrôle quels tableaux sont listés et dans quel ordre :
+
+<Image src={boardFilters} alt="Le menu Filter & sort boards avec les options de Board visibility (Date boards, Archived boards, Other projects' boards) et les options de Sort by." width={420} />
+
+* **Board visibility**
+  * **Date boards** — ajoute un groupe **By Date** avec un tableau pour chaque jour où vous avez créé des médias. Les tableaux par date sont des vues en lecture seule : vous ne pouvez ni y importer de médias, ni y déposer de médias, ni les renommer ou les supprimer.
+  * **Archived boards** — ajoute un groupe **Archived** qui liste les tableaux que vous avez archivés.
+  * **Other projects' boards** — ajoute un groupe **Other projects** avec les tableaux de vos autres projets, regroupés par projet. Ils sont masqués par défaut pour que la liste reste centrée ; les tableaux du projet ouvert sont toujours affichés. Cliquez sur le nom d'un projet, ou donnez-lui le focus et appuyez sur **Enter** ou **Space**, pour replier ou déplier ses tableaux séparément. Pendant une recherche dans les tableaux, tous les projets qui ont un tableau correspondant sont affichés dépliés, et les projets repliés le restent ensuite. Vous pouvez toujours glisser un tableau sur le nom d'un projet replié pour l'y déplacer.
+* **Sort by** — **Created** (par défaut) ou **Name**, par ordre décroissant ou croissant. L'**Inbox** de chaque projet et **Uncategorized** de la Library restent toujours en haut de leur groupe.
+
+Ces choix, ainsi que les projets repliés sous **Other projects**, sont enregistrés avec le projet : chaque projet peut donc lister les tableaux à sa manière.
+
+### Renommer, archiver, télécharger et supprimer des tableaux
+
+Faites un clic droit sur un tableau, ou survolez-le et cliquez sur son bouton **⋯**, pour le renommer, le déplacer, l'archiver, le télécharger ou le supprimer. [Gérer les tableaux](/users-guide/gallery/gallery-reference/#managing-boards), dans la référence de la galerie, décrit chaque action, y compris ce que la suppression d'un tableau fait à ses médias.
+
+## Retrouver des médias dans un tableau
+
+La recherche, le filtre des éléments étoilés et l'ordre de tri s'appliquent au tableau sélectionné et à l'onglet actuel (Media ou Uploads). Une recherche peut aussi porter sur tous les tableaux ; voir [Rechercher dans tous les tableaux](#searching-all-boards).
+
+### Rechercher par métadonnées
+
+Saisissez du texte dans **Search items** pour trouver les médias dont les métadonnées de génération contiennent ce texte, par exemple un mot du prompt, un nom de modèle ou une graine. La recherche ne distingue pas les majuscules des minuscules et recherche le texte exactement tel que vous l'avez saisi, espaces compris. Les médias sans métadonnées, comme la plupart des imports, ne se retrouvent que par leur date.
+
+Pour limiter les résultats par date, ajoutez un jeton de date. Le bouton **?** du champ de recherche affiche la syntaxe :
+
+<Image src={searchHelp} alt="L'aide de la syntaxe de recherche, qui liste les jetons from:, to: et date: avec des exemples." width={420} />
+
+* `from:` — à partir d'un jour inclus, par exemple `from:2026-07-14`
+* `to:` — jusqu'à un jour inclus, par exemple `to:yesterday`
+* `date:` — un jour précis, par exemple `date:today`
+
+Les jours peuvent s'écrire `YYYY-MM-DD`, `today`, `yesterday`, ou relativement à aujourd'hui : `7d`, `2w` et `1m` signifient il y a 7 jours, 2 semaines et 1 mois. Par exemple, `lighthouse from:2w` trouve les médias des deux dernières semaines dont les métadonnées mentionnent un phare. Un jeton illisible s'affiche en rouge.
+
+### Rechercher par contenu
+
+Lorsque l'indexation des images est activée, la galerie peut aussi chercher d'après ce que les médias *montrent*, quoi que le prompt ait dit : trouvez « un coucher de soleil sur la plage » même dans des images qui n'ont jamais été générées avec ces mots. Cette **recherche sémantique** utilise le même index que l'[Image Map](/users-guide/image-map/introduction/). Pour démarrer l'indexation, installez le modèle `DFN2B-CLIP-ViT-L-14-39B` depuis les modèles de démarrage ; aucun redémarrage n'est nécessaire. Voir [Activer l'Image Map](/users-guide/image-map/introduction/#activating-the-image-map). Lorsque l'indexation est désactivée, le bouton de recherche sémantique n'est pas affiché.
+
+<Image src={semanticSearch} alt="Une recherche sémantique de &quot;a wizard holding a torch&quot;, avec les images les plus semblables en premier." width={420} />
+
+* **Rechercher par texte.** Cliquez sur le bouton en forme d'étincelle à l'extrémité droite du champ de recherche (**Search semantically**). Le champ devient **Describe what to find…** ; décrivez ce que vous cherchez. Tout texte déjà présent dans le champ est utilisé tout de suite.
+* **Rechercher par image.** Glissez une image sur le champ de recherche : une vignette de la galerie, une image de l'aperçu (Preview), un fichier d'image de votre ordinateur ou une image d'un autre onglet du navigateur. La galerie affiche alors les médias qui lui ressemblent le plus, sous l'intitulé **Similar to …**.
+
+Les résultats sont classés par similarité, les plus semblables en premier, jusqu'à 500 éléments du tableau sélectionné, ou de tous les tableaux avec [All boards](#searching-all-boards). Les vidéos sont incluses, sauf si le filtre de type de média les masque. Les onglets Media et Uploads, l'ordre de tri, le filtre des éléments étoilés et les jetons de date ne s'appliquent pas aux résultats classés.
+
+Pour quitter la recherche sémantique, cliquez sur le **✕** du champ de recherche, cliquez de nouveau sur le bouton en forme d'étincelle (**Exit semantic search**), ou changez d'onglet. Si le modèle d'index n'est pas installé, la galerie le signale lorsque vous essayez de chercher. Les tableaux archivés ne sont pas indexés.
+
+### Rechercher dans tous les tableaux
+
+Tant qu'une recherche est active, par métadonnées ou par contenu, une bascule **All boards** apparaît dans le champ de recherche, à côté de ses autres boutons ; son infobulle indique où la recherche porte (**Search in: This board** ou **Search in: All boards**). Activez-la pour chercher partout où vous pouvez voir : vos médias **Uncategorized** et tous les tableaux que vous pouvez ouvrir et qui ne sont pas archivés, y compris les tableaux d'autres projets et ceux que d'autres personnes partagent avec vous. Tout le reste fonctionne comme sur un seul tableau : les onglets, les filtres des éléments étoilés et du type de média, l'ordre de tri et les jetons de date s'appliquent à une recherche par métadonnées comme avant. Sélectionner un résultat vous garde dans la recherche : les touches fléchées et l'aperçu (Preview) parcourent ses résultats.
+
+Chercher dans tous les tableaux ne change ni le tableau sélectionné ni la destination des nouveaux résultats. Vous ne pouvez pas importer tant que cette option est activée, puisque la recherche n'a pas de tableau propre. Effacer la recherche, ou tout ce qui l'efface, comme **Find in Gallery**, la ramène sur **This board**.
+
+### Trier et filtrer
+
+Le bouton en forme d'étoile (**Starred only**) n'affiche que les éléments marqués d'une étoile. Le bouton **Filter & sort media**, à côté, ouvre un menu à deux groupes :
+
+* **Show** choisit les types de médias que la galerie affiche : **Both** (par défaut), **Images only** ou **Videos only**. Le bouton est mis en évidence tant qu'il masque un type.
+* **Sort by** ordonne les médias par date de création, **Newest** d'abord (par défaut) ou **Oldest** d'abord.
+
+Le choix du type de média est enregistré avec le projet et s'applique aussi à l'[Image Map](/users-guide/image-map/introduction/). Si un tableau ne contient rien du type choisi, la galerie le signale et propose **Show all media**. Révéler un élément que le filtre masque, par exemple avec **Find in Gallery** depuis l'aperçu (Preview), remet le filtre sur **Both**. Le sélecteur de galerie qui choisit des médias pour d'autres fonctions liste toujours les deux types.
+
+### Parcourir de grands tableaux
+
+La grille des médias continue sur toute la liste au fil du défilement, y compris les éléments plus anciens au-delà des premiers écrans. Vous pouvez aussi glisser la barre de défilement pour sauter vers une partie éloignée de la liste ; la galerie charge les éléments proches de cette position sans charger d'abord tous ceux qui se trouvent entre les deux. Faites défiler vers le haut pour parcourir les positions précédentes.
+
+Pendant le chargement d'une partie de la liste, la position de ses vignettes reste fixe. Si une page ne peut pas être chargée, la galerie marque sa première vignette vide avec une erreur et **Retry**, tout en gardant disponibles les éléments chargés à proximité.
+
+## Ajouter une étoile à vos favoris
+
+Ajoutez une étoile à un élément pour l'avoir sous la main. Survolez une vignette et cliquez sur l'étoile dans son coin, choisissez **Star image** (ou **Star video**) dans son menu, ou sélectionnez des éléments et appuyez sur **.** (point). Les vignettes marquées gardent une étoile jaune.
+
+Les éléments marqués d'une étoile sont réunis dans une section **Starred** en haut du tableau, au-dessus du reste des médias, qui peut être repliée. S'il y en a plus que la place disponible, **Show all** active le filtre **Starred only**. L'étoile influence aussi la couverture du tableau, qui est son élément le plus récent portant une étoile.
+
+## Importer des médias
+
+Cliquez sur le bouton d'import, à droite de la barre d'onglets (**Upload media to …**), et choisissez des fichiers, ou glissez des fichiers de votre ordinateur sur la grille des médias. Un tableau vide affiche aussi **Drop media here or click to upload**. Les imports vont dans le tableau sélectionné. Les images importées apparaissent sur son onglet **Uploads** et les vidéos importées sur **Media** ; si rien de ce que vous avez importé n'arrive sur l'onglet que vous consultez, la galerie passe à l'onglet qui l'a reçu et sélectionne l'import le plus récent. Vous ne pouvez pas importer dans un tableau par date. Les fichiers déposés sur le [Canvas](/users-guide/canvas/introduction/#adding-a-gallery-image-to-a-layer) ou sur l'aperçu (Preview) sont aussi importés, dans le tableau où vont les nouveaux résultats.
+
+Vous pouvez importer :
+
+* **Des images** — PNG, JPEG et WebP.
+* **Des vidéos** — stockées et lues en MP4 H.264/AAC. Une vidéo H.264 dans un autre conteneur, comme un `.mov` d'iPhone enregistré en « Most Compatible », est reconditionnée presque instantanément. Les autres formats, comme HEVC, ProRes, VP9 et `.wmv`, sont convertis, ce qui prend à peu près la durée du clip sur un processeur ordinaire. Les séquences HDR 10 bits sont converties en 8 bits sans mappage tonal : elles paraissent donc plus plates que l'original.
+* **De l'audio** — les fichiers MP3, M4A, WAV, FLAC, OGG et similaires deviennent une vidéo qui montre la forme d'onde. Elle se comporte comme n'importe quelle autre vidéo, par exemple comme bande-son pour la génération [audio vers vidéo](/users-guide/video-generation/introduction/).
+
+Vous pouvez aussi coller une image ou une vidéo depuis le presse-papiers lorsqu'aucun champ de texte n'a le focus. Une boîte de dialogue demande si vous voulez l'importer dans la galerie, l'ajouter au Canvas ou l'utiliser comme image de référence.
+
+## Sélectionner, déplacer et supprimer des médias
+
+Cliquez sur un élément pour le sélectionner, et double-cliquez dessus (ou appuyez sur **Enter** lorsque sa vignette a le focus du clavier) pour l'ouvrir dans l'aperçu (Preview), au centre du workbench. **Shift**-clic sélectionne une plage, et **Ctrl**-clic (**Cmd**-clic sur macOS) ajoute ou retire des éléments un par un. **Ctrl+A** (**Cmd+A** sur macOS) sélectionne tous les éléments de la vue actuelle, avec son tableau, sa recherche et ses filtres, y compris ceux vers lesquels vous n'avez pas encore fait défiler ; la barre du bas affiche **Selecting all…** jusqu'à la fin. Une sélection contient au plus 10 000 éléments, et un message indique quand Select all s'est arrêté à cette limite. Maintenez **Alt** (**Option** sur macOS) en cliquant sur une image pour la comparer avec l'image sélectionnée.
+
+La sélection appartient à ce que la galerie affiche : changer de tableau ou d'onglet, saisir ou effacer une recherche, ou modifier le filtre des éléments étoilés ou du type de média l'efface, tandis que l'élément ouvert dans l'aperçu (Preview) y reste. Les actions du clavier comme **Delete** n'agissent que sur les éléments listés dans la vue actuelle. Les éléments qui quittent la vue, parce que vous les avez déplacés vers un autre tableau, supprimés, ou qu'ils ont gagné ou perdu leur étoile sous le filtre des éléments étoilés, quittent aussi la sélection ; si un déplacement échoue, ils reviennent dans la vue mais pas dans la sélection.
+
+Ajouter une étoile à un élément le place dans la rangée des éléments étoilés en haut de la grille, et le déplacer vers un autre tableau le retire du tableau que vous consultez. Les flèches du clavier repartent de l'endroit où il se trouvait : **Droite** sélectionne l'élément qui a pris sa place, et **Gauche** celui qui le précédait. La Preview continue d'afficher l'élément que vous avez étoilé ou déplacé jusque-là. Supprimer un élément sélectionne aussitôt celui qui a pris sa place.
+
+Tant que quelque chose est sélectionné, une barre en bas de la galerie indique combien d'éléments sont sélectionnés, avec des boutons pour effacer la sélection, ajouter une étoile aux éléments, les déplacer vers un autre tableau, les télécharger ou les supprimer. Vous pouvez aussi effacer la sélection avec le **×** après le nom de l'élément dans le titre de l'aperçu (Preview). L'ajout d'étoiles, le déplacement et l'archivage rendent compte de ce qu'ils ont fait avec un bouton **Undo**, qui remet chaque élément comme il était avant cette action, même si vous l'avez de nouveau modifié depuis.
+
+<Image src={selection} alt="Trois images sélectionnées, avec la barre de sélection en bas de la galerie qui indique 3 selected." width={420} />
+
+### Déplacer des médias vers un autre tableau
+
+Glissez des éléments sur un tableau de la liste des tableaux ; si la liste est masquée, elle s'ouvre pendant que vous glissez. Vous pouvez aussi utiliser **Move to board** dans le menu d'un élément, ou le bouton de déplacement de la barre de sélection ; les deux proposent les mêmes tableaux, en excluant les tableaux archivés et le tableau où se trouvent déjà les éléments. Déplacer ne copie jamais : chaque élément est sur un seul tableau à la fois. **Move to Uncategorized** retire les éléments de leur tableau ; il est proposé tant que l'un d'eux se trouve sur un tableau.
+
+### Supprimer des médias
+
+Appuyez sur **Delete** (ou **Backspace**), choisissez **Delete image**, **Delete video** ou **Delete selection** dans le menu, ou utilisez le bouton de suppression de la barre de sélection. La suppression retire définitivement les éléments de tous les tableaux et du disque, et ne peut pas être annulée. Une confirmation demande d'abord l'accord, en comptant les images et les vidéos et en montrant leurs vignettes. Lorsque vous supprimez un seul élément visible, vous pouvez cocher **Don't ask again when deleting one item** et confirmer pour ne plus être interrogé dans ce cas (annuler le laisse en place) ; supprimer plusieurs éléments, ou un élément qui n'est pas à l'écran, demande toujours confirmation. Vous pouvez réactiver ou désactiver la confirmation avec **Confirm image deletion** dans Settings, sous Gallery.
+
+Avant la suppression, InvokeAI vérifie ce qui utilise encore les éléments, et la confirmation affiche **Checking where this media is used…** jusqu'à ce qu'elle le sache. Elle indique ensuite combien d'éléments sont utilisés, par exemple **3 of these 5 images are still in use**, et liste où :
+
+* **This project** et vos autres projets, avec les emplacements dans chacun : calques du canevas, résultats du canevas en attente de validation, instantanés du canevas, images de référence, l'entrée d'agrandissement ou de vidéo, workflows du projet, et **Elsewhere in the project** pour tout autre élément du projet qui s'y réfère. Un projet qui n'a pas pu être ouvert pour la vérification est listé avec le nombre d'éléments qu'il contient.
+* Les workflows enregistrés dans votre Library, l'état enregistré de l'ancien éditeur et les projets conservés pour réparation.
+* Vos tâches en file d'attente ou en cours qui utilisent les éléments. Ces tâches échouent si vous supprimez les médias.
+* **Other accounts' work**, sur un serveur à plusieurs comptes : combien d'éléments les projets, les workflows ou les tâches d'autres personnes utilisent, sans dire à qui ils appartiennent.
+
+Lorsque quelque chose utilise les éléments, la confirmation apparaît toujours, même si vous avez désactivé les confirmations ; supprimer sans confirmation un seul élément visible attend quelques secondes la vérification et demande quand même confirmation si elle trouve un usage ou ne peut pas aboutir. **Delete** reste disponible : vous pouvez donc supprimer malgré tout, et tout ce qui utilisait les médias pointe alors vers un fichier manquant. Dans les projets qu'InvokeAI ouvre pour vérifier, une sélection de la galerie ou une recherche d'images, la bande des résultats récents, l'image de comparaison, la dernière exécution d'un workflow et le dernier graphe Generate, Upscale ou Video soumis ne comptent pas comme des usages ; la file d'attente de cette session, le journal d'exécution et l'historique d'annulation non plus. Un projet ouvert dans cet onglet est vérifié tel que vous l'avez maintenant, modifications non enregistrées comprises ; s'il a été enregistré depuis un autre onglet ou un autre appareil depuis le dernier chargement ou enregistrement de cet onglet, la version enregistrée est vérifiée aussi, et un usage dans l'une ou l'autre compte ; si la version enregistrée ne peut pas être vérifiée, le projet conserve tous les éléments que le serveur y a trouvés, avec une note qui le dit. Un projet qu'elle n'a pas pu ouvrir pour la vérification (il est très volumineux, n'a pas pu être lu, ou dépasse le petit nombre qu'elle ouvre) est listé avec tous les éléments qu'il mentionne, ceux-ci compris, et il en va de même pour le travail d'autres comptes. Si la vérification ne peut pas joindre le serveur, la confirmation le signale : seuls les projets ouverts dans cet onglet ont été vérifiés. Lorsque la vérification échoue, **Retry** la relance. Lorsque les confirmations sont désactivées, une suppression qui doit demander confirmation alors qu'une autre confirmation est ouverte n'est pas exécutée, et un avis vous demande de répondre d'abord à celle qui est ouverte, ou d'attendre qu'une suppression déjà en cours se termine.
+
+Si la suppression est interrompue, InvokeAI nettoie les fichiers restants au prochain démarrage.
+
+## Pages associées
+
+* [Référence de la galerie](/users-guide/gallery/gallery-reference/) — les menus des tableaux et des médias, les réglages de la galerie et les raccourcis clavier.
+* [Image Map](/users-guide/image-map/introduction/) — explorez toute votre galerie sous forme de carte d'images semblables.
+* [Maintenance du stockage des images](/users-guide/gallery/image-storage-maintenance/) — pour les administrateurs : réorganisez la manière dont les fichiers d'image sont stockés sur le disque.
+* [Intermédiaires](/users-guide/image-generation/intermediates/) — récupérez l'espace utilisé par des fichiers temporaires qui n'ont jamais atteint la galerie.
