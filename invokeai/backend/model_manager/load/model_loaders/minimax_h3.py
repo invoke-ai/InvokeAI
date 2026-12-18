@@ -69,24 +69,29 @@ def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> N
     reject_float8_weights(sd, what, model_path, _H3_SUPPORTED_NOTE)
 
 
-def _stack_dtype(sd: dict[str, torch.Tensor], fp32_modules: list[str]) -> torch.dtype:
-    """The dtype the block stack computes in: the narrowest float width it stores, scales and float32 islands aside
-    (the pruned releases store their island `adaln_proj` f16 in a bf16 stack), the most bytes of it on a tie. Read
-    off the whole stack rather than one tensor, because a repack can widen any single bias or norm, and the
-    working-memory estimate prices the dequantized weights at 16 bits."""
+def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp32_modules: list[str]) -> torch.dtype:
+    """The dtype of the packed sequence, which the vendored forward takes from the text projection's weight.
+
+    A quantized text projection is decoded, so the dtype is chosen here, from what would refuse any other: the
+    block stack's dense linears, which need their input in their own dtype. Norms return their input's dtype and
+    quantized layers cast their bias to it, so neither has a say; a float32 island casts its own input. With
+    every block linear quantized nothing constrains it, and it is bfloat16, the width the working-memory estimate
+    prices the dequantized weights at.
+    """
+    if "context_embedder" not in quant_markers:
+        return sd["context_embedder.weight"].dtype
     stored: Counter[torch.dtype] = Counter()
     for key, tensor in sd.items():
         parts = key.split(".")
         if (
             parts[0] == "transformer_blocks"
+            and tensor.dim() == 2
             and tensor.is_floating_point()
-            and not key.endswith("_scale")
+            and key.rsplit(".", 1)[0] not in quant_markers
             and not any(module in parts for module in fp32_modules)
         ):
             stored[tensor.dtype] += tensor.nelement() * tensor.element_size()
-    if not stored:
-        raise ValueError("The checkpoint's transformer blocks store no floating-point tensor to compute in.")
-    return min(stored, key=lambda dtype: (dtype.itemsize, -stored[dtype]))
+    return max(stored, key=stored.__getitem__, default=torch.bfloat16)
 
 
 def raise_if_no_weight_shards(submodel_path: Path, submodel_label: str, remedy: str) -> None:
@@ -358,15 +363,15 @@ class MiniMaxH3CheckpointModel(ModelLoader):
             sd.update(dense)
 
         # The vendored forwards cast the input of these modules, and of the float32 islands below, to the weight's
-        # dtype. Kept packed that is int8, so a marked one is decoded, at the stack's dtype: the text projection's
-        # sets the packed sequence's. They are ~60 MB each in bf16. The full model's block AdaLN has the same
-        # problem but is 13 GB, so it stays packed behind its own forward (see quantized_adaln).
+        # dtype. Kept packed that is int8, so a marked one is decoded, at the packed sequence's dtype. They are
+        # ~60 MB each in bf16. The full model's block AdaLN has the same problem but is 13 GB, so it stays packed
+        # behind its own forward (see quantized_adaln).
         fp32_modules = model._keep_in_fp32_modules
-        stack_dtype = _stack_dtype(sd, fp32_modules)
+        stream_dtype = _stream_dtype(sd, quant_markers, fp32_modules)
         stream_modules = [m for m in ("context_embedder", "norm_out") if m not in fp32_modules]
         marked = [key for key in sd if key.rsplit(".", 1)[0] in quant_markers and in_modules(key, stream_modules)]
         if marked:
-            install_dense(stream_modules, stack_dtype, marked)
+            install_dense(stream_modules, stream_dtype, marked)
 
         # `assign=True` below keeps the file's dtype, so the float32 islands are widened here. Stored bf16,
         # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
@@ -374,20 +379,14 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         install_dense(fp32_modules, torch.float32, [key for key in sd if in_modules(key, fp32_modules)])
 
         swap_in_int8_linears(model, sd, quant_markers)
-        replace_quantized_adaln(model, stack_dtype)
+        replace_quantized_adaln(model, stream_dtype)
 
         model.load_state_dict(sd, strict=True, assign=True)
 
         if isinstance(model, MiniMaxH3PrunedTransformer3DModel):
-            # Match the modulation dtype to the LOADED block stack (bf16 from the file), not the
-            # device's preferred compute dtype: on fp16-fallback devices the latter would emit
-            # fp16 modulation into a bf16 stream and promote every block's activations to fp32.
-            #
-            # Read off a block norm rather than `context_embedder`, which is an ordinary Linear and
-            # so a legitimate quantization target: on an `Int8ConvrotLinear` that reads `torch.int8`
-            # and every block would modulate in int8. A norm weight cannot be quantized here -- 1-D
-            # weights are refused by the swap above -- so this one is float by the time it is read.
-            set_curve_modulation_dtype(model, model.transformer_blocks[0].norm1.weight.dtype)
+            # Modulate in the packed sequence's dtype, not the device's preferred compute dtype or any one
+            # block tensor's: either can differ from the stream and promote every block's activations to fp32.
+            set_curve_modulation_dtype(model, stream_dtype)
 
         return model
 

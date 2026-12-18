@@ -7,11 +7,13 @@ the first denoise step ("expected dtype c10::BFloat16 for `weight` but got dtype
 """
 
 import sys
+from typing import Any
 
 import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.minimax_h3.adaln_overlay import MiniMaxH3AdaLNOverlay, apply_minimax_h3_adaln_overlay
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -185,19 +187,21 @@ def _quantize_rotated(sd: dict[str, torch.Tensor], source_key: str, group_size: 
     return payload.dequantized
 
 
-_FORWARD_INPUTS = {
-    "hidden_states": torch.randn(1, 2, 4),
-    "audio_hidden_states": torch.randn(1, 1, 4),
-    "encoder_hidden_states": torch.randn(1, 2, 6),
-    "timestep": torch.tensor([0.4]),
-    "timestep_indices": torch.zeros(5, dtype=torch.long),
-    "position_ids": torch.arange(5)[:, None].expand(5, 3),
-    "token_tags": torch.tensor([1, 1, 0, 0, 2]),
-    "text_indices": torch.tensor([0, 1]),
-    "video_indices": torch.tensor([2, 3]),
-    "audio_indices": torch.tensor([4]),
-    "return_dict": False,
-}
+def _forward_inputs() -> dict[str, Any]:
+    """Drawn from the global generator, so call it after seeding."""
+    return {
+        "hidden_states": torch.randn(1, 2, 4),
+        "audio_hidden_states": torch.randn(1, 1, 4),
+        "encoder_hidden_states": torch.randn(1, 2, 6),
+        "timestep": torch.tensor([0.4]),
+        "timestep_indices": torch.zeros(5, dtype=torch.long),
+        "position_ids": torch.arange(5)[:, None].expand(5, 3),
+        "token_tags": torch.tensor([1, 1, 0, 0, 2]),
+        "text_indices": torch.tensor([0, 1]),
+        "video_indices": torch.tensor([2, 3]),
+        "audio_indices": torch.tensor([4]),
+        "return_dict": False,
+    }
 
 
 @pytest.mark.parametrize(
@@ -237,8 +241,9 @@ def test_a_forward_with_an_int8_layer_matches_the_dense_one(
 
     quantized, dense = (_load(tmp_path / f"{name}.safetensors", pruned=pruned) for name in ("int8", "dense"))
     with torch.no_grad():
-        expected = dense(**_FORWARD_INPUTS)
-        outputs = [quantized(**_FORWARD_INPUTS) for _ in range(2)]
+        inputs = _forward_inputs()
+        expected = dense(**inputs)
+        outputs = [quantized(**inputs) for _ in range(2)]
     for output, repeated, reference in zip(*outputs, expected, strict=True):
         assert torch.equal(output, repeated)
         # A packed layer dequantizes in the stream's precision, so it rounds differently from the dense weight.
@@ -266,6 +271,33 @@ def test_the_full_model_keeps_int8_block_adaln_packed(tmp_path) -> None:
     )
 
 
+def _block_linears(sd: dict[str, torch.Tensor], adaln: bool) -> list[str]:
+    return [
+        key.removesuffix(".weight")
+        for key, tensor in sd.items()
+        if key.startswith("blocks.")
+        and key.endswith(".weight")
+        and tensor.dim() == 2
+        and (adaln or ".adaln_proj." not in key)
+    ]
+
+
+def _block_input_dtypes(model: torch.nn.Module) -> dict[str, torch.dtype]:
+    """The input dtypes of the first block's AdaLN, attention and FFN in one forward, under the cache's wrappers."""
+    apply_custom_layers_to_model(model)
+    seen: dict[str, torch.dtype] = {}
+    block = model.transformer_blocks[0]
+    adaln = getattr(block, "adaln_proj", None)
+    modules = {"adaln": adaln.linear if adaln is not None else None, "attention": block.attn, "ffn": block.ff}
+    for name, module in modules.items():
+        if module is not None:
+            module.register_forward_pre_hook(lambda _m, args, name=name: seen.update({name: args[0].dtype}))
+    torch.manual_seed(0)
+    with torch.no_grad():
+        model(**_forward_inputs())
+    return seen
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason=_WIN32_BF16_REASON)
 @pytest.mark.parametrize("wide_bias", ["blocks.0.adaln_proj.linear.bias", "condition_proj.bias"])
 def test_a_wider_bias_does_not_widen_the_stack(tmp_path, wide_bias: str) -> None:
@@ -278,16 +310,8 @@ def test_a_wider_bias_does_not_widen_the_stack(tmp_path, wide_bias: str) -> None
     sd[wide_bias] = sd[wide_bias].to(torch.float32)
     save_file(sd, str(tmp_path / "int8.safetensors"))
     model = _load(tmp_path / "int8.safetensors", pruned=False)
-    apply_custom_layers_to_model(model)
 
-    seen: dict[str, torch.dtype] = {}
-    block = model.transformer_blocks[0]
-    for name, module in (("adaln", block.adaln_proj.linear), ("attention", block.attn)):
-        module.register_forward_pre_hook(lambda _m, args, name=name: seen.update({name: args[0].dtype}))
-    with torch.no_grad():
-        model(**_FORWARD_INPUTS)
-
-    assert seen == {"adaln": torch.bfloat16, "attention": torch.bfloat16}
+    assert _block_input_dtypes(model) == {"adaln": torch.bfloat16, "attention": torch.bfloat16, "ffn": torch.bfloat16}
 
 
 def test_a_quantized_condition_proj_without_its_bias_names_it(tmp_path) -> None:
@@ -309,15 +333,85 @@ def test_the_pruned_releases_f16_adaln_does_not_set_the_stack_dtype(tmp_path) ->
         for key, tensor in _tiny_remote_code_state_dict().items()
     }
     # As released, every block linear but the AdaLN is int8, so the f16 AdaLN outweighs the bf16 norms.
-    block_linears = [
-        key.removesuffix(".weight")
-        for key, tensor in sd.items()
-        if key.startswith("blocks.") and key.endswith(".weight") and tensor.dim() == 2 and ".adaln_proj." not in key
-    ]
-    for layer in [*block_linears, "condition_proj"]:
+    for layer in [*_block_linears(sd, adaln=False), "condition_proj"]:
         _quantize_unrotated(sd, layer)
     save_file(sd, str(tmp_path / "int8.safetensors"))
 
     model = _load(tmp_path / "int8.safetensors")
 
     assert model.context_embedder.weight.dtype == torch.bfloat16
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason=_WIN32_BF16_REASON)
+@pytest.mark.parametrize(
+    ("wide_keys", "wide_dtype", "int8_text"),
+    [
+        (("blocks.0.adaln_proj.linear.bias",), torch.float16, False),
+        (("norm", ".bias"), torch.float32, False),
+        # Decoded, the text projection has no stored dtype to follow, and neither the norms nor the quantized
+        # layers' biases constrain it.
+        (("blocks.0.adaln_proj.linear.bias",), torch.float16, True),
+        (("norm", ".bias"), torch.float32, True),
+    ],
+    ids=["f16-adaln-bias", "fp32-norms-and-biases", "f16-adaln-bias-int8-text", "fp32-norms-and-biases-int8-text"],
+)
+def test_a_fully_quantized_stack_computes_in_the_text_streams_dtype(
+    tmp_path, wide_keys: tuple[str, ...], wide_dtype: torch.dtype, int8_text: bool
+) -> None:
+    """With every block linear int8, the stack's stored floats are a few norms and biases, and a repack can store
+    them in any width. The stream's dtype is the dense text projection's, so modulation must use it too: an f16
+    AdaLN or an fp32 one combined with the bf16 stream promoted the attention and FFN inputs to fp32."""
+    torch.manual_seed(0)
+    sd = _tiny_full_state_dict()
+    for layer in [*_block_linears(sd, adaln=True), *(["condition_proj"] if int8_text else [])]:
+        _quantize_unrotated(sd, layer)
+    for key in sd:
+        if key.startswith("blocks.") and any(part in key for part in wide_keys) and sd[key].is_floating_point():
+            if not key.endswith("_scale"):
+                sd[key] = sd[key].to(wide_dtype)
+    save_file(sd, str(tmp_path / "int8.safetensors"))
+    model = _load(tmp_path / "int8.safetensors", pruned=False)
+
+    assert _block_input_dtypes(model) == {"adaln": torch.bfloat16, "attention": torch.bfloat16, "ffn": torch.bfloat16}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason=_WIN32_BF16_REASON)
+def test_a_wider_block_norm_does_not_set_the_pruned_curve_modulation_dtype(tmp_path) -> None:
+    """The pruned model read its modulation dtype off the first block's `norm1`, so one fp32 norm made every
+    block's attention and FFN run fp32."""
+    sd = {key: tensor.to(torch.bfloat16) for key, tensor in _tiny_remote_code_state_dict().items()}
+    sd["blocks.0.norm1.weight"] = sd["blocks.0.norm1.weight"].float()
+    save_file(sd, str(tmp_path / "pruned.safetensors"))
+    model = _load(tmp_path / "pruned.safetensors")
+
+    # Its AdaLN is a float32 island, so only the stream's consumers are checked.
+    dtypes = _block_input_dtypes(model)
+    assert (dtypes["attention"], dtypes["ffn"]) == (torch.bfloat16, torch.bfloat16)
+
+
+def test_a_full_int8_base_takes_only_a_final_layer_overlay(tmp_path) -> None:
+    """Its block AdaLN stays packed, so the hybrid cannot overlay a block. The final AdaLN is decoded at load,
+    so an overlay of it alone applies and is undone afterwards."""
+    torch.manual_seed(0)
+    sd = _tiny_full_state_dict()
+    _quantize_rotated(sd, "blocks.0.adaln_proj.linear", group_size=64)
+    save_file(sd, str(tmp_path / "base.safetensors"))
+    base = _load(tmp_path / "base.safetensors", pruned=False)
+    overlay_path = tmp_path / "ref2va.safetensors"
+    overlay_sd = _tiny_full_state_dict()
+    save_file(overlay_sd, str(overlay_path))
+
+    def overlay(start_block: int, final: bool) -> dict[str, torch.Tensor]:
+        selection = MiniMaxH3AdaLNOverlay.selection_path(overlay_path, start_block, 0, final)
+        return MiniMaxH3AdaLNOverlay.load_model(selection).tensors_for(None)
+
+    original = base.norm_out.linear.weight.detach().clone()
+    with apply_minimax_h3_adaln_overlay(base, overlay(1, final=True)):
+        torch.testing.assert_close(
+            base.norm_out.linear.weight, overlay_sd["final_layer.adaln_proj.linear.weight"], rtol=0, atol=0
+        )
+    torch.testing.assert_close(base.norm_out.linear.weight, original, rtol=0, atol=0)
+
+    with pytest.raises(ValueError, match="A full int8 base keeps its AdaLN projections quantized"):
+        with apply_minimax_h3_adaln_overlay(base, overlay(0, final=False)):
+            pass
