@@ -8,6 +8,7 @@ import {
   getPasswordStrength,
   getUserLabel,
   loginSchema,
+  usableUsername,
 } from './schemas';
 
 describe('password strength', () => {
@@ -180,6 +181,13 @@ describe('user form schema', () => {
     expect(schema.safeParse({ email: '', isAdmin: false, password: '', username: '' }).success).toBe(false);
     expect(schema.safeParse({ email: 'a@b.com', isAdmin: false, password: 'weak', username: '' }).success).toBe(false);
   });
+
+  it('allows creating an account without a password when external sign-in can stand in', () => {
+    const schema = createUserFormSchema(true, true, true);
+
+    expect(schema.safeParse({ email: 'a@b.com', isAdmin: false, password: '', username: '' }).success).toBe(true);
+    expect(schema.safeParse({ email: 'a@b.com', isAdmin: false, password: 'weak', username: '' }).success).toBe(false);
+  });
 });
 
 describe('getApiErrorMessage', () => {
@@ -247,5 +255,15 @@ describe('getUserLabel', () => {
     expect(getUserLabel({ email: 'ada@example.com', username: null })).toBe('ada@example.com');
     expect(getUserLabel({ email: 'ada@example.com', username: '  ' })).toBe('ada@example.com');
     expect(getUserLabel({ email: null, username: 'Ada' })).toBe('Ada');
+  });
+});
+
+describe('usableUsername', () => {
+  it('keeps a proxy name that is a valid username, and drops one that is not', () => {
+    expect(usableUsername(' Ada  Lovelace ')).toBe('Ada Lovelace');
+    expect(usableUsername('ada@example.com')).toBe('');
+    expect(usableUsername('x'.repeat(65))).toBe('');
+    expect(usableUsername('  ')).toBe('');
+    expect(usableUsername(null)).toBe('');
   });
 });

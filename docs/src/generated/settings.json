@@ -1113,6 +1113,72 @@
       "validation": {}
     },
     {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Name of the HTTP header in which a trusted authentication proxy (Authelia, authentik, oauth2-proxy, ...) sends the person's stable user ID. Setting it enables proxy sign-in in ID mode. Requires `proxy_auth_trusted_networks` and `multiuser`.",
+      "env_var": "INVOKEAI_PROXY_AUTH_USER_HEADER",
+      "literal_values": [],
+      "name": "proxy_auth_user_header",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Name of the HTTP header in which the proxy sends the person's email. Without `proxy_auth_user_header` it is the account key (email mode); otherwise it is the email of newly created accounts.",
+      "env_var": "INVOKEAI_PROXY_AUTH_EMAIL_HEADER",
+      "literal_values": [],
+      "name": "proxy_auth_email_header",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Name of the HTTP header in which the proxy sends a display name for newly created accounts.",
+      "env_var": "INVOKEAI_PROXY_AUTH_NAME_HEADER",
+      "literal_values": [],
+      "name": "proxy_auth_name_header",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": [],
+      "description": "IP addresses or CIDR networks of the authentication proxy, e.g. `['172.18.0.5']`. List the proxy's own address as InvokeAI sees it, not the network it runs in: every address listed can sign in as anyone. Only requests whose TCP peer is in this list may carry the proxy sign-in headers. `*`, host names and `/0` networks are refused.",
+      "env_var": "INVOKEAI_PROXY_AUTH_TRUSTED_NETWORKS",
+      "literal_values": [],
+      "name": "proxy_auth_trusted_networks",
+      "required": false,
+      "type": "list[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": true,
+      "description": "Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.",
+      "env_var": "INVOKEAI_PROXY_AUTH_AUTO_CREATE",
+      "literal_values": [],
+      "name": "proxy_auth_auto_create",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.",
+      "env_var": "INVOKEAI_PROXY_AUTH_LOGOUT_URL",
+      "literal_values": [],
+      "name": "proxy_auth_logout_url",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
       "category": "IMAGE INDEX",
       "default": true,
       "description": "Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.",

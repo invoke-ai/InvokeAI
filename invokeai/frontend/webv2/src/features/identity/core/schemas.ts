@@ -55,6 +55,10 @@ const optionalUsernameSchema = z
     "A username can't contain @. Enter an address as the email instead."
   );
 
+/** A name an identity provider reports, as a username to prefill: itself when it passes the username rule, else none. */
+export const usableUsername = (name: string | null): string =>
+  name !== null && name.trim() !== '' && optionalUsernameSchema.safeParse(name).success ? normalizeUsername(name) : '';
+
 const NEEDS_IDENTIFIER_MESSAGE = 'Enter a username, an email, or both.';
 
 const hasUsernameOrEmail = (values: { email: string; username: string }): boolean =>
@@ -79,6 +83,9 @@ export const loginSchema = z.object({
 });
 
 export type LoginFormValues = z.infer<typeof loginSchema>;
+
+/** Linking an external sign-in asks for an account's credentials; "keep me signed in" does not apply. */
+export const linkSchema = loginSchema.omit({ rememberMe: true });
 
 export const createSetupSchema = (strict: boolean) =>
   z
@@ -123,13 +130,17 @@ export const createProfileSchema = (strict: boolean, current: { email: string; u
 
 export type ProfileFormValues = z.infer<ReturnType<typeof createProfileSchema>>;
 
-/** Creating requires a password; editing treats an empty one as unchanged. Both need a username or an email. */
-export const createUserFormSchema = (strict: boolean, requireCredentials: boolean) =>
+/**
+ * Creating requires a password unless external sign-in can stand in for it (`passwordOptional`); editing treats an empty
+ * one as unchanged. Both need a username or an email.
+ */
+export const createUserFormSchema = (strict: boolean, requireCredentials: boolean, passwordOptional = false) =>
   z
     .object({
       email: optionalEmailSchema,
       isAdmin: z.boolean(),
-      password: requireCredentials ? createPasswordSchema(strict) : createOptionalPasswordSchema(strict),
+      password:
+        requireCredentials && !passwordOptional ? createPasswordSchema(strict) : createOptionalPasswordSchema(strict),
       username: optionalUsernameSchema,
     })
     .refine(hasUsernameOrEmail, { message: NEEDS_IDENTIFIER_MESSAGE, path: ['username'] });

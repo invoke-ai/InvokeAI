@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import filecmp
+import ipaddress
 import locale
 import logging
 import os
@@ -13,6 +14,7 @@ import shutil
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
@@ -54,6 +56,44 @@ EXTERNAL_PROVIDER_CONFIG_FIELDS = (
     "external_seedream_api_key",
     "external_seedream_base_url",
 )
+
+# Headers a proxy-auth header must never be: they carry credentials, framing or the connection's own origin, so
+# trusting or stripping them would break the request or let a client spoof its way into an identity.
+RESERVED_PROXY_AUTH_HEADERS = frozenset(
+    {
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "set-cookie",
+        "host",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+        "te",
+        "trailer",
+        "keep-alive",
+        "forwarded",
+        "x-real-ip",
+        "origin",
+        "referer",
+        # Forwarding and transport headers. The identity headers oauth2-proxy sends (`X-Forwarded-User`,
+        # `X-Forwarded-Email`, ...) are deliberately not listed.
+        "x-forwarded-for",
+        "x-forwarded-proto",
+        "x-forwarded-host",
+        "x-forwarded-port",
+        "x-forwarded-prefix",
+        "x-forwarded-server",
+        "x-forwarded-ssl",
+        "x-forwarded-scheme",
+        "x-forwarded-uri",
+        "x-forwarded-method",
+    }
+)
+RESERVED_PROXY_AUTH_HEADER_PREFIXES = ("sec-",)
+_HTTP_TOKEN_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +201,12 @@ class InvokeAIAppConfig(BaseSettings):
         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.
         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
+        proxy_auth_user_header: Name of the HTTP header in which a trusted authentication proxy (Authelia, authentik, oauth2-proxy, ...) sends the person's stable user ID. Setting it enables proxy sign-in in ID mode. Requires `proxy_auth_trusted_networks` and `multiuser`.
+        proxy_auth_email_header: Name of the HTTP header in which the proxy sends the person's email. Without `proxy_auth_user_header` it is the account key (email mode); otherwise it is the email of newly created accounts.
+        proxy_auth_name_header: Name of the HTTP header in which the proxy sends a display name for newly created accounts.
+        proxy_auth_trusted_networks: IP addresses or CIDR networks of the authentication proxy, e.g. `['172.18.0.5']`. List the proxy's own address as InvokeAI sees it, not the network it runs in: every address listed can sign in as anyone. Only requests whose TCP peer is in this list may carry the proxy sign-in headers. `*`, host names and `/0` networks are refused.
+        proxy_auth_auto_create: Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.
+        proxy_auth_logout_url: Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.
         image_index_enabled: Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
         image_index_model: Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.
         image_index_device: Set to `cpu` to compute image embeddings on the CPU with a service-local copy of the model - avoids VRAM use and lets indexing run during generations. Any other value is ignored: embeddings otherwise run on the model cache's device, pausing while generations are in progress.
@@ -309,6 +355,14 @@ class InvokeAIAppConfig(BaseSettings):
     multiuser:                     bool = Field(default=True,               description="Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.")
     strict_password_checking:      bool = Field(default=False,              description="Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.")
 
+    # EXTERNAL AUTH
+    proxy_auth_user_header:   Optional[str] = Field(default=None,               description="Name of the HTTP header in which a trusted authentication proxy (Authelia, authentik, oauth2-proxy, ...) sends the person's stable user ID. Setting it enables proxy sign-in in ID mode. Requires `proxy_auth_trusted_networks` and `multiuser`.")
+    proxy_auth_email_header:  Optional[str] = Field(default=None,               description="Name of the HTTP header in which the proxy sends the person's email. Without `proxy_auth_user_header` it is the account key (email mode); otherwise it is the email of newly created accounts.")
+    proxy_auth_name_header:   Optional[str] = Field(default=None,               description="Name of the HTTP header in which the proxy sends a display name for newly created accounts.")
+    proxy_auth_trusted_networks: list[str] = Field(default=[],                   description="IP addresses or CIDR networks of the authentication proxy, e.g. `['172.18.0.5']`. List the proxy's own address as InvokeAI sees it, not the network it runs in: every address listed can sign in as anyone. Only requests whose TCP peer is in this list may carry the proxy sign-in headers. `*`, host names and `/0` networks are refused.")
+    proxy_auth_auto_create:        bool = Field(default=True,                   description="Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.")
+    proxy_auth_logout_url:    Optional[str] = Field(default=None,               description="Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.")
+
     # IMAGE INDEX
     image_index_enabled:           bool = Field(default=True,               description="Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.")
     image_index_model:              str = Field(default="DFN2B-CLIP-ViT-L-14-39B", description="Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.")
@@ -396,6 +450,63 @@ class InvokeAIAppConfig(BaseSettings):
         if first_segment in RESERVED_BASE_URL_PREFIXES:
             raise ValueError(f"base_url must not start with reserved path segment '/{first_segment}'")
         return f"/{v}"
+
+    @field_validator("proxy_auth_user_header", "proxy_auth_email_header", "proxy_auth_name_header")
+    @classmethod
+    def validate_proxy_auth_header(cls, v: Optional[str]) -> Optional[str]:
+        """A valid, non-reserved HTTP header token, normalized to lower case (header names are case-insensitive)."""
+        if v is None:
+            return None
+        name = v.strip().lower()
+        if not name:
+            return None
+        if not _HTTP_TOKEN_RE.match(name):
+            raise ValueError(f"'{v}' is not a valid HTTP header name")
+        if name in RESERVED_PROXY_AUTH_HEADERS or name.startswith(RESERVED_PROXY_AUTH_HEADER_PREFIXES):
+            raise ValueError(f"The header '{name}' is reserved and cannot carry a proxy sign-in identity")
+        return name
+
+    @field_validator("proxy_auth_trusted_networks")
+    @classmethod
+    def validate_proxy_auth_trusted_networks(cls, v: list[str]) -> list[str]:
+        """IPs and CIDR networks only; the whole address space (`/0`), `*` and host names are refused."""
+        networks: list[str] = []
+        for entry in v:
+            text = entry.strip()
+            try:
+                network = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"'{entry}' is not an IP address or CIDR network. Host names and '*' are not accepted here."
+                ) from None
+            mapped = network.network_address.ipv4_mapped if isinstance(network, ipaddress.IPv6Network) else None
+            if mapped is not None:
+                if network.prefixlen <= 96:
+                    raise ValueError(f"'{entry}' would trust every address. List the proxy's own address instead.")
+                ipv4 = str(mapped) if network.prefixlen == 128 else f"{mapped}/{network.prefixlen - 96}"
+                raise ValueError(
+                    f"'{entry}' is an IPv4-mapped IPv6 address and would never match: peers are matched by their "
+                    f"IPv4 address. Write it as '{ipv4}'."
+                )
+            if network.prefixlen == 0:
+                raise ValueError(f"'{entry}' would trust every address. List the proxy's own address or network.")
+            networks.append(text)
+        return networks
+
+    @field_validator("proxy_auth_logout_url")
+    @classmethod
+    def validate_proxy_auth_logout_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        url = v.strip()
+        if not url:
+            return None
+        if url.startswith("/") and not url.startswith("//") and "\\" not in url:
+            return url
+        parsed = urlsplit(url)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return url
+        raise ValueError("proxy_auth_logout_url must be an absolute http(s) URL or an absolute path starting with '/'")
 
     def update_config(self, config: dict[str, Any] | InvokeAIAppConfig, clobber: bool = True) -> None:
         """Updates the config, overwriting existing values.

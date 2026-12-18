@@ -5,10 +5,12 @@ from collections.abc import Sequence
 
 from invokeai.app.services.users.users_common import (
     ClientStateTransfer,
+    ExternalIdentity,
     SingleUserWork,
     SingleUserWorkTransfer,
     UserCreateRequest,
     UserDTO,
+    UserIdentityDTO,
     UserUpdateRequest,
 )
 
@@ -23,7 +25,8 @@ class UserServiceBase(ABC):
         Args:
             user_data: User creation data
             strict_password_checking: If True (default), passwords must meet strength requirements.
-                If False, any non-empty password is accepted.
+                If False, any non-empty password is accepted. A request without a password creates an
+                account without one, which signs in only through an external provider.
 
         Returns:
             The created user
@@ -93,6 +96,8 @@ class UserServiceBase(ABC):
             strict_password_checking: If True (default), passwords must meet strength requirements.
                 If False, any non-empty password is accepted.
 
+        A new email is normalized, and raises the account's token epoch like a new password.
+
         Returns:
             The updated user
 
@@ -119,15 +124,28 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def authenticate(self, identifier: str, password: str) -> UserDTO | None:
-        """Authenticate user credentials.
+    def verify_credentials(self, identifier: str, password: str) -> UserDTO | None:
+        """Check credentials; record no login (`record_login` does, once the caller has accepted the sign-in).
 
         Args:
             identifier: The username, or the email (an identifier with an `@` is an email)
             password: User password
 
         Returns:
-            UserDTO if authentication successful, None otherwise
+            UserDTO if the credentials are valid, None otherwise (unknown identifier, wrong password, the `system`
+            account, or an account without a password)
+        """
+        pass
+
+    @abstractmethod
+    def record_login(self, user_id: str) -> UserDTO:
+        """Record a sign-in of the account now.
+
+        Returns:
+            The account with its new `last_login_at`
+
+        Raises:
+            UserNotFoundError: If there is no such account
         """
         pass
 
@@ -154,7 +172,12 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def create_admin(self, user_data: UserCreateRequest, strict_password_checking: bool = True) -> UserDTO:
+    def create_admin(
+        self,
+        user_data: UserCreateRequest,
+        strict_password_checking: bool = True,
+        link: ExternalIdentity | None = None,
+    ) -> UserDTO:
         """Create an admin user (for initial setup), and give it the work of single-user mode, saved interface state
         included, in the same transaction: if that fails, no administrator is created. While a job of the `system`
         account's is running, the administrator is created and the work stays with `system`.
@@ -163,12 +186,15 @@ class UserServiceBase(ABC):
             user_data: User creation data
             strict_password_checking: If True (default), passwords must meet strength requirements.
                 If False, any non-empty password is accepted.
+            link: An external identity (never one that names the account by its email) to link to the administrator
+                in the same transaction.
 
         Returns:
             The created admin user
 
         Raises:
-            ValueError: If admin already exists or (when strict) password is weak
+            ValueError: If admin already exists, there is no password, the identity is linked already, or (when
+                strict) the password is weak
         """
         pass
 
@@ -240,5 +266,64 @@ class UserServiceBase(ABC):
 
         Returns:
             The number of active admin users
+        """
+        pass
+
+    @abstractmethod
+    def sign_in_external(self, identity: ExternalIdentity, *, auto_create: bool) -> UserDTO:
+        """Resolve an external identity to the account it signs in to, and record the login.
+
+        An identity that names its account by email (`by_email`) matches `users.email` ignoring ASCII case. Any
+        other is matched through its linked identity; it is never linked to an existing account automatically. With
+        `auto_create`, an identity that has no account gets one: no password, never an administrator. Its
+        username is the identity's `name` if that is a valid username that no account has (ignoring case), and
+        none otherwise; a later sign-in never changes it. An ID-mode identity with neither a usable email nor such
+        a name is refused (`no_identifier`); an email-mode one without a usable email, `email_missing`.
+
+        Raises:
+            ExternalSignInRefused: If no account can be signed in to; its `code` says why
+        """
+        pass
+
+    @abstractmethod
+    def link_external(self, identity: ExternalIdentity, identifier: str, password: str) -> UserDTO:
+        """Link an external identity to the account that these credentials sign in to, and record the login.
+        Linking it again to the same account succeeds.
+
+        Raises:
+            ExternalLinkRefused: If the credentials are wrong, the account is inactive, the identity is linked to
+                another account, or the identity names its account by email
+        """
+        pass
+
+    @abstractmethod
+    def identity_owner(self, provider: str, subject: str) -> str | None:
+        """The account an external identity is linked to."""
+        pass
+
+    @abstractmethod
+    def list_identities(self, user_id: str) -> list[UserIdentityDTO]:
+        """The account's external identities, oldest first."""
+        pass
+
+    @abstractmethod
+    def link_identity(self, user_id: str, provider: str, subject: str, email: str | None = None) -> UserIdentityDTO:
+        """Link an external identity to an account (an administrator's tool).
+
+        Raises:
+            UserNotFoundError: If there is no such account
+            IdentityAlreadyLinkedError: If the identity is linked already (to any account); names the owner
+            ValueError: If the provider or subject is empty or too long
+            SystemUserProtectedError: If the account is `system`
+        """
+        pass
+
+    @abstractmethod
+    def unlink_identity(self, user_id: str, identity_id: str) -> None:
+        """Remove one of the account's external identities, and revoke the account's tokens. The caller announces
+        the change to the account's open sessions.
+
+        Raises:
+            IdentityNotFoundError: If the account has no such identity
         """
         pass
