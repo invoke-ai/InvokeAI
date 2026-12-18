@@ -421,6 +421,12 @@ class Int8ConvrotLinear(DequantizingLinear):
         # per-call transient at ~two weight-sized tensors (~620 MB peak for the fused-SwiGLU
         # fc1 in bf16) instead of tripling through an fp32 intermediate (~1.5 GiB). An fp32
         # compute dtype still gets the exact fp32 path for free.
+        #
+        # fp16 is the exception: a tiny row's scale can fall below fp16's subnormal range, and the
+        # compute-dtype multiply then flushes the product to zero and decodes zeros (see
+        # `_dequantize_fp16_rows`), so the fp16 decode runs in fp32 row chunks and casts once per chunk.
+        if dtype is torch.float16:
+            return _dequantize_fp16_rows(self.weight, self.weight_scale, self.convrot, self.group_size, device)
         return _scale_and_derotate(
             copy_weight_to_device(self.weight, device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
         )
@@ -458,6 +464,14 @@ class Int8ConvrotLinear(DequantizingLinear):
         for most shapes, and 2 MiB under on the two that make cuBLAS take a workspace (10240x3840 and 3840x10240),
         against a 3 GiB reservation floor.
 
+        The fp16 decode keeps the bound with a different shape: the fp16 result is one weight-sized tensor,
+        and beside it the fp32 scratch is one row chunk -- at most ``out_features // 8`` rows widened and
+        derotated at once, two fp32 chunk buffers together at most one weight-sized fp16 tensor, so the
+        peak stays near three of these four bytes per element (less without convrot). A layer shorter
+        than eight rows passes one row at a time, which is a larger fraction of the estimate and a tiny
+        absolute transient; the reservation is sized by the largest layer, so the estimate holds where it
+        is charged.
+
         This also bounds the int8 compute path, which only rotated layers take: it quantizes at most
         ``2 * out_features`` rows at a time, so its int8 activation copy plus a streamed int8 weight stay below
         these two weights (see ``int8_matmul``).
@@ -480,6 +494,42 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
     out_features, in_features = weight.shape
     hadamard = shared_regular_hadamard(group_size, weight.device, weight.dtype)
     return (weight.view(out_features, in_features // group_size, group_size) @ hadamard).view(out_features, in_features)
+
+
+def _dequantize_fp16_rows(
+    weight_q: torch.Tensor, weight_scale: torch.Tensor, convrot: bool, group_size: int, device: torch.device
+) -> torch.Tensor:
+    """The fp16 fallback decode: the row scale and the derotation applied in fp32 row chunks, cast once per chunk.
+
+    The compute-dtype decode widens the codes and multiplies the scale there -- exact for the codes, and
+    ~0.2% of rounding against the ~0.4-0.8% int8 floor for the scale -- but fp16 cannot carry a tiny
+    row's scale: a constant row of 1e-6 has the scale 1e-6/127 ~ 7.9e-9, below fp16's smallest
+    subnormal (5.96e-8), so the widened codes times that scale flush to zero and the round trip decodes
+    zeros. Here the codes are widened in fp32, scaled and derotated in fp32, and each row chunk cast to
+    fp16 once -- the fp32 decode's numbers with the result's single final cast, which is what the
+    checklist's fp16 boundary cases pin.
+
+    Autocast is off around it: the model cache forwards under autocast, and CPU autocast recasts an fp32
+    matmul to bf16, which would answer an fp16 request with bf16-rounded values. The codes stream from
+    the weight's device a chunk at a time under partial load, as the compute-dtype path does for the
+    whole weight. Rows pass at most ``out_features // 8`` at a time, capped at
+    :data:`DEQUANTIZE_ROWS_PER_PASS`, so the two fp32 chunk buffers stay inside the headroom
+    :meth:`Int8ConvrotLinear.dequant_transient_bytes` reserves beside the result.
+    """
+    rows, cols = weight_q.shape
+    with torch.autocast(device_type=device.type, enabled=False):
+        result = torch.empty((rows, cols), dtype=torch.float16, device=device)
+        scale = copy_weight_to_device(as_column_scale(weight_q, weight_scale), device)
+        hadamard = shared_regular_hadamard(group_size, device, torch.float32) if convrot else None
+        chunk = max(1, min(rows // 8, DEQUANTIZE_ROWS_PER_PASS))
+        for start in range(0, rows, chunk):
+            stop = min(start + chunk, rows)
+            w = copy_weight_to_device(weight_q[start:stop], device).to(torch.float32)
+            w.mul_(scale[start:stop])
+            if hadamard is not None:
+                w = (w.view(stop - start, cols // group_size, group_size) @ hadamard).view(stop - start, cols)
+            result[start:stop].copy_(w)
+    return result
 
 
 class Int4ConvrotLinear(DequantizingLinear):
