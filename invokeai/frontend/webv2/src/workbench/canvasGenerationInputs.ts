@@ -1,4 +1,4 @@
-import type { GenerateModelConfig } from '@features/generation/contracts';
+import type { GenerateLora, GenerateModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type {
   CanvasControlLayerContract,
@@ -51,6 +51,8 @@ export interface CanvasInputJudgeParams {
   models: readonly ModelConfig[] | undefined;
   controlModelMemory: ControlModelMemory;
   cfgScale: number;
+  /** The generation's LoRA list: a MOSS-Image edit LoRA must not also apply as an ordinary LoRA. */
+  loras: readonly GenerateLora[];
 }
 
 /** Call `control` in generation order on one judge per invocation: per-generation limits count passed layers. */
@@ -112,12 +114,18 @@ const resolveRegionalReferenceImages = (
 export const createCanvasInputJudge = ({
   cfgScale,
   controlModelMemory,
+  loras,
   model,
   models,
 }: CanvasInputJudgeParams): CanvasInputJudge => {
   const isHosted = model.type === 'external_image_generator';
+  const enabledLoraKeys = new Set(loras.filter((lora) => lora.isEnabled).map((lora) => lora.model.key));
   const judgeControl = models
-    ? createControlLayerSequence(model, models, createControlLayerCheckContext(model.base, controlModelMemory))
+    ? createControlLayerSequence(
+        model,
+        models,
+        createControlLayerCheckContext(model.base, controlModelMemory, enabledLoraKeys)
+      )
     : null;
   const controlIssue = (layer: CanvasControlLayerContract, code: ControlLayerIssue['code']): CanvasInputIssue => ({
     code,

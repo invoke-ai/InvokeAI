@@ -987,7 +987,9 @@
       "guidance_max": null,
       "scheduler_set": "flow",
       "scheduler_applies_to_graph": false,
-      "control_kinds": [],
+      "control_kinds": [
+        "moss_image_edit_lora"
+      ],
       "max_reference_images": 0,
       "reference_images_require_variant": null,
       "reference_images_require_vision_tower": false,

@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Iterator
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from typing import Any, Optional
 
 import torch
@@ -24,11 +24,19 @@ from invokeai.app.invocations.metadata import (
     serialize_lora_metadata,
 )
 from invokeai.app.invocations.model import TransformerField, VAEField
+from invokeai.app.invocations.moss_image.moss_image_edit_lora import MossImageEditLoRAField
 from invokeai.app.invocations.moss_image.moss_image_lora_loader import require_moss_image_lora
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ernie_image.sampling_utils import patchify_latents
+from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType
-from invokeai.backend.moss_image.denoise import denoise
+from invokeai.backend.moss_image.denoise import (
+    MossImageEdit,
+    denoise,
+    edit_step_range,
+    reference_kv_cache_blocks,
+)
+from invokeai.backend.moss_image.reference_edit import reference_token_count
 from invokeai.backend.moss_image.sampling import get_moss_noise, get_moss_sigmas, to_model_space, to_raw_latent
 from invokeai.backend.moss_image.working_memory import estimate_moss_image_denoise_working_memory
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
@@ -50,7 +58,7 @@ MOSS_IMAGE_RAW_LATENT_SCALE = 8
     title="Denoise - MOSS-Image",
     tags=["image", "moss_image", "moss-image"],
     category="image",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Prototype,
 )
 class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -60,6 +68,11 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
     side. The schedule is the model's own shifted Euler schedule; with CFG the negative branch skips the transformer
     blocks in `uncond_skip_layers`, as the reference pipeline does. The transformer's LoRAs apply to both branches: merged
     into the weights where the build allows it, beside them as sidecars on GGUF, int8 and FP8 Storage builds.
+
+    An edit LoRA conditions both branches on its references, and applies as a sidecar beside the other LoRAs, only on
+    the steps between its begin and end percentages; the prompts must be encoded with the same references. Every
+    other step runs without the edit LoRA, on the prompts encoded without the references. The schedule runs on
+    unchanged across those boundaries. At weight 0 the edit is off.
     """
 
     latents: Optional[LatentsField] = InputField(
@@ -97,6 +110,12 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
     )
     uncond_skip_layers: list[int] = InputField(
         default=[22], description=FieldDescriptions.moss_image_uncond_skip_layers, title="Uncond Skip Layers"
+    )
+    edit_lora: Optional[MossImageEditLoRAField] = InputField(
+        default=None,
+        description="An edit LoRA and the references it conditions on, from 'Edit LoRA - MOSS-Image'.",
+        input=Input.Connection,
+        title="Edit LoRA",
     )
 
     def _build_metadata(self) -> MetadataField:
@@ -144,6 +163,14 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
             )
 
         self._require_moss_image_loras(context)
+        reference_raw = self._load_reference_latents(context)
+        positive_info = self._load_conditioning_info(context, self.positive_conditioning)
+        negative_info = None
+        if use_cfg:
+            assert self.negative_conditioning is not None
+            negative_info = self._load_conditioning_info(context, self.negative_conditioning)
+        self._validate_reference_counts(positive_info, negative_info)
+        edit_on = bool(reference_raw)
         init_latents = self._load_init_latents(context)
         if init_latents is None:
             if self.denoise_mask is not None:
@@ -164,6 +191,14 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
         transformer_config = transformer_info.model.config
         record = context.models.get_config(self.transformer.transformer)
         loras = self._active_loras(context)
+        edit_lora_info = None
+        edit_patch = None
+        if edit_on:
+            assert self.edit_lora is not None
+            edit_lora_info = context.models.load(self.edit_lora.lora)
+            if not isinstance(edit_lora_info.model, ModelPatchRaw):
+                raise TypeError(f"Expected ModelPatchRaw for the edit LoRA, got {type(edit_lora_info.model).__name__}.")
+            edit_patch = edit_lora_info.model
         skip_layers = self._validated_skip_layers(int(transformer_config.num_layers)) if use_cfg else []
 
         device = transformer_info.compute_device
@@ -171,6 +206,7 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
         bn = self._load_vae_bn(context)
         sigmas = get_moss_sigmas(self.steps, self.denoising_start, self.denoising_end)
+        references = [to_model_space(raw, bn).to(device) for raw in reference_raw]
 
         # Drawn on the CPU and already in model space: the reference's noise, the same for a seed on every device.
         noise = get_moss_noise(self.seed, self.height, self.width).to(device)
@@ -186,13 +222,21 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
                     init_latents=init_model_space, inpaint_mask=inpaint_mask, noise=noise
                 )
 
-        positive = self._load_conditioning(context, self.positive_conditioning, device, dtype)
-        negative = None
-        if use_cfg:
-            assert self.negative_conditioning is not None
-            negative = self._load_conditioning(context, self.negative_conditioning, device, dtype)
+        # Off the edit's active steps the prompts condition without their references; on them, with.
+        positive = self._embeds(positive_info, False, device, dtype)
+        negative = None if negative_info is None else self._embeds(negative_info, False, device, dtype)
+        edit_positive = self._embeds(positive_info, True, device, dtype) if edit_on else None
+        edit_negative = None
+        if edit_on and negative_info is not None:
+            edit_negative = self._embeds(negative_info, True, device, dtype)
         text_dim = int(transformer_config.text_dim)
-        for name, embeds in (("positive", positive), ("negative", negative)):
+        named_embeds = (
+            ("positive", positive),
+            ("negative", negative),
+            ("positive", edit_positive),
+            ("negative", edit_negative),
+        )
+        for name, embeds in named_embeds:
             if embeds is not None and embeds.shape[-1] != text_dim:
                 raise ValueError(
                     f"The {name} conditioning is {embeds.shape[-1]} wide, but this MOSS-Image transformer reads "
@@ -204,11 +248,18 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
             transformer_info.model,
             height=self.height,
             width=self.width,
-            text_tokens=max(e.shape[1] for e in (positive, negative) if e is not None),
+            text_tokens=max(embeds.shape[1] for _, embeds in named_embeds if embeds is not None),
             loras=loras,
             model_format=record.format,
             device=device,
             dtype=dtype,
+            edit_lora=edit_patch,
+            reference_tokens=reference_token_count(references),
+            reference_kv_blocks=(
+                reference_kv_cache_blocks(int(transformer_config.num_layers), skip_layers)
+                if edit_on and self.edit_lora is not None and self.edit_lora.reference_kv_cache
+                else 0
+            ),
         )
 
         def step_callback(state: PipelineIntermediateState) -> None:
@@ -229,6 +280,12 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
                     force_sidecar_patching=requires_sidecar_patching(transformer, record.format),
                 )
             )
+            edit = None
+            if edit_on:
+                assert edit_lora_info is not None and edit_positive is not None
+                edit = self._edit(
+                    edit_lora_info, references, edit_positive, edit_negative, transformer, len(sigmas) - 1, dtype
+                )
             result = denoise(
                 transformer=transformer,
                 latents=x,
@@ -239,9 +296,75 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 uncond_skip_layers=skip_layers,
                 step_callback=step_callback,
                 inpaint_extension=inpaint_extension,
+                edit=edit,
             )
 
         return to_raw_latent(result, bn).cpu()
+
+    def _edit(
+        self,
+        edit_lora_info: LoadedModel,
+        references: list[torch.Tensor],
+        positive: torch.Tensor,
+        negative: torch.Tensor | None,
+        transformer: torch.nn.Module,
+        total_steps: int,
+        dtype: torch.dtype,
+    ) -> MossImageEdit:
+        assert self.edit_lora is not None
+        edit_lora = self.edit_lora
+        patch = edit_lora_info.model
+        assert isinstance(patch, ModelPatchRaw)
+
+        def apply_lora() -> AbstractContextManager[object]:
+            # Always a sidecar, in its own scope: leaving the active steps then removes it alone, without
+            # restoring weights, and every other LoRA stays applied.
+            return LayerPatcher.apply_smart_model_patches(
+                model=transformer,
+                patches=[(patch, edit_lora.weight, edit_lora_info.model_in_ram())],
+                prefix=MOSS_IMAGE_LORA_TRANSFORMER_PREFIX,
+                dtype=dtype,
+                force_sidecar_patching=True,
+            )
+
+        first_step, end_step = edit_step_range(edit_lora.begin_step_percent, edit_lora.end_step_percent, total_steps)
+        return MossImageEdit(
+            reference_latents=references,
+            positive=positive,
+            negative=negative,
+            first_step=first_step,
+            end_step=end_step,
+            use_kv_cache=edit_lora.reference_kv_cache,
+            apply_lora=apply_lora,
+        )
+
+    def _load_reference_latents(self, context: InvocationContext) -> list[torch.Tensor]:
+        """The edit LoRA's references in the FLUX.2 raw layout, float32 on the CPU, checked before anything loads.
+
+        Empty without an edit LoRA, or at weight 0, which turns the edit off.
+        """
+        if self.edit_lora is None:
+            return []
+        require_moss_image_lora(context, self.edit_lora.lora)
+        if any(lora.lora.key == self.edit_lora.lora.key for lora in self.transformer.loras):
+            raise ValueError(
+                "The edit LoRA is also applied to the transformer as an ordinary LoRA: remove it from the LoRA "
+                "loaders, so it applies only with its references."
+            )
+        if self.edit_lora.weight == 0:
+            return []
+        references = []
+        for index, field in enumerate(self.edit_lora.reference_latents, start=1):
+            latents = context.tensors.load(field.latents_name)
+            shape = tuple(latents.shape)
+            if len(shape) != 4 or shape[:2] != (1, MOSS_IMAGE_RAW_LATENT_CHANNELS) or shape[2] % 2 or shape[3] % 2:
+                raise ValueError(
+                    f"Edit reference {index} has latent shape {shape}; MOSS-Image takes FLUX.2 VAE latents of shape "
+                    f"(1, {MOSS_IMAGE_RAW_LATENT_CHANNELS}, h, w) with even h and w. Encode it with "
+                    "'Edit LoRA - MOSS-Image'."
+                )
+            references.append(latents.to(device="cpu", dtype=torch.float32))
+        return references
 
     def _require_moss_image_loras(self, context: InvocationContext) -> None:
         """Refuse, before anything loads, a LoRA that is not a MOSS-Image one: one applied by another family's loader
@@ -321,16 +444,41 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
         mask = mask.expand(1, MOSS_IMAGE_RAW_LATENT_CHANNELS, *mask.shape[-2:])
         return patchify_latents(mask.contiguous()).to(device)
 
-    def _load_conditioning(
-        self,
-        context: InvocationContext,
-        field: MossImageConditioningField,
-        device: torch.device,
-        dtype: torch.dtype,
-    ) -> torch.Tensor:
-        """One prompt's embeddings as a batch of one, (1, L, text_dim)."""
+    def _load_conditioning_info(
+        self, context: InvocationContext, field: MossImageConditioningField
+    ) -> MossImageConditioningInfo:
         conditioning = context.conditioning.load(field.conditioning_name)
         info = conditioning.conditionings[0]
         if not isinstance(info, MossImageConditioningInfo):
             raise TypeError(f"Expected MossImageConditioningInfo, got {type(info).__name__}.")
-        return info.prompt_embeds.to(device=device, dtype=dtype).unsqueeze(0)
+        return info
+
+    @staticmethod
+    def _embeds(
+        info: MossImageConditioningInfo, with_references: bool, device: torch.device, dtype: torch.dtype
+    ) -> torch.Tensor:
+        """One prompt's embeddings as a batch of one, (1, L, text_dim): with or without its reference images."""
+        embeds = info.prompt_embeds
+        if not with_references and info.text_only_embeds is not None:
+            embeds = info.text_only_embeds
+        return embeds.to(device=device, dtype=dtype).unsqueeze(0)
+
+    def _validate_reference_counts(
+        self, positive: MossImageConditioningInfo, negative: Optional[MossImageConditioningInfo]
+    ) -> None:
+        """Refuse prompts encoded with other reference images than the edit LoRA conditions on: the LoRA reads each
+        reference both from the prompt and as latents, in the same order."""
+        expected = 0 if self.edit_lora is None else len(self.edit_lora.reference_latents)
+        for name, info in (("positive", positive), ("negative", negative)):
+            if info is None or info.num_reference_images == expected:
+                continue
+            if self.edit_lora is None:
+                raise ValueError(
+                    f"The {name} prompt was encoded with {info.num_reference_images} reference image(s), which only "
+                    "an edit LoRA reads: connect 'Edit LoRA - MOSS-Image', or remove the images from the prompt."
+                )
+            raise ValueError(
+                f"The {name} prompt was encoded with {info.num_reference_images} reference image(s), but the edit "
+                f"LoRA has {expected}: connect the same images, in the same order, to both prompts and to "
+                "'Edit LoRA - MOSS-Image'."
+            )

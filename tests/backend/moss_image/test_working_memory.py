@@ -11,6 +11,7 @@ import torch
 
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.moss_image import working_memory as module
+from invokeai.backend.moss_image.denoise import reference_kv_cache_blocks
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
 from invokeai.backend.moss_image.working_memory import (
     MOSS_IMAGE_DENOISE_SPEC,
@@ -86,6 +87,7 @@ def test_a_quantized_build_adds_its_dequant_and_fp8_cast_transients() -> None:
         "dequant_transient": 5000,
         "fp8_cast_transient": 7000,
         "lora_sidecar": 0,
+        "reference_kv_cache": 0,
     }
 
 
@@ -174,3 +176,39 @@ def test_a_forward_with_a_lora_is_off_the_plain_line_the_fit_reads() -> None:
     assert plain is not None and plain.fits
     assert with_lora is not None and not with_lora.fits
     assert with_lora.label.endswith("lora_sidecar=4096")
+
+
+@pytest.mark.parametrize(
+    ("skip_layers", "kv_cache", "cached_blocks"),
+    [([], False, 0), ([], True, 2), ([1], True, 2 + 1)],
+    ids=["joint", "one_cache", "uncond_skips_a_block"],
+)
+def test_edit_references_are_priced_as_attended_tokens_and_their_cache_as_held(
+    skip_layers: list[int], kv_cache: bool, cached_blocks: int
+) -> None:
+    """A 2-block transformer, 64 wide: each cached reference token holds a key and a value per block, and a guidance
+    branch that skips blocks holds its own cache of the rest. The edit LoRA is a sidecar on any format, beside the
+    ordinary LoRAs merged into this dense build."""
+    transformer = MOSSImageTransformer(dim=64, ffn_dim=96, num_heads=2, num_layers=2, text_dim=24, freq_dim=16).eval()
+    device = torch.device("cpu")
+
+    estimate = estimate_moss_image_denoise_working_memory(
+        transformer,
+        height=96,
+        width=64,
+        text_tokens=7,
+        model_format=ModelFormat.Checkpoint,
+        device=device,
+        dtype=torch.float32,
+        edit_lora=_lora("layers.0.proj.q"),
+        reference_tokens=12,
+        reference_kv_blocks=reference_kv_cache_blocks(2, skip_layers) if kv_cache else 0,
+    )
+
+    tokens = 6 * 4 + 7 + 12
+    assert estimate.features["reference_tokens"] == 12
+    assert estimate.features["lora_sidecar_bytes"] == (256 + tokens * (64 + 2)) * 4
+    assert estimate.features.get("reference_kv_bytes", 0) == cached_blocks * 2 * 64 * 12 * 4
+    terms = {term.name: term.bytes for term in estimate.terms if term.included}
+    k_token = shipped_coefficients(MOSS_IMAGE_DENOISE_SPEC, platform_for(device)).values["k_token"]
+    assert terms["activations"] == tokens * k_token

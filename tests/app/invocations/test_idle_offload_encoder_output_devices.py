@@ -167,7 +167,10 @@ def test_moss_image_conditioning_is_saved_on_cpu(monkeypatch):
 
     cpu_embeds = MagicMock(spec=torch.Tensor)
     gpu_embeds = _gpu_tensor_yielding(cpu_embeds)
-    monkeypatch.setattr(invocation, "_encode", lambda context: gpu_embeds)
+    # With reference images, the prompt is also encoded without them.
+    cpu_text_only = MagicMock(spec=torch.Tensor)
+    gpu_text_only = _gpu_tensor_yielding(cpu_text_only)
+    monkeypatch.setattr(invocation, "_encode", lambda context: (gpu_embeds, gpu_text_only))
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"
@@ -175,5 +178,7 @@ def test_moss_image_conditioning_is_saved_on_cpu(monkeypatch):
     invocation.invoke(context)
 
     gpu_embeds.detach.return_value.to.assert_called_once_with("cpu")
+    gpu_text_only.detach.return_value.to.assert_called_once_with("cpu")
     info = context.conditioning.save.call_args.args[0].conditionings[0]
     assert info.prompt_embeds is cpu_embeds
+    assert info.text_only_embeds is cpu_text_only

@@ -249,6 +249,27 @@ describe('resolveControlModel with a type', () => {
   it('considers every base when no main model is selected', () => {
     expect(resolve(layer('depth'), null, [sd1Depth]).model).toBe(sd1Depth);
   });
+
+  it('runs a MOSS-Image LoRA as an edit LoRA, resolving it by name, and never without a main model', () => {
+    const depthEdit = model('moss_image_sft_depth_control_lora', 'moss-image', 'lora');
+    const poseEdit = model('moss-image-pose-edit-lora', 'moss-image', 'lora');
+    const style = model('moss-image-watercolor', 'moss-image', 'lora');
+    const installed = [depthEdit, poseEdit, style];
+
+    expect(resolve(layer('depth'), 'moss-image', installed)).toMatchObject({
+      how: 'only',
+      kind: 'moss_image_edit_lora',
+      model: depthEdit,
+    });
+    expect(resolve(layer('pose'), 'moss-image', installed).model).toBe(poseEdit);
+    // A style LoRA cannot be told from an edit LoRA, so it stays a direct pick, never an automatic one.
+    expect(resolve(layer('edges'), 'moss-image', installed)).toMatchObject({
+      model: null,
+      unresolved: 'no_model_for_type',
+      usable: installed,
+    });
+    expect(resolve(layer('depth'), null, installed)).toMatchObject({ model: null, usable: [] });
+  });
 });
 
 describe('resolveControlModel model lists and family match', () => {

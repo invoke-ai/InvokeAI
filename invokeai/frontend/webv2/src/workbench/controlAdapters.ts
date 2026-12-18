@@ -32,6 +32,14 @@ export const CONTROL_ADAPTER_DEFAULTS: Readonly<
     model: null,
     weight: 0.75,
   },
+  // The edit LoRA trains at 1; 0 turns it off.
+  moss_image_edit_lora: {
+    beginEndStepPct: [0, 1],
+    controlMode: null,
+    kind: 'moss_image_edit_lora',
+    model: null,
+    weight: 1,
+  },
   // The Fun-ControlNet-Union's recommended 0.70–0.95 context scale, centred. An InstantX union on Qwen Image 2512 wants
   // about 1.5–2.0, which the user sets.
   qwen_image_control: {
@@ -61,15 +69,16 @@ export const CONTROL_ADAPTER_DEFAULTS: Readonly<
 export const CONTROL_KIND_BASE: Readonly<Partial<Record<CanvasControlAdapterContract['kind'], string>>> = {
   anima_lllite: 'anima',
   flux2_control: 'flux2',
+  moss_image_edit_lora: 'moss-image',
   qwen_image_control: 'qwen-image',
   z_image_control: 'z-image',
 };
 
-/** The kind a `controlnet` model runs as on `base`: the base's own kind, otherwise plain ControlNet. */
-const getControlNetKindForBase = (base: string | null | undefined): CanvasControlAdapterContract['kind'] =>
+/** The base's own kind, if it has one. */
+const getBaseControlKind = (base: string | null | undefined): CanvasControlAdapterContract['kind'] | undefined =>
   (Object.keys(CONTROL_KIND_BASE) as CanvasControlAdapterContract['kind'][]).find(
     (kind) => CONTROL_KIND_BASE[kind] === base
-  ) ?? 'controlnet';
+  );
 
 /**
  * The adapter kind a new control layer starts with for a main-model base: a base's own kind, otherwise ControlNet,
@@ -77,11 +86,12 @@ const getControlNetKindForBase = (base: string | null | undefined): CanvasContro
  * model changes; validation reports a mismatch.
  */
 export const getDefaultControlAdapterKind = (base: string | null | undefined): CanvasControlAdapterContract['kind'] =>
-  base === 'krea-2' ? 'control_lora' : getControlNetKindForBase(base);
+  base === 'krea-2' ? 'control_lora' : (getBaseControlKind(base) ?? 'controlnet');
 
 /**
- * The adapter kind a control model runs as on its own base: T2I-Adapter and Control LoRA by type, a `controlnet` model
- * as its base's own kind (Z-Image, Qwen-Image, FLUX.2, Anima LLLite) or plain ControlNet. Null for other types.
+ * The adapter kind a control model runs as on its own base: T2I-Adapter and Control LoRA by type, a MOSS-Image `lora`
+ * as its edit LoRA, a `controlnet` model as its base's own kind (Z-Image, Qwen-Image, FLUX.2, Anima LLLite) or plain
+ * ControlNet. Null for other types.
  */
 export const deriveControlKind = (model: {
   type: string;
@@ -90,7 +100,15 @@ export const deriveControlKind = (model: {
   if (model.type === 't2i_adapter' || model.type === 'control_lora') {
     return model.type;
   }
-  return model.type === 'controlnet' ? getControlNetKindForBase(model.base) : null;
+  // An edit LoRA installs as an ordinary LoRA, indistinguishable from a style LoRA.
+  if (model.type === 'lora') {
+    return model.base === 'moss-image' ? 'moss_image_edit_lora' : null;
+  }
+  if (model.type !== 'controlnet') {
+    return null;
+  }
+  const baseKind = getBaseControlKind(model.base);
+  return baseKind && baseKind !== 'moss_image_edit_lora' ? baseKind : 'controlnet';
 };
 
 /** A fresh copy of the default adapter for `base`, carrying `model`. */

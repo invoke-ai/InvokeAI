@@ -70,6 +70,7 @@ describe('loadCanvasState', () => {
       { beginEndStepPct: [0, 0.8], controlMode: null, kind: 'anima_lllite', model: 'anima-sketch', weight: 1.2 },
       { beginEndStepPct: [0, 1], controlMode: null, kind: 'qwen_image_control', model: 'qwen-union', weight: 0.85 },
       { beginEndStepPct: [0.1, 0.9], controlMode: null, kind: 'flux2_control', model: 'flux2-union', weight: 0 },
+      { beginEndStepPct: [0, 0.6], controlMode: null, kind: 'moss_image_edit_lora', model: 'moss-depth', weight: 1 },
     ] as const;
     const layers = adapters.map((adapter, index) => ({
       ...createControlLayer({ id: `control-${index}`, name: `Control ${index}` }),

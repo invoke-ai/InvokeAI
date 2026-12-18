@@ -83,22 +83,32 @@ def load_bundled_qwen3_vl_preprocessor_config_dict() -> dict[str, Any]:
     return config_dict
 
 
+def build_qwen3_vl_image_processor() -> Any:
+    """The release's image processor: reference images to patches and their ``image_grid_thw``.
+
+    Built from the vendored release config, never from a bare constructor -- transformers' class defaults (patch
+    14, CLIP mean/std, a 1,003,520-pixel cap) are Qwen2-VL's, not Qwen3-VL's. transformers 5.10 has no separate
+    fast class; `Qwen2VLImageProcessor` is the torchvision one the release's ``Qwen2VLImageProcessorFast``
+    resolves to. Qwen3.5-9B's processor is the same (see `invokeai.backend.qwen3_5.qwen3_5_vl`).
+    """
+    from transformers.models.qwen2_vl.image_processing_qwen2_vl import Qwen2VLImageProcessor
+
+    return Qwen2VLImageProcessor.from_dict(load_bundled_qwen3_vl_preprocessor_config_dict())
+
+
 def build_qwen3_vl_processor(tokenizer: PreTrainedTokenizerBase) -> Any:
     """Wrap `tokenizer` in the Qwen3-VL processor that turns reference images into patches and image-pad runs.
 
     Built in code because neither container can supply one: a single-file encoder ships weights only, and
-    the Krea-2 pipeline folder ships a tokenizer but no processor config. The image processor comes from the
-    vendored release config, never from a bare constructor -- transformers' class defaults (patch 14,
-    CLIP mean/std, a 1,003,520-pixel cap) are Qwen2-VL's, not Qwen3-VL's. transformers 5.10 has no separate
-    fast class; `Qwen2VLImageProcessor` is the torchvision one the release's ``Qwen2VLImageProcessorFast``
-    resolves to. The processor refuses to be built without a video processor, so a default one is given;
-    it is never used.
+    the Krea-2 pipeline folder ships a tokenizer but no processor config. The image processor is
+    `build_qwen3_vl_image_processor`'s. The processor refuses to be built without a video processor, so a
+    default one is given; it is never used.
     """
     from transformers import Qwen3VLProcessor
-    from transformers.models.qwen2_vl.image_processing_qwen2_vl import Qwen2VLImageProcessor
     from transformers.models.qwen3_vl.video_processing_qwen3_vl import Qwen3VLVideoProcessor
 
-    image_processor = Qwen2VLImageProcessor.from_dict(load_bundled_qwen3_vl_preprocessor_config_dict())
     return Qwen3VLProcessor(
-        image_processor=image_processor, tokenizer=tokenizer, video_processor=Qwen3VLVideoProcessor()
+        image_processor=build_qwen3_vl_image_processor(),
+        tokenizer=tokenizer,
+        video_processor=Qwen3VLVideoProcessor(),
     )

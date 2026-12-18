@@ -198,6 +198,8 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
         match submodel_type:
             case SubModelType.TextEncoder:
                 return self._load_text_encoder(config)
+            case SubModelType.VisionEncoder:
+                return self._load_vision_encoder(config)
             case SubModelType.Tokenizer:
                 from invokeai.backend.qwen3_5.qwen3_5_encoder import load_bundled_qwen3_5_tokenizer
 
@@ -205,7 +207,41 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
                 return load_bundled_qwen3_5_tokenizer()
 
         raise ValueError(
-            f"Only TextEncoder and Tokenizer submodels are supported. Received: {submodel_type.value if submodel_type else 'None'}"
+            "Only TextEncoder, VisionEncoder and Tokenizer submodels are supported. "
+            f"Received: {submodel_type.value if submodel_type else 'None'}"
+        )
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.VisionEncoder:
+            from invokeai.backend.model_manager.util.qwen3_vl import qwen3vl_visual_tower_nbytes
+
+            return qwen3vl_visual_tower_nbytes([model_path])
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _load_vision_encoder(self, config: Qwen35Encoder_Checkpoint_Config) -> AnyModel:
+        """The vision tower of a whole `Qwen3_5ForConditionalGeneration` export, for MOSS-Image edit references.
+
+        Text-only exports carry none and are refused by name; only the 9B has a vendored vision config.
+        """
+        from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5VisionModel
+
+        from invokeai.backend.model_manager.load.model_loaders.krea2 import _load_qwen3vl_visual_tower
+        from invokeai.backend.qwen3_5.qwen3_5_vl import QWEN3_5_VL_VARIANTS, qwen3_5_vl_config
+
+        if config.variant not in QWEN3_5_VL_VARIANTS:
+            raise ValueError(
+                f"'{config.name}' is a Qwen3.5 {config.variant.value} encoder; reference images need the 9B's "
+                "vision tower."
+            )
+        return _load_qwen3vl_visual_tower(
+            [Path(config.path)],
+            qwen3_5_vl_config(config.variant).vision_config,
+            TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device()),
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            tower_class=Qwen3_5VisionModel,
+            what="Qwen3.5 vision tower",
         )
 
     def _load_text_encoder(self, config: Qwen35Encoder_Checkpoint_Config) -> AnyModel:

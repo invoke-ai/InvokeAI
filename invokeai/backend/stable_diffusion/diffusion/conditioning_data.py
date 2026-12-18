@@ -362,10 +362,19 @@ class MossImageConditioningInfo:
     """MOSS-Image text conditioning: Qwen3.5-9B's last hidden state, after its final norm, for one unpadded prompt."""
 
     prompt_embeds: torch.Tensor
-    """Shape: (seq_len, 4096)."""
+    """Shape: (seq_len, 4096). With reference images, the prompt read after them by the vision tower."""
+
+    num_reference_images: int = 0
+    """Reference images the vision tower read ahead of the prompt, for an edit LoRA."""
+
+    text_only_embeds: torch.Tensor | None = None
+    """The prompt encoded without its reference images, set only with them: the denoise conditions on it wherever the
+    edit LoRA is not active. Shape: (seq_len', 4096)."""
 
     def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
         self.prompt_embeds = self.prompt_embeds.to(device=device, dtype=dtype)
+        if self.text_only_embeds is not None:
+            self.text_only_embeds = self.text_only_embeds.to(device=device, dtype=dtype)
         return self
 
 

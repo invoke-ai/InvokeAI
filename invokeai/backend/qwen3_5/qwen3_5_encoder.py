@@ -121,6 +121,9 @@ class Qwen35Encoder(nn.Module):
         input_ids: torch.Tensor,
         layer_indices: tuple[int, ...],
         last_layer_attention_only: bool = False,
+        *,
+        inputs_embeds: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
     ) -> list[torch.Tensor]:
         """Run the stack up to `max(layer_indices)` and return those layers' outputs, in order.
 
@@ -129,6 +132,10 @@ class Qwen35Encoder(nn.Module):
             layer_indices: Zero-based decoder layers whose output to return.
             last_layer_attention_only: Run the deepest requested layer without its MLP sub-block and
                 return its post-attention residual. What Anima-3.8B's encoder checkpoint computes.
+            inputs_embeds: The embedded prompt, replacing `embed_tokens(input_ids)`: how a caller places vision
+                tower outputs at the image tokens. Shape: (batch, seq_len, hidden_size).
+            position_ids: The three mRoPE axes' positions, which differ from the token index around images.
+                Shape: (3, batch, seq_len). Without, every axis reads the token index.
 
         Returns:
             One tensor of shape (batch, seq_len, hidden_size) per entry of `layer_indices`.
@@ -139,10 +146,12 @@ class Qwen35Encoder(nn.Module):
         if last >= len(self.layers):
             raise ValueError(f"Layer {last} requested from a {len(self.layers)}-layer Qwen3.5 model")
 
-        hidden_states = self.embed_tokens(input_ids)
-        position_ids = torch.arange(input_ids.shape[1], device=input_ids.device).unsqueeze(0)
-        # Text-only: the three mRoPE axes share one position, which reduces to plain 1-D RoPE.
-        position_embeddings = self.rotary_emb(hidden_states, position_ids.unsqueeze(0).expand(3, -1, -1))
+        hidden_states = self.embed_tokens(input_ids) if inputs_embeds is None else inputs_embeds
+        if position_ids is None:
+            text_positions = torch.arange(input_ids.shape[1], device=input_ids.device).unsqueeze(0)
+            # Text-only: the three mRoPE axes share one position, which reduces to plain 1-D RoPE.
+            position_ids = text_positions.unsqueeze(0).expand(3, -1, -1)
+        position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
         outputs: dict[int, torch.Tensor] = {}
         for index in range(last + 1):
@@ -158,18 +167,27 @@ class Qwen35Encoder(nn.Module):
         return [outputs[index] for index in layer_indices]
 
     @torch.no_grad()
-    def last_hidden_state(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Run every layer and apply the final norm: `Qwen3_5Model`'s `last_hidden_state` for a text-only prompt.
+    def last_hidden_state(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        inputs_embeds: torch.Tensor | None = None,
+        position_ids: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Run every layer and apply the final norm: `Qwen3_5Model`'s `last_hidden_state`.
 
         Args:
             input_ids: Token IDs, unpadded. Shape: (batch, seq_len).
+            inputs_embeds, position_ids: As for `forward`, for a prompt with images.
 
         Returns:
             Shape (batch, seq_len, hidden_size).
         """
         if self.norm is None:
             raise ValueError("This Qwen3.5 encoder was built without its final norm.")
-        (hidden_states,) = self(input_ids, (len(self.layers) - 1,))
+        (hidden_states,) = self(
+            input_ids, (len(self.layers) - 1,), inputs_embeds=inputs_embeds, position_ids=position_ids
+        )
         return self.norm(hidden_states)
 
     @staticmethod

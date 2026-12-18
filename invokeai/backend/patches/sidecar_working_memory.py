@@ -145,6 +145,7 @@ def lora_sidecar_bytes(
     rows: int,
     per_sample_rows: Mapping[str, int],
     dtype: torch.dtype,
+    force_sidecar: bool = False,
 ) -> int:
     """Room the LoRA `patches` need on `transformer` while it samples in `dtype`, beside the activations.
 
@@ -168,7 +169,8 @@ def lora_sidecar_bytes(
     the patcher wraps any layer partial loading leaves on the CPU, and that sidecar copies its tensors to the device
     for each forward; which layers stay on the CPU is unknown before the transformer is locked, so one module's worth
     is reserved: the largest of its tensors plus its update. Only layers keyed `prefix` + module path are counted, and
-    only on modules `transformer` has: the patcher skips the others.
+    only on modules `transformer` has: the patcher skips the others. `force_sidecar` prices patches the patcher is told
+    to run as sidecars whatever the format (`force_sidecar_patching`).
     """
     patches = list(patches)
     if not patches:
@@ -189,6 +191,6 @@ def lora_sidecar_bytes(
         module = modules[path]
         elements[path] = sum(_elements(layer) for layer in layers)
         updates[path] = sidecar_module_update_bytes(module, layers, rows=per_sample_rows.get(path, rows), dtype=dtype)
-    if requires_sidecar_patching(transformer, model_format) or count_fp8_weights(transformer):
+    if force_sidecar or requires_sidecar_patching(transformer, model_format) or count_fp8_weights(transformer):
         return sum(elements.values()) * dtype.itemsize + max(updates.values(), default=0)
     return max((elements[path] * dtype.itemsize + updates[path] for path in elements), default=0)

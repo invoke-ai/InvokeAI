@@ -39,6 +39,19 @@ class CustomModuleMixin:
         """Clear all patches from the module."""
         self._patches_and_weights = []
 
+    def remove_patches(self, patches: list[BaseLayerPatch]):
+        """Remove one application of each given patch (matched by identity), keeping every other patch.
+
+        A patching scope nested inside another removes only what it added, so the outer scope's patches stay.
+        """
+        remaining = list(self._patches_and_weights)
+        for patch in patches:
+            for index in range(len(remaining) - 1, -1, -1):
+                if remaining[index][0] is patch:
+                    del remaining[index]
+                    break
+        self._patches_and_weights = remaining
+
     def get_num_patches(self) -> int:
         """Get the number of patches in the module."""
         return len(self._patches_and_weights)

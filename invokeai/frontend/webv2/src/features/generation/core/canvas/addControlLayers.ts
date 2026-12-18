@@ -96,6 +96,8 @@ export interface AddControlLayersOptions {
   /** The family's latent space and denoise size; a Krea-2 Control LoRA encodes its control image with them. */
   latents: FamilyLatentSpace | null;
   denoiseSize: FamilyGraph['denoiseSize'];
+  /** The prompt encoders a MOSS-Image edit LoRA's reference also feeds (see `FamilyGraph.referenceEncoders`). */
+  referenceEncoders?: FamilyGraph['referenceEncoders'];
 }
 
 /**
@@ -174,6 +176,44 @@ const addKrea2ControlLora = (
 };
 
 /**
+ * A MOSS-Image edit LoRA reads its reference twice: as latents beside the image, encoded at exactly the denoise size
+ * (a smaller reference leaves the image's edges uncontrolled), and as a picture every prompt encoder reads.
+ */
+const addMossImageEditLora = (
+  graph: BackendGraphContract,
+  denoise: BackendInvocationContract,
+  layer: ControlLayerGraphInput,
+  latents: FamilyLatentSpace | null,
+  size: FamilyGraph['denoiseSize'],
+  referenceEncoders: FamilyGraph['referenceEncoders']
+): void => {
+  // `moss_image_denoise` turns a weight-0 edit LoRA off, so encoding and reading the reference would be wasted work.
+  if (layer.weight === 0) {
+    return;
+  }
+  if (!latents || !referenceEncoders?.length) {
+    throw new Error('A MOSS-Image edit LoRA needs the graph VAE and prompt encoders to read its reference.');
+  }
+  const referenceImages = [{ image_name: layer.imageName }];
+  const node = addNode(graph, {
+    begin_step_percent: layer.beginEndStepPct[0],
+    end_step_percent: layer.beginEndStepPct[1],
+    height: size.height,
+    id: `moss_image_edit_lora_${layer.id}`,
+    lora: layer.model,
+    reference_images: referenceImages,
+    type: 'moss_image_edit_lora',
+    weight: layer.weight,
+    width: size.width,
+  });
+  addEdge(graph, latents.vae.node, latents.vae.field, node, 'vae');
+  addEdge(graph, node, 'edit_lora', denoise, 'edit_lora');
+  for (const encoder of referenceEncoders) {
+    encoder.reference_images = referenceImages;
+  }
+};
+
+/**
  * The one collector every Anima ControlNet-LLLite adapter joins. `anima_denoise.control_lllite` takes one field or a
  * list, and the denoiser applies each model once, so control layers and the canvas inpaint adapter share it.
  */
@@ -194,7 +234,7 @@ const controlNetNodeType = (base: string): string => (base === 'flux' ? 'flux_co
 
 /** Validate defensively through the shared policy before graph wiring. */
 export const addControlLayers = (graph: BackendGraphContract, options: AddControlLayersOptions): void => {
-  const { base, denoise, denoiseSize, inpaint, latents, layers, modelVariant } = options;
+  const { base, denoise, denoiseSize, inpaint, latents, layers, modelVariant, referenceEncoders } = options;
 
   let controlNetCollector: BackendInvocationContract | null = null;
   let t2iAdapterCollector: BackendInvocationContract | null = null;
@@ -282,6 +322,8 @@ export const addControlLayers = (graph: BackendGraphContract, options: AddContro
       addEdge(graph, node, 'control', getOrAddLliteCollector(graph, denoise), 'item');
     } else if (layer.kind === 'qwen_image_control' || layer.kind === 'flux2_control') {
       addFunUnionControl(graph, denoise, layer, layer.kind, inpaint);
+    } else if (layer.kind === 'moss_image_edit_lora') {
+      addMossImageEditLora(graph, denoise, layer, latents, denoiseSize, referenceEncoders);
     } else {
       const node = addNode(graph, {
         begin_step_percent: layer.beginEndStepPct[0],

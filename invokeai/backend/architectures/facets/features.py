@@ -28,6 +28,7 @@ ControlKind = Literal[
     "anima_lllite",
     "qwen_image_control",
     "flux2_control",
+    "moss_image_edit_lora",
 ]
 """A kind is what a control layer's model is, and webv2 compiles each kind to a graph node. A control design of one
 architecture is its own kind -- the Z-Image, Qwen-Image and FLUX.2 Fun branches are the same design and still three

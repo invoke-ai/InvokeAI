@@ -258,7 +258,8 @@ export interface CanvasControlAdapterContract {
     | 'z_image_control'
     | 'anima_lllite'
     | 'qwen_image_control'
-    | 'flux2_control';
+    | 'flux2_control'
+    | 'moss_image_edit_lora';
   model: string | null;
   weight: number;
   beginEndStepPct: [number, number];

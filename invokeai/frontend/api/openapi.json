@@ -22808,7 +22808,8 @@
                 "z_image_control",
                 "anima_lllite",
                 "qwen_image_control",
-                "flux2_control"
+                "flux2_control",
+                "moss_image_edit_lora"
               ]
             },
             "type": "array",
@@ -49681,6 +49682,9 @@
                   "$ref": "#/components/schemas/MossImageDenoiseInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/MossImageEditLoRAInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/MossImageLayoutPromptInvocation"
                 },
                 {
@@ -50447,6 +50451,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/MossImageConditioningOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/MossImageEditLoRAOutput"
                 },
                 {
                   "$ref": "#/components/schemas/MossImageLoRALoaderOutput"
@@ -60673,6 +60680,9 @@
                 "$ref": "#/components/schemas/MossImageDenoiseInvocation"
               },
               {
+                "$ref": "#/components/schemas/MossImageEditLoRAInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/MossImageLayoutPromptInvocation"
               },
               {
@@ -61435,6 +61445,9 @@
               },
               {
                 "$ref": "#/components/schemas/MossImageConditioningOutput"
+              },
+              {
+                "$ref": "#/components/schemas/MossImageEditLoRAOutput"
               },
               {
                 "$ref": "#/components/schemas/MossImageLoRALoaderOutput"
@@ -62457,6 +62470,9 @@
               },
               {
                 "$ref": "#/components/schemas/MossImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MossImageEditLoRAInvocation"
               },
               {
                 "$ref": "#/components/schemas/MossImageLayoutPromptInvocation"
@@ -63709,6 +63725,9 @@
           "moss_image_denoise": {
             "$ref": "#/components/schemas/LatentsMetaOutput"
           },
+          "moss_image_edit_lora": {
+            "$ref": "#/components/schemas/MossImageEditLoRAOutput"
+          },
           "moss_image_layout_prompt": {
             "$ref": "#/components/schemas/StringOutput"
           },
@@ -64334,6 +64353,7 @@
           "mlsd_detection",
           "model_identifier",
           "moss_image_denoise",
+          "moss_image_edit_lora",
           "moss_image_layout_prompt",
           "moss_image_lora_collection_loader",
           "moss_image_lora_loader",
@@ -65320,6 +65340,9 @@
               },
               {
                 "$ref": "#/components/schemas/MossImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MossImageEditLoRAInvocation"
               },
               {
                 "$ref": "#/components/schemas/MossImageLayoutPromptInvocation"
@@ -66673,6 +66696,9 @@
               },
               {
                 "$ref": "#/components/schemas/MossImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MossImageEditLoRAInvocation"
               },
               {
                 "$ref": "#/components/schemas/MossImageLayoutPromptInvocation"
@@ -104683,7 +104709,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "prototype",
-        "description": "Run the MOSS-Image denoising loop.\n\nTakes and returns latents in the FLUX.2 VAE's raw layout, so the FLUX.2 VAE encode and decode nodes work on either\nside. The schedule is the model's own shifted Euler schedule; with CFG the negative branch skips the transformer\nblocks in `uncond_skip_layers`, as the reference pipeline does. The transformer's LoRAs apply to both branches: merged\ninto the weights where the build allows it, beside them as sidecars on GGUF, int8 and FP8 Storage builds.",
+        "description": "Run the MOSS-Image denoising loop.\n\nTakes and returns latents in the FLUX.2 VAE's raw layout, so the FLUX.2 VAE encode and decode nodes work on either\nside. The schedule is the model's own shifted Euler schedule; with CFG the negative branch skips the transformer\nblocks in `uncond_skip_layers`, as the reference pipeline does. The transformer's LoRAs apply to both branches: merged\ninto the weights where the build allows it, beside them as sidecars on GGUF, int8 and FP8 Storage builds.\n\nAn edit LoRA conditions both branches on its references, and applies as a sidecar beside the other LoRAs, only on\nthe steps between its begin and end percentages; the prompts must be encoded with the same references. Every\nother step runs without the edit LoRA, on the prompts encoded without the references. The schedule runs on\nunchanged across those boundaries. At weight 0 the edit is off.",
         "node_pack": "invokeai",
         "properties": {
           "metadata": {
@@ -104913,6 +104939,23 @@
             "title": "Uncond Skip Layers",
             "type": "array"
           },
+          "edit_lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MossImageEditLoRAField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An edit LoRA and the references it conditions on, from 'Edit LoRA - MOSS-Image'.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Edit LoRA"
+          },
           "type": {
             "const": "moss_image_denoise",
             "default": "moss_image_denoise",
@@ -104925,10 +104968,269 @@
         "tags": ["image", "moss_image", "moss-image"],
         "title": "Denoise - MOSS-Image",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
+      },
+      "MossImageEditLoRAField": {
+        "description": "A MOSS-Image edit LoRA at its control strength, the reference latents it conditions on and when it applies.",
+        "properties": {
+          "lora": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "Info to load lora model"
+          },
+          "weight": {
+            "description": "Weight to apply to lora model",
+            "title": "Weight",
+            "type": "number"
+          },
+          "reference_latents": {
+            "description": "FLUX.2 VAE latents of the references, in the order the prompt encoder read them.",
+            "items": {
+              "$ref": "#/components/schemas/LatentsField"
+            },
+            "title": "Reference Latents",
+            "type": "array"
+          },
+          "begin_step_percent": {
+            "description": "When the edit LoRA and its references start to apply, as a fraction of this denoise's steps.",
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Begin Step Percent",
+            "type": "number"
+          },
+          "end_step_percent": {
+            "description": "When the edit LoRA and its references stop applying, as a fraction of this denoise's steps.",
+            "maximum": 1,
+            "minimum": 0,
+            "title": "End Step Percent",
+            "type": "number"
+          },
+          "reference_kv_cache": {
+            "description": "References attend only to each other, and their keys and values are computed once and reused every step (ai-toolkit's kv_cache, which thedeoxen's LoRAs were trained with). Off: the references join the sequence and attend to the image and prompt too. Match the setting the LoRA was trained with.",
+            "title": "Reference Kv Cache",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "lora",
+          "weight",
+          "reference_latents",
+          "begin_step_percent",
+          "end_step_percent",
+          "reference_kv_cache"
+        ],
+        "title": "MossImageEditLoRAField",
+        "type": "object"
+      },
+      "MossImageEditLoRAInvocation": {
+        "category": "conditioning",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Condition a MOSS-Image generation on reference images through an ai-toolkit edit LoRA (e.g. depth or pose).\n\nThe references go to the transformer as clean latents beside the image. The LoRA and the references apply\ntogether, only between the begin and end percentages; the rest of the denoise runs without either. Give the\npositive and negative prompt encoders the same reference images, in the same order.\n\nWith width and height set, every reference is stretched to that size; set them to the denoise size, as a\nreference smaller than the image leaves its edges uncontrolled. Unset, each reference is scaled down to at most\none megapixel, aspect kept, as ai-toolkit trains.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRA model to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Edit LoRA",
+            "ui_model_base": ["moss-image"],
+            "ui_model_type": ["lora"]
+          },
+          "weight": {
+            "default": 1.0,
+            "description": "Control strength: the edit LoRA's weight. 0 turns the edit off, references included.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "Weight",
+            "type": "number"
+          },
+          "reference_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImageField"
+                },
+                "maxItems": 3,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The reference images (e.g. a depth map or pose), in the order the prompt encoders read them.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Reference Images"
+          },
+          "vae": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VAEField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The FLUX.2 VAE the references are encoded with.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true,
+            "title": "VAE"
+          },
+          "begin_step_percent": {
+            "default": 0.0,
+            "description": "When the edit LoRA and its references start to apply, as a fraction of this denoise's steps.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1,
+            "minimum": 0,
+            "orig_default": 0.0,
+            "orig_required": false,
+            "title": "Begin Step Percent",
+            "type": "number"
+          },
+          "end_step_percent": {
+            "default": 1.0,
+            "description": "When the edit LoRA and its references stop applying, as a fraction of this denoise's steps.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1,
+            "minimum": 0,
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "End Step Percent",
+            "type": "number"
+          },
+          "reference_kv_cache": {
+            "default": true,
+            "description": "References attend only to each other, and their keys and values are computed once and reused every step (ai-toolkit's kv_cache, which thedeoxen's LoRAs were trained with). Off: the references join the sequence and attend to the image and prompt too. Match the setting the LoRA was trained with.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": true,
+            "orig_required": false,
+            "title": "Reference KV Cache",
+            "type": "boolean"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "minimum": 16,
+                "multipleOf": 16,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Width every reference is resized to, aspect not kept; set with height, to the denoise width. Unset: each reference is scaled down to at most one megapixel, aspect kept.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "minimum": 16,
+                "multipleOf": 16,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Height every reference is resized to, aspect not kept; set with width, to the denoise height. Unset: each reference is scaled down to at most one megapixel, aspect kept.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Height"
+          },
+          "type": {
+            "const": "moss_image_edit_lora",
+            "default": "moss_image_edit_lora",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["lora", "edit", "control", "reference", "moss_image", "moss-image"],
+        "title": "Edit LoRA - MOSS-Image",
+        "type": "object",
+        "version": "1.1.0",
+        "output": {
+          "$ref": "#/components/schemas/MossImageEditLoRAOutput"
+        }
+      },
+      "MossImageEditLoRAOutput": {
+        "class": "output",
+        "description": "MOSS-Image edit LoRA output.",
+        "properties": {
+          "edit_lora": {
+            "$ref": "#/components/schemas/MossImageEditLoRAField",
+            "description": "MOSS-Image edit LoRA",
+            "field_kind": "output",
+            "title": "Edit LoRA",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "moss_image_edit_lora_output",
+            "default": "moss_image_edit_lora_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "edit_lora", "type", "type"],
+        "title": "MossImageEditLoRAOutput",
+        "type": "object"
       },
       "MossImageLayoutPromptInvocation": {
         "category": "conditioning",
@@ -105419,7 +105721,7 @@
         "category": "conditioning",
         "class": "invocation",
         "classification": "prototype",
-        "description": "Encodes a prompt for MOSS-Image with its Qwen3.5-9B text encoder.\n\nThe prompt is the user turn of a chat, read after the encoder's final norm, as the reference pipeline encodes it.\nNatural language, tag sequences and MOSS layout JSON all go in as they are.",
+        "description": "Encodes a prompt for MOSS-Image with its Qwen3.5-9B text encoder.\n\nThe prompt is the user turn of a chat, read after the encoder's final norm, as the reference pipeline encodes it.\nNatural language, tag sequences and MOSS layout JSON all go in as they are.\n\nReference images condition an ai-toolkit MOSS-Image edit LoRA (see the MOSS-Image Edit LoRA node): Qwen3.5's\nvision tower reads them ahead of the prompt, as the LoRA was trained. Give the negative prompt the same images.\nThe prompt is also encoded without them, for the steps the edit LoRA is not active on.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -105479,6 +105781,20 @@
             "orig_required": true,
             "title": "Qwen3.5 Encoder"
           },
+          "reference_images": {
+            "default": [],
+            "description": "Up to three reference images for an edit LoRA, read by Qwen3.5's vision tower in this order (Picture 1, 2, 3). Give the negative prompt the same images, in the same order.",
+            "field_kind": "input",
+            "input": "any",
+            "items": {
+              "$ref": "#/components/schemas/ImageField"
+            },
+            "maxItems": 3,
+            "orig_default": [],
+            "orig_required": false,
+            "title": "Reference Images",
+            "type": "array"
+          },
           "type": {
             "const": "moss_image_text_encoder",
             "default": "moss_image_text_encoder",
@@ -105491,7 +105807,7 @@
         "tags": ["prompt", "conditioning", "moss_image", "moss-image"],
         "title": "Prompt - MOSS-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MossImageConditioningOutput"
         }

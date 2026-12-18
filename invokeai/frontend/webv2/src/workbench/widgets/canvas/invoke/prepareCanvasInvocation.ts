@@ -131,6 +131,7 @@ export const runCanvasInvocation = async (deps: RunCanvasInvocationDeps): Promis
     const judge = createCanvasInputJudge({
       cfgScale: settings.cfgScale,
       controlModelMemory: deps.controlModelMemory,
+      loras: settings.loras,
       model,
       models: deps.models,
     });

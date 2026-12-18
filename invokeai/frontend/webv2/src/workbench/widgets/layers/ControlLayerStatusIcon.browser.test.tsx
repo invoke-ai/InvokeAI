@@ -32,7 +32,10 @@ vi.mock('@features/models', async (importOriginal) => ({
   useModelsSelector: (selector: (snapshot: { models: typeof catalog.models }) => unknown) =>
     selector({ models: catalog.models }),
 }));
-vi.mock('./useSelectedMainModel', () => ({ useSelectedMainModel: () => catalog.mainModel }));
+vi.mock('./useSelectedMainModel', () => ({
+  useEnabledLoraKeys: () => new Set(),
+  useSelectedMainModel: () => catalog.mainModel,
+}));
 
 const getArchitectureCapabilities = vi.fn<() => Promise<ArchitectureCapabilitiesRow[]>>();
 vi.mock('@features/models/data/architectureCapabilitiesApi', () => ({

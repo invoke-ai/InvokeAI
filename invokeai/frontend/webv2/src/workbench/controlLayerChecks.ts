@@ -13,8 +13,11 @@ import { hasControlLayerContent } from '@workbench/canvasLayerContent';
 
 import { resolveControlModel, type ControlModelMemory, type ControlModelResolution } from './controlModelResolution';
 
-/** Everything that can hold a control layer back: a validation reason, or a map detection has not caught up with. */
-export type ControlLayerIssueCode = ControlValidationReason | 'detection_pending';
+/**
+ * Everything that can hold a control layer back: a validation reason, a map detection has not caught up with, or a
+ * MOSS-Image edit LoRA the generation also enables as an ordinary LoRA, which the MOSS-Image denoise refuses.
+ */
+export type ControlLayerIssueCode = ControlValidationReason | 'detection_pending' | 'moss_image_edit_lora_in_loras';
 
 /** A control layer that blocks generation; the shell words it from the locale (see `controlLayerMessages`). */
 export interface ControlLayerIssue {
@@ -23,10 +26,14 @@ export interface ControlLayerIssue {
   layerName: string;
 }
 
-/** What model resolution needs beyond the layer: remembered picks and the kinds the main model's base runs. */
+/**
+ * What checking needs beyond the layer: remembered picks, the kinds the main model's base runs, and the keys of the
+ * LoRAs the generation enables.
+ */
 export interface ControlLayerCheckContext {
   remembered: ControlModelMemory;
   supportsKind: (kind: ControlAdapterKind) => boolean;
+  enabledLoraKeys: ReadonlySet<string>;
 }
 
 /**
@@ -36,8 +43,10 @@ export interface ControlLayerCheckContext {
  */
 export const createControlLayerCheckContext = (
   base: string | null,
-  remembered: ControlModelMemory = {}
+  remembered: ControlModelMemory = {},
+  enabledLoraKeys: ReadonlySet<string> = new Set()
 ): ControlLayerCheckContext => ({
+  enabledLoraKeys,
   remembered,
   supportsKind: (kind) => base === null || !hasArchitectureCapabilities() || isControlKindSupportedForBase(base, kind),
 });
@@ -70,6 +79,11 @@ export const createControlLayerSequence = (
     });
     // A layer with no type and no model keeps its reason for the panel but is skipped; having no model, it never
     // passes, so it never claims a per-generation slot.
+    const inLoras =
+      resolution.kind === 'moss_image_edit_lora' &&
+      layer.adapter.weight !== 0 &&
+      resolution.model !== null &&
+      context.enabledLoraKeys.has(resolution.model.key);
     const reason =
       validate({
         adapterModel: resolution.model,
@@ -77,7 +91,9 @@ export const createControlLayerSequence = (
         kind: resolution.kind,
         unresolvedModel: resolution.unresolved,
         weight: layer.adapter.weight,
-      }) ?? (needsControlDetection(layer) ? 'detection_pending' : null);
+      }) ??
+      (inLoras ? 'moss_image_edit_lora_in_loras' : null) ??
+      (needsControlDetection(layer) ? 'detection_pending' : null);
     return { reason, resolution, skip: resolution.unresolved === 'missing_type' };
   };
 };
@@ -115,7 +131,7 @@ export const describeControlLayer = (
     earlier?: readonly CanvasControlLayerContract[];
   }
 ): { resolution: ControlModelResolution; map: ControlMapState; reason: ControlLayerIssueCode | null } => {
-  const context = { remembered: ctx.remembered, supportsKind: ctx.supportsKind };
+  const context = { enabledLoraKeys: ctx.enabledLoraKeys, remembered: ctx.remembered, supportsKind: ctx.supportsKind };
   let judgement: { resolution: ControlModelResolution; reason: ControlLayerIssueCode | null };
   if (!ctx.mainModel) {
     const resolution = resolveControlModel({ ...context, base: null, layer, models: ctx.models });

@@ -55,7 +55,7 @@ vi.mock('@workbench/canvas-operations/backend/canvasImages', async (importOrigin
     return Promise.resolve({ height: 32, imageName: 'bbox.png', width: 32 });
   },
 }));
-vi.mock('./useSelectedMainModel', () => ({ useSelectedMainModel: () => null }));
+vi.mock('./useSelectedMainModel', () => ({ useEnabledLoraKeys: () => new Set(), useSelectedMainModel: () => null }));
 vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectId: () => 'test-project',
   useOptionalWorkbenchCommands: () => null,

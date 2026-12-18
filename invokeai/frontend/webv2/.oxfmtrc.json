@@ -12,6 +12,7 @@
     "src/features/generation/core/__snapshots__/animaLLLiteCanvasGraphs.json",
     "src/features/generation/core/__snapshots__/externalCanvasGraphs.json",
     "src/features/generation/core/__snapshots__/mossImageLayoutCanvasGraphs.json",
+    "src/features/generation/core/__snapshots__/mossImageEditLoraCanvasGraphs.json",
     "src/features/generation/core/__snapshots__/ideogram4RegionalCanvasGraphs.json",
     "src/features/generation/core/__snapshots__/flux3LayoutCanvasGraphs.json",
     "src/features/video/core/__snapshots__/videoGraphNodeTypes.json",

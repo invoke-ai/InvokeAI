@@ -51,8 +51,9 @@ class LayerPatcher:
         original_weights = (
             shared_original_weights if shared_original_weights is not None else OriginalWeightsStorage(cached_weights)
         )
-        # original_modules are stored for unpatching layers that are wrapped.
-        original_modules: dict[str, torch.nn.Module] = {}
+        # original_modules are stored for unpatching layers that are wrapped, with the sidecar patches this scope added
+        # to each, so that exiting removes only those and keeps the patches of an enclosing scope.
+        original_modules: dict[str, tuple[torch.nn.Module, list[BaseLayerPatch]]] = {}
         # The tensors each sidecar-applied patch held before they were moved onto the device, so the `finally`
         # can put them back. Keyed by identity: one patch object can be applied to many modules, and only its
         # first, pre-move tensors are the ones to restore.
@@ -119,12 +120,12 @@ class LayerPatcher:
                             else:
                                 cur_param.data = weight.to(dtype=cur_param.dtype, device=cur_param.device, copy=True)
 
-                    # Clear patches from all patched modules.
+                    # Remove this scope's sidecar patches from the patched modules.
                     # Note: This logic assumes no nested modules in original_modules.
-                    for orig_module in original_modules.values():
-                        orig_module.clear_patches()
+                    for orig_module, added_patches in original_modules.values():
+                        orig_module.remove_patches(added_patches)
 
-                    # Return every sidecar-applied patch to where it came from. `clear_patches()` only
+                    # Return every sidecar-applied patch to where it came from. Removing a patch only
                     # drops the module's reference; without this the tensors stay on the device, inside
                     # an object the model cache owns and believes is in RAM.
                     LayerPatcher.restore_tensors(patch_placements)
@@ -139,7 +140,7 @@ class LayerPatcher:
         patch: ModelPatchRaw,
         patch_weight: float,
         original_weights: OriginalWeightsStorage,
-        original_modules: dict[str, torch.nn.Module],
+        original_modules: dict[str, tuple[torch.nn.Module, list[BaseLayerPatch]]],
         patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]],
         dtype: torch.dtype,
         force_direct_patching: bool,
@@ -437,7 +438,7 @@ class LayerPatcher:
         module_to_patch_key: str,
         patch: BaseLayerPatch,
         patch_weight: float,
-        original_modules: dict[str, torch.nn.Module],
+        original_modules: dict[str, tuple[torch.nn.Module, list[BaseLayerPatch]]],
         patch_placements: dict[int, tuple[BaseLayerPatch, torch.device, torch.dtype]],
         dtype: torch.dtype,
     ):
@@ -450,7 +451,7 @@ class LayerPatcher:
             first_tensor = next(module_to_patch.buffers())
         device = first_tensor.device
         # Same in-place mutation of the cache's own object as the direct path, but this one had no
-        # counterpart: `clear_patches()` drops the module's reference and leaves the tensors on the
+        # counterpart: removing the patch drops the module's reference and leaves the tensors on the
         # device. The record is RAM-pinned, so `cur_vram_bytes()` reports zero for it and
         # `full_unload_from_vram()` early-returns -- the cache cannot reclaim what it cannot see.
         # Recorded here and restored in the `finally`.
@@ -458,8 +459,7 @@ class LayerPatcher:
             patch_placements.setdefault(id(placement[0]), placement)
         patch.to(device=device, dtype=dtype)
 
-        if module_to_patch_key not in original_modules:
-            original_modules[module_to_patch_key] = module_to_patch
+        original_modules.setdefault(module_to_patch_key, (module_to_patch, []))[1].append(patch)
 
         module_to_patch.add_patch(patch, patch_weight)
 

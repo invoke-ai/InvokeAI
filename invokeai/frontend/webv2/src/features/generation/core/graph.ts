@@ -2164,6 +2164,7 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
     latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null as BackendInvocationContract | null,
     output,
+    referenceEncoders: negCond ? [posCond, negCond] : [posCond],
   };
 };
 

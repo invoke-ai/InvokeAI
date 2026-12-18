@@ -6,6 +6,8 @@ and scheduler, so `GenericDiffusersLoader` cannot resolve them. The transformer 
 
 - `transformer`  -> vendored `MOSSImageTransformer` (bf16)
 - `text_encoder` -> `Qwen35Encoder` (Qwen3.5-9B, language model only; the vision tower stays on disk)
+- `vision_encoder` -> the Qwen3.5 vision tower from `text_encoder/`, its own cache entry, loaded only when a prompt
+  has reference images (edit LoRAs)
 - `tokenizer`    -> the folder's own Qwen2 tokenizer
 - `vae`          -> diffusers `AutoencoderKLFlux2` (FLUX.2 encoder, small decoder)
 
@@ -44,6 +46,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import load_qwen3_5_text_encoder
 from invokeai.backend.model_manager.load.model_util import TokenizerSizing
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
+from invokeai.backend.model_manager.util.qwen3_vl import qwen3vl_visual_tower_files, qwen3vl_visual_tower_nbytes
 from invokeai.backend.moss_image.checkpoint_layout import drop_comfy_attention_config, split_fused_qkv
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
 from invokeai.backend.quantization.fp8_scaled import (
@@ -290,6 +293,13 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
             return TokenizerSizing(model_path / "tokenizer", _MOSS_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
         return super()._tokenizer_sizing(config, model_path, submodel_type)
 
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.VisionEncoder:
+            return qwen3vl_visual_tower_nbytes(qwen3vl_visual_tower_files(model_path / "text_encoder"))
+        return super().get_size_fs(config, model_path, submodel_type)
+
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_MossImage_Config):
             raise ValueError(f"Expected Main_Diffusers_MossImage_Config, got {type(config).__name__}.")
@@ -312,6 +322,8 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
                 )
             case SubModelType.TextEncoder:
                 return self._load_text_encoder(config, model_path / "text_encoder")
+            case SubModelType.VisionEncoder:
+                return self._load_vision_encoder(config, model_path / "text_encoder")
             case SubModelType.Tokenizer:
                 from transformers import AutoTokenizer
 
@@ -325,8 +337,25 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
                 )
 
         raise ValueError(
-            f"MOSS-Image pipelines provide the transformer, text_encoder, tokenizer and vae submodels, not "
-            f"{submodel_type.value if submodel_type else 'None'}."
+            f"MOSS-Image pipelines provide the transformer, text_encoder, vision_encoder, tokenizer and vae submodels, "
+            f"not {submodel_type.value if submodel_type else 'None'}."
+        )
+
+    def _load_vision_encoder(self, config: Main_Diffusers_MossImage_Config, text_encoder_dir: Path) -> AnyModel:
+        from transformers import Qwen3_5Config
+        from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5VisionModel
+
+        from invokeai.backend.model_manager.load.model_loaders.krea2 import _load_qwen3vl_visual_tower
+
+        with open(text_encoder_dir / "config.json", "r", encoding="utf-8") as f:
+            vision_config = Qwen3_5Config.from_dict(json.load(f)).vision_config
+        return _load_qwen3vl_visual_tower(
+            qwen3vl_visual_tower_files(text_encoder_dir),
+            vision_config,
+            self._decision(config, SubModelType.VisionEncoder).dtype,
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            tower_class=Qwen3_5VisionModel,
+            what="Qwen3.5 vision tower",
         )
 
     def _load_text_encoder(self, config: Main_Diffusers_MossImage_Config, text_encoder_dir: Path) -> AnyModel:

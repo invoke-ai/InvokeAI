@@ -408,11 +408,15 @@ def _load_qwen3vl_visual_tower(
     dtype: torch.dtype,
     *,
     reserve: HostMemoryReserver,
+    tower_class: type[torch.nn.Module] | None = None,
+    what: str = "Qwen3-VL vision tower",
 ) -> torch.nn.Module:
     """Build a Qwen3-VL vision tower from the ``visual.*`` tensors of `files`, reading nothing else.
 
     Serves `SubModelType.VisionEncoder`: the encoders here drop their tower (see `drop_qwen3vl_visual_tower`),
     and edit modes (Krea-2, Qwen-Image-2.1) load it as its own cache entry, only when a prompt has reference images.
+    MOSS-Image's edit LoRAs load Qwen3.5's tower the same way: `tower_class` is then `Qwen3_5VisionModel`, which
+    keeps Qwen3-VL's key layout under the same ``visual.`` prefix.
 
     The tower ends up at the compute dtype whatever the container, except for its quantized Linears, which are
     handled as on the encoder path: a ComfyUI ``int8_tensorwise`` repack's stay int8 as `Int8ConvrotLinear`, and
@@ -420,16 +424,18 @@ def _load_qwen3vl_visual_tower(
     builds, store the tower in BF16, so the nvfp4 path is for repacks that pack the tower too. A scaled-fp8 tower
     would be folded to the compute dtype: at ~0.8 GiB it does not earn an fp8 matmul path of its own.
     """
-    from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLVisionModel
+    if tower_class is None:
+        from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLVisionModel
 
-    what = "Qwen3-VL vision tower"
+        tower_class = Qwen3VLVisionModel
+
     mapped_storage_ids: set[int] = set()
     sd: dict[str, Any] = dict(read_qwen3vl_visual_tower_tensors(files, mapped_storage_ids))
     if not sd:
         raise RuntimeError(
-            f"{', '.join(str(f) for f in files) or 'This encoder'} carries no Qwen3-VL vision tower weights, so it "
-            "cannot read reference images. Use a Diffusers model's own encoder, or a Qwen3-VL encoder file or folder "
-            "that includes the vision tower."
+            f"{', '.join(str(f) for f in files) or 'This encoder'} carries no {what} weights, so it cannot read "
+            "reference images. Use a Diffusers model's own encoder, or an encoder file or folder that includes the "
+            "vision tower."
         )
     # Each header names its layers in the key space `sd` is still in. Identification ignores the tower, so this is
     # where an undecodable tower layer is refused.
@@ -462,7 +468,7 @@ def _load_qwen3vl_visual_tower(
     )
 
     with accelerate.init_empty_weights():
-        tower = Qwen3VLVisionModel._from_config(vision_config)
+        tower = tower_class._from_config(vision_config)  # type: ignore[attr-defined]
 
     def load(state_dict: dict[str, Any]) -> None:
         load_state_dict_ignoring_extras(tower, state_dict, source=what, assign=True, allow_missing=True)
