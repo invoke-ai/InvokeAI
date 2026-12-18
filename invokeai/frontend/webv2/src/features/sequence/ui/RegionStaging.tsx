@@ -24,8 +24,6 @@ export const RegionStaging = () => {
   return region ? <RegionStagingBar region={region} /> : null;
 };
 
-type Candidate = Region['segments'][number]['candidates'][number];
-
 const RegionStagingBar = ({ region }: { region: Region }) => {
   const { t } = useTranslation();
   const generate = useRegionGenerate(region.id);
@@ -101,7 +99,7 @@ const SegmentStaging = ({
   const next = useCallback(() => step(1), [step]);
   const once = useOneAtATime();
   const accept = useCallback(
-    (shown: Candidate | undefined, stopRuns: boolean) =>
+    () =>
       once(async () => {
         if (!shown?.videoName || shown.id === segment.acceptedCandidateId) {
           return;
@@ -115,27 +113,14 @@ const SegmentStaging = ({
         store.rememberMedia(shown.videoName, ticks);
         // As when a video is placed: sound the gallery has not ruled out is kept.
         const sound = video.hasAudio === false ? null : ticks;
-        if (
-          !edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) &&
-          stopRuns &&
-          inFlight.length > 0
-        ) {
+        if (!edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) && inFlight.length > 0) {
           // The take is chosen; what is still generating for this segment is no longer wanted.
           port.cancel(inFlight, true);
         }
       }),
-    [edit, inFlight, once, port, regionId, segment.acceptedCandidateId, segment.id, store, t]
+    [edit, inFlight, once, port, regionId, segment.acceptedCandidateId, segment.id, shown, store, t]
   );
-  const runAccept = useCallback(() => void accept(shown, true), [accept, shown]);
-  // A double-click on a take accepts that take, but leaves runs going: undo cannot bring a stopped run back.
-  const acceptById = useCallback(
-    (id: string) =>
-      void accept(
-        candidates.find((candidate) => candidate.id === id),
-        false
-      ),
-    [accept, candidates]
-  );
+  const runAccept = useCallback(() => void accept(), [accept]);
   const discard = useCallback(
     () => shown && edit((doc) => discardCandidates(doc, regionId, segment.id, [shown.id])),
     [edit, regionId, segment.id, shown]
@@ -185,7 +170,6 @@ const SegmentStaging = ({
           label={t('widgets.timeline.region.candidate', { index: index + 1, seed: candidate.seed })}
           selected={candidate.id === shown?.id}
           videoName={candidate.videoName}
-          onAccept={acceptById}
           onSelect={setChosenId}
         />
       ))}
@@ -249,7 +233,6 @@ const CandidateThumb = ({
   accepted,
   id,
   label,
-  onAccept,
   onSelect,
   selected,
   videoName,
@@ -257,13 +240,11 @@ const CandidateThumb = ({
   accepted: boolean;
   id: string;
   label: string;
-  onAccept: (id: string) => void;
   onSelect: (id: string) => void;
   selected: boolean;
   videoName: string | null;
 }) => {
   const select = useCallback(() => onSelect(id), [id, onSelect]);
-  const accept = useCallback(() => onAccept(id), [id, onAccept]);
   return (
     <Button
       aria-label={label}
@@ -277,7 +258,6 @@ const CandidateThumb = ({
       size="xs"
       variant="ghost"
       onClick={select}
-      onDoubleClick={accept}
     >
       {videoName ? (
         <Image alt="" fit="cover" h="full" rounded="xs" src={galleryVideoUrls.thumbnail(videoName)} w="16" />

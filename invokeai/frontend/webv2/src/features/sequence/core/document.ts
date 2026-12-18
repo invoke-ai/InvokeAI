@@ -62,8 +62,7 @@ const zSegment = z.object({
     z.object({ id: zId, queueItemId: z.string(), seed: z.number().int(), videoName: z.string().min(1).nullable() })
   ),
   // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
-  // under `videoName`: that key pins media in the server's reference index. Optional without a schema version raise:
-  // a build that strips it only lets a discarded take return.
+  // under `videoName`: that key pins media in the server's reference index. Absent, nothing has been offered yet.
   delivered: z.array(z.string()).optional(),
   id: zId,
   outOfDate: z.boolean(),
@@ -72,12 +71,12 @@ const zSegment = z.object({
 const zRegion = z.object({
   attach: z.object({ clipId: zId, edge: z.literal('end') }).nullable(),
   duration: z.number().int().positive(),
-  // Draws without its title; like a clip's, optional without a schema version raise.
+  // Draws without its title, like a clip's; absent, the title shows.
   hideName: z.literal(true).optional(),
   id: zId,
   keyframes: z.array(zKeyframe),
-  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own. Optional
-  // without a schema version raise: a build that strips it only adds a take's sound on accept.
+  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own.
+  // Absent, accepting a take places its sound, if any.
   keepsSound: z.literal(true).optional(),
   kind: z.enum(['free', 'extend', 'bridge']),
   prompt: z.string(),
