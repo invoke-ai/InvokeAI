@@ -5173,6 +5173,8 @@
         "outputs": "Outputs",
         "template": "Template"
       },
+      "compareOutputs": "Compare with previous",
+      "compareOutputsUnavailable": "Could not load both images for comparison.",
       "latestOutput": "Latest output",
       "library": "Workflow library",
       "libraryWithEllipsis": "Workflow library…",

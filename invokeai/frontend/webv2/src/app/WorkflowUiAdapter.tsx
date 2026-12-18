@@ -205,6 +205,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
   );
 
   const findInGallery = useFindGalleryItem();
+  const openWidget = useOpenWorkbenchWidget();
   const adapter = useMemo<WorkflowUiAdapter>(
     () => ({
       CommandShortcut: WorkflowCommandShortcut,
@@ -224,6 +225,11 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
         setWorkflowSource: (target, source) =>
           commands.workflows.setSource(target.projectId, target.workflowId, source),
         undo: commands.workflows.undo,
+      },
+      compareImages: (current, previous) => {
+        commands.gallery.selectImageInItsBoard(current);
+        commands.gallery.setCompareImage(previous);
+        openWidget('preview', { preferredRegions: ['center'], requireCenterView: true });
       },
       findInGallery,
       getProjectGraph: () => getActiveProjectWorkflow(queries.getSnapshot().activeProject).document,
@@ -266,6 +272,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       notify.error,
       notify.info,
       notify.success,
+      openWidget,
       persistence,
       preferences,
       project,
