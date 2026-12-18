@@ -212,3 +212,53 @@ def test_an_all_zero_layer_encodes_and_decodes_to_all_zeros() -> None:
     decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.float32)
     assert decoded.shape == (256, 64)
     assert not decoded.any()
+
+
+def test_the_fp16_maximum_layer_decodes_to_finite_fp16_values() -> None:
+    """Checklist §4: a matrix filled with 65504 -- the largest finite fp16 value -- must decode to finite
+    fp16. The encoder half is already met: the payload below is byte for byte the reference encoder's. What
+    overflows today is the decode's fp16 intermediate math: the block-scale grid rounds ``448 * g = 65504 / 6``
+    up to 10920 in fp16, and ``6 * 10920`` leaves the finite range -- while the reference's own fp32 decode
+    with one final cast recovers 65504 exactly."""
+    weight = torch.full((128, 64), 65504.0, dtype=torch.float16)
+
+    payload = quantize_dense_to_nvfp4(weight, "fp16_max")
+
+    packed, tiles, g = _reference_encode(weight.float().numpy())
+    assert torch.equal(payload.weight, torch.from_numpy(packed))
+    assert torch.equal(payload.weight_scale.view(torch.uint8).flatten(), torch.from_numpy(tiles))
+    assert payload.weight_scale_2.item() == float(g)
+    decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.float16)
+    assert torch.isfinite(decoded).all()
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["fp16", "bf16"])
+def test_a_narrow_decode_is_the_fp32_decode_with_one_final_cast(dtype: torch.dtype) -> None:
+    """Checklist §4: the decode multiplies the two scales and the E2M1 value in FP32 and casts once at the
+    end, so a narrow decode is exactly the FP32 decode cast to it -- no intermediate rounding of the
+    scale grid at the narrow width. An ordinary random layer exercises every E2M1 level under a grid
+    that is not exact at the narrow width, which is where a per-dtype intermediate diverges."""
+    torch.manual_seed(13)
+    weight = torch.randn(128, 64)
+
+    payload = quantize_dense_to_nvfp4(weight, "equivalence")
+
+    fp32 = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.float32)
+    decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, dtype)
+
+    assert torch.equal(decoded, fp32.to(dtype))
+
+
+def test_the_fp16_maximum_layer_decodes_to_a_finite_bf16_value() -> None:
+    """Checklist §4 at the bf16 width: 65504 decodes finite, and the one final cast lands on the nearest
+    bf16 value, 65536.0 -- the FP32 decode's own cast, not a round trip through fp16 intermediates."""
+    weight = torch.full((128, 64), 65504.0, dtype=torch.float16)
+
+    payload = quantize_dense_to_nvfp4(weight, "bf16_maximum")
+
+    fp32 = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.float32)
+    decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.bfloat16)
+
+    assert torch.isfinite(decoded).all()
+    assert torch.equal(decoded, fp32.to(torch.bfloat16))
+    assert decoded[0, 0].item() == 65536.0

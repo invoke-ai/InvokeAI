@@ -218,7 +218,12 @@ class TestTheDictAndThePayloads:
         )
 
         assert needed == 1024 * torch.float32.itemsize + torch.float32.itemsize + 128 * 64 * torch.float32.itemsize
-        assert asked == [(needed, {"host_bytes_needed": 55_296})]
+        # The widened mapped source stays live through the install, beside the decode's peak: the decoded
+        # weight, the FP32 block-scale grid (four bytes per 16-element block), and the decode's one-chunk
+        # scratch -- an int32 byte index (two per element) beside FP32 E2M1 values (four per element). The
+        # layer is one 128-row chunk, so the scratch covers the whole layer.
+        decoded_peak = 128 * 64 * torch.float32.itemsize + (128 * 64 // 16) * 4 + 128 * 64 * (2 + 4)
+        assert asked == [(needed, {"host_bytes_needed": 1024 * torch.float32.itemsize + decoded_peak})]
 
     def test_mapped_fp8_sources_are_not_credited_as_reclaimed_host_bytes(self) -> None:
         """File-backed source pages remain reclaimable in the live-RAM sample while the widened output is live."""
@@ -526,7 +531,10 @@ class TestTheDictAndThePayloads:
         )
 
         output_bytes = 128 * 64 * torch.float32.itemsize
-        transient_bytes = 128 * 64 * (2 + torch.float32.itemsize) + (128 * 64 // 16) * torch.float32.itemsize
+        # The decoded weight, the FP32 block-scale grid (four bytes per 16-element block), and the decode's
+        # one-chunk scratch: an int32 byte index (two per element) beside FP32 E2M1 values (four per element).
+        # The layer is one 128-row chunk, so the scratch covers the whole layer.
+        transient_bytes = 128 * 64 * torch.float32.itemsize + (128 * 64 // 16) * 4 + 128 * 64 * (2 + 4)
         assert predict_nvfp4_install_host_size(model, payloads, torch.float32, ()) == 0
         assert (
             predict_nvfp4_install_host_size(model, payloads, torch.float32, ("lin", "second"))

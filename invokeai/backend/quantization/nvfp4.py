@@ -130,25 +130,40 @@ def dequantize_nvfp4_weight(
     return _decode(weight, weight_scale.view(torch.uint8), weight_scale_2, dtype)
 
 
+# The decode walks the weight in chunks of this many rows -- a whole scale-tile band, so no chunk boundary
+# splits a tile -- and a layer of one tile row or fewer decodes in a single pass. No byte of the result
+# depends on it: every chunk is the same row-slice arithmetic, and the chunk only bounds the scratch.
+_DECODE_ROW_CHUNK = TILE_ROWS
+
+
 def _decode(
     weight: torch.Tensor, scale_bytes: torch.Tensor, weight_scale_2: torch.Tensor, dtype: torch.dtype
 ) -> torch.Tensor:
     """The decode behind :func:`dequantize_nvfp4_weight` and :class:`NVFP4Linear`, over the block scales' bytes.
 
-    Works in ``dtype`` directly. The E2M1 values and the e4m3 block scales are exact in bf16, and the rounding
-    the float32 global scale introduces is far below the 4-bit quantization error. The scale grid is reordered
-    while still one byte per entry and widened before the weight is, so the weight's decode allocates only its
-    result and an int32 byte index beside that grid (see :meth:`NVFP4Linear.dequant_transient_bytes`).
+    The scale grid is reordered while still one byte per entry, then widened in FP32 -- the E4M3 table
+    times the FP32 global scale -- and stays FP32: the E2M1 values multiply it in FP32, and each row chunk
+    is cast to ``dtype`` once, in the copy into the preallocated result. Widening the grid to ``dtype``
+    before the multiply overflows at the fp16 extremes -- ``6 * fl16(448 g)`` leaves the finite range for a
+    layer of 65504 -- and a whole-layer FP32 copy would double the result's footprint, so rows are decoded
+    in chunks of :data:`_DECODE_ROW_CHUNK`, which bounds the transient without any byte of the result
+    depending on it (see :meth:`NVFP4Linear.dequant_transient_bytes`).
     """
     device = weight.device
     out_features, blocks = scale_bytes.shape
     grid = F.embedding(
         unblock_scale_grid(copy_weight_to_device(scale_bytes, device)).to(torch.int32), _e4m3_values_on(device)
     )
-    grid = grid.mul_(copy_weight_to_device(weight_scale_2, device, dtype=torch.float32).reshape(())).to(dtype)
-    values = F.embedding(weight.to(torch.int32), _e2m1_pairs_on(device, dtype))
-    values = values.view(out_features, blocks, NVFP4_BLOCK_SIZE).mul_(grid)
-    return values.view(out_features, blocks * NVFP4_BLOCK_SIZE)
+    grid = grid.mul_(copy_weight_to_device(weight_scale_2, device, dtype=torch.float32).reshape(()))
+    values = torch.empty(out_features, blocks * NVFP4_BLOCK_SIZE, dtype=dtype, device=device)
+    pairs = _e2m1_pairs_on(device, torch.float32)
+    for start in range(0, out_features, _DECODE_ROW_CHUNK):
+        stop = min(start + _DECODE_ROW_CHUNK, out_features)
+        chunk = F.embedding(weight[start:stop].to(torch.int32), pairs)
+        chunk = chunk.view(stop - start, blocks, NVFP4_BLOCK_SIZE).mul_(grid[start:stop])
+        values[start:stop].view(stop - start, blocks, NVFP4_BLOCK_SIZE).copy_(chunk)
+        del chunk
+    return values
 
 
 class NVFP4Linear(DequantizingLinear):
@@ -191,13 +206,22 @@ class NVFP4Linear(DequantizingLinear):
         return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
-        """The weight in the compute dtype, the int32 byte index it is gathered through, and the scale grid.
+        """The result in the compute dtype, the FP32 scale grid it is filled from, and one row chunk's scratch.
 
-        The grid's own widening happens first and peaks lower, at half a byte per weight element. Under partial
-        load the packed payload is additionally streamed per call; the resident regime pays nothing for that.
+        The result is ``[out, in]`` in the compute dtype; the grid is FP32, four bytes per 16-element block;
+        and a chunk of ``min(out, 128)`` rows carries its int32 byte index -- two bytes per element --
+        beside its FP32 E2M1 values, four per element, cast into the result once the chunk is done. The
+        grid's own widening happens first, before the result exists, and peaks at half a byte per weight
+        element. Under partial load the packed payload is additionally streamed per call; the resident
+        regime pays nothing for that.
         """
         elements = self.out_features * self.in_features
-        return elements * (2 + compute_dtype.itemsize) + elements // NVFP4_BLOCK_SIZE * compute_dtype.itemsize
+        chunk_rows = min(self.out_features, _DECODE_ROW_CHUNK)
+        return (
+            elements * compute_dtype.itemsize
+            + elements // NVFP4_BLOCK_SIZE * 4
+            + chunk_rows * self.in_features * (2 + 4)
+        )
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, nvfp4"

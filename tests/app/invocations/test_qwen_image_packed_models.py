@@ -20,9 +20,11 @@ from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 
-# One packed 128x64 Linear at bf16: the weight (2 bytes), its int32 byte index (4 bytes per packed byte, so 2 per
-# element) and the 16-element block scale grid (2 bytes per block).
-PACKED_TRANSIENT_BYTES = 128 * 64 * (2 + 2) + (128 * 64 // 16) * 2
+# One packed 128x64 Linear at bf16: the decoded weight (2 bytes per element), the FP32 block-scale grid
+# (4 bytes per 16-element block), and the decode's one-chunk scratch -- an int32 byte index (2 bytes per
+# element) beside FP32 E2M1 values (4 per element). The layer is one 128-row chunk, so the scratch is the
+# whole layer.
+PACKED_TRANSIENT_BYTES = 128 * 64 * 2 + (128 * 64 // 16) * 4 + 128 * 64 * (2 + 4)
 
 
 class _Stop(Exception):
