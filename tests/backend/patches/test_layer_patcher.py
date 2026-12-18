@@ -429,6 +429,46 @@ def test_all_patching_methods_produce_same_output(num_loras: int):
 
 
 @torch.no_grad()
+@pytest.mark.parametrize("outer_sidecar", [False, True], ids=["outer_direct", "outer_sidecar"])
+def test_exiting_a_nested_sidecar_scope_keeps_the_enclosing_scopes_patches(outer_sidecar: bool):
+    """An interval-gated LoRA is applied in a sidecar scope inside the scope of the run's other LoRAs; leaving it
+    must remove only its own patch."""
+    in_features, out_features = 4, 8
+    model = DummyModuleWithOneLayer(in_features, out_features, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    outer = ModelPatchRaw({"linear_layer_1": _lora_layer(in_features, out_features, dtype=torch.float32)})
+    inner = ModelPatchRaw({"linear_layer_1": _lora_layer(in_features, out_features, dtype=torch.float32)})
+    x = torch.randn(1, in_features)
+
+    with LayerPatcher.apply_smart_model_patches(
+        model=model, patches=[(outer, 0.7), (inner, 0.3)], prefix="", dtype=torch.float32, force_sidecar_patching=True
+    ):
+        expected_both = model(x)
+    with LayerPatcher.apply_smart_model_patches(
+        model=model, patches=[(outer, 0.7)], prefix="", dtype=torch.float32, force_sidecar_patching=True
+    ):
+        expected_outer = model(x)
+
+    with LayerPatcher.apply_smart_model_patches(
+        model=model,
+        patches=[(outer, 0.7)],
+        prefix="",
+        dtype=torch.float32,
+        force_direct_patching=not outer_sidecar,
+        force_sidecar_patching=outer_sidecar,
+    ):
+        for _ in range(2):
+            with LayerPatcher.apply_smart_model_patches(
+                model=model, patches=[(inner, 0.3)], prefix="", dtype=torch.float32, force_sidecar_patching=True
+            ):
+                assert torch.allclose(model(x), expected_both, atol=1e-5)
+            assert torch.allclose(model(x), expected_outer, atol=1e-5)
+        assert model.linear_layer_1.get_num_patches() == (1 if outer_sidecar else 0)
+
+    assert model.linear_layer_1.get_num_patches() == 0
+
+
+@torch.no_grad()
 @pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
 def test_full_range_merged_patch_sums_weight_and_bias_once_at_the_patch_weight(force_sidecar: bool):
     """Sub-layers without a range each cover the whole module: their weight and bias residuals are summed, and the
