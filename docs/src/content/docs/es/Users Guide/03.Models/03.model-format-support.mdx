@@ -65,6 +65,13 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
   instalarlos. Ideogram 4 rechaza las exportaciones de torchao que reconoce; una que además cuantizó las proyecciones por las que se reconoce
   Ideogram 4 no se instala como Ideogram 4 en absoluto. Los demás formatos de pocos bits de ComfyUI (`w4a8`, `w6a8`, SVDQuant)
   no son compatibles; Krea-2, Qwen-Image y Wan 2.2 los rechazan al instalarlos.
+- **Uso de memoria de int8.** Los pesos int8 permanecen en int8 en memoria, salvo en las normalizaciones, los
+  embeddings y las capas que un modelo necesita con mayor precisión. MiniMax H3 expande a float32, al cargarse, las
+  capas que necesita con mayor precisión, lo que ocupa cuatro veces su tamaño en el archivo. En todas las versiones
+  son las proyecciones de entrada y los cabezales de salida de vídeo y audio; las versiones podadas añaden las
+  proyecciones AdaLN y la normalización de salida, y las completas, el embedder de timesteps. Un archivo cuyo marcador
+  `comfy_quant` indica que una capa es int8, pero cuyo peso está guardado en otro tipo, se rechaza al cargar el
+  modelo, porque aplicar la escala int8 sobrante corrompería el peso. Usa otra versión del modelo.
 - **GGUF** abarca los tipos de llama.cpp (de Q4_0 a Q8_0, las K-quants, BF16). Los archivos `Q8_CR` (int8) y
   `Q4_CR` (int4) de ComfyUI-GGUF solo se cargan para Krea-2; para cualquier otro modelo compatible con GGUF la instalación falla, igual que
   con los archivos `Q4_CR` del tipo W4A16 retirado de ComfyUI-GGUF.

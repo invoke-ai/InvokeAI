@@ -65,6 +65,12 @@ reader's error; if the file is incomplete or corrupt, download it again.
   install. Ideogram 4 refuses the torchao exports it recognizes; one that also quantized the projections Ideogram 4 is
   recognized by does not install as Ideogram 4 at all. ComfyUI's other low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   are not supported; Krea-2, Qwen-Image and Wan 2.2 refuse them at install.
+- **int8 memory use.** int8 weights stay int8 in memory, except in norms, embeddings and layers that a model needs at
+  higher precision. MiniMax H3 expands the layers it needs at higher precision to float32 when it loads, which takes
+  four times their size in the file. In every build they are the video and audio input projections and output heads;
+  pruned builds add the AdaLN projections and the output norm, full builds the timestep embedder. A file whose
+  `comfy_quant` marker calls a layer int8 but whose weight is stored in another type is refused when the model loads,
+  because applying the leftover int8 scale would corrupt the weight. Use another build of the model.
 - **GGUF** covers the llama.cpp types (Q4_0 through Q8_0, the K-quants, BF16). ComfyUI-GGUF's `Q8_CR` (int8) and
   `Q4_CR` (int4) files load for Krea-2 only; for every other model with GGUF support the install fails, as it does
   for `Q4_CR` files of ComfyUI-GGUF's retired W4A16 kind.
