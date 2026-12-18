@@ -1388,6 +1388,35 @@ def test_peer_aware_wrapper_defers_and_a_direct_run_clears_the_request(monkeypat
         torch_mod.cuda.empty_cache = original
 
 
+def test_a_release_the_wrapper_would_defer_is_reported_deferred(monkeypatch):
+    """A peer that turns busy between the early check and the release defers the call, and nothing is reported as
+    released: the release epoch would settle the offload ledger's credits for memory that stayed in the pool."""
+    import torch as torch_mod
+
+    from invokeai.backend.util.devices import TorchDevice, install_peer_aware_empty_cache
+
+    calls: list[str] = []
+    answers = iter([False, True])
+    original = torch_mod.cuda.empty_cache
+    monkeypatch.setattr(torch_mod.cuda, "empty_cache", lambda: calls.append("cuda"))
+    monkeypatch.setattr(torch_mod.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch_mod.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: next(answers)))
+    TorchDevice._empty_cache_deferred.clear()
+    try:
+        install_peer_aware_empty_cache()
+        epoch = TorchDevice.release_epoch()
+
+        assert TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED
+
+        assert calls == []
+        assert TorchDevice.release_epoch() == epoch
+        assert TorchDevice._empty_cache_deferred.is_set()
+    finally:
+        TorchDevice._empty_cache_deferred.clear()
+        torch_mod.cuda.empty_cache = original
+
+
 def test_disable_conv_benchmark_empty_cache_flips_torch_flag():
     """The multi-GPU startup path must clear torch's post-conv-find emptyCache flag (and no-op
     gracefully on builds that lack it)."""

@@ -7,7 +7,7 @@ and Wan VAEs (same tiling attributes, 16x instead of 8x).
 import dataclasses
 import functools
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
@@ -18,6 +18,7 @@ from invokeai.backend.model_manager.memory_capacity import execution_capacity_by
 from invokeai.backend.util.vae_working_memory import (
     VAE_PRETILE_VRAM_FRACTION,
     automatic_tile_size,
+    note_smaller_pass_after_lock,
     should_pretile_vae_decode,
 )
 from invokeai.backend.working_memory.coefficients import find_entry, shipped_data
@@ -229,6 +230,20 @@ def untiled_peak_bytes(
     return last_bytes
 
 
+def _largest_tile_within(budget: float, reservation: Callable[[int], int]) -> int:
+    """The largest of `_TILE_SIZES` whose `reservation(tile)` is at most `budget`, the smallest where none is."""
+    for size in _TILE_SIZES:
+        if reservation(size) <= budget:
+            return size
+    return _TILE_SIZES[-1]
+
+
+def _half_of_the_device(device: torch.device) -> float:
+    """What one tile may take of `device`'s memory by its estimate: half of it, no cap where its size is unknown."""
+    total = execution_capacity_bytes(device, purpose="vae_tile")
+    return math.inf if total is None else total // 2
+
+
 def default_tile_size(
     operation: Literal["encode", "decode"],
     height: int,
@@ -240,15 +255,58 @@ def default_tile_size(
     """The largest tile in which a `height` x `width` frame takes at most half the device's memory by its estimate, and
     no more than `limit_bytes`, what one pass may take (None: no limit). On cuDNN what tiling adds grows with the frame,
     so a tile that fits a small frame can be too large for a big one."""
-    total = execution_capacity_bytes(device, purpose="vae_tile")
-    budget = min(
-        math.inf if total is None else total // 2,
-        math.inf if limit_bytes is None else limit_bytes,
+    budget = min(_half_of_the_device(device), math.inf if limit_bytes is None else limit_bytes)
+    return _largest_tile_within(
+        budget,
+        lambda size: estimate_working_memory(operation, height, width, size, element_size, device).reservation_bytes,
     )
-    for size in _TILE_SIZES:
-        if estimate_working_memory(operation, height, width, size, element_size, device).reservation_bytes <= budget:
-            return size
-    return _TILE_SIZES[-1]
+
+
+def _selection_price(
+    operation: Literal["encode", "decode"], height: int, width: int, element_size: int, device: torch.device
+) -> Callable[[int], int]:
+    """What a requested tiling prices each default tile at (`choose_tile_size`). A tile that covers both sides of the
+    frame runs its single pass, which a smaller tile that splits the frame can cost more than, so it is not picked for
+    covering the frame: it is priced at a frame that no tile covers. A tile that splits the frame is priced at the
+    frame itself, since growing its short side would price it above what it runs at."""
+    synthetic = 2 * _TILE_SIZES[0]
+
+    def price(tile: int) -> int:
+        covering = tile >= height and tile >= width
+        frame = (synthetic, synthetic) if covering else (height, width)
+        return estimate_working_memory(operation, *frame, tile, element_size, device).reservation_bytes
+
+    return price
+
+
+def _requested_tile_size(price: Callable[[int], int], device: torch.device, limit_bytes: int | None) -> int:
+    """The tile a requested tiling with no field of its own takes: the largest by `price` within half of the device and
+    `limit_bytes` (None: no limit), the smallest where none is."""
+    return _largest_tile_within(
+        min(_half_of_the_device(device), math.inf if limit_bytes is None else limit_bytes), price
+    )
+
+
+def _automatic_tile_size(
+    operation: Literal["encode", "decode"],
+    height: int,
+    width: int,
+    element_size: int,
+    device: torch.device,
+    limit_bytes: int | None,
+    field: int | None,
+) -> int | None:
+    """The tile an automatic tiling takes for a pass that `limit_bytes` refused as a whole: the field's size (None: the
+    default's) if its tiles fit the limit, else the default size (`default_tile_size`), or whichever needs less where
+    neither fits; None where tiles need no less than one pass (`automatic_tile_size`)."""
+    default = default_tile_size(operation, height, width, element_size, device, limit_bytes)
+
+    def reserved(tile: int | None) -> int:
+        return estimate_working_memory(operation, height, width, tile, element_size, device).reservation_bytes
+
+    return automatic_tile_size(
+        limit_bytes, reserved(None), {size: reserved(size) for size in dict.fromkeys((field or default, default))}
+    )
 
 
 def choose_tile_size(
@@ -268,6 +326,10 @@ def choose_tile_size(
     whose untiled peak (`untiled_peak_bytes`) would claim too much of the device. `tile_size` is the node field: 0 picks the
     largest tile for the frame and the device (`default_tile_size`), anything else is floored at `MIN_TILE_SIZE`. An
     automatic tiling falls back to that default where the field's tiles would not fit either (`automatic_tile_size`).
+    A requested tiling with no field picks by `_selection_price`: a tile that covers the frame is priced at a frame no
+    tile covers, one that splits it at the frame. The model cache is asked for the limit for the price of the largest
+    candidate that splits the frame (the frame's one pass where none does), and a covering candidate is picked only
+    where the limit covers its synthetic price, which is more than its pass.
     """
     field = max(tile_size, MIN_TILE_SIZE) if tile_size > 0 else None
     if tiled and field is not None:
@@ -276,36 +338,73 @@ def choose_tile_size(
         return None
     device = vae_info.compute_device
     if tiled:
-        priced = (height, width)
-        if max(height, width) <= _TILE_SIZES[0]:
-            # A tile that covers the frame counts as one pass and could be picked for fitting as that, without tiling
-            # it: the tile is sized for a frame that no tile covers. A frame the largest tile does not cover is priced
-            # as it is, since growing its short side would price every tile above what it runs at.
-            priced = (2 * _TILE_SIZES[0], 2 * _TILE_SIZES[0])
-        # The limit is asked for the largest pass this tiling can run on the frame itself, of the tiles up to the one
-        # the priced frame gets where only half of the device caps it: a tile that covers the frame runs its single
-        # pass, which can cost less than a smaller tile that splits it.
-        largest = default_tile_size(operation, *priced, element_size, device, None)
-        needed = max(
-            estimate_working_memory(operation, height, width, tile, element_size, device).reservation_bytes
-            for tile in _TILE_SIZES
-            if tile <= largest
+        price = _selection_price(operation, height, width, element_size, device)
+        half = _half_of_the_device(device)
+        fitting = [tile for tile in _TILE_SIZES if price(tile) <= half] or [_TILE_SIZES[-1]]
+        # The limit is asked for the price of the largest candidate that splits the frame. Where every candidate covers
+        # it each choice runs the frame's one pass, and a covering tile's synthetic price (more than that pass) would
+        # only ask a trim for choosing between covering tiles.
+        splitting = [tile for tile in fitting if tile < max(height, width)]
+        needed = (
+            price(splitting[0])
+            if splitting
+            else estimate_working_memory(operation, height, width, None, element_size, device).reservation_bytes
         )
-        limit = vae_info.untiled_pass_limit_bytes(needed, VAE_PRETILE_VRAM_FRACTION)
-        return default_tile_size(operation, *priced, element_size, device, limit)
+        return _requested_tile_size(price, device, vae_info.untiled_pass_limit_bytes(needed, VAE_PRETILE_VRAM_FRACTION))
     # One limit for the whole choice (see `should_pretile_vae_decode`).
     untiled_peak = untiled_peak_bytes(operation, height, width, element_size, device)
     limit = vae_info.untiled_pass_limit_bytes(untiled_peak, VAE_PRETILE_VRAM_FRACTION)
     if not should_pretile_vae_decode(limit, untiled_peak):
         return None
-    default = default_tile_size(operation, height, width, element_size, device, limit)
+    return _automatic_tile_size(operation, height, width, element_size, device, limit, field)
+
+
+def tile_size_for_the_room_left(
+    operation: Literal["encode", "decode"],
+    height: int,
+    width: int,
+    element_size: int,
+    vae_info: "LoadedModelWithoutConfig",
+    chosen: int | None,
+    *,
+    tiled: bool,
+    tile_size: int,
+    auto_tile: bool,
+) -> int | None:
+    """`chosen`, what `choose_tile_size` returned for these arguments, checked again once the model cache's lock has
+    placed the VAE (inside `model_on_device`): offloaded weights can leave gaps between live tensors, which the room the
+    choice counted does not know of (`MemoryManager.pass_limit_after_lock_bytes`).
+
+    Only a smaller pass comes out, and only where the room decided: a tile the field asked for (`tiled` with
+    `tile_size`) and an untiled pass with `auto_tile` off stay as they are, and so does `chosen` where the lock reading
+    gives no limit or the pass fits it. Whether it fits is judged as the choice judged it: by the untiled peak
+    (`untiled_peak_bytes`) for one pass the automatic path kept, else by the reservation of the tile at the frame (a
+    tile that covers it prices as one pass). Past the limit the tile is the one the choice would pick at the limit now
+    (the field's first for an automatic tiling, `_automatic_tile_size`, else `_requested_tile_size`), kept only if it is
+    a smaller pass than `chosen` by the reservation at the frame (a smaller tile can cost more on a small frame).
+    """
+    if (tiled and tile_size > 0) or (not tiled and not auto_tile):
+        return chosen
+    limit = vae_info.pass_limit_after_lock_bytes(VAE_PRETILE_VRAM_FRACTION)
+    if limit is None:
+        return chosen
+    device = vae_info.compute_device
 
     def reserved(tile: int | None) -> int:
         return estimate_working_memory(operation, height, width, tile, element_size, device).reservation_bytes
 
-    return automatic_tile_size(
-        limit, reserved(None), {size: reserved(size) for size in dict.fromkeys((field or default, default))}
-    )
+    current = untiled_peak_bytes(operation, height, width, element_size, device) if chosen is None else reserved(chosen)
+    if current <= limit:
+        return chosen
+    if tiled:
+        after = _requested_tile_size(_selection_price(operation, height, width, element_size, device), device, limit)
+    else:
+        field = max(tile_size, MIN_TILE_SIZE) if tile_size > 0 else None
+        after = _automatic_tile_size(operation, height, width, element_size, device, limit, field)
+    if after is None or reserved(after) >= reserved(chosen):
+        return chosen
+    note_smaller_pass_after_lock(current, limit, f"in {after}px tiles")
+    return after
 
 
 # Opaque content decodes with alpha just under 255, and tiling adds seam noise: untiled fp32 decodes of opaque

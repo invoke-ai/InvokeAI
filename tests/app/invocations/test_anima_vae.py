@@ -20,7 +20,7 @@ from invokeai.app.invocations.vae.anima_latents_to_image import (
 from invokeai.backend.model_manager.load.model_loaders.vae import _WAN_TI2V_5B_VAE_CONFIG
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_anima
-from tests.fixtures.vae_handles import untiled_limit_of
+from tests.fixtures.vae_handles import limit_after_lock_of, untiled_limit_of
 
 # The two classes the Wan 2.1 VAE loads as: the original-layout file as AutoencoderKLWan, the
 # diffusers-layout Qwen-Image export as AutoencoderKLQwenImage.
@@ -52,6 +52,7 @@ def _mock_vae(vae_class: type = AutoencoderKLWan, dtype: torch.dtype = torch.flo
 def _mock_vae_info(vae) -> MagicMock:
     vae_info = MagicMock()
     vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
+    vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(vae_info)
     vae_info.model = vae
     # The invocation places latents on the VAE's intended compute device (see #9373), so this
     # must be a real torch.device rather than a MagicMock for `latents.to(device=...)` to work.
@@ -204,6 +205,7 @@ def _flux_vae_info() -> MagicMock:
 
     vae_info = MagicMock()
     vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
+    vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(vae_info)
     # The FLUX.1 autoencoder is loaded as a diffusers `AutoencoderKL`, which is *not* one of the two
     # classes `as_qwen_image_vae` accepts (`AutoencoderKLQwenImage`, `AutoencoderKLWan`). So the
     # refusal is still a class check here -- what changed is which class the FLUX VAE presents as.
@@ -267,6 +269,7 @@ class TestAnimaRefusesTheWan22Vae:
             vae = AutoencoderKLWan(**_WAN_TI2V_5B_VAE_CONFIG)
         vae_info = MagicMock()
         vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
+        vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(vae_info)
         vae_info.model = vae
         return vae_info
 
@@ -384,6 +387,35 @@ class TestAnimaPretiling:
             _build_l2i_invocation().invoke(context)
 
         assert vae.enable_tiling.called is tiled
+
+    @pytest.mark.parametrize(
+        ("latent_side", "tiled"),
+        [(96, True), (32, False)],
+        ids=["a-768px-frame-whose-tiles-need-less", "a-256px-frame-whose-tiles-need-more"],
+    )
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_is_tiled_where_tiles_need_less(
+        self, latent_side, tiled
+    ):
+        """A pass that fits the room before the lock keeps it whole unless the lock leaves less (offloaded weights can
+        leave gaps between live tensors): then it runs in tiles, though the lock reserved the whole pass, but only if
+        tiles need less: a frame the VAE does not split is no cheaper tiled, and the node must not say it is."""
+        latents = torch.zeros(1, 16, latent_side, latent_side)
+        vae, vae_info, context = _build_decode_mocks(latents=latents, decoded=torch.zeros(1, 3, 1, 64, 64))
+        full = estimate_vae_working_memory_anima(operation="decode", image_tensor=latents, vae=vae, tile_size=None)
+        tiled_estimate = estimate_vae_working_memory_anima(
+            operation="decode", image_tensor=latents, vae=vae, tile_size=ANIMA_VAE_TILE_SIZE
+        )
+        assert (tiled_estimate < full) is tiled
+        vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: full
+        vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: (
+            full - 1 if vram_fraction == ANIMA_PRETILE_VRAM_FRACTION else None
+        )
+
+        with patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")):
+            _build_l2i_invocation().invoke(context)
+
+        assert vae.enable_tiling.called is tiled
+        vae_info.model_on_device.assert_called_once_with(working_mem_bytes=full)
 
 
 class TestAnimaImageToLatentsEncode:

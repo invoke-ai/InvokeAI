@@ -152,6 +152,7 @@ class TestAskingForTiling:
         )
         context.config.get.return_value.auto_tiled_decode = auto
         vae_info.untiled_pass_limit_bytes.return_value = 10 * 2**30
+        vae_info.pass_limit_after_lock_bytes.return_value = None
         untiled, tiled = fixed_working_memory(20 * 2**30), fixed_working_memory(2 * 2**30)
         with patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate:
             _build_invocation().invoke(context)
@@ -167,6 +168,33 @@ class TestAskingForTiling:
         else:
             vae_info.model_on_device.assert_called_once_with(working_memory=untiled)
             assert tiling_state[0]["use_tiling"] is False
+
+    @pytest.mark.parametrize(
+        ("after_lock_gib", "tile_sample_min_size"),
+        [(7, 384), (4, DEFAULT_TILE_SAMPLE_MIN_SIZE)],
+        ids=["the-saved-field-first", "the-default-size"],
+    )
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_the_tiles_the_plan_picks_at_that_limit(
+        self, after_lock_gib, tile_sample_min_size, flux_shaped_vae, fixed_working_memory
+    ):
+        """One pass fits the room the plan counted (25 GiB for 20), and the lock reserves it. After the lock the pass
+        runs as the plan would have chosen at that room: in the saved field's tiles (6 GiB) where they fit, else in the
+        default size (2 GiB). Where it still fits, or there is no reading, it stays: see the plan's unit tests."""
+        module = "invokeai.app.invocations.vae.flux_vae_decode"
+        vae_info, context, tiling_state = _build_decode_mocks(
+            flux_shaped_vae(), torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512)
+        )
+        context.config.get.return_value.auto_tiled_decode = True
+        vae_info.untiled_pass_limit_bytes.return_value = 25 * 2**30
+        vae_info.pass_limit_after_lock_bytes.return_value = after_lock_gib * 2**30
+        estimates = {size: fixed_working_memory(gib * 2**30) for size, gib in {None: 20, 384: 6, 0: 2}.items()}
+        with patch(f"{module}.estimate_vae_working_memory_flux", side_effect=lambda **kw: estimates[kw["tile_size"]]):
+            _build_invocation(tile_size=384).invoke(context)
+
+        vae_info.pass_limit_after_lock_bytes.assert_called_once_with(VAE_PRETILE_VRAM_FRACTION)
+        vae_info.model_on_device.assert_called_once_with(working_memory=estimates[None])
+        assert tiling_state[0]["use_tiling"] is True
+        assert tiling_state[0]["tile_sample_min_size"] == tile_sample_min_size
 
     def test_a_saved_tile_size_that_covers_the_frame_does_not_stop_the_up_front_tiling(self, flux_shaped_vae):
         """`tiled` off, a saved field of 1024 and a 1024x1024 image: tiles of that size are the whole frame, one pass

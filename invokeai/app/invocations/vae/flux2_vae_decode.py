@@ -82,7 +82,7 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
         # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        tile_size, estimated_working_memory, retry_in_default_tiles = plan_vae_decode_tiling(
+        tiling = plan_vae_decode_tiling(
             vae_info,
             estimate,
             tile_size=self.tile_size,
@@ -90,7 +90,9 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
             auto_tiled_decode=config.auto_tiled_decode,
         )
 
-        with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
+        with vae_info.model_on_device(working_memory=tiling.estimate) as (_, vae):
+            # The lock may have left less room than the plan counted on.
+            tiling = tiling.for_the_room_left(vae_info, estimate, self.tile_size)
             vae_dtype = vae_compute_dtype(vae)
             # Use the VAE's intended compute device (CUDA/MPS, or CPU if configured cpu_only). Do NOT infer it from
             # current param residency: partial loading may have temporarily offloaded all weights to RAM, which would
@@ -102,10 +104,10 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
             # The VAE is the cache's shared instance, so its tiling state is set for this decode only and restored.
             try:
-                with scoped_vae_tiling(vae, tile_size):
+                with scoped_vae_tiling(vae, tiling.tile_size):
                     decoded = decode()
             except RuntimeError as e:
-                if not retry_in_default_tiles or not is_oom_error(e):
+                if not tiling.retry_in_default_tiles or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.

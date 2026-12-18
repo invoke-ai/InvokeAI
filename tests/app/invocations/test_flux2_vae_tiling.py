@@ -85,6 +85,7 @@ def _context(
     vae_info.model = vae
     vae_info.compute_device = CPU
     vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
+    vae_info.pass_limit_after_lock_bytes.return_value = None
     vae_info.model_on_device.return_value.__enter__.return_value = (None, vae)
 
     context = MagicMock()
@@ -296,6 +297,22 @@ class TestDecodeTiling:
         else:
             assert vae.tiled_decode.call_count == 0
             assert _reservations(context) == [untiled_estimate]
+
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_default_tiles(self, vae, large_latents):
+        """The pass fits the room the plan counted, which the lock then leaves less of: the weights it offloaded left
+        gaps between live tensors. The lock is asked for the planned pass, and the decode runs in the default tiles."""
+        context = _context(vae, latents=large_latents)
+        untiled = _expected_reservation("decode", large_latents, vae, None)
+        vae_info = context.models.load.return_value
+        vae_info.untiled_pass_limit_bytes.return_value = untiled.reservation_bytes
+        vae_info.pass_limit_after_lock_bytes.return_value = untiled.reservation_bytes - 1
+
+        _decode(context)
+
+        vae_info.pass_limit_after_lock_bytes.assert_called_once_with(VAE_PRETILE_VRAM_FRACTION)
+        assert _reservations(context) == [untiled]
+        assert vae.tiled_decode.call_count == 1
+        assert vae.seen_tiling[0][1] == DEFAULT_TILE_SAMPLE_MIN_SIZE
 
     def test_a_saved_tile_size_that_covers_the_frame_does_not_stop_the_up_front_tiling(self, vae, large_latents):
         """`tiled` off and a saved field of 1024 on a 1024x1024 image: tiles of that size are the whole frame, one

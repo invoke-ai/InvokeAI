@@ -20,6 +20,7 @@ from invokeai.backend.qwen_image_2_1.vae import (
     default_tile_size,
     estimate_working_memory,
     reference_size,
+    tile_size_for_the_room_left,
     to_image,
     to_reference,
     to_vae_input,
@@ -354,10 +355,10 @@ def test_the_limit_is_asked_for_the_pass_in_question(
     tiled: bool, height: int, width: int, total_gib: int, tile: int | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """For a pass that does not fit at once the model cache may trim the allocator, so it has to hear the right size:
-    the untiled one an automatic tiling may keep, or the largest pass a requested tiling can run on the frame. Its
-    tiles are sized for a frame no tile covers, and a 1024px tile of that does not fit half of a 16 GiB card, so that
-    card runs 768px tiles at most. A tile that covers the frame runs one pass; at 784x784 that costs less than 768px
-    tiles do."""
+    the untiled one an automatic tiling may keep, or, for a requested tiling, the pass of the largest tile that splits
+    the frame (at the frame itself), else the frame's one pass. A tile that covers the frame is priced in a frame no
+    tile covers, and a 1024px tile of that does not fit half of a 16 GiB card, so that card runs 768px tiles at most.
+    At 784x784 a 1024px tile covers the frame and 768px tiles split it; at 512x512 every tile covers it."""
     _pin(monkeypatch, "cudnn")
     monkeypatch.setattr(
         torch.cuda,
@@ -373,6 +374,87 @@ def test_the_limit_is_asked_for_the_pass_in_question(
     else:
         needed = untiled_peak_bytes("encode", height, width, 2, GPU)
     assert asked == [(needed, 0.9)]
+
+
+def _short_after_the_lock(limit_gib: float | None, before_gib: float = 13.0) -> SimpleNamespace:
+    """A handle whose room reads `before_gib` GiB when the tiles are chosen and `limit_gib` after the lock (None: no
+    reading), on a 16 GiB card priced as cuDNN: a 1152x1152 bf16 decode reserves 10.98 GiB as one pass (peaks at 10.45),
+    9.08 GiB in 1024px tiles (over half the card), 5.49 in 768px and 2.93 in 512px."""
+    return SimpleNamespace(
+        compute_device=GPU,
+        untiled_pass_limit_bytes=lambda *_: int(before_gib * GIB),
+        pass_limit_after_lock_bytes=lambda _fraction: None if limit_gib is None else int(limit_gib * GIB),
+    )
+
+
+@pytest.mark.parametrize(
+    ("side", "tiled", "saved", "auto", "limit_gib", "chosen", "after"),
+    [
+        # The pass the automatic path kept as one runs where the choice at the new limit would: half the card caps the
+        # default tile (1024px would reserve 9.08 GiB, over the 8 GiB half, though it fits the 9.9 GiB).
+        (1152, False, 0, True, 9.9, None, 768),
+        (1152, False, 0, True, 3.0, None, 512),
+        # The saved field's tiles come first where they fit, as in the choice.
+        (1152, False, 512, True, 9.9, None, 512),
+        (1152, False, 768, True, 3.0, None, 512),
+        # A requested tiling with no field of its own takes the largest candidate that fits.
+        (1152, True, 0, True, 3.0, 768, 512),
+        # Where the pass fits what the lock left, or no tile needs less, nothing changes.
+        (1152, False, 0, True, 12.0, None, None),
+        (1152, True, 0, True, 6.0, 768, 768),
+        (1152, True, 0, True, 0.5, 512, 512),
+        (1152, False, 0, True, None, None, None),
+        # A tile the field asked for with `tiled`, and an untiled pass with automatic tiling off, stay though the lock
+        # left no room for them.
+        (1152, True, 1024, True, 1.0, 1024, 1024),
+        (1152, False, 0, False, 1.0, None, None),
+        (1152, False, 512, False, 1.0, None, None),
+        # A tile that covers a small frame is its one pass (2.78 GiB), and the smaller tile would need more (2.91).
+        (528, True, 0, True, 2.5, 768, None),
+    ],
+    ids=[
+        "one-pass-takes-the-default-the-choice-would-at-the-new-limit",
+        "one-pass-and-almost-no-room",
+        "the-saved-field-first-where-it-fits",
+        "a-saved-field-that-does-not-fit-either",
+        "requested",
+        "the-pass-fits-what-the-lock-left",
+        "the-tiles-fit-what-the-lock-left",
+        "no-tile-is-smaller",
+        "no-reading-after-the-lock",
+        "a-field-tile-asked-for-with-tiled",
+        "automatic-tiling-off",
+        "automatic-tiling-off-and-a-saved-field",
+        "a-small-frame-the-smaller-tile-needs-more-for",
+    ],
+)
+def test_the_tile_after_the_lock_is_the_one_the_choice_picks_at_the_room_left(
+    side: int,
+    tiled: bool,
+    saved: int,
+    auto: bool,
+    limit_gib: float | None,
+    chosen: int | None,
+    after: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a smaller pass than `chosen` comes out of the check after the lock, picked by the rule of the choice."""
+    _pin(monkeypatch, "cudnn")
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=16 * GIB, is_integrated=False)
+    )
+    handle = _short_after_the_lock(limit_gib)
+    if auto and not tiled:
+        # The premise of the automatic rows: before the lock the pass is kept whole, with or without a saved field.
+        assert choose_tile_size("decode", side, side, 2, handle, tiled=tiled, tile_size=saved, auto_tile=auto) is None
+    if side != 1152:
+        assert choose_tile_size("decode", side, side, 2, handle, tiled=tiled, tile_size=saved, auto_tile=auto) == chosen
+
+    result = tile_size_for_the_room_left(
+        "decode", side, side, 2, handle, chosen, tiled=tiled, tile_size=saved, auto_tile=auto
+    )
+
+    assert result == (chosen if after is None else after)
 
 
 def test_a_vae_on_the_cpu_is_tiled_only_on_request(vae_on) -> None:
@@ -459,23 +541,47 @@ def test_a_requested_tiling_picks_its_tile_for_a_frame_no_tile_covers(
 
 
 @pytest.mark.parametrize(
-    ("height", "width", "runs", "tile"),
-    [(512, 2048, 1024, 1024), (512, 512, None, 768), (768, 768, None, 768)],
-    ids=["a-frame-no-tile-covers", "a-frame-every-tile-covers", "a-frame-a-768px-tile-covers"],
+    ("height", "width", "runs", "tile", "free_gib", "inactive_gib", "priced_at"),
+    [
+        (512, 2048, 1024, 1024, 7, 9, 1024),
+        (512, 512, None, 768, 7, 9, 1024),
+        (768, 768, None, 768, 7, 9, 1024),
+        (512, 1024, 768, 768, 4.5, 9.5, 768),
+    ],
+    ids=[
+        "a-frame-no-tile-covers",
+        "a-frame-every-tile-covers",
+        "a-frame-a-768px-tile-covers",
+        "a-frame-one-side-of-which-a-tile-covers",
+    ],
 )
 def test_a_requested_tiling_asks_for_no_trim_its_frame_does_not_need(
-    windows_nvidia_card, allocator, vae_on, monkeypatch: pytest.MonkeyPatch, height, width, runs, tile
+    windows_nvidia_card,
+    allocator,
+    vae_on,
+    monkeypatch: pytest.MonkeyPatch,
+    height,
+    width,
+    runs,
+    tile,
+    free_gib,
+    inactive_gib,
+    priced_at,
 ) -> None:
-    """NVML reads 7 GiB free on a 24 GiB card next to a GPU that runs another session, and 9 of the 10 GiB the
-    allocator does not use lie between live tensors. A 1024px tile prices at 9.12 GiB in a frame no tile covers, but
-    no pass this tiling runs here takes as much: a 512x2048 frame runs its 1024px tiles, and a frame a tile covers runs
-    one pass, whatever tile it gets. Asked for the 9.12 GiB, the cache would trim past that GPU for 1 GiB."""
+    """NVML reads `free_gib` free on a 24 GiB card next to a GPU that runs another session, and all but 1 GiB (0.5 in
+    the last layout) of the allocator's 10 unused GiB lie between live tensors. A tile that covers the frame is priced
+    in a frame no tile covers (a 1024px tile at 9.12 GiB, a 768px tile at 5.53), but no pass this tiling runs here takes
+    as much: a 512x2048 frame runs its 1024px tiles, a frame every tile covers runs one pass, and a 512x1024 frame runs
+    one pass of 4.70 GiB in the 1024px tile that covers it or 768px tiles of 3.94 GiB, which fit before any trim. Asked
+    for the synthetic price, the cache would trim past that GPU for what it returns."""
     _pin(monkeypatch, "cudnn", "cudaMallocAsync", "windows")
     trims = allocator("backend:cudaMallocAsync")
-    windows_nvidia_card.update(free=7 * GIB, reserved=17 * GIB, allocated=7 * GIB, inactive=9 * GIB)
+    windows_nvidia_card.update(
+        free=int(free_gib * GIB), reserved=17 * GIB, allocated=7 * GIB, inactive=int(inactive_gib * GIB)
+    )
     monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: True))
     monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: True))
-    assert _reserved_frame(height, width, runs) < 7 * GIB < _reserved_frame(2048, 2048, 1024)
+    assert _reserved_frame(height, width, runs) < free_gib * GIB < _reserved_frame(2048, 2048, priced_at)
 
     chosen = choose_tile_size("decode", height, width, 2, vae_on("cuda:0"), tiled=True, tile_size=0, auto_tile=False)
 

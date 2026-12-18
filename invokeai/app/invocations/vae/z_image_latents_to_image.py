@@ -76,7 +76,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 device=vae_info.compute_device,
             )
 
-        tile_size, estimated_working_memory, retry_in_default_tiles = plan_vae_decode_tiling(
+        tiling = plan_vae_decode_tiling(
             vae_info,
             estimate,
             tile_size=self.tile_size,
@@ -89,7 +89,9 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         # FLUX VAE now honours the axes the UI has always offered for it.
         seamless_context = SeamlessExt.static_patch_model(vae_info.model, self.vae.seamless_axes)
 
-        with seamless_context, vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
+        with seamless_context, vae_info.model_on_device(working_memory=tiling.estimate) as (_, vae):
+            # The lock may have left less room than the plan counted on.
+            tiling = tiling.for_the_room_left(vae_info, estimate, self.tile_size)
             context.util.signal_progress("Running VAE")
             if not isinstance(vae, AutoencoderKL):
                 raise TypeError(
@@ -122,10 +124,10 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # decode, not of the model, so the state is scoped and restored rather than left behind.
             with torch.inference_mode():
                 try:
-                    with scoped_vae_tiling(vae, tile_size):
+                    with scoped_vae_tiling(vae, tiling.tile_size):
                         img = decode()
                 except RuntimeError as e:
-                    if not retry_in_default_tiles or not is_oom_error(e):
+                    if not tiling.retry_in_default_tiles or not is_oom_error(e):
                         raise
                     # The working-memory estimate was insufficient on this system. Retry once with
                     # tiling, which caps the peak allocation regardless of resolution.

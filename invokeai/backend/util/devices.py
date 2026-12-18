@@ -148,8 +148,9 @@ class EmptyCacheObserver(Protocol):
 
 
 EMPTY_CACHE_OBSERVERS: list[EmptyCacheObserver] = []
-"""Told about every `TorchDevice.empty_cache` that attempts a release, just before and just after it, in
-registration order; `released` is False when the backend refused (raised). The working-memory probe registers here
+"""Told about every `TorchDevice.empty_cache` that gets past its first busy-peer check, just before and just after
+it, in registration order; `released` is False when the backend refused (raised) or when a peer that turned busy since
+that check deferred the release right before it ran (no release was attempted). The working-memory probe registers here
 while a calibration scope is open, so that a release inside a measured window ends a segment there
 (`invokeai.backend.working_memory.probe`); otherwise the list is empty and a release pays one truth test for it.
 Observers must not raise."""
@@ -625,7 +626,9 @@ class TorchDevice:
         installs a worker never sees another busy device, so its own calls run as before; only
         a thread with no session device (the cache keep-alive timer, the cache's background
         worker) defers while the worker is mid-session, and that release runs at the next flush
-        that finds no other device mid-session instead of being dropped.
+        that finds no other device mid-session instead of being dropped. The check runs twice, at the start and right
+        before the CUDA release (a peer can turn busy in between); the outcome is DEFERRED either way, and only a
+        release that ran advances the release epoch.
 
         A skipped call is recorded as deferred rather than dropped: the memory it would have
         returned (a canceled session's working set, a timed-out cache's weights) stays cached in
@@ -647,11 +650,7 @@ class TorchDevice:
         the next flush still runs it; an ordinary call that fails was that run, and retrying a refusing context at
         every step boundary would only repeat its warning.
         """
-        if not force and cls._another_generation_device_busy():
-            cls._empty_cache_deferred.set()
-            InvokeAILogger.get_logger(cls.__name__).debug(
-                "Deferring empty_cache: another generation device is mid-session."
-            )
+        if not force and cls._defer_for_busy_peer("empty_cache"):
             return EmptyCacheOutcome.DEFERRED
         # Clear before running: a skip that races in after this point re-sets the flag, so a
         # request is never lost, only (harmlessly) repeated.
@@ -665,9 +664,15 @@ class TorchDevice:
             if torch.backends.mps.is_available():
                 torch.mps.empty_cache()
             if torch.cuda.is_available():
-                # A forced call must get past `install_peer_aware_empty_cache`'s wrapper, which would defer it again.
+                # The release below is the unwrapped one, so `install_peer_aware_empty_cache`'s wrapper never decides
+                # for this call: a forced call must get past it, and an ordinary call asks the same question itself
+                # right before releasing, where a peer that became busy since the early check still defers it and
+                # the outcome says so (a deferral reported as RAN would settle the offload ledger's credits and
+                # advance the release epoch for memory that stayed in the pool).
+                if not force and cls._defer_for_busy_peer("empty_cache"):
+                    return EmptyCacheOutcome.DEFERRED
                 cuda_empty_cache = torch.cuda.empty_cache
-                (getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache) if force else cuda_empty_cache)()
+                getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache)()
             if _xpu_is_available():
                 torch.xpu.empty_cache()
             released = True
@@ -688,6 +693,19 @@ class TorchDevice:
             for observer in observers:
                 observer.after_empty_cache(released)
         return EmptyCacheOutcome.RAN
+
+    @classmethod
+    def _defer_for_busy_peer(cls, what: str) -> bool:
+        """True, with the release recorded as deferred, while another generation device is mid-session.
+
+        The one place that decides a release waits for a peer: `empty_cache`'s early check, its check right before
+        the CUDA release, and `install_peer_aware_empty_cache`'s wrapper all ask it, so they cannot drift.
+        """
+        if not cls._another_generation_device_busy():
+            return False
+        cls._empty_cache_deferred.set()
+        InvokeAILogger.get_logger(cls.__name__).debug(f"Deferring {what}: another generation device is mid-session.")
+        return True
 
     @classmethod
     def flush_deferred_empty_cache(cls) -> None:
@@ -1026,12 +1044,8 @@ def install_peer_aware_empty_cache() -> None:
 
     @wraps(original_empty_cache)
     def peer_aware_empty_cache() -> None:
-        if TorchDevice._another_generation_device_busy():
-            # Deferred, not dropped — see TorchDevice.empty_cache / flush_deferred_empty_cache.
-            TorchDevice._empty_cache_deferred.set()
-            InvokeAILogger.get_logger("TorchDevice").debug(
-                "Deferring torch.cuda.empty_cache: another generation device is mid-session."
-            )
+        # Deferred, not dropped — see TorchDevice.empty_cache / flush_deferred_empty_cache.
+        if TorchDevice._defer_for_busy_peer("torch.cuda.empty_cache"):
             return
         TorchDevice._empty_cache_deferred.clear()
         original_empty_cache()

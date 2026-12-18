@@ -79,7 +79,7 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
         # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        tile_size, estimated_working_memory, retry_in_default_tiles = plan_vae_decode_tiling(
+        tiling = plan_vae_decode_tiling(
             vae_info,
             estimate,
             tile_size=self.tile_size,
@@ -87,7 +87,9 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
             auto_tiled_decode=config.auto_tiled_decode,
         )
 
-        with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
+        with vae_info.model_on_device(working_memory=tiling.estimate) as (_, vae):
+            # The lock may have left less room than the plan counted on.
+            tiling = tiling.for_the_room_left(vae_info, estimate, self.tile_size)
             assert isinstance(vae, AutoencoderKL)
             vae_dtype = vae_compute_dtype(vae)
             # Use the VAE's intended compute device (CUDA/MPS, or CPU if configured cpu_only). Do NOT infer it from
@@ -111,10 +113,10 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
             # The tiling state is set explicitly for this decode rather than inherited from whatever
             # the last node to touch this shared, cached VAE left behind, and restored afterwards.
             try:
-                with scoped_vae_tiling(vae, tile_size):
+                with scoped_vae_tiling(vae, tiling.tile_size):
                     img = decode()
             except RuntimeError as e:
-                if not retry_in_default_tiles or not is_oom_error(e):
+                if not tiling.retry_in_default_tiles or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.

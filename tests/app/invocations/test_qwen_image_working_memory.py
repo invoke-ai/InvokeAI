@@ -19,7 +19,7 @@ from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_qwen_image,
     qwen_image_decode_peak_bytes,
 )
-from tests.fixtures.vae_handles import untiled_limit_of
+from tests.fixtures.vae_handles import limit_after_lock_of, untiled_limit_of
 
 
 class TestQwenImageWorkingMemoryEstimate:
@@ -149,6 +149,7 @@ class TestQwenImageWorkingMemory:
         # Create mock vae_info with a model_on_device context manager yielding (None, vae)
         mock_vae_info = MagicMock()
         mock_vae_info.untiled_pass_limit_bytes = untiled_limit_of(mock_vae_info)
+        mock_vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(mock_vae_info)
         mock_vae_info.model = mock_vae
         # Decode places latents on the VAE's intended compute device (see #9373); this must be a
         # real torch.device so `latents.to(device=...)` works instead of raising TypeError.
@@ -569,6 +570,105 @@ class TestQwenImageWorkingMemory:
             mock_vae.enable_tiling.assert_not_called()
         mock_vae_info.model_on_device.assert_called_once_with(working_mem_bytes=reserved[expected_tile])
 
+    @pytest.mark.parametrize(
+        ("tile_size", "expected_tile"),
+        [(0, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE), (384, 384)],
+        ids=["the-default-size", "the-saved-field-first"],
+    )
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_the_tiles_the_plan_picks_at_that_limit(
+        self, tile_size, expected_tile
+    ):
+        """The 14 GiB pass fits the 20 GiB the tiling check counted, so the lock reserves it whole (20 GiB, against the
+        2 or 5 GiB of tiles). The weights the lock offloaded left gaps between live tensors, and it left 10 GiB: the
+        decode runs in the saved field's tiles (3 GiB) where there is one, else in the default tiles (1 GiB)."""
+        module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
+        peaks = {None: 14 * 2**30, 256: 1 * 2**30, 384: 3 * 2**30}
+        reserved = {None: 20 * 2**30, 256: 2 * 2**30, 384: 5 * 2**30}
+        mock_vae, mock_vae_info = self._mock_vae_info()
+        mock_vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: 20 * 2**30
+        mock_vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: (
+            10 * 2**30 if vram_fraction == VAE_PRETILE_VRAM_FRACTION else None
+        )
+        mock_vae.decode.side_effect = RuntimeError("stop at decode")
+        mock_vae.config.z_dim = 16
+        mock_vae.config.latents_mean = [0.0] * 16
+        mock_vae.config.latents_std = [1.0] * 16
+        mock_context = MagicMock()
+        mock_context.models.load.return_value = mock_vae_info
+        mock_context.tensors.load.return_value = torch.zeros(1, 16, 1, 64, 64)
+        mock_context.config.get.return_value.force_tiled_decode = False
+        mock_context.config.get.return_value.auto_tiled_decode = True
+
+        with (
+            patch(
+                f"{module}.estimate_vae_working_memory_qwen_image", side_effect=lambda **kw: reserved[kw["tile_size"]]
+            ),
+            patch(
+                f"{module}.qwen_image_decode_peak_bytes",
+                side_effect=lambda latents, vae, device, tile_size=None: peaks[tile_size],
+            ),
+            patch(f"{module}.SeamlessExt.static_patch_model", return_value=nullcontext()),
+        ):
+            invocation = QwenImageLatentsToImageInvocation.model_construct(
+                latents=MagicMock(latents_name="test_latents"),
+                vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
+                tiled=False,
+                tile_size=tile_size,
+            )
+            with pytest.raises(RuntimeError, match="stop at decode"):
+                invocation.invoke(mock_context)
+
+        mock_vae.enable_tiling.assert_called_once()
+        assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
+        mock_vae_info.model_on_device.assert_called_once_with(working_mem_bytes=reserved[None])
+
+    @pytest.mark.parametrize(
+        ("tiled", "auto", "tile_size", "after_lock_gib", "expected_tile"),
+        [(True, True, 384, 2, 384), (False, False, 0, 10, None)],
+        ids=["a-field-tile-asked-for-with-tiled", "automatic-tiling-off"],
+    )
+    def test_a_pass_the_room_did_not_decide_stays_what_the_lock_left(
+        self, tiled, auto, tile_size, after_lock_gib, expected_tile
+    ):
+        """Tiles the field asked for, and an untiled pass with automatic tiling off, are not decided by the room: the
+        room left after the lock (2 GiB for the 3 GiB tiles, 10 for the 14 GiB pass) changes neither."""
+        module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
+        peaks = {None: 14 * 2**30, 256: 1 * 2**30, 384: 3 * 2**30}
+        mock_vae, mock_vae_info = self._mock_vae_info()
+        mock_vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: 20 * 2**30
+        mock_vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: after_lock_gib * 2**30
+        mock_vae.decode.side_effect = RuntimeError("stop at decode")
+        mock_vae.config.z_dim = 16
+        mock_vae.config.latents_mean = [0.0] * 16
+        mock_vae.config.latents_std = [1.0] * 16
+        mock_context = MagicMock()
+        mock_context.models.load.return_value = mock_vae_info
+        mock_context.tensors.load.return_value = torch.zeros(1, 16, 1, 64, 64)
+        mock_context.config.get.return_value.force_tiled_decode = False
+        mock_context.config.get.return_value.auto_tiled_decode = auto
+
+        with (
+            patch(f"{module}.estimate_vae_working_memory_qwen_image", return_value=20 * 2**30),
+            patch(
+                f"{module}.qwen_image_decode_peak_bytes",
+                side_effect=lambda latents, vae, device, tile_size=None: peaks[tile_size],
+            ),
+            patch(f"{module}.SeamlessExt.static_patch_model", return_value=nullcontext()),
+        ):
+            invocation = QwenImageLatentsToImageInvocation.model_construct(
+                latents=MagicMock(latents_name="test_latents"),
+                vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
+                tiled=tiled,
+                tile_size=tile_size,
+            )
+            with pytest.raises(RuntimeError, match="stop at decode"):
+                invocation.invoke(mock_context)
+
+        if expected_tile is None:
+            mock_vae.enable_tiling.assert_not_called()
+        else:
+            assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
+
 
 # Peak reserved bytes per output pixel per element byte actually measured for the Qwen-Image VAE
 # decode on ROCm, from the per-point table in `estimate_vae_working_memory_qwen_image`. The shipped
@@ -684,6 +784,7 @@ class TestPretilingDoesNotFireOnReservationHeadroom:
         mock_vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.float16)])
         mock_vae_info = MagicMock()
         mock_vae_info.untiled_pass_limit_bytes = untiled_limit_of(mock_vae_info)
+        mock_vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(mock_vae_info)
         mock_vae_info.model = mock_vae
         mock_vae_info.compute_device = torch.device("cuda", 0)
         # Stop the moment the decision has been made: everything after this would need a real GPU.
@@ -886,6 +987,7 @@ class TestQwenImageVaeTiling:
         """
         vae_info = MagicMock()
         vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
+        vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(vae_info)
         vae_info.model = vae
         vae_info.compute_device = torch.device("cpu")
         cm = MagicMock()

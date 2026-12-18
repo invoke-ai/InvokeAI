@@ -85,12 +85,15 @@ def caches() -> Iterator[Callable[..., ModelCache]]:
     and their own `reserve_vram_gb`; shuts them down afterwards."""
     made: list[ModelCache] = []
 
-    def make(execution_device: str, reserve_vram_gb: float = 0.0) -> ModelCache:
+    def make(
+        execution_device: str, reserve_vram_gb: float = 0.0, max_vram_cache_size_gb: float | None = None
+    ) -> ModelCache:
         cache = ModelCache(
             execution_device_working_mem_gb=1.0,
             enable_partial_loading=True,
             keep_ram_copy_of_weights=True,
             reserve_vram_gb=reserve_vram_gb,
+            max_vram_cache_size_gb=max_vram_cache_size_gb,
             execution_device="cpu",
             storage_device="cpu",
             logger=logging.getLogger(__name__),
@@ -177,5 +180,15 @@ def untiled_limit_of(vae_info: MagicMock) -> Callable[[int, float], int | None]:
         device = vae_info.compute_device
         free = devices_module.windows_cuda_free_bytes(device)
         return untiled_decode_limit_bytes(device, vram_fraction, room_bytes=free, reserve_bytes=0)
+
+    return limit
+
+
+def limit_after_lock_of(vae_info: MagicMock) -> Callable[[float], int | None]:
+    """`pass_limit_after_lock_bytes` for a mocked loaded VAE, counting the room as `untiled_limit_of` does: the lock of
+    a mock moves nothing, so the room is what the tiling check saw."""
+
+    def limit(vram_fraction: float) -> int | None:
+        return untiled_limit_of(vae_info)(0, vram_fraction)
 
     return limit

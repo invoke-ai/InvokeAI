@@ -26,6 +26,7 @@ from invokeai.backend.util.vae_working_memory import (
     VAE_PRETILE_VRAM_FRACTION,
     automatic_tile_size,
     estimate_vae_working_memory_qwen_image,
+    note_smaller_pass_after_lock,
     qwen_image_decode_peak_bytes,
     should_pretile_vae_decode,
 )
@@ -75,12 +76,13 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
         # classified with the Anima base); it is reinterpreted as AutoencoderKLQwenImage inside the
         # model_on_device context below. The peak and the working-memory estimate only read tensor shape + element
         # size, so it is safe to run them on either class here.
-        if not tiled and config.auto_tiled_decode:
-            # Whether to tile, and how, is priced from the measured peaks, not from the reservation below: that one
-            # carries the headroom and cross-card conservatism a reservation needs, and tiling is not pixel-identical.
-            def peak(tile_size: int | None) -> int:
-                return qwen_image_decode_peak_bytes(latents, vae_info.model, vae_info.compute_device, tile_size)
+        # Whether to tile, and how, is priced from the measured peaks, not from the reservation below: that one
+        # carries the headroom and cross-card conservatism a reservation needs, and tiling is not pixel-identical.
+        def peak(tile_size: int | None) -> int:
+            return qwen_image_decode_peak_bytes(latents, vae_info.model, vae_info.compute_device, tile_size)
 
+        limit = None
+        if not tiled and config.auto_tiled_decode:
             untiled_peak = peak(None)
             limit = vae_info.untiled_pass_limit_bytes(untiled_peak, VAE_PRETILE_VRAM_FRACTION)
             if should_pretile_vae_decode(limit, untiled_peak):
@@ -96,6 +98,19 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
         )
         with vae_info.model_on_device(working_mem_bytes=estimated_working_memory) as (_, vae):
             context.util.signal_progress("Running VAE")
+            if limit is not None:
+                # Where the room decided the pass, the lock may have left less of it than the plan counted on (see
+                # `LoadedModelWithoutConfig.pass_limit_after_lock_bytes`): then the plan's rule again at that limit, the
+                # saved field's tiles first, measured against the pass that runs, so only a smaller pass comes out.
+                limit_after_lock = vae_info.pass_limit_after_lock_bytes(VAE_PRETILE_VRAM_FRACTION)
+                if limit_after_lock is not None:
+                    current = peak(effective_tile_size)
+                    if current > limit_after_lock:
+                        sizes = dict.fromkeys((field_tile_size, resolve_qwen_image_vae_tile_size(0)))
+                        smaller = automatic_tile_size(limit_after_lock, current, {size: peak(size) for size in sizes})
+                        if smaller is not None:
+                            note_smaller_pass_after_lock(current, limit_after_lock, f"in {smaller}px tiles")
+                            effective_tile_size = smaller
             # A native-layout qwen_image_vae single file is classified with the Anima base and loaded
             # as AutoencoderKLWan; reinterpret it as AutoencoderKLQwenImage (identical weights). This is
             # cache-preserving (returns the same module), keeping partial-loading hooks intact.

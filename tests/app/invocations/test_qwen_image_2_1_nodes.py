@@ -422,7 +422,11 @@ def _vae_context(vae, reservations: list, **extra) -> SimpleNamespace:
     return SimpleNamespace(
         models=SimpleNamespace(
             load=lambda _identifier: SimpleNamespace(
-                compute_device=META, model=vae, model_on_device=on_device, untiled_pass_limit_bytes=lambda *_: 20 * GIB
+                compute_device=META,
+                model=vae,
+                model_on_device=on_device,
+                untiled_pass_limit_bytes=lambda *_: 20 * GIB,
+                pass_limit_after_lock_bytes=lambda *_: None,
             )
         ),
         config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False, auto_tiled_decode=True)),
@@ -1812,6 +1816,7 @@ def _cuda_vae_context(handle, vae, reservations: list, **extra) -> SimpleNamespa
         model=vae,
         model_on_device=on_device,
         untiled_pass_limit_bytes=handle.untiled_pass_limit_bytes,
+        pass_limit_after_lock_bytes=handle.pass_limit_after_lock_bytes,
     )
     return SimpleNamespace(
         models=SimpleNamespace(load=lambda _identifier: info),
@@ -1876,6 +1881,80 @@ def test_a_decode_beside_another_program_runs_the_largest_tile_that_fits(
     ).invoke(context)
 
     _assert_ran_the_largest_default_tile_that_fits("decode", side, free_gib[0], tile, vae, reservations)
+
+
+def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_smaller_tiles(vae_beside_another_program) -> None:
+    """NVML reads 9 GiB free when the tiling check counts the room, so the 1024px frame is decoded in one pass and the
+    lock reserves it. After the lock the driver has 7 GiB: the pass would page, and 768px tiles run instead."""
+    from invokeai.app.invocations.vae.qwen_image_2_1_latents_to_image import QwenImage21LatentsToImageInvocation
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(9.0, 7.0),
+        vae,
+        reservations,
+        tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, 64, 64)),
+        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+    )
+    QwenImage21LatentsToImageInvocation.model_construct(
+        latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    one_pass = estimate_working_memory("decode", 1024, 1024, None, 2, torch.device("cuda"))
+    assert vae.ran_tile == 768
+    assert reservations == [{"working_memory": one_pass}]
+
+
+def test_a_one_pass_decode_that_still_fits_what_the_lock_left_stays_one_pass(vae_beside_another_program) -> None:
+    """The 1024px decode peaks at 8.38 GiB and reserves 8.80. NVML reads 9.0 GiB before the lock and 8.5 after it: the
+    pass fits by the peak it was kept by, so it runs whole. By its reservation it would not fit, and would run in
+    tiles."""
+    from invokeai.app.invocations.vae.qwen_image_2_1_latents_to_image import QwenImage21LatentsToImageInvocation
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(9.0, 8.5),
+        vae,
+        reservations,
+        tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, 64, 64)),
+        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+    )
+    QwenImage21LatentsToImageInvocation.model_construct(
+        latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    one_pass = estimate_working_memory("decode", 1024, 1024, None, 2, torch.device("cuda"))
+    assert one_pass.reservation_bytes > 8.5 * GIB
+    assert vae.ran_tile is None
+    assert reservations == [{"working_memory": one_pass}]
+
+
+def test_an_encode_the_lock_left_less_room_for_than_it_needs_runs_in_smaller_tiles(vae_beside_another_program) -> None:
+    """The decode test's case for the encode node: NVML reads 9 GiB free when the tiling check counts the room, so the
+    1024px frame is encoded in one pass and the lock reserves it. After the lock the driver has 7 GiB, and 768px tiles
+    run instead."""
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(9.0, 7.0),
+        vae,
+        reservations,
+        images=SimpleNamespace(get_pil=lambda _name: Image.new("RGB", (1024, 1024))),
+        tensors=SimpleNamespace(save=lambda tensor: "latents"),
+    )
+    QwenImage21ImageToLatentsInvocation.model_construct(
+        image=ImageField(image_name="in.png"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    one_pass = estimate_working_memory("encode", 1024, 1024, None, 2, torch.device("cuda"))
+    assert vae.ran_tile == 768
+    assert reservations == [{"working_memory": one_pass}]
 
 
 @pytest.mark.parametrize(

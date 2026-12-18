@@ -71,14 +71,75 @@ def automatic_tile_size(limit_bytes: int | None, untiled_bytes: int, tiled_bytes
     return min(smaller, key=smaller.__getitem__, default=None)
 
 
+def note_smaller_pass_after_lock(needed_bytes: int, limit_bytes: int, instead: str) -> None:
+    """Log that a pass planned on the room before the model cache's lock runs as `instead`: it was planned to need
+    `needed_bytes`, and the room read after the lock (`LoadedModelWithoutConfig.pass_limit_after_lock_bytes`) is
+    `limit_bytes`. Whatever made it less (weights offloaded in segments that live tensors share, another program, the
+    cache's `max_cache_vram_gb`), the pass is judged by that figure."""
+    InvokeAILogger.get_logger(__name__).info(
+        f"The VAE pass was planned to need ~{needed_bytes / 2**30:.1f} GiB, but the room read after the lock is "
+        f"{limit_bytes / 2**30:.1f} GiB on this GPU: it runs {instead} instead."
+    )
+
+
 class VaeDecodeTiling(NamedTuple):
     """How a decode runs: `tile_size` is None for one pass, else the node field's convention (0 is the default size),
     and `estimate` is the working memory of exactly that. `retry_in_default_tiles` says whether the node answers an
-    out-of-memory error with a second attempt in tiles of the default size."""
+    out-of-memory error with a second attempt in tiles of the default size. `room_decided` says that the room decided
+    it: `untiled_pass_limit_bytes` was asked and returned a limit, which `for_the_room_left` may check again."""
 
     tile_size: int | None
     estimate: WorkingMemoryEstimate
     retry_in_default_tiles: bool
+    room_decided: bool = False
+
+    def for_the_room_left(
+        self,
+        vae_info: "LoadedModelWithoutConfig",
+        estimate: Callable[[int | None], WorkingMemoryEstimate],
+        tile_size: int,
+    ) -> "VaeDecodeTiling":
+        """This plan once the model cache's lock has placed the VAE (inside `model_on_device`): where the room decided
+        a pass that the lock left less room for than it needs (`pass_limit_after_lock_bytes`), the tiles the plan's
+        rule picks at that limit (the node field's `tile_size` first, then the default size, `_automatic_tiling`),
+        measured against this pass, so only a pass that needs less comes out; else the plan. A tile the node's field
+        asked for, or an automatic tiling that is off, stays as it is. `estimate` is the one the plan was made with."""
+        if not self.room_decided:
+            return self
+        limit = vae_info.pass_limit_after_lock_bytes(VAE_PRETILE_VRAM_FRACTION)
+        if limit is None or self.estimate.reservation_bytes <= limit:
+            return self
+        after = _automatic_tiling(limit, self.estimate.reservation_bytes, tile_size, estimate, room_decided=True)
+        if after is None:
+            return self
+        note_smaller_pass_after_lock(
+            self.estimate.reservation_bytes,
+            limit,
+            "in tiles of the default size" if after.tile_size == 0 else f"in {after.tile_size}px tiles",
+        )
+        return after
+
+
+def _automatic_tiling(
+    limit_bytes: int | None,
+    untiled_bytes: int,
+    tile_size: int,
+    estimate: Callable[[int | None], WorkingMemoryEstimate],
+    *,
+    room_decided: bool,
+) -> VaeDecodeTiling | None:
+    """The tiles of an automatic tiling for a pass of `untiled_bytes` that `limit_bytes` refused: the node field's
+    `tile_size`, or the default size (0) where the field's tiles do not fit the same limit (`automatic_tile_size`);
+    None where neither needs less than the pass. The default size is the retry's size if it needs less than the tiles
+    picked."""
+    tiled = {size: estimate(size) for size in dict.fromkeys((tile_size, 0))}
+    chosen = automatic_tile_size(
+        limit_bytes, untiled_bytes, {size: tiles.reservation_bytes for size, tiles in tiled.items()}
+    )
+    if chosen is None:
+        return None
+    default_needs_less = tiled[0].reservation_bytes < tiled[chosen].reservation_bytes
+    return VaeDecodeTiling(chosen, tiled[chosen], default_needs_less, room_decided)
 
 
 def plan_vae_decode_tiling(
@@ -106,16 +167,12 @@ def plan_vae_decode_tiling(
     untiled = estimate(None)
     if auto_tiled_decode:
         limit = vae_info.untiled_pass_limit_bytes(untiled.reservation_bytes, VAE_PRETILE_VRAM_FRACTION)
+        room_decided = limit is not None
         if should_pretile_vae_decode(limit, untiled.reservation_bytes):
-            tiled = {size: estimate(size) for size in dict.fromkeys((tile_size, 0))}
-            chosen = automatic_tile_size(
-                limit,
-                untiled.reservation_bytes,
-                {size: tiles.reservation_bytes for size, tiles in tiled.items()},
-            )
-            if chosen is not None:
-                default_needs_less = tiled[0].reservation_bytes < tiled[chosen].reservation_bytes
-                return VaeDecodeTiling(chosen, tiled[chosen], retry_in_default_tiles=default_needs_less)
+            tiling = _automatic_tiling(limit, untiled.reservation_bytes, tile_size, estimate, room_decided=room_decided)
+            if tiling is not None:
+                return tiling
+        return VaeDecodeTiling(None, untiled, retry_in_default_tiles=True, room_decided=room_decided)
     return VaeDecodeTiling(None, untiled, retry_in_default_tiles=True)
 
 
