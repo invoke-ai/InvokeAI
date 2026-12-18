@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 import torch
+from diffusers import UNet2DConditionModel
 
 from invokeai.backend.stable_diffusion import diffusers_pipeline
 from invokeai.backend.util.attention import auto_detect_slice_size
@@ -47,7 +48,7 @@ def test_auto_slicing_uses_the_latent_devices_raw_free_memory(monkeypatch, devic
         ("xformers", "cuda", 0, False, []),
         ("xformers", "cuda", 0, True, []),
         ("sliced", "mps", 4608, False, ["max"]),
-        ("sliced", "cpu", 4608, False, ["balanced"]),
+        ("sliced", "cpu", 4608, False, ["auto"]),
     ],
 )
 def test_pipeline_preserves_automatic_and_explicit_slicing_rules(
@@ -73,3 +74,25 @@ def test_pipeline_preserves_automatic_and_explicit_slicing_rules(
     latents = SimpleNamespace(device=torch.device(device_name), size=tensor.size, element_size=tensor.element_size)
     diffusers_pipeline.StableDiffusionGeneratorPipeline._adjust_memory_efficient_attention(pipeline, latents)
     assert changes == expected
+
+
+@pytest.mark.parametrize(("free", "slice_size"), [(4607, 1), (4608, 4)])
+def test_detected_slice_sizes_are_accepted_by_diffusers(monkeypatch, free, slice_size):
+    settings = SimpleNamespace(attention_type="sliced", attention_slice_size="auto")
+    monkeypatch.setattr(diffusers_pipeline, "get_config", lambda: settings)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(free=free, available=65536))
+    unet = UNet2DConditionModel(
+        sample_size=8,
+        layers_per_block=1,
+        block_out_channels=(32, 64),
+        down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"),
+        up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
+        cross_attention_dim=32,
+        attention_head_dim=8,
+    )
+    pipeline = SimpleNamespace(enable_attention_slicing=unet.set_attention_slice)
+    latents = torch.empty((1, 4, 2, 3), dtype=torch.float16)
+    diffusers_pipeline.StableDiffusionGeneratorPipeline._adjust_memory_efficient_attention(pipeline, latents)
+    # "max" slices one head dimension at a time, "balanced" half of the eight.
+    assert {processor.slice_size for processor in unet.attn_processors.values()} == {slice_size}
