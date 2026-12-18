@@ -8,7 +8,6 @@ its own `reserve_vram_gb`.
 
 import math
 import sys
-import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -18,6 +17,7 @@ import torch
 from invokeai.app.services.config import get_config
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.qwen_image_2_1 import vae as qwen_image_2_1_vae
 from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import (
@@ -264,20 +264,18 @@ def test_a_decode_that_fits_beside_another_program_stays_untiled_and_tiles_when_
         # The cache offloads an unlocked transformer, and the allocator returns the 3 GiB it does not use.
         (6, 0, {}, 19),
         (6, 0, {"locked": True}, 13),
-        # Free space inside partly used segments cannot serve a decode, and stays with the live tensors around it.
+        # Free space inside partly used segments cannot serve a decode, and stays with the live tensors around it,
         (3, 6, None, 10),
         (6, 2, {"locked": True}, 11),
-        # It comes back with the weights it lies between, here all that is allocated and three quarters of it.
-        (6, 2, {}, 19),
-        (8, 1, {}, 16.75),
+        # whoever they belong to: the cache cannot tell whether an idle transformer's splits leave with it.
+        (8, 1, {}, 16),
     ],
     ids=[
         "unlocked-transformer",
         "locked-transformer",
         "splits-between-live-tensors",
         "splits-in-a-locked-transformer",
-        "splits-in-an-unlocked-transformer",
-        "splits-between-an-unlocked-transformer-and-live-tensors",
+        "splits-beside-an-unlocked-transformer",
     ],
 )
 def test_only_what_the_cache_can_give_back_counts_as_room(
@@ -310,65 +308,99 @@ def test_the_weights_of_a_model_on_the_cpu_are_no_room(windows_nvidia_card, cach
     assert _room(vae) == 10 * GIB
 
 
-@pytest.fixture
-def allocator(windows_nvidia_card, monkeypatch):
-    """`allocator(conf)` puts the allocator of that `pytorch_cuda_alloc_conf` on the card and returns the list of its
-    trims, the bytes each gave back. Each allocator returns the same memory to the driver: what is unused and not between
-    live allocations (`inactive`). Only for the native one without that setting does the cache know beforehand how much
-    that is."""
-    trims: list[int] = []
-    thread_under_test = threading.get_ident()
+def _round_three_layout(card: dict, caches, monkeypatch, locked: int, idle: int):
+    """Qwen-Image-2.1's VAE, its weights on the card, beside a locked model of `locked` GiB and `idle` GiB of weights
+    that can leave, locked as a session thread on Windows locks it. Returns the cache, its record and its handle."""
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device=None: (card["free"], 24 * GIB))
+    monkeypatch.setattr(memory_manager, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: True))
+    cache = caches("cuda:0")
+    record = add_record(cache, "vae", resident=160 * 2**20, required=160 * 2**20)
+    add_record(cache, "locked", size=locked * GIB, resident=locked * GIB, locked=True)
+    _offloadable(cache, card, monkeypatch, "idle", idle * GIB)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_vram", lambda *args, **kwargs: (0, False))
+    return cache, record, LoadedModelWithoutConfig(record, cache)
 
-    def release() -> None:
-        if threading.get_ident() != thread_under_test:
-            return  # a cache's background worker, which trims on a schedule of its own
-        unused = windows_nvidia_card["reserved"] - windows_nvidia_card["allocated"] - windows_nvidia_card["inactive"]
-        windows_nvidia_card["reserved"] -= unused
-        windows_nvidia_card["free"] += unused
-        trims.append(unused)
 
-    def use(conf: str) -> list[int]:
-        monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", conf)
-        backend = conf.removeprefix("backend:") if conf.startswith("backend:") else "native"
-        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-        monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: backend)
-        monkeypatch.setattr(torch.cuda, "empty_cache", release)
-        if backend == "cudaMallocAsync":
-            monkeypatch.setattr(torch.cuda, "memory_stats", lambda device=None: {})
-        return trims
+def _offloadable(cache, card: dict, monkeypatch, key: str, size: int) -> None:
+    """An unlocked record of `size` bytes, all of them on the card in blocks of their own: offloaded, they are unused
+    memory the allocator can return. The offload moves nothing else; required weights stay where they are."""
+    on_device = {key: size}
+    add_record(cache, key, size=size, resident=size).cached_model.cur_vram_bytes = lambda: on_device[key]
 
-    return use
+    def move_to_ram(entry, bytes_to_free, keep_required_weights_in_vram=None):
+        freed = on_device.get(entry.key, 0)
+        on_device[entry.key] = 0
+        card["allocated"] -= freed
+        return freed
+
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", move_to_ram)
 
 
 @pytest.mark.parametrize("conf", ["backend:native", "backend:cudaMallocAsync", "expandable_segments:True"])
 @pytest.mark.parametrize(
-    ("between", "transformers", "expected_room"),
+    ("between", "locked", "idle", "expected_room", "tile"),
     [
         # A trim returns 1 of the 10 GiB the allocator does not use.
-        (9, [(12, True)], 2 + 1),
+        (9, 12, 0, 2 + 1, 512),
         # It returns all of them.
-        (0, [(12, True)], 2 + 10),
-        # Half of what is allocated can leave, and half of what lies between comes back with it.
-        (8, [(6, True), (6, False)], 2 + 2 + 6 + 4),
+        (0, 12, 0, 2 + 10, None),
+        # 4 GiB of idle weights leave, but the 9 GiB between live tensors stay: a locked model's tensors hold them.
+        (9, 8, 4, 2 + 1 + 4, 768),
     ],
-    ids=["fragmented-around-a-locked-model", "all-in-free-blocks", "fragmented-around-two-models"],
+    ids=["fragmented-around-a-locked-model", "all-in-free-blocks", "fragmented-around-the-model-that-stays"],
 )
 def test_unused_memory_is_room_as_far_as_a_trim_returns_it(
-    windows_nvidia_card, allocator, caches, conf, between, transformers, expected_room
+    windows_nvidia_card, allocator, caches, monkeypatch, conf, between, locked, idle, expected_room, tile
 ):
     """The allocator holds 22 GiB of a 24 GiB card, 12 of them in use. A cudaMallocAsync pool reports 10 GiB unused
-    whether they are free blocks or gaps between live tensors, which no decode can use."""
+    whether they are free blocks or gaps between live tensors, which no decode can use. A 1024x1024 bf16 decode of
+    Qwen-Image-2.1's VAE, whose weights are on the card already, runs in the tiles the room allows, and the cache's lock
+    for it gets the driver that much free."""
     trims = allocator(conf)
     windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB, inactive=between * GIB)
-    cache = caches("cuda:0")
-    vae = LoadedModelWithoutConfig(add_record(cache, "vae"), cache)
-    for index, (size, locked) in enumerate(transformers):
-        add_record(cache, f"transformer-{index}", size=size * GIB, resident=size * GIB, locked=locked)
+    cache, record, vae = _round_three_layout(windows_nvidia_card, caches, monkeypatch, locked, idle)
 
     assert _room(vae) == expected_room * GIB
     assert trims == ([] if conf == "backend:native" else [(10 - between) * GIB])
-    # A 1024x1024 bf16 decode of Qwen-Image-2.1's VAE.
-    assert _tiled_up_front(vae, int(8.38 * GIB)) is (expected_room < 8.38)
+    chosen = qwen_image_2_1_vae.choose_tile_size("decode", 1024, 1024, 2, vae, tiled=False, tile_size=0, auto_tile=True)
+    assert chosen == tile
+    needed = qwen_image_2_1_vae.estimate_working_memory("decode", 1024, 1024, chosen, 2, vae.compute_device)
+    # The smallest tile is the fallback where none fits: it has to fit here for the lock to show anything.
+    assert needed.reservation_bytes <= expected_room * GIB
+
+    record._device_locks = 1
+    cache.memory_manager.load_locked_model(record, working_mem_bytes=needed.reservation_bytes)
+
+    assert windows_nvidia_card["free"] >= needed.reservation_bytes
+
+
+@pytest.mark.parametrize(
+    ("locked", "freed", "expected_trims"),
+    [(8, 0, [1, 4]), (5, 3, [1, 3])],
+    ids=["nothing-freed-since-the-check", "a-node-freed-3-gib-since-the-check"],
+)
+def test_the_lock_trims_past_a_busy_gpu_again_only_for_what_was_freed_since_the_check(
+    windows_nvidia_card, allocator, caches, monkeypatch, locked, freed, expected_trims
+):
+    """The layout above under cudaMallocAsync, with 9 of the 10 unused GiB between live tensors and 4 GiB of idle
+    weights, next to a GPU that runs another session. The tiling check trims past that GPU and gets 1 GiB back. Another
+    trim would not return the 9 GiB that one left, so the lock for the 768px tiles trims past the GPU for what is freed
+    after the check only: the weights it offloads, or the 3 GiB of tensors a node let go of, which spare those."""
+    trims = allocator("backend:cudaMallocAsync")
+    windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB, inactive=9 * GIB)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: True))
+    cache, record, vae = _round_three_layout(windows_nvidia_card, caches, monkeypatch, locked=locked, idle=4)
+
+    chosen = qwen_image_2_1_vae.choose_tile_size("decode", 1024, 1024, 2, vae, tiled=False, tile_size=0, auto_tile=True)
+    assert (chosen, trims) == (768, [1 * GIB])
+    windows_nvidia_card["allocated"] -= freed * GIB
+    needed = qwen_image_2_1_vae.estimate_working_memory("decode", 1024, 1024, chosen, 2, vae.compute_device)
+    record._device_locks = 1
+    cache.memory_manager.load_locked_model(record, working_mem_bytes=needed.reservation_bytes)
+
+    assert trims == [trim * GIB for trim in expected_trims]
+    assert windows_nvidia_card["free"] >= needed.reservation_bytes
 
 
 @pytest.mark.parametrize("conf", ["backend:cudaMallocAsync", "expandable_segments:True"])
@@ -416,25 +448,51 @@ def test_the_allocator_is_trimmed_where_the_answer_depends_on_it(
 
 
 @pytest.mark.parametrize(
-    ("pass_gib", "expected_room", "trims"),
-    [(17, 18, [10]), (20, 13, [])],
-    ids=["a-pass-the-rest-may-fit", "a-pass-the-rest-cannot-fit"],
+    ("reserved", "other_gpu_busy", "in_a_session", "expected_room", "trims"),
+    [
+        (12, False, True, 7, []),
+        (13, True, True, 7, []),
+        (14, True, False, 7, []),
+        (13, False, True, 12, [1]),
+    ],
+    ids=[
+        "nothing-to-trim",
+        "a-trim-past-a-busy-gpu-that-would-not-help",
+        "no-trim-from-outside-a-session",
+        "a-trim-ran",
+    ],
 )
-def test_past_a_busy_gpu_what_leaves_with_the_weights_counts_once(
-    windows_nvidia_card, allocator, caches, monkeypatch, pass_gib, expected_room, trims
+def test_the_driver_is_asked_again_only_after_a_trim_ran(
+    windows_nvidia_card, allocator, vae_on, monkeypatch, reserved, other_gpu_busy, in_a_session, expected_room, trims
 ):
-    """An idle model holds 6 of the 12 GiB in use, so half of the 10 unused GiB come back with its weights and are room
-    already: 13 GiB with the 2 free. A trim past the busy GPU adds only the other 5."""
+    """NVML reads 7 GiB free, and 12 GiB when asked again, more than any trim here returns. The allocator holds
+    12 GiB in use. Without a trim the first reading decides the pass: with nothing unused, with too little unused for a
+    trim past a busy GPU to make the pass fit, and from outside a session, which does not trim past one."""
     ran = allocator("backend:cudaMallocAsync")
-    windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB)
-    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: True))
-    monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: True))
-    cache = caches("cuda:0")
-    vae = LoadedModelWithoutConfig(add_record(cache, "vae"), cache)
-    add_record(cache, "idle", size=6 * GIB, resident=6 * GIB)
+    windows_nvidia_card.update(free=7 * GIB, reserved=reserved * GIB, allocated=12 * GIB)
+    readings = iter([7 * GIB, 12 * GIB])
+    monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: next(readings, None))
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: other_gpu_busy))
+    monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: in_a_session))
 
-    assert vae.untiled_pass_limit_bytes(pass_gib * GIB, 0.9) == expected_room * GIB
+    # A 1024x1024 bf16 decode of Qwen-Image-2.1's VAE.
+    assert vae_on("cuda:0").untiled_pass_limit_bytes(int(8.38 * GIB), 0.9) == expected_room * GIB
     assert ran == [trim * GIB for trim in trims]
+
+
+@pytest.mark.parametrize("other_gpu_busy", [False, True], ids=["alone", "past-a-busy-gpu"])
+def test_no_trim_runs_for_less_unused_memory_than_the_lock_trims_for(
+    windows_nvidia_card, allocator, vae_on, monkeypatch, other_gpu_busy
+):
+    """7 GiB are free, and the allocator holds 128 MiB unused. They would make a pass of 64 MiB more fit, but a trim is
+    not worth so little: the lock does not trim for less than `_MIN_RELEASABLE_FOR_RESERVE` either."""
+    ran = allocator("backend:cudaMallocAsync")
+    windows_nvidia_card.update(free=7 * GIB, reserved=12 * GIB + 128 * 2**20, allocated=12 * GIB)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: other_gpu_busy))
+    monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: True))
+
+    assert vae_on("cuda:0").untiled_pass_limit_bytes(7 * GIB + 64 * 2**20, 0.9) == 7 * GIB
+    assert ran == []
 
 
 def test_without_a_reading_after_the_trim_the_one_before_it_stands(windows_nvidia_card, allocator, vae_on, monkeypatch):
@@ -446,25 +504,18 @@ def test_without_a_reading_after_the_trim_the_one_before_it_stands(windows_nvidi
     assert _room(vae_on("cuda:0")) == 2 * GIB
 
 
-@pytest.mark.parametrize(
-    ("resident", "required", "expected_room"),
-    [(3, 0, 4 + 2 + 3 + 1), (0, 0, 4 + 2), (0, 1, 4 + 2 - 1)],
-    ids=["its-weights-are-there", "not-loaded-yet", "not-loaded-yet-and-some-have-to-be"],
-)
-def test_the_splits_between_the_models_own_weights_come_back_with_them(
-    windows_nvidia_card, vae_on, resident, required, expected_room
-):
+def test_the_models_own_streamed_weights_are_room(windows_nvidia_card, vae_on):
     """The allocator holds 10 GiB: 6 of tensors, 2 unused and 2 of splits. Half the tensors are the streamed weights of
-    the model the pass belongs to, and half the splits come back with them. While they are in RAM none do."""
+    the model the pass belongs to: they leave for it, the splits beside them do not count."""
     windows_nvidia_card.update(free=4 * GIB, reserved=10 * GIB, allocated=6 * GIB, inactive=2 * GIB)
-    vae = vae_on("cuda:0", size=3 * GIB, resident=resident * GIB, required=required * GIB)
+    vae = vae_on("cuda:0", size=3 * GIB, resident=3 * GIB)
 
-    assert _room(vae) == expected_room * GIB
+    assert _room(vae) == (4 + 2 + 3) * GIB
 
 
 def test_the_allocator_is_asked_about_the_device_of_the_cache(windows_nvidia_card, caches, monkeypatch):
     """The process-current device is card 0, which is empty. Card 1 has 4 GiB free; its allocator holds 12: 8 of
-    tensors, 6 of them an idle transformer's, 2 unused and 2 of splits."""
+    tensors, 6 of them an idle transformer's, 2 unused and 2 of splits, which do not count."""
     figures = {0: (0, 0, 0), 1: (12 * GIB, 8 * GIB, 2 * GIB)}
 
     def held(device: torch.device | None) -> tuple[int, int, int]:
@@ -480,7 +531,7 @@ def test_the_allocator_is_asked_about_the_device_of_the_cache(windows_nvidia_car
     vae = LoadedModelWithoutConfig(add_record(cache, "vae"), cache)
     add_record(cache, "transformer", size=6 * GIB, resident=6 * GIB)
 
-    assert _room(vae) == (4 + 2 + 6 + 1.5) * GIB
+    assert _room(vae) == (4 + 2 + 6) * GIB
 
 
 @pytest.mark.parametrize(

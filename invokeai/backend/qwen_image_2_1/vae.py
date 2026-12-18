@@ -276,14 +276,23 @@ def choose_tile_size(
         return None
     device = vae_info.compute_device
     if tiled:
-        # Sized for a frame that no tile covers: one that fits only because it covers this frame would not tile it.
-        height, width = (max(side, 2 * _TILE_SIZES[0]) for side in (height, width))
-        # The limit is asked for the largest pass this tiling can run: the tile the frame gets where only half of the
-        # device caps it.
-        largest = default_tile_size(operation, height, width, element_size, device, None)
-        needed = estimate_working_memory(operation, height, width, largest, element_size, device).reservation_bytes
+        priced = (height, width)
+        if max(height, width) <= _TILE_SIZES[0]:
+            # A tile that covers the frame counts as one pass and could be picked for fitting as that, without tiling
+            # it: the tile is sized for a frame that no tile covers. A frame the largest tile does not cover is priced
+            # as it is, since growing its short side would price every tile above what it runs at.
+            priced = (2 * _TILE_SIZES[0], 2 * _TILE_SIZES[0])
+        # The limit is asked for the largest pass this tiling can run on the frame itself, of the tiles up to the one
+        # the priced frame gets where only half of the device caps it: a tile that covers the frame runs its single
+        # pass, which can cost less than a smaller tile that splits it.
+        largest = default_tile_size(operation, *priced, element_size, device, None)
+        needed = max(
+            estimate_working_memory(operation, height, width, tile, element_size, device).reservation_bytes
+            for tile in _TILE_SIZES
+            if tile <= largest
+        )
         limit = vae_info.untiled_pass_limit_bytes(needed, VAE_PRETILE_VRAM_FRACTION)
-        return default_tile_size(operation, height, width, element_size, device, limit)
+        return default_tile_size(operation, *priced, element_size, device, limit)
     # One limit for the whole choice (see `should_pretile_vae_decode`).
     untiled_peak = untiled_peak_bytes(operation, height, width, element_size, device)
     limit = vae_info.untiled_pass_limit_bytes(untiled_peak, VAE_PRETILE_VRAM_FRACTION)

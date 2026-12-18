@@ -238,6 +238,9 @@ class MemoryManager:
         self._warned_ram_copy: set[torch.device] = set()
         self._max_vram_cache_size_gb = max_vram_cache_size_gb
         self._reserve_vram_gb = reserve_vram_gb
+        # What the allocator's pool held unused right after the tiling check's trim (`untiled_pass_limit_bytes`); the
+        # next offload reads it once.
+        self._pool_unused_after_trim: int | None = None
         self.local_ram_cache_size_bytes = self._calc_ram_available_to_model_cache(max_ram_cache_size_gb)
 
     @property
@@ -539,13 +542,17 @@ class MemoryManager:
 
         Under cudaMallocAsync, and with expandable segments set (which torch 2.13 ignores on Windows, the cache's
         accounting does not), the cache cannot tell which of the allocator's unused memory a trim returns
-        (`_get_reclaimable_allocator_bytes`), so before a trim that memory counts only by the share of the weights that
-        leave (`_room_for_pass`). Where the pass does not fit without the rest of it, the allocator is trimmed and the
+        (`_get_reclaimable_allocator_bytes`), so none of it counts before a trim (`_room_for_pass`). Where the pass does
+        not fit without it and it comes to at least `_MIN_RELEASABLE_FOR_RESERVE`, the allocator is trimmed and the
         driver asked again. A busy peer defers the trim; it then runs past the peer only if the pass would fit with all
         of that memory, because the lock for such a pass trims past the peer as well
-        (`_release_allocator_blocks_for_reserve`), and tiles would change the image for nothing.
+        (`_release_allocator_blocks_for_reserve`), and tiles would change the image for nothing. The lock does not trim
+        past the peer again for what this trim left unused (`_offload_unlocked_models`). The driver is asked again only
+        after a trim ran: until then nothing of the cache's has changed, and a second reading would decide the pass on
+        what other programs did in between.
         """
         device = entry.cached_model.compute_device
+        self._pool_unused_after_trim = None
 
         def limit(room: int | None) -> int | None:
             return untiled_decode_limit_bytes(
@@ -559,13 +566,19 @@ class MemoryManager:
         free = windows_cuda_free_bytes(device)
         if free is None:
             return limit(None)
-        room, uncredited = self._room_for_pass(entry, free)
-        if (expandable_segments_enabled() or self._uses_cuda_async_pool()) and not fits(room):
-            if TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED and fits(room + uncredited):
-                self._force_trim(OffloadLedger())
-            # Where this reading fails, the figure before the trim stands.
-            if (free := windows_cuda_free_bytes(device)) is not None:
-                room, _ = self._room_for_pass(entry, free)
+        room, unused = self._room_for_pass(entry, free)
+        trimmable = expandable_segments_enabled() or self._uses_cuda_async_pool()
+        if trimmable and unused >= _MIN_RELEASABLE_FOR_RESERVE and not fits(room):
+            outcome = TorchDevice.empty_cache()
+            trimmed = outcome is EmptyCacheOutcome.RAN or (
+                outcome is EmptyCacheOutcome.DEFERRED and fits(room + unused) and self._force_trim(OffloadLedger())
+            )
+            if trimmed:
+                # Where the reading after the trim fails, the one before it stands.
+                after = windows_cuda_free_bytes(device)
+                room_after, self._pool_unused_after_trim = self._room_for_pass(entry, free if after is None else after)
+                if after is not None:
+                    room = room_after
         return limit(room)
 
     def _room_for_pass(self, entry: CacheRecord, free: int) -> tuple[int, int]:
@@ -575,15 +588,18 @@ class MemoryManager:
         The unused blocks the allocator is known to return (`_get_reclaimable_allocator_bytes`). The weights the
         offload may move: those of every other unlocked record on the device, and the record's own beyond the
         `required_weight_bytes` that must be in place while it runs. Required weights that are not resident yet still
-        have to be loaded, so they take room. And the free space between live allocations, which is the rest of what the
-        allocator does not use (the native one's inactive splits, or what a trim left): it cannot serve a large
-        allocation and comes back only with the weights around it, so it counts by the share the leaving weights have in
-        what is allocated.
+        have to be loaded, so they take room. The rest of the unused memory does not count: the free space between live
+        allocations (the native allocator's inactive splits), or under cudaMallocAsync and expandable segments all of
+        it, since the cache cannot tell there which part is such space. That space cannot serve a large allocation and
+        comes back only once every allocation around it is gone. The cache cannot tell whose allocations those are,
+        and the weights that stay may hold all of them, so it does not count even where other weights leave.
 
         Two cases can make less room than this says. With `max_cache_vram_gb` set, `lock` offloads for the cap and not
-        for this room; only under cudaMallocAsync does its reserve release offload for the rest. And next to a locked
-        model (a text LLM that runs beside the session), the segments an idle one leaves can stay because small weights
-        of the locked one lie in them.
+        for this room; only under cudaMallocAsync does its reserve release offload for the rest. And the weights that
+        leave count at their size, though the segments (or the pool's chunks) they free stay where allocations that stay
+        lie in them as well: the weights a pass needs in place, its own required ones among them, or those of a locked
+        model (a text LLM that runs beside the session). The lock measures what each offload returned and offloads more
+        where it can; the tiles are already chosen by then.
         """
         device = self._cache.execution_device
         others = sum(
@@ -592,12 +608,9 @@ class MemoryManager:
             if other is not entry and not other.is_locked
         )
         own = entry.cached_model.cur_vram_bytes() - entry.cached_model.required_weight_bytes()
-        leaving = others + max(own, 0)
-        allocated = torch.cuda.memory_allocated(device)
         returnable = self._get_reclaimable_allocator_bytes()
-        between = max(0, torch.cuda.memory_reserved(device) - allocated - returnable)
-        returned_with_weights = between * min(leaving, allocated) // max(allocated, 1)
-        return free + returnable + returned_with_weights + others + own, between - returned_with_weights
+        between = max(0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device) - returnable)
+        return free + returnable + others + own, between
 
     def _get_vram_in_use(self) -> int:
         """Get the amount of VRAM currently in use by the cache."""
@@ -1500,7 +1513,9 @@ class MemoryManager:
 
         `pretrim`: under cudaMallocAsync, trim the allocator's pool once before the first offload when it holds enough
         unused bytes to matter. Off for a caller that just trimmed it and for the continuation passes of a paced lock,
-        so it only runs in a request's first offload, whose ledger still has its trim past a busy peer.
+        so it only runs in a request's first offload, whose ledger still has its trim past a busy peer. Where the tiling
+        check of the pass trimmed the pool (`untiled_pass_limit_bytes`), only what was freed since counts as unused:
+        another trim would not return what that one left.
         `ledger`: what the caller's earlier offloads left pending, and whether it may still run its one trim past a
         busy peer (`OffloadLedger`). By default a fresh one: the call is a request of its own.
 
@@ -1602,11 +1617,13 @@ class MemoryManager:
                 short = vram_bytes_required - measure_available()
             return short
 
+        trimmed_to, self._pool_unused_after_trim = self._pool_unused_after_trim, None
         if async_pool and pretrim and not capped:
             # A trim returns the pool's unused bytes, which may cover part or all of the shortfall: offload only for
             # what is still short afterwards.
             short = vram_bytes_required - measure_available()
             unused_in_pool = torch.cuda.memory_reserved(cache.execution_device) - self._get_vram_in_use()
+            unused_in_pool -= trimmed_to or 0
             if (
                 short > 0
                 and unused_in_pool >= _MIN_RELEASABLE_FOR_RESERVE

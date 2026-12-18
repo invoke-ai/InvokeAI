@@ -8,6 +8,7 @@ card is touched.
 
 import logging
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -136,6 +137,36 @@ def windows_nvidia_card(monkeypatch):
     )
     monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: state["free"])
     return state
+
+
+@pytest.fixture
+def allocator(windows_nvidia_card, monkeypatch):
+    """`allocator(conf)` puts the allocator of that `pytorch_cuda_alloc_conf` on the card and returns the list of its
+    trims, the bytes each gave back. Each allocator returns the same memory to the driver: what is unused and not
+    between live allocations (`inactive`). Only for the native one without that setting does the cache know beforehand
+    how much that is."""
+    trims: list[int] = []
+    thread_under_test = threading.get_ident()
+
+    def release() -> None:
+        if threading.get_ident() != thread_under_test:
+            return  # a cache's background worker, which trims on a schedule of its own
+        unused = windows_nvidia_card["reserved"] - windows_nvidia_card["allocated"] - windows_nvidia_card["inactive"]
+        windows_nvidia_card["reserved"] -= unused
+        windows_nvidia_card["free"] += unused
+        trims.append(unused)
+
+    def use(conf: str) -> list[int]:
+        monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", conf)
+        backend = conf.removeprefix("backend:") if conf.startswith("backend:") else "native"
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: backend)
+        monkeypatch.setattr(torch.cuda, "empty_cache", release)
+        if backend == "cudaMallocAsync":
+            monkeypatch.setattr(torch.cuda, "memory_stats", lambda device=None: {})
+        return trims
+
+    return use
 
 
 def untiled_limit_of(vae_info: MagicMock) -> Callable[[int, float], int | None]:
