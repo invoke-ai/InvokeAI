@@ -7219,8 +7219,6 @@
       "span": {
         "label": "Selected range",
         "regenerate": "Regenerate selection",
-        "prompt": "Prompt…",
-        "promptTitle": "Selection prompt",
         "title": "Selection",
         "edge": "Leave at least a frame of the clip on each side",
         "transition": "Keep the selection clear of the clip's transitions",

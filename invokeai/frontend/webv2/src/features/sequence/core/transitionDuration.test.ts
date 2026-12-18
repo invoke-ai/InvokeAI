@@ -258,7 +258,7 @@ describe('transitionDurationBounds', () => {
       attach: { clipId: 'b', edge: 'end' },
       duration: 12 * F,
       kind: 'extend',
-      segments: [{ acceptedCandidateId: 'k', candidates: [take], id: 'r-seg0', outOfDate: false, prompt: null }],
+      segments: [{ acceptedCandidateId: 'k', candidates: [take], id: 'r-seg0', outOfDate: false }],
       start: 88 * F,
     });
     const doc = {

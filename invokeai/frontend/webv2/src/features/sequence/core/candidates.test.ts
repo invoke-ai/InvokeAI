@@ -137,7 +137,7 @@ describe('candidateArrivals', () => {
   });
 
   it('routes a soundtrack run to its clip, with the in and out it was made for, as an arrival', () => {
-    const soundtrack = { acceptedCandidateId: null, candidates: [], id: 's', outOfDate: false, prompt: null };
+    const soundtrack = { acceptedCandidateId: null, candidates: [], id: 's', outOfDate: false };
     const current = makeDocument({ clips: [{ ...makeClip('c'), soundtrack }], format: FORMAT_24 });
     const target = { regionId: 'c', segmentId: 's', sequenceId: 'seq', sourceIn: 0, sourceOut: 2 * SECOND };
     const next = addSegmentCandidates(current, target, 'q1', videos('a.mp4'), seedAt) as SequenceDocument;

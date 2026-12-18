@@ -6,7 +6,7 @@ import { pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
-import { MessageSquareTextIcon, SparklesIcon } from 'lucide-react';
+import { SparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -77,27 +77,14 @@ const SpanOverlay = ({ item }: { item: SpanItem }) => {
   const endDrag = useCallback(() => {
     anchor.current = null;
   }, []);
-  // Prompt… shows the inspector and sends focus to its selection prompt once the menu has closed.
-  const isPromptAsked = useRef(false);
   const openMenu = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      isPromptAsked.current = false;
-      const timeline = event.currentTarget.closest('[role="region"]');
-      const restoreFocus = () => {
-        if (isPromptAsked.current) {
-          requestAnimationFrame(() => timeline?.querySelector<HTMLElement>('[data-selection-prompt]')?.focus());
-        }
-      };
-      menu.open({ ...getContextMenuPoint(event), restoreFocus });
+      menu.open(getContextMenuPoint(event));
     },
     [menu]
   );
-  const askPrompt = useCallback(() => {
-    isPromptAsked.current = true;
-    store.setInspector(true);
-  }, [store]);
   const regenerate = useCallback(() => {
     const current = store.getSnapshot().span;
     if (current) {
@@ -135,12 +122,6 @@ const SpanOverlay = ({ item }: { item: SpanItem }) => {
           onClose={menu.close}
           onExitComplete={releaseMenu}
         >
-          <MenuActionItem
-            icon={MessageSquareTextIcon}
-            label={t('widgets.timeline.span.prompt')}
-            value="prompt"
-            onSelect={askPrompt}
-          />
           <MenuActionItem
             icon={SparklesIcon}
             label={t('widgets.timeline.span.regenerate')}

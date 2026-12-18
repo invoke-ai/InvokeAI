@@ -16,8 +16,6 @@ export interface TimelineSpan {
   itemId: string;
   start: number;
   end: number;
-  /** The new region's prompt, typed in the inspector; kept while the span is picked again on the same item. */
-  prompt?: string;
 }
 
 /** A press that marks in to out, until it ends; `range` is what its release would set, null before it is a drag. */
@@ -383,12 +381,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     setClipFrames: (clipFrames: ClipFramesMode) => patch({ clipFrames }),
     setInspector: (inspector: boolean) => patch({ inspector }),
     setSnap: (snap: boolean) => patch({ snap }),
-    /** A span picked again on the same item keeps the prompt typed for it; one on another item starts without. */
-    setSpan: (span: TimelineSpan | null) => {
-      const current = store.getSnapshot().span;
-      const prompt = current?.itemId === span?.itemId ? current?.prompt : undefined;
-      patch({ span: span && span.prompt === undefined && prompt !== undefined ? { ...span, prompt } : span });
-    },
+    setSpan: (span: TimelineSpan | null) => patch({ span }),
     setTool: (tool: TimelineTool) => patch({ marking: null, span: null, tool }),
     setViewport: (left: number, width: number) => patch({ viewport: { left, width } }),
     toggleCollapsed: (trackId: string) => {

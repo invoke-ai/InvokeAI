@@ -18,7 +18,7 @@ import {
   spanOnClips,
   updateKeyframeFromSource,
 } from '@features/sequence/core/edits';
-import { acceptedSegments, modelSpanTicks, promptAt } from '@features/sequence/core/regions';
+import { acceptedSegments, modelSpanTicks } from '@features/sequence/core/regions';
 import { snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks, spanItem } from '@features/sequence/core/timelineGesture';
 import { getEffectiveVideoModel, isVideoModeSupported } from '@features/video';
@@ -497,8 +497,8 @@ export const useRegenerateSpan = () => {
             ? regenerateSpan(latest, span.itemId, span.start, planned.end, { after, before })
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
-        // The new region runs on the selection's prompt, else on what the part of the region it was cut from ran on.
-        const prompt = span.prompt?.trim() || (region && promptAt(region, span.start, ''));
+        // The new region starts on the prompt of the region it was cut from, else on the Video panel's.
+        const prompt = region?.prompt.trim();
         const prompted = (latest: SequenceDocument): EditResult => {
           const made = uncut(latest);
           const regionId = made.ok ? regenerated(made.document) : undefined;

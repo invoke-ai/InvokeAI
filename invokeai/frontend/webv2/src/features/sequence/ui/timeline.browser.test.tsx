@@ -23,7 +23,6 @@ import {
   setInOut,
   setKeyframe,
   setRegionPrompt,
-  setSegmentPrompt,
   trimClip,
   unlinkClip,
   updateTrack,
@@ -2019,11 +2018,7 @@ describe('edits made while frames are read', () => {
       (regionId: string) => (current: SequenceDocument) =>
         setKeyframe(current, regionId, 'start', { imageName: 'b.png' }),
     ],
-    [
-      'a segment prompt',
-      (regionId: string) => (current: SequenceDocument) =>
-        setSegmentPrompt(current, regionId, current.regions[0]!.segments[0]!.id, 'a hen'),
-    ],
+    ['its prompt', (regionId: string) => (current: SequenceDocument) => setRegionPrompt(current, regionId, 'a hen')],
   ])('queues nothing when %s changed while its keyframe images were looked up', async (_, change) => {
     const submit = vi.fn();
     const i2v = { ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig;
@@ -2702,13 +2697,14 @@ describe('range spans in regions', () => {
     expect(item.textContent).toContain('Accept a take for this part');
   });
 
-  it('regenerates a selection from the inspector on its typed prompt, while the region’s Generate says whole region', async () => {
+  it('regenerates a selection from the inspector on the prompt of its region, while the region’s Generate says whole region', async () => {
     const submit = vi.fn();
     generation = stubGenerationPort({
       submit,
       videoValues: { ...createDefaultVideoWidgetValues([WAN_I2V]), positivePrompt: 'a fox runs' },
     });
     const regionId = withRegionAt5();
+    store.edit((current) => setRegionPrompt(current, regionId, 'a fox leaps'));
     offerAndAccept(regionId);
     store.select(regionId);
     store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
@@ -2718,10 +2714,7 @@ describe('range spans in regions', () => {
         found.textContent?.startsWith('Generate a take of the whole region')
       )
     ).toBe(true);
-    const prompt = host!.querySelector<HTMLTextAreaElement>('[data-selection-prompt]')!;
-    expect(prompt.placeholder).toBe('a fox runs');
 
-    await userEvent.type(prompt, 'a fox leaps');
     await userEvent.click(await anyButton('Regenerate selection'));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const region = doc().regions[0]!;
@@ -2732,56 +2725,6 @@ describe('range spans in regions', () => {
         values: expect.objectContaining({ positivePrompt: 'a fox leaps' }),
       }),
     ]);
-  });
-
-  it('gives a selection with no prompt of its own the prompt of the segment it was cut from', async () => {
-    withFox();
-    const keyframe = (id: string, at: number) => ({
-      at,
-      id,
-      image: { imageName: `${id}.png` },
-      link: null,
-      sourceChanged: false,
-    });
-    const region = createFreeRegion(doc().tracks[0]!.id, 5 * SECOND, 2 * SECOND, [
-      keyframe('k0', 0),
-      keyframe('k1', SECOND),
-      keyframe('k2', 2 * SECOND),
-    ]);
-    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
-    store.edit((current) => setSegmentPrompt(current, region.id, doc().regions[0]!.segments[1]!.id, 'a hen'));
-    offerAndAccept(region.id, 'one.mp4', 0);
-    offerAndAccept(region.id, 'two.mp4', 1);
-    store.setSpan({ end: 6.75 * SECOND, itemId: region.id, start: 6.25 * SECOND });
-    await render();
-
-    await rightClick(host!.querySelector('[data-span]')!);
-    await userEvent.click(await anyMenuItem('Regenerate selection'));
-    await vi.waitFor(() => expect(doc().regions.map((made) => made.id)).not.toContain(region.id));
-    expect(doc().regions.map((made) => made.prompt)).toEqual(['a hen']);
-  });
-
-  it('keeps a selection prompt typed when the inspector goes before the field is left', async () => {
-    const regionId = withRegionAt5();
-    offerAndAccept(regionId);
-    store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
-    await render();
-
-    await userEvent.type(host!.querySelector('[data-selection-prompt]')!, 'a fox leaps');
-    await act(() => store.setInspector(false));
-    expect(store.getSnapshot().span?.prompt).toBe('a fox leaps');
-  });
-
-  it('opens the inspector at the selection prompt from the range’s Prompt…', async () => {
-    const regionId = withRegionAt5();
-    offerAndAccept(regionId);
-    store.setInspector(false);
-    store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
-    await render();
-
-    await rightClick(host!.querySelector('[data-span]')!);
-    await userEvent.click(await anyMenuItem('Prompt…'));
-    await vi.waitFor(() => expect(document.activeElement).toBe(host!.querySelector('[data-selection-prompt]')));
   });
 });
 
@@ -2864,37 +2807,7 @@ describe('inspector', () => {
     await vi.waitFor(() => expect(doc().regions[0]).toMatchObject({ duration: 3 * SECOND, start: SECOND }));
   });
 
-  it("edits a segment's own prompt, shown over the region's", async () => {
-    const keyframe = (id: string, at: number) => ({
-      at,
-      id,
-      image: { imageName: `${id}.png` },
-      link: null,
-      sourceChanged: false,
-    });
-    store.edit((current) =>
-      addRegion(
-        current,
-        createFreeRegion(current.tracks[0]!.id, 0, 2 * SECOND, [
-          keyframe('k0', 0),
-          keyframe('k1', SECOND),
-          keyframe('k2', 2 * SECOND),
-        ]),
-        { fps: 24, height: 720, width: 1280 }
-      )
-    );
-    store.edit((current) => setRegionPrompt(current, current.regions[0]!.id, 'a fox'));
-    store.select(doc().regions[0]!.id);
-    await render();
-    const prompts = () => [...inspector()!.querySelectorAll('textarea')];
-    expect(prompts().map((textarea) => textarea.placeholder)).toEqual(['', 'a fox', 'a fox']);
-
-    await userEvent.type(prompts()[2]!, 'a hen');
-    await userEvent.click(prompts()[0]!);
-    expect(doc().regions[0]!.segments.map((segment) => segment.prompt)).toEqual([null, 'a hen']);
-  });
-
-  it('commits typing to the region it was typed for when another is selected first, and Escape reverts the prompt', async () => {
+  it('commits a typed edge to the region it was typed for when another is selected first', async () => {
     for (const start of [0, 4 * SECOND]) {
       store.edit((current) =>
         addRegion(current, createFreeRegion(current.tracks[0]!.id, start, SECOND), {
@@ -2907,30 +2820,17 @@ describe('inspector', () => {
     const [first, second] = doc().regions.map((region) => region.id);
     store.select(first!);
     await render();
-    const prompt = () => inspector()!.querySelector('textarea')!;
 
     await userEvent.clear(inspectorField('End'));
     await userEvent.type(inspectorField('End'), '00:02.00');
     await act(() => store.select(second!));
-    await userEvent.type(prompt(), 'a fox');
-    await act(() => store.select(first!));
-    expect(doc().regions.map((region) => [region.prompt, region.duration])).toEqual([
-      ['', 2 * SECOND],
-      ['a fox', SECOND],
-    ]);
-
-    await userEvent.type(prompt(), 'a cat{Escape}');
-    expect(prompt().value).toBe('');
-    expect(doc().regions[0]!.prompt).toBe('');
+    expect(doc().regions.map((region) => region.duration)).toEqual([2 * SECOND, SECOND]);
 
     // A document loaded under the typing (a reload from the project) takes none of it.
+    await act(() => store.select(first!));
     const loaded = doc();
     await userEvent.clear(inspectorField('Start'));
     await userEvent.type(inspectorField('Start'), '00:00.12');
-    await act(() => store.load(loaded));
-    expect(doc()).toBe(loaded);
-    await act(() => store.select(first!));
-    await userEvent.type(prompt(), 'a hen');
     await act(() => store.load(loaded));
     expect(doc()).toBe(loaded);
   });
