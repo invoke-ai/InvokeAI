@@ -348,17 +348,23 @@ class TestTheGates:
         assert "shared device" not in reason  # no hazard claim: the 2.14 line is per-call-pointer
 
     def test_the_real_build_of_this_branch_is_rejected_with_a_named_reason(self):
-        """The pin for the branch as shipped: torch 2.13, below the hazard-free 2.14 line, rejected
-        with the HAZARD wording -- the shared-allocation claim is true for 2.13.x and must survive
-        the reason split. (The Windows ARM64 pin at 2.14.0 is rejected by the same gate for a
-        DIFFERENT reason: the validated-combinations policy, pinned above.)
-        VERSION-PINNED TRIPWIRE: fails by design when M07 upgrades torch past the gate."""
+        """The branch as shipped, ON WHATEVER PLATFORM RUNS THIS TEST: every CI lane's torch is
+        below the (2,14,1) gate -- linux/win-x64 2.13.0 (pyproject.toml:169), macOS +
+        linux-aarch64 2.7.1 (:77, :174), win-ARM64 2.14.0+cu134 (:80, every extra) -- so the real
+        build is rejected here and the reason names the 2.14.1 requirement on every lane. The
+        assertions stay PLATFORM-AGNOSTIC on purpose: per-band WORDING is pinned independently by
+        the version-faked tests -- test_the_torch_2_13_build_gate_rejects_and_says_why_once (hazard
+        wording for the 2.13 line) and
+        test_the_2_14_0_line_is_rejected_as_unvalidated_not_by_the_hazard (validated wording for
+        the 2.14.0 line) -- so no contract rides on the lane's pin, and a lane moving between pins
+        cannot break this test.
+        VERSION-PINNED TRIPWIRE: fails by design when a lane's torch moves past the gate (M07).
+        Per §0's "standard CUDA build only" scope, win-ARM64 stays at 2.14.0 post-M07 and keeps
+        rejecting; the trip fires on the lanes the upgrade lands (the CUDA lanes)."""
         assert nvfp4_matmul.safe_nvfp4_execution_context() is False
         reason = nvfp4_matmul._build_gate_reason()
         assert reason is not None
-        assert "2.13.0" in reason  # names the actual build
-        assert "shared device allocation" in reason  # the hazard wording survives for < 2.14.0
-        assert "2.14.1" in reason  # the requirement it names
+        assert "2.14.1" in reason  # every rejection band names the requirement
 
     def test_the_capability_cache_is_false_on_cpu_and_says_why_once(self, monkeypatch, nvfp4_compute, caplog):
         monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
