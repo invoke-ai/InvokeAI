@@ -15,7 +15,7 @@ import numpy as np
 from fastapi import Body, HTTPException, Path, Query, Request, UploadFile
 from fastapi.routing import APIRouter
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
@@ -126,7 +126,18 @@ class CanvasRecallRegionalGuidanceParameter(BaseModel):
     mask_mode: MaskMode = Field(default="auto", description=_MASK_MODE_DESCRIPTION)
     positive_prompt: Optional[Prompt] = Field(default=None, description="The region's positive prompt")
     negative_prompt: Optional[Prompt] = Field(default=None, description="The region's negative prompt")
+    fill_color: Optional[str] = Field(
+        default=None,
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        description="The region's mask color as `#RRGGBB`; omitted takes the editor's next mask color",
+        examples=["#e6194b"],
+    )
     name: Optional[LayerName] = Field(default=None, description="The layer's name")
+
+    @field_validator("fill_color")
+    @classmethod
+    def _lowercase_fill_color(cls, value: Optional[str]) -> Optional[str]:
+        return value.lower() if value is not None else None
 
 
 class CanvasRecallInpaintMaskParameter(BaseModel):
@@ -393,6 +404,7 @@ def _build_event(
                 y=region.y,
                 positive_prompt=region.positive_prompt,
                 negative_prompt=region.negative_prompt,
+                fill_color=region.fill_color,
                 name=region.name,
             )
         )

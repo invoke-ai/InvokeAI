@@ -9214,6 +9214,12 @@ export type components = {
              */
             negative_prompt?: string | null;
             /**
+             * Fill Color
+             * @description The region's mask color as lowercase `#rrggbb`, or null for the next mask color
+             * @default null
+             */
+            fill_color?: string | null;
+            /**
              * Name
              * @description The layer's name, or null for the default
              * @default null
@@ -9256,6 +9262,12 @@ export type components = {
              * @description The region's negative prompt
              */
             negative_prompt?: string | null;
+            /**
+             * Fill Color
+             * @description The region's mask color as `#RRGGBB`; omitted takes the editor's next mask color
+             * @example #e6194b
+             */
+            fill_color?: string | null;
             /**
              * Name
              * @description The layer's name

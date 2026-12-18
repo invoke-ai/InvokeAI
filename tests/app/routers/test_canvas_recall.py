@@ -271,7 +271,9 @@ class TestPayload:
         assert (layers[1]["x"], layers[1]["y"]) == (10, -20)
         assert [layer["name"] for layer in layers] == [None, None, "Half", None, None]
 
-    def test_regional_guidance_carries_its_prompts(self, invoker: Invoker, client: TestClient, editor: Editor) -> None:
+    def test_regional_guidance_carries_its_prompts_and_color(
+        self, invoker: Invoker, client: TestClient, editor: Editor
+    ) -> None:
         mask = _store_image(invoker, Image.new("RGBA", (16, 8), (255, 255, 255, 0)))
         editor.register("tab")
         editor.replies(status="applied")
@@ -280,7 +282,15 @@ class TestPayload:
             RECALL,
             json={
                 "regional_guidance": [
-                    {"mask_image_name": mask, "x": 4, "y": 2, "positive_prompt": "a cat", "negative_prompt": "blurry"}
+                    {
+                        "mask_image_name": mask,
+                        "x": 4,
+                        "y": 2,
+                        "positive_prompt": "a cat",
+                        "negative_prompt": "blurry",
+                        "fill_color": "#E6194b",
+                    },
+                    {"mask_image_name": mask},
                 ]
             },
         )
@@ -294,8 +304,20 @@ class TestPayload:
                 "y": 2,
                 "positive_prompt": "a cat",
                 "negative_prompt": "blurry",
+                "fill_color": "#e6194b",
                 "name": None,
-            }
+            },
+            {
+                "image_name": mask,
+                "width": 16,
+                "height": 8,
+                "x": 0,
+                "y": 0,
+                "positive_prompt": None,
+                "negative_prompt": None,
+                "fill_color": None,
+                "name": None,
+            },
         ]
 
 
@@ -584,6 +606,11 @@ class TestValidation:
             {"mode": "replace", "remove_layer_ids": ["layer"]},
             {"remove_layer_ids": [""]},
             {"remove_layer_ids": [f"layer-{i}" for i in range(257)]},
+            *(
+                {"regional_guidance": [{"mask_image_name": "m.png", "fill_color": color}]}
+                for color in ["e6194b", "#e6194", "#e6194bff", "#ggg000", "red", "#e6194b\n"]
+            ),
+            {"inpaint_masks": [{"mask_image_name": "m.png", "fill_color": "#e6194b"}]},
         ],
         ids=[
             "scale-and-width",
@@ -596,6 +623,13 @@ class TestValidation:
             "removal-on-replace",
             "empty-removal-id",
             "too-many-removals",
+            "fill-without-hash",
+            "fill-too-short",
+            "fill-with-alpha",
+            "fill-not-hex",
+            "fill-named",
+            "fill-trailing-newline",
+            "fill-on-inpaint-mask",
         ],
     )
     def test_malformed_requests_are_refused(

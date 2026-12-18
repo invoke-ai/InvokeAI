@@ -167,6 +167,7 @@ Without `width`, `height` or `scale`, the image is shown at its native size.
 | `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
 | `mask_mode` | `"auto"` \| `"luminance"` \| `"alpha"` | `"auto"` | See [Masks](#masks) |
 | `positive_prompt`, `negative_prompt` | string, up to 10000 characters | `null` | The region's prompts |
+| `fill_color` | string `#RRGGBB`, case-insensitive | `null` | The region's mask color, for example `"#e6194b"`. Without it, the region takes the editor's next mask color, as one added by hand would. An explicit color does not advance that rotation. Other formats return 422. |
 | `name` | string, up to 255 characters | `null` | Layer name |
 
 ### Inpaint mask
@@ -318,7 +319,7 @@ Delivered once, to the target tab only:
 | `bbox` | `{x, y, width, height}` \| null | |
 | `fit_viewport` | boolean | |
 | `raster_layers` | list of `{image_name, width, height, x, y, scale_x, scale_y, name}` | `width`, `height`: the image's native size. The displayed size is native size × scale. |
-| `regional_guidance` | list of `{image_name, width, height, x, y, positive_prompt, negative_prompt, name}` | `image_name`: the alpha mask, converted if needed |
+| `regional_guidance` | list of `{image_name, width, height, x, y, positive_prompt, negative_prompt, fill_color, name}` | `image_name`: the alpha mask, converted if needed; `fill_color`: lowercase `#rrggbb` or `null` |
 | `inpaint_masks` | list of `{image_name, width, height, x, y, name}` | `image_name`: the alpha mask, converted if needed |
 | `remove_layer_ids` | list of string | Layers to remove in the same undo step; empty unless `mode` is `append` |
 

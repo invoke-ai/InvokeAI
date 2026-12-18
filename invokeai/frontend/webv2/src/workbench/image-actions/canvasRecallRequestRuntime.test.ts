@@ -7,7 +7,7 @@ import type { TFunction } from 'i18next';
 import { ensureGalleryBoardDestinations } from '@features/gallery/queries';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
-import { getDocumentLeaves } from '@workbench/canvas-engine/api';
+import { getDocumentLeaves, nextMaskFillColor } from '@workbench/canvas-engine/api';
 import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { getOrCreateEngine, releaseEngine } from '@workbench/canvas-operations/engineRegistry';
@@ -357,6 +357,37 @@ describe('createCanvasRecallRequestRuntime', () => {
     expect(getDocumentLeaves(project().canvas.document).map((layer) => layer.id)).toEqual(
       getDocumentLeaves(before).map((layer) => layer.id)
     );
+    runtime.dispose();
+  });
+
+  it('colors regions as requested, and only regions without a color take, and advance, the next mask color', async () => {
+    const { project, results, runtime, send } = setup({ withEngine: true });
+    const region = (name: string, fillColor?: string) => ({
+      ...placement(`${name}.png`, 0, 0, name),
+      negative_prompt: null,
+      positive_prompt: null,
+      ...(fillColor === undefined ? {} : { fill_color: fillColor }),
+    });
+    const rotated = nextMaskFillColor('regional_guidance', 0, getDocumentLeaves(project().canvas.document));
+    const following = nextMaskFillColor('regional_guidance', 1);
+
+    await send(
+      request({ regional_guidance: [region('Red', '#E6194B'), region('Rotated'), region('Green', '#00ff00')] })
+    );
+
+    expect(results).toEqual([expect.objectContaining({ layers_added: 3, status: 'applied' })]);
+    const colorOf = (name: string) => {
+      const layer = getDocumentLeaves(project().canvas.document).find((leaf) => leaf.name === name);
+      return layer?.type === 'regional_guidance' ? layer.mask.fill.color : null;
+    };
+    expect(['Red', 'Rotated', 'Green'].map(colorOf)).toEqual(['#e6194b', rotated, '#00ff00']);
+    // One region took a rotation color, so the next region added by hand gets the one after it.
+    expect(nextMaskFillColor('regional_guidance')).toBe(following);
+
+    const before = project().canvas.document;
+    await send(request({ regional_guidance: [region('Bad', 'red')], request_id: 'bad-color' }));
+    expect(results.at(-1)).toEqual({ reason: 'invalid_payload', request_id: 'bad-color', status: 'failed' });
+    expect(project().canvas.document).toBe(before);
     runtime.dispose();
   });
 

@@ -27904,6 +27904,19 @@
             "description": "The region's negative prompt",
             "title": "Negative Prompt"
           },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's mask color as lowercase `#rrggbb`, or null for the next mask color",
+            "title": "Fill Color"
+          },
           "name": {
             "anyOf": [
               {
@@ -27979,6 +27992,20 @@
             ],
             "title": "Negative Prompt",
             "description": "The region's negative prompt"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Color",
+            "description": "The region's mask color as `#RRGGBB`; omitted takes the editor's next mask color",
+            "examples": ["#e6194b"]
           },
           "name": {
             "anyOf": [

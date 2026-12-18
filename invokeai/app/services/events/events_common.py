@@ -1076,6 +1076,9 @@ class CanvasRecallRegionalGuidance(BaseModel):
     y: int = Field(description="Canvas y of the mask's top-left corner")
     positive_prompt: Optional[str] = Field(default=None, description="The region's positive prompt")
     negative_prompt: Optional[str] = Field(default=None, description="The region's negative prompt")
+    fill_color: Optional[str] = Field(
+        default=None, description="The region's mask color as lowercase `#rrggbb`, or null for the next mask color"
+    )
     name: Optional[str] = Field(default=None, description="The layer's name, or null for the default")
 
 

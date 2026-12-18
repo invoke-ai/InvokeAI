@@ -44,6 +44,8 @@ interface CanvasRecallEventRasterLayer extends CanvasRecallEventPlacement {
 interface CanvasRecallEventRegionalGuidance extends CanvasRecallEventPlacement {
   positive_prompt: string | null;
   negative_prompt: string | null;
+  /** `#rrggbb`; null or absent takes the next mask color. */
+  fill_color?: string | null;
 }
 
 /** Wire payload of the backend's `canvas_recall_requested` socket event, sent to the one editor it targets. */
@@ -125,10 +127,14 @@ const isPlacement = (value: unknown): value is CanvasRecallEventPlacement =>
 const isRasterLayer = (value: unknown): value is CanvasRecallEventRasterLayer =>
   isRecord(value) && isPositiveNumber(value.scale_x) && isPositiveNumber(value.scale_y) && isPlacement(value);
 
+const isFillColor = (value: unknown): value is string | null | undefined =>
+  value === undefined || value === null || (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value));
+
 const isRegionalGuidance = (value: unknown): value is CanvasRecallEventRegionalGuidance =>
   isRecord(value) &&
   isNullableString(value.positive_prompt) &&
   isNullableString(value.negative_prompt) &&
+  isFillColor(value.fill_color) &&
   isPlacement(value);
 
 const isListOf = <T>(value: unknown, isItem: (item: unknown) => item is T): value is T[] =>
@@ -174,6 +180,7 @@ const toLayerRequest = (event: CanvasRecallRequestedEvent): CanvasLayerRecallReq
     raster: event.raster_layers.map((entry) => ({ ...placement(entry), scaleX: entry.scale_x, scaleY: entry.scale_y })),
     regionalGuidance: event.regional_guidance.map((entry) => ({
       ...placement(entry),
+      fillColor: entry.fill_color?.toLowerCase() ?? null,
       negativePrompt: entry.negative_prompt,
       positivePrompt: entry.positive_prompt,
     })),

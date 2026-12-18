@@ -404,6 +404,8 @@ export interface CanvasLayerRecallRequest {
   readonly regionalGuidance: readonly (CanvasLayerRecallPlacement & {
     readonly positivePrompt: string | null;
     readonly negativePrompt: string | null;
+    /** `#rrggbb`; null takes the next rotation color. An explicit color leaves the rotation where it was. */
+    readonly fillColor: string | null;
   })[];
   readonly inpaintMasks: readonly CanvasLayerRecallPlacement[];
   /**
@@ -466,19 +468,27 @@ const buildRecallLayers = (request: CanvasLayerRecallRequest, document: CanvasDo
       transform: { rotation: 0, scaleX: entry.scaleX, scaleY: entry.scaleY, x: entry.x, y: entry.y },
     });
   }
-  request.regionalGuidance.forEach((entry, index) => {
-    const layer = buildLayer(entry.image, 'regional-guidance', context(entry, index));
+  let rotatedRegions = 0;
+  for (const entry of request.regionalGuidance) {
+    const layer = buildLayer(entry.image, 'regional-guidance', context(entry, rotatedRegions));
+    if (entry.fillColor === null) {
+      rotatedRegions += 1;
+    }
     layers.push(
       layer.type === 'regional_guidance'
         ? {
             ...layer,
+            mask:
+              entry.fillColor === null
+                ? layer.mask
+                : { ...layer.mask, fill: { ...layer.mask.fill, color: entry.fillColor } },
             name: entry.name ?? layer.name,
             negativePrompt: entry.negativePrompt,
             positivePrompt: entry.positivePrompt,
           }
         : layer
     );
-  });
+  }
   request.inpaintMasks.forEach((entry, index) => {
     const layer = buildLayer(entry.image, 'inpaint-mask', context(entry, index));
     layers.push({ ...layer, name: entry.name ?? layer.name });
@@ -490,11 +500,15 @@ const buildRecallLayers = (request: CanvasLayerRecallRequest, document: CanvasDo
 const topFirst = (layers: readonly CanvasLayerContract[], stack: (typeof RECALL_STACKS)[number]) =>
   layers.filter((layer) => layer.type === stack).reverse();
 
-const advanceRecalledMaskColors = (layers: readonly CanvasLayerContract[]): void => {
+/** Advances each mask rotation past the colors `request` took from it; explicit region colors took none. */
+const advanceRecalledMaskColors = (request: CanvasLayerRecallRequest): void => {
+  const counts = {
+    inpaint_mask: request.inpaintMasks.length,
+    regional_guidance: request.regionalGuidance.filter((entry) => entry.fillColor === null).length,
+  };
   for (const kind of ['inpaint_mask', 'regional_guidance'] as const) {
-    const count = layers.filter((layer) => layer.type === kind).length;
-    if (count > 0) {
-      advanceMaskFillColors(kind, count);
+    if (counts[kind] > 0) {
+      advanceMaskFillColors(kind, counts[kind]);
     }
   }
 };
@@ -613,7 +627,7 @@ const appendRecallLayers = (
       return { status: 'refused' };
     }
     onCommitted?.({ layerIds, layersRemoved, restorePointId: null });
-    advanceRecalledMaskColors(layers);
+    advanceRecalledMaskColors(request);
   }
   // A separate undo step: no mutation carries both a stack edit and the frame. It follows the layers so a refused
   // layer commit (limits) leaves the frame untouched as well.
@@ -737,7 +751,7 @@ export const commitCanvasLayerRecall = async (options: {
         layersRemoved: 0,
         restorePointId: outcome.restorePointId,
       });
-      advanceRecalledMaskColors(layers);
+      advanceRecalledMaskColors(request);
       return {
         bboxRefused: false,
         layerIds: layers.map((layer) => layer.id),
