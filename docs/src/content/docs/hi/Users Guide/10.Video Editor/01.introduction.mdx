@@ -1,0 +1,56 @@
+---
+title: Editing video on the Timeline
+description: An introduction to the Video editor — opening it with the Video Edit layout, the parts of the Timeline, and a first edit from importing a video to generating a region and rendering the sequence.
+lastUpdated: 2026-12-18
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+The **Video editor** is where you assemble videos into one sequence on a **Timeline**. Trim, split and arrange clips on video and audio tracks, blend them with transitions, and let a video model fill in what is missing: new shots, continuations of a clip, the frames between two clips, a fresh soundtrack, or a stretch of a clip you want done again. When the sequence is ready, render it to the Gallery as one video.
+
+The editor lives in the **Video Edit** layout (**Alt+5**): the Timeline is in the center, the **Video** panel on the left supplies the model, prompt and settings for generated parts, and the Gallery and Queue are on the right. In this layout, **Invoke** generates from the Video panel into the Video editor.
+
+This page introduces the editor and walks through a first edit. The [Video editor reference](/users-guide/video-editor/editor-reference/) describes every tool, menu and setting.
+
+## The parts of the Timeline
+
+From top to bottom:
+
+- **The monitor** shows the sequence at the playhead, letterboxed to its format, with buttons to play, pause, step a frame and go to the start or the end. Drag the divider under it to make it taller or shorter.
+- **The inspector**, beside the monitor, edits what is selected: a clip's gain and fades, a transition's type and duration, or a region's start and end.
+- **The toolbar** shows the sequence's size and frame rate and holds the **Select**, **Split** and **Range** tools, the **Add element** menu, **Snap**, **Linked selection**, **Clip frames**, **Loop playback**, **Inspector**, undo and redo, zoom, and **Render sequence**.
+- **The ruler and playhead.** Click the ruler or an empty part of a track to move the playhead there. In to out is drawn in orange on the ruler and down across all the tracks.
+- **Tracks and track headers.** Video and audio tracks hold clips and generation regions; a video track higher up shows over the ones below it. Each header can collapse, hide, mute, solo or lock its track, and its grip reorders tracks.
+- **The strip of takes** below the tracks lists the takes generated for the selected region, as the Canvas's staging area does for images.
+
+## A first edit
+
+<Steps>
+
+1. **Open the editor.** Click the **Video Edit** tab in the top bar, or press **Alt+5**.
+
+2. **Import a video.** Choose **Add element** › **Import video** on the Timeline's toolbar and pick a video from the Gallery; it goes in at the playhead. You can also drag videos from the Gallery onto a track. The video's sound goes on an audio track right below its picture, linked to it.
+
+3. **Trim and split.** Drag either edge of the clip to trim it; a label on the edge shows the length it now covers. To cut it in two, move the playhead inside it and press **S**, or pick the **Split** tool and click the clip where it should be cut.
+
+4. **Add a transition.** Put a second clip right where the first ends on the same track. Right-click the first clip and, under **Add transition to next clip**, choose **Dissolve**, **Dip to black** or **Wipe**. The clips slide together so they overlap for the transition.
+
+5. **Add a generation region.** Choose **Add element** › **Generation region**. A five-second region appears after the last clip or region of the video track, with a sparkle before its name and a dashed purple outline. Drop an image from the Gallery onto it to give it a start or end keyframe.
+
+6. **Set its prompt and settings.** With the region selected, the **Video** panel shows and edits the region's prompt, model and settings, with a notice naming the region. What you change there is saved into the region.
+
+7. **Generate.** Click the **Generate** button in the strip below the tracks (it says how many takes it makes, such as **Generate a video take**), or the same item on the region's menu. The region shows the run's progress, and the takes appear in the strip as they finish.
+
+8. **Review and accept a take.** Double-click a take in the strip, or click **Play take**, to watch it in the monitor. Click **Accept** on the one you want to place it in the sequence, or **Discard** the ones you do not.
+
+9. **Play the sequence.** Click **Play** under the monitor, or press **Space** with the Timeline focused.
+
+10. **Render.** Click **Render sequence** on the toolbar, choose **Preview** or **High quality** and the range, and click **Render**. The finished video goes to the Gallery's current board.
+
+</Steps>
+
+## Where to go next
+
+- [Video editor reference](/users-guide/video-editor/editor-reference/): tracks, transitions, generation regions, continuing a clip, generated transitions, soundtracks, regenerating part of a clip, the inspector and rendering in detail.
+- [Timeline hotkeys](/users-guide/workbench/hotkeys/#timeline): the Timeline's keyboard shortcuts.
+- [Generating and modifying short videos](/users-guide/video-generation/introduction/): the Video panel and the video models it runs.
