@@ -8,19 +8,25 @@ import {
   addClip,
   addRegion,
   addTrack,
+  addTransition,
   linkClips,
   moveClip,
   moveTrack,
   placeVideo,
   placeVideos,
   removeClip,
+  removeTrack,
+  removeTrackBlocker,
+  removeTransition,
+  setClipAppearance,
+  setTransitionType,
   splitClip,
   trimClip,
   unlinkClip,
   updateKeyframeFromSource,
   updateTrack,
 } from './edits';
-import { FORMAT_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
+import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const MEDIA_24 = { fps: 24, height: 720, width: 1280 };
 
@@ -427,6 +433,23 @@ describe('tracks', () => {
     expect(moveTrack(doc, 'gone', 0)).toMatchObject({ error: { code: 'not-found' }, ok: false });
   });
 
+  it('are removed only when empty, unlocked and not the last of their kind', () => {
+    const doc = expectDocument(addTrack(expectDocument(addTrack(linkedPair, 'video', 'v2')), 'audio', 'a2'));
+
+    expect(expectDocument(removeTrack(doc, 'v2')).tracks.map((track) => track.id)).toEqual(['v1', 'a1', 'a2']);
+    expect(expectDocument(removeTrack(doc, 'a2')).tracks.map((track) => track.id)).toEqual(['v1', 'v2', 'a1']);
+    expect(removeTrack(doc, 'v1')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(doc.tracks.map((track) => removeTrackBlocker(doc, track))).toEqual(['notEmpty', null, 'notEmpty', null]);
+    expect(removeTrack(expectDocument(updateTrack(doc, 'v2', { locked: true })), 'v2')).toMatchObject({
+      error: { code: 'locked', trackId: 'v2' },
+      ok: false,
+    });
+    const emptied = expectDocument(removeClip(linkedPair, 'v'));
+    expect(removeTrack(emptied, 'v1')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(removeTrackBlocker(emptied, emptied.tracks[0]!)).toBe('last');
+    expect(removeTrack(doc, 'gone')).toMatchObject({ error: { code: 'not-found' }, ok: false });
+  });
+
   it('change flags on a locked track while its clips stay locked', () => {
     const locked = expectDocument(updateTrack(linkedPair, 'v1', { locked: true }));
     expect(expectDocument(updateTrack(locked, 'v1', { off: true })).tracks[0]).toMatchObject({
@@ -468,6 +491,34 @@ describe('placeVideo', () => {
     expect(new Set(pictures.map((clip) => clip.trackId))).toEqual(new Set([doc.tracks[1]!.id]));
   });
 
+  it('lands a drop onto a clip right after it, on the same tracks, so the two abut', () => {
+    const occupied = makeDocument({
+      clips: [makeClip('v', { linkId: 'L' }), makeClip('a', { linkId: 'L' }, 'audio')],
+      format: FORMAT_24,
+    });
+    // Dropped at 1 s onto v (0-2 s): the first lands at 2 s and the second follows it.
+    const doc = expectDocument(placeVideos(occupied, [VIDEO, VIDEO], { start: SECOND, trackId: 'v1' }));
+
+    expect(doc.tracks.map((track) => track.id)).toEqual(['v1', 'a1']);
+    expect(doc.clips.slice(2).map((clip) => [clip.source.stream, clip.trackId, clip.start])).toEqual([
+      ['video', 'v1', 2 * SECOND],
+      ['audio', 'a1', 2 * SECOND],
+      ['video', 'v1', 4 * SECOND],
+      ['audio', 'a1', 4 * SECOND],
+    ]);
+  });
+
+  it('lands a drop onto a clip in the first gap after it that fits', () => {
+    const occupied = makeDocument({
+      clips: [makeClip('v'), makeClip('w', { start: 2.5 * SECOND })],
+      format: FORMAT_24,
+    });
+    const doc = expectDocument(placeVideos(occupied, [{ ...VIDEO, audio: 'none' }], { start: SECOND, trackId: 'v1' }));
+
+    // The half-second gap between v and w is too short for a 2 s clip, so it lands after w.
+    expect(doc.clips[2]).toMatchObject({ start: 4.5 * SECOND, trackId: 'v1' });
+  });
+
   it('puts an audio upload only on audio', () => {
     const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'only' }, { start: 0, trackId: 'v1' }));
     expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'audio' }, trackId: 'a1' }]);
@@ -476,5 +527,150 @@ describe('placeVideo', () => {
   it('puts a silent video only on video', () => {
     const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'none' }, { start: 0, trackId: 'v1' }));
     expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'video' }, trackId: 'v1' }]);
+  });
+});
+
+describe('blending transitions', () => {
+  // v (1.5 s) abuts w, then x and an unattached region; v and w have linked sound on a1.
+  const doc = makeDocument({
+    clips: [
+      makeClip('v', { linkId: 'L1', source: { in: 0, out: 1.5 * SECOND, stream: 'video', videoName: 'v.mp4' } }),
+      makeClip(
+        'va',
+        { linkId: 'L1', source: { in: 0, out: 1.5 * SECOND, stream: 'audio', videoName: 'v.mp4' } },
+        'audio'
+      ),
+      makeClip('w', { linkId: 'L2', start: 1.5 * SECOND }),
+      makeClip('wa', { linkId: 'L2', start: 1.5 * SECOND }, 'audio'),
+      makeClip('x', { start: 3.5 * SECOND }),
+    ],
+    format: FORMAT_24,
+    regions: [makeRegion('r', { start: 6 * SECOND })],
+  });
+  const added = expectDocument(addTransition(doc, 'v', 'dissolve'));
+  const transitionId = added.transitions[0]!.id;
+
+  it('overlap the next clip by half the shorter clip at most, sliding it, later items and partners left', () => {
+    expect(added.transitions).toEqual([
+      { duration: 540_000, fromClipId: 'v', id: transitionId, regionId: null, toClipId: 'w', type: 'dissolve' },
+    ]);
+    expect(added.clips.map((clip) => [clip.id, clip.start])).toEqual([
+      ['v', 0],
+      ['va', 0],
+      ['w', 540_000],
+      ['wa', 540_000],
+      ['x', 1_980_000],
+    ]);
+    expect(added.regions[0]!.start).toBe(3_780_000);
+  });
+
+  it('slide everything back when removed, and change type in place', () => {
+    expect(expectDocument(removeTransition(added, transitionId))).toEqual(doc);
+    expect(expectDocument(setTransitionType(added, transitionId, 'wipe')).transitions[0]!.type).toBe('wipe');
+  });
+
+  it('refuse a clip with no abutting next clip, or a second transition on either side', () => {
+    expect(addTransition(doc, 'x', 'dip')).toMatchObject({ error: { code: 'invalid' } });
+    expect(addTransition(added, 'v', 'dip')).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it('refuse a move, trim or split that changes the overlap, naming the transition', () => {
+    for (const result of [
+      moveClip(added, 'w', SECOND),
+      trimClip(added, 'v', 'out', SECOND),
+      trimClip(added, 'w', 'in', 0.25 * SECOND),
+      splitClip(added, 'w', SECOND),
+    ]) {
+      expect(result).toMatchObject({
+        error: { issues: expect.arrayContaining([expect.stringMatching(/^transition /)]) },
+      });
+    }
+  });
+
+  it('refuse a removal whose slide back would overlap an item, saying so', () => {
+    // wa now ends at 1_980_000; unlinked y sits there, where wa would slide back over it.
+    const blocked = { ...added, clips: [...added.clips, makeClip('y', { start: 1_980_000 }, 'audio')] };
+    expect(removeTransition(blocked, transitionId)).toEqual({
+      error: { code: 'invalid', issues: ['slide back blocked: y overlaps wa'] },
+      ok: false,
+    });
+  });
+
+  it('refuse a link change on a clip a transition joins, naming the transition', () => {
+    for (const result of [unlinkClip(added, 'w'), unlinkClip(added, 'va'), linkClips(added, 'x', 'wa')]) {
+      expect(result).toEqual({
+        error: { code: 'invalid', issues: [`transition ${transitionId} joins a clip whose link would change`] },
+        ok: false,
+      });
+    }
+  });
+
+  it('refuse a type change on a locked track', () => {
+    const locked = { ...added, tracks: added.tracks.map((track) => ({ ...track, locked: track.id === 'v1' })) };
+    expect(setTransitionType(locked, transitionId, 'wipe')).toEqual({
+      error: { code: 'locked', trackId: 'v1' },
+      ok: false,
+    });
+  });
+
+  it('refuse a default blend under one frame, and never take a whole clip', () => {
+    const pair = (frames: number) =>
+      makeDocument({
+        clips: [
+          makeClip('p', { source: { in: 0, out: frames * FRAME_24, stream: 'video', videoName: 'p.mp4' } }),
+          makeClip('q', {
+            source: { in: 0, out: frames * FRAME_24, stream: 'video', videoName: 'q.mp4' },
+            start: frames * FRAME_24,
+          }),
+        ],
+        format: FORMAT_24,
+      });
+    expect(addTransition(pair(1), 'p', 'dissolve')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    const three = expectDocument(addTransition(pair(3), 'p', 'dissolve'));
+    expect(three.transitions[0]!.duration).toBe(FRAME_24);
+    expect(clipById(three, 'q').start).toBe(2 * FRAME_24);
+  });
+
+  it('keep the transition on the overlapping half of a split, and drop it with either clip', () => {
+    const split = expectDocument(splitClip(added, 'w', 2 * SECOND));
+    expect(split.transitions[0]).toMatchObject({ fromClipId: 'v', toClipId: 'w' });
+
+    const removed = expectDocument(removeClip(added, 'v'));
+    expect(removed.transitions).toEqual([]);
+    expect(clipById(removed, 'w').start).toBe(540_000);
+  });
+});
+
+describe('setClipAppearance', () => {
+  it("sets a clip's frames and hidden name, leaving its linked partner alone, and clears them back", () => {
+    const set = expectDocument(setClipAppearance(linkedPair, 'v', { frames: 'filmstrip', hideName: true }));
+    expect(clipById(set, 'v')).toMatchObject({ frames: 'filmstrip', hideName: true });
+    expect(clipById(set, 'a')).toEqual(clipById(linkedPair, 'a'));
+
+    const cleared = expectDocument(setClipAppearance(set, 'v', { frames: undefined, hideName: false }));
+    expect(clipById(cleared, 'v')).toEqual(clipById(linkedPair, 'v'));
+  });
+
+  it('changes only the setting it names', () => {
+    const set = expectDocument(setClipAppearance(linkedPair, 'v', { frames: 'none', hideName: true }));
+    expect(clipById(expectDocument(setClipAppearance(set, 'v', { hideName: false })), 'v').frames).toBe('none');
+    expect(clipById(expectDocument(setClipAppearance(set, 'v', { frames: 'head' })), 'v').hideName).toBe(true);
+  });
+
+  it('applies on a locked track', () => {
+    const locked = {
+      ...linkedPair,
+      tracks: linkedPair.tracks.map((track) => (track.id === 'v1' ? { ...track, locked: true } : track)),
+    };
+    expect(clipById(expectDocument(setClipAppearance(locked, 'v', { hideName: true })), 'v').hideName).toBe(true);
+  });
+
+  it('is kept by both halves of a split', () => {
+    const set = expectDocument(setClipAppearance(linkedPair, 'v', { frames: 'headTail', hideName: true }));
+    const split = expectDocument(splitClip(set, 'v', SECOND));
+    expect(split.clips.filter((clip) => clip.source.stream === 'video')).toMatchObject([
+      { frames: 'headTail', hideName: true },
+      { frames: 'headTail', hideName: true },
+    ]);
   });
 });

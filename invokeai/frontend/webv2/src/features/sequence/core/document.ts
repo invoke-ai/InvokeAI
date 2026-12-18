@@ -16,10 +16,17 @@ const zTrack = z.object({
   solo: z.boolean(),
 });
 
+/** The pictures a video clip draws on the timeline; here, not with the tile layout, so the schema loads alone. */
+export const CLIP_FRAMES_MODES = ['none', 'head', 'headTail', 'filmstrip'] as const;
+export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
+
 const zClip = z.object({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
+  // How the clip draws; absent, the timeline's defaults.
+  frames: z.enum(CLIP_FRAMES_MODES).optional(),
   gainDb: z.number().finite().optional(),
+  hideName: z.literal(true).optional(),
   id: zId,
   linkId: zId.nullable(),
   // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.
@@ -91,6 +98,12 @@ export type Clip = z.infer<typeof zClip>;
 export type Region = z.infer<typeof zRegion>;
 export type Keyframe = z.infer<typeof zKeyframe>;
 export type Transition = z.infer<typeof zTransition>;
+export type BlendingType = Extract<Transition['type'], 'dissolve' | 'dip' | 'wipe'>;
+
+export const BLENDING_TYPES: readonly BlendingType[] = ['dissolve', 'dip', 'wipe'];
+
+export const isBlending = (transition: Transition): transition is Transition & { type: BlendingType } =>
+  (BLENDING_TYPES as readonly string[]).includes(transition.type);
 
 const clipLength = (clip: Clip): number => clip.source.out - clip.source.in;
 
@@ -209,7 +222,15 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
 
   const regionIds = new Set(doc.regions.map((region) => region.id));
   const clipsById = new Map(doc.clips.map((clip) => [clip.id, clip]));
+  const partnerOf = (clip: Clip) =>
+    clip.linkId === null ? undefined : linkGroups.get(clip.linkId)?.find((other) => other.id !== clip.id);
   const bridged = new Set<string>();
+  const froms = new Set<string>();
+  const tos = new Set<string>();
+  // Pairs `from|to` whose overlap a blending transition allows: its clips and, on one track, their linked partners.
+  const blended = new Set<string>();
+  const overlapsBy = (from: Clip, to: Clip, duration: number) =>
+    from.trackId === to.trackId && to.start === clipEnd(from) - duration;
   for (const transition of doc.transitions) {
     claim(transition.id);
     if (transition.regionId !== null) {
@@ -221,11 +242,30 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     if (offGrid(transition.duration)) {
       issues.push(`transition ${transition.id} is off the sequence frame grid`);
     }
-    const ends = [clipsById.get(transition.fromClipId), clipsById.get(transition.toClipId)];
-    if (!ends[0] || !ends[1]) {
+    if (froms.has(transition.fromClipId) || tos.has(transition.toClipId)) {
+      issues.push(`transition ${transition.id} joins a clip that already has a transition on that side`);
+    }
+    froms.add(transition.fromClipId);
+    tos.add(transition.toClipId);
+    const [from, to] = [clipsById.get(transition.fromClipId), clipsById.get(transition.toClipId)];
+    if (!from || !to) {
       issues.push(`transition ${transition.id} references a missing clip`);
-    } else if (ends.some((clip) => transition.duration > clipLength(clip!))) {
+    } else if ([from, to].some((clip) => transition.duration > clipLength(clip))) {
       issues.push(`transition ${transition.id} is longer than a clip it joins`);
+    } else if (isBlending(transition)) {
+      if (
+        from === to ||
+        from.source.stream !== 'video' ||
+        transition.duration <= 0 ||
+        !overlapsBy(from, to, transition.duration)
+      ) {
+        issues.push(`transition ${transition.id} needs its clips to overlap on one video track by its duration`);
+      }
+      blended.add(`${from.id}|${to.id}`);
+      const [fromPartner, toPartner] = [partnerOf(from), partnerOf(to)];
+      if (fromPartner && toPartner && overlapsBy(fromPartner, toPartner, transition.duration)) {
+        blended.add(`${fromPartner.id}|${toPartner.id}`);
+      }
     }
     if (transition.regionId !== null && !regionIds.has(transition.regionId)) {
       issues.push(`transition ${transition.id} references a missing region`);
@@ -235,8 +275,11 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
   for (const items of spans.values()) {
     const sorted = [...items].sort((a, b) => a.start - b.start);
     sorted.forEach((item, index) => {
-      if (index > 0 && item.start < sorted[index - 1]!.end) {
-        issues.push(`${item.id} overlaps ${sorted[index - 1]!.id}`);
+      for (const earlier of sorted.slice(0, index)) {
+        const allowed = blended.has(`${earlier.id}|${item.id}`) || blended.has(`${item.id}|${earlier.id}`);
+        if (item.start < earlier.end && !allowed) {
+          issues.push(`${item.id} overlaps ${earlier.id}`);
+        }
       }
     });
   }

@@ -172,13 +172,17 @@ Invoke comes with five presets:
 | **Workflow**: build and run workflows | Workflow editor (Preview also available) | Workflow | Queue, Preview, Gallery, Image Map |
 | **Video Edit**: edit videos on a timeline | Timeline (Preview also available) | Video | Gallery, Queue |
 
+**Render sequence** on the Timeline's toolbar queues the sequence as one video, at half size for a quick **Preview** or at full size for **High quality**, either whole or between its in and out points; the video goes to the Gallery's current board, and hidden or muted tracks and regions without an accepted take are left out. Right-click a rendered video in the Gallery and choose **Edit sequence** to open its project in Video Edit, or **Restore sequence as new project** when that project is gone or not yours to open.
+
+The **Clip frames** menu on the Timeline's toolbar picks the pictures drawn in video clips: none, the first frame (**Head**, the default), the first and last frames (**Head and tail**), or a **Filmstrip** of frames across the whole clip. Right-click a clip to give it its own **Clip frames** choice, or to **Hide name** on it.
+
 Each preset also sets where **Invoke** takes its settings from and where results go. For example, Compose generates from the Generate panel into the Gallery, while Edit works from and into the Canvas. A route you have locked from the **Invoke** card is left alone.
 
 New projects open with Compose unless you choose a different starting point when you create them.
 
 ### Switching presets
 
-Click a preset's tab, or press <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>5</kbd> for the built-in presets. Switching changes only the arrangement: every panel keeps its contents, so a half-written prompt or a scrolled gallery is exactly as you left it. The Timeline's sequence is saved with the project, so closing the Timeline, switching presets or reloading the page keeps it; only its undo history starts over. A project whose sequence has a clip or region opens only in this version of **Invoke** or a newer one. A short notice confirms the switch with **Undo**, and says so when the switch changed what **Invoke** runs or where results go.
+Click a preset's tab, or press <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>5</kbd> for the built-in presets. Switching changes only the arrangement: every panel keeps its contents, so a half-written prompt or a scrolled gallery is exactly as you left it. The Timeline's sequence is saved with the project, so closing the Timeline, switching presets or reloading the page keeps it; only its undo history starts over. A video dropped onto a clip on the Timeline lands right after it on the same track (or in the first gap after it that fits), so videos dropped one after another line up end to end. **Delete track** on a track's menu removes it once it is empty and unlocked; the Timeline always keeps at least one video and one audio track. To blend a clip into the clip that starts where it ends on the same track, right-click it and choose **Dissolve**, **Dip to black** or **Wipe**: the next clip and everything after it slide left so the two overlap for the transition (one second, or half the shorter clip), and **Remove transition** on the transition's menu slides them back. A project whose sequence has a clip or region opens only in this version of **Invoke** or a newer one. A short notice confirms the switch with **Undo**, and says so when the switch changed what **Invoke** runs or where results go.
 
 When the window is narrow, the tabs show only their icons. Hover over one to see its name.
 

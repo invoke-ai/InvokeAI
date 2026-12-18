@@ -1,0 +1,226 @@
+import type { BlendingType, Transition } from '@features/sequence/core/document';
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
+
+import { Box, Menu, Portal, Text } from '@chakra-ui/react';
+import { BLENDING_TYPES } from '@features/sequence/core/document';
+import { removeTransition, setTransitionType } from '@features/sequence/core/edits';
+import { formatTimecode, ticksToPx } from '@features/sequence/core/timelineScale';
+import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
+import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
+import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
+import { CheckIcon, Trash2Icon } from 'lucide-react';
+import { useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
+
+const CHIP_CSS = {
+  // A diagonal across the chip marks the blend.
+  background:
+    'linear-gradient(to top right, transparent calc(50% - 1px), {colors.fg.muted} 50%, transparent calc(50% + 1px)), {colors.bg.emphasized}',
+  '&[data-selected]': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
+  '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '2px' },
+} as const;
+
+/** A blending transition drawn over the overlap of its two clips, above both. */
+export const TimelineTransition = ({
+  layer,
+  transition,
+}: {
+  layer: number;
+  transition: Transition & { type: BlendingType };
+}) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const pps = useTimeline((state) => state.pps);
+  const fps = useTimeline((state) => state.document.format?.fps ?? null);
+  const start = useTimeline(
+    (state) => state.document.clips.find((clip) => clip.id === transition.toClipId)?.start ?? 0
+  );
+  const names = useTimeline((state) =>
+    [transition.fromClipId, transition.toClipId].map(
+      (id) => state.document.clips.find((clip) => clip.id === id)?.source.videoName ?? ''
+    )
+  );
+  const isSelected = useTimeline((state) => state.selectedId === transition.id);
+  const menu = useContextMenu();
+  const { release: releaseMenu, value: shownAnchor } = useExitRetainedValue(menu.anchor);
+  const style = useMemo(
+    () => ({ left: ticksToPx(start, pps), width: Math.max(4, ticksToPx(transition.duration, pps) - 1), zIndex: layer }),
+    [layer, pps, start, transition.duration]
+  );
+
+  const select = useCallback(() => store.select(transition.id), [store, transition.id]);
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      event.stopPropagation();
+      if (event.button === 0) {
+        select();
+      }
+    },
+    [select]
+  );
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        select();
+      }
+    },
+    [select]
+  );
+  const openMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      select();
+      const target = event.currentTarget;
+      // Once removed, the chip leaves the page; focus goes to the playhead, which selects nothing, not the body.
+      const restoreFocus = () =>
+        (store.getSnapshot().document.transitions.some((other) => other.id === transition.id)
+          ? target
+          : target.closest('[role="region"]')?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)
+        )?.focus();
+      menu.open({ ...getContextMenuPoint(event), restoreFocus });
+    },
+    [menu, select, store, transition.id]
+  );
+
+  return (
+    <>
+      <Box
+        aria-label={t('widgets.timeline.transitionLabel', {
+          end: formatTimecode(start + transition.duration, fps),
+          from: names[0],
+          start: formatTimecode(start, fps),
+          to: names[1],
+          type: t(`widgets.timeline.transitionTypes.${transition.type}`),
+        })}
+        aria-pressed={isSelected}
+        borderColor="border.emphasized"
+        borderWidth="1px"
+        css={CHIP_CSS}
+        cursor="default"
+        data-selected={isSelected || undefined}
+        data-transition-id={transition.id}
+        h="4"
+        overflow="hidden"
+        position="absolute"
+        px="1"
+        role="button"
+        rounded="sm"
+        style={style}
+        tabIndex={0}
+        top="50%"
+        transform="translateY(-50%)"
+        userSelect="none"
+        onContextMenu={openMenu}
+        onFocus={select}
+        onKeyDown={handleKeyDown}
+        onPointerDown={handlePointerDown}
+      >
+        <Text color="fg" fontSize="xs" lineHeight="14px" textAlign="center" truncate>
+          {t(`widgets.timeline.transitionShort.${transition.type}`)}
+        </Text>
+      </Box>
+      {shownAnchor ? (
+        <TransitionMenu
+          anchor={shownAnchor}
+          isOpen={menu.anchor !== null}
+          transition={transition}
+          onClose={menu.close}
+          onExitComplete={releaseMenu}
+        />
+      ) : null}
+    </>
+  );
+};
+
+const TransitionMenu = ({
+  anchor,
+  isOpen,
+  onClose,
+  onExitComplete,
+  transition,
+}: {
+  anchor: { x: number; y: number };
+  isOpen: boolean;
+  onClose: () => void;
+  onExitComplete: () => void;
+  transition: Transition & { type: BlendingType };
+}) => {
+  const { t } = useTranslation();
+  const edit = useTimelineEdit();
+  const positioning = useMemo(
+    () => ({
+      getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),
+      placement: 'bottom-start' as const,
+    }),
+    [anchor]
+  );
+  const handleOpenChange = useCallback(
+    ({ open }: { open: boolean }) => {
+      if (!open) {
+        onClose();
+      }
+    },
+    [onClose]
+  );
+  const remove = useCallback(() => edit((doc) => removeTransition(doc, transition.id)), [edit, transition.id]);
+
+  return (
+    <Menu.Root
+      lazyMount
+      open={isOpen}
+      positioning={positioning}
+      unmountOnExit
+      onExitComplete={onExitComplete}
+      onOpenChange={handleOpenChange}
+    >
+      <Portal>
+        <Menu.Positioner>
+          <MenuContent minW="12rem">
+            {BLENDING_TYPES.map((type) => (
+              <TypeMenuItem key={type} current={transition.type} transitionId={transition.id} type={type} />
+            ))}
+            {/* shortcut: duration is always the default; a duration field belongs here once users need to set it. */}
+            <Menu.Separator />
+            <MenuActionItem
+              icon={Trash2Icon}
+              label={t('widgets.timeline.transitionMenu.remove')}
+              tone="danger"
+              value="remove"
+              onSelect={remove}
+            />
+          </MenuContent>
+        </Menu.Positioner>
+      </Portal>
+    </Menu.Root>
+  );
+};
+
+const TypeMenuItem = ({
+  current,
+  transitionId,
+  type,
+}: {
+  current: BlendingType;
+  transitionId: string;
+  type: BlendingType;
+}) => {
+  const { t } = useTranslation();
+  const edit = useTimelineEdit();
+  const select = useCallback(
+    () => edit((doc) => setTransitionType(doc, transitionId, type)),
+    [edit, transitionId, type]
+  );
+
+  return (
+    <MenuActionItem
+      icon={type === current ? CheckIcon : undefined}
+      label={t(`widgets.timeline.transitionTypes.${type}`)}
+      value={`type:${type}`}
+      onSelect={select}
+    />
+  );
+};
