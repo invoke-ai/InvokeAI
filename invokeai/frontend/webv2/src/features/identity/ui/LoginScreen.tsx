@@ -41,14 +41,14 @@ export const LoginScreen = () => {
   const returnTo = useSearch({ select: (search: { returnTo?: string }) => search.returnTo, strict: false });
   // Captured as the screen opens: a successful sign-in clears the session's record of who expired.
   const [returnFor] = useState(() => (returnTo === undefined ? null : session.expiredUserId));
-  const form = useZodForm(loginSchema, { email: '', password: '', rememberMe: false });
+  const form = useZodForm(loginSchema, { identifier: '', password: '', rememberMe: false });
   const navigate = useNavigate();
 
   const submit = useCallback(
     () =>
       form.handleSubmit(async (values) => {
         try {
-          await loginWithCredentials(values.email, values.password, values.rememberMe);
+          await loginWithCredentials(values.identifier, values.password, values.rememberMe);
         } catch (error) {
           // A newer identity transition supersedes this submit; stale completion must neither navigate nor report an
           // error.
@@ -79,8 +79,8 @@ export const LoginScreen = () => {
     [submit]
   );
 
-  const handleEmailChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
+  const handleIdentifierChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('identifier', event.target.value),
     [form]
   );
 
@@ -112,15 +112,14 @@ export const LoginScreen = () => {
       <chakra.form display="flex" flexDirection="column" gap="4" onSubmit={handleSubmit}>
         {session.sessionExpired ? <AuthFormAlert message={t('auth.sessionExpired')} tone="warning" /> : null}
         {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-        <Field error={form.errors.email} label={t('users.email')}>
+        <Field error={form.errors.identifier} label={t('auth.usernameOrEmail')}>
           <Input
-            aria-invalid={form.errors.email ? true : undefined}
-            autoComplete="email"
+            aria-invalid={form.errors.identifier ? true : undefined}
+            autoComplete="username"
             autoFocus
-            placeholder="you@example.com"
             size="lg"
-            value={form.values.email}
-            onChange={handleEmailChange}
+            value={form.values.identifier}
+            onChange={handleIdentifierChange}
           />
         </Field>
         <Field error={form.errors.password} label={t('auth.password')}>

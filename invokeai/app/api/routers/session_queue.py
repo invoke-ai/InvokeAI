@@ -187,7 +187,7 @@ def _get_queue_item_for_retry(item_id: int) -> SessionQueueItem:
 # shown it.
 _REDACTIONS: dict[str, Callable[[], Any]] = {
     "user_id": lambda: "redacted",
-    "user_display_name": lambda: None,
+    "user_username": lambda: None,
     "user_email": lambda: None,
     "project_id": lambda: None,
     "batch_id": lambda: "redacted",
