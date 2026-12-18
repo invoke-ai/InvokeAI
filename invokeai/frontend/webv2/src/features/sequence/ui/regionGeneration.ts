@@ -1,16 +1,19 @@
-import type { Region, SequenceDocument } from '@features/sequence/core/document';
+import type { Clip, Region, SequenceDocument } from '@features/sequence/core/document';
 import type { EditResult } from '@features/sequence/core/edits';
 import type { ModelFrameGrid } from '@features/sequence/core/regions';
-import type { VideoWidgetValues } from '@features/video';
+import type { VideoSourceClip, VideoWidgetValues } from '@features/video';
 
-import { galleryImages } from '@features/gallery';
+import { galleryImages, galleryItems } from '@features/gallery';
 import { fitRegion } from '@features/sequence/core/edits';
 import { regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
+import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
+  createVideoSourceClip,
   getEffectiveVideoModel,
   getVideoDimensions,
   getVideoModelPolicy,
   isVideoModeSupported,
+  MINIMAX_H3_FPS,
   snapVideoNumFrames,
 } from '@features/video';
 import { toaster } from '@platform/ui/toaster';
@@ -43,14 +46,111 @@ export const modelFormat = (values: VideoWidgetValues & { model: VideoModel }) =
 
 type FrameImage = VideoWidgetValues['firstFrameImage'];
 
+/** The clip an extend region continues: the one it is attached to. */
+const extendedClip = (doc: SequenceDocument, region: Region): Clip | undefined =>
+  region.kind === 'extend' ? doc.clips.find((clip) => clip.id === region.attach?.clipId) : undefined;
+
+/**
+ * How an extension's video lines up with the timeline, by family (features/video/core/graph.ts): the rate it plays at,
+ * the source frames before its take starts, and the new frames the join takes. The video is the source, then the new
+ * clip, crossfaded over the new clip's opening frames.
+ */
+const extendTiming = (base: string | undefined, source: VideoSourceClip, contextFrames: number) => {
+  const frames = source.endFrame - source.startFrame + 1;
+  if (base === 'ltx-2') {
+    // The new clip opens by replaying the source's last `contextFrames`, which the join crossfades into the source.
+    return { fps: source.fps, inFrames: frames, loss: contextFrames };
+  }
+  // Wan and H3: the new clip opens on the source's last frame and two frames crossfade, so the take starts on the second
+  // blend frame, two thirds the new clip's second. Wan plays at the source's rate rounded, H3 always at 24 fps.
+  return { fps: base === 'minimax-h3' ? MINIMAX_H3_FPS : Math.round(source.fps), inFrames: frames - 1, loss: 1 };
+};
+
+/** The model's frame rule counted in an extension's new frames after its take starts: what an extend region fits to. */
+export const extendGrid = (
+  base: string | undefined,
+  grid: ModelFrameGrid,
+  source: VideoSourceClip,
+  contextFrames: number
+): ModelFrameGrid => {
+  const { fps, loss } = extendTiming(base, source, contextFrames);
+  return { fps, maxFrames: grid.maxFrames - loss, snap: (count) => grid.snap(count + loss) - loss };
+};
+
+/** The frames an extend run asks for, so its new frames fill `duration` ticks, and where its take starts (`in`). */
+export const extendRun = (
+  base: string | undefined,
+  grid: ModelFrameGrid,
+  source: VideoSourceClip,
+  contextFrames: number,
+  duration: number,
+  sequenceFps: FrameRate
+): { in: number; numFrames: number } => {
+  const { fps, inFrames, loss } = extendTiming(base, source, contextFrames);
+  // The nearest sequence frame to the seam; the video must then last `duration` past it, which may be past the seam.
+  const start = snapToFrame((inFrames / fps) * TICKS_PER_SECOND, sequenceFps);
+  // The least the model accepts that is at least the frames needed; its longest when none is.
+  const needed = Math.ceil(((start + duration) / TICKS_PER_SECOND) * fps - 1e-9) - inFrames + loss;
+  let numFrames = grid.maxFrames;
+  for (let count = needed; count <= grid.maxFrames; count += 1) {
+    if (grid.snap(count) >= needed) {
+      numFrames = grid.snap(count);
+      break;
+    }
+  }
+  return { in: start, numFrames };
+};
+
+/**
+ * An extension's source: the media the clip shows, from its first frame to the last frame it shows (the one that starts
+ * before its out point), widened back to `minFrames` when the clip shows fewer.
+ */
+export const extendSource = (clip: Clip, media: VideoSourceClip, minFrames: number): VideoSourceClip => {
+  const at = (ticks: number) => (ticks / TICKS_PER_SECOND) * media.fps;
+  const endFrame = Math.max(minFrames - 1, Math.ceil(at(clip.source.out) - 1e-6) - 1);
+  return {
+    ...media,
+    endFrame,
+    startFrame: Math.max(0, Math.min(Math.floor(at(clip.source.in) + 1e-6), endFrame + 1 - minFrames)),
+  };
+};
+
+type VideoValues = VideoWidgetValues & { model: VideoModel };
+type GalleryVideo = { durationSeconds: number; fps?: number; height: number; name: string; width: number };
+
+/** What an extend region's run needs: its source, the frame rule its length fits, and the clip's out point it continues. */
+export const extensionOf = (values: VideoValues, clip: Clip, media: GalleryVideo) => {
+  const base = getEffectiveVideoModel(values.model, values)?.base;
+  const contextFrames = values.ltx2ExtendContextFrames;
+  // The join needs its crossfade's frames from the source.
+  const source = extendSource(clip, createVideoSourceClip(media), base === 'ltx-2' ? contextFrames : 2);
+  return {
+    grid: extendGrid(base, modelGrid(values), source, contextFrames),
+    run: (duration: number, sequenceFps: FrameRate) =>
+      extendRun(base, modelGrid(values), source, contextFrames, duration, sequenceFps),
+    source,
+    sourceOut: clip.source.out,
+  };
+};
+
+/** The sequence's size and rate standing in for a clip's media until the gallery is read. */
+export const stubMedia = (doc: SequenceDocument, clip: Clip): GalleryVideo => ({
+  durationSeconds: clip.source.out / TICKS_PER_SECOND,
+  fps: doc.format ? doc.format.fps.num / doc.format.fps.den : 1,
+  height: doc.format?.height ?? 0,
+  name: clip.source.videoName,
+  width: doc.format?.width ?? 0,
+});
+
 /**
  * The Video panel values for each segment: the region's prompt (empty keeps the panel's), its frames at the segment's
  * ends, and its length; the panel's other conditioning is dropped so the region's keyframes decide the mode.
  */
 const segmentValues = (
-  values: VideoWidgetValues & { model: VideoModel },
+  values: VideoValues,
   region: Region,
-  imageOf: (imageName: string) => FrameImage
+  imageOf: (imageName: string) => FrameImage,
+  extension: { source: VideoSourceClip; numFrames: number } | null
 ): VideoWidgetValues[] => {
   const grid = modelGrid(values);
   const bounds = segmentBounds(region);
@@ -67,10 +167,10 @@ const segmentValues = (
     firstFrameImage: frameAt(bounds[index]!),
     fps: grid.fps,
     lastFrameImage: frameAt(bounds[index + 1]!),
-    numFrames,
+    numFrames: extension?.numFrames ?? numFrames,
     positivePrompt: region.prompt.trim() || values.positivePrompt,
     references: [],
-    sourceVideo: null,
+    sourceVideo: extension?.source ?? null,
   }));
 };
 
@@ -88,16 +188,23 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
   if (!isVideoModeSupported(getEffectiveVideoModel(values.model, values), regionMode(region))) {
     return 'modeUnsupported';
   }
+  const clip = extendedClip(doc, region);
+  if (region.kind === 'extend' && !clip) {
+    return 'needsSource';
+  }
   const size = doc.format ?? { height: 0, width: 0 };
-  const reasons = segmentValues(values, region, (image_name) => ({
-    height: size.height,
-    image_name,
-    width: size.width,
-  })).flatMap((segment) => port.validate(segment));
+  const extension = clip && doc.format && extensionOf(values, clip, stubMedia(doc, clip));
+  const reasons = segmentValues(
+    values,
+    region,
+    (image_name) => ({ height: size.height, image_name, width: size.width }),
+    extension
+      ? { numFrames: extension.run(region.duration, doc.format!.fps).numFrames, source: extension.source }
+      : null
+  ).flatMap((segment) => port.validate(segment));
   return reasons[0] ?? null;
 };
 
-/** Runs one task at a time: a second request while frames or images are read does nothing. */
 /** Runs an edit that removes a region; once it is gone, quietly stops its runs still queued, as Accept does. */
 export const useRegionRemovingEdit = () => {
   const edit = useTimelineEdit();
@@ -122,6 +229,30 @@ export const useRegionRemovingEdit = () => {
   );
 };
 
+const running = new WeakMap<object, Set<string>>();
+
+/** Runs one task per key on a timeline at a time: a second request while the first reads frames or images does nothing. */
+export const runOnce = async (timeline: object, key: string, task: () => Promise<void>) => {
+  const keys = running.get(timeline) ?? new Set<string>();
+  running.set(timeline, keys);
+  if (keys.has(key)) {
+    return;
+  }
+  keys.add(key);
+  try {
+    await task();
+  } finally {
+    keys.delete(key);
+  }
+};
+
+/** `runOnce` on this timeline, for actions started from menus that close while they run. */
+export const useTimelineOnce = () => {
+  const store = useTimelineStore();
+  return useCallback((key: string, task: () => Promise<void>) => runOnce(store, key, task), [store]);
+};
+
+/** Runs one task at a time for this component: a second request while frames or images are read does nothing. */
 export const useOneAtATime = () => {
   const busy = useRef(false);
   return useCallback(async (task: () => Promise<void>) => {
@@ -141,6 +272,18 @@ export const useOneAtATime = () => {
 const withoutCandidates = (region: Region | undefined) =>
   region && { ...region, hideName: undefined, segments: region.segments.map(({ id }) => id) };
 
+/** Whether a region converts the same: takes arriving do not count, a different one accepted does. */
+export const sameRegionTakes = (before: Region, after: Region | undefined) => {
+  const accepted = (region: Region) => ({
+    ...region,
+    segments: region.segments.map(({ candidates, delivered: _delivered, ...segment }) => ({
+      ...segment,
+      take: candidates.find((candidate) => candidate.id === segment.acceptedCandidateId),
+    })),
+  });
+  return after !== undefined && JSON.stringify(accepted(after)) === JSON.stringify(accepted(before));
+};
+
 /** The region's Generate: what it queues, why it cannot, and the action, which fits the region to the model first. */
 export const useRegionGenerate = (regionId: string) => {
   const { t } = useTranslation();
@@ -154,7 +297,7 @@ export const useRegionGenerate = (regionId: string) => {
   const doc = useTimeline((state) => state.document, Object.is);
   const reason = region ? blocker(port, doc, region) : 'needsModel';
   const unavailableReason =
-    reason === 'needsModel' || reason === 'modeUnsupported'
+    reason === 'needsModel' || reason === 'modeUnsupported' || reason === 'needsSource'
       ? t(`widgets.timeline.region.${reason}`, { mode: region ? regionMode(region) : '' })
       : (reason ?? undefined);
   const segments = region?.segments.length ?? 1;
@@ -165,16 +308,31 @@ export const useRegionGenerate = (regionId: string) => {
       : t('widgets.timeline.region.generate', { count });
 
   const once = useOneAtATime();
+  /** Generates every part, or only `segmentId`'s. */
   const run = useCallback(
-    () =>
+    (segmentId?: string) =>
       once(async () => {
         const values = withModel(port);
-        if (!values || edit((current) => fitRegion(current, regionId, modelGrid(values)))) {
+        const unfitted = store.getSnapshot().document;
+        const region = unfitted.regions.find((candidate) => candidate.id === regionId);
+        if (!values || !region || !unfitted.format) {
+          return;
+        }
+        const clip = extendedClip(unfitted, region);
+        // An extension's length fits the rate and frames of its source's join, read from the gallery first.
+        const media =
+          clip && (await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null));
+        if (clip && media?.kind !== 'video') {
+          toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
+          return;
+        }
+        const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
+        if (edit((current) => fitRegion(current, regionId, extension?.grid ?? modelGrid(values)))) {
           return;
         }
         const { document } = store.getSnapshot();
         const fitted = document.regions.find((candidate) => candidate.id === regionId);
-        if (!fitted) {
+        if (!fitted || !document.format) {
           return;
         }
         const names = [...new Set(fitted.keyframes.map((keyframe) => keyframe.image.imageName))];
@@ -183,27 +341,44 @@ export const useRegionGenerate = (regionId: string) => {
           toaster.create({ title: t('widgets.timeline.region.keyframeMissing'), type: 'error' });
           return;
         }
-        const current = store.getSnapshot().document.regions.find((candidate) => candidate.id === regionId);
+        const extended = extension?.run(fitted.duration, document.format.fps);
+        const after = store.getSnapshot().document;
+        const current = after.regions.find((candidate) => candidate.id === regionId);
         // What the run would make is read from the region before the lookup; an edit meanwhile makes it something else.
-        if (JSON.stringify(withoutCandidates(current)) !== JSON.stringify(withoutCandidates(fitted))) {
+        if (
+          JSON.stringify(withoutCandidates(current)) !== JSON.stringify(withoutCandidates(fitted)) ||
+          JSON.stringify(clip && extendedClip(after, fitted)) !== JSON.stringify(clip)
+        ) {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
         }
         const byName = new Map(images.map((image) => [image!.imageName, image!]));
-        const segments = segmentValues(values, fitted, (name) => {
-          const image = byName.get(name)!;
-          return { height: image.height, image_name: name, width: image.width };
-        });
+        const segments = segmentValues(
+          values,
+          fitted,
+          (name) => {
+            const image = byName.get(name)!;
+            return { height: image.height, image_name: name, width: image.width };
+          },
+          extension && extended ? { numFrames: extended.numFrames, source: extension.source } : null
+        );
         const refusal = segments.flatMap((segment) => port.validate(segment))[0];
         if (refusal) {
           toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
           return;
         }
         port.submit(
-          segments.map((segment, index) => ({
-            target: { regionId, segmentId: fitted.segments[index]!.id, sequenceId: document.id },
-            values: segment,
-          }))
+          segments
+            .map((segment, index) => ({
+              target: {
+                ...(extension && extended ? { in: extended.in, sourceOut: extension.sourceOut } : {}),
+                regionId,
+                segmentId: fitted.segments[index]!.id,
+                sequenceId: document.id,
+              },
+              values: segment,
+            }))
+            .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId)
         );
       }),
     [edit, once, port, regionId, store, t]

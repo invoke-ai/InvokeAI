@@ -1,13 +1,13 @@
 import type { Region } from '@features/sequence/core/document';
 
-import { HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
+import { Badge, HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
 import { galleryItems } from '@features/gallery';
 import { galleryVideoUrls } from '@features/gallery/utility';
 import { acceptCandidate, discardCandidates } from '@features/sequence/core/edits';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { Button, IconButton } from '@platform/ui/Button';
 import { toaster } from '@platform/ui/toaster';
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, SparklesIcon } from 'lucide-react';
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -58,6 +58,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
         <SegmentStaging
           key={segment.id}
           label={region.segments.length > 1 ? t('widgets.timeline.region.segment', { index: index + 1 }) : null}
+          regenerate={generate.unavailableReason === undefined ? generate.run : null}
           regionId={region.id}
           segment={segment}
         />
@@ -68,10 +69,13 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
 
 const SegmentStaging = ({
   label,
+  regenerate,
   regionId,
   segment,
 }: {
   label: string | null;
+  /** Generates this segment again; null while the region cannot generate. */
+  regenerate: ((segmentId: string) => Promise<void>) | null;
   regionId: string;
   segment: Region['segments'][number];
 }) => {
@@ -138,6 +142,7 @@ const SegmentStaging = ({
     [candidates, edit, regionId, segment.id]
   );
   const stop = useCallback(() => port.cancel(inFlight), [inFlight, port]);
+  const runRegenerate = useCallback(() => void regenerate?.(segment.id), [regenerate, segment.id]);
 
   return (
     <HStack flex="none" gap="1.5">
@@ -145,6 +150,17 @@ const SegmentStaging = ({
         <Text color="fg.muted" fontSize="sm">
           {label}
         </Text>
+      ) : null}
+      {segment.outOfDate && segment.acceptedCandidateId !== null ? (
+        <>
+          <Badge colorPalette="orange" variant="solid">
+            {t('widgets.timeline.region.outOfDate')}
+          </Badge>
+          <Button disabled={regenerate === null} size="xs" variant="outline" onClick={runRegenerate}>
+            <RefreshCwIcon />
+            {t('widgets.timeline.region.regenerate')}
+          </Button>
+        </>
       ) : null}
       {candidates.length === 0 && inFlight.length === 0 ? (
         <Text color="fg.subtle" fontSize="sm">

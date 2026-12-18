@@ -1,4 +1,4 @@
-import type { SequenceDocument, Track } from '@features/sequence/core/document';
+import type { BlendingType, SequenceDocument, Track, Transition } from '@features/sequence/core/document';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, Flex, Text } from '@chakra-ui/react';
@@ -330,7 +330,10 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
   );
   const transitions = useTimeline((state) =>
     state.document.transitions
-      .filter(isBlending)
+      .filter(
+        (transition): transition is Transition & { type: BlendingType | 'generate' } =>
+          isBlending(transition) || transition.type === 'generate'
+      )
       .filter(
         (transition) => state.document.clips.find((clip) => clip.id === transition.fromClipId)?.trackId === track.id
       )

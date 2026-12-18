@@ -7212,7 +7212,8 @@
         "edge": "Leave at least a frame of the clip on each side",
         "transition": "Keep the selection clear of the clip's transitions",
         "bothEnds": "This clip blends into the clips on both sides; remove one of those transitions first, so its sound can stay with one piece",
-        "noFit": "The Video panel model cannot make a run that fits here"
+        "noFit": "The Video panel model cannot make a run that fits here",
+        "noTake": "Accept a take for this part of the region first"
       },
       "edges": {
         "selection": { "start": "Selection start", "end": "Selection end" },
@@ -7312,22 +7313,27 @@
         "transitionTooShort": "This clip or the next one is too short for a transition",
         "hideName": "Hide name",
         "showName": "Show name",
-        "generateAfter": "Generate after this clip",
-        "generateAfterNoRoom": "Make room after this clip on its track first"
+        "generateAfter": "New generation starting from last frame",
+        "generateAfterNoRoom": "Make room after this clip on its track first",
+        "extend": "Continue this clip",
+        "extendNoModel": "The Video panel model cannot extend a video"
       },
       "transitionLabel": "{{type}} from {{from}} to {{to}}, {{start}} to {{end}}",
       "transitionTypes": {
         "dissolve": "Dissolve",
         "dip": "Dip to black",
-        "wipe": "Wipe"
+        "wipe": "Wipe",
+        "generate": "Generate"
       },
       "transitionShort": {
         "dissolve": "Dissolve",
         "dip": "Dip",
-        "wipe": "Wipe"
+        "wipe": "Wipe",
+        "generate": "Generated"
       },
       "transitionMenu": {
-        "remove": "Remove transition"
+        "remove": "Remove transition",
+        "generateNoRoom": "There is no room to move the next clip on"
       },
       "notices": {
         "locked": "{{track}} is locked",
@@ -7338,13 +7344,17 @@
         "takeTooShortDescription": "A take is too short to become a clip.",
         "longestRenderDescription": "A sequence renders up to 4 hours, so a region cannot end later than that.",
         "slideBackDescription": "Something now sits where the clips would slide back to. Move it first.",
+        "transitionApartDescription": "Its clips are no longer on one track, so they cannot blend. Put them back on one track first.",
         "unknownFps": "{{name}} has no known frame rate",
         "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",
         "loadFailed": "Could not load {{name}}",
         "unreadable": "This sequence can't be opened by this version",
         "unreadableDescription": "It is kept as it was saved. Open the project in a newer version of Invoke to edit it.",
         "wholeProject": "This project can't hold a sequence yet",
-        "wholeProjectDescription": "One of its workflows repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow or save it again as a new one to use the timeline here."
+        "wholeProjectDescription": "One of its workflows repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow or save it again as a new one to use the timeline here.",
+        "regionBlocked_one": "A region could not follow its clip",
+        "regionBlocked_other": "{{count}} regions could not follow their clips",
+        "regionBlockedDescription": "{{names}} stayed where it was, as something is in the way. Its linked keyframe is marked as changed."
       },
       "region": {
         "label": "Generation region",
@@ -7359,7 +7369,7 @@
         "generateSegments": "Generate {{segments}} segments × {{count}} video takes",
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
-        "grabFailed": "The clip's last frame could not be read",
+        "grabFailed": "A frame of the clip could not be read",
         "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
         "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",
         "prompt": "Prompt…",
@@ -7390,7 +7400,18 @@
         "accept": "Accept",
         "discard": "Discard",
         "discardAll": "Discard all",
-        "stop": "Stop"
+        "stop": "Stop",
+        "sourceChanged": "Source changed",
+        "sourceChangedHint": "Its clip no longer shows this frame where it did.",
+        "sourceDeleted": "Its source clip was deleted.",
+        "sourceGone": "Its clip no longer shows this frame.",
+        "updateFromSource": "Update from source",
+        "unlinkKeyframe": "Unlink",
+        "outOfDate": "Out of date",
+        "regenerate": "Regenerate",
+        "detach": "Detach from clip",
+        "needsSource": "Attach this region to a clip to extend it",
+        "sourceMissing": "The clip's video could not be read from the gallery"
       }
     }
   },

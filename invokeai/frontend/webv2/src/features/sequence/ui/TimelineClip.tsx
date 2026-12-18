@@ -42,6 +42,7 @@ import {
   BlendIcon,
   EyeIcon,
   EyeOffIcon,
+  FastForwardIcon,
   Link2Icon,
   Link2OffIcon,
   ScissorsIcon,
@@ -52,7 +53,7 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 're
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { useGenerateAfterClip } from './regionActions';
+import { useExtendClip, useGenerateAfterClip, useGenerateTransition } from './regionActions';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -265,7 +266,14 @@ export const TimelineClip = ({
       if (anchor !== null) {
         const state = store.getSnapshot();
         const laneLeft = event.currentTarget.getBoundingClientRect().left - ticksToPx(clip.start, state.pps);
-        store.setSpan(spanBetween(state.document, clip, anchor, pxToTicks(event.clientX - laneLeft, state.pps)));
+        store.setSpan(
+          spanBetween(
+            state.document,
+            { end: clipEnd(clip), id: clip.id, start: clip.start },
+            anchor,
+            pxToTicks(event.clientX - laneLeft, state.pps)
+          )
+        );
         return;
       }
       const current = gesture.current;
@@ -642,6 +650,9 @@ const ClipMenu = ({
   });
   const generateAfterClip = useGenerateAfterClip();
   const generateAfter = useCallback(() => void generateAfterClip(clip), [clip, generateAfterClip]);
+  const extender = useExtendClip();
+  const extendPlan = useTimeline((state) => extender.plan(state.document, clip));
+  const extend = useCallback(() => void extender.run(clip), [clip, extender]);
   const unlink = useCallback(() => edit((doc) => unlinkClip(doc, clip.id)), [clip.id, edit]);
   const toggleName = useCallback(
     () => edit((doc) => setClipAppearance(doc, clip.id, { hideName: !clip.hideName })),
@@ -699,6 +710,15 @@ const ClipMenu = ({
               />
             ) : null}
             {clip.source.stream === 'video' ? (
+              <MenuActionItem
+                icon={FastForwardIcon}
+                label={t('widgets.timeline.clipMenu.extend')}
+                unavailableReason={'reason' in extendPlan ? extendPlan.reason : undefined}
+                value="extend"
+                onSelect={extend}
+              />
+            ) : null}
+            {clip.source.stream === 'video' ? (
               <MenuHeadingGroup label={t('widgets.timeline.clipMenu.addTransition')}>
                 {BLENDING_TYPES.map((type) => (
                   <AddTransitionItem
@@ -710,6 +730,12 @@ const ClipMenu = ({
                     }
                   />
                 ))}
+                <GenerateTransitionItem
+                  clipId={clip.id}
+                  unavailableReason={
+                    transitionBlocker ? t(`widgets.timeline.clipMenu.${transitionBlocker}`) : undefined
+                  }
+                />
               </MenuHeadingGroup>
             ) : null}
             {clip.source.stream === 'video' ? (
@@ -792,6 +818,28 @@ const AddTransitionItem = ({
       unavailableReason={unavailableReason}
       value={`transition:${type}`}
       onSelect={add}
+    />
+  );
+};
+
+const GenerateTransitionItem = ({ clipId, unavailableReason }: { clipId: string; unavailableReason?: string }) => {
+  const { t } = useTranslation();
+  const { blocker, run } = useGenerateTransition();
+  const doc = useTimeline((state) => state.document, Object.is);
+  // A dry run of the edit: only when the document changes, not on every timeline update while the menu is open.
+  const generateBlocker = useMemo(
+    () => (unavailableReason ? null : blocker(doc, { clipId })),
+    [blocker, clipId, doc, unavailableReason]
+  );
+  const generate = useCallback(() => void run({ clipId }), [clipId, run]);
+
+  return (
+    <MenuActionItem
+      icon={SparklesIcon}
+      label={t('widgets.timeline.transitionTypes.generate')}
+      unavailableReason={unavailableReason ?? generateBlocker ?? undefined}
+      value="transition:generate"
+      onSelect={generate}
     />
   );
 };
