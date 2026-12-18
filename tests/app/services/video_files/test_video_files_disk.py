@@ -486,3 +486,176 @@ def test_video_deleted_before_its_tags_are_read_is_reported_missing(
 
     with pytest.raises(VideoFileNotFoundException):
         storage.get_graph(VIDEO_NAME)
+
+
+# ---------------------------------------------------------------------------
+# Audio peak tables: computed once from the file's sound, stored beside the video, deleted with it.
+# ---------------------------------------------------------------------------
+
+
+def _store_media(storage: DiskVideoFileStorage, tmp_path: Path, *ffmpeg_args: str) -> Path:
+    import subprocess
+
+    import imageio_ffmpeg
+
+    source = tmp_path / "media"
+    subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", *ffmpeg_args, "-f", "matroska", str(source)],
+        check=True,
+        capture_output=True,
+    )
+    # Stored the way an upload is, without the thumbnail ladder these tests do not need.
+    storage.save(source_path=source, video_name=VIDEO_NAME, first_frame=Image.new("RGB", (8, 8)))
+    return storage.get_path(VIDEO_NAME)
+
+
+def _peaks_files(tmp_path: Path) -> list[Path]:
+    return [p for p in _all_files(tmp_path / "videos") if p.suffix == ".peaks"]
+
+
+@pytest.mark.ffmpeg
+def test_audio_peaks_follow_the_loudest_channel_from_sample_zero(storage: DiskVideoFileStorage, tmp_path: Path):
+    # 44.1 kHz stereo, 1.005 s: silent for 0.5 s, then a 0.9 full-scale tone in the right channel only.
+    _store_media(
+        storage,
+        tmp_path,
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc=exprs=0|if(gte(t\\,0.5)\\,0.9*sin(2*PI*440*t)\\,0):s=44100:d=1.005",
+        "-c:a",
+        "pcm_s16le",
+    )
+
+    peaks = storage.get_audio_peaks(VIDEO_NAME)
+
+    assert len(peaks) == 101  # ceil(1.005 s * 100), the last bucket partial
+    assert max(peaks[:50]) <= 2
+    assert min(peaks[50:]) >= 0.85 * 255
+    assert max(peaks) <= 0.95 * 255
+
+
+@pytest.mark.ffmpeg
+def test_audio_peaks_pad_sound_that_starts_after_the_picture(storage: DiskVideoFileStorage, tmp_path: Path):
+    # The render pads a late audio start with silence; the table must too, or the waveform sits early.
+    _store_media(
+        storage,
+        tmp_path,
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=16x16:r=8:d=2",
+        "-itsoffset",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:d=1",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "pcm_s16le",
+    )
+
+    peaks = storage.get_audio_peaks(VIDEO_NAME)
+
+    assert max(peaks[:95]) <= 2
+    assert min(peaks[102:195]) >= 0.1 * 255
+
+
+def test_audio_peaks_turn_a_request_away_when_every_decoder_stays_busy(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+
+    from invokeai.app.util import video_audio_peaks
+    from invokeai.app.util.video_ingest import MediaProbe
+
+    monkeypatch.setattr(video_audio_peaks, "_DECODE_SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(video_audio_peaks, "_SLOT_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        video_audio_peaks, "probe_media_streams", lambda _path: MediaProbe(video_codec=None, audio_codec="aac")
+    )
+    video_audio_peaks._DECODE_SLOTS.acquire()
+
+    with pytest.raises(video_audio_peaks.AudioPeaksBusyError):
+        video_audio_peaks.compute_audio_peaks(tmp_path / "any.mp4")
+
+
+@pytest.mark.ffmpeg
+def test_audio_peaks_of_a_silent_video_are_empty(storage: DiskVideoFileStorage, tmp_path: Path):
+    _store_media(storage, tmp_path, "-f", "lavfi", "-i", "color=c=black:s=16x16:r=8:d=0.5", "-c:v", "ffv1")
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b""
+    # A soundless answer is stored too, so the probe is not repeated.
+    assert [p.read_bytes() for p in _peaks_files(tmp_path)] == [b""]
+
+
+def test_audio_peaks_are_computed_once_and_then_read_back(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+    compute = MagicMock(return_value=b"\x00\x7f\xff")
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute)
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x00\x7f\xff"
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x00\x7f\xff"
+
+    compute.assert_called_once_with(storage.get_path(VIDEO_NAME))
+    assert len(_peaks_files(tmp_path)) == 1
+    assert not [p for p in _all_files(tmp_path / "videos") if p.name.startswith(".peaks_")]
+
+
+def test_audio_peaks_of_a_missing_video_file_read_as_not_found(storage: DiskVideoFileStorage):
+    with pytest.raises(VideoFileNotFoundException):
+        storage.get_audio_peaks(VIDEO_NAME)
+    assert _all_files(storage.get_path(VIDEO_NAME).parent) == []
+
+
+@pytest.mark.parametrize("delete_path", ["single", "batch"])
+def test_deleting_a_video_removes_its_audio_peaks(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delete_path: str
+):
+    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", MagicMock(return_value=b"\x01")
+    )
+    storage.get_audio_peaks(VIDEO_NAME)
+    assert _peaks_files(tmp_path)
+
+    if delete_path == "single":
+        storage.delete(VIDEO_NAME)
+    else:  # Bulk deletes and board deletion journal then purge.
+        storage.commit_delete(storage.begin_delete([(VIDEO_NAME, "")]))
+
+    assert _all_files(tmp_path / "videos") == []
+
+
+def test_audio_peaks_written_after_the_video_is_deleted_are_not_left_behind(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+
+    def compute_while_deleted(video_path: Path) -> bytes:
+        storage.delete(VIDEO_NAME)
+        return b"\x01"
+
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute_while_deleted)
+
+    storage.get_audio_peaks(VIDEO_NAME)
+
+    assert _all_files(tmp_path / "videos") == []
+
+
+def test_a_staged_delete_restores_the_audio_peaks(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", MagicMock(return_value=b"\x01")
+    )
+    storage.get_audio_peaks(VIDEO_NAME)
+
+    storage.rollback_delete(storage.stage_delete(VIDEO_NAME))
+
+    assert [p.read_bytes() for p in _peaks_files(tmp_path)] == [b"\x01"]

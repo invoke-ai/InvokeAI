@@ -494,6 +494,27 @@ export const getGalleryVideoMetadata = async (
   return body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 };
 
+/** A video's sound level: one byte per bucket from its first sample, 255 = full scale; empty when it is silent. */
+export interface GalleryVideoAudioPeaks {
+  peaks: Uint8Array;
+  peaksPerSecond: number;
+}
+
+export const getGalleryVideoAudioPeaks = async (
+  videoName: string,
+  signal?: AbortSignal
+): Promise<GalleryVideoAudioPeaks> => {
+  const body = await apiFetchJson<components['schemas']['VideoAudioPeaksDTO']>(
+    `/api/v1/videos/i/${encodeURIComponent(videoName)}/peaks`,
+    { signal }
+  );
+
+  return {
+    peaks: Uint8Array.from(atob(body.peaks), (char) => char.charCodeAt(0)),
+    peaksPerSecond: body.peaks_per_second,
+  };
+};
+
 export interface GalleryMediaWorkflow {
   graph: string | null;
   resolved_inputs?: string | null;

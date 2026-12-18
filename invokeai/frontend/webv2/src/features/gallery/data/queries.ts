@@ -45,6 +45,7 @@ import {
   getGalleryImageMetadata,
   getGalleryImageWorkflow,
   getGalleryItemLocation,
+  getGalleryVideoAudioPeaks,
   getGalleryVideoMetadata,
   hydrateGalleryDateBoardItemPage,
   isDateBoardId,
@@ -193,6 +194,68 @@ export const galleryBoardMediaUsageQueryOptions = ({
     refetchOnWindowFocus: false,
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
+  });
+
+// The server decodes two videos' sound at once; more requests would only hold browser connections while they wait.
+const MAX_AUDIO_PEAK_REQUESTS = 2;
+// A busy server (503) is asked again after this; it answers so only once every decoder stayed busy for 30 s.
+const AUDIO_PEAKS_BUSY_RETRY_MS = 5000;
+let audioPeakRequests = 0;
+const audioPeakWaiters: (() => void)[] = [];
+
+const takeAudioPeakSlot = (signal: AbortSignal): Promise<void> => {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason);
+  }
+  if (audioPeakRequests < MAX_AUDIO_PEAK_REQUESTS) {
+    audioPeakRequests += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    };
+    const cancel = () => {
+      audioPeakWaiters.splice(audioPeakWaiters.indexOf(start), 1);
+      reject(signal.reason);
+    };
+    audioPeakWaiters.push(start);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+};
+
+/** Hands the slot straight to the next waiter, so no new request can take it in between. */
+const releaseAudioPeakSlot = () => {
+  const next = audioPeakWaiters.shift();
+  if (next) {
+    next();
+  } else {
+    audioPeakRequests -= 1;
+  }
+};
+
+/**
+ * A video's audio peak table, which never changes. At most two requests run at once; the rest queue, and a cancelled
+ * query leaves the queue. Kept outside the `gallery` root so gallery invalidations never ask for one again.
+ */
+export const galleryVideoAudioPeaksOptions = (owner: AccountScope, videoName: string) =>
+  queryOptions({
+    queryFn: async ({ signal }) => {
+      const requestSignal = AbortSignal.any([signal, owner.signal]);
+      await takeAudioPeakSlot(requestSignal);
+      try {
+        const peaks = await getGalleryVideoAudioPeaks(videoName, requestSignal);
+        assertAccountScopeCurrent(owner);
+        return peaks;
+      } finally {
+        releaseAudioPeakSlot();
+      }
+    },
+    queryKey: ['galleryAudioPeaks', getAccountKey(owner), videoName] as const,
+    retry: (_count, error) => error instanceof ApiError && error.status === 503,
+    retryDelay: AUDIO_PEAKS_BUSY_RETRY_MS,
+    staleTime: Infinity,
   });
 
 const normalizePageOffset = (offset: number): number =>

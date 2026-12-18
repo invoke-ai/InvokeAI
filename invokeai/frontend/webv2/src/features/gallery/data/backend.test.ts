@@ -25,6 +25,7 @@ import {
   getGalleryImageByName,
   getGalleryImagesByNames,
   getGalleryItemLocation,
+  getGalleryVideoAudioPeaks,
   listGalleryDateBoardItemNames,
   listGalleryItemNames,
   imageMakeCanvasAssetChanges,
@@ -797,5 +798,26 @@ describe('galleryBoardExists', () => {
     await expect(galleryBoardExists('b1')).resolves.toBe(true);
     await expect(galleryBoardExists('restricted')).resolves.toBe(true);
     expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('getGalleryVideoAudioPeaks', () => {
+  beforeEach(() => {
+    mocks.apiFetchJson.mockReset();
+  });
+
+  it('decodes the base64 table to one byte per bucket, and a silent video to none', async () => {
+    mocks.apiFetchJson.mockResolvedValueOnce({ peaks: 'AH//', peaks_per_second: 100 });
+    mocks.apiFetchJson.mockResolvedValueOnce({ peaks: '', peaks_per_second: 100 });
+
+    await expect(getGalleryVideoAudioPeaks('folder/clip.mp4')).resolves.toEqual({
+      peaks: Uint8Array.from([0, 127, 255]),
+      peaksPerSecond: 100,
+    });
+    await expect(getGalleryVideoAudioPeaks('silent.mp4')).resolves.toEqual({
+      peaks: new Uint8Array(),
+      peaksPerSecond: 100,
+    });
+    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/videos/i/folder%2Fclip.mp4/peaks', { signal: undefined });
   });
 });

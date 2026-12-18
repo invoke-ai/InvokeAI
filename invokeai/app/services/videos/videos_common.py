@@ -14,6 +14,16 @@ class VideoUrlsDTO(BaseModelExcludeNull):
     thumbnail_url: str = Field(description="The URL of the video's thumbnail (WebP).")
 
 
+class VideoAudioPeaksDTO(BaseModel):
+    """A video's sound as a peak table, for drawing its waveform."""
+
+    peaks_per_second: int = Field(description="Buckets per second of audio; always 100.")
+    peaks: str = Field(
+        description="Base64 of one unsigned byte per bucket from audio sample 0: the largest |sample| over all "
+        "channels in the bucket, linear, 255 = full scale. Empty when the video has no sound."
+    )
+
+
 class VideoDTO(VideoRecord, VideoUrlsDTO):
     """Deserialized video record, enriched for the frontend."""
 

@@ -1,8 +1,10 @@
+import type { GalleryVideoAudioPeaks } from '@features/gallery';
 import type { BlendingType, Clip } from '@features/sequence/core/document';
 import type { ClipPreview, TimelineState } from '@features/sequence/core/timelineStore';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
-import { Box, HStack, Icon, Image, Menu, Portal, Text } from '@chakra-ui/react';
+import { Box, chakra, HStack, Icon, Image, Menu, Portal, Text } from '@chakra-ui/react';
+import { galleryVideoAudioPeaksOptions } from '@features/gallery/queries';
 import { clipFrameTiles, type FrameTile } from '@features/sequence/core/clipFrames';
 import { BLENDING_TYPES, CLIP_FRAMES_MODES, clipEnd } from '@features/sequence/core/document';
 import {
@@ -27,10 +29,13 @@ import {
   trimRange,
 } from '@features/sequence/core/timelineGesture';
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
+import { waveformColumns } from '@features/sequence/core/waveform';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { useMountEffect } from '@platform/react/useMountEffect';
+import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
+import { useQuery } from '@tanstack/react-query';
 import { BlendIcon, EyeIcon, EyeOffIcon, Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -41,6 +46,8 @@ import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } f
 const HANDLE_PX = 6;
 /** An expanded lane's height less the clip's insets. */
 const FRAME_TILE_HEIGHT = 43;
+/** How far past the viewport a waveform draws; its edges snap to multiples so scrolling redraws only past one. */
+const WAVE_MARGIN_PX = 256;
 
 interface Gesture {
   edge: ClipEdge;
@@ -111,6 +118,31 @@ const clipFrames = (state: TimelineState, clip: Clip, collapsed: boolean): ClipF
   return { frame, tilePx, tiles };
 };
 
+interface WaveWindow {
+  /** The clip-relative CSS px range drawn. */
+  fromPx: number;
+  toPx: number;
+  in: number;
+  length: number;
+  pps: number;
+}
+
+/** The part of an audio clip its waveform covers: the visible part plus a margin, never the whole of a long clip. */
+const waveWindow = (state: TimelineState, clip: Clip, collapsed: boolean): WaveWindow | null => {
+  if (clip.source.stream !== 'audio' || collapsed) {
+    return null;
+  }
+  const geometry = displayed(state, clip);
+  const left = ticksToPx(geometry.start, state.pps);
+  const { viewport } = state;
+  const fromPx = Math.max(0, (Math.floor((viewport.left - left) / WAVE_MARGIN_PX) - 1) * WAVE_MARGIN_PX);
+  const toPx = Math.min(
+    ticksToPx(geometry.out - geometry.in, state.pps),
+    (Math.ceil((viewport.left + viewport.width - left) / WAVE_MARGIN_PX) + 1) * WAVE_MARGIN_PX
+  );
+  return toPx > fromPx ? { fromPx, in: geometry.in, length: geometry.out - geometry.in, pps: state.pps, toPx } : null;
+};
+
 const CLIP_CSS = {
   '&[data-selected]': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
   '&[data-partner-selected]': { outline: '2px dashed {colors.accent.solid}', outlineOffset: '1px' },
@@ -139,6 +171,13 @@ export const TimelineClip = ({
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
   const geometry = useTimeline((state) => displayed(state, clip));
   const frames = useTimeline((state) => clipFrames(state, clip, collapsed), sameFrames);
+  const wave = useTimeline((state) => waveWindow(state, clip, collapsed));
+  // Asked for once the clip's waveform is on screen; every clip of a video shares one read.
+  const { data: peaks } = useQuery({
+    ...galleryVideoAudioPeaksOptions(captureAccountScope(), clip.source.videoName),
+    enabled: wave !== null,
+  });
+  const drawsWave = wave !== null && peaks !== undefined && peaks.peaks.length > 0;
   // A gesture in progress shows only pictures already grabbed, so a drag does not queue a grab per pointer move.
   const isPreviewing = useTimeline((state) => isPreviewed(state, clip) !== null);
   const isSelected = useTimeline((state) => state.selectedId === clip.id);
@@ -332,9 +371,12 @@ export const TimelineClip = ({
             videoName={name}
           />
         ))}
+        {drawsWave ? (
+          <ClipWaveform fadeIn={clip.fadeIn} fadeOut={clip.fadeOut} gainDb={clip.gainDb} peaks={peaks} wave={wave} />
+        ) : null}
         {clip.hideName && clip.linkId === null ? null : (
           <HStack
-            bg={frames.tiles.length > 0 ? 'bg.panel/80' : undefined}
+            bg={frames.tiles.length > 0 || drawsWave ? 'bg.panel/80' : undefined}
             gap="1"
             maxW="full"
             minW="0"
@@ -414,6 +456,67 @@ const ClipFrame = ({
       top="0"
     />
   ) : null;
+};
+
+// Browser zoom and moving to another screen change the pixel ratio; both resize the window.
+const subscribeResize = (onChange: () => void) => {
+  window.addEventListener('resize', onChange);
+  return () => window.removeEventListener('resize', onChange);
+};
+const readDevicePixelRatio = () => window.devicePixelRatio || 1;
+
+const ClipWaveform = ({
+  fadeIn,
+  fadeOut,
+  gainDb,
+  peaks,
+  wave,
+}: {
+  fadeIn: number | undefined;
+  fadeOut: number | undefined;
+  gainDb: number | undefined;
+  peaks: GalleryVideoAudioPeaks;
+  wave: WaveWindow;
+}) => {
+  const devicePixelRatio = useSyncExternalStore(subscribeResize, readDevicePixelRatio);
+  const draw = useCallback(
+    (canvas: HTMLCanvasElement | null) => {
+      const context = canvas?.getContext('2d');
+      if (!canvas || !context) {
+        return;
+      }
+      // Peaks are the loudest of all channels, so a source with more than two draws louder than the stereo render.
+      const columns = waveformColumns(
+        peaks.peaks,
+        peaks.peaksPerSecond,
+        { fadeIn, fadeOut, gainDb, in: wave.in, length: wave.length },
+        { devicePixelRatio, fromPx: wave.fromPx, pps: wave.pps, toPx: wave.toPx }
+      );
+      canvas.width = columns.length;
+      canvas.height = Math.round(FRAME_TILE_HEIGHT * devicePixelRatio);
+      context.fillStyle = getComputedStyle(canvas).color;
+      const middle = canvas.height / 2;
+      columns.forEach((level, x) => context.fillRect(x, middle * (1 - level), 1, middle * level * 2));
+    },
+    [devicePixelRatio, fadeIn, fadeOut, gainDb, peaks, wave]
+  );
+  const drawing = `${wave.fromPx}:${wave.toPx}:${wave.in}:${wave.length}:${wave.pps}:${gainDb}:${fadeIn}:${fadeOut}:${devicePixelRatio}`;
+  const style = useMemo(() => ({ left: wave.fromPx, width: wave.toPx - wave.fromPx }), [wave]);
+
+  return (
+    // A ref callback runs only when its element or identity changes, so the drawing's inputs key the element.
+    <chakra.canvas
+      key={drawing}
+      ref={draw}
+      color="green.solid"
+      data-waveform=""
+      h="full"
+      pointerEvents="none"
+      position="absolute"
+      style={style}
+      top="0"
+    />
+  );
 };
 
 const ClipMenu = ({

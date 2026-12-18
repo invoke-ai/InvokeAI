@@ -22,6 +22,8 @@ from invokeai.app.services.video_files.video_files_common import (
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.util.mp4_metadata import read_mp4_tags, write_mp4_tags
 from invokeai.app.util.thumbnails import make_thumbnail
+from invokeai.app.util.video_audio import AudioExtractionError
+from invokeai.app.util.video_audio_peaks import compute_audio_peaks
 from invokeai.app.util.video_thumbnails import extract_representative_video_frame, get_video_thumbnail_name
 from invokeai.backend.util.logging import InvokeAILogger
 
@@ -40,6 +42,8 @@ class _PendingDelete:
 
 # Prefix of the same-directory temp file a metadata remux writes before replacing the video.
 _EMBED_TEMP_PREFIX = ".embed_"
+# Prefix of the temp file a peak table is written to before it is renamed into place.
+_PEAKS_TEMP_PREFIX = ".peaks_"
 
 
 class DiskVideoFileStorage(VideoFileStorageBase):
@@ -49,12 +53,14 @@ class DiskVideoFileStorage(VideoFileStorageBase):
     Metadata, workflow and graph are embedded in the MP4 itself as keyed metadata (the same three keys a PNG
     carries as text chunks), so a downloaded video stays recallable anywhere. A JSON sidecar under
     {outputs}/videos/sidecars/ is written only when embedding fails, and is still read for videos stored before
-    embedding existed."""
+    embedding existed. Audio peak tables for timeline waveforms are derived on first request and kept under
+    {outputs}/videos/peaks/."""
 
     def __init__(self, output_folder: Union[str, Path]):
         self.__output_folder = output_folder if isinstance(output_folder, Path) else Path(output_folder)
         self.__thumbnails_folder = self.__output_folder / "thumbnails"
         self.__sidecars_folder = self.__output_folder / "sidecars"
+        self.__peaks_folder = self.__output_folder / "peaks"
         self.__validate_storage_folders()
 
     def start(self, invoker: Invoker) -> None:
@@ -236,10 +242,14 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         shutil.rmtree(token.directory, ignore_errors=True)
 
     def __delete_candidates(self, name: str, subfolder: str) -> list[Path]:
+        # The video comes first: a peak table written after it is gone is removed by get_audio_peaks, and one
+        # written before is still here to be staged or purged. Staged deletes on disk name files by index here,
+        # so new kinds are appended.
         return [
             self.get_path(name, video_subfolder=subfolder),
             self.get_path(name, thumbnail=True, video_subfolder=subfolder),
             self.__get_sidecar_path(name, video_subfolder=subfolder),
+            self.__get_peaks_path(name, video_subfolder=subfolder),
         ]
 
     def __purge_files(self, name: str, subfolder: str) -> None:
@@ -282,6 +292,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         for companion in (
             self.get_path(video_name, thumbnail=True, video_subfolder=video_subfolder),
             self.__get_sidecar_path(video_name, video_subfolder=video_subfolder),
+            self.__get_peaks_path(video_name, video_subfolder=video_subfolder),
         ):
             try:
                 size += companion.stat().st_size
@@ -315,6 +326,38 @@ class DiskVideoFileStorage(VideoFileStorageBase):
     def get_graph(self, video_name: str, video_subfolder: str = "") -> Optional[str]:
         return self.__read_embedded_or_sidecar(video_name, GRAPH_KEY, video_subfolder)
 
+    def get_audio_peaks(self, video_name: str, video_subfolder: str = "") -> bytes:
+        peaks_path = self.__get_peaks_path(video_name, video_subfolder=video_subfolder)
+        try:
+            return peaks_path.read_bytes()
+        except FileNotFoundError:
+            pass
+        video_path = self.get_path(video_name, video_subfolder=video_subfolder)
+        if not video_path.exists():
+            raise VideoFileNotFoundException
+        try:
+            peaks = compute_audio_peaks(video_path)
+        except AudioExtractionError:
+            if not video_path.exists():
+                raise VideoFileNotFoundException  # Deleted while ffmpeg read it: not a decode failure.
+            raise
+        peaks_path.parent.mkdir(parents=True, exist_ok=True)
+        # Renamed into place whole, so a concurrent first request never reads part of a table.
+        fd, tmp_name = tempfile.mkstemp(prefix=_PEAKS_TEMP_PREFIX, dir=peaks_path.parent)
+        try:
+            with os.fdopen(fd, "wb") as tmp:
+                tmp.write(peaks)
+                # On disk before the rename, so a crash cannot leave an empty table, which reads as "no sound".
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_name, peaks_path)
+        finally:
+            Path(tmp_name).unlink(missing_ok=True)
+        if not video_path.exists():
+            # Deleted while the table was computed: the delete has already passed this file by.
+            peaks_path.unlink(missing_ok=True)
+        return peaks
+
     def __embed_tags(self, video_path: Path, tags: dict[str, str]) -> bool:
         """Make ``video_path``'s keyed metadata carry exactly ``tags`` — the record being saved, which
         may be empty. False (and a warning) on any failure, leaving the original file untouched so the
@@ -343,8 +386,12 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 tmp_path.unlink(missing_ok=True)
 
     def __sweep_embed_temps(self) -> None:
-        """Remove remux temp files a crash left behind: they are never referenced by a record."""
-        for stale in self.__output_folder.rglob(f"{_EMBED_TEMP_PREFIX}*.mp4"):
+        """Remove remux and peak-table temp files a crash left behind: they are never referenced by a record."""
+        stale_files = [
+            *self.__output_folder.rglob(f"{_EMBED_TEMP_PREFIX}*.mp4"),
+            *self.__peaks_folder.rglob(f"{_PEAKS_TEMP_PREFIX}*"),
+        ]
+        for stale in stale_files:
             try:
                 stale.unlink()
             except OSError as e:
@@ -387,17 +434,22 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 raise ValueError("Empty path segments not allowed in subfolder path")
 
     def __get_sidecar_path(self, video_name: str, video_subfolder: str = "") -> Path:
-        sidecar_name = Path(video_name).stem + ".json"
+        return self.__get_derived_path(self.__sidecars_folder, Path(video_name).stem + ".json", video_subfolder)
+
+    def __get_peaks_path(self, video_name: str, video_subfolder: str = "") -> Path:
+        return self.__get_derived_path(self.__peaks_folder, Path(video_name).stem + ".peaks", video_subfolder)
+
+    def __get_derived_path(self, folder: Path, filename: str, video_subfolder: str) -> Path:
         if video_subfolder:
             self._validate_subfolder(video_subfolder)
-            sidecar_path = self.__sidecars_folder / video_subfolder / sidecar_name
+            path = folder / video_subfolder / filename
         else:
-            sidecar_path = self.__sidecars_folder / sidecar_name
-        resolved_base = self.__sidecars_folder.resolve()
-        resolved_sidecar_path = sidecar_path.resolve()
-        if not resolved_sidecar_path.is_relative_to(resolved_base):
-            raise ValueError("Sidecar path outside outputs folder, potential directory traversal detected")
-        return resolved_sidecar_path
+            path = folder / filename
+        resolved_base = folder.resolve()
+        resolved_path = path.resolve()
+        if not resolved_path.is_relative_to(resolved_base):
+            raise ValueError("Derived file path outside outputs folder, potential directory traversal detected")
+        return resolved_path
 
     def __read_sidecar(self, video_name: str, video_subfolder: str = "") -> Optional[dict]:
         path = self.__get_sidecar_path(video_name, video_subfolder=video_subfolder)
@@ -410,7 +462,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             raise VideoFileNotFoundException from e
 
     def __validate_storage_folders(self) -> None:
-        for folder in (self.__output_folder, self.__thumbnails_folder, self.__sidecars_folder):
+        for folder in (self.__output_folder, self.__thumbnails_folder, self.__sidecars_folder, self.__peaks_folder):
             folder.mkdir(parents=True, exist_ok=True)
 
     def __recover_staged_deletes(self) -> None:
@@ -436,11 +488,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                     continue
                 video_name = data["video_name"]
                 video_subfolder = data.get("video_subfolder", "")
-                candidates = [
-                    self.get_path(video_name, video_subfolder=video_subfolder),
-                    self.get_path(video_name, thumbnail=True, video_subfolder=video_subfolder),
-                    self.__get_sidecar_path(video_name, video_subfolder=video_subfolder),
-                ]
+                candidates = self.__delete_candidates(video_name, video_subfolder)
                 token = _StagedDelete(
                     directory=staging_dir,
                     files=[(source, staging_dir / str(index)) for index, source in enumerate(candidates)],
