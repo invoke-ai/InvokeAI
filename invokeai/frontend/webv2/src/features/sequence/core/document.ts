@@ -44,7 +44,8 @@ const zSegment = z.object({
   delivered: z.array(z.string()).optional(),
   id: zId,
   outOfDate: z.boolean(),
-  prompt: z.string().nullable(),
+  // Ignored: a region's prompt is its segments'. Written null so builds that still read segment prompts load it.
+  prompt: z.string().nullable().optional(),
 });
 
 const zClip = z.object({
@@ -97,8 +98,11 @@ const zRegion = z.object({
   // without a schema version raise: a build that strips it only adds a take's sound on accept.
   keepsSound: z.literal(true).optional(),
   kind: z.enum(['free', 'extend', 'bridge']),
+  // The positive prompt the region's runs take, and its name on the timeline.
   prompt: z.string(),
   segments: z.array(zSegment),
+  // The Video panel's other values for the region's runs, read by the timeline as the panel reads its own; null (or
+  // anything it cannot read) takes the panel's.
   settings: z.unknown(),
   start: zTicks,
   trackId: zId,

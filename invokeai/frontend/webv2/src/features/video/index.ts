@@ -120,10 +120,13 @@ export {
   syncVideoWidgetValuesWithModels,
 } from './core/widgetValues';
 export {
+  VideoRegionBindingContext,
   VideoUiProvider,
   useVideoUi,
   useVideoUiActions,
   type VideoSpanPlaybackPort,
   type VideoSpanPlaybackState,
+  type VideoRegionBinding,
+  type VideoRegionView,
   type VideoUiAdapter,
 } from './ui/VideoUiContext';

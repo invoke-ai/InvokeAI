@@ -55,7 +55,7 @@ export const VideoPromptFields = memo(
     showSyntaxHighlighting,
   }: {
     batchCount: number;
-    dynamicPrompts: DynamicPromptsConfig;
+    dynamicPrompts: DynamicPromptsConfig & { disabledReason?: string };
     expandPromptSuggestion: ExpandPromptSuggestion | null;
     isSeedFixed: boolean;
     loras: GenerateLora[];
@@ -73,7 +73,7 @@ export const VideoPromptFields = memo(
     showSyntaxHighlighting: boolean;
   }) {
     const { t } = useTranslation();
-    const { notifications, readValues } = useVideoUiActions();
+    const { notifications, pinTarget, readValues } = useVideoUiActions();
     // The positive prompt also lands in the prompt box as an edit (Ctrl+Z); replacing the negative prompt as well needs
     // the toast's Undo.
     const handleUsePrompt = useCallback(
@@ -97,6 +97,8 @@ export const VideoPromptFields = memo(
         };
 
         onPatchValues(written);
+        // The Undo goes where the prompt went, even after the panel switched to another region or its own values.
+        const target = pinTarget?.() ?? { patchValues: onPatchValues, readValues };
 
         if (
           written.negativePrompt === before.negativePrompt &&
@@ -109,12 +111,10 @@ export const VideoPromptFields = memo(
           onUndo: () => {
             // Typing still inside a draft's debounce counts as an edit since, so it lands before the comparison.
             flushWorkbenchDrafts();
-            const current = normalizeVideoWidgetValues(readValues());
+            const current = normalizeVideoWidgetValues(target.readValues());
             const revert = current ? getRecallRevert(before, written, current) : {};
 
-            if (Object.keys(revert).length > 0) {
-              onPatchValues(revert);
-            } else {
+            if (Object.keys(revert).length === 0 || target.patchValues(revert) === false) {
               notifications.info(t('widgets.generate.undoStale'));
             }
           },
@@ -127,6 +127,7 @@ export const VideoPromptFields = memo(
         negativeVisible,
         notifications,
         onPatchValues,
+        pinTarget,
         positivePrompt,
         projectId,
         readValues,

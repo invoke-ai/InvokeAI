@@ -44,7 +44,7 @@ import { useTranslation } from 'react-i18next';
 
 import { PlayClipSpanButton } from './PlayClipSpanButton';
 import { TrimBoundThumb } from './TrimBoundThumb';
-import { useVideoUiActions } from './VideoUiContext';
+import { type VideoUiTarget, useVideoUiActions } from './VideoUiContext';
 
 /** Reference order determines prompt labels and generation semantics. */
 
@@ -369,13 +369,15 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
   maxImages: number;
   maxVideos: number;
   /** Accept an updater: gallery resolution awaits must not overwrite reference edits made meanwhile. */
-  onChange: (update: (current: VideoReferenceItem[]) => VideoReferenceItem[]) => void;
+  /** With a `target` pinned when an add started, says false when that target is gone and nothing was added. */
+  onChange: (update: (current: VideoReferenceItem[]) => VideoReferenceItem[], target?: VideoUiTarget) => unknown;
   references: VideoReferenceItem[];
   /** The generation's pixel area, which sizes a 'match'-detail image reference. */
   targetArea: number | null;
 }) {
   const { t } = useTranslation();
-  const { getUploadBoardId, refreshBoardDestinations, reportError, touchGalleryImages } = useVideoUiActions();
+  const { getUploadBoardId, pinTarget, refreshBoardDestinations, reportError, touchGalleryImages } =
+    useVideoUiActions();
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -432,14 +434,14 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
   const handlePickVideo = useCallback(() => videoInputRef.current?.click(), []);
 
   const addImageReference = useCallback(
-    (image: { height: number; name: string; width: number }) => {
+    (image: { height: number; name: string; width: number }, target?: VideoUiTarget) => {
       setErrorMessage(null);
 
       // Recheck live capacity after async resolution; normalization would otherwise discard an existing reference on
       // overflow.
       let declined = false;
 
-      onChange((current) => {
+      const added = onChange((current) => {
         if (current.filter((entry) => entry.kind === 'image').length >= maxImages) {
           declined = true;
 
@@ -454,8 +456,10 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
             kind: 'image',
           },
         ];
-      });
-      if (declined) {
+      }, target);
+      if (added === false) {
+        setErrorMessage(t('widgets.video.referenceTargetGone'));
+      } else if (declined) {
         setErrorMessage(t('widgets.video.referenceImageCapRace', { max: maxImages }));
       }
     },
@@ -464,13 +468,14 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
 
   const adoptImageByName = useCallback(
     async (imageName: string) => {
+      const target = pinTarget?.();
       setIsLoading(true);
 
       try {
         const item = await galleryItems.resolve({ kind: 'image', name: imageName });
 
         if (item?.kind === 'image') {
-          addImageReference(item);
+          addImageReference(item, target);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -480,17 +485,17 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         setIsLoading(false);
       }
     },
-    [addImageReference, reportError]
+    [addImageReference, pinTarget, reportError]
   );
 
   const addVideoItem = useCallback(
-    (item: GalleryVideoItem) => {
+    (item: GalleryVideoItem, target?: VideoUiTarget) => {
       // Construct once so the caller retains the same entry identity through reorders.
       const entry = createVideoReferenceEntry(item);
       let declined = false;
 
       setErrorMessage(null);
-      onChange((current) => {
+      const added = onChange((current) => {
         if (current.filter((existing) => existing.kind === 'video').length >= maxVideos) {
           declined = true;
 
@@ -498,7 +503,12 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         }
 
         return [...current, entry];
-      });
+      }, target);
+      if (added === false) {
+        setErrorMessage(t('widgets.video.referenceTargetGone'));
+
+        return null;
+      }
       if (declined) {
         setErrorMessage(t('widgets.video.referenceVideoCapRace', { max: maxVideos }));
 
@@ -511,7 +521,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
   );
 
   const addVideoReference = useCallback(
-    async (videoName: string) => {
+    async (videoName: string, target = pinTarget?.()) => {
       setErrorMessage(null);
       setIsLoading(true);
 
@@ -519,7 +529,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         const item = await galleryItems.resolve({ kind: 'video', name: videoName });
 
         if (item?.kind === 'video') {
-          addVideoItem(item);
+          addVideoItem(item, target);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -529,7 +539,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         setIsLoading(false);
       }
     },
-    [addVideoItem, reportError]
+    [addVideoItem, pinTarget, reportError]
   );
 
   const handleDragEnd = useCallback(
@@ -554,6 +564,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
     async (file: File, kind: 'image' | 'video') => {
       setErrorMessage(null);
       const owner = captureAccountScope();
+      const target = pinTarget?.();
       setIsLoading(true);
 
       try {
@@ -564,12 +575,12 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
           const uploaded = await galleryTransfers.uploadVideo(file, boardId, { signal: owner.signal });
 
           assertAccountScopeCurrent(owner);
-          await addVideoReference(uploaded.name);
+          await addVideoReference(uploaded.name, target);
         } else {
           const uploaded = await galleryTransfers.upload(file, boardId, { signal: owner.signal });
 
           assertAccountScopeCurrent(owner);
-          addImageReference({ height: uploaded.height, name: uploaded.imageName, width: uploaded.width });
+          addImageReference({ height: uploaded.height, name: uploaded.imageName, width: uploaded.width }, target);
         }
         touchGalleryImages();
       } catch (error) {
@@ -589,7 +600,15 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         setIsLoading(false);
       }
     },
-    [addImageReference, addVideoReference, getUploadBoardId, refreshBoardDestinations, reportError, touchGalleryImages]
+    [
+      addImageReference,
+      addVideoReference,
+      getUploadBoardId,
+      pinTarget,
+      refreshBoardDestinations,
+      reportError,
+      touchGalleryImages,
+    ]
   );
 
   const handleImageFileChange = useCallback(

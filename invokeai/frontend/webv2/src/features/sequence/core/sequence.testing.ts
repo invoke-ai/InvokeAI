@@ -45,7 +45,6 @@ export const makeRegion = (id: string, overrides: Partial<Region> = {}): Region 
           candidates: [],
           id: `${id}-seg${index}`,
           outOfDate: false,
-          prompt: null,
         })),
       };
 };

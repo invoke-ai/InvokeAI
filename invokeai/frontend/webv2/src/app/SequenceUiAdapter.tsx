@@ -15,14 +15,23 @@ import {
   getVideoWidgetValidationReasons,
   normalizeVideoWidgetValues,
   syncVideoWidgetValuesWithModels,
+  type VideoRegionBinding,
+  VideoRegionBindingContext,
 } from '@features/video';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
-import { createKeyedTransientStoreCore, type KeyedTransientStoreCore } from '@platform/state/externalStoreCore';
+import {
+  createExternalStoreCore,
+  createKeyedTransientStoreCore,
+  type ExternalStoreCore,
+  type KeyedTransientStoreCore,
+} from '@platform/state/externalStoreCore';
 import { claimVideoInvoke, getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { findRepeatedWorkflowItem } from '@workbench/projects/projectHalves';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectId, useActiveProjectSelector, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+
+type PanelBinding = { binding: VideoRegionBinding | null; projectId: string | null };
 
 /** The active project's sequence, bound to that project so a late write never lands in the next one. */
 export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode }) => {
@@ -83,16 +92,19 @@ export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode })
   );
 
   const [runProgress] = useState(() => createKeyedTransientStoreCore<string, RunProgress>(sameRunProgress));
-  const generationPort = useSequenceGenerationPort(projectId, runProgress);
+  const [bindings] = useState(() => createExternalStoreCore<PanelBinding>({ binding: null, projectId: null }));
+  const generationPort = useSequenceGenerationPort(projectId, runProgress, bindings);
 
   return (
     <SequenceProjectProvider value={port}>
       <SequenceRenderProvider value={renderPort}>
         <SequenceGenerationProvider value={generationPort}>
-          {generationPort.pending.map((run) => (
-            <RunProgressFeed key={run.queueItemId} queueItemId={run.queueItemId} sink={runProgress} />
-          ))}
-          {children}
+          <VideoRegionBindingContext value={bindings}>
+            {generationPort.pending.map((run) => (
+              <RunProgressFeed key={run.queueItemId} queueItemId={run.queueItemId} sink={runProgress} />
+            ))}
+            {children}
+          </VideoRegionBindingContext>
         </SequenceGenerationProvider>
       </SequenceRenderProvider>
     </SequenceProjectProvider>
@@ -164,7 +176,8 @@ const RunProgressFeed = ({
 /** Region runs read the Video panel's values and queue through the same reducer path as its Invoke. */
 const useSequenceGenerationPort = (
   projectId: string,
-  runProgress: SequenceGenerationPort['runProgress']
+  runProgress: SequenceGenerationPort['runProgress'],
+  bindings: ExternalStoreCore<PanelBinding>
 ): SequenceGenerationPort => {
   const store = useWorkbenchInternalStore();
   // Deferred: each keystroke in the Video panel re-renders every region's Generate, which typing need not wait for.
@@ -192,11 +205,18 @@ const useSequenceGenerationPort = (
       return synced?.model ? synced : null;
     };
     return {
+      // A timeline closing after another project's opened leaves that one's binding alone.
+      bindPanel: (binding) => {
+        if (binding || bindings.getSnapshot().projectId === projectId) {
+          bindings.setSnapshot({ binding, projectId });
+        }
+      },
       cancel: (queueItemIds, quiet) =>
         queueItemIds.forEach((queueItemId) =>
           store.commands.queue.cancel(projectId, queueItemId, quiet ? null : undefined)
         ),
       claimInvoke: claimVideoInvoke,
+      models,
       pending,
       readVideoValues: () => {
         const project = store.queries.getProject(projectId);
@@ -213,5 +233,5 @@ const useSequenceGenerationPort = (
       validate: (candidate) => getVideoWidgetValidationReasons(candidate, models),
       videoValues: toPortValues(rawVideoValues),
     };
-  }, [models, pending, projectId, rawVideoValues, runProgress, store]);
+  }, [bindings, models, pending, projectId, rawVideoValues, runProgress, store]);
 };

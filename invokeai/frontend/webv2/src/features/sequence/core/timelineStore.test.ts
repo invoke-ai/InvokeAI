@@ -11,6 +11,18 @@ const twoClips = makeDocument({
 });
 
 describe('timeline store', () => {
+  it('keeps the selection through a load that still holds the selected item, and drops it otherwise', () => {
+    const store = createTimelineStore();
+    const withRegion = makeDocument({ format: FORMAT_24, regions: [makeRegion('r')] });
+    store.load(withRegion);
+    store.select('r');
+
+    store.load({ ...withRegion, regions: [makeRegion('r', { prompt: 'from another tab' })] });
+    expect(store.getSnapshot().selectedId).toBe('r');
+    store.load(makeDocument({ format: FORMAT_24 }));
+    expect(store.getSnapshot().selectedId).toBeNull();
+  });
+
   it('drops redo once a new edit is made', () => {
     const store = createTimelineStore(twoClips);
     store.edit((doc) => moveClip(doc, 'v', SECOND));
@@ -51,15 +63,6 @@ describe('timeline store', () => {
     store.setSpan(span);
     store.setTool('split');
     expect(store.getSnapshot().span).toBeNull();
-  });
-
-  it('keeps a span’s typed prompt when the span is picked again on the same item, not on another', () => {
-    const store = createTimelineStore(twoClips);
-    store.setSpan({ itemId: 'v', end: SECOND, prompt: 'a fox leaps', start: SECOND / 2 });
-    store.setSpan({ itemId: 'v', end: SECOND, start: SECOND / 4 });
-    expect(store.getSnapshot().span?.prompt).toBe('a fox leaps');
-    store.setSpan({ itemId: 'w', end: 5 * SECOND, start: 4 * SECOND });
-    expect(store.getSnapshot().span?.prompt).toBeUndefined();
   });
 
   const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });

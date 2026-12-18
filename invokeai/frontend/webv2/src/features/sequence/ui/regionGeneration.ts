@@ -1,39 +1,46 @@
-import type { Clip, Region, SequenceDocument } from '@features/sequence/core/document';
+import type { Clip, Region, SequenceDocument, Track } from '@features/sequence/core/document';
 import type { EditResult } from '@features/sequence/core/edits';
 import type { ModelFrameGrid } from '@features/sequence/core/regions';
-import type { VideoSourceClip, VideoWidgetValues } from '@features/video';
+import type { VideoRegionBinding, VideoRegionView, VideoSourceClip, VideoWidgetValues } from '@features/video';
 import type { TFunction } from 'i18next';
 
 import { galleryImages, galleryItems } from '@features/gallery';
-import { addInvokeRegion, addSoundtrack, fitRegion } from '@features/sequence/core/edits';
 import {
-  highlightedTake,
-  regionMode,
-  segmentBounds,
-  segmentFrameCounts,
-  segmentPrompt,
-} from '@features/sequence/core/regions';
+  addInvokeRegion,
+  addSoundtrack,
+  fitRegion,
+  resizeRegion,
+  setRegionSettings,
+} from '@features/sequence/core/edits';
+import { highlightedTake, regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
+  createDefaultVideoWidgetValues,
   createVideoConditioningClip,
   createVideoSourceClip,
   getEffectiveVideoModel,
   getVideoDimensions,
   getVideoModelPolicy,
+  getVideoModelSelectionResult,
+  isSupportedVideoModel,
   isVideoModeSupported,
   MINIMAX_H3_FPS,
+  normalizeVideoWidgetValues,
   snapVideoNumFrames,
+  syncVideoWidgetValuesWithModels,
 } from '@features/video';
 import { createItemId } from '@platform/browser/randomUuid';
+import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { SequenceGenerationPort } from './SequenceProjectContext';
+import type { SequenceGenerationPort, VideoModelCatalog } from './SequenceProjectContext';
 
 import { useSequenceGeneration } from './SequenceProjectContext';
-import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { isTimelineSessionOpen, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 type VideoModel = NonNullable<VideoWidgetValues['model']>;
 
@@ -154,8 +161,162 @@ export const stubMedia = (doc: SequenceDocument, clip: Clip): GalleryVideo => ({
 });
 
 /**
- * The Video panel values for each segment: its prompt (`segmentPrompt`), its frames at the segment's
- * ends, and its length; the panel's other conditioning is dropped so the region's keyframes decide the mode.
+ * A region's `settings`: its Video panel values less what the region holds itself (its prompt, its length, and its
+ * keyframes as first and last frames), the media its runs leave out, and the prompt boxes' heights, which stay the
+ * panel's.
+ */
+export const toRegionSettings = (values: VideoWidgetValues): Record<string, unknown> => {
+  const {
+    conditioningClip: _clip,
+    firstFrameImage: _first,
+    lastFrameImage: _last,
+    negativePromptHeightPx: _negativeHeight,
+    numFrames: _frames,
+    positivePrompt: _prompt,
+    positivePromptHeightPx: _positiveHeight,
+    sourceVideo: _source,
+    ...settings
+  } = values;
+  return { ...settings, references: values.references.filter((reference) => !isExtendAnchor(reference)) };
+};
+
+/** The Initial Video's linked tail reference (`getInitialVideoPatch`): part of the video to extend, which regions leave out. */
+const isExtendAnchor = (reference: VideoWidgetValues['references'][number]) =>
+  reference.kind === 'video' && reference.fromSourceVideo === true;
+
+/** The references a region's runs take: those of a model whose references stand apart from its frames (H3 Ref2VA). */
+export const regionReferences = (values: VideoWidgetValues) =>
+  values.model && getVideoModelPolicy(values.model, values).references
+    ? values.references.filter((reference) => !isExtendAnchor(reference))
+    : [];
+
+/** A region's length in its model's frames, as the Video panel's Frames field shows it while the region is bound. */
+const regionFrames = (region: Region, values: VideoWidgetValues) =>
+  values.model
+    ? Math.round((region.duration / TICKS_PER_SECOND) * modelGrid({ ...values, model: values.model }).fps)
+    : 0;
+
+/** A region's saved settings, healed as the panel heals its own; null when it has none this build reads, or no model. */
+export const parseRegionSettings = (settings: unknown): VideoWidgetValues | null => {
+  const values = normalizeVideoWidgetValues(settings);
+  return values?.model ? values : null;
+};
+
+/**
+ * The Video panel's values for a region: its settings, else the panel's own (`panel`), with its prompt (the panel's
+ * while it has neither), its keyframes at its ends as first and last frames (sized as the sequence until a run reads
+ * them), and the panel's prompt box heights. A saved model no longer installed gives way to the panel's.
+ */
+export const regionPanelValues = (
+  doc: SequenceDocument,
+  region: Region,
+  panel: VideoWidgetValues,
+  models: VideoModelCatalog | undefined
+): VideoRegionView => {
+  const saved = parseRegionSettings(region.settings);
+  const savedModel = saved?.model;
+  const modelMissing =
+    !!savedModel && !!models && !models.some((model) => model.key === savedModel.key && isSupportedVideoModel(model));
+  // The panel's model, as the panel runs it, stands in; what it cannot carry over is named, not dropped.
+  const standIn =
+    saved && modelMissing && panel.model && models
+      ? getVideoModelSelectionResult({
+          currentSettings: saved,
+          h3TaskOverride: panel.h3TaskOverride,
+          model: panel.model,
+          models,
+        })
+      : null;
+  const base = standIn && panel.model ? { ...standIn.settings, model: panel.model } : (saved ?? panel);
+  const frameAt = (at: number) => {
+    const keyframe = region.keyframes.find((candidate) => candidate.at === at);
+    return keyframe
+      ? { height: doc.format?.height ?? 0, image_name: keyframe.image.imageName, width: doc.format?.width ?? 0 }
+      : null;
+  };
+  const merged: VideoWidgetValues = {
+    ...base,
+    conditioningClip: null,
+    firstFrameImage: frameAt(0),
+    lastFrameImage: frameAt(region.duration),
+    negativePromptHeightPx: panel.negativePromptHeightPx,
+    positivePrompt: saved || region.prompt ? region.prompt : panel.positivePrompt,
+    positivePromptHeightPx: panel.positivePromptHeightPx,
+    sourceVideo: null,
+  };
+  const values = models ? syncVideoWidgetValuesWithModels(merged, models) : merged;
+  return {
+    locked: doc.tracks.some((track) => track.id === region.trackId && track.locked),
+    lost: standIn?.losses ?? [],
+    modelMissing,
+    name: region.prompt.trim(),
+    values: { ...values, numFrames: regionFrames(region, values) },
+  };
+};
+
+/**
+ * `values` saved into a region in one edit: its settings and prompt, and with `resize` (a Frames edit) its length, to
+ * `values.numFrames` on its model's grid. Its keyframes are the timeline's to edit.
+ */
+export const setRegionPanelValues = (
+  doc: SequenceDocument,
+  regionId: string,
+  values: VideoWidgetValues,
+  resize = false
+): EditResult => {
+  const saved = setRegionSettings(doc, regionId, toRegionSettings(values), values.positivePrompt);
+  const region = saved.ok ? saved.document.regions.find((candidate) => candidate.id === regionId) : undefined;
+  if (!saved.ok || !region || !values.model || !resize || values.numFrames === regionFrames(region, values)) {
+    return saved;
+  }
+  // shortcut: an extension's length follows the model's grid, not its join's (`extendGrid`); its run fits it anyway.
+  const grid = modelGrid({ ...values, model: values.model });
+  const resized = resizeRegion(saved.document, regionId, (grid.snap(values.numFrames) / grid.fps) * TICKS_PER_SECOND);
+  return resized.ok
+    ? { ...resized, blockedRegionIds: [...saved.blockedRegionIds, ...resized.blockedRegionIds] }
+    : resized;
+};
+
+/** A region as the Video panel would show it (`fresh`: given the panel's values now, not as last rendered). */
+const regionView = (port: SequenceGenerationPort, doc: SequenceDocument, region: Region, fresh = false) =>
+  regionPanelValues(
+    doc,
+    region,
+    (fresh ? port.readVideoValues() : port.videoValues) ?? createDefaultVideoWidgetValues(port.models),
+    port.models
+  );
+
+/** A region's values for a run (`fresh`: the panel's as they are now, not as last rendered); null without a model. */
+export const regionValues = (
+  port: SequenceGenerationPort,
+  doc: SequenceDocument,
+  region: Region,
+  fresh = false
+): VideoValues | null => {
+  const { values } = regionView(port, doc, region, fresh);
+  return values.model ? (values as VideoValues) : null;
+};
+
+/** `command`, with the region it makes (found by `regionIdOf`) starting on `values`: their settings and prompt. */
+export const withRegionSettings =
+  (
+    values: VideoWidgetValues | null,
+    command: (document: SequenceDocument) => EditResult,
+    regionIdOf: (document: SequenceDocument) => string | undefined
+  ) =>
+  (document: SequenceDocument): EditResult => {
+    const made = command(document);
+    const regionId = made.ok ? regionIdOf(made.document) : undefined;
+    if (!made.ok || !values || regionId === undefined) {
+      return made;
+    }
+    const seeded = setRegionSettings(made.document, regionId, toRegionSettings(values), values.positivePrompt);
+    return seeded.ok ? { ...seeded, blockedRegionIds: made.blockedRegionIds } : made;
+  };
+
+/**
+ * The region's Video panel values for each segment: its frames at the segment's ends, its length, and the references
+ * its model takes, the same for every segment; its other conditioning is dropped.
  */
 const segmentValues = (
   values: VideoValues,
@@ -179,20 +340,30 @@ const segmentValues = (
     fps: grid.fps,
     lastFrameImage: frameAt(bounds[index + 1]!),
     numFrames: extension?.numFrames ?? numFrames,
-    positivePrompt: segmentPrompt(region, index, values.positivePrompt),
-    references: [],
+    references: regionReferences(values),
     sourceVideo: extension?.source ?? null,
   }));
 };
 
-/** Whether the Video panel holds media that runs from the timeline leave out (`segmentValues`, `soundtrackValues`). */
-export const panelMediaIgnored = (values: VideoWidgetValues | null) =>
-  values !== null &&
-  (values.conditioningClip !== null ||
-    values.references.length > 0 ||
-    values.firstFrameImage !== null ||
-    values.lastFrameImage !== null ||
-    values.sourceVideo !== null);
+/**
+ * The media in `values` a run from the timeline leaves out (`segmentValues`, `soundtrackValues`), less what it `keeps`:
+ * first and last frames (a region's keyframes), and references its model takes.
+ */
+export const mediaLeftOut = (
+  values: VideoWidgetValues | null,
+  keeps: { frames?: boolean; references?: boolean } = {}
+): ('frames' | 'sourceVideo' | 'conditioningClip' | 'references')[] =>
+  values
+    ? [
+        !keeps.frames && (values.firstFrameImage || values.lastFrameImage) ? ('frames' as const) : null,
+        values.sourceVideo || values.references.some(isExtendAnchor) ? ('sourceVideo' as const) : null,
+        values.conditioningClip ? ('conditioningClip' as const) : null,
+        values.references.filter((reference) => !isExtendAnchor(reference)).length >
+        (keeps.references ? regionReferences(values).length : 0)
+          ? ('references' as const)
+          : null,
+      ].filter((item) => item !== null)
+    : [];
 
 /**
  * The Video panel values for a clip's soundtrack: the panel's prompt and model, conditioned on the frames the clip
@@ -223,33 +394,49 @@ const withModel = (port: SequenceGenerationPort, fresh = false) => {
 };
 
 /**
- * `command`, with the region it makes (found by `regionIdOf`) fitted to the Video panel model in the same edit: the run
- * started on it then fits nothing, so the region and its fit are one undo step.
+ * `command`, with the region it makes (found by `regionIdOf`) starting on `values` (`withRegionSettings`) and fitted
+ * to their model in the same edit: the run started on it then fits nothing, so the region and its fit are one undo step.
  */
 export const withRegionFit =
   (
-    port: SequenceGenerationPort,
+    values: VideoWidgetValues | null,
     command: (document: SequenceDocument) => EditResult,
     regionIdOf: (document: SequenceDocument) => string | undefined
   ) =>
   (document: SequenceDocument): EditResult => {
-    const made = command(document);
-    const values = withModel(port, true);
+    const made = withRegionSettings(values, command, regionIdOf)(document);
     const regionId = made.ok ? regionIdOf(made.document) : undefined;
-    if (!made.ok || !values || regionId === undefined) {
+    if (!made.ok || !values?.model || regionId === undefined) {
       return made;
     }
-    const fitted = fitRegion(made.document, regionId, modelGrid(values));
+    const fitted = fitRegion(made.document, regionId, modelGrid({ ...values, model: values.model }));
     return fitted.ok ? { ...fitted, blockedRegionIds: [...made.blockedRegionIds, ...fitted.blockedRegionIds] } : made;
   };
 
 /** Why a region cannot generate now; null when it can. Keyframe sizes stand in as the sequence's until submit. */
-const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Region): string | null => {
-  const values = withModel(port);
+/** Why a region whose model is missing cannot run on the panel's in its place: what that would drop. */
+const lostText = (t: TFunction, lost: VideoRegionView['lost']) =>
+  t('widgets.timeline.region.modelLosses', {
+    labels: lost.map(({ count, key }) => t(`widgets.video.switchModelLosses.${key}`, { count })).join(', '),
+  });
+
+const blocker = (t: TFunction, port: SequenceGenerationPort, doc: SequenceDocument, region: Region): string | null => {
+  const { lost, values: shown } = regionView(port, doc, region);
+  if (lost.length > 0) {
+    return lostText(t, lost);
+  }
+  const values = shown.model ? (shown as VideoValues) : null;
   if (!values) {
     return 'needsModel';
   }
-  if (!isVideoModeSupported(getEffectiveVideoModel(values.model, values), regionMode(region))) {
+  const references = regionReferences(values).length > 0;
+  // References take the place of frames and of a video to extend (`resolveVideoMode`): a run would drop them.
+  if (references && (region.keyframes.length > 0 || region.kind !== 'free')) {
+    return 'referencesWithKeyframes';
+  }
+  if (
+    !isVideoModeSupported(getEffectiveVideoModel(values.model, values), references ? 'reference' : regionMode(region))
+  ) {
     return 'modeUnsupported';
   }
   const clip = extendedClip(doc, region);
@@ -267,6 +454,75 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
       : null
   ).flatMap((segment) => port.validate(segment));
   return reasons[0] ?? null;
+};
+
+/**
+ * While the timeline shows, hands the Video panel the selected region to edit (`VideoRegionBinding`), again whenever
+ * the region changes (an edit, undo), and nothing once none is selected or the timeline goes. Typing still in a draft
+ * is committed first, to the values it was typed into.
+ */
+export const useRegionPanelBinding = () => {
+  const store = useTimelineStore();
+  // Its notices speak the language shown when it runs, so the bindings (and targets pinned from them) can live as long
+  // as the timeline.
+  const edit = useTimelineEdit();
+  const { bindPanel } = useSequenceGeneration();
+  useMountEffect(() => {
+    // Once the timeline closes, its store is saved nowhere: a binding the panel still holds then reads nothing.
+    let open = true;
+    const bind = (regionId: string): VideoRegionBinding => ({
+      read: (panel, models) => {
+        if (!open) {
+          return null;
+        }
+        const { document } = store.getSnapshot();
+        const region = document.regions.find((candidate) => candidate.id === regionId);
+        return region ? regionPanelValues(document, region, panel, models) : null;
+      },
+      regionId,
+      release: () => {
+        if (store.getSnapshot().selectedId === regionId) {
+          store.select(null);
+        }
+      },
+      write: (values, changed) =>
+        void edit(
+          (doc) => setRegionPanelValues(doc, regionId, values, changed.includes('numFrames')),
+          `settings:${regionId}:${[...changed].sort().join(',')}`
+        ),
+    });
+    // The selected region and its track, whose lock the panel shows.
+    let shown: [Region, Track | undefined] | null = null;
+    let flushing = false;
+    const selected = (): [Region, Track | undefined] | null => {
+      const { document, selectedId } = store.getSnapshot();
+      const region = document.regions.find((candidate) => candidate.id === selectedId);
+      return region ? [region, document.tracks.find((track) => track.id === region.trackId)] : null;
+    };
+    const publish = () => {
+      const next = selected();
+      if (flushing || (next?.[0] === shown?.[0] && next?.[1] === shown?.[1])) {
+        return;
+      }
+      if (next?.[0].id !== shown?.[0].id) {
+        // Its edits land through the binding still published, so the store changes under this call: read it again.
+        flushing = true;
+        flushWorkbenchDrafts();
+        flushing = false;
+      }
+      shown = selected();
+      bindPanel(shown && bind(shown[0].id));
+    };
+    publish();
+    const stop = store.subscribe(publish);
+    return () => {
+      stop();
+      flushing = true;
+      flushWorkbenchDrafts();
+      open = false;
+      bindPanel(null);
+    };
+  });
 };
 
 /** Runs an edit that removes a region; once it is gone, quietly stops its runs still queued, as Accept does. */
@@ -378,9 +634,10 @@ export const usePlayTake = () => {
   );
 };
 
-// What a run is built from, prompts included: takes arriving and how the region draws (its hidden name) do not count.
+// What a run is built from, its settings and prompt included: takes arriving and how the region draws (its hidden
+// name) do not count.
 const withoutCandidates = (region: Region | undefined) =>
-  region && { ...region, hideName: undefined, segments: region.segments.map(({ id, prompt }) => ({ id, prompt })) };
+  region && { ...region, hideName: undefined, segments: region.segments.map(({ id }) => ({ id })) };
 
 /** Whether a region converts the same: takes arriving do not count, a different one accepted does. */
 export const sameRegionTakes = (before: Region, after: Region | undefined) => {
@@ -396,7 +653,10 @@ export const sameRegionTakes = (before: Region, after: Region | undefined) => {
 
 /** A blocker as the Generate button and its notices say it. */
 const blockerText = (t: TFunction, reason: string | null, region: Region | undefined) =>
-  reason === 'needsModel' || reason === 'modeUnsupported' || reason === 'needsSource'
+  reason === 'needsModel' ||
+  reason === 'modeUnsupported' ||
+  reason === 'needsSource' ||
+  reason === 'referencesWithKeyframes'
     ? t(`widgets.timeline.region.${reason}`, { mode: region ? regionMode(region) : '' })
     : (reason ?? undefined);
 
@@ -413,14 +673,12 @@ const useRegionRun = () => {
     // One lookup per region on the timeline: its Generate and an action's automatic run cannot queue it twice.
     (regionId: string, segmentId?: string, prepend = false) =>
       runOnce(store, `run:${regionId}`, async () => {
-        // Read now: Invoke from the Video panel runs this in the same turn its prompt draft is flushed.
-        const values = withModel(port, true);
-        const unfitted = store.getSnapshot().document;
-        const region = unfitted.regions.find((candidate) => candidate.id === regionId);
-        if (!values || !region || !unfitted.format) {
-          return;
-        }
-        const clip = extendedClip(unfitted, region);
+        // The panel's prompt waits out its typing debounce in a draft: it is what runs, as with the main Invoke.
+        flushWorkbenchDrafts();
+        const before = store.getSnapshot().document;
+        const clip = before.regions
+          .filter((candidate) => candidate.id === regionId)
+          .map((candidate) => extendedClip(before, candidate))[0];
         // An extension's length fits the rate and frames of its source's join, read from the gallery first.
         const media =
           clip && (await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null));
@@ -433,11 +691,47 @@ const useRegionRun = () => {
           toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
           return;
         }
-        const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
-        if (edit((current) => fitRegion(current, regionId, extension?.grid ?? modelGrid(values)))) {
+        // Read now, after the lookup: an edit meanwhile is what runs. Invoke from the Video panel runs this in the same
+        // turn its prompt draft is flushed.
+        const unfitted = store.getSnapshot().document;
+        const region = unfitted.regions.find((candidate) => candidate.id === regionId);
+        const view = region && regionView(port, unfitted, region, true);
+        if (view && view.lost.length > 0) {
+          toaster.create({
+            description: lostText(t, view.lost),
+            title: t('widgets.timeline.region.cannotGenerate'),
+            type: 'warning',
+          });
           return;
         }
-        const { document } = store.getSnapshot();
+        const values = view?.values.model ? (view.values as VideoValues) : null;
+        if (!values || !region || !unfitted.format) {
+          return;
+        }
+        const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
+        // A region without settings of its own, or whose model is gone, keeps what it runs on: the panel's values, or
+        // the model standing in. A region on a locked track runs on them as they are; the lock is read as it commits.
+        const saveAndFit = (current: SequenceDocument): EditResult => {
+          const now = current.regions.find((candidate) => candidate.id === regionId);
+          const isSaved =
+            current.tracks.some((track) => track.id === now?.trackId && track.locked) ||
+            parseRegionSettings(now?.settings)?.model?.key === values.model.key;
+          const saved = isSaved
+            ? null
+            : setRegionSettings(current, regionId, toRegionSettings(values), values.positivePrompt);
+          if (saved && !saved.ok) {
+            return saved;
+          }
+          return fitRegion(saved?.document ?? current, regionId, extension?.grid ?? modelGrid(values));
+        };
+        // Planned, not saved: a run refused below leaves the region as it was.
+        const planned = saveAndFit(unfitted);
+        if (!planned.ok) {
+          // Refused again, with the notice saying why.
+          edit(saveAndFit);
+          return;
+        }
+        const { document } = planned;
         const fitted = document.regions.find((candidate) => candidate.id === regionId);
         if (!fitted || !document.format) {
           return;
@@ -453,8 +747,8 @@ const useRegionRun = () => {
         const current = after.regions.find((candidate) => candidate.id === regionId);
         // What the run would make is read from the region before the lookup; an edit meanwhile makes it something else.
         if (
-          JSON.stringify(withoutCandidates(current)) !== JSON.stringify(withoutCandidates(fitted)) ||
-          JSON.stringify(clip && extendedClip(after, fitted)) !== JSON.stringify(clip)
+          JSON.stringify(withoutCandidates(current)) !== JSON.stringify(withoutCandidates(region)) ||
+          JSON.stringify(clip && extendedClip(after, region)) !== JSON.stringify(clip)
         ) {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
@@ -472,6 +766,11 @@ const useRegionRun = () => {
         const refusal = segments.flatMap((segment) => port.validate(segment))[0];
         if (refusal) {
           toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
+          return;
+        }
+        // Every check passed: the settings and fitted length are saved as the run goes, unless the timeline closed
+        // during the lookups and its store is saved nowhere.
+        if (!isTimelineSessionOpen(store) || edit(saveAndFit)) {
           return;
         }
         port.submit(
@@ -502,9 +801,9 @@ export const useRegionGenerate = (regionId: string) => {
     Object.is
   );
   const doc = useTimeline((state) => state.document, Object.is);
-  const unavailableReason = blockerText(t, region ? blocker(port, doc, region) : 'needsModel', region);
+  const unavailableReason = blockerText(t, region ? blocker(t, port, doc, region) : 'needsModel', region);
   const segments = region?.segments.length ?? 1;
-  const count = port.videoValues?.batchCount ?? 1;
+  const count = (region && regionValues(port, doc, region)?.batchCount) ?? 1;
   // A range picked on the region is regenerated from its own section: this says it is not.
   const isSpanned = useTimeline((state) => state.span?.itemId === regionId);
   const label = isSpanned
@@ -537,7 +836,7 @@ export const useGenerateNewRegion = () => {
     async (regionId: string, prepend = false) => {
       const doc = store.getSnapshot().document;
       const region = doc.regions.find((candidate) => candidate.id === regionId);
-      const reason = region ? blocker(port, doc, region) : null;
+      const reason = region ? blocker(t, port, doc, region) : null;
       if (reason) {
         toaster.create({
           description: blockerText(t, reason, region),
@@ -554,21 +853,23 @@ export const useGenerateNewRegion = () => {
   );
 };
 
-/** Invoke's new region (`addInvokeRegion`) for the Video panel's `values`; null without a format to give it. */
+/**
+ * Invoke's new region (`addInvokeRegion`) for the Video panel's `values`, which it starts on; null without a format to
+ * give it.
+ */
 const placeInvokeRegion = (doc: SequenceDocument, values: VideoValues, regionId: string, at: number) => {
   const model = doc.format
     ? { fps: doc.format.fps.num / doc.format.fps.den, height: doc.format.height, width: doc.format.width }
     : modelFormat(values);
-  return (
-    model &&
+  const place = (current: SequenceDocument) =>
     addInvokeRegion(
-      doc,
+      current,
       regionId,
       at,
-      { grid: modelGrid(values), model, numFrames: values.numFrames },
+      { grid: modelGrid(values), model: model!, numFrames: values.numFrames },
       { first: values.firstFrameImage?.image_name ?? null, last: values.lastFrameImage?.image_name ?? null }
-    )
-  );
+    );
+  return model && withRegionSettings(values, place, () => regionId)(doc);
 };
 
 const PROBE_REGION_ID = 'invoke-probe';
@@ -594,7 +895,7 @@ export const useNewRegionInvoke = () => {
     !values
       ? 'needsModel'
       : probe?.ok && region
-        ? blocker(port, probe.document, region)
+        ? blocker(t, port, probe.document, region)
         : // No grid to start an empty sequence on; any other refusal says its own reason.
           !doc.format && !modelFormat(values)
           ? t('widgets.timeline.region.noFormat')
@@ -639,7 +940,7 @@ export const useNewRegionInvoke = () => {
         return;
       }
       const reason =
-        blocker(port, placed.document, made) ??
+        blocker(t, port, placed.document, made) ??
         segmentValues(
           fresh,
           made,
