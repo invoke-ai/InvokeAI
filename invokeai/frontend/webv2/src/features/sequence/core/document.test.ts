@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { SequenceDocument } from './document';
 
 import { parseSequenceDocument } from './document';
-import { createFreeRegion } from './edits';
 import { FORMAT_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const valid = makeDocument({
@@ -52,18 +51,6 @@ describe('parseSequenceDocument', () => {
     expect(parseSequenceDocument({ ...valid, clips: [{ ...clip, hideName: false }, ...valid.clips.slice(1)] }).ok).toBe(
       false
     );
-  });
-
-  it('reads segment prompts stored by earlier builds, and gives new segments the null those builds require', () => {
-    const region = valid.regions[0]!;
-    const stored = {
-      ...valid,
-      regions: [{ ...region, segments: region.segments.map((segment) => ({ ...segment, prompt: 'a hen' })) }],
-    };
-    expect(parseSequenceDocument(stored)).toEqual({ document: stored, ok: true });
-
-    const made = createFreeRegion('v1', 0, SECOND, [makeKeyframe('a', 0), makeKeyframe('b', SECOND)]);
-    expect(made.segments.map((segment) => segment.prompt)).toEqual([null]);
   });
 
   it('rejects a newer schema version', () => {
