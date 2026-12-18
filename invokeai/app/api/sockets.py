@@ -298,8 +298,15 @@ class SocketIO:
                 if self._is_multiuser_enabled():
                     try:
                         from invokeai.app.api.auth_dependencies import resolve_authorized_user
+                        from invokeai.app.api.proxy_identity import proxy_identity_of
 
-                        user = resolve_authorized_user(token_data)
+                        scope = environ.get("asgi.scope") if environ else None
+                        # Reads the user record (and, behind a sign-in proxy, its identities): off the event loop.
+                        user = await run_in_threadpool(
+                            resolve_authorized_user,
+                            token_data,
+                            proxy_identity=proxy_identity_of(scope) if scope is not None else None,
+                        )
                         if user is None:
                             logger.warning(
                                 f"Rejecting socket {sid}: user {token_data.user_id} not found, inactive, or revoked"

@@ -211,6 +211,7 @@ const UserRow = ({
   user: UserDTO;
 }) => {
   const { t } = useTranslation();
+  const { proxyAuthEnabled } = useAuthSession();
   const handleDelete = useCallback(() => setDeleteTarget(user), [setDeleteTarget, user]);
   const handleEdit = useCallback(() => setFormTarget({ mode: 'edit', user }), [setFormTarget, user]);
   const handleIntermediates = useCallback(
@@ -236,6 +237,11 @@ const UserRow = ({
             {isSelf ? (
               <Badge fontSize="xs" variant="surface">
                 {t('users.you')}
+              </Badge>
+            ) : null}
+            {proxyAuthEnabled && !user.has_password ? (
+              <Badge fontSize="xs" variant="outline">
+                {t('users.signIns.onlySso')}
               </Badge>
             ) : null}
           </HStack>

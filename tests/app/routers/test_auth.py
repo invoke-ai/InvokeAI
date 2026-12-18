@@ -1033,12 +1033,16 @@ def test_a_user_changes_their_own_username_and_email_with_the_password_and_keeps
     assert patch({"username": None, **right}).status_code == 400
     changed = patch({"username": "Patricia", "email": "pat@example.com", **right})
     assert (changed.json()["username"], changed.json()["email"]) == ("Patricia", "pat@example.com")
+    # A new email ends the account's sessions; the response carries the caller's replacement token.
+    headers["Authorization"] = f"Bearer {changed.headers['x-refreshed-token']}"
     # Sending the stored value again is no change, so it needs no password; so is a different case of nothing at all.
     assert patch({"username": "Patricia", "email": "pat@example.com"}).status_code == 200
     assert patch({}).status_code == 200
     # Clearing the email is a change.
     assert patch({"email": None}).status_code == 400
-    assert patch({"email": None, **right}).json()["email"] is None
+    cleared = patch({"email": None, **right})
+    assert cleared.json()["email"] is None
+    headers["Authorization"] = f"Bearer {cleared.headers['x-refreshed-token']}"
     # Checking the password recorded no login.
     me = client.get("/api/v1/auth/me", headers=headers).json()
     assert datetime.fromisoformat(me["last_login_at"]) == long_ago

@@ -5,6 +5,7 @@ from typing import Optional
 import torch
 
 from invokeai.app.services.app_settings import AppSettingsService
+from invokeai.app.services.auth.oidc import OidcService, is_oidc_enabled
 from invokeai.app.services.auth.token_service import set_jwt_secret
 from invokeai.app.services.board_image_records.board_image_records_default import BoardImageRecordStorage
 from invokeai.app.services.board_images.board_images_default import BoardImagesService
@@ -228,6 +229,7 @@ class ApiDependencies:
         client_state_persistence = ClientStatePersistence(database)
         project_records = ProjectRecordsStorage(database)
         users = UserService(database)
+        oidc = OidcService(configuration) if is_oidc_enabled(configuration) else None
         image_index_records = ImageIndexRecords(database)
         image_index = ImageIndexService()
         intermediates = IntermediatesService(records=IntermediatesRecords(database), logger=logger)
@@ -283,6 +285,7 @@ class ApiDependencies:
             client_state_persistence=client_state_persistence,
             project_records=project_records,
             users=users,
+            oidc=oidc,
             videos=videos,
             video_files=video_files,
             video_records=video_records,
