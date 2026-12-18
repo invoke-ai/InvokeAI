@@ -1,0 +1,29 @@
+---
+title: MiniMax H3-Image
+---
+
+MiniMax H3-Image génère des images à partir d'un prompt et modifie des images à partir d'une ou plusieurs références. Invoke envoie les requêtes à l'API hébergée de MiniMax. L'utilisation est facturée par MiniMax.
+
+## Connecter MiniMax
+
+Créez une clé sur la [MiniMax API Platform](https://platform.minimax.io/). Dans Invoke, ouvrez **Model Manager**, sélectionnez **API Keys** et enregistrez la clé dans la carte **MiniMax**.
+
+Pour configurer la clé sur le serveur, ajoutez-la à `api_keys.yaml` dans votre répertoire racine d'Invoke, puis redémarrez Invoke.
+
+```yaml
+external_minimax_api_key: "your-minimax-api-key"
+```
+
+Invoke utilise `https://api.minimax.io` par défaut. Pour une clé de la [plateforme MiniMax Chine](https://platform.minimax.cn/), ajoutez ce qui suit à `api_keys.yaml` et redémarrez Invoke. Utilisez l'URL de base sans `/v1`.
+
+```yaml
+external_minimax_base_url: https://api.minimax.cn
+```
+
+## Générer et modifier
+
+Sélectionnez **MiniMax H3-Image** ou **MiniMax H3-Image Highspeed** dans **Generate**. Les deux modèles utilisent la même clé d'API MiniMax et prennent en charge les mêmes réglages de taille et de référence. Saisissez un prompt pour générer une nouvelle image, ou ajoutez jusqu'à 16 images de référence pour guider une modification. Sur **Canvas**, un cadre vide génère à partir du prompt. Pour modifier sur Canvas, remplissez le cadre de génération avec une image. Invoke envoie le composite comme première entrée, ce qui laisse de la place pour jusqu'à 15 références supplémentaires.
+
+MiniMax réécrit le prompt par défaut pour la génération texte vers image et le réécrit toujours pour les modifications d'image. Les métadonnées de génération d'Invoke enregistrent le prompt que vous avez saisi.
+
+Choisissez une taille d'au moins 655 360 pixels au total et un rapport d'aspect de 1:3 à 3:1. Par exemple, 1024 × 1024 et 1280 × 512 conviennent tous deux. Invoke prend en charge jusqu'à 4096 pixels par côté dans Generate, Canvas et Workflows. Consultez le [guide de génération d'images de MiniMax](https://platform.minimax.io/docs/guides/image-generation) pour les limites du fournisseur.

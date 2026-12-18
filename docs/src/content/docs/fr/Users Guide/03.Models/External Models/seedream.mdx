@@ -1,0 +1,74 @@
+---
+title: BytePlus Seedream
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke prend en charge la famille de génération d'images **Seedream** de BytePlus par l'intermédiaire de l'API BytePlus Ark. Seedream convient bien aux générations en 2K/4K et à la composition à partir de plusieurs images de référence.
+
+## Obtenir une clé d'API
+
+<Steps>
+1. Ouvrez la [console BytePlus](https://console.byteplus.com/) et connectez-vous.
+2. Activez le produit **Ark** (service de modèles).
+3. Créez une clé d'API qui donne accès aux modèles Seedream que vous comptez utiliser.
+</Steps>
+
+## Configuration
+
+Ajoutez votre clé à `api_keys.yaml`, dans le répertoire racine d'Invoke :
+
+```yaml
+external_seedream_api_key: "your-seedream-api-key"
+
+# Optional — change only if you need a different regional endpoint
+external_seedream_base_url: "https://ark.ap-southeast.bytepluses.com"
+```
+
+Redémarrez Invoke pour que la modification prenne effet.
+
+## Modèles disponibles
+
+| Modèle | Modes | Images de référence | Lot | Taille native |
+| --- | --- | --- | --- | --- |
+| **Seedream 5.0** | txt2img, img2img | jusqu'à 14 | jusqu'à 15 | 2K |
+| **Seedream 5.0 Lite** | txt2img, img2img | jusqu'à 14 | jusqu'à 15 | 2K |
+| **Seedream 4.5** | txt2img, img2img | jusqu'à 14 | jusqu'à 15 | 2K |
+| **Seedream 4.0** | txt2img, img2img | jusqu'à 14 | jusqu'à 15 | 2K |
+
+Les modèles 4.x / 5.x acceptent les lots et jusqu'à 14 images de référence par requête.
+
+:::note[Identifiants de modèle]
+BytePlus utilise des identifiants de modèle datés (par exemple `seedream-5-0-260128`). Lorsque BytePlus publie une nouvelle révision datée, les identifiants des modèles de démarrage dans Invoke doivent être mis à jour. Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) est obsolète chez BytePlus et a été remplacé par Seedream 4.0.
+:::
+
+### Rapports d'aspect pris en charge
+
+Tous les modèles Seedream partagent le même ensemble de rapports d'aspect : `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `9:16`, `16:9`, `21:9`, rendus en 2K.
+
+## Options propres au fournisseur
+
+Choisir un modèle Seedream ajoute au panneau Generate une section **Provider options** avec deux bascules :
+
+- **Watermark** — Lorsqu'elle est activée, BytePlus ajoute un petit filigrane à la sortie. Désactivée par défaut.
+- **Optimize Prompt** — Lorsqu'elle est activée, BytePlus réécrit votre prompt côté serveur pour améliorer la qualité de génération. Utile pour les prompts courts ; désactivez-la si vous voulez conserver la formulation exacte.
+
+Les deux sont enregistrées dans les métadonnées de l'image et restaurées par **Recall All** et **Remix**. La section Size liste les tailles 2K du fournisseur pour chaque rapport d'aspect, sous **Provider size**.
+
+## Canvas
+
+Les modèles Seedream annoncent `img2img` : ils peuvent donc générer depuis le canevas. Un cadre de sélection vide lance du texte vers image, et un cadre rempli envoie sa composition comme image initiale. Invoke demande la taille du fournisseur dont le rapport d'aspect est le plus proche de celui du cadre de sélection. Un résultat de texte vers image est mis à l'échelle pour couvrir le cadre de sélection, puis recadré à partir du centre : il n'est donc jamais étiré ; lorsque les formes diffèrent, une bande est coupée sur deux bords opposés. Pour l'image vers image, l'image initiale est redimensionnée à la taille du fournisseur et le résultat est redimensionné à la taille exacte du cadre de sélection. La taille de rendu, la force de débruitage, les calques de contrôle et le guidage régional ne s'appliquent pas et ne sont pas proposés. L'inpainting et l'outpainting ne sont pas disponibles.
+
+La **graine** et l'**échelle de guidage** ne sont pas acceptées par la famille 4.x / 5.x.
+
+## Images de référence
+
+Les modèles Seedream 4.x et 5.x acceptent jusqu'à 14 images de référence en plus du prompt. Le panneau standard des images de référence d'Invoke sert à cela : glissez-y les images, et elles sont transmises à l'API en PNG encodés en base64.
+
+## Conseils
+
+<Steps>
+1. Pour la composition à partir de plusieurs images (par exemple un personnage et un produit), Seedream 4.5 est un bon choix par défaut.
+2. Pour les gros lots (`num_images > 1` sur 4.x / 5.x), Invoke utilise l'indicateur d'API `sequential_image_generation` : chaque image est renvoyée dès qu'elle est terminée.
+3. Définissez `external_seedream_base_url` si vous devez passer par un point d'accès Ark propre à une région.
+</Steps>

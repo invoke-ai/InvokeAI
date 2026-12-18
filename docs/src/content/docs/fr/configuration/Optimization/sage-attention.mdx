@@ -1,0 +1,169 @@
+---
+title: SageAttention
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+[SageAttention](https://github.com/thu-ml/SageAttention) est un noyau d'attention plus rapide pour les GPU NVIDIA. Il quantifie
+les entrées de l'attention sur 8 bits à l'intérieur du noyau. Sur une RTX 4090 sous Windows, l'attention des modèles d'image et
+de vidéo est alors deux à trois fois plus rapide qu'avec les noyaux propres de PyTorch. Le temps gagné sur une génération dépend de la part de chaque
+étape consacrée à l'attention : elle augmente avec la résolution et la durée de la vidéo.
+
+Il est **à activer à la demande**. Comme le noyau est quantifié, une image produite avec SageAttention n'est pas identique au pixel près à une image produite
+sans lui avec la même graine : des détails de composition peuvent changer, comme entre deux modèles de GPU. Dans une comparaison
+côte à côte à l'aveugle de 48 paires d'images issues de six familles de modèles d'image, aucune paire n'a été jugée moins bonne avec SageAttention ;
+les modèles vidéo ont été comparés à l'attention de PyTorch pour y chercher des changements d'image et un scintillement d'une image à l'autre.
+
+## Modèles pris en charge
+
+SageAttention est activé famille de modèles par famille de modèles, une fois que celle-ci a été mesurée avec lui. Tous les autres modèles gardent l'attention
+de PyTorch.
+
+Temps de débruitage avec le modèle déjà chargé, sur une RTX 4090 sous Windows, comparé à l'attention par défaut d'InvokeAI
+sur cette plateforme, qui classe le noyau cuDNN de PyTorch devant l'attention à mémoire efficace :
+
+| Modèle (tel que mesuré) | 1024×1024 | 2048×2048 | Remarques |
+| --- | --- | --- | --- |
+| FLUX.1 dev (FP8) | 13,8 s → 12,7 s (−8 %) | 64,8 s → 48,6 s (−25 %) | Sert aussi les ControlNets dans la boucle de débruitage. |
+| FLUX.2 Klein 9B (FP8) | 2,6 s → 2,5 s (−4 %) | 11,8 s → 9,5 s (−19 %) | |
+| Z-Image (FP8) | 4,0 s → 3,8 s (−5 %) | 23,1 s → 18,8 s (−19 %) | Sert aussi les ControlNets dans la boucle de débruitage. |
+| Qwen-Image 2512 (GGUF Q4_K_M) | 52,9 s → 50,1 s (−5 %) | 159,1 s → 126,2 s (−21 %) | Un bloc atteint environ 17 % d'erreur par appel ; les images ont tout de même été jugées équivalentes. |
+| Krea-2 Turbo (GGUF Q4_K_M) | 10,1 s → 9,8 s (−3 %) | 40,0 s → 33,6 s (−16 %) | Désactivé tant que `INVOKE_KREA2_SDPA_BACKEND` est définie. |
+| SDXL | 3,2 s → 3,1 s (−3 %) | 14,5 s → 12,4 s (−14 %) | L'attention croisée avec le texte reste sur PyTorch (trop courte pour y gagner). Sert aussi les ControlNets. |
+
+| Modèle vidéo (tel que mesuré) | Résolution | Débruitage | Remarques |
+| --- | --- | --- | --- |
+| LTX-2.5 distilled (int8) | 1248×704, 121 images | 37,2 s → 32,9 s (−12 %) | Auto-attention vidéo seulement ; l'attention croisée avec le texte et les flux audio restent sur PyTorch. L'audio lit la vidéo par attention croisée et change donc aussi, mais pas plus qu'avec un simple échange de noyau exact : aucun décalage par rapport à l'image, même volume sonore. |
+| Wan 2.2 TI2V-5B (GGUF Q8) | 1280×704, 121 images | 286,1 s → 216,8 s (−24 %) | |
+| Wan 2.2 T2V A14B (GGUF Q4_K_M, LoRA Lightning en 4 étapes) | 832×480, 81 images | 61,3 s → 46,5 s (−24 %) | Mesuré avec `device_working_mem_gb: 10`. |
+
+À 1024×1024, la majeure partie d'une étape se passe en dehors de l'attention ; le gain est donc faible. À haute résolution et pour la vidéo,
+l'attention domine. Les modèles GGUF passent une grande part de chaque étape à déquantifier les poids, ce que SageAttention ne touche pas.
+Le PyTorch de Windows n'a aucun noyau flash-attention ; sous Linux, la référence de PyTorch est plus rapide et le gain d'autant
+plus faible (non mesuré).
+
+## Prérequis
+
+- **Un GPU NVIDIA de capacité de calcul 8.0 ou supérieure** : RTX série 30, RTX série 40, RTX série 50, A100, H100.
+  InvokeAI l'a mesuré sur une RTX 4090 ; les autres générations utilisent les noyaux que SageAttention choisit pour elles, ce
+  qu'InvokeAI n'a pas validé (sur les cartes RTX série 30, son noyau Triton). Jetson Orin n'est pas pris en charge.
+- **SageAttention 2.2, installé séparément.** InvokeAI a été validé avec la 2.2.0. Le paquet `sageattention` de PyPI est
+  l'ancien SageAttention 1 et n'est pas utilisé.
+- **Triton**, que l'extra CUDA d'InvokeAI inclut sous Windows x64, Windows ARM64 et Linux (sous Windows, le paquet
+  `triton-windows`). Une [installation manuelle](/start-here/manual/) sans l'extra `cuda` doit l'installer séparément ;
+  utilisez la version mineure de Triton qui correspond à PyTorch.
+- Non disponible sur AMD (ROCm), Apple Silicon (MPS), Intel (XPU) ni sur CPU. Là, InvokeAI garde l'attention de PyTorch.
+
+## Installation
+
+SageAttention s'installe dans l'environnement Python qu'InvokeAI utilise : le dossier `.venv` de votre répertoire d'installation. Les
+commandes utilisent [uv](https://docs.astral.sh/uv/), avec lequel l'environnement d'InvokeAI est géré ; installez-le d'abord si
+`uv --version` ne fonctionne pas dans votre terminal.
+
+### Windows
+
+La roue SageAttention pour Windows ci-dessous est `win_amd64`. La roue ARM64 de Triton prend en charge les noyaux Triton, mais ne rend pas
+cette roue SageAttention compatible avec Windows ARM64.
+
+<Steps>
+1. Ouvrez un terminal dans votre répertoire d'installation d'InvokeAI.
+2. Installez une roue SageAttention 2.2 parmi les [versions de SageAttention pour Windows](https://github.com/woct0rdho/SageAttention/releases)
+   qui correspond au PyTorch d'InvokeAI (CUDA 13, PyTorch 2.10 ou ultérieur), sans lui laisser toucher à PyTorch :
+
+   ```powershell
+   uv pip install --python .venv\Scripts\python.exe --no-deps "https://github.com/woct0rdho/SageAttention/releases/download/v2.2.0-windows.post6/sageattention-2.2.0%2Bcu130torch2.10.0andhigher.post6-cp310-abi3-win_amd64.whl"
+   ```
+</Steps>
+
+Une installation manuelle sans l'extra `cuda` demande aussi Triton pour Windows, correspondant à PyTorch. Windows x64 avec PyTorch
+2.13 utilise Triton 3.7 ; Windows ARM64 Spark avec PyTorch 2.14 utilise Triton 3.8 :
+
+```powershell
+# Windows x64
+uv pip install --python .venv\Scripts\python.exe "triton-windows>=3.7,<3.8"
+# Windows ARM64 (RTX Spark)
+uv pip install --python .venv\Scripts\python.exe "triton-windows>=3.8,<3.9"
+```
+
+### Linux
+
+SageAttention 2 n'a aucune roue précompilée pour Linux. Compilez-le depuis les sources dans l'environnement d'InvokeAI
+(`.venv/bin/python`) en suivant les [instructions d'installation de SageAttention](https://github.com/thu-ml/SageAttention#installation),
+avec le kit CUDA qui correspond au PyTorch d'InvokeAI (CUDA 13) installé. L'environnement d'InvokeAI n'a pas de `pip` ; utilisez
+`uv pip install --python .venv/bin/python ...` là où ces instructions disent `pip install`. Triton est livré avec PyTorch sous
+Linux.
+
+:::caution[Gardez-le aligné sur le PyTorch d'InvokeAI]
+SageAttention est compilé contre PyTorch, et Triton doit correspondre à la version de PyTorch. L'extra CUDA d'InvokeAI sous Windows
+x64, Windows ARM64 et Linux met à jour Triton en même temps que PyTorch. Quand une mise à jour fait passer InvokeAI à un nouveau PyTorch, recompilez
+SageAttention sous Linux ; sous Windows, une installation manuelle sans l'extra `cuda` demande de nouveau le `triton-windows` correspondant.
+Une roue pour une autre version majeure de CUDA, ou une réparation qui recrée l'environnement, demande aussi un SageAttention
+correspondant. D'ici là, InvokeAI consigne la raison pour laquelle il ne peut pas l'utiliser et génère avec l'attention de PyTorch.
+:::
+
+## L'activer
+
+Définissez le moteur dans votre fichier [`invokeai.yaml`](/configuration/invokeai-yaml/) et redémarrez InvokeAI :
+
+```yaml
+attention_backend: sage
+```
+
+Le journal de démarrage le confirme :
+
+```
+SageAttention 2.2.0+cu130torch2.10.0andhigher.post6 enabled for the attention inside supported diffusion models ...
+```
+
+et la première génération qui l'utilise nomme le GPU et le noyau :
+
+```
+SageAttention 2.2.0+cu130torch2.10.0andhigher.post6 serves diffusion-model attention on cuda:0 (NVIDIA GeForce RTX 4090, sm_89, sageattn_qk_int8_pv_fp8_cuda).
+```
+
+Si SageAttention ne peut pas être utilisé, le journal de démarrage en donne la raison (paquet absent, Triton absent, GPU trop ancien), et
+InvokeAI génère avec l'attention de PyTorch comme d'habitude. Avec `log_level: debug`, chaque génération consigne combien d'appels d'attention
+ont tourné sur SageAttention et pourquoi les autres ne l'ont pas fait. Pour revenir en arrière, définissez `attention_backend: auto`.
+
+## Ce qui reste sur l'attention de PyTorch
+
+SageAttention sert l'attention à l'intérieur du modèle de débruitage des familles listées sous [Modèles pris en charge](#supported-models).
+Tout le reste garde l'attention de PyTorch :
+
+- **Les encodeurs de texte, les encodeurs d'image et les VAE.** Ils s'exécutent en dehors de la boucle de débruitage. Ce qui s'exécute à l'intérieur, comme un
+  ControlNet, est servi comme le modèle lui-même.
+- **L'attention masquée**, comme les prompts régionaux. SageAttention n'a aucune entrée de masque.
+- **Les séquences courtes** : moins de 1536 jetons de requête ou 512 jetons de clé. Là, le coût de la quantification des entrées dépasse le gain du
+  noyau plus rapide.
+- **Les tailles de tête autres que 64 et 128.**
+- **SDXL avec `attention_type: sliced`** : l'attention par tranches ne passe pas par le noyau d'attention de PyTorch.
+- **Les modèles non listés sous Modèles pris en charge**, comme SD 1.5 et SD 2.
+
+Imposer un noyau PyTorch avec `DIFFUSERS_ATTN_BACKEND` de diffusers, ou dans un nœud personnalisé avec
+`torch.nn.attention.sdpa_kernel`, n'empêche pas SageAttention ; définissez `attention_backend: auto` pour mesurer les noyaux propres de PyTorch.
+
+## Remarques
+
+- **La première génération marque une courte pause.** SageAttention compile quelques noyaux Triton à la première utilisation, environ deux secondes
+  sur une RTX 4090 ; ils sont ensuite mis en cache sur le disque.
+- **Le premier appel SageAttention de chaque GPU est comparé à l'attention de PyTorch**, une fois pour chaque précision et chaque taille
+  de tête. Si le résultat est faux ou si le noyau échoue, InvokeAI consigne un avertissement une fois et ce GPU utilise l'attention de PyTorch
+  jusqu'au redémarrage. Certains défauts du GPU (un accès mémoire illégal, par exemple) rendent le GPU inutilisable pour le reste du
+  processus : l'attention de PyTorch échoue alors de la même façon, et seul un redémarrage aide. Un défaut que le GPU signale plus tard, pendant l'exécution
+  d'un noyau, ne peut pas du tout être intercepté et met fin à la génération.
+- **Mémoire.** SageAttention demande plus de mémoire par appel que l'attention de PyTorch : des copies quantifiées de la requête, de la clé
+  et de la valeur, environ 1,7 octet par élément pour les trois ensemble, soit environ 70 Mo pour FLUX.1 en 1024×1024 et environ 1,9 Go
+  pour Wan 2.2 A14B en 1280×720 avec 81 images. Elles ne vivent que le temps de l'appel, et aux tailles des tableaux, d'autres
+  tampons fixent le pic ; le pic de VRAM est donc resté le même ; dans Wan 2.2, c'est la couche feed-forward qui le fixe, avec de la marge pour les
+  copies en 1280×720 et 121 images. Avant chaque appel, InvokeAI vérifie que les copies tiennent dans la VRAM libre et exécute cet
+  appel sur l'attention de PyTorch si ce n'est pas le cas : sous Windows, le pilote graphique les déplacerait sinon vers la mémoire
+  système partagée, ce qui est bien plus lent qu'un repli. Près de la limite du GPU, une génération peut donc mélanger les deux
+  noyaux, et la même graine peut donner des résultats légèrement différents d'une exécution à l'autre. Quand un appel manque quand même de mémoire, le
+  reste de cette génération s'exécute sur l'attention de PyTorch, qui en demande moins, et le journal l'indique ; la génération suivante
+  essaie de nouveau SageAttention.
+- **Rappel.** `attention_backend` n'est pas enregistré dans les métadonnées d'une image ; une image rappelée après le changement de ce réglage est donc
+  générée de façon légèrement différente.
+- **Des images noires ou bruitées** ont été signalées avec SageAttention pour certains modèles dans d'autres applications. Aucune n'est apparue
+  dans les tests d'InvokeAI ; si vous en voyez une, définissez `attention_backend: auto` et signalez-la avec le modèle et les réglages.

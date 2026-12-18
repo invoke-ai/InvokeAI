@@ -1,0 +1,94 @@
+---
+title: Nœuds Face Tools
+---
+
+Les nœuds Face Tools détectent les visages avec MediaPipe et fournissent des outils pour les identifier, les masquer et les extraire dans les workflows. Les nœuds actuels appartiennent à la catégorie `segmentation` et utilisent la version `1.2.2`. À la première utilisation, InvokeAI télécharge le modèle de repères faciaux MediaPipe (environ 4 Mo) dans `models/.download_cache` ; cette exécution a donc besoin d'un accès à Internet.
+
+## FaceIdentifier
+
+**FaceIdentifier** produit une copie de l'image d'entrée sur laquelle l'identifiant de chaque visage détecté est imprimé. Utilisez-le en premier lorsque vous devez cibler un visage précis avec FaceMask ou FaceOff.
+
+Les identifiants de visage sont numérotés à partir de `0`. L'ordre de détection peut changer si l'image change : relancez donc FaceIdentifier après avoir modifié une image.
+
+### Entrées
+
+| Input | Description |
+| --- | --- |
+| Image | Image dont il faut détecter les visages. |
+| Minimum Confidence | Confiance minimale pour la détection des visages. Baissez-la si la détection échoue. |
+| Chunk | Contourne la détection de visages sur l'image entière et utilise le découpage en morceaux. Ce découpage est aussi utilisé automatiquement si aucun visage n'est trouvé dans l'image entière. |
+
+### Sorties
+
+| Output | Description |
+| --- | --- |
+| Image | L'image d'entrée, avec les numéros d'identifiant dessinés sur les visages détectés. |
+| Width | Largeur de l'image de sortie, en pixels. |
+| Height | Hauteur de l'image de sortie, en pixels. |
+
+## FaceMask
+
+**FaceMask** crée un masque pour les visages détectés sur l'image d'entrée.
+
+Laissez **Face IDs** vide pour masquer tous les visages détectés, ou indiquez une liste séparée par des virgules, comme `0,2,7`, pour cibler des visages précis. Utilisez FaceIdentifier pour trouver les identifiants.
+
+Vous pouvez ajuster le masque avec des décalages en X et en Y si la détection est un peu trop grande ou trop petite. Activez **Invert Mask** pour agir sur tout sauf sur les visages détectés.
+
+### Entrées
+
+| Input | Description |
+| --- | --- |
+| Image | Image dont il faut détecter les visages. |
+| Face IDs | Liste d'identifiants de visage à masquer, séparés par des virgules. Laissez vide pour masquer tous les visages détectés. |
+| Minimum Confidence | Confiance minimale pour la détection des visages. Baissez-la si la détection échoue. |
+| X Offset | Décalage du masque de visage sur l'axe X. |
+| Y Offset | Décalage du masque de visage sur l'axe Y. |
+| Chunk | Contourne la détection de visages sur l'image entière et utilise le découpage en morceaux. Ce découpage est aussi utilisé automatiquement si aucun visage n'est trouvé dans l'image entière. |
+| Invert Mask | Bascule qui inverse le masque. |
+
+### Sorties
+
+| Output | Description |
+| --- | --- |
+| Image | L'image d'origine, convertie en RGBA. |
+| Width | Largeur de l'image de sortie, en pixels. |
+| Height | Hauteur de l'image de sortie, en pixels. |
+| Mask | Le masque de visage généré. |
+
+## FaceOff
+
+**FaceOff** extrait un seul visage détecté dans une image délimitée, puis renvoie un masque correspondant et les coordonnées de collage. Utilisez FaceIdentifier pour trouver l'identifiant du visage avant de cibler un visage précis.
+
+Le remplissage (padding) agrandit le cadre de sélection autour du visage détecté. Le traitement en aval dispose ainsi de plus de contexte, et la taille de l'image délimitée augmente, tandis que le visage reste à sa place dans le recadrage.
+
+### Entrées
+
+| Input | Description |
+| --- | --- |
+| Image | Image pour la détection des visages. |
+| Face ID | L'identifiant du visage à traiter, numéroté à partir de `0`. Les visages multiples ne sont pas pris en charge. |
+| Minimum Confidence | Confiance minimale pour la détection des visages. Baissez-la si la détection échoue. |
+| X Offset | Décalage du masque sur l'axe X. |
+| Y Offset | Décalage du masque sur l'axe Y. |
+| Padding | Remplissage autour du masque, sur tous les axes, en pixels. |
+| Chunk | Contourne la détection de visages sur l'image entière et utilise le découpage en morceaux. Ce découpage est aussi utilisé automatiquement si aucun visage n'est trouvé dans l'image entière. |
+
+### Sorties
+
+| Output | Description |
+| --- | --- |
+| Image | L'image du visage délimité. Si aucun visage n'est trouvé, l'image d'origine passe telle quelle. |
+| Width | Largeur de l'image de sortie, en pixels. |
+| Height | Hauteur de l'image de sortie, en pixels. |
+| Mask | Masque correspondant à l'image délimitée. |
+| X | Coordonnée X du côté gauche du cadre de sélection. |
+| Y | Coordonnée Y du côté supérieur du cadre de sélection. |
+
+## Conseils
+
+- Utilisez la même valeur de **Minimum Confidence** dans FaceIdentifier et dans le nœud FaceMask ou FaceOff qui consomme les identifiants.
+- Activez **Chunk** si tous les visages visés ne sont pas détectés. La détection sur l'image entière et la détection par morceaux peuvent donner des résultats différents.
+- Baissez **Minimum Confidence** lorsque la détection échoue, mais surveillez les faux positifs.
+- Ajustez les décalages en X et en Y si le masque est trop grand, trop petit ou décalé.
+- Ajoutez du padding à FaceOff lorsque le visage extrait a besoin de davantage de contexte autour de lui.
+- La détection de visage peut échouer en cas de maquillage artistique dense, de cheveux qui couvrent le visage, d'angles extrêmes ou d'autres obstructions.

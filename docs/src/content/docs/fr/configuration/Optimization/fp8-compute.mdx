@@ -1,0 +1,75 @@
+---
+title: FP8 Compute
+description: Exécutez les checkpoints publiés en FP8 sur les cœurs tensoriels FP8 des GPU de la série RTX 40 et plus récents, et découvrez ce que cela implique pour la répétabilité des images.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+[FP8 Storage](/configuration/optimization/fp8-storage/) change la façon dont les poids sont **stockés**, tandis que le calcul
+reste en BF16. `fp8_compute` est un réglage global distinct, qui effectue aussi le **calcul** en FP8, sur les GPU dotés du
+matériel nécessaire. La génération devient ainsi plus rapide, pas seulement plus légère.
+
+Il s'adresse aux modèles **déjà enregistrés en FP8** par leur éditeur, souvent signalés par « fp8 » ou « fp8_scaled » dans
+le nom de fichier. Avec `fp8_compute` activé, leurs couches FP8 restent telles quelles et s'exécutent directement sur les
+cœurs tensoriels FP8 du GPU. Avec seulement FP8 Storage activé (ce que fait l'installation d'un tel checkpoint), elles
+restent aussi en FP8, mais chaque couche est décompressée en BF16 avant de s'exécuter. Les builds int8 de ComfyUI ont leur
+propre équivalent, [int8 Compute](/configuration/optimization/int8-compute/).
+
+## Prérequis
+
+- **Un GPU NVIDIA de capacité de calcul 8.9 ou supérieure** : série RTX 40, série RTX 50, et les cartes de centre de
+  données de ces générations et des suivantes (comme le H100), **ou un GPU AMD dont le build ROCm prend en charge la
+  multiplication matricielle FP8** (comme le MI300).
+- **Un modèle dont les poids sont stockés en fp8** : fp8 simple ou fp8 avec mise à l'échelle (scaled fp8). Les checkpoints
+  MXFP8 sont décompressés au chargement et ne s'exécutent jamais sur les cœurs tensoriels FP8.
+
+InvokeAI vérifie la carte la première fois qu'il en a besoin, en exécutant une petite multiplication matricielle FP8 plutôt
+qu'en se fiant au nom de la carte. Une carte qui en est incapable emprunte donc discrètement le chemin normal, au lieu
+d'échouer en pleine génération. Les GPU Intel, Apple silicon et le CPU empruntent toujours le chemin normal. Il en va de
+même pour les couches dont la taille d'entrée ou de sortie n'est pas divisible par 16.
+
+## Activation
+
+Définissez-le dans votre [`invokeai.yaml`](/configuration/invokeai-yaml/) et redémarrez InvokeAI :
+
+```yaml
+fp8_compute: true
+```
+
+La ligne de chargement du modèle indique alors les couches conservées pour les cœurs tensoriels, par exemple
+`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, on the fp8 tensor cores)`.
+
+:::danger[La même graine ne reproduit la même image que si le modèle tient entièrement en VRAM]
+Le calcul FP8 n'a lieu que pour les parties du modèle qui se trouvent sur le GPU. Tout ce qui reste en mémoire système
+emprunte le chemin normal, ce qui donne des valeurs légèrement différentes. Or *les parties* concernées dépendent de la
+quantité du modèle qui tenait à ce moment-là, et cela change d'une exécution à l'autre.
+
+Mesure faite sur une carte de 24 Go avec un modèle d'environ 12 Go chargé à 88–95 %, deux exécutions avec la même graine et
+les mêmes réglages ont différé sur **98,7 % de tous les pixels**. Avec le modèle entièrement chargé, les exécutions
+répétées ont donné des résultats **identiques**.
+
+Pour obtenir une sortie répétable, cherchez `VRAM: … (100.0%)` dans la ligne de chargement du modèle, dans le journal. Si
+la valeur est inférieure, libérez de la VRAM (baissez la résolution, chargez moins de modèles à la fois, utilisez un
+encodeur de texte plus petit) ou définissez `enable_partial_loading: false`.
+:::
+
+Garder tout le modèle sur le GPU améliore aussi la vitesse : sur la même carte de 24 Go, le transfert des 5–12 % restants
+du modèle par PCIe a coûté **47 % de temps en plus par étape** (1,03 → 1,51 s/it à 1024², 8 étapes).
+
+Les images diffèrent aussi de celles obtenues sans `fp8_compute` avec la même graine, car les entrées de chaque couche
+sont elles aussi quantifiées en FP8.
+
+## Quand le modèle demande la pleine précision
+
+Certains checkpoints FP8 marquent des couches qui ne doivent pas utiliser le calcul FP8 (`full_precision_matrix_mult`).
+InvokeAI suit ces marques par défaut : ces couches s'exécutent donc de la façon plus lente. Sur un modèle qui en marque
+beaucoup, cela peut absorber l'essentiel de l'accélération.
+
+```yaml
+fp8_compute_full_precision_hints: false
+```
+
+ignore les marques et exécute chaque couche quantifiée sur les cœurs tensoriels FP8. C'est plus rapide, mais cela passe
+outre le jugement de l'auteur du modèle sur les couches sensibles : comparez quelques images avant de le conserver. Ce
+réglage n'a aucun effet tant que `fp8_compute` n'est pas activé.

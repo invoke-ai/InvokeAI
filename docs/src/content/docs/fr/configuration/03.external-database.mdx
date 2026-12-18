@@ -1,0 +1,112 @@
+---
+title: MySQL et MariaDB
+sidebar:
+  order: 3
+---
+
+InvokeAI conserve ses tableaux, ses enregistrements d'images, ses workflows, ses projets, sa file d'attente et ses comptes dans une base de données. Par défaut, c'est un fichier SQLite dans `db_dir`, qui ne demande aucune configuration. Sur un serveur qui héberge InvokeAI pour plusieurs personnes, la base peut être une base MySQL ou MariaDB, exploitée et sauvegardée avec les autres bases du serveur.
+
+## Prérequis
+
+- MySQL 8.4 ou plus récent, ou MariaDB 10.11 ou plus récent, avec le moteur de stockage InnoDB.
+- `max_allowed_packet` d'au moins 64 Mio sur le serveur. La valeur par défaut de MariaDB est de 16 Mio ; InvokeAI refuse de démarrer en dessous de 64 Mio, car un gros projet est stocké en une seule instruction. Définissez-la dans la configuration du serveur et redémarrez le serveur :
+
+  ```ini
+  [mysqld]
+  max_allowed_packet=64M
+  ```
+
+- L'extra `mysql` du paquet `invokeai`, qui installe le pilote PyMySQL : `pip install "invokeai[mysql]"`, ou `uv sync --extra mysql` dans une copie des sources. L'image Docker l'inclut.
+
+## Créer la base de données
+
+Créez une base de données vide et un compte pour InvokeAI. InvokeAI crée ses tables, chacune avec le jeu de caractères et les collations dont elle a besoin, à son premier démarrage.
+
+MySQL :
+
+```sql
+CREATE DATABASE invokeai CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE USER 'invokeai'@'%' IDENTIFIED BY 'a-strong-password';
+GRANT ALL PRIVILEGES ON invokeai.* TO 'invokeai'@'%';
+```
+
+MariaDB :
+
+```sql
+CREATE DATABASE invokeai CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin;
+CREATE USER 'invokeai'@'%' IDENTIFIED BY 'a-strong-password';
+GRANT ALL PRIVILEGES ON invokeai.* TO 'invokeai'@'%';
+```
+
+## Configurer InvokeAI
+
+Définissez `db_url` dans `invokeai.yaml`, ou la variable d'environnement `INVOKEAI_DB_URL` :
+
+```yaml
+db_url: mariadb+pymysql://invokeai:a-strong-password@db.example:3306/invokeai
+```
+
+Utilisez `mysql+pymysql://` pour MySQL et `mariadb+pymysql://` pour MariaDB. Les caractères du mot de passe qui ont un sens dans une URL (`@`, `:`, `/`, `%`, `#`) doivent être encodés en pourcentage, par exemple `@` en `%40`. InvokeAI lit `db_url` à son démarrage et l'affiche sans le mot de passe dans ses paramètres. `db_dir` et `db_synchronous` ne s'appliquent qu'à une base SQLite.
+
+Pour une **nouvelle installation**, suivez les [instructions de configuration privée de l'administrateur](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode) avant de démarrer InvokeAI sur la base vide. L'utilisateur de base de données du SQL ci-dessus est distinct de l'administrateur d'InvokeAI. InvokeAI crée les tables au démarrage. Vérifiez l'hôte et le nom de la base dans le journal de démarrage, créez en privé le premier administrateur d'InvokeAI et confirmez la connexion avant d'activer l'accès réseau.
+
+Pour une **installation existante**, laissez la cible vide jusqu'à ce que vous ayez copié la base source. Aux démarrages suivants, InvokeAI met à jour la base active vers sa version. [Sauvegardez-la avant de mettre InvokeAI à niveau](/configuration/multi-user-mode/admin-guide/#backups).
+
+## Déplacer une installation existante
+
+`invoke-db-copy` copie la base SQLite d'une installation dans une nouvelle base de serveur vide. Il ne copie que la base de données : les images, les modèles et les autres fichiers restent où ils sont, dans le dossier racine. La base SQLite n'est pas modifiée.
+
+1. Arrêtez InvokeAI et [sauvegardez l'installation](/configuration/multi-user-mode/admin-guide/#backups). Si la base SQLite a besoin d'une mise à jour, laissez `db_url` et `INVOKEAI_DB_URL` non définis. [Démarrez la version mise à niveau en privé](/start-here/upgrading/#first-start-after-switching-databases) sur le fichier SQLite source, vérifiez la base et l'administrateur, puis arrêtez de nouveau InvokeAI. Gardez les routes externes fermées pendant toute la copie.
+2. Définissez `db_url` dans `invokeai.yaml` (ou `INVOKEAI_DB_URL`) sur la nouvelle base. Ne démarrez pas encore InvokeAI : il démarrerait la nouvelle base vide.
+3. Vérifiez la copie, sans rien copier pour l'instant :
+
+   ```bash
+   invoke-db-copy --check
+   ```
+
+4. Copiez :
+
+   ```bash
+   invoke-db-copy
+   ```
+
+5. [Démarrez InvokeAI en privé et vérifiez la base copiée](/start-here/upgrading/#first-start-after-switching-databases). Vérifiez que le journal de démarrage nomme bien la base MySQL ou MariaDB prévue, et que la connexion de l'administrateur ainsi que les données attendues sont présentes avant de rétablir l'accès réseau.
+
+`invoke-db-copy` prend l'installation dans laquelle il s'exécute, ou celle que nomme `--root`, et copie dans la base que nomme son `db_url`. `--target URL` en nomme une autre ; un mot de passe sur la ligne de commande est visible des autres utilisateurs de l'ordinateur et reste dans l'historique du shell.
+
+Il copie à partir d'un instantané de la base SQLite, qu'il crée dans le dossier de la base puis supprime ensuite : il faut donc un espace libre égal à la taille de la base. La cible doit être vide, y compris pour la vérification, et aucun processus InvokeAI ne doit l'utiliser.
+
+Il s'arrête avant de copier quoi que ce soit quand le serveur refuserait une ligne :
+
+- **Les lignes dont les clés étrangères désignent une ligne disparue**, qu'une base SQLite peut contenir et qu'un serveur refuse. `--orphans skip` les copie sans la référence quand la base l'effacerait de toute façon (un tableau dont l'image de couverture a disparu n'a plus de couverture), et omet les autres, avec ce que la base supprime en même temps qu'elles. Le rapport liste, table par table, ce qui a été omis.
+- **Les valeurs plus longues que ce que contient la colonne du serveur**, et les lignes plus grandes que la moitié de `max_allowed_packet`.
+
+Deux types de valeurs sont copiés sous la forme que stocke un serveur :
+
+- **Les termes de vocabulaire de l'index d'images qui ne diffèrent que par la casse d'une lettre hors A-Z** (`Äpfel` et `äpfel`), que le serveur compare comme égaux : il n'en garde qu'un.
+- **La taille de fichier d'un modèle stockée avec une fraction**, qui est écrite en nombre entier d'octets.
+
+Après la copie, `invoke-db-copy` compare chaque table de la copie avec sa source, ligne par ligne, et n'écrit qu'ensuite les enregistrements qui en font une base qu'InvokeAI accepte. Si la copie échoue ou ne correspond pas, InvokeAI refuse la cible : supprimez la base, recréez-la vide, puis relancez `invoke-db-copy`.
+
+## Revenir à SQLite
+
+`invoke-db-copy --to-sqlite FILE` recopie la base du serveur dans un nouveau fichier SQLite. Supprimer `db_url` seul n'est pas un retour en arrière : InvokeAI ouvre alors la base SQLite qu'il utilisait avant le déplacement, dans l'état où elle était alors. Les tableaux, enregistrements d'images, workflows et comptes créés depuis n'y figurent pas, et la galerie n'affiche plus les images créées depuis, bien que leurs fichiers soient dans le dossier des sorties.
+
+1. Arrêtez InvokeAI et [sauvegardez l'installation, base du serveur comprise](/configuration/multi-user-mode/admin-guide/#backups). Si la source a besoin d'une mise à jour, laissez `db_url` pointer vers la base du serveur, [démarrez la version mise à niveau en privé](/start-here/upgrading/#first-start-after-switching-databases), vérifiez la base et l'administrateur, puis arrêtez de nouveau InvokeAI. Gardez les routes externes fermées pendant toute la copie. `invoke-db-copy` refuse de copier une base de serveur qu'un processus InvokeAI utilise.
+2. Copiez dans un nouveau fichier :
+
+   ```bash
+   invoke-db-copy --to-sqlite invokeai-from-server.db
+   ```
+
+3. Dans le dossier de base de données de l'installation (`db_dir`, par défaut `databases` dans la racine), déplacez l'ancien `invokeai.db`, ainsi que les éventuels `invokeai.db-wal` et `invokeai.db-shm` correspondants, vers un dossier de sauvegarde distinct. Mettez en place le nouveau fichier sous le nom `invokeai.db`.
+4. Supprimez `db_url` de `invokeai.yaml` et `INVOKEAI_DB_URL` de l'environnement. [Démarrez InvokeAI en privé et vérifiez la base copiée](/start-here/upgrading/#first-start-after-switching-databases). Vérifiez le chemin SQLite actif, la connexion de l'administrateur et les données que vous attendez de la base du serveur avant de rétablir l'accès réseau.
+
+La source est la base que nomme `db_url`, sauf si `--source URL` en nomme une autre ; elle n'est pas modifiée. Le nouveau fichier n'apparaît que lorsque chaque table correspond à sa source : une copie qui échoue ne laisse donc aucun fichier, et `invoke-db-copy` n'écrase jamais un fichier existant. Les identifiants continuent comme sur le serveur : un élément de file d'attente ne reçoit aucun identifiant que le serveur a déjà attribué.
+
+## Limites
+
+- **Un seul processus InvokeAI par base de données.** Au démarrage, un processus annule les éléments de file d'attente restés en cours d'exécution et met à jour ses workflows et presets de style fournis, ce qu'un second processus déferait. Le premier processus détient un verrou sur la base ; un second refuse de démarrer. Si un processus se termine sans fermer sa connexion, parce que son ordinateur a planté ou a perdu le réseau, le serveur libère son verrou en dix minutes au plus ; le message de refus nomme la requête qui trouve la connexion à terminer plus tôt avec `KILL`.
+- **Un seul serveur de base de données.** Les configurations avec plusieurs serveurs en écriture (Galera, réplication de groupe avec plusieurs primaires) ne sont pas prises en charge.
+- **Base de données occupée.** Quand une requête attend trop longtemps un verrou détenu par une autre, ne trouve aucune connexion libre ou ne peut pas joindre le serveur, elle échoue avec un HTTP 503 et `Retry-After: 1`, et peut être répétée. Si cela arrive souvent, le serveur est surchargé ou un autre programme détient des verrous dans la base d'InvokeAI.
+- **Outils en ligne de commande.** Les commandes de compte (`invoke-useradd`, `invoke-userdel`, `invoke-usermod`, `invoke-userlist`) et les scripts de maintenance utilisent la base configurée. Ils refusent une base qu'InvokeAI n'a pas mise à jour vers leur version. Après une mise à niveau, [démarrez InvokeAI en privé et vérifiez la base active](/start-here/upgrading/#first-start-after-switching-databases) avant de les utiliser.

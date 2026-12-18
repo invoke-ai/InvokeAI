@@ -1,0 +1,58 @@
+---
+title: Concepts et termes
+description: Un court glossaire des notions et des termes que vous rencontrez lors de la génération d'images — modèles, prompts, étapes, CFG, planificateurs, graines, latents, LoRA, ControlNet et bien d'autres — avec des liens vers les guides qui les traitent.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 6
+---
+
+Vous débutez en génération d'images par IA ? Cette page explique en langage clair les termes que vous rencontrerez dans InvokeAI et renvoie aux guides qui traitent chacun d'eux en profondeur. Pour commencer à générer tout de suite, consultez [Générer et modifier des images fixes](/users-guide/image-generation/introduction/).
+
+## Comment une image est créée
+
+La plupart des modèles d'image d'InvokeAI sont des **modèles de diffusion**. Un modèle de diffusion part d'un bruit aléatoire et, au fil d'une série d'**étapes**, retire progressivement le bruit jusqu'à ce qu'il reste une image, guidé à chaque étape par votre prompt. Le travail s'effectue sur une version compressée de l'image, les **latents**, qui est décodée en pixels à la fin. [Vue d'ensemble de la diffusion](/users-guide/image-generation/advanced-topics/diffusion/) explique le processus plus en détail.
+
+## Glossaire
+
+**Modèle.** Le réseau entraîné qui génère des images. Les modèles se regroupent en familles, comme SD 1.5, SDXL, FLUX et Z-Image, qui diffèrent par la taille, la vitesse, la qualité et les modules complémentaires qu'elles acceptent. Voir [Gérer les modèles de génération de médias](/users-guide/models/introduction/).
+
+**Prompt.** Le texte qui décrit l'image souhaitée. De nombreux modèles acceptent aussi un **prompt négatif** qui liste ce que vous ne voulez pas. Voir le [Guide de rédaction de prompts](/users-guide/image-generation/prompting-guide/).
+
+**Étapes.** Le nombre de passes de débruitage effectuées par le modèle. Davantage d'étapes affinent les détails jusqu'à un certain point, au-delà duquel elles ne changent presque plus rien. Les modèles standard utilisent généralement de 25 à 50 étapes ; les modèles distillés « Turbo » et « Lightning » sont conçus pour 4 à 9 étapes.
+
+**CFG (classifier-free guidance) ou guidage.** La rigueur avec laquelle le modèle suit le prompt. Des valeurs plus élevées le suivent plus littéralement ; une valeur trop haute donne un rendu dur ou sursaturé. Les modèles distillés tournent généralement à une CFG de 1.
+
+**Planificateur.** La méthode qui décide de la quantité de bruit à retirer à chaque étape. Les différents planificateurs échangent vitesse, nombre d'étapes et caractère du résultat. Certaines familles de modèles utilisent une planification fixe.
+
+**Graine.** Le nombre qui fixe le bruit de départ. Un même modèle, un même prompt, une même graine et les mêmes réglages reproduisent la même image, ce qui permet de voir facilement l'effet d'un seul changement.
+
+**Latents.** La forme compressée d'une image sur laquelle travaillent les modèles de diffusion. Le **VAE** (autoencodeur variationnel) convertit entre latents et pixels.
+
+**Encodeur de texte.** La partie d'un modèle qui transforme le prompt en nombres que le modèle comprend. Les modèles plus anciens utilisent CLIP ; les plus récents utilisent de grands modèles de langage, qui comprennent des prompts longs et détaillés.
+
+**Image vers image.** Générer à partir d'une image existante plutôt qu'à partir d'un bruit pur. La **force de débruitage** définit la part de l'original qui est conservée.
+
+**Inpainting et outpainting.** Régénérer une partie d'une image (inpainting) ou l'étendre au-delà de ses bords (outpainting), opérations réalisées sur le [Canvas](/users-guide/canvas/introduction/).
+
+**LoRA (concept).** Un petit modèle complémentaire qui apprend au modèle principal un style, un personnage ou un objet. S'ajoute dans la section Guidance du panneau **Generate**. Voir [Ajouter des concepts](/users-guide/image-generation/generate-panel/#adding-concepts).
+
+**Embedding (inversion textuelle).** Un mot entraîné qui représente un style ou un concept, inséré dans le prompt sous la forme `<name>`.
+
+**Phrase déclencheuse.** Un mot ou une phrase qu'un LoRA ou un modèle doit trouver dans le prompt pour produire son effet. Voir [Outils de prompt](/users-guide/image-generation/prompt-tools/#prompt-triggers).
+
+**ControlNet et calques de contrôle.** Des modèles complémentaires qui guident la composition à partir d'une image, par exemple des contours, une profondeur ou une pose. Voir [Calques de contrôle](/users-guide/canvas/introduction/#control-layers).
+
+**Image de référence (IP-Adapter, Redux).** Une image qui guide le résultat par l'exemple, pour son style, sa composition ou son contenu. Voir [Ajouter des images de référence](/users-guide/image-generation/generate-panel/#adding-reference-images).
+
+**Modèle distillé.** Un modèle entraîné à produire de bons résultats en très peu d'étapes, généralement à une CFG de 1, en échangeant un peu de souplesse contre de la vitesse. Souvent nommé *Turbo*, *Lightning* ou *Schnell*.
+
+**Modèle quantifié.** Un modèle stocké à une précision réduite, par exemple GGUF, fp8, int8 ou nf4, pour économiser de la mémoire et de l'espace disque au prix d'une légère perte de qualité. Voir [Formats Checkpoints vs Diffusers](/users-guide/models/model-families/#checkpoints-vs-diffusers-formats).
+
+**Workflow.** Un graphe d'étapes de traitement que vous construisez vous-même dans l'éditeur de workflow. Voir [Automatiser avec les workflows](/users-guide/workflows/introduction/).
+
+## Pour aller plus loin
+
+- [Générer et modifier des images fixes](/users-guide/image-generation/introduction/) — le panneau **Generate**, étape par étape.
+- [Guide de rédaction de prompts](/users-guide/image-generation/prompting-guide/) — écrire des prompts efficaces et les outils qui les étendent.
+- [Guide de sélection des paramètres](/users-guide/image-generation/parameters/) — choisir les étapes, la CFG, les planificateurs et les graines.
+- [Cette présentation](https://docs.google.com/presentation/d/1IO78i8oEXFTZ5peuHHYkVF-Y3e2M6iM5tCnc-YBfcCM/edit?usp=sharing) de l'un des mainteneurs (@lstein) introduit les idées qui sous-tendent la génération d'images par IA.

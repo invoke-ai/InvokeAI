@@ -1,0 +1,77 @@
+---
+title: Diffusion
+lastUpdated: 2026-02-20
+sidebar:
+  order: 10
+---
+
+import { Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Prenez le temps de comprendre le processus de diffusion : vous saurez ensuite utiliser InvokeAI plus efficacement.
+
+## Espace image et espace latent
+
+Stable Diffusion fonctionne de deux manières principales : avec des images, et avec des latents.
+
+<CardGrid>
+  <Card title="Espace image" icon="seti:image">
+    Représente les images sous forme de pixels, celles que vous regardez. C'est le résultat visuel final que vous voyez.
+  </Card>
+  <Card title="Espace latent" icon="puzzle">
+    Représente des entrées compressées. C'est dans l'espace latent que Stable Diffusion traite les images.
+  </Card>
+</CardGrid>
+
+:::note[Qu'est-ce qu'un VAE ?]
+  Un **VAE (Variational Auto Encoder)** se charge de compresser et d'encoder les entrées dans l'*espace latent*, ainsi que de décoder les sorties pour revenir dans l'*espace image*.
+:::
+
+## Composants essentiels
+
+Pour bien comprendre le processus de diffusion, il faut connaître quelques termes supplémentaires : **U-Net**, **CLIP** et **conditionnement**.
+
+<CardGrid>
+  <Card title="U-Net" icon="setting">
+    Un modèle entraîné sur un grand nombre d'images latentes auxquelles on a ajouté des quantités connues de bruit aléatoire. On peut lui fournir une image légèrement bruitée : il prédit le motif de bruit à soustraire de l'image pour retrouver l'original.
+  </Card>
+  <Card title="CLIP et conditionnement" icon="document">
+    **CLIP** est un modèle qui tokenise et encode le texte en **conditionnement**. Ce conditionnement guide le modèle pendant les étapes de débruitage pour produire une nouvelle image.
+  </Card>
+</CardGrid>
+
+L'U-Net et CLIP travaillent ensemble lors de la génération d'image, à chaque étape de débruitage. L'U-Net retire le bruit pour que le résultat ressemble aux images de son jeu d'entraînement, tandis que CLIP guide l'U-Net vers des images aussi proches que possible de votre prompt.
+
+## Le processus de génération
+
+<Tabs>
+  <TabItem label="Texte vers image" icon="seti:default">
+    Quand vous générez une image en texte vers image, plusieurs étapes se déroulent dans l'espace latent :
+
+    <Steps>
+      1. **Génération du bruit :** un bruit aléatoire est généré à la hauteur et à la largeur choisies. Les caractéristiques du bruit sont dictées par la graine. Ce tenseur de bruit est transmis à l'espace latent. Appelons-le *bruit A*.
+      2. **Prédiction du bruit :** à l'aide de l'U-Net du modèle, un prédicteur de bruit examine *bruit A* et les mots tokenisés par CLIP à partir de votre prompt (conditionnement). Il génère son propre tenseur de bruit pour prédire l'allure de l'image finale dans l'espace latent. Appelons-le *bruit B*.
+      3. **Soustraction :** *bruit B* est soustrait de *bruit A* pour tenter de créer une image latente cohérente avec le prompt. Cette étape est répétée le nombre de fois correspondant au nombre d'étapes d'échantillonnage choisi.
+      4. **Décodage :** le VAE décode l'image latente finale de l'espace latent vers l'espace image.
+    </Steps>
+  </TabItem>
+  <TabItem label="Image vers image" icon="seti:image">
+    La génération image vers image suit un processus similaire, seule la première étape change :
+
+    <Steps>
+      1. **Encodage et ajout de bruit :** l'image d'entrée est encodée de l'espace image vers l'espace latent par le VAE. Du bruit est ensuite ajouté à l'image latente d'entrée.
+         * La **force de débruitage** détermine le nombre d'étapes de bruit ajoutées et la quantité de bruit ajoutée à chaque étape.
+         * Une force de `0` signifie 0 étape et aucun bruit ajouté : l'image reste inchangée.
+         * Une force de `1` remplace entièrement l'image par du bruit et exécute l'ensemble complet des étapes de débruitage.
+      2. **Prédiction du bruit :** à l'aide de l'U-Net du modèle, un prédicteur de bruit examine l'image latente bruitée et le conditionnement issu de votre prompt. Il génère son propre tenseur de bruit pour prédire l'image finale.
+      3. **Soustraction :** le bruit prédit est soustrait du bruit courant pour tenter de créer une image latente cohérente avec le prompt. Cette étape est répétée pour les étapes d'échantillonnage restantes.
+      4. **Décodage :** le VAE décode l'image latente finale de l'espace latent vers l'espace image.
+    </Steps>
+  </TabItem>
+</Tabs>
+
+## Récapitulatif
+
+<Card title="Tout rassembler" icon="star">
+- Un **modèle** fournit le tokeniseur de prompt CLIP, le VAE et un U-Net (où la prédiction du bruit a lieu à partir d'un prompt et d'un tenseur de bruit initial).
+- Un **planificateur de bruit** (par exemple `DPM++ 2M Karras`) planifie la soustraction du bruit de l'image latente au fil des étapes d'échantillonnage choisies. On soustrait généralement moins de bruit dans les étapes d'échantillonnage avancées.
+</Card>

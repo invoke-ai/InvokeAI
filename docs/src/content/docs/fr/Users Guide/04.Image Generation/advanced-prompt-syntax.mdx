@@ -1,0 +1,147 @@
+---
+title: Syntaxe avancée des prompts
+description: Contrôle fin des prompts — pondération d'attention, mélanges et conjonctions pour SD 1.5, SD 2.x et SDXL, et syntaxe avancée des prompts dynamiques pour les choix multiples, les poids, les variables et les commentaires.
+lastUpdated: 2026-10-28
+sidebar:
+  order: 3
+---
+
+La plupart des prompts se contentent de texte brut, éventuellement d'un [modèle de prompt](/users-guide/image-generation/prompting-guide/#prompt-templates) ou de quelques variantes de [prompt dynamique](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Cette page décrit la syntaxe pour un contrôle plus fin : donner plus ou moins de poids à certaines parties d'un prompt, mélanger des prompts et utiliser les formes avancées des prompts dynamiques.
+
+## Pondération d'attention
+
+La pondération d'attention fait compter certaines parties du prompt plus ou moins que le reste. Elle utilise la syntaxe Compel, qui s'applique à **SD 1.5, SD 2.x et SDXL**. Les familles de modèles plus récentes, dont FLUX, Z-Image, CogView4 et Qwen Image, ne l'utilisent pas : les symboles sont transmis au modèle comme du texte ordinaire.
+
+:::note[Note de compatibilité]
+  Si un prompt pondéré semble ignoré, vérifiez le modèle que vous utilisez. La syntaxe de cette section n'affecte que SD 1.5, SD 2.x et SDXL. Le champ de prompt colore les poids, les groupes et les embeddings uniquement lorsqu'un de ces modèles est sélectionné ; avec tout autre modèle, ou aucun, ils apparaissent en texte brut.
+:::
+
+| Syntaxe | Effet |
+|---|---|
+| `trees+` / `fog-` | Augmenter ou diminuer un seul mot |
+| `(golden hour light)+` | Pondérer une phrase |
+| `(cinematic lighting)1.25` | Utiliser un poids numérique exact |
+| `(portrait with (blue eyes)1.3)1.1` | Imbriquer des poids |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Mélanger des prompts |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Encoder des clauses séparément |
+| `colored pencil \(medium\)` | Utiliser des parenthèses littérales |
+
+### Pondérer avec `+` et `-`
+
+Ajoutez `+` pour augmenter l'influence, ou `-` pour la réduire.
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- Les mots isolés se pondèrent directement. Entourez de parenthèses les phrases de plusieurs mots.
+- Chaque `+` ou `-` supplémentaire se cumule, par paliers d'environ 10 %.
+- Une ou deux étapes suffisent généralement. Une pondération extrême peut écraser le reste du prompt.
+
+### Poids numériques
+
+Utilisez des poids numériques lorsque vous voulez un contrôle précis plutôt que des marqueurs plus ou moins répétés.
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` est neutre, les valeurs supérieures à `1` augmentent l'emphase, et les valeurs entre `0` et `1` la réduisent. Entourez la phrase pondérée de parenthèses.
+
+Les groupes peuvent être imbriqués, et les poids se combinent. Dans `(portrait with (blue eyes)1.3)1.1`, le groupe extérieur renforce toute la phrase, et `blue eyes` reçoit encore plus d'emphase.
+
+### Ajuster les poids au clavier
+
+Dans un champ de prompt, sélectionnez du texte et appuyez sur **Ctrl+Up** ou **Ctrl+Down** pour augmenter ou diminuer son attention. Sans sélection, le raccourci vise le mot sous le curseur. Sélectionner les parenthèses ou le poids d'un groupe cible son contenu. Le raccourci fonctionne tant qu'un modèle SD 1.5, SD 2.x ou SDXL est sélectionné ; avec tout autre modèle, les touches conservent leur comportement habituel d'édition de texte.
+
+- Une sélection à l'intérieur d'un groupe ne modifie que les mots sélectionnés. Une sélection qui franchit la limite d'un groupe modifie les mots sélectionnés des deux côtés.
+- Les poids symboliques avancent d'un cran `+` ou `-`. Les poids numériques changent de `0.1` d'attention effective, poids de groupe hérités compris.
+- La préférence d'attention numérique contrôle les nouveaux poids ; les poids de groupe existants conservent leur style.
+- Les contenus adjacents de même poids fusionnent, et le contenu ajusté reste sélectionné pour la frappe suivante.
+- Dans les fonctions de prompt, le raccourci ajuste les arguments du prompt et préserve les paramètres de la fonction. Utilisez **Ctrl+Z** pour annuler un changement de poids.
+
+### Mélanger avec `.blend()`
+
+Utilisez `.blend()` pour mêler le sens de deux prompts ou plus.
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+Fournissez un poids par prompt. Garder des poids dont la somme approche `1` rend le résultat plus facile à prévoir, et mettre chaque prompt entre guillemets est le plus sûr, surtout lorsqu'ils contiennent des virgules.
+
+### Combiner des clauses avec `.and()`
+
+Utilisez `.and()` lorsque vous voulez que des clauses de prompt distinctes soient encodées individuellement plutôt que comme une longue phrase séparée par des virgules.
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+Cela peut se comporter différemment de `red silk dress, studio portrait, soft rim light`. Si un prompt normal continue d'amalgamer les idées, `.and()` vaut la peine d'être testé.
+
+### Parenthèses littérales
+
+Les parenthèses non échappées sont traitées comme de la syntaxe de pondération. Pour inclure de vraies parenthèses dans le texte, échappez-les avec des barres obliques inverses :
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Syntaxe avancée des prompts dynamiques
+
+Ces ajouts à la syntaxe des [prompts dynamiques](/users-guide/image-generation/prompting-guide/#dynamic-prompts) offrent un contrôle plus fin sur la construction des variations.
+
+### Choisir plusieurs options
+
+Placez un nombre et `$$` au début d'un groupe pour en tirer plusieurs options différentes. Elles sont jointes par une virgule :
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+donne des prompts comme `portrait, rim light,fog` et `portrait, fog,rain`. Pour les joindre autrement, placez le séparateur entre deux `$$` :
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+donne des prompts comme `portrait, rim light and fog`. Une plage choisit un nombre variable d'options : `{1-3$$rim light|fog|rain}` en choisit une, deux ou trois.
+
+### Pondérer les options
+
+En mode **Random sample**, vous pouvez rendre certaines options plus probables que d'autres en plaçant un poids et `::` devant elles :
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+rend les ballons rouges les plus fréquents. Les poids sont ignorés en mode All combinations, où chaque option apparaît une fois.
+
+### Variables
+
+Une variable donne un nom à un groupe, ce qui vous permet de la définir une fois et de l'utiliser à plusieurs endroits. `${name={...}}` la définit et `${name}` l'utilise :
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+Chaque utilisation varie de son côté, comme un groupe écrit en toutes lettres : on obtient donc les quatre combinaisons, de `a red hat with a red scarf` à `a blue hat with a blue scarf`. Les variables sont surtout utiles pour les longues listes que vous répéteriez autrement ; pour les listes que vous utilisez dans de nombreux prompts, une [wildcard](/users-guide/image-generation/prompting-guide/#wildcards) est plus pratique.
+
+### Commentaires
+
+Les prompts dynamiques reconnaissent trois marqueurs de commentaire et retirent le commentaire du prompt :
+
+| Marqueur | Retire |
+|---|---|
+| `#` | Le reste de sa ligne |
+| `//` | Le reste de sa ligne |
+| `/* … */` | Tout ce qui se trouve entre les marqueurs |
+
+Il n'existe aucun moyen d'échapper ces marqueurs. `#` transforme n'importe quel prompt en prompt dynamique, donc `wall painted #ff0000` génère `wall painted` ; `//` et `/* */` n'agissent que dans un prompt dynamique pour d'autres raisons, par exemple s'il contient `{red|blue}`. Lorsqu'un marqueur supprimera du texte, un avertissement apparaît sous le prompt avec un bouton **Turn off dynamic prompts**.
+
+Pour conserver ces caractères comme texte ordinaire, désactivez les prompts dynamiques : désactivez **Use dynamic prompts** en haut de la fenêtre contextuelle **Dynamic**. Le prompt est alors utilisé exactement tel que saisi, avec les accolades, les `__wildcards__` et les marqueurs de commentaire laissés en place. Le réglage appartient au projet, et **Dynamic** affiche **Off** tant qu'il est désactivé.
