@@ -8,8 +8,15 @@ import { parseSequenceDocument } from './document';
 import { fitRegionToModel, regionMode, segmentFrameCounts } from './regions';
 import { FORMAT_24, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
-const LTX_LIKE: ModelFrameGrid = { fps: 24, frameGrid: { multiple: 8, offset: 1 }, maxFrames: 121 };
-const WAN_LIKE: ModelFrameGrid = { fps: 16, frameGrid: { multiple: 4, offset: 1 }, maxFrames: 81 };
+/** `multiple * k + offset` frames, at least one step, as the Video panel snaps LTX-2 (8k+1) and Wan (4k+1). */
+const gridOf = (fps: number, multiple: number, offset: number, maxFrames: number): ModelFrameGrid => ({
+  fps,
+  maxFrames,
+  snap: (frames) => Math.max(1, Math.round((frames - offset) / multiple)) * multiple + offset,
+});
+
+const LTX_LIKE = gridOf(24, 8, 1, 121);
+const WAN_LIKE = gridOf(16, 4, 1, 81);
 
 describe('regionMode', () => {
   const at = (...ticks: number[]) => ticks.map((tick, index) => makeKeyframe(`k${index}`, tick));
@@ -68,7 +75,7 @@ describe('fitRegionToModel', () => {
     expect(fitted.duration).toBe(9 * SECOND - cut);
   });
 
-  const LTX_LIKE_AT_16: ModelFrameGrid = { fps: 16, frameGrid: { multiple: 8, offset: 1 }, maxFrames: 81 };
+  const LTX_LIKE_AT_16: ModelFrameGrid = gridOf(16, 8, 1, 81);
 
   it('cuts a segment that is too long even when its frame count rounds down to the maximum', () => {
     // 126 frames at 24 fps (5.25 s) is 84 model frames, which round to 81; the maximum is 121 sequence frames.
@@ -93,7 +100,7 @@ describe('fitRegionToModel', () => {
 });
 
 describe('fitRegionToModel on the sequence grid', () => {
-  const LTX2: ModelFrameGrid = { fps: 24, frameGrid: { multiple: 8, offset: 1 }, maxFrames: 257 };
+  const LTX2: ModelFrameGrid = gridOf(24, 8, 1, 257);
   const rates: [string, FrameRate][] = [
     ['23.976', { den: 1001, num: 24000 }],
     ['15', { den: 1, num: 15 }],
@@ -138,7 +145,7 @@ describe('fitRegionToModel edge shapes', () => {
   });
 
   it('never shrinks a segment below one sequence frame', () => {
-    const tiny: ModelFrameGrid = { fps: 100, frameGrid: { multiple: 1, offset: 0 }, maxFrames: 1 };
+    const tiny: ModelFrameGrid = gridOf(100, 1, 0, 1);
     expect(fitRegionToModel(makeRegion('r', { duration: SECOND }), tiny, FPS_24).duration).toBe(30_000);
   });
 });
