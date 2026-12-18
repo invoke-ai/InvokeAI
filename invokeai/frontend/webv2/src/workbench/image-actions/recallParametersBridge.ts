@@ -279,6 +279,9 @@ interface EditorEnvironment {
   window: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }
 
+/** Optional request fields this tab applies; the backend refuses, rather than sends, a request using one it lacks. */
+const CANVAS_RECALL_FEATURES = ['control_layers'];
+
 /**
  * Registers this tab as an editor the backend can target with canvas recall requests: on every (re)connect and
  * whenever the tab gains or loses focus, so the backend can pick the one the user last worked in. A tab counts as
@@ -300,7 +303,7 @@ const registerEditor = (
     }
     focused = nextFocused;
     if (connected) {
-      hub.emit('register_editor', { focused, last_focused_at: lastFocusedAt });
+      hub.emit('register_editor', { features: CANVAS_RECALL_FEATURES, focused, last_focused_at: lastFocusedAt });
     }
   };
   const detachConnection = hub.onConnectionChange((status) => {

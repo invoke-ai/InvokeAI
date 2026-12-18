@@ -21,6 +21,13 @@ export {
   type GalleryCanvasImportDestination,
   type ImportGalleryImagesResult,
 } from './importGalleryImages';
+export {
+  adoptCanvasRecallControlMaps,
+  prepareCanvasRecallControlLayers,
+  type CanvasRecallControlDetectionDeps,
+  type CanvasRecallControlLayerInput,
+  type CanvasRecallControlRefusal,
+} from './recallControlLayers';
 export { getCanvasImportNotice, getSendAsControlNotice, type CanvasImportNotice } from './canvasImportNotice';
 export { createCanvasFromImages, type CreateCanvasFromImagesResult } from './createCanvasFromImages';
 export {

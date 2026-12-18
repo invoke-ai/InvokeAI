@@ -28,8 +28,14 @@ from invokeai.app.services.board_records.board_records_common import BoardChange
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.model_records import ModelRecordServiceBase
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.users.users_common import UserCreateRequest
+from invokeai.backend.model_manager.configs.controlnet import (
+    ControlNet_Diffusers_SD1_Config,
+    ControlNet_Diffusers_SDXL_Config,
+)
+from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, ModelSourceType
 from tests.app.routers.conftest import _PATCHED_API_DEPENDENCIES_MODULES
 from tests.fixtures.sqlite_database import sqlite_cursor
 
@@ -71,12 +77,16 @@ class Editor:
         monkeypatch.setattr(socket_io, "_canvas_recalls", {})
         monkeypatch.setattr(socket_io._sio, "emit", self._emit)
 
-    def register(self, sid: str, user_id: str = "system", focused: bool = True) -> None:
+    def register(
+        self, sid: str, user_id: str = "system", focused: bool = True, features: tuple[str, ...] = ("control_layers",)
+    ) -> None:
+        """Register a tab; `features=()` stands for a tab loaded before control layers were supported."""
         self._order += 1
         self.socket_io._socket_users[sid] = {
             "user_id": user_id,
             "is_admin": False,
             "editor": (focused, -1, self._order),
+            "editor_features": frozenset(features),
         }
 
     async def _emit(self, event: str, data: dict[str, Any], to: str) -> None:
@@ -91,6 +101,33 @@ class Editor:
 @pytest.fixture
 def editor(monkeypatch: Any) -> Editor:
     return Editor(app.state.socket_io, monkeypatch)
+
+
+@pytest.fixture
+def control_models(invoker: Invoker, mm2_record_store: ModelRecordServiceBase) -> ModelRecordServiceBase:
+    """The model store: the shared fixture's models (VAE `test2`, mains, LoRAs `test4` and `test5`) plus ControlNets
+    `canny-sd1`, `canny-sdxl` (both named `canny`), `depth-sd1` (named `depth`) and `depth-sdxl` (named `test5`, like a
+    LoRA)."""
+    for key, name, config in [
+        ("canny-sd1", "canny", ControlNet_Diffusers_SD1_Config),
+        ("canny-sdxl", "canny", ControlNet_Diffusers_SDXL_Config),
+        ("depth-sd1", "depth", ControlNet_Diffusers_SD1_Config),
+        ("depth-sdxl", "test5", ControlNet_Diffusers_SDXL_Config),
+    ]:
+        mm2_record_store.add_model(
+            config(
+                key=key,
+                path=f"/tmp/{key}",
+                name=name,
+                hash=key,
+                file_size=1,
+                source=f"author/{key}",
+                source_type=ModelSourceType.HFRepoID,
+                repo_variant=ModelRepoVariant.Default,
+            )
+        )
+    invoker.services.model_manager = SimpleNamespace(store=mm2_record_store)  # type: ignore[assignment]
+    return mm2_record_store
 
 
 def _save_record(invoker: Invoker, image_name: str, user_id: str = "system", width: int = 64, height: int = 64) -> None:
@@ -321,6 +358,148 @@ class TestPayload:
         ]
 
 
+# --- Control layers -----------------------------------------------------------------------------
+
+
+class TestControlLayers:
+    def test_control_layers_carry_their_resolved_model_and_leave_omitted_settings_to_the_tab(
+        self, invoker: Invoker, client: TestClient, editor: Editor, control_models: ModelRecordServiceBase
+    ) -> None:
+        image = _store_image(invoker, Image.new("RGB", (200, 100)))
+        editor.register("tab")
+        ids = ["raster", "by-key", "by-name", "lora"]
+        editor.replies(status="applied", layers_added=4, layer_ids=ids)
+        depth = {"type": "depth_anything_depth_estimation", "model_size": "small_v2"}
+
+        response = client.post(
+            RECALL,
+            json={
+                "mode": "replace",
+                "raster_layers": [{"image_name": image}],
+                "control_layers": [
+                    {"image_name": image, "model_key": "canny-sdxl"},
+                    {
+                        "image_name": image,
+                        "model_name": "depth",
+                        "x": 10,
+                        "y": -20,
+                        "width": 400,
+                        "name": "Depth",
+                        "weight": -0.5,
+                        "begin_step_percent": 0.1,
+                        "end_step_percent": 0.9,
+                        "filter": depth,
+                    },
+                    {"image_name": image, "model_name": "test4", "scale": 0.5, "end_step_percent": 0.4},
+                ],
+            },
+        )
+
+        assert (response.json()["status"], response.json()["layer_ids"]) == ("applied", ids)
+        size = {"image_name": image, "width": 200, "height": 100}
+        unset = {"name": None, "weight": None, "begin_step_percent": None, "end_step_percent": None, "filter": None}
+        assert _sent_payload(editor)["control_layers"] == [
+            {**size, **unset, "x": 0, "y": 0, "scale_x": 1.0, "scale_y": 1.0, "model_key": "canny-sdxl"},
+            {
+                **size,
+                "x": 10,
+                "y": -20,
+                "scale_x": 2.0,
+                "scale_y": 2.0,
+                "name": "Depth",
+                "model_key": "depth-sd1",
+                "weight": -0.5,
+                "begin_step_percent": 0.1,
+                "end_step_percent": 0.9,
+                "filter": depth,
+            },
+            {
+                **size,
+                **unset,
+                "x": 0,
+                "y": 0,
+                "scale_x": 0.5,
+                "scale_y": 0.5,
+                "model_key": "test_config_4",
+                "end_step_percent": 0.4,
+            },
+        ]
+
+    @pytest.mark.parametrize(
+        ("model", "detail"),
+        [
+            ({"model_key": "no-such-model"}, "not found"),
+            ({"model_key": "test_config_1"}, "not a control model"),
+            ({"model_key": "test_config_3"}, "not a control model"),
+            ({"model_name": "no such model"}, "No control model"),
+            ({"model_name": "test2"}, "No control model"),
+            ({"model_name": "canny"}, "model_key"),
+            ({"model_name": "test5"}, "model_key"),
+        ],
+        ids=[
+            "unknown-key",
+            "vae-key",
+            "main-key",
+            "unknown-name",
+            "vae-name",
+            "ambiguous-name",
+            "name-shared-with-lora",
+        ],
+    )
+    def test_a_model_that_is_not_exactly_one_control_model_is_refused(
+        self,
+        invoker: Invoker,
+        client: TestClient,
+        editor: Editor,
+        control_models: ModelRecordServiceBase,
+        mock_sqlite_database: Database,
+        model: dict[str, str],
+        detail: str,
+    ) -> None:
+        image = _store_image(invoker, Image.new("RGB", (8, 8)))
+        mask = _store_image(invoker, Image.new("L", (4, 4), 255))
+        before = _image_count(mock_sqlite_database)
+        editor.register("tab")
+
+        response = client.post(
+            RECALL,
+            json={
+                "inpaint_masks": [{"mask_image_name": mask, "mask_mode": "luminance"}],
+                "control_layers": [{"image_name": image, "model_key": "canny-sd1"}, {"image_name": image, **model}],
+            },
+        )
+
+        assert response.status_code == 422
+        assert detail in response.json()["detail"]
+        assert editor.sent == []
+        assert _image_count(mock_sqlite_database) == before
+
+    def test_a_tab_without_control_layer_support_is_sent_nothing_and_converted_masks_are_deleted(
+        self,
+        invoker: Invoker,
+        client: TestClient,
+        editor: Editor,
+        control_models: ModelRecordServiceBase,
+        mock_sqlite_database: Database,
+    ) -> None:
+        image = _store_image(invoker, Image.new("RGB", (8, 8)))
+        mask = _store_image(invoker, Image.new("L", (4, 4), 255))
+        before = _image_count(mock_sqlite_database)
+        editor.register("outdated", features=())
+
+        response = client.post(
+            RECALL,
+            json={
+                "inpaint_masks": [{"mask_image_name": mask, "mask_mode": "luminance"}],
+                "control_layers": [{"image_name": image, "model_key": "canny-sd1"}],
+            },
+        )
+
+        assert (response.json()["status"], response.json()["reason"]) == ("failed", "editor_outdated")
+        assert editor.sent == []
+        assert _image_count(mock_sqlite_database) == before
+
+
 # --- Masks --------------------------------------------------------------------------------------
 
 
@@ -456,6 +635,8 @@ class TestMaskCleanup:
             ({"status": "failed", "reason": "layers_locked"}, False),
             ({"status": "failed", "reason": "editor_busy"}, False),
             ({"status": "failed", "reason": "canvas_unavailable"}, False),
+            ({"status": "failed", "reason": "control_model_unsuitable"}, False),
+            ({"status": "failed", "reason": "filter_failed"}, False),
         ],
         ids=[
             "applied-keeps",
@@ -466,6 +647,8 @@ class TestMaskCleanup:
             "failed-locked-deletes",
             "failed-busy-deletes",
             "failed-canvas-unavailable-deletes",
+            "failed-control-model-deletes",
+            "failed-filter-deletes",
         ],
     )
     def test_a_converted_mask_is_kept_only_if_the_tab_may_have_used_it(
@@ -611,6 +794,31 @@ class TestValidation:
                 for color in ["e6194b", "#e6194", "#e6194bff", "#ggg000", "red", "#e6194b\n"]
             ),
             {"inpaint_masks": [{"mask_image_name": "m.png", "fill_color": "#e6194b"}]},
+            *(
+                {"control_layers": [{"image_name": "a.png", **fields}]}
+                for fields in [
+                    {},
+                    {"model_key": "k", "model_name": "n"},
+                    {"model_key": ""},
+                    {"model_key": "k", "weight": 2.5},
+                    {"model_key": "k", "weight": -1.5},
+                    {"model_key": "k", "begin_step_percent": -0.1},
+                    {"model_key": "k", "end_step_percent": 1.5},
+                    {"model_key": "k", "begin_step_percent": 0.5, "end_step_percent": 0.5},
+                    {"model_key": "k", "begin_step_percent": 0.8, "end_step_percent": 0.2},
+                    {"model_key": "k", "scale": 2, "width": 10},
+                    {"model_key": "k", "opacity": 0.5},
+                    {"model_key": "k", "filter": {"model_size": "small"}},
+                    {"model_key": "k", "filter": {"type": ""}},
+                    {"model_key": "k", "filter": {"type": 7}},
+                    {"model_key": "k", "filter": {"type": "x" * 65}},
+                    {"model_key": "k", "filter": {"type": "canny_edge_detection", "low_threshold": [1, 2]}},
+                    {"model_key": "k", "filter": {"type": "canny_edge_detection", "model": {"nested": {"a": 1}}}},
+                    {"model_key": "k", "filter": {"type": "canny_edge_detection", "text": "x" * 4096}},
+                    {"model_key": "k", "filter": "canny_edge_detection"},
+                ]
+            ),
+            {"control_layers": [{"image_name": "a.png", "model_key": "k"}] * 33},
         ],
         ids=[
             "scale-and-width",
@@ -630,6 +838,26 @@ class TestValidation:
             "fill-named",
             "fill-trailing-newline",
             "fill-on-inpaint-mask",
+            "control-without-model",
+            "control-with-key-and-name",
+            "control-empty-key",
+            "control-weight-too-high",
+            "control-weight-too-low",
+            "control-begin-negative",
+            "control-end-over-one",
+            "control-begin-equals-end",
+            "control-begin-after-end",
+            "control-scale-and-width",
+            "control-extra",
+            "filter-without-type",
+            "filter-empty-type",
+            "filter-type-not-a-string",
+            "filter-type-too-long",
+            "filter-list-setting",
+            "filter-nested-too-deep",
+            "filter-too-large",
+            "filter-not-an-object",
+            "too-many-control-layers",
         ],
     )
     def test_malformed_requests_are_refused(
@@ -664,8 +892,9 @@ class TestValidation:
         [
             lambda name: {"raster_layers": [{"image_name": name}]},
             lambda name: {"inpaint_masks": [{"mask_image_name": name, "mask_mode": "alpha"}]},
+            lambda name: {"control_layers": [{"image_name": name, "model_key": "canny-sd1"}]},
         ],
-        ids=["raster-layer", "alpha-mask"],
+        ids=["raster-layer", "alpha-mask", "control-layer"],
     )
     def test_an_image_whose_original_file_is_missing_is_a_404_before_anything_is_converted_or_sent(
         self,
@@ -673,6 +902,7 @@ class TestValidation:
         client: TestClient,
         editor: Editor,
         mock_sqlite_database: Database,
+        control_models: ModelRecordServiceBase,
         layer: Callable[[str], dict[str, Any]],
     ) -> None:
         convertible = _store_image(invoker, Image.new("L", (4, 4), 255))

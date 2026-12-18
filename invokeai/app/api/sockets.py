@@ -125,6 +125,11 @@ CANVAS_RECALL_LAYER_ID_MAX_LENGTH = 255
 # this is far above real use; it only bounds what a misbehaving caller can park on the loop.
 MAX_PENDING_CANVAS_RECALLS_PER_USER = 8
 
+# Canvas recall request fields an editor tab may declare it applies when it registers. A tab that does not declare
+# one is refused recalls that use it, rather than silently ignoring the field.
+CANVAS_RECALL_EDITOR_FEATURES = frozenset({"control_layers"})
+_MAX_REGISTERED_EDITOR_FEATURES = 16
+
 
 @dataclass(frozen=True)
 class CanvasRecallOutcome:
@@ -1005,8 +1010,16 @@ class SocketIO:
         sid = self.editor_target_sid(event.user_id)
         if sid is None:
             return CanvasRecallOutcome(status="no_editor")
+        if event.control_layers and "control_layers" not in self._socket_users[sid].get("editor_features", ()):
+            # Another tab may apply it, but the user is in this one: send nothing rather than edit elsewhere.
+            return CanvasRecallOutcome(status="failed", reason="editor_outdated")
         pending.sid = sid
-        pending.layers_requested = len(event.raster_layers) + len(event.regional_guidance) + len(event.inpaint_masks)
+        pending.layers_requested = (
+            len(event.raster_layers)
+            + len(event.regional_guidance)
+            + len(event.inpaint_masks)
+            + len(event.control_layers)
+        )
         pending.removals_requested = len(event.remove_layer_ids)
         try:
             await self._sio.emit(event.__event_name__, data=event.model_dump(mode="json"), to=sid)
@@ -1023,6 +1036,16 @@ class SocketIO:
         if not _is_epoch_ms(last_focused_at):
             last_focused_at = -1
         info["editor"] = (focused, last_focused_at, next(self._editor_order))
+        features = data.get("features") if isinstance(data, dict) else None
+        info["editor_features"] = (
+            frozenset(
+                feature
+                for feature in features[:_MAX_REGISTERED_EDITOR_FEATURES]
+                if isinstance(feature, str) and feature in CANVAS_RECALL_EDITOR_FEATURES
+            )
+            if isinstance(features, list)
+            else frozenset()
+        )
 
     async def _handle_unregister_editor(self, sid: str, data: Any = None) -> None:
         """The tab left the editor while keeping its socket: it is no longer a target, nor applying anything."""
@@ -1030,6 +1053,7 @@ class SocketIO:
         if info is None:
             return
         info.pop("editor", None)
+        info.pop("editor_features", None)
         self._abandon_canvas_recalls(sid, reason="editor_closed")
 
     async def _handle_canvas_recall_result(self, sid: str, data: Any = None) -> None:

@@ -13,6 +13,7 @@ export {
   isControlMapCurrent,
   needsControlDetection,
   restoreControlOriginal,
+  withDetectedMap,
 } from './document/controlDerivation';
 export {
   advanceMaskFillColors,

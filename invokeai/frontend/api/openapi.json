@@ -27589,6 +27589,295 @@
         "required": ["x", "y", "width", "height"],
         "title": "CanvasRecallBboxParameter"
       },
+      "CanvasRecallControlLayer": {
+        "description": "A gallery image a canvas recall adds as a control layer, with its control model and optional filter.",
+        "properties": {
+          "image_name": {
+            "description": "The name of the gallery image",
+            "title": "Image Name",
+            "type": "string"
+          },
+          "width": {
+            "description": "The image's native width in pixels",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "The image's native height in pixels",
+            "title": "Height",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Canvas x of the layer's top-left corner",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Canvas y of the layer's top-left corner",
+            "title": "Y",
+            "type": "integer"
+          },
+          "scale_x": {
+            "description": "Horizontal scale applied to the image",
+            "title": "Scale X",
+            "type": "number"
+          },
+          "scale_y": {
+            "description": "Vertical scale applied to the image",
+            "title": "Scale Y",
+            "type": "number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The layer's name, or null for the default",
+            "title": "Name"
+          },
+          "model_key": {
+            "description": "The key of the control model the layer uses",
+            "title": "Model Key",
+            "type": "string"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The control weight, or null for the kind's default",
+            "title": "Weight"
+          },
+          "begin_step_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where control begins, 0-1, or null for the kind's default",
+            "title": "Begin Step Percent"
+          },
+          "end_step_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where control ends, 0-1, or null for the kind's default",
+            "title": "End Step Percent"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The filter the tab runs on the image, `type` plus settings; null uses the image as the map",
+            "title": "Filter"
+          }
+        },
+        "required": ["image_name", "width", "height", "x", "y", "scale_x", "scale_y", "model_key"],
+        "title": "CanvasRecallControlLayer",
+        "type": "object"
+      },
+      "CanvasRecallControlLayerParameter": {
+        "properties": {
+          "image_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Image Name",
+            "description": "The name of a gallery image"
+          },
+          "x": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "X",
+            "description": "Canvas x of the layer's top-left corner",
+            "default": 0
+          },
+          "y": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Y",
+            "description": "Canvas y of the layer's top-left corner",
+            "default": 0
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 16384.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width",
+            "description": "Display width; alone, it scales the image keeping its aspect ratio"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 16384.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height",
+            "description": "Display height; alone, it scales the image keeping its aspect ratio"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 16.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale",
+            "description": "Uniform scale factor; excludes width and height"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The layer's name"
+          },
+          "model_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Key",
+            "description": "The control model's key; give either this or `model_name`"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name",
+            "description": "The control model's name; give either this or `model_key`. Must name exactly one control model"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 2.0,
+                "minimum": -1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight",
+            "description": "The control weight; omitted takes the default of the model's control kind"
+          },
+          "begin_step_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Begin Step Percent",
+            "description": "Where control begins, 0-1; omitted takes the default of the model's control kind"
+          },
+          "end_step_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Step Percent",
+            "description": "Where control ends, 0-1; omitted takes the default of the model's control kind"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter",
+            "description": "A filter the editor runs on the image, which then stays the layer's original: `type` names the filter, other keys override its settings. Omitted or null uses the image as the control map as it is",
+            "examples": [
+              {
+                "model_size": "small_v2",
+                "type": "depth_anything_depth_estimation"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["image_name"],
+        "title": "CanvasRecallControlLayerParameter"
+      },
       "CanvasRecallInpaintMask": {
         "description": "An inpaint mask a canvas recall adds, from an alpha mask image.",
         "properties": {
@@ -28113,6 +28402,15 @@
             "title": "Inpaint Masks",
             "description": "Inpaint masks to add"
           },
+          "control_layers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallControlLayerParameter"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Control Layers",
+            "description": "Control layers to add, bottom to top. The editor checks each model against the project's main model and runs any filter before it changes the canvas"
+          },
           "remove_layer_ids": {
             "items": {
               "type": "string",
@@ -28230,6 +28528,14 @@
             "title": "Inpaint Masks",
             "type": "array"
           },
+          "control_layers": {
+            "description": "Control layers to add; only tabs registered with `control_layers` get any",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallControlLayer"
+            },
+            "title": "Control Layers",
+            "type": "array"
+          },
           "remove_layer_ids": {
             "description": "Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped",
             "items": {
@@ -28253,6 +28559,7 @@
           "raster_layers",
           "regional_guidance",
           "inpaint_masks",
+          "control_layers",
           "remove_layer_ids"
         ],
         "title": "CanvasRecallRequestedEvent",
@@ -28306,7 +28613,7 @@
             },
             "type": "array",
             "title": "Layer Ids",
-            "description": "When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks). Empty otherwise"
+            "description": "When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks, control layers). Empty otherwise"
           },
           "layers_removed": {
             "type": "integer",

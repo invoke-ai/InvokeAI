@@ -1,4 +1,5 @@
 import type { SocketHub } from '@platform/transport/socketHub';
+import type { CanvasRecallControlDetectionDeps } from '@workbench/canvas-operations/api';
 import type { WorkbenchState } from '@workbench/projectContracts';
 import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
 import type { WorkbenchCommands } from '@workbench/workbenchStore';
@@ -7,11 +8,17 @@ import type { TFunction } from 'i18next';
 import { ensureGalleryBoardDestinations } from '@features/gallery/queries';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
-import { getDocumentLeaves, nextMaskFillColor } from '@workbench/canvas-engine/api';
+import {
+  getDocumentLeaves,
+  isControlMapCurrent,
+  needsControlDetection,
+  nextMaskFillColor,
+} from '@workbench/canvas-engine/api';
 import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { getOrCreateEngine, releaseEngine } from '@workbench/canvas-operations/engineRegistry';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
+import { CONTROL_ADAPTER_DEFAULTS } from '@workbench/controlAdapters';
 import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { runNotificationUndo } from '@workbench/shell/notifications/undoRegistry';
 import { getProjectWidgetValues } from '@workbench/widgetState';
@@ -26,24 +33,32 @@ import {
 } from './canvasRecallRequestRuntime';
 
 const listedBoards = vi.hoisted(() => ({ ids: ['board-7'] }));
+const installedModels = vi.hoisted(() => ({ models: [] as Record<string, unknown>[] }));
 
 vi.mock('@platform/transport/http', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  // The board listing, from what the server holds at the time; other reads (Uncategorized totals) find nothing.
-  apiFetchJson: (path: string) =>
-    Promise.resolve(
-      path.startsWith('/api/v1/boards/')
-        ? listedBoards.ids.map((id) => ({
-            archived: false,
-            asset_count: 0,
-            board_id: id,
-            board_name: id,
-            cover_image_name: null,
-            image_count: 0,
-            video_count: 0,
-          }))
-        : { total: 0 }
-    ),
+  // What the server holds at the time: boards, installed models and the capability table; other reads (Uncategorized
+  // totals, missing models) find nothing.
+  apiFetchJson: async (path: string) => {
+    if (path.startsWith('/api/v1/boards/')) {
+      return listedBoards.ids.map((id) => ({
+        archived: false,
+        asset_count: 0,
+        board_id: id,
+        board_name: id,
+        cover_image_name: null,
+        image_count: 0,
+        video_count: 0,
+      }));
+    }
+    if (path === '/api/v2/models/') {
+      return { models: installedModels.models };
+    }
+    if (path === '/api/v2/models/capabilities') {
+      return (await import('@features/models/core/architectureCapabilities.testing')).architectureCapabilitiesFixture;
+    }
+    return { total: 0 };
+  },
 }));
 
 type SocketHandler = (payload: never) => void;
@@ -78,6 +93,48 @@ const placement = (imageName: string, x: number, y: number, name: string | null 
 
 const rasterLayer = (name: string) => ({ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 });
 
+const MAIN_XL = { base: 'sdxl', key: 'main-xl', name: 'Main XL', type: 'main' };
+const MAIN_Z = { base: 'z-image', key: 'main-z', name: 'Main Z', type: 'main' };
+const CONTROL_MODELS = [
+  { base: 'sdxl', key: 'canny-xl', name: 'Canny XL', type: 'controlnet' },
+  { base: 'sdxl', key: 'sketch-xl', name: 'Sketch XL', type: 't2i_adapter' },
+  { base: 'sd-1', key: 'canny-sd1', name: 'Canny SD1', type: 'controlnet' },
+  { base: 'sdxl', key: 'vae-xl', name: 'VAE XL', type: 'vae' },
+  { base: 'z-image', key: 'union-z', name: 'Union Z', type: 'controlnet' },
+];
+
+const controlLayer = (modelKey: string, overrides: Record<string, unknown> = {}) => ({
+  ...placement('pose.png', 8, 16),
+  begin_step_percent: null,
+  end_step_percent: null,
+  filter: null,
+  model_key: modelKey,
+  scale_x: 1,
+  scale_y: 1,
+  weight: null,
+  ...overrides,
+});
+
+const DEPTH_FILTER = { model_size: 'small', type: 'depth_anything_depth_estimation' };
+
+/** Filters as the backend would, answering with a map named after the request's image. */
+const stubDetection = (run: () => Promise<void> = () => Promise.resolve()) => {
+  const runs: { graph: unknown; signal?: AbortSignal }[] = [];
+  const durable: string[] = [];
+  const deps: CanvasRecallControlDetectionDeps = {
+    makeDurable: (imageName) => {
+      durable.push(imageName);
+      return Promise.resolve();
+    },
+    runFilterGraph: async ({ graph, signal }) => {
+      runs.push({ graph, signal });
+      await run();
+      return { height: 64, imageName: `map-${String(runs.length)}.png`, width: 128 };
+    },
+  };
+  return { deps, durable, runs };
+};
+
 /** A run still going for the canvas as it is in `state`; a replacement would stop it. */
 const withCanvasRun = (state: WorkbenchState): WorkbenchState => {
   const project = state.projects[0]!;
@@ -103,12 +160,15 @@ const withCanvasRun = (state: WorkbenchState): WorkbenchState => {
 };
 
 const setup = ({
+  controlDetection,
   engineWaitMs = 0,
   loadLayoutPresetWidgets = () => Promise.resolve(),
   state = createInitialWorkbenchState(),
   withCommands = (commands) => commands,
   withEngine = false,
 }: {
+  /** Runs control filters in place of the backend queue. */
+  controlDetection?: CanvasRecallControlDetectionDeps;
   engineWaitMs?: number;
   loadLayoutPresetWidgets?: () => Promise<unknown>;
   /** Two Workbenches built from one state hold the same project id. */
@@ -154,6 +214,7 @@ const setup = ({
   const engine = withEngine ? mountEngine() : null;
   const runtime = createCanvasRecallRequestRuntime({
     commands,
+    controlDetection,
     engineWaitMs,
     getSessionUserId: () => 'owner',
     hub,
@@ -173,10 +234,13 @@ const setup = ({
     await vi.waitFor(() => expect(results).toHaveLength(answers));
   };
   const project = () => store.queries.getProject(projectId)!;
-  const layerNames = (stack: 'raster' | 'regional_guidance' | 'inpaint_mask') =>
+  const layerNames = (stack: 'raster' | 'regional_guidance' | 'inpaint_mask' | 'control') =>
     project().canvas.document.stacks[stack].map((node) => node.name);
+  /** Picks the main model as the generate widget would. */
+  const selectMain = (model: Record<string, unknown>) =>
+    store.commands.widgets.patchValues('generate', { model }, projectId);
 
-  return { deliver, engine, layerNames, mountEngine, project, projectId, results, runtime, send, store };
+  return { deliver, engine, layerNames, mountEngine, project, projectId, results, runtime, selectMain, send, store };
 };
 
 /** A Workbench state whose canvas holds `names` (bottom to top), recalled by another Workbench whose Canvas closed. */
@@ -285,6 +349,7 @@ describe('createCanvasRecallRequestRuntime', () => {
     accountLifecycle.invalidate();
     queryClient.clear();
     listedBoards.ids = ['board-7'];
+    installedModels.models = [];
     vi.unstubAllGlobals();
   });
 
@@ -1039,5 +1104,378 @@ describe('createCanvasRecallRequestRuntime', () => {
     });
     expect(results).toHaveLength(1);
     expect(project().canvas.document).toBe(before);
+  });
+
+  describe('control layers', () => {
+    const controlLeaf = (project: ReturnType<typeof setup>['project'], id: string) => {
+      const layer = getDocumentLeaves(project().canvas.document).find((leaf) => leaf.id === id);
+      if (layer?.type !== 'control') {
+        throw new Error(`${id} is no control layer`);
+      }
+      return layer;
+    };
+
+    it('appends control layers last, each of its model’s kind with its defaults or the requested values', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection();
+      const { engine, project, results, runtime, selectMain, send } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      selectMain(MAIN_XL);
+      const before = project().canvas.document;
+
+      await send(
+        request({
+          control_layers: [
+            controlLayer('canny-xl', { name: 'Edges', scale_x: 2, scale_y: 0.5 }),
+            controlLayer('sketch-xl', { begin_step_percent: 0.1, end_step_percent: 0.8, weight: 0.5 }),
+          ],
+          inpaint_masks: [placement('mask.png', 0, 0, 'Hole')],
+          raster_layers: [rasterLayer('Base')],
+        })
+      );
+
+      expect(results).toEqual([
+        {
+          layer_ids: expect.any(Array),
+          layers_added: 4,
+          layers_removed: 0,
+          reason: null,
+          request_id: 'request-1',
+          status: 'applied',
+        },
+      ]);
+      const [base, hole, edges, sketch] = (results[0] as { layer_ids: string[] }).layer_ids;
+      const leaves = getDocumentLeaves(project().canvas.document);
+      expect([base, hole].map((id) => leaves.find((layer) => layer.id === id)?.name)).toEqual(['Base', 'Hole']);
+      const edgesLayer = controlLeaf(project, edges!);
+      expect(edgesLayer).toMatchObject({
+        adapter: { ...CONTROL_ADAPTER_DEFAULTS.controlnet, model: 'canny-xl' },
+        name: 'Edges',
+        source: { image: { height: 64, imageName: 'pose.png', width: 128 }, type: 'image' },
+        transform: { rotation: 0, scaleX: 2, scaleY: 0.5, x: 8, y: 16 },
+      });
+      // Without a filter the image is the map as is: an untyped layer with nothing to detect.
+      expect(edgesLayer.controlType).toBeUndefined();
+      expect(edgesLayer.original).toBeUndefined();
+      expect(needsControlDetection(edgesLayer)).toBe(false);
+      expect(controlLeaf(project, sketch!).adapter).toEqual({
+        ...CONTROL_ADAPTER_DEFAULTS.t2i_adapter,
+        beginEndStepPct: [0.1, 0.8],
+        model: 'sketch-xl',
+        weight: 0.5,
+      });
+      expect(detection.runs).toHaveLength(0);
+      expect(engine!.history.getEntries().past).toEqual(['widgets.canvas.externalRecall.layersStep']);
+
+      await engine!.history.undo();
+      expect(project().canvas.document.stacks).toEqual(before.stacks);
+      runtime.dispose();
+    });
+
+    it('filters before committing, landing the layer as a hand-filtered one in the additions’ undo step', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection();
+      const { engine, project, results, runtime, selectMain, send } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      selectMain(MAIN_XL);
+      await send(request({ control_layers: [controlLayer('canny-xl', { name: 'Old control' })], request_id: 'old' }));
+      const [old] = (results[0] as { layer_ids: string[] }).layer_ids;
+      const before = project().canvas.document;
+
+      await send(
+        request({
+          control_layers: [controlLayer('canny-xl', { filter: DEPTH_FILTER })],
+          raster_layers: [rasterLayer('Base')],
+          remove_layer_ids: [old],
+        })
+      );
+
+      expect(results.at(-1)).toEqual(
+        expect.objectContaining({ layers_added: 2, layers_removed: 1, reason: null, status: 'applied' })
+      );
+      const [, depth] = (results.at(-1) as { layer_ids: string[] }).layer_ids;
+      expect(detection.runs).toHaveLength(1);
+      expect(JSON.stringify(detection.runs[0]!.graph)).toContain('pose.png');
+      expect(detection.durable).toEqual(['map-1.png']);
+      const layer = controlLeaf(project, depth!);
+      const detected = { settings: { model_size: 'small' }, type: 'depth_anything_depth_estimation' };
+      expect(layer).toMatchObject({
+        controlType: 'depth',
+        detection: detected,
+        filter: detected,
+        original: { image: { height: 64, imageName: 'pose.png', width: 128 }, type: 'image' },
+        source: { bitmap: { imageName: 'map-1.png' }, type: 'paint' },
+        transform: { scaleX: 1, scaleY: 1, x: 8, y: 16 },
+      });
+      expect(layer.name).toContain('widgets.layers.control.types.depth');
+      // The canvas never runs the filter again, yet a new choice of filter re-runs it on the kept original.
+      expect(isControlMapCurrent(layer)).toBe(true);
+      expect(needsControlDetection(layer)).toBe(false);
+      expect(needsControlDetection({ ...layer, detection: { settings: {}, type: 'normal_map' } })).toBe(true);
+      expect(getDocumentLeaves(project().canvas.document).some((leaf) => leaf.id === old)).toBe(false);
+      expect(engine!.history.getEntries().past).toEqual([
+        'widgets.canvas.externalRecall.layersStep',
+        'widgets.canvas.externalRecall.layersStep',
+      ]);
+
+      await engine!.history.undo();
+      expect(project().canvas.document.stacks).toEqual(before.stacks);
+      runtime.dispose();
+    });
+
+    it('replaces the canvas with filtered control layers', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection();
+      const { layerNames, project, results, runtime, selectMain, send } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      selectMain(MAIN_XL);
+      await send(request({ raster_layers: [rasterLayer('Old')] }));
+
+      await send(
+        request({
+          control_layers: [controlLayer('canny-xl', { filter: DEPTH_FILTER, name: 'Depth' })],
+          mode: 'replace',
+          raster_layers: [rasterLayer('New')],
+          request_id: 'replace',
+        })
+      );
+
+      expect(results.at(-1)).toEqual(expect.objectContaining({ layers_added: 2, status: 'applied' }));
+      expect(layerNames('raster')).toEqual(['New']);
+      expect(layerNames('control')).toEqual(['Depth']);
+      const [, depth] = (results.at(-1) as { layer_ids: string[] }).layer_ids;
+      expect(controlLeaf(project, depth!)).toMatchObject({
+        controlType: 'depth',
+        source: { bitmap: { imageName: 'map-1.png' }, type: 'paint' },
+      });
+      expect(detection.durable).toEqual(['map-1.png']);
+      runtime.dispose();
+    });
+
+    it('fetches the model list again for a model installed since it was read', async () => {
+      installedModels.models = [MAIN_XL, CONTROL_MODELS[0]!];
+      const { project, results, runtime, selectMain, send } = setup({ withEngine: true });
+      selectMain(MAIN_XL);
+      await send(request({ control_layers: [controlLayer('canny-xl')] }));
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+
+      await send(request({ control_layers: [controlLayer('sketch-xl')], request_id: 'installed' }));
+
+      expect(results.at(-1)).toEqual(expect.objectContaining({ request_id: 'installed', status: 'applied' }));
+      const [sketch] = (results.at(-1) as { layer_ids: string[] }).layer_ids;
+      expect(controlLeaf(project, sketch!).adapter.model).toBe('sketch-xl');
+      runtime.dispose();
+    });
+
+    it.each([
+      ['a model not installed', MAIN_XL, controlLayer('gone'), 'control_model_unsuitable'],
+      ['a model of another base', MAIN_XL, controlLayer('canny-sd1'), 'control_model_unsuitable'],
+      ['a model that is no control adapter', MAIN_XL, controlLayer('vae-xl'), 'control_model_unsuitable'],
+      ['no main model', null, controlLayer('canny-xl'), 'control_model_unsuitable'],
+      [
+        'a weight below its kind’s floor',
+        MAIN_Z,
+        controlLayer('union-z', { weight: -0.5 }),
+        'invalid_control_settings',
+      ],
+      [
+        'a lone begin past the default end',
+        MAIN_XL,
+        controlLayer('canny-xl', { begin_step_percent: 1 }),
+        'invalid_control_settings',
+      ],
+      ['an unknown filter', MAIN_XL, controlLayer('canny-xl', { filter: { type: 'nope' } }), 'invalid_filter'],
+      [
+        'a filter setting out of its options',
+        MAIN_XL,
+        controlLayer('canny-xl', { filter: { ...DEPTH_FILTER, model_size: 'huge' } }),
+        'invalid_filter',
+      ],
+      [
+        'a filter setting the filter lacks',
+        MAIN_XL,
+        controlLayer('canny-xl', { filter: { ...DEPTH_FILTER, strength: 1 } }),
+        'invalid_filter',
+      ],
+    ])('refuses %s before changing the layout or canvas', async (_case, main, entry, reason) => {
+      installedModels.models = [MAIN_XL, MAIN_Z, ...CONTROL_MODELS];
+      const detection = stubDetection();
+      const { project, results, runtime, selectMain, send } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      if (main) {
+        selectMain(main);
+      }
+      const before = project();
+
+      await send(
+        request({
+          control_layers: [entry, controlLayer('canny-xl', { filter: DEPTH_FILTER })],
+          layout_edit: true,
+          raster_layers: [rasterLayer('Base')],
+        })
+      );
+
+      expect(results).toEqual([{ reason, request_id: 'request-1', status: 'failed' }]);
+      expect(project().canvas.document).toBe(before.canvas.document);
+      expect(project().layout.presetId).toBe(before.layout.presetId);
+      expect(detection.runs).toHaveLength(0);
+      runtime.dispose();
+    });
+
+    it('fails a request whose filter fails, leaving the canvas and adopting no map', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection(() => Promise.reject(new Error('out of memory')));
+      const { project, results, runtime, selectMain, send } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      selectMain(MAIN_XL);
+      const before = project().canvas.document;
+
+      await send(
+        request({
+          control_layers: [controlLayer('canny-xl', { filter: DEPTH_FILTER })],
+          raster_layers: [rasterLayer('Base')],
+        })
+      );
+
+      expect(results).toEqual([{ reason: 'filter_failed', request_id: 'request-1', status: 'failed' }]);
+      expect(project().canvas.document).toBe(before);
+      expect(detection.durable).toEqual([]);
+      runtime.dispose();
+    });
+
+    it('stops the other filters once one fails', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const signals: (AbortSignal | undefined)[] = [];
+      const controlDetection: CanvasRecallControlDetectionDeps = {
+        makeDurable: () => Promise.resolve(),
+        runFilterGraph: ({ signal }) => {
+          signals.push(signal);
+          return signals.length === 1
+            ? new Promise((_resolve, reject) => {
+                setTimeout(() => reject(new Error('out of memory')), 0);
+              })
+            : new Promise(() => {});
+        },
+      };
+      const { results, runtime, selectMain, send } = setup({ controlDetection, withEngine: true });
+      selectMain(MAIN_XL);
+
+      await send(
+        request({
+          control_layers: [
+            controlLayer('canny-xl', { filter: DEPTH_FILTER }),
+            controlLayer('canny-xl', { filter: DEPTH_FILTER }),
+          ],
+        })
+      );
+
+      expect(results).toEqual([{ reason: 'filter_failed', request_id: 'request-1', status: 'failed' }]);
+      expect(signals).toHaveLength(2);
+      expect(signals[1]?.aborted).toBe(true);
+      runtime.dispose();
+    });
+
+    it('adopts no map when the canvas refuses the filtered request', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection();
+      const { project, projectId, results, runtime, selectMain, send, store } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      selectMain(MAIN_XL);
+      await send(request({ raster_layers: [rasterLayer('Locked')] }));
+      const [locked] = (results[0] as { layer_ids: string[] }).layer_ids;
+      store.commands.canvas.apply(projectId, {
+        enabledUpdates: [],
+        lockedUpdates: [{ id: locked!, isLocked: true }],
+        type: 'applyCanvasLayerStackMutation',
+      });
+      const before = project().canvas.document;
+
+      await send(
+        request({
+          control_layers: [controlLayer('canny-xl', { filter: DEPTH_FILTER })],
+          remove_layer_ids: [locked],
+          request_id: 'locked',
+        })
+      );
+
+      expect(results.at(-1)).toEqual({ reason: 'layers_locked', request_id: 'locked', status: 'failed' });
+      expect(detection.runs).toHaveLength(1);
+      expect(project().canvas.document).toBe(before);
+      expect(detection.durable).toEqual([]);
+      runtime.dispose();
+    });
+
+    it('keeps a filtered layer applied when adopting its map fails afterwards', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection();
+      const controlDetection: CanvasRecallControlDetectionDeps = {
+        ...detection.deps,
+        makeDurable: () => Promise.reject(new Error('offline')),
+      };
+      const { project, results, runtime, selectMain, send } = setup({ controlDetection, withEngine: true });
+      selectMain(MAIN_XL);
+
+      await send(request({ control_layers: [controlLayer('canny-xl', { filter: DEPTH_FILTER })] }));
+
+      expect(results).toEqual([
+        expect.objectContaining({ layers_added: 1, reason: 'post_commit_error', status: 'applied' }),
+      ]);
+      const [depth] = (results[0] as { layer_ids: string[] }).layer_ids;
+      expect(controlLeaf(project, depth!).source).toMatchObject({ bitmap: { imageName: 'map-1.png' } });
+      runtime.dispose();
+    });
+
+    it('stops a filter still running when it closes, and leaves the canvas alone', async () => {
+      installedModels.models = [MAIN_XL, ...CONTROL_MODELS];
+      const detection = stubDetection(() => new Promise<void>(() => {}));
+      const { deliver, project, results, runtime, selectMain } = setup({
+        controlDetection: detection.deps,
+        withEngine: true,
+      });
+      selectMain(MAIN_XL);
+      const before = project().canvas.document;
+
+      deliver(request({ control_layers: [controlLayer('canny-xl', { filter: DEPTH_FILTER })] }));
+      await vi.waitFor(() => expect(detection.runs).toHaveLength(1));
+      runtime.dispose();
+
+      expect(results).toEqual([{ reason: 'error', request_id: 'request-1', status: 'failed' }]);
+      expect(detection.runs[0]!.signal?.aborted).toBe(true);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect(results).toHaveLength(1);
+      expect(project().canvas.document).toBe(before);
+      expect(detection.durable).toEqual([]);
+    });
+
+    it.each([
+      ['without a model', { model_key: undefined }],
+      ['with an empty model key', { model_key: '' }],
+      ['with a filter lacking its type', { filter: { model_size: 'small' } }],
+      ['with a weight that is no number', { weight: '1' }],
+      ['without a scale', { scale_x: undefined }],
+    ])('refuses a control layer %s as an invalid payload', async (_case, overrides) => {
+      const { project, results, runtime, send } = setup({ withEngine: true });
+      const before = project().canvas.document;
+
+      await send(request({ control_layers: [controlLayer('canny-xl', overrides)] }));
+
+      expect(results).toEqual([{ reason: 'invalid_payload', request_id: 'request-1', status: 'failed' }]);
+      expect(project().canvas.document).toBe(before);
+      runtime.dispose();
+    });
   });
 });

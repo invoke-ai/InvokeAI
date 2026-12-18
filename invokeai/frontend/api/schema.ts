@@ -8998,6 +8998,160 @@ export type components = {
             height: number;
         };
         /**
+         * CanvasRecallControlLayer
+         * @description A gallery image a canvas recall adds as a control layer, with its control model and optional filter.
+         */
+        CanvasRecallControlLayer: {
+            /**
+             * Image Name
+             * @description The name of the gallery image
+             */
+            image_name: string;
+            /**
+             * Width
+             * @description The image's native width in pixels
+             */
+            width: number;
+            /**
+             * Height
+             * @description The image's native height in pixels
+             */
+            height: number;
+            /**
+             * X
+             * @description Canvas x of the layer's top-left corner
+             */
+            x: number;
+            /**
+             * Y
+             * @description Canvas y of the layer's top-left corner
+             */
+            y: number;
+            /**
+             * Scale X
+             * @description Horizontal scale applied to the image
+             */
+            scale_x: number;
+            /**
+             * Scale Y
+             * @description Vertical scale applied to the image
+             */
+            scale_y: number;
+            /**
+             * Name
+             * @description The layer's name, or null for the default
+             * @default null
+             */
+            name?: string | null;
+            /**
+             * Model Key
+             * @description The key of the control model the layer uses
+             */
+            model_key: string;
+            /**
+             * Weight
+             * @description The control weight, or null for the kind's default
+             * @default null
+             */
+            weight?: number | null;
+            /**
+             * Begin Step Percent
+             * @description Where control begins, 0-1, or null for the kind's default
+             * @default null
+             */
+            begin_step_percent?: number | null;
+            /**
+             * End Step Percent
+             * @description Where control ends, 0-1, or null for the kind's default
+             * @default null
+             */
+            end_step_percent?: number | null;
+            /**
+             * Filter
+             * @description The filter the tab runs on the image, `type` plus settings; null uses the image as the map
+             * @default null
+             */
+            filter?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CanvasRecallControlLayerParameter */
+        CanvasRecallControlLayerParameter: {
+            /**
+             * Image Name
+             * @description The name of a gallery image
+             */
+            image_name: string;
+            /**
+             * X
+             * @description Canvas x of the layer's top-left corner
+             * @default 0
+             */
+            x?: number;
+            /**
+             * Y
+             * @description Canvas y of the layer's top-left corner
+             * @default 0
+             */
+            y?: number;
+            /**
+             * Width
+             * @description Display width; alone, it scales the image keeping its aspect ratio
+             */
+            width?: number | null;
+            /**
+             * Height
+             * @description Display height; alone, it scales the image keeping its aspect ratio
+             */
+            height?: number | null;
+            /**
+             * Scale
+             * @description Uniform scale factor; excludes width and height
+             */
+            scale?: number | null;
+            /**
+             * Name
+             * @description The layer's name
+             */
+            name?: string | null;
+            /**
+             * Model Key
+             * @description The control model's key; give either this or `model_name`
+             */
+            model_key?: string | null;
+            /**
+             * Model Name
+             * @description The control model's name; give either this or `model_key`. Must name exactly one control model
+             */
+            model_name?: string | null;
+            /**
+             * Weight
+             * @description The control weight; omitted takes the default of the model's control kind
+             */
+            weight?: number | null;
+            /**
+             * Begin Step Percent
+             * @description Where control begins, 0-1; omitted takes the default of the model's control kind
+             */
+            begin_step_percent?: number | null;
+            /**
+             * End Step Percent
+             * @description Where control ends, 0-1; omitted takes the default of the model's control kind
+             */
+            end_step_percent?: number | null;
+            /**
+             * Filter
+             * @description A filter the editor runs on the image, which then stays the layer's original: `type` names the filter, other keys override its settings. Omitted or null uses the image as the control map as it is
+             * @example {
+             *       "model_size": "small_v2",
+             *       "type": "depth_anything_depth_estimation"
+             *     }
+             */
+            filter?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
          * CanvasRecallInpaintMask
          * @description An inpaint mask a canvas recall adds, from an alpha mask image.
          */
@@ -9323,6 +9477,11 @@ export type components = {
              */
             inpaint_masks?: components["schemas"]["CanvasRecallInpaintMaskParameter"][];
             /**
+             * Control Layers
+             * @description Control layers to add, bottom to top. The editor checks each model against the project's main model and runs any filter before it changes the canvas
+             */
+            control_layers?: components["schemas"]["CanvasRecallControlLayerParameter"][];
+            /**
              * Remove Layer Ids
              * @description Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall
              */
@@ -9404,6 +9563,11 @@ export type components = {
              */
             inpaint_masks: components["schemas"]["CanvasRecallInpaintMask"][];
             /**
+             * Control Layers
+             * @description Control layers to add; only tabs registered with `control_layers` get any
+             */
+            control_layers: components["schemas"]["CanvasRecallControlLayer"][];
+            /**
              * Remove Layer Ids
              * @description Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped
              */
@@ -9439,7 +9603,7 @@ export type components = {
             layers_added?: number | null;
             /**
              * Layer Ids
-             * @description When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks). Empty otherwise
+             * @description When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks, control layers). Empty otherwise
              */
             layer_ids?: string[];
             /**

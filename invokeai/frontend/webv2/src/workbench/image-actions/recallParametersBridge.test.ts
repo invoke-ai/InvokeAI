@@ -319,7 +319,7 @@ describe('attachCanvasRecallRequestRuntime', () => {
     bridge.dispose();
 
     expect(emit.mock.calls).toEqual([
-      ['register_editor', { focused: false, last_focused_at: null }],
+      ['register_editor', { features: ['control_layers'], focused: false, last_focused_at: null }],
       ['canvas_recall_result', { reason: 'error', request_id: 'request-1', status: 'failed' }],
       ['unregister_editor'],
     ]);
@@ -334,27 +334,47 @@ describe('attachCanvasRecallRequestRuntime', () => {
     expect(emit).not.toHaveBeenCalled();
 
     setStatus('connected');
-    expect(emit).toHaveBeenLastCalledWith('register_editor', { focused: true, last_focused_at: 100 });
+    expect(emit).toHaveBeenLastCalledWith('register_editor', {
+      features: ['control_layers'],
+      focused: true,
+      last_focused_at: 100,
+    });
 
     clock.now = 200;
     tab.hasFocus = () => false;
     page.dispatchEvent(new Event('blur'));
-    expect(emit).toHaveBeenLastCalledWith('register_editor', { focused: false, last_focused_at: 100 });
+    expect(emit).toHaveBeenLastCalledWith('register_editor', {
+      features: ['control_layers'],
+      focused: false,
+      last_focused_at: 100,
+    });
 
     clock.now = 300;
     tab.hasFocus = () => true;
     page.dispatchEvent(new Event('focus'));
-    expect(emit).toHaveBeenLastCalledWith('register_editor', { focused: true, last_focused_at: 300 });
+    expect(emit).toHaveBeenLastCalledWith('register_editor', {
+      features: ['control_layers'],
+      focused: true,
+      last_focused_at: 300,
+    });
 
     clock.now = 400;
     tab.visibilityState = 'hidden';
     tab.dispatchEvent(new Event('visibilitychange'));
-    expect(emit).toHaveBeenLastCalledWith('register_editor', { focused: false, last_focused_at: 300 });
+    expect(emit).toHaveBeenLastCalledWith('register_editor', {
+      features: ['control_layers'],
+      focused: false,
+      last_focused_at: 300,
+    });
 
     setStatus('disconnected');
     clock.now = 500;
     setStatus('connected');
-    expect(emit).toHaveBeenLastCalledWith('register_editor', { focused: false, last_focused_at: 300 });
+    expect(emit).toHaveBeenLastCalledWith('register_editor', {
+      features: ['control_layers'],
+      focused: false,
+      last_focused_at: 300,
+    });
     expect(emit).toHaveBeenCalledTimes(5);
 
     bridge.dispose();
@@ -371,6 +391,8 @@ describe('attachCanvasRecallRequestRuntime', () => {
 
     bridge.dispose();
 
-    expect(emit.mock.calls).toEqual([['register_editor', { focused: false, last_focused_at: null }]]);
+    expect(emit.mock.calls).toEqual([
+      ['register_editor', { features: ['control_layers'], focused: false, last_focused_at: null }],
+    ]);
   });
 });

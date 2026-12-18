@@ -7,9 +7,11 @@ editor tab of the caller as a `canvas_recall_requested` event; that tab applies 
 
 import asyncio
 import io
+import json
+import math
 import traceback
 import uuid
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Literal, NamedTuple, Optional, Self
 
 import numpy as np
 from fastapi import Body, HTTPException, Path, Query, Request, UploadFile
@@ -29,6 +31,7 @@ from invokeai.app.api.sockets import (
 )
 from invokeai.app.services.events.events_common import (
     CanvasRecallBbox,
+    CanvasRecallControlLayer,
     CanvasRecallInpaintMask,
     CanvasRecallMode,
     CanvasRecallRasterLayer,
@@ -41,6 +44,8 @@ from invokeai.app.services.image_records.image_records_common import (
     ImageRecordNotFoundException,
     ResourceOrigin,
 )
+from invokeai.app.services.model_records.model_records_base import UnknownModelException
+from invokeai.backend.model_manager.taxonomy import ModelType
 
 canvas_recall_router = APIRouter(prefix="/v1/recall/canvas", tags=["recall"])
 
@@ -51,11 +56,18 @@ MAX_CANVAS_COORDINATE = 100_000
 MAX_LAYER_SCALE = 16.0
 MAX_PROMPT_LENGTH = 10_000
 MAX_RECALL_TIMEOUT_SECONDS = 120.0
+# The widest weight any control kind stores; the editor checks the model's own kind.
+MIN_CONTROL_WEIGHT = -1.0
+MAX_CONTROL_WEIGHT = 2.0
+MAX_FILTER_TYPE_LENGTH = 64
+MAX_FILTER_JSON_LENGTH = 4096
+# Model types a control layer can use. The editor derives the control kind and checks it against the main model.
+CONTROL_MODEL_TYPES = frozenset({ModelType.ControlNet, ModelType.T2IAdapter, ModelType.ControlLoRa, ModelType.LoRA})
 
 _SIXTEEN_BIT_GRAYSCALE_MODES = frozenset({"I", "I;16", "I;16B", "I;16L", "I;16N"})
 
-# `failed` reasons the editor reports only before it changes the canvas. Any other failure, `error` included, may
-# follow committed layers that reference the recall's converted masks.
+# `failed` reasons given only before the editor changes the canvas (`editor_outdated` by the server, before sending).
+# Any other failure, `error` included, may follow committed layers that reference the recall's converted masks.
 NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
     {
         "invalid_payload",
@@ -67,6 +79,11 @@ NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
         "layers_locked",
         "editor_busy",
         "canvas_unavailable",
+        "editor_outdated",
+        "control_model_unsuitable",
+        "invalid_control_settings",
+        "invalid_filter",
+        "filter_failed",
     }
 )
 
@@ -93,7 +110,8 @@ class CanvasRecallBboxParameter(BaseModel):
     height: Dimension = Field(description="Height of the bounding box")
 
 
-class CanvasRecallRasterLayerParameter(BaseModel):
+class _CanvasRecallImageLayerParameter(BaseModel):
+    # A gallery image placed on the canvas as a layer: the fields raster and control layers share.
     model_config = ConfigDict(extra="forbid")
 
     image_name: MediaName = Field(description="The name of a gallery image")
@@ -111,9 +129,91 @@ class CanvasRecallRasterLayerParameter(BaseModel):
     name: Optional[LayerName] = Field(default=None, description="The layer's name")
 
     @model_validator(mode="after")
-    def _scale_excludes_size(self) -> "CanvasRecallRasterLayerParameter":
+    def _scale_excludes_size(self) -> Self:
         if self.scale is not None and (self.width is not None or self.height is not None):
             raise ValueError("give either scale or width/height, not both")
+        return self
+
+
+class CanvasRecallRasterLayerParameter(_CanvasRecallImageLayerParameter):
+    pass
+
+
+def _is_filter_value(value: Any, nested: bool = False) -> bool:
+    """A JSON scalar, or (one level deep, e.g. a model identifier) an object of them."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict) and not nested:
+        return all(_is_filter_value(item, nested=True) for item in value.values())
+    return False
+
+
+class CanvasRecallControlLayerParameter(_CanvasRecallImageLayerParameter):
+    model_key: Optional[MediaName] = Field(
+        default=None, description="The control model's key; give either this or `model_name`"
+    )
+    model_name: Optional[MediaName] = Field(
+        default=None,
+        description="The control model's name; give either this or `model_key`. Must name exactly one control model",
+    )
+    weight: Optional[float] = Field(
+        default=None,
+        ge=MIN_CONTROL_WEIGHT,
+        le=MAX_CONTROL_WEIGHT,
+        allow_inf_nan=False,
+        description="The control weight; omitted takes the default of the model's control kind",
+    )
+    begin_step_percent: Optional[float] = Field(
+        default=None,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        description="Where control begins, 0-1; omitted takes the default of the model's control kind",
+    )
+    end_step_percent: Optional[float] = Field(
+        default=None,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        description="Where control ends, 0-1; omitted takes the default of the model's control kind",
+    )
+    filter: Optional[dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "A filter the editor runs on the image, which then stays the layer's original: `type` names the filter,"
+            " other keys override its settings. Omitted or null uses the image as the control map as it is"
+        ),
+        examples=[{"type": "depth_anything_depth_estimation", "model_size": "small_v2"}],
+    )
+
+    @field_validator("filter")
+    @classmethod
+    def _bounded_filter(cls, value: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        if value is None:
+            return None
+        filter_type = value.get("type")
+        if not isinstance(filter_type, str) or not filter_type or len(filter_type) > MAX_FILTER_TYPE_LENGTH:
+            raise ValueError(
+                f"filter needs a `type`: a non-empty string of at most {MAX_FILTER_TYPE_LENGTH} characters"
+            )
+        if not all(_is_filter_value(setting) for setting in value.values()):
+            raise ValueError("filter settings must be JSON scalars, or objects of them")
+        if len(json.dumps(value)) > MAX_FILTER_JSON_LENGTH:
+            raise ValueError(f"filter must serialize to at most {MAX_FILTER_JSON_LENGTH} characters of JSON")
+        return value
+
+    @model_validator(mode="after")
+    def _one_model_and_ordered_steps(self) -> Self:
+        if (self.model_key is None) == (self.model_name is None):
+            raise ValueError("give exactly one of model_key and model_name")
+        if (
+            self.begin_step_percent is not None
+            and self.end_step_percent is not None
+            and self.begin_step_percent >= self.end_step_percent
+        ):
+            raise ValueError("begin_step_percent must be less than end_step_percent")
         return self
 
 
@@ -176,6 +276,14 @@ class CanvasRecallRequest(BaseModel):
     inpaint_masks: list[CanvasRecallInpaintMaskParameter] = Field(
         default_factory=list, max_length=MAX_LAYERS_PER_KIND, description="Inpaint masks to add"
     )
+    control_layers: list[CanvasRecallControlLayerParameter] = Field(
+        default_factory=list,
+        max_length=MAX_LAYERS_PER_KIND,
+        description=(
+            "Control layers to add, bottom to top. The editor checks each model against the project's main model"
+            " and runs any filter before it changes the canvas"
+        ),
+    )
     remove_layer_ids: list[LayerId] = Field(
         default_factory=list,
         max_length=MAX_REMOVED_LAYERS,
@@ -207,7 +315,7 @@ class CanvasRecallResponse(BaseModel):
         default_factory=list,
         description=(
             "When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance,"
-            " inpaint masks). Empty otherwise"
+            " inpaint masks, control layers). Empty otherwise"
         ),
     )
     layers_removed: int = Field(
@@ -237,7 +345,7 @@ def _image_dimensions(image_name: str, current_user: CurrentUserOrDefault) -> tu
     return record.width, record.height
 
 
-def _layer_scale(layer: CanvasRecallRasterLayerParameter, width: int, height: int) -> tuple[float, float]:
+def _layer_scale(layer: _CanvasRecallImageLayerParameter, width: int, height: int) -> tuple[float, float]:
     if layer.scale is not None:
         return layer.scale, layer.scale
     if layer.width is not None and layer.height is not None:
@@ -314,15 +422,49 @@ def _normalize_mask(
     return mask.image_name, mask.width, mask.height
 
 
-def _validate_request(request: CanvasRecallRequest, current_user: CurrentUserOrDefault) -> dict[str, tuple[int, int]]:
-    """Check everything the recall touches before anything is created or sent. Returns each image's size."""
+def _control_model_key(layer: CanvasRecallControlLayerParameter) -> str:
+    """The key of the one control model the layer names, by key or by name."""
+    store = ApiDependencies.invoker.services.model_manager.store
+    if layer.model_key is not None:
+        try:
+            model = store.get_model(layer.model_key)
+        except UnknownModelException:
+            raise HTTPException(status_code=422, detail=f"Model not found: {layer.model_key}")
+        if model.type not in CONTROL_MODEL_TYPES:
+            raise HTTPException(
+                status_code=422, detail=f"Model {layer.model_key} is a {model.type.value} model, not a control model"
+            )
+        return model.key
+    matches = [
+        model for model in store.search_by_attr(model_name=layer.model_name) if model.type in CONTROL_MODEL_TYPES
+    ]
+    if not matches:
+        raise HTTPException(status_code=422, detail=f"No control model is named {layer.model_name}")
+    if len(matches) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{len(matches)} control models are named {layer.model_name}; give its model_key instead",
+        )
+    return matches[0].key
+
+
+class _ValidatedRecall(NamedTuple):
+    # Each image's native size, by name.
+    sizes: dict[str, tuple[int, int]]
+    # The resolved model key of each control layer, in request order.
+    control_model_keys: list[str]
+
+
+def _validate_request(request: CanvasRecallRequest, current_user: CurrentUserOrDefault) -> _ValidatedRecall:
+    """Check everything the recall touches before anything is created or sent."""
     assert_image_move_maintenance_inactive()
     assert_project_owned(request.project_id, current_user)
     if request.board_id is not None and request.board_id != "none":
         assert_board_write_access(request.board_id, current_user)
-    names = [layer.image_name for layer in request.raster_layers]
+    names = [layer.image_name for layer in [*request.raster_layers, *request.control_layers]]
     names += [mask.mask_image_name for mask in [*request.regional_guidance, *request.inpaint_masks]]
-    return {name: _image_dimensions(name, current_user) for name in dict.fromkeys(names)}
+    sizes = {name: _image_dimensions(name, current_user) for name in dict.fromkeys(names)}
+    return _ValidatedRecall(sizes, [_control_model_key(layer) for layer in request.control_layers])
 
 
 def _discard_images(image_names: list[str]) -> None:
@@ -358,12 +500,13 @@ def _build_event(
     request: CanvasRecallRequest,
     queue_id: str,
     request_id: str,
-    sizes: dict[str, tuple[int, int]],
+    validated: _ValidatedRecall,
     current_user: CurrentUserOrDefault,
     created: list[str],
 ) -> CanvasRecallRequestedEvent:
     """Resolve the recall into its event. Names of the masks it converts are appended to `created` as they are
     stored, so the caller can discard them even when a later layer fails."""
+    sizes = validated.sizes
     raster_layers = []
     for layer in request.raster_layers:
         width, height = sizes[layer.image_name]
@@ -421,6 +564,27 @@ def _build_event(
                 name=inpaint_mask.name,
             )
         )
+    control_layers = []
+    for layer, model_key in zip(request.control_layers, validated.control_model_keys, strict=True):
+        width, height = sizes[layer.image_name]
+        scale_x, scale_y = _layer_scale(layer, width, height)
+        control_layers.append(
+            CanvasRecallControlLayer(
+                image_name=layer.image_name,
+                width=width,
+                height=height,
+                x=layer.x,
+                y=layer.y,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                name=layer.name,
+                model_key=model_key,
+                weight=layer.weight,
+                begin_step_percent=layer.begin_step_percent,
+                end_step_percent=layer.end_step_percent,
+                filter=layer.filter,
+            )
+        )
 
     return CanvasRecallRequestedEvent.build(
         queue_id=queue_id,
@@ -435,6 +599,7 @@ def _build_event(
         raster_layers=raster_layers,
         regional_guidance=regional_guidance,
         inpaint_masks=inpaint_masks,
+        control_layers=control_layers,
         # Each id is removed once, so the tab's count stays within the deduplicated list.
         remove_layer_ids=list(dict.fromkeys(request.remove_layer_ids)),
     )
@@ -470,7 +635,7 @@ async def recall_canvas(
     applied. Masks are converted to alpha masks first when their `mask_mode` asks for it.
     """
     socket_io: SocketIO = request.app.state.socket_io
-    sizes = await asyncio.to_thread(_validate_request, recall, current_user)
+    validated = await asyncio.to_thread(_validate_request, recall, current_user)
     # Checked before converting masks, so a caller without an editor leaves nothing behind.
     if socket_io.editor_target_sid(current_user.user_id) is None:
         return CanvasRecallResponse(status="no_editor", request_id=str(uuid.uuid4()), queue_id=queue_id)
@@ -482,7 +647,7 @@ async def recall_canvas(
     # Shielded: if this handler is cancelled, the conversion goes on (its worker thread cannot be stopped and may still
     # store masks), and `_discard_abandoned_conversion` takes it over.
     conversion = asyncio.ensure_future(
-        asyncio.to_thread(_build_event, recall, queue_id, request_id, sizes, current_user, converted_masks)
+        asyncio.to_thread(_build_event, recall, queue_id, request_id, validated, current_user, converted_masks)
     )
     try:
         event = await asyncio.shield(conversion)

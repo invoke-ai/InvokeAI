@@ -1093,6 +1093,31 @@ class CanvasRecallInpaintMask(BaseModel):
     name: Optional[str] = Field(default=None, description="The layer's name, or null for the default")
 
 
+class CanvasRecallControlLayer(BaseModel):
+    """A gallery image a canvas recall adds as a control layer, with its control model and optional filter."""
+
+    image_name: str = Field(description="The name of the gallery image")
+    width: int = Field(description="The image's native width in pixels")
+    height: int = Field(description="The image's native height in pixels")
+    x: int = Field(description="Canvas x of the layer's top-left corner")
+    y: int = Field(description="Canvas y of the layer's top-left corner")
+    scale_x: float = Field(description="Horizontal scale applied to the image")
+    scale_y: float = Field(description="Vertical scale applied to the image")
+    name: Optional[str] = Field(default=None, description="The layer's name, or null for the default")
+    model_key: str = Field(description="The key of the control model the layer uses")
+    weight: Optional[float] = Field(default=None, description="The control weight, or null for the kind's default")
+    begin_step_percent: Optional[float] = Field(
+        default=None, description="Where control begins, 0-1, or null for the kind's default"
+    )
+    end_step_percent: Optional[float] = Field(
+        default=None, description="Where control ends, 0-1, or null for the kind's default"
+    )
+    filter: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="The filter the tab runs on the image, `type` plus settings; null uses the image as the map",
+    )
+
+
 @payload_schema.register
 class CanvasRecallRequestedEvent(QueueEventBase):
     """Event model for canvas_recall_requested.
@@ -1118,6 +1143,9 @@ class CanvasRecallRequestedEvent(QueueEventBase):
     raster_layers: list[CanvasRecallRasterLayer] = Field(description="Raster layers to add, bottom to top")
     regional_guidance: list[CanvasRecallRegionalGuidance] = Field(description="Regional guidance layers to add")
     inpaint_masks: list[CanvasRecallInpaintMask] = Field(description="Inpaint masks to add")
+    control_layers: list[CanvasRecallControlLayer] = Field(
+        default_factory=list, description="Control layers to add; only tabs registered with `control_layers` get any"
+    )
     remove_layer_ids: list[str] = Field(
         default_factory=list,
         description="Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped",
@@ -1138,6 +1166,7 @@ class CanvasRecallRequestedEvent(QueueEventBase):
         raster_layers: Optional[list[CanvasRecallRasterLayer]] = None,
         regional_guidance: Optional[list[CanvasRecallRegionalGuidance]] = None,
         inpaint_masks: Optional[list[CanvasRecallInpaintMask]] = None,
+        control_layers: Optional[list[CanvasRecallControlLayer]] = None,
         remove_layer_ids: Optional[list[str]] = None,
     ) -> "CanvasRecallRequestedEvent":
         return cls(
@@ -1153,6 +1182,7 @@ class CanvasRecallRequestedEvent(QueueEventBase):
             raster_layers=raster_layers or [],
             regional_guidance=regional_guidance or [],
             inpaint_masks=inpaint_masks or [],
+            control_layers=control_layers or [],
             remove_layer_ids=remove_layer_ids or [],
         )
 

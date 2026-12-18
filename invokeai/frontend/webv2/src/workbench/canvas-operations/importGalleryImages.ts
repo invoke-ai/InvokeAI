@@ -8,7 +8,15 @@ import type {
   CanvasLayerCapability,
   LayerStackKind,
 } from '@workbench/canvas-engine/api';
-import type { CanvasImageRef, CanvasLayerContract } from '@workbench/canvas-engine/contracts';
+import type {
+  CanvasControlAdapterContract,
+  CanvasControlDetectionContract,
+  CanvasControlLayerContract,
+  CanvasImageRef,
+  CanvasLayerContract,
+  ControlType,
+} from '@workbench/canvas-engine/contracts';
+import type { Rect } from '@workbench/canvas-engine/types';
 import type { CanvasProjectMutation } from '@workbench/canvasProjectMutations';
 import type { CanvasRecallPlan, CanvasRecallTarget } from '@workbench/image-actions/canvasRecall';
 import type { Project } from '@workbench/projectContracts';
@@ -39,6 +47,7 @@ import {
   getDocumentLeaves,
   nextControlLayerName,
   nextMaskFillColor,
+  withDetectedMap,
 } from '@workbench/canvas-engine/api';
 import { hasPendingCanvasResults } from '@workbench/canvasStagingView';
 import { clearCanvasWithRestorePoint, getInFlightCanvasItems } from '@workbench/widgets/canvas/canvasRestorePoints';
@@ -49,6 +58,7 @@ import {
   createRegionalGuidanceFromImage,
   createRegionalGuidanceLayerWithRefImage,
   DEFAULT_INPAINT_MASK_FILL,
+  nextControlTypeLayerName,
   nextInpaintMaskName,
   nextRegionalGuidanceName,
 } from '@workbench/widgets/layers/layerOps';
@@ -388,12 +398,26 @@ export const importGalleryImagesToCanvas = async (options: {
   }
 };
 
-interface CanvasLayerRecallPlacement {
+export interface CanvasLayerRecallPlacement {
   readonly image: CanvasImageRef;
   readonly x: number;
   readonly y: number;
   /** The layer's name; the next default name for its kind when null. */
   readonly name: string | null;
+}
+
+/** A resolved control layer: `image` is its source, or with `detected` the original its map was detected from. */
+export interface CanvasLayerRecallControl extends CanvasLayerRecallPlacement {
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly adapter: CanvasControlAdapterContract;
+  readonly detected: {
+    readonly controlType: ControlType;
+    readonly detection: CanvasControlDetectionContract;
+    readonly map: { readonly image: CanvasImageRef; readonly rect: Rect };
+    /** The type's display name, which names the layer as the Properties panel does when `name` is null. */
+    readonly typeLabel: string;
+  } | null;
 }
 
 /** Layers an external request places on the canvas; each list runs bottom to top, its last entry ending topmost. */
@@ -408,6 +432,7 @@ export interface CanvasLayerRecallRequest {
     readonly fillColor: string | null;
   })[];
   readonly inpaintMasks: readonly CanvasLayerRecallPlacement[];
+  readonly control: readonly CanvasLayerRecallControl[];
   /**
    * Layers an append removes in the same undo step as its additions; ids absent from the canvas are skipped. A listed
    * group goes with its children. Ignored by a replace, which clears everything.
@@ -447,7 +472,7 @@ export type CanvasLayerRecallCommitted = (committed: {
   restorePointId: string | null;
 }) => void;
 
-const RECALL_STACKS = ['raster', 'regional_guidance', 'inpaint_mask'] as const;
+const RECALL_STACKS = ['raster', 'regional_guidance', 'inpaint_mask', 'control'] as const;
 
 /** Builds the request's layers against `document`'s names and mask colors, in request order. */
 const buildRecallLayers = (request: CanvasLayerRecallRequest, document: CanvasDocumentContractV3) => {
@@ -493,6 +518,33 @@ const buildRecallLayers = (request: CanvasLayerRecallRequest, document: CanvasDo
     const layer = buildLayer(entry.image, 'inpaint-mask', context(entry, index));
     layers.push({ ...layer, name: entry.name ?? layer.name });
   });
+  for (const entry of request.control) {
+    const built = buildLayer(entry.image, 'control', context(entry, 0));
+    if (built.type !== 'control') {
+      throw new Error('A recalled control layer was not built as one');
+    }
+    const layer: CanvasControlLayerContract = {
+      ...built,
+      adapter: structuredClone(entry.adapter),
+      transform: { rotation: 0, scaleX: entry.scaleX, scaleY: entry.scaleY, x: entry.x, y: entry.y },
+    };
+    const { detected } = entry;
+    if (!detected) {
+      layers.push({ ...layer, name: entry.name ?? layer.name });
+      continue;
+    }
+    // The same layer a hand-made detection leaves: the image as its original, the map as its pixels.
+    const typed = withDetectedMap(
+      { ...layer, controlType: detected.controlType },
+      structuredClone(detected.map),
+      structuredClone(detected.detection)
+    );
+    if (!typed) {
+      throw new Error('A recalled control map has no original to derive from');
+    }
+    const names = [...paletteLayers, ...layers].map((existing) => existing.name);
+    layers.push({ ...typed, name: entry.name ?? nextControlTypeLayerName(detected.typeLabel, names) });
+  }
   return layers;
 };
 

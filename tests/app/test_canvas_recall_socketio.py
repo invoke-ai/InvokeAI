@@ -20,6 +20,7 @@ from invokeai.app.api.sockets import (
     TooManyPendingCanvasRecallsError,
 )
 from invokeai.app.services.events.events_common import (
+    CanvasRecallControlLayer,
     CanvasRecallInpaintMask,
     CanvasRecallRasterLayer,
     CanvasRecallRequestedEvent,
@@ -42,8 +43,14 @@ def _connect(socket_io: SocketIO, sid: str, user_id: str) -> None:
     socket_io._socket_users[sid] = {"user_id": user_id, "is_admin": False, "token_epoch": 0, "authenticated": True}
 
 
-async def _register(socket_io: SocketIO, sid: str, focused: bool, last_focused_at: Any = None) -> None:
-    await socket_io._handle_register_editor(sid, {"focused": focused, "last_focused_at": last_focused_at})
+async def _register(
+    socket_io: SocketIO, sid: str, focused: bool, last_focused_at: Any = None, features: Any = None
+) -> None:
+    """Register as the editor; `features` is omitted, as by a tab that predates them, when None."""
+    data: dict[str, Any] = {"focused": focused, "last_focused_at": last_focused_at}
+    if features is not None:
+        data["features"] = features
+    await socket_io._handle_register_editor(sid, data)
 
 
 def _event(socket_io: SocketIO, user_id: str = "alice", **layers: Any) -> CanvasRecallRequestedEvent:
@@ -63,6 +70,15 @@ def _layered_event(socket_io: SocketIO) -> CanvasRecallRequestedEvent:
     raster = CanvasRecallRasterLayer(image_name="a.png", width=8, height=8, x=0, y=0, scale_x=1, scale_y=1)
     mask = CanvasRecallInpaintMask(image_name="m.png", width=8, height=8, x=0, y=0)
     return _event(socket_io, raster_layers=[raster], inpaint_masks=[mask], remove_layer_ids=["old-1", "old-2"])
+
+
+def _control_event(socket_io: SocketIO) -> CanvasRecallRequestedEvent:
+    """A recall adding a raster layer and two control layers."""
+    raster = CanvasRecallRasterLayer(image_name="a.png", width=8, height=8, x=0, y=0, scale_x=1, scale_y=1)
+    control = CanvasRecallControlLayer(
+        image_name="c.png", width=8, height=8, x=0, y=0, scale_x=1, scale_y=1, model_key="canny"
+    )
+    return _event(socket_io, raster_layers=[raster], control_layers=[control, control])
 
 
 async def _send(
@@ -240,6 +256,68 @@ class TestDelivery:
         assert await task == CanvasRecallOutcome(status="failed", reason="editor_closed")
 
 
+class TestEditorFeatures:
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "features",
+        [None, [], ["something_else"], "control_layers", [["control_layers"]]],
+        ids=["omitted", "empty", "unknown-feature", "not-a-list", "nested"],
+    )
+    async def test_a_control_layer_recall_to_a_tab_without_the_feature_fails_unsent(
+        self, socket_io: SocketIO, features: Any
+    ) -> None:
+        _connect(socket_io, "able", "alice")
+        _connect(socket_io, "outdated", "alice")
+        await _register(socket_io, "able", focused=False, features=["control_layers"])
+        await _register(socket_io, "outdated", focused=True, features=features)
+
+        outcome = await socket_io.deliver_canvas_recall(_control_event(socket_io), 5.0)
+
+        # The tab the user is in would drop the field; another tab is not used instead.
+        assert outcome == CanvasRecallOutcome(status="failed", reason="editor_outdated")
+        socket_io._sio.emit.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_a_recall_without_control_layers_still_reaches_a_tab_without_features(
+        self, socket_io: SocketIO
+    ) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True)
+        event = _layered_event(socket_io)
+
+        task = await _send(socket_io, event)
+        await socket_io._handle_canvas_recall_result("tab", {"request_id": event.request_id, "status": "applied"})
+
+        assert (await task).status == "applied"
+        socket_io._sio.emit.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_the_feature_counts_among_unknown_ones_and_lasts_until_the_tab_reregisters(
+        self, socket_io: SocketIO
+    ) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True, features=["future_feature", 7, "control_layers"])
+        event = _control_event(socket_io)
+
+        task = await _send(socket_io, event)
+        await socket_io._handle_canvas_recall_result("tab", {"request_id": event.request_id, "status": "applied"})
+        assert (await task).status == "applied"
+
+        # Re-registering (e.g. after a reload to an older build) replaces what the tab supports.
+        await _register(socket_io, "tab", focused=True)
+        outcome = await socket_io.deliver_canvas_recall(_control_event(socket_io), 5.0)
+        assert outcome == CanvasRecallOutcome(status="failed", reason="editor_outdated")
+
+    @pytest.mark.anyio
+    async def test_only_the_first_registered_features_are_read(self, socket_io: SocketIO) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True, features=["padding"] * 100 + ["control_layers"])
+
+        outcome = await socket_io.deliver_canvas_recall(_control_event(socket_io), 5.0)
+
+        assert outcome == CanvasRecallOutcome(status="failed", reason="editor_outdated")
+
+
 class TestReservations:
     @pytest.mark.anyio
     async def test_reservations_per_user_are_capped_until_released(self, socket_io: SocketIO) -> None:
@@ -410,3 +488,20 @@ class TestReports:
         )
 
         assert (await task).status == "unconfirmed"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("reported", [3, 4], ids=["every-layer", "one-too-many"])
+    async def test_control_layers_count_towards_the_layer_ids_a_report_may_claim(
+        self, socket_io: SocketIO, reported: int
+    ) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True, features=["control_layers"])
+        event = _control_event(socket_io)
+        layer_ids = [f"layer-{index}" for index in range(reported)]
+
+        task = await _send(socket_io, event, timeout=0.05)
+        await socket_io._handle_canvas_recall_result(
+            "tab", {"request_id": event.request_id, "status": "applied", "layers_added": 3, "layer_ids": layer_ids}
+        )
+
+        assert (await task).status == ("applied" if reported == 3 else "unconfirmed")

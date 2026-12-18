@@ -1,6 +1,12 @@
 import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { SocketHub } from '@platform/transport/socketHub';
-import type { CanvasLayerRecallOutcome, CanvasLayerRecallRequest } from '@workbench/canvas-operations/api';
+import type {
+  CanvasLayerRecallOutcome,
+  CanvasLayerRecallRequest,
+  CanvasRecallControlDetectionDeps,
+  CanvasRecallControlLayerInput,
+  CanvasRecallControlRefusal,
+} from '@workbench/canvas-operations/api';
 import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
@@ -10,7 +16,13 @@ import { canAddToCachedGalleryBoard, ensureGalleryBoardDestination } from '@feat
 import { createLogger } from '@platform/logging/logger';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
-import { commitCanvasLayerRecall, getCanvasEngine, waitForCanvasEngine } from '@workbench/canvas-operations/api';
+import {
+  adoptCanvasRecallControlMaps,
+  commitCanvasLayerRecall,
+  getCanvasEngine,
+  prepareCanvasRecallControlLayers,
+  waitForCanvasEngine,
+} from '@workbench/canvas-operations/api';
 import { createNotify } from '@workbench/useNotify';
 import {
   createRestorePointPorts,
@@ -48,6 +60,16 @@ interface CanvasRecallEventRegionalGuidance extends CanvasRecallEventPlacement {
   fill_color?: string | null;
 }
 
+interface CanvasRecallEventControlLayer extends CanvasRecallEventRasterLayer {
+  model_key: string;
+  /** Null takes the default of the kind the model resolves to. */
+  weight: number | null;
+  begin_step_percent: number | null;
+  end_step_percent: number | null;
+  /** `{ type, ...settings }`; null uses the image as the control map. */
+  filter: Record<string, unknown> | null;
+}
+
 /** Wire payload of the backend's `canvas_recall_requested` socket event, sent to the one editor it targets. */
 export interface CanvasRecallRequestedEvent {
   queue_id: string;
@@ -66,6 +88,8 @@ export interface CanvasRecallRequestedEvent {
   raster_layers: CanvasRecallEventRasterLayer[];
   regional_guidance: CanvasRecallEventRegionalGuidance[];
   inpaint_masks: CanvasRecallEventPlacement[];
+  /** Absent means none. */
+  control_layers?: CanvasRecallEventControlLayer[];
   /** Layers an append removes in the same undo step; absent means none. */
   remove_layer_ids?: string[];
 }
@@ -80,6 +104,7 @@ export type CanvasRecallFailureReason =
   | 'layers_locked'
   | 'editor_busy'
   | 'canvas_unavailable'
+  | CanvasRecallControlRefusal
   | 'error';
 
 /**
@@ -140,6 +165,19 @@ const isRegionalGuidance = (value: unknown): value is CanvasRecallEventRegionalG
 const isListOf = <T>(value: unknown, isItem: (item: unknown) => item is T): value is T[] =>
   Array.isArray(value) && value.every(isItem);
 
+const isNullableFinite = (value: unknown): value is number | null => value === null || isFiniteNumber(value);
+
+const isControlLayer = (value: unknown): value is CanvasRecallEventControlLayer =>
+  isRecord(value) &&
+  typeof value.model_key === 'string' &&
+  value.model_key.length > 0 &&
+  isNullableFinite(value.weight) &&
+  isNullableFinite(value.begin_step_percent) &&
+  isNullableFinite(value.end_step_percent) &&
+  (value.filter === null ||
+    (isRecord(value.filter) && typeof value.filter.type === 'string' && value.filter.type.length > 0)) &&
+  isRasterLayer(value);
+
 const isLayerId = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 const isBbox = (value: unknown): value is NonNullable<CanvasRecallRequestedEvent['bbox']> =>
@@ -164,35 +202,55 @@ export const isCanvasRecallRequestedEvent = (payload: unknown): payload is Canva
   isListOf(payload.raster_layers, isRasterLayer) &&
   isListOf(payload.regional_guidance, isRegionalGuidance) &&
   isListOf(payload.inpaint_masks, isPlacement) &&
+  (payload.control_layers === undefined || isListOf(payload.control_layers, isControlLayer)) &&
   (payload.remove_layer_ids === undefined || isListOf(payload.remove_layer_ids, isLayerId));
 
-const toLayerRequest = (event: CanvasRecallRequestedEvent): CanvasLayerRecallRequest => {
-  const placement = (entry: CanvasRecallEventPlacement) => ({
-    image: { height: entry.height, imageName: entry.image_name, width: entry.width },
-    name: entry.name,
-    x: entry.x,
-    y: entry.y,
-  });
-  return {
-    bbox: event.bbox,
-    inpaintMasks: event.inpaint_masks.map(placement),
-    mode: event.mode,
-    raster: event.raster_layers.map((entry) => ({ ...placement(entry), scaleX: entry.scale_x, scaleY: entry.scale_y })),
-    regionalGuidance: event.regional_guidance.map((entry) => ({
-      ...placement(entry),
-      fillColor: entry.fill_color?.toLowerCase() ?? null,
-      negativePrompt: entry.negative_prompt,
-      positivePrompt: entry.positive_prompt,
-    })),
-    removeLayerIds: event.mode === 'append' ? (event.remove_layer_ids ?? []) : [],
-  };
-};
+const placementOf = (entry: CanvasRecallEventPlacement) => ({
+  image: { height: entry.height, imageName: entry.image_name, width: entry.width },
+  name: entry.name,
+  x: entry.x,
+  y: entry.y,
+});
+
+const toControlInputs = (event: CanvasRecallRequestedEvent): CanvasRecallControlLayerInput[] =>
+  (event.control_layers ?? []).map((entry) => ({
+    ...placementOf(entry),
+    beginStepPercent: entry.begin_step_percent,
+    endStepPercent: entry.end_step_percent,
+    filter: entry.filter,
+    modelKey: entry.model_key,
+    scaleX: entry.scale_x,
+    scaleY: entry.scale_y,
+    weight: entry.weight,
+  }));
+
+const toLayerRequest = (
+  event: CanvasRecallRequestedEvent,
+  control: CanvasLayerRecallRequest['control']
+): CanvasLayerRecallRequest => ({
+  bbox: event.bbox,
+  control,
+  inpaintMasks: event.inpaint_masks.map(placementOf),
+  mode: event.mode,
+  raster: event.raster_layers.map((entry) => ({ ...placementOf(entry), scaleX: entry.scale_x, scaleY: entry.scale_y })),
+  regionalGuidance: event.regional_guidance.map((entry) => ({
+    ...placementOf(entry),
+    fillColor: entry.fill_color?.toLowerCase() ?? null,
+    negativePrompt: entry.negative_prompt,
+    positivePrompt: entry.positive_prompt,
+  })),
+  removeLayerIds: event.mode === 'append' ? (event.remove_layer_ids ?? []) : [],
+});
 
 const FAILURE_MESSAGES: Partial<Record<CanvasRecallFailureReason, string>> = {
   canvas_unavailable: 'widgets.canvas.externalRecall.failedCanvasUnavailable',
+  control_model_unsuitable: 'widgets.canvas.externalRecall.failedControlModel',
   editing_locked: 'widgets.canvas.externalRecall.failedEditingLocked',
   editor_busy: 'widgets.canvas.externalRecall.failedBusy',
   error: 'widgets.canvas.externalRecall.failedError',
+  filter_failed: 'widgets.canvas.externalRecall.failedFilterRun',
+  invalid_control_settings: 'widgets.canvas.externalRecall.failedControlSettings',
+  invalid_filter: 'widgets.canvas.externalRecall.failedFilter',
   invalid_payload: 'widgets.canvas.externalRecall.failedInvalid',
   layers_locked: 'widgets.canvas.externalRecall.failedLayersLocked',
   project_mismatch: 'widgets.canvas.externalRecall.failedProjectMismatch',
@@ -218,6 +276,7 @@ type Applied = {
  */
 export const createCanvasRecallRequestRuntime = ({
   commands,
+  controlDetection,
   engineWaitMs = DEFAULT_ENGINE_WAIT_MS,
   getSessionUserId = () => null,
   hub,
@@ -229,6 +288,8 @@ export const createCanvasRecallRequestRuntime = ({
   t,
 }: {
   commands: Pick<WorkbenchCommands, 'canvas' | 'gallery' | 'layout' | 'notifications' | 'queue' | 'widgets'>;
+  /** How requested control filters run and their maps are adopted; the backend's utility graphs by default. */
+  controlDetection?: CanvasRecallControlDetectionDeps;
   engineWaitMs?: number;
   /** The signed-in user in multi-user mode, or `null` to accept every event. */
   getSessionUserId?: () => string | null;
@@ -243,6 +304,8 @@ export const createCanvasRecallRequestRuntime = ({
   t: TFunction;
 }): RecallRuntime => {
   let disposed = false;
+  /** Aborts control filters still running at disposal, whose requests were already answered. */
+  const disposal = new AbortController();
   let chain: Promise<void> = Promise.resolve();
   /** Answers of requests not settled yet; disposal fails them at once, before the editor unregisters. */
   const unanswered = new Set<() => void>();
@@ -356,6 +419,39 @@ export const createCanvasRecallRequestRuntime = ({
       return fence;
     }
 
+    // Control layers resolve and filter first: a refusal leaves the layout as well as the canvas untouched.
+    const controlInputs = toControlInputs(event);
+    let control: CanvasLayerRecallRequest['control'] = [];
+    if (controlInputs.length > 0) {
+      const prepared = await prepareCanvasRecallControlLayers({
+        deps: controlDetection,
+        entries: controlInputs,
+        getProject: () => queries.getProject(projectId),
+        owner,
+        signal: AbortSignal.any([owner.signal, disposal.signal]),
+        typeLabel: (type) => t(`widgets.layers.control.types.${type}`),
+      }).catch((error: unknown) => {
+        // An abort is the account or this runtime ending, which the fence names.
+        const fenced = isCurrent();
+        if (fenced) {
+          return fenced;
+        }
+        throw error;
+      });
+      if ('failed' in prepared) {
+        return prepared;
+      }
+      // Filters take a while: the request still has to be for this account and its active project.
+      const afterPrepare = isCurrent();
+      if (afterPrepare) {
+        return afterPrepare;
+      }
+      if (prepared.status === 'refused') {
+        return { failed: prepared.reason };
+      }
+      control = prepared.layers;
+    }
+
     if (event.layout_edit) {
       // A dropped activation (another preset chosen, or the project switched meanwhile) must not authorize the edit.
       const layoutDropped = (): Failure => ({
@@ -378,13 +474,14 @@ export const createCanvasRecallRequestRuntime = ({
       }
     }
 
-    const request = toLayerRequest(event);
+    const request = toLayerRequest(event, control);
     const changesCanvas =
       request.mode === 'replace' ||
       request.bbox !== null ||
       request.raster.length +
         request.regionalGuidance.length +
         request.inpaintMasks.length +
+        request.control.length +
         request.removeLayerIds.length >
         0;
     const result: Applied | Failure = changesCanvas
@@ -419,8 +516,20 @@ export const createCanvasRecallRequestRuntime = ({
     }
     onCommitted(result);
 
+    // Filtered maps become canvas assets only now: a request refused before its commit leaves them collectible.
+    const adopted =
+      request.control.length === 0 ||
+      (await runPostCommitStep(projectId, owner, 'control-maps', () =>
+        adoptCanvasRecallControlMaps({
+          deps: controlDetection,
+          document: queries.getProject(projectId)?.canvas.document ?? null,
+          layers: request.control,
+          owner,
+        })
+      ));
     const boardId = event.board_id;
     const steps = [
+      adopted,
       boardId === null ||
         (await runPostCommitStep(projectId, owner, 'board', () => selectBoard(projectId, boardId, owner))),
       !event.fit_viewport ||
@@ -577,6 +686,7 @@ export const createCanvasRecallRequestRuntime = ({
         return;
       }
       disposed = true;
+      disposal.abort();
       detach();
       for (const abandon of unanswered) {
         abandon();
