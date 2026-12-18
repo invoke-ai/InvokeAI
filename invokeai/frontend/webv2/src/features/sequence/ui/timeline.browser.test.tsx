@@ -1749,7 +1749,9 @@ describe('linked keyframes', () => {
 
     await userEvent.hover(keyframe());
     await vi.waitFor(() => expect(document.body.textContent).toContain('source clip was deleted'));
-    await userEvent.click(await anyButton('Unlink'));
+    // Clicked in place: moving the pointer onto the hover card while it animates in can close it on a loaded runner.
+    const unlink = await anyButton('Unlink');
+    await act(() => unlink.click());
     await vi.waitFor(() =>
       expect(doc().regions[0]!.keyframes[0]).toMatchObject({ image: { imageName: 'old.png' }, sourceChanged: false })
     );
