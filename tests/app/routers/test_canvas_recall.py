@@ -1071,7 +1071,7 @@ def multiuser(setup_jwt_secret: None, invoker: Invoker, client: TestClient) -> d
     users: dict[str, Any] = {}
     for email, is_admin in (("admin@test.com", True), ("owner@test.com", False), ("other@test.com", False)):
         user = invoker.services.users.create(
-            UserCreateRequest(email=email, display_name=email, password="TestPass123", is_admin=is_admin)
+            UserCreateRequest(email=email, username=email.split("@")[0], password="TestPass123", is_admin=is_admin)
         )
         login = client.post(
             "/api/v1/auth/login", json={"email": email, "password": "TestPass123", "remember_me": False}
