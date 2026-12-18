@@ -37,6 +37,7 @@ import {
 } from './durableSyncedPersistence';
 import { serializeProjectDocumentV3, serializeProjectDocumentV3Json } from './projectDocument';
 import { splitProjectDocument } from './projectHalves';
+import { deserializeProjectRecord } from './projectHydration';
 import { acquireProjectMutationLock } from './projectLifecycleLocks';
 import { getProjectSyncSnapshot } from './syncStore';
 
@@ -1576,7 +1577,7 @@ describe('durable project persistence', () => {
     const draftStore = createMemoryProjectDraftStore();
     const project = createDraftProject([]);
     const futureRecord = toRecord(project, 2);
-    futureRecord.data = { ...futureRecord.data, documentSchemaVersion: 5 };
+    futureRecord.data = { ...futureRecord.data, documentSchemaVersion: 6 };
     api.records.set(project.id, futureRecord);
     await draftStore.stage({
       baseRevision: 1,
@@ -1604,7 +1605,7 @@ describe('durable project persistence', () => {
     expect(api.updateProject).not.toHaveBeenCalled();
     await expect(draftStore.get(project.id, 'editor-1')).resolves.toMatchObject({
       draft: {
-        refusal: { documentSchemaVersion: 5, kind: 'document', maxDocumentSchemaVersion: 4 },
+        refusal: { documentSchemaVersion: 6, kind: 'document', maxDocumentSchemaVersion: 5 },
         state: 'schema-refused',
       },
       kind: 'found',
@@ -2598,8 +2599,8 @@ describe('project content and the caller’s workspace', () => {
         JSON.stringify({
           detail: {
             code: 'document_schema_unsupported',
-            max_document_schema_version: 4,
-            minimum_document_schema_version: 5,
+            max_document_schema_version: 5,
+            minimum_document_schema_version: 6,
           },
         }),
         412
@@ -2611,9 +2612,63 @@ describe('project content and the caller’s workspace', () => {
     expect(saved.hasPendingChanges).toBe(true);
     await expect(draftStore.get(project.id, 'editor-1')).resolves.toMatchObject({
       draft: {
-        refusal: { documentSchemaVersion: 5, kind: 'document', maxDocumentSchemaVersion: 4 },
+        refusal: { documentSchemaVersion: 6, kind: 'document', maxDocumentSchemaVersion: 5 },
         state: 'schema-refused',
       },
+    });
+  });
+
+  it('raises the document floor to 5 with the first sequence, in the content, and never lowers it', async () => {
+    const { api, project, service } = await openSplitProject(toSplitRecord(createDraftProject([])));
+    const floorsSent = () =>
+      vi.mocked(api.updateProject).mock.calls.map(([, request]) => request.minimum_document_schema_version);
+
+    const renamed = { ...project, name: 'Renamed' };
+    await service.saveWorkbench(stateWith([renamed]));
+    const sequenced = { ...renamed, sequence: { clips: [{ id: 'clip' }] } };
+    await service.saveWorkbench(stateWith([sequenced]));
+    // Only an editing bug could drop it; the floor stays where the server holds it.
+    await service.saveWorkbench(stateWith([{ ...sequenced, name: 'Again', sequence: undefined }]));
+
+    expect(floorsSent()).toEqual([4, 5, 5]);
+    expect(api.saveProjectWorkspace).not.toHaveBeenCalled();
+    expect(api.records.get(project.id)?.minimum_document_schema_version).toBe(5);
+    expect(api.records.get(project.id)?.data).toMatchObject({ documentSchemaVersion: 4 });
+  });
+
+  it('creates a new project holding a sequence at floor 5, and one without at 4', async () => {
+    const owner = captureAccountScope();
+    const api = createApi();
+    const service = createService(owner, api);
+    const plain = createDraftProject([]);
+    const sequenced = { ...createDraftProject([]), sequence: { clips: [] } };
+
+    await service.saveWorkbench(stateWith([plain, sequenced]));
+
+    expect(api.records.get(plain.id)?.minimum_document_schema_version).toBe(4);
+    expect(api.records.get(sequenced.id)?.minimum_document_schema_version).toBe(5);
+  });
+
+  it('opens a project at floor 5 with its sequence, and keeps one it cannot read byte for byte', async () => {
+    const unreadable = { schemaVersion: 99, tracks: 'from a newer build' };
+    const record = { ...toSplitRecord({ ...createDraftProject([]), sequence: unreadable } as Project) };
+    record.minimum_document_schema_version = 5;
+    const { api, project, service } = await openSplitProject(record);
+
+    expect(project.sequence).toEqual(unreadable);
+    await service.saveWorkbench(stateWith([{ ...project, name: 'Renamed' }]));
+
+    expect(JSON.stringify(api.records.get(project.id)?.data.sequence)).toBe(JSON.stringify(unreadable));
+    expect(api.records.get(project.id)?.name).toBe('Renamed');
+  });
+
+  it('refuses a project whose document floor is above 5 as needing a newer version', () => {
+    const record = toSplitRecord(createDraftProject([]));
+    record.minimum_document_schema_version = 6;
+
+    expect(deserializeProjectRecord(record)).toMatchObject({
+      refused: { refusal: { scope: 'project-document', status: 'unsupported-version', version: 6 } },
+      status: 'refused',
     });
   });
 });
@@ -2941,8 +2996,8 @@ describe('recovering a draft against a split project', () => {
     ],
     [
       'document',
-      { code: 'document_schema_unsupported', max_document_schema_version: 4, minimum_document_schema_version: 5 },
-      { documentSchemaVersion: 5, kind: 'document' },
+      { code: 'document_schema_unsupported', max_document_schema_version: 5, minimum_document_schema_version: 6 },
+      { documentSchemaVersion: 6, kind: 'document' },
     ],
   ])('keeps a draft refused by a newer %s schema on open, and saves nothing', async (_floor, detail, refusal) => {
     const project = createDraftProject([]);

@@ -27,7 +27,7 @@ import { INVK_EXTENSION, InvkFormatError, toInvkRefusalError } from './invk/form
 import { readAcknowledgedProject, upsertProjectSummary } from './library';
 import { remapAssetRefs, stripInstallationState } from './projectAssets';
 import { ProjectWorkspaceInseparableError } from './projectFileErrors';
-import { splitProjectDocument } from './projectHalves';
+import { getProjectDocumentSchemaRequirement, splitProjectDocument } from './projectHalves';
 import { getOpenProject } from './syncStore';
 
 export const LEGACY_PROJECT_FILE_EXTENSION = '.invokeproject.json';
@@ -120,7 +120,8 @@ const toArchivedProject = (document: ProjectDocumentV3, includeWorkspace: boolea
 
   return {
     content: halves.content as unknown as Record<string, unknown>,
-    documentSchemaVersion: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+    // The manifest's version, which import refuses above its maximum: an older build would drop the sequence.
+    documentSchemaVersion: getProjectDocumentSchemaRequirement(halves.content),
     workspace: includeWorkspace ? (halves.workspace as unknown as Record<string, unknown>) : null,
   };
 };
@@ -137,7 +138,7 @@ const toRecoveryArchive = (record: ProjectWithWorkspaceDTO, includeWorkspace: bo
 
   return {
     content: record.data,
-    documentSchemaVersion: schema,
+    documentSchemaVersion: isSplit ? Math.max(schema, record.minimum_document_schema_version) : schema,
     workspace: isSplit && includeWorkspace ? (record.workspace?.data ?? null) : null,
   };
 };

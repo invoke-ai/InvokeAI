@@ -28,6 +28,7 @@ from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.users.users_default import UserService
 from invokeai.app.services.video_records.video_records_common import VideoRecordChanges, VideoRecordNotFoundException
 from invokeai.app.services.video_records.video_records_default import VideoRecordStorage
+from invokeai.app.services.videos.videos_common import video_record_to_dto
 from tests.fixtures.database import capture_statements
 from tests.fixtures.races import while_in_flight
 
@@ -719,3 +720,23 @@ def test_every_name_is_covered_and_no_statement_binds_more_than_sqlite_takes(
         assert store.get_video_names().video_names == []
     if operation == "delete_intermediates_by_names":
         assert result == names
+
+
+def test_has_audio_round_trips_through_the_record_and_the_dto(store: VideoRecordStorage) -> None:
+    """None is "not checked", distinct from False, all the way to the DTO."""
+    for name, has_audio in (("sound.mp4", True), ("silent.mp4", False), ("old.mp4", None)):
+        store.save(video_name=name, user_id="alice", has_audio=has_audio, **_SAVE_ARGS)
+
+    listed = store.get_many(offset=0, limit=10, order_dir=SQLiteDirection.Descending, user_id="alice", is_admin=False)
+    assert {record.video_name: record.has_audio for record in listed.items} == {
+        "sound.mp4": True,
+        "silent.mp4": False,
+        "old.mp4": None,
+    }
+    dtos = {
+        name: json.loads(video_record_to_dto(store.get(name), "v", "t", None).model_dump_json())
+        for name in ("sound.mp4", "silent.mp4", "old.mp4")
+    }
+    assert dtos["sound.mp4"]["has_audio"] is True
+    assert dtos["silent.mp4"]["has_audio"] is False
+    assert dtos["old.mp4"]["has_audio"] is None

@@ -106,6 +106,7 @@ class VideoRecordStorageBase(ABC):
         video_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        has_audio: Optional[bool] = None,
     ) -> datetime:
         """Saves a video record, created now unless `created_at`, a UTC moment, says when."""
         pass

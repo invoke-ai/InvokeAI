@@ -1,6 +1,14 @@
 import type { ProjectDocumentMigration, ProjectDocumentV3 } from './projectDocument';
 
-import { PROJECT_DOCUMENT_SCHEMA_VERSION, PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
+import {
+  PROJECT_DOCUMENT_SCHEMA_VERSION,
+  PROJECT_SEQUENCE_DOCUMENT_SCHEMA_VERSION,
+  PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+} from './documentSchemaVersion';
+
+/** The document floor split content needs. A project keeps its sequence once it has one, so this never falls. */
+export const getProjectDocumentSchemaRequirement = (document: { sequence?: unknown }): number =>
+  document.sequence === undefined ? PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION : PROJECT_SEQUENCE_DOCUMENT_SCHEMA_VERSION;
 
 /*
  * The project document as the server stores it from schema 4: the project **content** (what the project is, shared
@@ -16,6 +24,8 @@ export interface ProjectContentV4 {
   documentSchemaVersion: typeof PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION;
   id: string;
   name: string;
+  /** The timeline sequence, verbatim; its presence raises the document floor (`getProjectDocumentSchemaRequirement`). */
+  sequence?: unknown;
   /** Without the staging area, and with no layer selected: both are the workspace's. */
   canvas: Omit<CanvasState, 'stagingArea'>;
   /** Each entry without its last run, which belongs to whoever ran it. */
@@ -56,6 +66,7 @@ export const PROJECT_DOCUMENT_HALVES = {
   name: 'content',
   presetWorkingLayouts: 'workspace',
   promptHistory: 'workspace',
+  sequence: 'content',
   settings: 'workspace',
   // Says how the workspace's settings and widget values read, so it travels with them.
   settingsLayering: 'workspace',
@@ -88,6 +99,7 @@ export const splitProjectDocument = (document: ProjectDocumentV3): ProjectHalves
     documentSchemaVersion: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
     id: document.id,
     name: document.name,
+    ...(document.sequence !== undefined ? { sequence: document.sequence } : {}),
     workflows: { entries },
   };
   const workspace: ProjectWorkspaceV4 = {
@@ -216,18 +228,14 @@ export const joinProjectDocument = (
 };
 
 /**
- * How a document is first saved: its content, under the split floor, with the workspace to save beside it. A workflow
+ * How a document is first saved: its content, under the floor it needs, with the workspace to save beside it. A workflow
  * that repeats an item id (only a build before the split could write one) would leave content no load accepts, so that
  * project is created whole, as the server would already hold it, and keeps saving whole.
  */
 export const toProjectCreation = (
   document: ProjectDocumentV3
 ):
-  | {
-      data: ProjectContentV4;
-      documentSchemaVersion: typeof PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION;
-      workspace: ProjectWorkspaceV4;
-    }
+  | { data: ProjectContentV4; documentSchemaVersion: number; workspace: ProjectWorkspaceV4 }
   | { data: ProjectDocumentV3; documentSchemaVersion: typeof PROJECT_DOCUMENT_SCHEMA_VERSION; workspace: null } => {
   if (findRepeatedWorkflowItem(document.workflows.entries) !== null) {
     return { data: document, documentSchemaVersion: PROJECT_DOCUMENT_SCHEMA_VERSION, workspace: null };
@@ -235,7 +243,7 @@ export const toProjectCreation = (
   const halves = splitProjectDocument(document);
   return {
     data: halves.content,
-    documentSchemaVersion: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+    documentSchemaVersion: getProjectDocumentSchemaRequirement(halves.content),
     workspace: halves.workspace,
   };
 };

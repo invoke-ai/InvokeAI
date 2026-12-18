@@ -426,6 +426,7 @@ type WorkbenchReducerAction =
   | { type: 'duplicateProjectWorkflow'; workflowId: string; copyId: string; copyName: string; projectId?: string }
   | { type: 'removeProjectWorkflow'; workflowId: string; projectId?: string }
   | { type: 'setProjectWorkflowSource'; projectId: string; workflowId: string; source?: ProjectWorkflowSource }
+  | { type: 'setProjectSequence'; projectId: string; sequence: unknown }
   | {
       type: 'replaceProjectWorkflowDocument';
       projectId: string;
@@ -5511,6 +5512,11 @@ const reduceWorkbenchAction = (
           ),
           action.workflowId
         )
+      );
+    }
+    case 'setProjectSequence': {
+      return updateProjectById(state, action.projectId, (project) =>
+        project.sequence === action.sequence ? project : { ...project, sequence: action.sequence }
       );
     }
     case 'setProjectWorkflowSource': {

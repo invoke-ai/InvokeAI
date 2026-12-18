@@ -1,6 +1,6 @@
 import { mapWithConcurrency } from '@platform/core/concurrency';
 import { MAX_SUPPORTED_CANVAS_SCHEMA_VERSION } from '@workbench/canvasSchemaVersion';
-import { PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION } from '@workbench/projects/documentSchemaVersion';
+import { MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION } from '@workbench/projects/documentSchemaVersion';
 import { collectLiveAssetRefs, selectCoverImageName } from '@workbench/projects/projectAssets';
 
 import type { InvkBoardSnapshot } from './board';
@@ -130,7 +130,7 @@ export const readInvkArchive = async (file: File): Promise<InvkArchiveContents> 
       `Project requires canvas schema ${manifest.minimumCanvasSchemaVersion}.`
     );
   }
-  if (manifest.version === 3 && manifest.documentSchemaVersion > PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION) {
+  if (manifest.version === 3 && manifest.documentSchemaVersion > MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION) {
     throw new InvkFormatError(
       'unsupported-version',
       `Project requires document schema ${manifest.documentSchemaVersion}.`

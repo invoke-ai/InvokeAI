@@ -7,6 +7,7 @@ import { GalleryUiAdapterProvider } from './GalleryUiAdapter';
 import { GenerationUiAdapterProvider } from './GenerationUiAdapter';
 import { ModelsUiAdapterProvider } from './ModelsUiAdapter';
 import { QueueUiAdapterProvider } from './QueueUiAdapter';
+import { SequenceUiAdapterProvider } from './SequenceUiAdapter';
 import { UpscaleUiAdapterProvider } from './UpscaleUiAdapter';
 import { VideoUiAdapterProvider } from './VideoUiAdapter';
 import { WorkflowUiAdapterProvider } from './WorkflowUiAdapter';
@@ -17,10 +18,11 @@ export const workbenchUiPortProviders: ReadonlyArray<ProviderComponent> = [
   QueueUiAdapterProvider,
   GalleryUiAdapterProvider,
   GenerationUiAdapterProvider,
+  SequenceUiAdapterProvider,
   UpscaleUiAdapterProvider,
   VideoUiAdapterProvider,
   WorkflowUiAdapterProvider,
 ];
 
-/** All seven feature UI ports, composed once at module scope (identity must be render-stable). */
+/** All eight feature UI ports, composed once at module scope (identity must be render-stable). */
 export const WorkbenchUiPorts = composeProviders(workbenchUiPortProviders);

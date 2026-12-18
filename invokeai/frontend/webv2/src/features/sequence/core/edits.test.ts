@@ -472,4 +472,9 @@ describe('placeVideo', () => {
     const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'only' }, { start: 0, trackId: 'v1' }));
     expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'audio' }, trackId: 'a1' }]);
   });
+
+  it('puts a silent video only on video', () => {
+    const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'none' }, { start: 0, trackId: 'v1' }));
+    expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'video' }, trackId: 'v1' }]);
+  });
 });

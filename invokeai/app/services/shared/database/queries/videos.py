@@ -64,6 +64,7 @@ _RECORD = (
     _V.video_subfolder,
     _V.project_id,
     _V.file_size_bytes,
+    _V.has_audio,
     JsonString(_V.metadata, "$.media_origin").label("media_origin"),
 )
 _RECORD_NAMES = tuple(column.name for column in _RECORD)
@@ -400,6 +401,7 @@ class VideoQueries(QueryModule):
         video_subfolder: str,
         project_id: Optional[str],
         created_at: Optional[str] = None,
+        has_audio: Optional[bool] = None,
     ) -> None:
         """Adds the video, unless a video of that name exists. It was created now, unless `created_at` (a timestamp
         text, see `types.timestamp_text`) says when."""
@@ -422,6 +424,7 @@ class VideoQueries(QueryModule):
                 "user_id": user_id,
                 "video_subfolder": video_subfolder,
                 "project_id": project_id,
+                "has_audio": has_audio,
                 **({"created_at": created_at} if created_at is not None else {}),
             },
         )

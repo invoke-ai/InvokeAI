@@ -6,16 +6,23 @@ import { type GalleryItem, galleryItems, type GalleryItemRef } from '@features/g
 import { isGalleryItemDragData } from '@features/gallery/utility';
 import { clipEnd } from '@features/sequence/core/document';
 import { type PlacedVideo, placeVideos, removeClip, splitClip } from '@features/sequence/core/edits';
+import {
+  createTimelineProjectSync,
+  type MeasureMedia,
+  type SequenceProjectPort,
+} from '@features/sequence/core/projectSync';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { pxToTicks } from '@features/sequence/core/timelineScale';
 import { createTimelineStore } from '@features/sequence/core/timelineStore';
 import { useMountEffect } from '@platform/react/useMountEffect';
+import { EmptyState } from '@platform/ui/EmptyState';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
-import { TimelineStoreProvider, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { TimelineStoreProvider, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 import { isTimelineLaneDropData, TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
 import { TimelineToolbar } from './TimelineToolbar';
 
@@ -34,7 +41,7 @@ const TIMELINE_HOTKEYS = [
 
 type TimelineCommandId = (typeof TIMELINE_HOTKEYS)[number]['id'];
 
-/** Session keys by `runtime.state`, which the workbench rebuilds for each project the instance shows. */
+/** Session keys by port: each project has its own, so a project switch remounts on that project's sequence. */
 const sessionKeys = new WeakMap<object, number>();
 let nextSessionKey = 0;
 const sessionKeyFor = (owner: object): number => {
@@ -44,23 +51,44 @@ const sessionKeyFor = (owner: object): number => {
   return sessionKeys.get(owner)!;
 };
 
-/**
- * The store lives as long as this view: the sequence is in memory until project persistence lands.
- * shortcut: unmounting the widget (closing it, switching presets) drops the sequence; the persistence PR owns it.
- */
-export const TimelineWidgetView = ({ runtime }: { runtime: TimelineRuntimeApi & { state: object } }) => (
-  // shortcut: a project switch remounts an empty sequence (the instance id is shared across projects); the
-  // persistence PR replaces this with each project's own document.
-  <TimelineSession key={sessionKeyFor(runtime.state)} runtime={runtime} />
-);
+const measureVideo: MeasureMedia = (videoName) =>
+  galleryItems
+    .resolve({ kind: 'video', name: videoName })
+    .then((item) => (item.kind === 'video' ? Math.round(item.durationSeconds * TICKS_PER_SECOND) : null))
+    .catch(() => null);
 
-const TimelineSession = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
-  const [store] = useState(() => createTimelineStore());
+/** The store lives as long as the view shows one project; the project holds the sequence itself. */
+export const TimelineWidgetView = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
+  const port = useSequenceProject();
+  return <TimelineSession key={sessionKeyFor(port)} port={port} runtime={runtime} />;
+};
+
+const TimelineSession = ({ port, runtime }: { port: SequenceProjectPort; runtime: TimelineRuntimeApi }) => {
+  const [session] = useState(() => {
+    const store = createTimelineStore();
+    return { store, sync: createTimelineProjectSync(store, port, measureVideo) };
+  });
+  useMountEffect(() => session.sync.start());
 
   return (
-    <TimelineStoreProvider value={store}>
-      <TimelineEditor runtime={runtime} />
+    <TimelineStoreProvider value={session.store}>
+      <TimelineContent runtime={runtime} />
     </TimelineStoreProvider>
+  );
+};
+
+const TimelineContent = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
+  const refusal = useTimeline((state) => state.refusal, Object.is);
+  const { t } = useTranslation();
+  return refusal ? (
+    <EmptyState
+      bg="bg.panel"
+      description={t(`widgets.timeline.notices.${refusal}Description`)}
+      h="full"
+      title={t(`widgets.timeline.notices.${refusal}`)}
+    />
+  ) : (
+    <TimelineEditor runtime={runtime} />
   );
 };
 
@@ -101,9 +129,9 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
         }
         store.rememberMedia(video.name, Math.round(video.durationSeconds * TICKS_PER_SECOND));
         videos.push({
-          // shortcut: the video record says nothing about sound, so every video but an audio upload gets a linked
-          // audio clip; unlink and delete it for a silent video until the backend reports audio streams.
-          audio: video.mediaOrigin === 'audio_upload' ? 'only' : 'linked',
+          // A video saved before the backend recorded sound (hasAudio unknown) gets a linked audio clip, which the
+          // user unlinks and deletes if it is silent.
+          audio: video.mediaOrigin === 'audio_upload' ? 'only' : video.hasAudio === false ? 'none' : 'linked',
           durationSeconds: video.durationSeconds,
           fps: video.fps ?? Number.NaN,
           height: video.height,

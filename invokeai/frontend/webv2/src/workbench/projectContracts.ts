@@ -42,6 +42,11 @@ export interface Project {
   lastFloatingGeometry?: Record<WidgetInstanceId, FloatingWidgetGeometry>;
   /** Inactive presets' differing arrangements, oldest first, one per preset; never the active preset's. */
   presetWorkingLayouts?: LayoutPresetWorkingCopy[];
+  /**
+   * The timeline sequence, as stored: only the timeline parses it, so a value this build cannot read survives load and
+   * save untouched. Absent until the timeline first holds a clip or region; its presence raises the document floor.
+   */
+  sequence?: unknown;
   widgetGraphs: Partial<Record<WidgetTypeId, GraphContract>>;
   canvas: CanvasStateContractV3;
   promptHistory: PromptHistoryItem[];

@@ -131909,6 +131909,18 @@
             "title": "File Size Bytes",
             "description": "Bytes the video, its thumbnail and sidecar occupy on disk; null until measured."
           },
+          "has_audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Audio",
+            "description": "Whether the video has a sound track; null when it was not checked (videos saved before this was recorded)."
+          },
           "media_origin": {
             "anyOf": [
               {

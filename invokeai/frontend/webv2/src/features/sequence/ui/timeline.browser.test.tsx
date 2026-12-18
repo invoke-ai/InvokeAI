@@ -1,3 +1,5 @@
+import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
+
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
@@ -14,6 +16,7 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commands, userEvent } from 'vitest/browser';
 
+import { SequenceProjectProvider } from './SequenceProjectContext';
 import { TimelineStoreProvider } from './TimelineContext';
 import { TimelineEditor, type TimelineRuntimeApi, TimelineWidgetView } from './TimelineWidgetView';
 
@@ -40,9 +43,18 @@ const FOX = {
   width: 1280,
 };
 
+/** What the gallery says of the dropped video's sound; unset, as for a video saved before it was recorded. */
+const sound = vi.hoisted(() => ({ hasAudio: undefined as boolean | undefined }));
 vi.mock('@features/gallery', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  galleryItems: { resolve: (ref: { name: string }) => Promise.resolve({ ...FOX, name: ref.name }) },
+  galleryItems: {
+    resolve: (ref: { name: string }) =>
+      Promise.resolve({
+        ...FOX,
+        ...(sound.hasAudio === undefined ? {} : { hasAudio: sound.hasAudio }),
+        name: ref.name,
+      }),
+  },
 }));
 
 const i18n = i18next.createInstance();
@@ -131,6 +143,26 @@ const withFox = () => {
 
 const doc = () => store.getSnapshot().document;
 const clipsOf = (stream: 'video' | 'audio') => doc().clips.filter((clip) => clip.source.stream === stream);
+/** A project holding `initial` as the workbench would: a write stores the object itself and notifies. */
+const storedProject = (initial?: unknown) => {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  const replace = (next: unknown) => {
+    value = next;
+    listeners.forEach((listener) => listener());
+  };
+  const port: SequenceProjectPort = {
+    canSave: () => true,
+    read: () => value,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    write: replace,
+  };
+  return { port, replace };
+};
+
 const clipElements = () => [...host!.querySelectorAll<HTMLElement>('[data-clip-id]')];
 const videoClip = () => host!.querySelector<HTMLElement>(`[data-clip-id="${clipsOf('video')[0]!.id}"]`)!;
 const button = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
@@ -146,6 +178,7 @@ const dragBy = (from: { x: number; y: number }, dx: number, dy = 0) =>
 const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc().tracks[index]!.id}"]`)!;
 
 beforeEach(() => {
+  sound.hasAudio = undefined;
   store = createTimelineStore();
   host = document.createElement('div');
   document.body.append(host);
@@ -173,6 +206,16 @@ describe('timeline', () => {
     expect(video).toMatchObject({ source: { stream: 'video', videoName: 'fox.mp4' }, trackId: doc().tracks[0]!.id });
     expect(audio).toMatchObject({ linkId: video!.linkId, source: { stream: 'audio' }, trackId: doc().tracks[1]!.id });
     expect(host!.textContent).toContain('1280×720 · 24 fps');
+  });
+
+  it('places a dropped video the gallery knows is silent without a sound clip', async () => {
+    sound.hasAudio = false;
+    await render();
+
+    await dragWithMouse(host!.querySelector('button')!, lane(0));
+
+    await vi.waitFor(() => expect(clipElements()).toHaveLength(1));
+    expect(doc().clips).toMatchObject([{ linkId: null, source: { stream: 'video' }, trackId: doc().tracks[0]!.id }]);
   });
 
   it('moves a clip and its linked sound by dragging, and undoes and redoes the move', async () => {
@@ -441,7 +484,7 @@ describe('timeline', () => {
     expect(clipsOf('video')).toHaveLength(0);
   });
 
-  it('starts a new sequence and moves its keys to the project shown after a project switch', async () => {
+  it('saves to the project it shows, and moves its keys and sequence to the next one on a project switch', async () => {
     const registry = () => {
       const handlers = new Map<string, () => unknown>();
       const titles = new Map<string, string>();
@@ -460,34 +503,57 @@ describe('timeline', () => {
               return () => titles.delete(id);
             },
           },
-          state: {},
         },
         titles,
       };
     };
-    const projectA = registry();
-    const projectB = registry();
-    await act(() =>
-      root?.render(
-        <Harness>
-          <TimelineWidgetView runtime={projectA.runtime} />
-        </Harness>
-      )
-    );
+    const projectA = { ...registry(), ...storedProject() };
+    const projectB = { ...registry(), ...storedProject() };
+    const show = (project: typeof projectA) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            <SequenceProjectProvider value={project.port}>
+              <TimelineWidgetView runtime={project.runtime} />
+            </SequenceProjectProvider>
+          </Harness>
+        )
+      );
+
+    await show(projectA);
     await dragWithMouse(host!.querySelector('button')!, host!.querySelector('[data-timeline-lane]')!);
     await vi.waitFor(() => expect(clipElements()).toHaveLength(2));
+    expect(projectA.port.read()).toMatchObject({ clips: [{ source: { videoName: 'fox.mp4' } }, {}] });
     expect(projectA.titles.get('timeline.undo')).toBe('Timeline: Undo');
 
+    await show(projectB);
+    expect(clipElements()).toHaveLength(0);
+    expect(projectB.port.read()).toBeUndefined();
+    expect(projectA.handlers.size).toBe(0);
+    expect([...projectB.handlers.keys()]).toContain('timeline.split');
+
+    await show(projectA);
+    expect(clipElements()).toHaveLength(2);
+    // Another tab emptied it: the timeline follows.
+    await act(() => projectA.replace({ ...(projectA.port.read() as object), clips: [] }));
+    expect(clipElements()).toHaveLength(0);
+  });
+
+  it('keeps a sequence it cannot read out of reach, saying why', async () => {
+    const project = storedProject({ schemaVersion: 2, tracks: 'newer' });
     await act(() =>
       root?.render(
         <Harness>
-          <TimelineWidgetView runtime={projectB.runtime} />
+          <SequenceProjectProvider value={project.port}>
+            <TimelineWidgetView runtime={runtime} />
+          </SequenceProjectProvider>
         </Harness>
       )
     );
 
-    expect(clipElements()).toHaveLength(0);
-    expect(projectA.handlers.size).toBe(0);
-    expect([...projectB.handlers.keys()]).toContain('timeline.split');
+    expect(host!.textContent).toContain("This sequence can't be opened by this version");
+    expect(host!.querySelector('[data-timeline-lane]')).toBeNull();
+    expect(commandHandlers.size).toBe(0);
+    expect(project.port.read()).toEqual({ schemaVersion: 2, tracks: 'newer' });
   });
 });

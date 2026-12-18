@@ -40,6 +40,8 @@ export interface GalleryImageItem extends GalleryItemBase {
 export interface GalleryVideoItem extends GalleryItemBase {
   durationSeconds: number;
   fps?: number;
+  /** Whether it has a sound track. Video records say, when it was checked; the mixed-media listing does not. */
+  hasAudio?: boolean;
   /** Video records say; the mixed-media listing does not. */
   hasWorkflow?: boolean;
   kind: 'video';

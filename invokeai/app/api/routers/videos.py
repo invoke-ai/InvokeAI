@@ -495,6 +495,8 @@ async def ingest_uploaded_video(
         # concurrency slot: a long HEVC transcode holds one of MAX_CONCURRENT_VIDEO_UPLOADS
         # slots for its duration, which is the intended backpressure.
         needs_ingest = True
+        # Known only when the probe below decides the file is kept as is; otherwise create() probes the result.
+        has_audio: Optional[bool] = None
         if upload_kind == "video" and await run_in_threadpool(_is_mp4_file, tmp_path):
             try:
                 container_probe = await run_in_threadpool(probe_media_streams, tmp_path)
@@ -505,6 +507,8 @@ async def ingest_uploaded_video(
             # older Android .3gp camera files), which browsers render as silent video.
             # The remux branch stream-copies the h264 and normalizes only the audio.
             needs_ingest = container_probe.video_codec != "h264" or container_probe.audio_codec not in (None, "aac")
+            if not needs_ingest:
+                has_audio = container_probe.has_audio
 
         if needs_ingest:
             converted = tempfile.NamedTemporaryFile(prefix="invokeai_ingest_", suffix=".mp4", delete=False)
@@ -551,6 +555,7 @@ async def ingest_uploaded_video(
                     user_id=current_user.user_id,
                     project_id=project_id,
                     created_at=created_at,
+                    has_audio=has_audio,
                 )
             )
         except InvalidCreatedAtError as error:

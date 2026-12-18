@@ -24,6 +24,7 @@ export type ProjectDocumentV3 = Omit<
     | 'name'
     | 'presetWorkingLayouts'
     | 'promptHistory'
+    | 'sequence'
     | 'settings'
     | 'widgetGraphs'
     | 'widgetInstances'
@@ -82,6 +83,7 @@ export const serializeProjectDocumentV3 = (project: Project): ProjectDocumentV3 
     name: persistent.name,
     ...(persistent.presetWorkingLayouts ? { presetWorkingLayouts: persistent.presetWorkingLayouts } : {}),
     promptHistory: persistent.promptHistory,
+    ...(persistent.sequence !== undefined ? { sequence: persistent.sequence } : {}),
     settings: persistent.settings,
     settingsLayering: SETTINGS_LAYERING_VERSION,
     widgetGraphs: persistent.widgetGraphs,

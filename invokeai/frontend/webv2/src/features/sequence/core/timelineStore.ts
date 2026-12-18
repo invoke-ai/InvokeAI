@@ -7,6 +7,7 @@ import type { EditError, EditResult } from './edits';
 import { clampPps } from './timelineScale';
 
 export type TimelineTool = 'select' | 'split';
+export type TimelineRefusal = 'unreadable' | 'wholeProject';
 
 /** Where a clip being dragged or trimmed would land; drawn in place of the clip until the gesture commits. */
 export interface ClipPreview {
@@ -28,11 +29,13 @@ export interface TimelineState {
   snap: boolean;
   linkedSelection: boolean;
   preview: ClipPreview | null;
-  /**
-   * Source lengths of media placed in this session, by video name, so trims stop at the end of the file.
-   * shortcut: the document does not record source length, so clips loaded from elsewhere trim unbounded until it does.
-   */
+  /** Source lengths by video name, so trims stop at the end of the file; a name not yet resolved trims unbounded. */
   mediaTicks: Readonly<Record<string, number>>;
+  /**
+   * Why the timeline shows and edits nothing, so nothing is written: the project holds a sequence this build cannot
+   * read, or the project is saved whole (`wholeProject`), where no document floor keeps older builds from dropping one.
+   */
+  refusal: TimelineRefusal | null;
 }
 
 const HISTORY_LIMIT = 100;
@@ -69,6 +72,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     selectedClipId: null,
     snap: true,
     tool: 'select',
+    refusal: null,
   });
   const patch = store.patchSnapshot;
   const step = (from: 'past' | 'future') => {
@@ -93,6 +97,9 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     /** Applies a core edit command; returns its error, leaving the document unchanged, when it refuses. */
     edit: (command: (document: SequenceDocument) => EditResult): EditError | null => {
       const state = store.getSnapshot();
+      if (state.refusal) {
+        return null;
+      }
       const result = command(state.document);
       if (!result.ok) {
         patch({ preview: null });
@@ -113,7 +120,17 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
       return null;
     },
     load: (next: SequenceDocument) =>
-      patch({ document: next, future: [], past: [], preview: null, selectedClipId: null }),
+      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedClipId: null }),
+    /** Shows nothing and refuses edits, for `refusal`, until a document loads. */
+    refuse: (refusal: TimelineRefusal) =>
+      patch({
+        document: createEmptySequence(),
+        future: [],
+        past: [],
+        preview: null,
+        refusal,
+        selectedClipId: null,
+      }),
     redo: () => step('future'),
     rememberMedia: (videoName: string, ticks: number) =>
       patch({ mediaTicks: { ...store.getSnapshot().mediaTicks, [videoName]: ticks } }),

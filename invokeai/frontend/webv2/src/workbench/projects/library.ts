@@ -36,7 +36,7 @@ import {
   recordProjectCover,
   subscribeProjectCovers,
 } from './covers';
-import { PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
+import { MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
 import { refreshOpenProjects } from './openProjects';
 import { assertProjectFlushed } from './projectFlush';
 import { pruneSessionProject } from './session';
@@ -186,7 +186,7 @@ export const upsertProjectSummary = (
 
 export const isProjectSummaryCompatible = (summary: ProjectSummary): boolean =>
   isCanvasSchemaVersionSupported(summary.minimumCanvasSchemaVersion) &&
-  (summary.minimumDocumentSchemaVersion ?? 0) <= PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION;
+  (summary.minimumDocumentSchemaVersion ?? 0) <= MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION;
 
 export type ProjectDeletionRefusal = 'active-runs' | 'runs-unverified' | 'coordination-unavailable';
 
