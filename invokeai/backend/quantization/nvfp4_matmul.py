@@ -11,9 +11,13 @@ ties native enablement to a validated build and hardware combination, and neithe
 * Stock PyTorch 2.13's CUDA path writes the FP4/FP8 scale product to ONE shared device allocation
   (``aten/src/ATen/cuda/CUDABlas.cpp``, ``detail/BLASConstants.cu``): two native calls in flight would
   corrupt each other's product, and a host lock cannot protect an asynchronous launch's buffer through
-  completion (checklist line 219). torch 2.14.1 uses a per-call pointer, which removes the hazard. The
-  build gate (:func:`safe_nvfp4_execution_context`) therefore rejects every build older than 2.14.1 --
-  every configuration this branch ships (torch 2.13, and the Windows ARM64 pin at 2.14.0).
+  completion (checklist line 219). The hazard is a 2.13-line fact: line 219's own citation puts the
+  per-call-pointer fix in v2.14.0, while line 195 frames the upgrade as 2.13 -> 2.14.1 and line 220
+  requires validated combinations -- the checklist tensions on the exact release, so the build gate
+  (:func:`safe_nvfp4_execution_context`) takes the safe side and rejects everything below the
+  VALIDATED build 2.14.1, with distinct wording: the hazard for the 2.13 line, the
+  validated-combinations policy for 2.14.0. Every configuration this branch ships is rejected (torch
+  2.13, and the Windows ARM64 pin at 2.14.0).
 * Native FP4 arithmetic needs Blackwell (compute capability 10.0+); the machines this branch is
   validated on are sm_86.
 
@@ -24,11 +28,14 @@ recoverable launch failure releases its partial output and activation, logs once
 back with the original input; out of memory, cancellation, corrupt input and fatal device faults
 propagate -- an OOM is inconclusive evidence of device support, and the fallback would not fit either.
 
-The gates are checked per forward, cheap-first, and every condition falls back rather than raising: a
-mid-generation failure is far worse than losing the speedup. The capability decision is cached by
-(build, device, dtype, validated concurrency mode) -- the components checklist line 220 lists -- and
-explained once per key. This module must not import :mod:`invokeai.backend.quantization.nvfp4`: the
-dependency runs one way (nvfp4 imports nvfp4_matmul).
+The gates are checked per forward, and every condition falls back rather than raising: a
+mid-generation failure is far worse than losing the speedup. The order is config -> build gate ->
+capability -> per-forward checks. It is NOT cost-optimal: the cached capability decision (~1 us warm)
+is consulted before the cheap per-forward checks, where int8 checks capability last; the cost is
+bounded (measured <= 0.08% of a ~1.5 ms forward) and M07 may profile a reorder or a last-key cache.
+The capability decision is cached by (build, device, dtype, validated concurrency mode) -- the
+components checklist line 220 lists -- and explained once per key. This module must not import
+:mod:`invokeai.backend.quantization.nvfp4`: the dependency runs one way (nvfp4 imports nvfp4_matmul).
 """
 
 import functools
@@ -48,9 +55,15 @@ _HALF_PRECISION = (torch.float16, torch.bfloat16)
 # FP4 tensor cores: Blackwell and newer. Nothing is measured on this branch yet; on real hardware the
 # build gate decides long before this is consulted.
 _MIN_CAPABILITY = (10, 0)
-# The torch release whose scaled_mm path uses a per-call scale pointer instead of 2.13's one shared
-# device allocation. A prerelease reads as the release it precedes or follows in version order: a dev
-# build of 2.14.1 carries the fix, a 2.14.0rc2 does not.
+# The torch release line whose scaled_mm path uses a per-call scale pointer: checklist line 219's own
+# citation is v2.14.0 (CUDABlas.cpp#L1945), so the 2.13 shared-allocation hazard ends at the 2.14
+# line. A prerelease reads as the release it precedes: 2.14.0rc2 is below it.
+_HAZARD_FREE_TORCH = (2, 14, 0)
+# The build gate: the VALIDATED native-NVFP4 combination. Checklist line 195 frames the upgrade as
+# 2.13 -> 2.14.1 and line 220 requires validated combinations of build and execution mode; line 219's
+# citation puts the per-call-pointer fix one release earlier (2.14.0). The two lines tension, so the
+# gate takes the safe side -- reject 2.14.0, admit 2.14.1+ -- and M07 revisits with validated
+# hardware. A dev build of 2.14.1 carries its release's fix and is admitted; 2.14.0rc2 is not.
 _MIN_SAFE_TORCH = (2, 14, 1)
 # The concurrency mode native compute is considered under. Until concurrency is qualified (checklist
 # lines 221-222, M07), native compute is only considered for serial execution on a single device; the
@@ -101,15 +114,30 @@ def _torch_release(version: str) -> tuple[int, int, int] | None:
 def _build_gate_reason() -> str | None:
     """Why this process's torch build cannot launch native NVFP4 compute; None where it can.
 
+    Two distinct rejections below the gate, because they are distinct facts:
+
+    * release < 2.14.0: the HAZARD -- the build's scaled_mm path writes the FP4/FP8 scale product to
+      one shared device allocation, so concurrent native calls would corrupt each other's product.
+    * 2.14.0 <= release < 2.14.1: no hazard (the 2.14 line is per-call-pointer, line 219's v2.14.0
+      citation), but below the VALIDATED combination (line 195 names 2.14.1; line 220 requires
+      validation).
+
+    An unparseable version is rejected too: fail-safe in the dangerous direction.
+
     The version is constant for the process's lifetime, so the parse behind it is cached.
     """
     release = _torch_release(torch.__version__)
     if release is None:
         return f"it cannot parse this torch build's version ({torch.__version__!r})"
-    if release < _MIN_SAFE_TORCH:
+    if release < _HAZARD_FREE_TORCH:
         return (
             f"its torch build ({torch.__version__}) writes the FP4/FP8 scale product to one shared device "
             "allocation; native compute needs the per-call-pointer build (torch 2.14.1+)"
+        )
+    if release < _MIN_SAFE_TORCH:
+        return (
+            f"its torch build ({torch.__version__}) is below the validated native NVFP4 combination; "
+            "native compute needs torch 2.14.1 or newer"
         )
     return None
 
@@ -118,11 +146,14 @@ def safe_nvfp4_execution_context() -> bool:
     """Whether this process's torch build may launch native NVFP4 compute at all (checklist line 219).
 
     Stock torch 2.13's CUDA path writes the scale product to one shared device allocation, so unpatched
-    2.13 defaults to decoded compute; torch 2.14.1's per-call pointer removes the hazard. Enable native
-    execution only in a tested process that guarantees one GPU and one stream for all uses of the
-    buffer: until concurrency is qualified (M07), the build gate plus the serial-mode cache key carry
-    that qualification. The gate is checked before the capability probe and again at every native call:
-    the seam re-checks at call time, because a decision does not outlive the moment it is made.
+    2.13 defaults to decoded compute. The 2.14 line carries the per-call pointer (line 219's v2.14.0
+    citation); the VALIDATED build is 2.14.1 (line 195; line 220 requires validated combinations), and
+    the gate takes the safe side of the two lines' tension: 2.14.0 is rejected as unvalidated, not as
+    hazardous. Enable native execution only in a tested process that guarantees one GPU and one stream
+    for all uses of the buffer: until concurrency is qualified (M07), the build gate plus the
+    serial-mode cache key carry that qualification. The gate is checked before the capability probe and
+    again at every native call: the seam re-checks at call time, because a decision does not outlive
+    the moment it is made.
     """
     return _build_gate_reason() is None
 
@@ -175,9 +206,13 @@ def _native_compute_available(key: _CapabilityKey) -> bool:
                 _capability[key] = available
                 if unavailable is not None:
                     reason, level = unavailable
+                    # The dtype is in the message because it is in the cache key (line 220): fp32 and
+                    # bf16 on one device are two decisions, and two identical lines would read as a
+                    # double fault (reviewer 2/3's M-2).
                     logger.log(
                         level,
-                        f"nvfp4_compute is enabled, but not used on {key.device}: {reason}. nvfp4 layers there dequantize.",
+                        f"nvfp4_compute is enabled, but not used for {key.dtype} on {key.device}: "
+                        f"{reason}. nvfp4 layers there dequantize.",
                     )
     return available
 
@@ -189,8 +224,10 @@ def can_use_nvfp4_matmul(x: torch.Tensor, in_features: int) -> bool:
     Every condition falls back to the decode path rather than raising: a mid-generation failure is far
     worse than losing the speedup. Gates first -- the config, then the build gate and the device
     capability (decided once per key, the gate before the probe) -- then the per-forward checks
-    mirroring :func:`invokeai.backend.quantization.int8_matmul.can_use_int8_matmul`. Where the weight
-    lives does not matter: a streamed one is copied to ``x``'s device by the fallback.
+    mirroring :func:`invokeai.backend.quantization.int8_matmul.can_use_int8_matmul`, EXCEPT that int8
+    checks capability LAST: the capability decision here precedes the cheap per-forward checks, which
+    costs ~1 us on ineligible inputs (bounded; M07 may profile a reorder). Where the weight lives does
+    not matter: a streamed one is copied to ``x``'s device by the fallback.
     """
     if not is_nvfp4_compute_enabled():
         return False
@@ -241,8 +278,11 @@ def _launch_scaled_mm(
     positive finite input scale; check the FP32 product of both global scales before dispatch (a zero,
     subnormal or overflowing product releases the packed activations and decodes with the original
     input); and launch ``torch.nn.functional.scaled_mm`` with the two-level recipe, the tiled block
-    scales and both global scales exactly once, keeping the transpose a temporary view. Recoverable
-    failures raise :class:`_RecoverableLaunchFailure`; everything else propagates.
+    scales and both global scales exactly once, keeping the transpose a temporary view. The bias is
+    applied EXACTLY ONCE (line 187): the native path receives ``bias`` and must add it exactly once --
+    the fallback already does; dropping it (or adding it twice, e.g. on top of a fallback that adds
+    it) corrupts every nvfp4 layer that has one. Recoverable failures raise
+    :class:`_RecoverableLaunchFailure`; everything else propagates.
     """
     raise _RecoverableLaunchFailure(
         "the native scaled_mm launch body is deferred until the torch 2.14.1 upgrade and validated "
@@ -255,14 +295,21 @@ _logged_recoverable_failures: set[torch.device] = set()
 
 def _log_recoverable_failure_once(device: torch.device, reason: str) -> None:
     """Explain a recoverable native failure once per device (checklist line 226: log a recoverable
-    capability failure once). The device keeps dequantizing for the rest of the process."""
+    capability failure once).
+
+    The message describes what is true: the OUTPUTS dequantize, but native compute is still attempted
+    on every later eligible forward -- the capability decision stays cached and only this log is
+    suppressed. There is no retirement: checklist line 224 forbids caching input-dependent failures
+    as device failures, and retirement is an M07 decision (recorded in the M05 handoff).
+    """
     with _lock:
         if device in _logged_recoverable_failures:
             return
         _logged_recoverable_failures.add(device)
     logger.warning(
-        f"nvfp4_compute failed on {device}: {reason}. nvfp4 layers on this device dequantize until restart; "
-        "set `nvfp4_compute: false` to stop using native compute."
+        f"nvfp4_compute failed on {device}: {reason}. nvfp4 outputs on this device dequantize; native "
+        "compute is still attempted on later forwards (this warning is logged once per device). "
+        "Set `nvfp4_compute: false` to stop the attempts."
     )
 
 

@@ -209,9 +209,10 @@ class NVFP4Linear(DequantizingLinear):
         everywhere else.
 
         The decision is :mod:`invokeai.backend.quantization.nvfp4_matmul`'s:
-        :func:`~invokeai.backend.quantization.nvfp4_matmul.can_use_nvfp4_matmul` consults
-        ``nvfp4_compute``, the torch build gate and the device capability -- all cached, all explained
-        once -- then the per-forward checks; an ineligible call delegates to
+        :func:`~invokeai.backend.quantization.nvfp4_matmul.can_use_nvfp4_matmul` reads
+        ``nvfp4_compute`` LIVE on every forward (that is what makes a mid-process config flip take
+        effect), consults the cached build-gate parse and the cached per-key capability decision
+        (each explained once), then the per-forward checks; an ineligible call delegates to
         :meth:`DequantizingLinear.forward`, which decodes to the compute dtype, multiplies and drops the
         temporary. On every configuration this branch ships the gates reject (the torch 2.13 build
         gate; no Blackwell GPU here), so the decode fallback runs; native execution is UNVERIFIED on

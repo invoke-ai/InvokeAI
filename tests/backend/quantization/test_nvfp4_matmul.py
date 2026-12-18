@@ -167,9 +167,13 @@ def test_with_compute_off_the_forward_decodes_runs_the_linear_and_drops_its_temp
 # 2. Config on, but the build or the device cannot run native: decode, explained once.
 
 
-def test_the_torch_2_13_build_gate_rejects_and_says_why_once(nvfp4_compute, caplog):
-    """This branch ships torch 2.13: its CUDA path writes the scale product to one shared device
-    allocation, so the build gate rejects every configuration and the layer dequantizes."""
+def test_the_torch_2_13_build_gate_rejects_and_says_why_once(monkeypatch, nvfp4_compute, caplog):
+    """A torch 2.13-line build: its CUDA path writes the scale product to one shared device
+    allocation, so the build gate rejects every configuration and the layer dequantizes. The version
+    is faked so the contract is pinned on ANY build (the gate-before-probe and re-check tests follow
+    the same pattern); the shipped-build tripwire lives in
+    test_the_real_build_of_this_branch_is_rejected_with_a_named_reason."""
+    monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
     caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
     torch.manual_seed(1)
     module, dense = _packed_layer()
@@ -180,8 +184,11 @@ def test_the_torch_2_13_build_gate_rejects_and_says_why_once(nvfp4_compute, capl
     assert all(torch.equal(out, _dequantized(module, x)) for out in outputs)
     records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
     assert len(records) == 1 and records[0].levelno == logging.INFO
-    assert "nvfp4_compute is enabled, but not used on cpu" in records[0].message
-    assert "2.14.1" in records[0].message  # the named reason: the per-call-pointer build
+    # The explanation names the dtype of the decision (the cache key's dimension) and the build.
+    assert "nvfp4_compute is enabled, but not used for torch.float32 on cpu" in records[0].message
+    assert "2.13.0+cu130" in records[0].message
+    # Below the 2.14 line the reason IS the hazard: the shared-allocation claim must be there.
+    assert "shared device allocation" in records[0].message
 
 
 def test_a_cpu_device_is_decided_and_explained_once(monkeypatch, nvfp4_compute, caplog):
@@ -325,12 +332,33 @@ class TestTheGates:
         monkeypatch.setattr(torch, "__version__", version)
         assert nvfp4_matmul.safe_nvfp4_execution_context() is safe
 
+    @pytest.mark.parametrize("version", ["2.14.0", "2.14.0rc2", "2.14.0+cu134"], ids=["plain", "rc", "win-arm64-pin"])
+    def test_the_2_14_0_line_is_rejected_as_unvalidated_not_by_the_hazard(self, monkeypatch, version):
+        """The 2.14.0 line carries the per-call-pointer scaled_mm path (checklist line 219's v2.14.0
+        citation), so it does NOT have the 2.13 shared-allocation hazard. It is rejected by the
+        validated-combinations policy (line 195 names 2.14.1 as the validated upgrade; line 220
+        requires validated combinations). The reason must name the actual version and the 2.14.1
+        requirement -- and must not claim a hazard the build does not have."""
+        monkeypatch.setattr(torch, "__version__", version)
+        reason = nvfp4_matmul._build_gate_reason()
+        assert reason is not None
+        assert version in reason  # names the actual build
+        assert "2.14.1" in reason  # names the requirement
+        assert "validated" in reason
+        assert "shared device" not in reason  # no hazard claim: the 2.14 line is per-call-pointer
+
     def test_the_real_build_of_this_branch_is_rejected_with_a_named_reason(self):
-        """The pin for the branch as shipped: torch 2.13 (and the Windows ARM64 pin at 2.14.0, both
-        below 2.14.1). M07's upgrade revisits it."""
+        """The pin for the branch as shipped: torch 2.13, below the hazard-free 2.14 line, rejected
+        with the HAZARD wording -- the shared-allocation claim is true for 2.13.x and must survive
+        the reason split. (The Windows ARM64 pin at 2.14.0 is rejected by the same gate for a
+        DIFFERENT reason: the validated-combinations policy, pinned above.)
+        VERSION-PINNED TRIPWIRE: fails by design when M07 upgrades torch past the gate."""
         assert nvfp4_matmul.safe_nvfp4_execution_context() is False
         reason = nvfp4_matmul._build_gate_reason()
-        assert reason is not None and "2.14.1" in reason
+        assert reason is not None
+        assert "2.13.0" in reason  # names the actual build
+        assert "shared device allocation" in reason  # the hazard wording survives for < 2.14.0
+        assert "2.14.1" in reason  # the requirement it names
 
     def test_the_capability_cache_is_false_on_cpu_and_says_why_once(self, monkeypatch, nvfp4_compute, caplog):
         monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
@@ -342,13 +370,37 @@ class TestTheGates:
         assert [nvfp4_matmul._native_compute_available(key) for _ in range(2)] == [False, False]
         assert len([r for r in caplog.records if r.name == nvfp4_matmul.__name__]) == 1
 
+    def test_the_capability_log_distinguishes_the_dtype_decision(self, monkeypatch, nvfp4_compute, caplog):
+        """The cache key carries the dtype (checklist line 220), so fp32 and bf16 on one device are
+        two decisions -- and the explanation must say so: two lines, each naming its dtype, not two
+        copies of one identical line (reviewer 2/3's M-2)."""
+        monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
+        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
+
+        def key(dtype):
+            return nvfp4_matmul._CapabilityKey(
+                build=torch.__version__, device=CPU, dtype=dtype, concurrency_mode=nvfp4_matmul._CONCURRENCY_MODE
+            )
+
+        assert nvfp4_matmul._native_compute_available(key(torch.float32)) is False
+        assert nvfp4_matmul._native_compute_available(key(torch.bfloat16)) is False
+
+        assert len(nvfp4_matmul._capability) == 2  # the dtype dimension is real
+        messages = [r.message for r in caplog.records if r.name == nvfp4_matmul.__name__]
+        assert len(messages) == 2
+        assert messages[0] != messages[1]  # each decision explained distinctly
+        assert "torch.float32" in messages[0] and "torch.bfloat16" in messages[1]
+
     def test_the_build_gate_is_checked_before_the_device_probe(self, monkeypatch, nvfp4_compute):
-        """Checklist line 219: the gate runs before the probe. The real 2.13 build rejects before any
-        probe could run."""
+        """Checklist line 219: the gate runs before the probe. The build is faked to the 2.13 line,
+        which the REAL gate rejects, so the ordering contract is pinned on ANY build: on a
+        gate-passing build the probe runs legitimately, and a version-pinned test here would fail
+        post-M07 with a misleading 'probed before the build gate' message."""
 
         def probe(*args, **kwargs):
             raise AssertionError("the device was probed before the build gate")
 
+        monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
         monkeypatch.setattr(torch.cuda, "get_device_capability", probe)
         monkeypatch.setattr(torch.version, "hip", None)
         key = nvfp4_matmul._CapabilityKey(
@@ -382,12 +434,23 @@ class TestTheFailureContract:
         assert len(records) == 1 and records[0].levelno == logging.WARNING
         assert f"nvfp4_compute failed on {x.device}" in records[0].message
         assert "deferred" in records[0].message
+        # The message must not imply native stops being tried: the capability stays cached and every
+        # later eligible forward re-enters the seam (only the log is suppressed). What is true: the
+        # outputs dequantize, later forwards still attempt native, and the config switch stops the
+        # attempts. No retirement exists (checklist line 224 forbids caching input-dependent
+        # failures as device failures; retirement is an M07 decision).
+        assert "until restart" not in records[0].message
+        assert "still attempted" in records[0].message
+        assert "nvfp4_compute: false" in records[0].message
 
     def test_the_call_time_recheck_rejects_before_any_launch(self, nvfp4_compute, monkeypatch, caplog):
         """Checklist line 219: the safe execution context is checked again at every native call -- a
-        decision does not outlive the moment it is made. With the real build gate in place (this
-        branch ships torch 2.13, which it rejects) a direct seam call never reaches the launch body:
-        it logs the named reason once and dequantizes with the original input."""
+        decision does not outlive the moment it is made. The build is faked to the 2.13 line, which
+        the REAL gate rejects, so a direct seam call never reaches the launch body: it logs the
+        named reason once and dequantizes with the original input. VERSION-INDEPENDENT: the
+        re-check contract must survive an M07 upgrade; the shipped-build tripwire lives in
+        test_the_real_build_of_this_branch_is_rejected_with_a_named_reason."""
+        monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
         caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
         torch.manual_seed(12)
         module, dense = _packed_layer()
@@ -409,7 +472,8 @@ class TestTheFailureContract:
         assert torch.equal(out, _dequantized(module, x))
         records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
         assert len(records) == 1 and records[0].levelno == logging.WARNING
-        assert "2.14.1" in records[0].message  # the named reason travels with the fallback
+        assert "2.13.0+cu130" in records[0].message  # the named reason travels with the fallback
+        assert "shared device allocation" in records[0].message  # the 2.13-line reason IS the hazard
 
     def test_a_recoverable_failure_releases_the_partial_output_before_the_fallback(self, native_reachable, monkeypatch):
         """Checklist lines 174-177: release the partial output and activation, log once, fall back with
