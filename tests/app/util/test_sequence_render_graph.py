@@ -223,6 +223,16 @@ class TestAudio:
         args, _ = _render(_doc(clips, tracks=tracks))
         assert [path for _, _, path in _inputs(args)] == ["/media/m2.mp4"]
 
+    def test_clip_soundtrack_takes_are_ignored_and_its_accepted_sound_plays_from_the_take(self) -> None:
+        take = {"id": "c", "queueItemId": "q", "seed": 1, "videoName": "take", "sourceIn": 0, "sourceOut": T}
+        soundtrack = {"id": "s", "acceptedCandidateId": "c", "outOfDate": False, "prompt": None, "candidates": [take]}
+        clips = [
+            _clip("V", "v1", 0, "v", 0, T, linkId="l", soundtrack=soundtrack),
+            _clip("Va", "a1", 0, "take", 0, T, stream="audio", linkId="l"),
+        ]
+        sound = next(step for step in _plan(_doc(clips)).steps if step.args[-1].endswith("sound0.wav"))
+        assert [path for _, _, path in _inputs(sound.args)] == ["/media/take.mp4"]
+
     def test_source_without_sound_contributes_silence(self) -> None:
         clips = [_clip("V", "v1", 0, "a", 0, T), _clip("A", "a1", 0, "a", 0, T, stream="audio")]
         args, graph = _render(_doc(clips), silent=frozenset({"a"}))

@@ -146,7 +146,8 @@ const toImageField = (image: { image_name: string }) => ({ image_name: image.ima
 const TAIL_INDEX_SLOP = 3;
 
 const toTailAwareIndex = (frame: number, estimatedNumFrames: number): number => {
-  const tailOffset = estimatedNumFrames - 1 - frame;
+  // A frame past the estimated end (rounding of duration × fps) is the last frame, not `-0` (the first).
+  const tailOffset = Math.max(0, estimatedNumFrames - 1 - frame);
 
   return tailOffset <= TAIL_INDEX_SLOP ? -(tailOffset + 1) : frame;
 };
@@ -859,6 +860,20 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
         video,
         width: stages.base.width,
       });
+
+      const { trim } = conditioningClip;
+      if (trim) {
+        const range = addNode(graph, {
+          end_frame: toTailAwareIndex(trim.endFrame, conditioningClip.clip.numFrames),
+          id: 'conditioning_range',
+          is_intermediate: true,
+          start_frame: toTailAwareIndex(trim.startFrame, conditioningClip.clip.numFrames),
+          type: 'extract_video_range',
+          use_cache: false,
+          video,
+        });
+        addEdge(graph, range, 'video', videoConditioning, 'video');
+      }
 
       addEdge(graph, modelLoader, 'vae', videoConditioning, 'vae');
       addEdge(graph, videoConditioning, 'video_conditioning', denoise, 'full_video_conditioning');

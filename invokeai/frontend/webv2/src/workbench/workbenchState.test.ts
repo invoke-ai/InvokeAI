@@ -828,7 +828,14 @@ describe('timeline region runs', () => {
     variant: 't2v_a14b',
   };
   // `in`: where the takes start, as for an extension whose run's video holds 1 s of its source first.
-  const target = { in: 720_000, regionId: 'r', segmentId: 'seg', sequenceId: 'seq', sourceOut: 1_440_000 };
+  const target = {
+    in: 720_000,
+    regionId: 'r',
+    segmentId: 'seg',
+    sequenceId: 'seq',
+    sourceIn: 360_000,
+    sourceOut: 1_440_000,
+  };
   const sequence = {
     clips: [],
     format: { fps: { den: 1, num: 16 }, height: 480, setById: 'r', width: 832 },
@@ -887,11 +894,12 @@ describe('timeline region runs', () => {
     // Offsets that are not ticks are dropped, not carried into the sequence where they would fail its schema.
     const garbled = {
       ...journaled,
-      snapshot: { ...journaled.snapshot, sequenceTarget: { ...target, in: -0.5, sourceOut: 1.5 } },
+      snapshot: { ...journaled.snapshot, sequenceTarget: { ...target, in: -0.5, sourceIn: 'x', sourceOut: 1.5 } },
     };
     expect(normalizeRestoredQueueItem(garbled)?.snapshot.sequenceTarget).toEqual({
       ...target,
       in: undefined,
+      sourceIn: undefined,
       sourceOut: undefined,
     });
 
@@ -928,8 +936,24 @@ describe('timeline region runs', () => {
     const stored = getActiveProject(state).sequence as typeof sequence;
 
     expect(stored.regions[0]!.segments[0]!.candidates).toEqual([
-      { id: 'candidate-b.mp4', in: 720_000, queueItemId: item.id, seed: 8, sourceOut: 1_440_000, videoName: 'b.mp4' },
-      { id: 'candidate-a.mp4', in: 720_000, queueItemId: item.id, seed: 7, sourceOut: 1_440_000, videoName: 'a.mp4' },
+      {
+        id: 'candidate-b.mp4',
+        in: 720_000,
+        queueItemId: item.id,
+        seed: 8,
+        sourceIn: 360_000,
+        sourceOut: 1_440_000,
+        videoName: 'b.mp4',
+      },
+      {
+        id: 'candidate-a.mp4',
+        in: 720_000,
+        queueItemId: item.id,
+        seed: 7,
+        sourceIn: 360_000,
+        sourceOut: 1_440_000,
+        videoName: 'a.mp4',
+      },
     ]);
   });
 });

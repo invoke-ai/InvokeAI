@@ -1,6 +1,7 @@
 import type { SequenceGenerationPort, SequenceRenderPort } from '@features/sequence';
 import type { ReactNode } from 'react';
 
+import { modelLoadActivitySink } from '@features/models/data/modelLoadStore';
 import { itemProgressStore } from '@features/queue/data/itemProgressStore';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -39,7 +40,13 @@ const project = {
   },
   queue: {
     items: [
-      { backendItemIds: [11, 12], id: 'run-1', snapshot: { sequenceTarget: { segmentId: 's1' } }, status: 'running' },
+      {
+        backendItemIds: [11, 12, 14],
+        completedBackendItemIds: [14],
+        id: 'run-1',
+        snapshot: { sequenceTarget: { segmentId: 's1' } },
+        status: 'running',
+      },
       { backendItemIds: [], id: 'run-2', snapshot: { sequenceTarget: { segmentId: 's2' } }, status: 'pending' },
       { backendItemIds: [13], id: 'run-3', snapshot: { sequenceTarget: { segmentId: 's3' } }, status: 'completed' },
     ],
@@ -125,16 +132,25 @@ describe('runProgress', () => {
   it('follows the backend item of the run that is running, says a queued run waits, and forgets finished ones', async () => {
     const image = { dataUrl: 'data:image/png;base64,AA==', height: 9, width: 16 };
     const progress = () => generationPort.runProgress;
-    expect(progress().get('run-1')).toEqual({ image: null, message: null, waiting: false });
-    expect(progress().get('run-2')).toEqual({ image: null, message: null, waiting: true });
+    expect(progress().get('run-1')).toEqual({ fraction: null, image: null, message: null, waiting: false });
+    expect(progress().get('run-2')).toEqual({ fraction: null, image: null, message: null, waiting: true });
     expect(progress().get('run-3')).toBeUndefined();
 
     const heard = vi.fn();
     const unsubscribe = progress().subscribeKey('run-1', heard);
-    // Item 11 finished first; its last progress lingers while 12 runs.
+    // Item 14 finished first, on another GPU; its last progress lingers while 12 runs.
+    await act(() => itemProgressStore.set(14, { image: null, message: 'Saving video', percentage: null }));
     await act(() => itemProgressStore.set(11, { image: null, message: 'Saving video', percentage: 1 }));
     await act(() => itemProgressStore.set(12, { image, message: 'Denoising 3/30', percentage: 0.1 }));
-    expect(progress().get('run-1')).toEqual({ image, message: 'Denoising 3/30', waiting: false });
+    expect(progress().get('run-1')).toEqual({ fraction: 0.1, image, message: 'Denoising 3/30', waiting: false });
+    // A model loading between steps stops the count.
+    await act(() => modelLoadActivitySink.started({}));
+    expect(progress().get('run-1')).toMatchObject({ fraction: null });
+    await act(() => modelLoadActivitySink.completed({}));
+    expect(progress().get('run-1')).toMatchObject({ fraction: 0.1 });
+    // As everywhere, zero is a step that cannot say how far it is.
+    await act(() => itemProgressStore.set(12, { image, message: 'Loading', percentage: 0 }));
+    expect(progress().get('run-1')).toMatchObject({ fraction: null });
     expect(heard).toHaveBeenCalled();
     unsubscribe();
 

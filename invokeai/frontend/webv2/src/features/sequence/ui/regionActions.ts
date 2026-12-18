@@ -32,9 +32,11 @@ import {
   modelFormat,
   modelGrid,
   sameRegionTakes,
+  useGenerateNewRegion,
   useOneAtATime,
   useRegionRemovingEdit,
   useTimelineOnce,
+  withRegionFit,
 } from './regionGeneration';
 import { useSequenceGeneration } from './SequenceProjectContext';
 import { useTimelineEdit, useTimelineStore } from './TimelineContext';
@@ -200,6 +202,11 @@ export const useExtendClip = () => {
           toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
           return;
         }
+        // The join is matched by the source's rate; a guessed one would blend the wrong frames.
+        if (!media.fps) {
+          toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
+          return;
+        }
         const doc = store.getSnapshot().document;
         const values = port.videoValues;
         if (!('length' in plan(doc, clip)) || !values?.model || !doc.format) {
@@ -254,10 +261,11 @@ const bridgeClips = (doc: SequenceDocument, target: BridgeTarget) => {
 
 /**
  * Generate on a transition, or on a clip's Add transition: why the bridge cannot open (null when it can), and the
- * action, which grabs the frames either side of the blend first.
+ * action, which grabs the frames either side of the blend first and then starts the bridge's run.
  */
 export const useGenerateTransition = () => {
   const { t } = useTranslation();
+  const port = useSequenceGeneration();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const blocker = useCallback(
@@ -276,6 +284,7 @@ export const useGenerateTransition = () => {
     [t]
   );
   const once = useTimelineOnce();
+  const generate = useGenerateNewRegion();
   const run = useCallback(
     (target: BridgeTarget) => {
       const { from, to } = bridgeClips(store.getSnapshot().document, target);
@@ -303,12 +312,25 @@ export const useGenerateTransition = () => {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
         }
-        if (!edit(bridgeEdit(target, { after, before }))) {
-          store.select(transitionOf(store.getSnapshot().document, target)?.regionId ?? null);
+        if (
+          edit(
+            withRegionFit(
+              port,
+              bridgeEdit(target, { after, before }),
+              (made) => transitionOf(made, target)?.regionId ?? undefined
+            )
+          )
+        ) {
+          return;
+        }
+        const regionId = transitionOf(store.getSnapshot().document, target)?.regionId ?? null;
+        store.select(regionId);
+        if (regionId) {
+          await generate(regionId);
         }
       });
     },
-    [blocker, edit, once, store, t]
+    [blocker, edit, generate, once, port, store, t]
   );
   return { blocker, run };
 };
@@ -352,7 +374,7 @@ export const useUpdateKeyframeFromSource = () => {
 
 /**
  * Regenerate selection: where the span would end (its length fitted to a run the Video panel model makes, when it has
- * one), or why it cannot be regenerated; and the action, which grabs the frames on either side before the cut.
+ * one), or why it cannot be regenerated; and the action, which grabs the frames on either side before the cut and then starts the new region's run.
  */
 export const useRegenerateSpan = () => {
   const { t } = useTranslation();
@@ -405,6 +427,7 @@ export const useRegenerateSpan = () => {
     [port, t]
   );
   const once = useOneAtATime();
+  const generate = useGenerateNewRegion();
   const removingEdit = useRegionRemovingEdit();
   const run = useCallback(
     (span: TimelineSpan) =>
@@ -463,22 +486,26 @@ export const useRegenerateSpan = () => {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
         }
-        const cut = (latest: SequenceDocument) => {
+        const regenerated = (latest: SequenceDocument) =>
+          latest.regions.find((candidate) => candidate.trackId === clip.trackId && candidate.start === span.start)?.id;
+        const uncut = (latest: SequenceDocument) => {
           // Conversion makes new clip ids each time: the clip is found again in the latest document's conversion.
           const fresh = spanOnClips(latest, span, mediaTicks);
           return 'problem' in fresh
             ? regenerateSpan(latest, span.itemId, span.start, planned.end, { after, before })
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
+        const cut = withRegionFit(port, uncut, regenerated);
         if (!(region ? removingEdit(region.id, cut) : edit(cut))) {
-          const region = store
-            .getSnapshot()
-            .document.regions.find((candidate) => candidate.trackId === clip.trackId && candidate.start === span.start);
+          const regionId = regenerated(store.getSnapshot().document);
           store.setSpan(null);
-          store.select(region?.id ?? null);
+          store.select(regionId ?? null);
+          if (regionId) {
+            await generate(regionId);
+          }
         }
       }),
-    [edit, once, plan, removingEdit, store, t]
+    [edit, generate, once, plan, port, removingEdit, store, t]
   );
   return { plan, run };
 };

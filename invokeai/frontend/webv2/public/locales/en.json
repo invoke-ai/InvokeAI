@@ -7206,6 +7206,7 @@
       "selectTool": "Select",
       "splitTool": "Split",
       "rangeTool": "Range",
+      "rangeToolHint": "Range: drag on a clip to pick what to regenerate, or on the ruler or an empty spot to mark in to out",
       "span": {
         "label": "Selected range",
         "regenerate": "Regenerate selection",
@@ -7225,9 +7226,37 @@
         "redo": "Timeline: Redo",
         "deleteClip": "Timeline: Delete clip",
         "rangeTool": "Timeline: Range tool",
-        "split": "Timeline: Split clip at playhead"
+        "split": "Timeline: Split clip at playhead",
+        "playPause": "Timeline: Play/Pause",
+        "pause": "Timeline: Pause",
+        "goToStart": "Timeline: Go to start",
+        "goToEnd": "Timeline: Go to end",
+        "markIn": "Timeline: Mark in",
+        "markOut": "Timeline: Mark out",
+        "clearMarks": "Timeline: Clear in and out",
+        "toggleLoop": "Timeline: Loop playback"
       },
       "playhead": "Playhead",
+      "marks": {
+        "in": "In mark",
+        "out": "Out mark"
+      },
+      "markSelection": "Mark selection",
+      "loop": "Loop playback",
+      "monitor": {
+        "label": "Monitor",
+        "play": "Play",
+        "pause": "Pause",
+        "previousFrame": "Previous frame",
+        "nextFrame": "Next frame",
+        "start": "Go to start",
+        "end": "Go to end",
+        "resize": "Resize monitor",
+        "cantPlay": "Can't play {{name}}",
+        "soundBlocked": "Click Play to allow sound",
+        "previewing": "Previewing take {{index}}",
+        "previewingStaged": "Previewing take {{index}}, not accepted"
+      },
       "addVideoTrack": "Video track",
       "addAudioTrack": "Audio track",
       "snap": "Snap",
@@ -7281,9 +7310,11 @@
       },
       "tracks": "Tracks",
       "trackMenu": "Track menu for {{name}}",
+      "trackGrip": "Track menu for {{name}}; drag to reorder",
       "moveUp": "Move up",
       "moveDown": "Move down",
       "deleteTrack": "Delete track",
+      "deleteNamedTrack": "Delete {{name}}",
       "deleteTrackBlocked": {
         "last": "The timeline keeps at least one track of each kind",
         "locked": "Unlock the track first",
@@ -7304,6 +7335,7 @@
         "splitNeedsPlayhead": "Click the ruler or an empty part of a track to put the playhead inside this clip",
         "delete": "Delete",
         "unlink": "Unlink",
+        "unlinkBlended": "A transition blends this pair's sound with a neighboring clip's. Remove the transition first, or turn off Linked selection to move one clip alone",
         "linkWith": "Link with {{name}} on {{track}}",
         "addTransition": "Add transition to next clip",
         "transitionNeedsNext": "Put the next clip right where this one ends on the same track",
@@ -7316,7 +7348,9 @@
         "generateAfter": "New generation starting from last frame",
         "generateAfterNoRoom": "Make room after this clip on its track first",
         "extend": "Continue this clip",
-        "extendNoModel": "The Video panel model cannot extend a video"
+        "extendNoModel": "The Video panel model cannot extend a video",
+        "generateSoundtrack": "Generate soundtrack",
+        "soundtrackNoModel": "The Video panel model can't generate a soundtrack"
       },
       "transitionLabel": "{{type}} from {{from}} to {{to}}, {{start}} to {{end}}",
       "transitionTypes": {
@@ -7366,11 +7400,15 @@
         "modeUnsupported": "The Video panel model cannot make this region ({{mode}})",
         "generate_one": "Generate a video take",
         "generate_other": "Generate {{count}} video takes",
+        "generateSound_one": "Generate a sound take",
+        "generateSound_other": "Generate {{count}} sound takes",
         "generateSegments": "Generate {{segments}} segments × {{count}} video takes",
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
+        "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",
+        "invokeTarget": "Invoke generates into the selected timeline region ({{label}}).",
         "grabFailed": "A frame of the clip could not be read",
-        "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
+        "takeMissing": "That take could not be read from the gallery.",
         "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",
         "prompt": "Prompt…",
         "promptTitle": "Region prompt",
@@ -7397,6 +7435,9 @@
         "candidate": "Take {{index}}, seed {{seed}}",
         "previous": "Previous take",
         "next": "Next take",
+        "selectHint": "Select a generation region to see its takes",
+        "playTake": "Play take",
+        "playTakeHint": "Double-click to play",
         "accept": "Accept",
         "discard": "Discard",
         "discardAll": "Discard all",
@@ -7411,7 +7452,8 @@
         "regenerate": "Regenerate",
         "detach": "Detach from clip",
         "needsSource": "Attach this region to a clip to extend it",
-        "sourceMissing": "The clip's video could not be read from the gallery"
+        "sourceMissing": "The clip's video could not be read from the gallery",
+        "sourceFpsUnknown": "The gallery doesn't know this video's frame rate, so its frames can't be matched"
       }
     }
   },

@@ -4,7 +4,8 @@ import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import type { candidateArrivals } from './candidates';
 import type { EditError, EditResult } from './edits';
 
-import { type ClipFramesMode, type SequenceDocument, withCandidates } from './document';
+import { allSegments, type ClipFramesMode, type SequenceDocument, withCandidates } from './document';
+import { monitorFrame, stagedTakes, takeDocument, type TakeRef, withStagedTakes } from './monitor';
 import { spanItem } from './timelineGesture';
 import { clampPps } from './timelineScale';
 
@@ -15,6 +16,20 @@ export interface TimelineSpan {
   itemId: string;
   start: number;
   end: number;
+}
+
+/** A press that marks in to out, until it ends; `range` is what its release would set, null before it is a drag. */
+export interface TimelineMarking {
+  /** The handle it drags; null for a new range. */
+  edge: 'start' | 'end' | null;
+  range: { start: number; end: number } | null;
+}
+
+/** A take played alone in the monitor, accepted or not. */
+export interface TimelineAudition extends TakeRef {
+  /** What the monitor plays in place of the sequence; null while the take is looked up. */
+  document: SequenceDocument | null;
+  hasSound: boolean;
 }
 export type TimelineRefusal = 'unreadable' | 'wholeProject';
 
@@ -32,21 +47,32 @@ export interface TimelineState {
   future: readonly SequenceDocument[];
   pps: number;
   playhead: number;
+  /** Playback repeats in to out, or the whole content without it; view state, not saved. */
+  loop: boolean;
   /** The selected clip, transition or region. */
   selectedId: string | null;
   collapsedTrackIds: readonly string[];
   tool: TimelineTool;
   /** The range tool's span; workspace state, so neither saved nor undone. */
   span: TimelineSpan | null;
+  /** Null mid-press means the press was cancelled, so its handler must drop it. */
+  marking: TimelineMarking | null;
+  /** The take highlighted in the staging strip, by segment; workspace state, read through `highlightedTake`. */
+  chosenTakes: Readonly<Record<string, string>>;
+  /** Workspace state, so neither saved nor undone. */
+  audition: TimelineAudition | null;
   snap: boolean;
   /** Pictures drawn in video clips; view state, not saved. */
   clipFrames: ClipFramesMode;
   /** The lanes' scrolled-into-view span in px from time zero, so clips draw pictures only where they can be seen. */
   viewport: { left: number; width: number };
+  /** Off: a linked clip is moved, trimmed and deleted without its partner, which stays linked; a split still cuts both. */
   linkedSelection: boolean;
   preview: ClipPreview | null;
   /** Source lengths by video name, so trims stop at the end of the file; a name not yet resolved trims unbounded. */
   mediaTicks: Readonly<Record<string, number>>;
+  /** Whether a video has sound, by name, once looked up for the monitor; null when it could not be played. */
+  mediaSound: Readonly<Record<string, boolean | null>>;
   /**
    * Why the timeline shows and edits nothing, so nothing is written: the project holds a sequence this build cannot
    * read, or the project is saved whole (`wholeProject`), where no document floor keeps older builds from dropping one.
@@ -77,6 +103,75 @@ const keepSpan = (state: TimelineState, document: SequenceDocument) => {
   return item && span && item.start <= span.start && span.end <= item.end ? span : null;
 };
 
+/** A drag that marks in to out goes on through an edit, a handle's with the other end as the edit left it. */
+const keepMarking = ({ marking }: TimelineState, { format, inOut }: SequenceDocument): TimelineMarking | null => {
+  if (!marking || !format || (marking.edge && !inOut)) {
+    return null;
+  }
+  const { edge, range } = marking;
+  return edge && range && inOut ? { edge, range: { ...inOut, [edge]: range[edge] } } : marking;
+};
+
+/** What of `doc` a take's preview stands on: where its item lies, and whether the take is there and accepted. */
+const auditionBasis = (doc: SequenceDocument, { candidateId, itemId, segmentId }: TakeRef) => {
+  const segment = allSegments(doc).find((candidate) => candidate.id === segmentId);
+  const isThere = segment?.candidates.some((candidate) => candidate.id === candidateId);
+  return JSON.stringify([spanItem(doc, itemId), segment?.acceptedCandidateId, isThere]);
+};
+
+/** A preview outlives an edit only while its take stays where it was; the sequence's sound under it follows the edit. */
+const keepAudition = (state: TimelineState, document: SequenceDocument): TimelineAudition | null => {
+  const { audition } = state;
+  if (!audition || auditionBasis(state.document, audition) !== auditionBasis(document, audition)) {
+    return null;
+  }
+  const shown = audition.document;
+  if (!shown) {
+    return audition;
+  }
+  const next = takeDocument(document, audition, audition.hasSound, state.mediaTicks);
+  return next && JSON.stringify(next.clips[0]) === JSON.stringify(shown.clips[0])
+    ? { ...audition, document: { ...next, inOut: shown.inOut } }
+    : null;
+};
+
+type StagedInputs = Pick<TimelineState, 'chosenTakes' | 'mediaSound' | 'mediaTicks'>;
+/** The last derivation per document: the player reads it several times a frame and reloads when it changes. */
+const staged = new WeakMap<SequenceDocument, StagedInputs & { result: SequenceDocument }>();
+
+/** What the monitor plays: the take being previewed, else the sequence with the highlighted takes in their places. */
+export const monitoredDocument = (state: TimelineState): SequenceDocument => {
+  const { audition, chosenTakes, document, mediaSound, mediaTicks } = state;
+  if (audition?.document) {
+    return audition.document;
+  }
+  const last = staged.get(document);
+  if (last?.chosenTakes === chosenTakes && last.mediaSound === mediaSound && last.mediaTicks === mediaTicks) {
+    return last.result;
+  }
+  const result = withStagedTakes(document, chosenTakes, mediaTicks, mediaSound);
+  staged.set(document, { chosenTakes, mediaSound, mediaTicks, result });
+  return result;
+};
+
+/** The take the monitor plays without it being part of the sequence: the one previewed, or a staged one on show. */
+export const monitoredTake = (state: TimelineState): TakeRef | null => {
+  const { audition, chosenTakes, document, mediaTicks, playhead } = state;
+  if (audition?.document) {
+    return audition;
+  }
+  const monitored = monitoredDocument(state);
+  if (monitored === document) {
+    return null;
+  }
+  const { picture } = monitorFrame(monitored, playhead, mediaTicks);
+  return (
+    (picture?.kind === 'video' &&
+      stagedTakes(document, chosenTakes).find((take) => take.segmentId === picture.itemId)) ||
+    null
+  );
+};
+
 const keepSelection = (state: TimelineState, document: SequenceDocument) =>
   [...document.clips, ...document.transitions, ...document.regions].some((item) => item.id === state.selectedId)
     ? state.selectedId
@@ -85,11 +180,16 @@ const keepSelection = (state: TimelineState, document: SequenceDocument) =>
 /** One sequence document with its edit history and view state; `load` swaps in another document and drops history. */
 export const createTimelineStore = (document: SequenceDocument = createEmptySequence()) => {
   const store = createExternalStoreCore<TimelineState>({
+    audition: null,
+    chosenTakes: {},
     clipFrames: 'head',
     collapsedTrackIds: [],
     document,
     future: [],
     linkedSelection: true,
+    loop: false,
+    marking: null,
+    mediaSound: {},
     mediaTicks: {},
     past: [],
     playhead: 0,
@@ -111,7 +211,9 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     }
     const to = from === 'past' ? 'future' : 'past';
     patch({
+      audition: keepAudition(state, target),
       document: target,
+      marking: null,
       [from]: state[from].slice(0, -1),
       [to]: [...state[to], state.document].slice(-HISTORY_LIMIT),
       preview: null,
@@ -140,8 +242,10 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         return null;
       }
       patch({
+        audition: keepAudition(state, result.document),
         document: result.document,
         future: [],
+        marking: keepMarking(state, result.document),
         past: [...state.past, state.document].slice(-HISTORY_LIMIT),
         preview: null,
         selectedId: keepSelection(state, result.document),
@@ -149,23 +253,58 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
       });
       return null;
     },
-    /** Adds run results to every document in the history too, so neither undo nor redo drops them. */
+    /**
+     * Adds run results to every document in the history too, so neither undo nor redo drops them. The newest take is
+     * highlighted, so that Play take plays what was just made; a preview under way plays on.
+     */
     absorbCandidates: (arrivals: NonNullable<ReturnType<typeof candidateArrivals>>) => {
-      const { document, future, past } = store.getSnapshot();
+      const state = store.getSnapshot();
+      const { document, future, past } = state;
       const add = (doc: SequenceDocument) => withCandidates(doc, arrivals);
       const next = add(document);
       // Nothing new (an echo of what is shown): no notification, so no write back to the project.
       if (next !== document) {
-        patch({ document: next, future: future.map(add), past: past.map(add) });
+        const chosenTakes = { ...state.chosenTakes };
+        for (const segment of allSegments(document)) {
+          const known = new Set(segment.candidates.map((candidate) => candidate.id));
+          const newest = arrivals
+            .get(segment.id)
+            ?.filter((candidate) => !known.has(candidate.id))
+            .at(-1);
+          if (newest) {
+            chosenTakes[segment.id] = newest.id;
+          }
+        }
+        patch({
+          audition: keepAudition(state, next),
+          chosenTakes,
+          document: next,
+          future: future.map(add),
+          past: past.map(add),
+        });
       }
     },
     load: (next: SequenceDocument) =>
-      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedId: null, span: null }),
+      patch({
+        audition: null,
+        chosenTakes: {},
+        document: next,
+        future: [],
+        marking: null,
+        past: [],
+        preview: null,
+        refusal: null,
+        selectedId: null,
+        span: null,
+      }),
     /** Shows nothing and refuses edits, for `refusal`, until a document loads. */
     refuse: (refusal: TimelineRefusal) =>
       patch({
+        audition: null,
+        chosenTakes: {},
         document: createEmptySequence(),
         future: [],
+        marking: null,
         past: [],
         preview: null,
         refusal,
@@ -173,18 +312,69 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         span: null,
       }),
     redo: () => step('future'),
-    rememberMedia: (videoName: string, ticks: number) =>
-      patch({ mediaTicks: { ...store.getSnapshot().mediaTicks, [videoName]: ticks } }),
+    rememberMedia: (videoName: string, ticks: number, hasSound?: boolean) => {
+      const { mediaSound, mediaTicks } = store.getSnapshot();
+      patch({
+        mediaSound: hasSound === undefined ? mediaSound : { ...mediaSound, [videoName]: hasSound },
+        mediaTicks: { ...mediaTicks, [videoName]: ticks },
+      });
+    },
+    /** The monitor leaves a staged take of this video out until `rememberMedia` reports its sound. */
+    markUnplayable: (videoName: string) =>
+      patch({ mediaSound: { ...store.getSnapshot().mediaSound, [videoName]: null } }),
     undo: () => step('past'),
-    select: (selectedId: string | null) => patch({ selectedId }),
+    setLoop: (loop: boolean) => patch({ loop }),
+    select: (selectedId: string | null) => {
+      const { audition } = store.getSnapshot();
+      patch({ audition: audition?.itemId === selectedId ? audition : null, selectedId });
+    },
+    chooseTake: (segmentId: string, candidateId: string) => {
+      const { audition, chosenTakes } = store.getSnapshot();
+      patch({
+        audition: audition?.candidateId === candidateId ? audition : null,
+        chosenTakes: { ...chosenTakes, [segmentId]: candidateId },
+      });
+    },
+    /**
+     * Asks for a take's preview; `startAudition` plays it once the take is looked up, unless anything that ends a
+     * preview came first. Null when the take is already previewed: it starts over at once.
+     */
+    requestAudition: (take: TakeRef): TimelineAudition | null => {
+      const { audition } = store.getSnapshot();
+      patch({ audition: null });
+      if (audition?.document?.inOut && audition.candidateId === take.candidateId) {
+        patch({ audition: { ...audition }, playhead: audition.document.inOut.start });
+        return null;
+      }
+      const request = { ...take, document: null, hasSound: false };
+      patch({ audition: request });
+      return request;
+    },
+    /** Plays the take from its start; its length is in `mediaTicks`. */
+    startAudition: (request: TimelineAudition, hasSound: boolean) => {
+      const { audition, document, mediaTicks, playhead } = store.getSnapshot();
+      if (audition === request) {
+        const take = takeDocument(document, request, hasSound, mediaTicks);
+        patch({ audition: take && { ...request, document: take, hasSound }, playhead: take?.inOut?.start ?? playhead });
+      }
+    },
+    endAudition: () => patch({ audition: null }),
     setLinkedSelection: (linkedSelection: boolean) => patch({ linkedSelection }),
-    setPlayhead: (ticks: number) => patch({ playhead: Math.max(0, Math.round(ticks)) }),
+    setMarking: (marking: TimelineMarking | null) => patch({ marking }),
+    /** `isPlayback` when the player moves it: only the user's own seek gives up a preview still being looked up. */
+    setPlayhead: (ticks: number, isPlayback = false) => {
+      const { audition } = store.getSnapshot();
+      const playhead = Math.max(0, Math.round(ticks));
+      const extent = audition?.document?.inOut;
+      const isLeft = extent ? playhead < extent.start || playhead >= extent.end : !isPlayback;
+      patch({ audition: isLeft ? null : audition, playhead });
+    },
     setPps: (pps: number) => patch({ pps: clampPps(pps) }),
     setPreview: (preview: ClipPreview | null) => patch({ preview }),
     setClipFrames: (clipFrames: ClipFramesMode) => patch({ clipFrames }),
     setSnap: (snap: boolean) => patch({ snap }),
     setSpan: (span: TimelineSpan | null) => patch({ span }),
-    setTool: (tool: TimelineTool) => patch({ span: null, tool }),
+    setTool: (tool: TimelineTool) => patch({ marking: null, span: null, tool }),
     setViewport: (left: number, width: number) => patch({ viewport: { left, width } }),
     toggleCollapsed: (trackId: string) => {
       const { collapsedTrackIds } = store.getSnapshot();

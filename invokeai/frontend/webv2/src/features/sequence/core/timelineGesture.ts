@@ -18,6 +18,19 @@ export const partnerOf = (clips: readonly Clip[], clip: Clip): Clip | undefined 
 export const trimsWith = (clip: Clip, partner: Clip | undefined, edge: 'in' | 'out'): partner is Clip =>
   !!partner && (edge === 'in' ? partner.start === clip.start : clipEnd(partner) === clipEnd(clip));
 
+/**
+ * A picture's linked sound that lies inside it at `edge` without lining up (a take's sound, cut to its model's frames):
+ * a trim of the picture past the sound's edge cuts the sound there, and stops a frame short of its far edge.
+ */
+export const insidePartner = (clip: Clip, partner: Clip | undefined, edge: 'in' | 'out'): Clip | undefined =>
+  clip.source.stream === 'video' &&
+  partner?.source.stream === 'audio' &&
+  (edge === 'in' ? partner.start > clip.start : clipEnd(partner) < clipEnd(clip)) &&
+  partner.start < clipEnd(clip) &&
+  clipEnd(partner) > clip.start
+    ? partner
+    : undefined;
+
 export const frameTicks = (doc: SequenceDocument): number =>
   doc.format ? (TICKS_PER_SECOND * doc.format.fps.den) / doc.format.fps.num : 1;
 
@@ -86,14 +99,24 @@ export const trimRange = (
   doc: SequenceDocument,
   clip: Clip,
   edge: 'in' | 'out',
-  mediaTicks: Readonly<Record<string, number>>
+  mediaTicks: Readonly<Record<string, number>>,
+  alone = false
 ): { min: number; max: number } => {
-  const partner = partnerOf(doc.clips, clip);
+  const partner = alone ? undefined : partnerOf(doc.clips, clip);
   const group = trimsWith(clip, partner, edge) ? [clip, partner] : [clip];
   const moving = new Set(group.map((member) => member.id));
   const frame = frameTicks(doc);
   let min = Number.NEGATIVE_INFINITY;
   let max = Number.POSITIVE_INFINITY;
+  const inside = insidePartner(clip, partner, edge);
+  if (inside) {
+    // The inside sound keeps a frame: the clip's edge stops a frame short of the sound's far edge.
+    if (edge === 'in') {
+      max = clipEnd(inside) - frame - clip.start;
+    } else {
+      min = inside.start + frame - clipEnd(clip);
+    }
+  }
   for (const member of group) {
     const room = neighbours(doc, member, moving);
     const length = member.source.out - member.source.in;
@@ -113,7 +136,7 @@ const clamp = (value: number, { max, min }: { min: number; max: number }) => Mat
 
 /** The preview for dragging `edge` of a clip `dx` pixels, over the lane `laneTrackId` (null: none of its kind). */
 export const gesturePreview = (
-  state: Pick<TimelineState, 'document' | 'mediaTicks' | 'playhead' | 'pps' | 'snap'>,
+  state: Pick<TimelineState, 'document' | 'linkedSelection' | 'mediaTicks' | 'playhead' | 'pps' | 'snap'>,
   { clipId, edge }: { clipId: string; edge: ClipEdge },
   dx: number,
   laneTrackId: string | null
@@ -123,7 +146,7 @@ export const gesturePreview = (
   if (!clip) {
     return null;
   }
-  const partner = partnerOf(doc.clips, clip);
+  const partner = state.linkedSelection ? partnerOf(doc.clips, clip) : undefined;
   const moving = new Set([clip.id, partner?.id]);
   const targets = [
     state.playhead,
@@ -135,7 +158,7 @@ export const gesturePreview = (
     const delta = Math.max(snap([clip.start, clipEnd(clip)]), -Math.min(clip.start, partner?.start ?? clip.start));
     return { clipId, delta, edge, trackId: laneTrackId ?? clip.trackId };
   }
-  const range = trimRange(doc, clip, edge, state.mediaTicks);
+  const range = trimRange(doc, clip, edge, state.mediaTicks, !state.linkedSelection);
   return {
     clipId,
     delta: clamp(snap([edge === 'in' ? clip.start : clipEnd(clip)]), range),

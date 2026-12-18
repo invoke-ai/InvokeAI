@@ -12,11 +12,18 @@ import type {
 } from './document';
 import type { FrameRate } from './ticks';
 
-import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
-import { acceptedSegments, fitRegionToModel, type ModelFrameGrid, segmentBounds, segmentPlayTicks } from './regions';
+import { clipEnd, contentEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
+import {
+  acceptedSegments,
+  fitRegionToModel,
+  type ModelFrameGrid,
+  placeSoundtrack,
+  segmentBounds,
+  segmentPlayTicks,
+} from './regions';
 import { MAX_RENDER_TICKS } from './render';
 import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
-import { frameTicks, trimsWith } from './timelineGesture';
+import { frameTicks, insidePartner, trimsWith } from './timelineGesture';
 
 export type EditError =
   | { code: 'not-found'; id: string }
@@ -232,6 +239,19 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
     }
   }
 
+  // A soundtrack was made for the part of the video its clip showed; showing more of it than that makes it stale.
+  clips = clips.map((clip) => {
+    const soundtrack = clip.soundtrack;
+    const take = soundtrack?.candidates.find((candidate) => candidate.id === soundtrack.acceptedCandidateId);
+    const outgrown =
+      take?.sourceIn !== undefined &&
+      take.sourceOut !== undefined &&
+      (clip.source.in < take.sourceIn || clip.source.out > take.sourceOut);
+    return soundtrack && outgrown && !soundtrack.outOfDate
+      ? { ...clip, soundtrack: { ...soundtrack, outOfDate: true } }
+      : clip;
+  });
+
   const document = { ...next, clips, regions };
   const parsed = parseSequenceDocument(document);
   return parsed.ok
@@ -290,13 +310,19 @@ export const addRegion = (doc: SequenceDocument, region: Region, model: MediaFor
 };
 
 /** Moves a clip (optionally to another track); its linked partner moves by the same amount on its own track. */
-export const moveClip = (doc: SequenceDocument, clipId: string, start: number, trackId?: string): EditResult => {
+export const moveClip = (
+  doc: SequenceDocument,
+  clipId: string,
+  start: number,
+  trackId?: string,
+  alone = false
+): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
   const delta = snap(doc, start) - clip.start;
-  const partnerId = partnerOf(doc, clip)?.id;
+  const partnerId = (alone ? undefined : partnerOf(doc, clip))?.id;
   const clips = doc.clips.map((other) => {
     if (other.id === clipId) {
       return { ...other, start: other.start + delta, trackId: trackId ?? other.trackId };
@@ -307,24 +333,54 @@ export const moveClip = (doc: SequenceDocument, clipId: string, start: number, t
 };
 
 /** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. A partner lined up at that edge trims alike. */
-export const trimClip = (doc: SequenceDocument, clipId: string, edge: 'in' | 'out', sourceTime: number): EditResult => {
+export const trimClip = (
+  doc: SequenceDocument,
+  clipId: string,
+  edge: 'in' | 'out',
+  sourceTime: number,
+  alone = false
+): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
   const delta = snap(doc, sourceTime) - clip.source[edge];
   // A partner whose edge sits elsewhere (an L-cut's sound, a cut piece's whole sound) keeps it.
-  const partner = partnerOf(doc, clip);
+  const partner = alone ? undefined : partnerOf(doc, clip);
   const partnerId = trimsWith(clip, partner, edge) ? partner.id : undefined;
-  const clips = doc.clips.map((other) =>
-    other.id === clipId || other.id === partnerId
-      ? {
-          ...other,
-          source: { ...other.source, [edge]: other.source[edge] + delta },
-          start: edge === 'in' ? other.start + delta : other.start,
-        }
-      : other
-  );
+  // A picture's sound inside it (a take's, cut to its model's frames) is cut where the picture's edge passes its own;
+  // one reaching past the picture (an L-cut's sound) keeps its edge, and trimming a sound never cuts its picture.
+  const start = edge === 'in' ? clip.start + delta : clip.start;
+  const end = edge === 'out' ? clipEnd(clip) + delta : clipEnd(clip);
+  const inside = insidePartner(clip, partner, edge);
+  const frame = frameTicks(doc);
+  // As the drag stops (`trimRange`): the sound keeps a frame, whatever the size of the trim.
+  if (inside && (edge === 'in' ? start > clipEnd(inside) - frame : end < inside.start + frame)) {
+    return invalid(`trimming ${clipId} would leave its sound ${inside.id} under a frame`);
+  }
+  // Blended sounds overlap in order: one starting after the next would play inside it, which no render can blend.
+  const blend = doc.transitions.find((other) => isBlending(other) && other.fromClipId === partnerOf(doc, clip)?.id);
+  const next = doc.clips.find((other) => other.id === blend?.toClipId);
+  const nextSound = next && partnerOf(doc, next);
+  if (blend && nextSound?.trackId === clip.trackId && nextSound.start < Math.min(start, end)) {
+    return invalid(`transition ${blend.id} blends the sound ${clipId} up to its end`);
+  }
+  const cutsPartner = inside !== undefined && (edge === 'in' ? inside.start < start : clipEnd(inside) > end);
+  const clips = doc.clips.map((other) => {
+    if (other.id === clipId || other.id === partnerId) {
+      return {
+        ...other,
+        source: { ...other.source, [edge]: other.source[edge] + delta },
+        start: edge === 'in' ? other.start + delta : other.start,
+      };
+    }
+    if (cutsPartner && other.id === inside.id) {
+      return edge === 'in'
+        ? { ...other, source: { ...other.source, in: other.source.in + start - other.start }, start }
+        : { ...other, source: { ...other.source, out: other.source.out - (clipEnd(other) - end) } };
+    }
+    return other;
+  });
   return commit(doc, { ...doc, clips });
 };
 
@@ -365,6 +421,8 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
         fadeOut: clampFade(other.fadeOut, other.source.out - cut),
         id: rightIds.get(other.id)!,
         linkId: rightLinkId,
+        // The soundtrack's takes and their sound stay with the left piece.
+        soundtrack: undefined,
         source: { ...other.source, in: cut },
         start: time,
       },
@@ -397,13 +455,16 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
 };
 
 /** Removes a clip and its linked partner with their transitions; the format resets once the sequence is empty. */
-export const removeClip = (doc: SequenceDocument, clipId: string): EditResult => {
+export const removeClip = (doc: SequenceDocument, clipId: string, alone = false): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
-  const removed = new Set([clipId, partnerOf(doc, clip)?.id]);
-  const clips = doc.clips.filter((other) => !removed.has(other.id));
+  const partnerId = partnerOf(doc, clip)?.id;
+  const removed = new Set([clipId, alone ? undefined : partnerId]);
+  const clips = doc.clips
+    .filter((other) => !removed.has(other.id))
+    .map((other) => (other.id === partnerId ? { ...other, linkId: null } : other));
   const kept = (transition: Transition) => !removed.has(transition.fromClipId) && !removed.has(transition.toClipId);
   const transitions = doc.transitions.filter(kept);
   const droppedRegionIds = new Set(doc.transitions.filter((transition) => !kept(transition)).map((t) => t.regionId));
@@ -416,13 +477,18 @@ export const removeClip = (doc: SequenceDocument, clipId: string): EditResult =>
         keyframe.link && removed.has(keyframe.link.clipId) ? { ...keyframe, link: null, sourceChanged: true } : keyframe
       ),
     }));
-  return commit(doc, {
+  const result = commit(doc, {
     ...doc,
     clips,
     ...(clips.length === 0 && regions.length === 0 ? { format: null, inOut: null } : {}),
     regions,
     transitions,
   });
+  // Deleted alone, a blended picture leaves its sound overlapping the next one with no transition to allow it.
+  const dropped = alone ? doc.transitions.find((transition) => isBlending(transition) && !kept(transition)) : undefined;
+  return !result.ok && result.error.code === 'invalid' && dropped
+    ? invalid(`transition ${dropped.id} blends the sound of ${clipId}`)
+    : result;
 };
 
 /**
@@ -521,13 +587,16 @@ export const removeTransition = (doc: SequenceDocument, transitionId: string): E
     : result;
 };
 
-/** A link change would change which partners a blending transition lets overlap, so it is refused while one joins them. */
-const linkChangeBlocked = (doc: SequenceDocument, clips: Clip[]): EditResult | null => {
+/** A blending transition lets linked sounds overlap, so a link change that leaves them overlapping unlinked is refused. */
+const commitLinks = (doc: SequenceDocument, clips: Clip[]): EditResult => {
+  const result = commit(doc, { ...doc, clips });
   const changed = new Set(clips.filter((clip, index) => clip.linkId !== doc.clips[index]!.linkId).map((c) => c.id));
   const transition = doc.transitions.find(
     (candidate) => isBlending(candidate) && (changed.has(candidate.fromClipId) || changed.has(candidate.toClipId))
   );
-  return transition ? invalid(`transition ${transition.id} joins a clip whose link would change`) : null;
+  return !result.ok && transition
+    ? invalid(`transition ${transition.id} joins a clip whose link would change`)
+    : result;
 };
 
 /** Starts the issue when a generated transition cannot blend again: its clips are on different tracks. */
@@ -666,7 +735,7 @@ export const linkClips = (doc: SequenceDocument, clipIdA: string, clipIdB: strin
     }
     return clip.linkId !== null && oldLinks.has(clip.linkId) ? { ...clip, linkId: null } : clip;
   });
-  return linkChangeBlocked(doc, clips) ?? commit(doc, { ...doc, clips });
+  return commitLinks(doc, clips);
 };
 
 export const unlinkClip = (doc: SequenceDocument, clipId: string): EditResult => {
@@ -677,7 +746,7 @@ export const unlinkClip = (doc: SequenceDocument, clipId: string): EditResult =>
   const clips = doc.clips.map((other) =>
     other.id === clipId || (clip.linkId !== null && other.linkId === clip.linkId) ? { ...other, linkId: null } : other
   );
-  return linkChangeBlocked(doc, clips) ?? commit(doc, { ...doc, clips });
+  return commitLinks(doc, clips);
 };
 
 /** Replaces a keyframe's image with its linked source frame; accepted segments using that keyframe go out of date. */
@@ -731,20 +800,43 @@ const nextTrackName = (doc: SequenceDocument, kind: TrackKind): string => {
   return `${prefix}${number}`;
 };
 
-const defaultTrackIndex = (doc: SequenceDocument, kind: TrackKind): number => {
-  const firstAudio = doc.tracks.findIndex((other) => other.kind === 'audio');
-  return kind === 'audio' || firstAudio < 0 ? doc.tracks.length : firstAudio;
-};
-
-/** Adds a track at `at` in the track order; by default a video track goes above the first audio one, audio at the end. */
+/** Adds a track at `at` in the track order, the end by default. */
 export const addTrack = (
   doc: SequenceDocument,
   kind: TrackKind,
   trackId = createItemId('track'),
-  at = defaultTrackIndex(doc, kind)
+  at = doc.tracks.length
 ): EditResult => {
   const track: Track = { id: trackId, kind, locked: false, name: nextTrackName(doc, kind), off: false, solo: false };
   return commit(doc, { ...doc, tracks: [...doc.tracks.slice(0, at), track, ...doc.tracks.slice(at)] });
+};
+
+/**
+ * Where sound placed with a picture on `pictureTrackId` goes, so the pair stays together: the first audio track with
+ * room among those directly below the picture's track, or (`trackId` undefined) a new one at `at`, after them. A
+ * locked one is passed over, and so is a muted or (while another is soloed) unsoloed one, as sound there would not be
+ * heard; but while a track elsewhere is soloed a new track would not be heard either, so the first unlocked one with
+ * room is used before one is added.
+ */
+export const soundTrack = (
+  doc: SequenceDocument,
+  pictureTrackId: string,
+  start: number,
+  length: number
+): { at: number; trackId?: string } => {
+  const anySolo = doc.tracks.some((track) => track.kind === 'audio' && track.solo);
+  let at = doc.tracks.findIndex((track) => track.id === pictureTrackId) + 1;
+  let unheard: string | undefined;
+  for (let track = doc.tracks[at]; track?.kind === 'audio'; track = doc.tracks[++at]) {
+    if (track.locked || overlapsOnTrack(doc, track.id, start, start + length, new Set())) {
+      continue;
+    }
+    if (!track.off && (!anySolo || track.solo)) {
+      return { at, trackId: track.id };
+    }
+    unheard ??= track.id;
+  }
+  return anySolo && unheard !== undefined ? { at, trackId: unheard } : { at };
 };
 
 /** `off` hides a video track or mutes an audio one; flags change even on a locked track. */
@@ -867,8 +959,8 @@ const STREAMS_PLACED: Record<PlacedVideo['audio'], readonly TrackKind[]> = {
 };
 
 /**
- * Places a video at `start`: its picture on `trackId` (a new track when null or of the other kind), and its sound,
- * if it has any, linked, on the first audio track with room or a new one. One document change, so one undo step.
+ * Places a video at `start`, its picture and its sound (linked, if it has both) on the tracks `placement` picks for a
+ * drop on `trackId` (null: below the tracks). One document change, so one undo step.
  */
 export const placeVideo = (
   doc: SequenceDocument,
@@ -880,22 +972,21 @@ export const placeVideo = (
   const target = doc.tracks.find((track) => track.id === trackId);
   let result: EditResult = { blockedRegionIds: [], document: doc, ok: true };
   const clipIds: string[] = [];
+  const placedOn: string[] = [];
   for (const [index, stream] of streams.entries()) {
     const current: SequenceDocument = result.document;
-    const free = current.tracks.find(
-      (track) =>
-        track.kind === stream && !track.locked && !overlapsOnTrack(current, track.id, start, start + length, new Set())
-    );
-    let placeOn = target?.kind === stream ? target.id : index > 0 || target ? free?.id : undefined;
+    const place = placement(current, stream, target, index > 0 ? placedOn[0]! : null, start, length);
+    let placeOn = place.trackId;
     if (placeOn === undefined) {
       placeOn = createItemId('track');
-      result = addTrack(current, stream, placeOn);
+      result = addTrack(current, stream, placeOn, place.at);
       if (!result.ok) {
         return result;
       }
     }
     const clipId = createItemId('clip');
     clipIds.push(clipId);
+    placedOn.push(placeOn);
     const clip: Clip = {
       id: clipId,
       linkId: null,
@@ -912,6 +1003,42 @@ export const placeVideo = (
     result = linkClips(result.document, clipIds[0]!, clipIds[1]!);
   }
   return result;
+};
+
+/**
+ * The track a placed stream goes on, or (`trackId` undefined) where a new one goes. The drop's track when of the
+ * stream's kind; sound beside its picture, or beside a video track dropped on; a picture dropped on an audio track on
+ * the first free video track, else a new one right above that audio track's run. A drop below the tracks: the end.
+ */
+const placement = (
+  doc: SequenceDocument,
+  stream: TrackKind,
+  target: Track | undefined,
+  pictureTrackId: string | null,
+  start: number,
+  length: number
+): { at?: number; trackId?: string } => {
+  if (target?.kind === stream) {
+    return { trackId: target.id };
+  }
+  if (stream === 'audio' && (pictureTrackId ?? target)) {
+    return soundTrack(doc, pictureTrackId ?? target!.id, start, length);
+  }
+  if (!target) {
+    return {};
+  }
+  const free = doc.tracks.find(
+    (track) =>
+      track.kind === 'video' &&
+      !track.locked &&
+      !track.off &&
+      !overlapsOnTrack(doc, track.id, start, start + length, new Set())
+  );
+  let at = doc.tracks.indexOf(target);
+  while (doc.tracks[at - 1]?.kind === 'audio') {
+    at -= 1;
+  }
+  return free ? { trackId: free.id } : { at };
 };
 
 /** Places videos one after another from `start` as one document change; a drop below the tracks shares one new track. */
@@ -1088,6 +1215,7 @@ export const regenerateSpan = (
     fadeOut: clip.fadeOut === undefined ? undefined : Math.min(clip.fadeOut, clip.source.out - cutOut),
     id: rightId,
     linkId: linkSide === 'right' ? clip.linkId : null,
+    soundtrack: undefined,
     source: { ...clip.source, in: cutOut },
     start: to,
   };
@@ -1315,9 +1443,9 @@ const acceptedName = (segment: Region['segments'][number]) =>
   segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.videoName;
 
 /**
- * Accepts a candidate for a segment. `soundTicks` (the video's length, when the gallery says it has sound) adds its
- * sound as an unlinked clip on the first free audio track (a new one if none), replacing the sound the segment's
- * previous accept added.
+ * Accepts a candidate for a segment; with `regionId` naming a clip, its soundtrack's (`acceptSoundtrack`). For a
+ * region, `soundTicks` (the video's length, when the gallery says it has sound) adds its sound as an unlinked clip
+ * beside the region's track (`soundTrack`), replacing the sound the segment's previous accept added.
  */
 export const acceptCandidate = (
   doc: SequenceDocument,
@@ -1326,6 +1454,10 @@ export const acceptCandidate = (
   candidateId: string,
   soundTicks: number | null
 ): EditResult => {
+  const clip = soundtrackClip(doc, regionId, segmentId);
+  if (clip) {
+    return acceptSoundtrack(doc, clip, candidateId, soundTicks);
+  }
   const region = doc.regions.find((candidate) => candidate.id === regionId);
   const segment = region?.segments.find((candidate) => candidate.id === segmentId);
   const chosen = segment?.candidates.find((candidate) => candidate.id === candidateId);
@@ -1354,38 +1486,187 @@ export const acceptCandidate = (
   const length =
     placed && soundTicks !== null && !region.keepsSound ? segmentPlayTicks(placed, soundTicks, frameTicks(doc)) : 0;
   if (placed && length > 0) {
-    const current = next;
-    let trackId = current.tracks.find(
-      (track) =>
-        track.kind === 'audio' && !track.locked && !overlapsOnTrack(current, track.id, start, start + length, new Set())
-    )?.id;
-    if (trackId === undefined) {
-      trackId = createItemId('track');
-      const added = addTrack(current, 'audio', trackId);
-      if (!added.ok) {
-        return added;
-      }
-      next = added.document;
+    const room = withSoundTrack(next, region.trackId, start, length);
+    if (!room.ok) {
+      return room;
     }
     const sound: Clip = {
       id: createItemId('clip'),
       linkId: null,
       source: { in: placed.in, out: placed.in + length, stream: 'audio', videoName: placed.videoName },
       start,
-      trackId,
+      trackId: room.trackId,
     };
-    next = { ...next, clips: [...next.clips, sound] };
+    next = { ...room.document, clips: [...room.document.clips, sound] };
   }
   return commit(doc, next);
 };
 
-/** Drops candidates from a segment; dropping the accepted one un-accepts it and removes the sound it added. */
+/** `doc` with an audio track beside `pictureTrackId` that has room (`soundTrack`), added when none has. */
+const withSoundTrack = (
+  doc: SequenceDocument,
+  pictureTrackId: string,
+  start: number,
+  length: number
+): { ok: true; document: SequenceDocument; trackId: string } | { ok: false; error: EditError } => {
+  const beside = soundTrack(doc, pictureTrackId, start, length);
+  if (beside.trackId !== undefined) {
+    return { document: doc, ok: true, trackId: beside.trackId };
+  }
+  const trackId = createItemId('track');
+  const added = addTrack(doc, 'audio', trackId, beside.at);
+  return added.ok ? { document: added.document, ok: true, trackId } : added;
+};
+
+/** Gives a video clip a soundtrack segment for runs to fill; a clip that has one keeps it. */
+export const addSoundtrack = (doc: SequenceDocument, clipId: string): EditResult => {
+  const clip = doc.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) {
+    return notFound(clipId);
+  }
+  if (clip.source.stream !== 'video') {
+    return invalid(`clip ${clipId} has no picture to make a soundtrack for`);
+  }
+  return commit(doc, {
+    ...doc,
+    clips: doc.clips.map((other) =>
+      other.id === clipId ? { ...other, soundtrack: clip.soundtrack ?? newSegment() } : other
+    ),
+  });
+};
+
+/**
+ * Accepts a soundtrack take: its sound replaces the clip's linked sound (Undo brings that back), lined up with the
+ * frames the clip shows, which a trim since the run may have moved.
+ */
+/**
+ * The sound an accepted soundtrack take placed: the clip's partner when it plays the take, else, once unlinked (by
+ * Unlink or a cut), an unlinked sound of the take's video.
+ */
+const soundtrackSound = (doc: SequenceDocument, clip: Clip & { soundtrack: Region['segments'][number] }) => {
+  const taken = acceptedName(clip.soundtrack);
+  const partner = partnerOf(doc, clip);
+  const sourceIn = clip.soundtrack.candidates.find(
+    (candidate) => candidate.id === clip.soundtrack.acceptedCandidateId
+  )?.sourceIn;
+  // The timeline time of the take's first frame: the clip's time for the source time the run began at.
+  const anchor = clip.start - clip.source.in + (sourceIn ?? clip.source.in);
+  return taken === undefined
+    ? undefined
+    : partner?.source.videoName === taken
+      ? partner
+      : doc.clips.find(
+          (other) =>
+            other.source.stream === 'audio' &&
+            other.linkId === null &&
+            other.source.videoName === taken &&
+            // Where the take put it, as trims keep it: its start in the take lines up with the run's in point.
+            other.start - other.source.in === anchor &&
+            other.start < clipEnd(clip) &&
+            clipEnd(other) > clip.start
+        );
+};
+
+const acceptSoundtrack = (
+  doc: SequenceDocument,
+  clip: Clip & { soundtrack: Region['segments'][number] },
+  candidateId: string,
+  soundTicks: number | null
+): EditResult => {
+  const chosen = clip.soundtrack.candidates.find((candidate) => candidate.id === candidateId);
+  if (!chosen?.videoName) {
+    return notFound(candidateId);
+  }
+  // shortcut: the run starts on the media frame the in point falls in, so its sound can lead the picture by under a
+  // frame of the media; place it by the media's rate if that is ever heard.
+  // shortcut: the take is cut down to LTX-2's 8n + 1 frames, so its sound can end up to 7 frames before the clip
+  // does, and trimming the clip out later does not stretch it; generate again for a longer clip.
+  const { in: soundIn, length, start } = placeSoundtrack(clip, chosen.sourceIn, soundTicks ?? 0, frameTicks(doc));
+  if (length <= 0) {
+    return invalid(`${TAKE_TOO_SHORT}: ${clip.id}`);
+  }
+  const partner = partnerOf(doc, clip);
+  const previous = soundtrackSound(doc, clip);
+  const linkId = clip.linkId ?? createItemId('link');
+  const cleared: SequenceDocument = {
+    ...doc,
+    clips: doc.clips.flatMap((other) => {
+      if (other.id === partner?.id || other.id === previous?.id) {
+        return [];
+      }
+      return other.id === clip.id
+        ? [{ ...other, linkId, soundtrack: { ...clip.soundtrack, acceptedCandidateId: candidateId, outOfDate: false } }]
+        : [other];
+    }),
+  };
+  const room = withSoundTrack(cleared, clip.trackId, start, length);
+  if (!room.ok) {
+    return room;
+  }
+  const sound: Clip = {
+    id: createItemId('clip'),
+    linkId,
+    source: { in: soundIn, out: soundIn + length, stream: 'audio', videoName: chosen.videoName },
+    start,
+    trackId: room.trackId,
+  };
+  return commit(doc, { ...room.document, clips: [...room.document.clips, sound] });
+};
+
+/** Drops soundtrack takes; dropping the accepted one removes its sound and unlinks the clip. */
+const discardSoundtrack = (
+  doc: SequenceDocument,
+  clip: Clip & { soundtrack: Region['segments'][number] },
+  candidateIds: readonly string[]
+): EditResult => {
+  const dropped = new Set(candidateIds);
+  const soundtrack = clip.soundtrack;
+  const unaccepts = soundtrack.acceptedCandidateId !== null && dropped.has(soundtrack.acceptedCandidateId);
+  const sound = unaccepts ? soundtrackSound(doc, clip) : undefined;
+  const unlinks = sound !== undefined && sound.linkId !== null;
+  return commit(doc, {
+    ...doc,
+    clips: doc.clips.flatMap((other) => {
+      if (other.id === sound?.id) {
+        return [];
+      }
+      return other.id === clip.id
+        ? [
+            {
+              ...other,
+              linkId: unlinks ? null : other.linkId,
+              soundtrack: {
+                ...soundtrack,
+                acceptedCandidateId: unaccepts ? null : soundtrack.acceptedCandidateId,
+                candidates: soundtrack.candidates.filter((candidate) => !dropped.has(candidate.id)),
+              },
+            },
+          ]
+        : [other];
+    }),
+  });
+};
+
+/** The clip whose soundtrack segment `segmentId` is, when `clipId` names one. */
+const soundtrackClip = (doc: SequenceDocument, clipId: string, segmentId: string) => {
+  const clip = doc.clips.find((candidate) => candidate.id === clipId);
+  return clip?.soundtrack?.id === segmentId ? (clip as Clip & { soundtrack: Region['segments'][number] }) : undefined;
+};
+
+/**
+ * Drops candidates from a segment (a soundtrack's when `regionId` names a clip); dropping the accepted one un-accepts
+ * it and removes the sound it added.
+ */
 export const discardCandidates = (
   doc: SequenceDocument,
   regionId: string,
   segmentId: string,
   candidateIds: readonly string[]
 ): EditResult => {
+  const clip = soundtrackClip(doc, regionId, segmentId);
+  if (clip) {
+    return discardSoundtrack(doc, clip, candidateIds);
+  }
   const region = doc.regions.find((candidate) => candidate.id === regionId);
   const segment = region?.segments.find((candidate) => candidate.id === segmentId);
   if (!region || !segment) {
@@ -1517,4 +1798,36 @@ export const roomAt = (doc: SequenceDocument, trackId: string, at: number): numb
     return 0;
   }
   return Math.min(Infinity, ...items.filter((item) => item.start > at).map((item) => item.start - at));
+};
+
+const unchanged = (doc: SequenceDocument): EditResult => ({ blockedRegionIds: [], document: doc, ok: true });
+
+/**
+ * Sets in to out, its ends snapped to the frame grid; null clears it. A range that would be empty, or a sequence
+ * without a format, leaves the document as it is.
+ */
+export const setInOut = (doc: SequenceDocument, range: { start: number; end: number } | null): EditResult => {
+  if (!range) {
+    return commit(doc, { ...doc, inOut: null });
+  }
+  const start = Math.max(0, snap(doc, range.start));
+  const end = snap(doc, range.end);
+  return doc.format && start < end ? commit(doc, { ...doc, inOut: { end, start } }) : unchanged(doc);
+};
+
+/**
+ * Marks in (`start`) at the start of the frame under `at`, or out (`end`) after it, so the range includes that frame
+ * either way. The other end stays while it lies on its own side, else becomes the content's end, or zero; with no
+ * content the document is left as it is.
+ */
+export const markInOut = (doc: SequenceDocument, edge: 'start' | 'end', at: number): EditResult => {
+  if (contentEnd(doc) === 0) {
+    return unchanged(doc);
+  }
+  const frame = frameTicks(doc);
+  const mark = Math.floor(at / frame) * frame;
+  const current = doc.inOut;
+  return edge === 'start'
+    ? setInOut(doc, { end: current && current.end > mark ? current.end : contentEnd(doc), start: mark })
+    : setInOut(doc, { end: mark + frame, start: current && current.start <= mark ? current.start : 0 });
 };

@@ -482,6 +482,8 @@ type WorkbenchReducerAction =
       runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>;
       segments: readonly { target: SegmentTarget; values: VideoWidgetValues }[];
       backendSupportsCancellation: boolean;
+      /** Invoke Front: the backend runs them ahead of the user's other pending work. */
+      prepend?: boolean;
     }
   | {
       type: 'markQueueItemBackendSubmitted';
@@ -4412,6 +4414,7 @@ const submitSequenceSegments = (
   defaults: ScopedDefaults,
   {
     backendSupportsCancellation,
+    prepend,
     runtime,
     segments,
   }: Extract<WorkbenchReducerAction, { type: 'submitSequenceSegments' }>
@@ -4433,7 +4436,7 @@ const submitSequenceSegments = (
       { graph, widgetStates },
       backendSupportsCancellation,
       undefined,
-      false,
+      prepend === true,
       true
     );
     const [item, ...rest] = enqueued.queue.items;
