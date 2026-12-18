@@ -17,7 +17,8 @@ del transformer:
   claridad y compone las escenas de forma más limpia.
 
 Ambos funcionan a **50 pasos** con **CFG 3** y admiten prompts negativos. MOSS-Image funciona en la pestaña Generate,
-en el Canvas (imagen a imagen, inpainting, outpainting y [guía regional](#layout-with-canvas-regions))
+en el Canvas (imagen a imagen, inpainting, outpainting, [guía regional](#layout-with-canvas-regions) y
+[capas de control con LoRA de edición](#edit-loras-on-the-canvas))
 y en el editor de workflows, y puede decodificar con [PiD](/users-guide/image-generation/advanced-topics/pid-decode/).
 
 ## Licencia
@@ -324,13 +325,33 @@ pesos en lugar de fusionarse con ellos.
 - Estos no se reconocen y se instalan como modelo desconocido: los archivos LyCORIS de SimpleTuner con nombres de clave `lycoris_` y
   los LoRA de edición de MOSS-Image cuyas claves terminan en `lora_A`/`lora_B` sin `.weight`, como el LoRA de edición oficial
   de MOSS-Image de Comfy-Org.
-- Los LoRA de edición, de referencia de personaje y de tipo "ControlNet" con las disposiciones anteriores se instalan y se ejecutan, pero se condicionan con
-  imágenes de referencia, que MOSS-Image todavía no admite en InvokeAI, así que no hacen aquello para lo que están pensados.
+- Los LoRA de edición entrenados con el modo de edición de MOSS-Image de ai-toolkit, como los LoRA de profundidad y pose de thedeoxen, se
+  instalan como LoRA normales de MOSS-Image y funcionan en las [capas de control del lienzo](#edit-loras-on-the-canvas) y en los workflows
+  (consulta [Nodos de workflow](#workflow-nodes)). Los demás LoRA de edición, de referencia de personaje y de tipo "ControlNet" se
+  instalan y se ejecutan, pero InvokeAI no les da las imágenes de referencia con las que se entrenaron.
 - Para los LoRA turbo y de destilación, usa los pasos y el CFG Scale de su ficha de modelo. Los repositorios DMD que también incluyen
   `time_embedding.safetensors` y `dataspace.safetensors` necesitan esos archivos y su propio sampler, que InvokeAI no
   carga, así que el LoRA por sí solo acelera solo en parte.
 - Una versión anterior de InvokeAI registraba los LoRA de MOSS-Image como LoRA de Z-Image o como modelos desconocidos. Selecciona uno en el
   Model Manager y usa **Re-identify model**.
+
+## LoRA de edición en el lienzo
+
+Con un modelo MOSS-Image seleccionado, añade una [capa de control](/users-guide/canvas/introduction/#control-layers) con tu
+imagen y elige el tipo para el que se entrenó el LoRA de edición, como **Depth** o **Pose** para los LoRA de thedeoxen. Su
+detección predeterminada crea el mapa, **Depth Anything** para Depth; elige la opción **None** si tu imagen ya es un
+mapa. El tipo de adaptador es **MOSS-Image Edit LoRA**, y la fila **Model** muestra los LoRA de MOSS-Image instalados.
+InvokeAI no distingue un LoRA de edición de un LoRA de estilo, así que elige uno cuyo nombre indique el tipo, como
+`moss_image_sft_depth_control_lora` para Depth, y si no, te deja elegir. Ajusta **Weight** (1 para una capa nueva;
+0 desactiva la edición) y **Steps**, y pulsa Invoke.
+
+- El lienzo estira el mapa al tamaño al que se elimina el ruido de la imagen y lo pasa al LoRA de edición y a ambos
+  prompts, con **Reference KV Cache** activado, como se describe para los [workflows](#workflow-nodes). Ahí los prompts también
+  necesitan la torre de visión del codificador.
+- MOSS-Image ejecuta un LoRA de edición por generación. Una segunda capa de control con una imagen y un peso distinto de cero
+  bloquea Invoke con *Only one MOSS-Image edit LoRA can be used at a time.*
+- No actives también el LoRA de edición en **Concepts**: la capa muestra una advertencia e Invoke sigue bloqueado hasta que
+  lo desactives ahí, ya que solo se aplica con la imagen de la capa.
 
 ## Escalado
 
@@ -340,7 +361,8 @@ pestaña MOSS-Image muestra los componentes y los valores predeterminados que us
 ## Limitaciones
 
 - Los transformers fp8 escalados y sin escalar de ComfyUI, otras disposiciones de torchao, fp8 de torchao mezclado con capas cuantizadas por ComfyUI, nvfp4, w4a8 y `Q8_CR`/`Q4_CR` de ComfyUI-GGUF se rechazan al instalarlos (consulta [Instalación](#installing)).
-- ControlNet, las imágenes de referencia y el seamless tiling no están disponibles.
+- ControlNet y el seamless tiling no están disponibles. Las capas de control solo ejecutan LoRA de edición de ai-toolkit, y las
+  imágenes de referencia solo están disponibles para esos LoRA, en las capas de control y en los workflows.
 - La guía regional coloca cajas en un diseño; no tiene prompts negativos regionales ni imágenes de referencia regionales.
 
 ## Nodos de workflow
@@ -349,11 +371,34 @@ pestaña MOSS-Image muestra los componentes y los valores predeterminados que us
 | --------------------------------- | -------------------------------------------------------------------------- |
 | **Main Model - MOSS-Image**       | Carga el transformer, y el codificador Qwen3.5 9B y el VAE desde el pipeline o desde los modelos independientes seleccionados |
 | **Layout Prompt - MOSS-Image**    | Crea el prompt que codifica el modelo a partir de un prompt, el tamaño de la imagen y una lista de regiones, cada una con un tipo, un caption, el texto visible en las regiones de texto y una caja en píxeles `[x1, y1, x2, y2]` desde la esquina superior izquierda de la imagen. Compila un borrador de diseño al tamaño indicado. Todos los grafos de MOSS-Image de la pestaña Generate y del Canvas lo usan; su entrada de regiones no tiene widget de edición |
-| **Prompt - MOSS-Image**           | Codifica un prompt con el codificador Qwen3.5 9B                           |
+| **Prompt - MOSS-Image**           | Codifica un prompt con el codificador Qwen3.5 9B, con hasta tres imágenes de referencia para un LoRA de edición |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Aplican un LoRA, o una colección de ellos, al transformer |
-| **Denoise - MOSS-Image**          | Ejecuta el muestreo; acepta latentes de imagen a imagen y una máscara de inpainting, y recibe las capas omitidas como **Uncond Skip Layers** |
+| **Edit LoRA - MOSS-Image**        | Codifica hasta tres imágenes de referencia para un LoRA de edición de ai-toolkit, con su intensidad y su rango de pasos activo |
+| **Denoise - MOSS-Image**          | Ejecuta el muestreo; acepta latentes de imagen a imagen, una máscara de inpainting y un LoRA de edición, y recibe las capas omitidas como **Uncond Skip Layers** |
 | **Image to Latents - FLUX2**      | Codificación con el VAE, para imagen a imagen e inpainting                 |
 | **Latents to Image - FLUX2**      | Decodificación con el VAE                                                  |
 
 El nodo de eliminación de ruido también recibe el VAE, cuyas estadísticas definen el espacio latente en el que trabaja el transformer.
 Los latentes de MOSS-Image usan la disposición de FLUX.2, así que los nodos de codificación, decodificación y decodificación PiD de FLUX.2 funcionan con ellos.
+
+Un LoRA de edición de ai-toolkit, como el LoRA de profundidad o de pose de thedeoxen, se condiciona con hasta tres imágenes de
+referencia, por ejemplo un mapa de profundidad o un esqueleto de pose. En un workflow:
+
+- Conecta las mismas imágenes de referencia, en el mismo orden, a **Edit LoRA - MOSS-Image** y a las **Reference Images**
+  de ambos nodos **Prompt - MOSS-Image**, el del prompt positivo y el del negativo, como se entrenó el LoRA. Los nodos de prompt
+  necesitan la torre de visión del codificador: el propio codificador de un pipeline Diffusers de MOSS-Image, o un archivo de
+  codificador Qwen3.5 9B independiente que incluya pesos `model.visual.*`. La eliminación de ruido rechaza los prompts cuyas
+  imágenes de referencia no coinciden en número con las del LoRA de edición, y los prompts con imágenes de referencia pero sin LoRA de edición.
+- Conecta la salida de **Edit LoRA - MOSS-Image** a la entrada **Edit LoRA** del nodo de eliminación de ruido, no a un nodo Apply
+  LoRA. Los demás LoRA del transformer siguen aplicados.
+- **Weight** es la intensidad del control; 0 desactiva la edición. **Begin Step Percent** y **End Step Percent** limitan
+  los pasos en los que se aplican el LoRA y las referencias; fuera de ellos, la eliminación de ruido funciona como sin LoRA de
+  edición, con los prompts codificados sin sus imágenes de referencia, con la misma programación y sin añadir ruido.
+- **Reference KV Cache**, activado de forma predeterminada, impide que las referencias atiendan al prompt y a la imagen, como se
+  entrenaron los LoRA de thedeoxen, y las calcula una vez por eliminación de ruido, dos con **Uncond Skip Layers**. Desactívalo solo
+  para un LoRA entrenado sin la opción `kv_cache` de ai-toolkit.
+- Ajusta **Width** y **Height** al tamaño de la eliminación de ruido: cada referencia se estira entonces a ese tamaño. Una
+  referencia más pequeña que la imagen deja sin control una franja en sus bordes. Si se dejan vacíos, como de forma predeterminada,
+  cada referencia se reduce a un megapíxel como máximo, conservando la relación de aspecto, en la cuadrícula de 16 px, como entrena
+  ai-toolkit; en ese caso, usa referencias del tamaño de la salida. Ajusta ambos o ninguno.
+- En un workflow, el LoRA de edición no se guarda en los metadatos de la imagen.

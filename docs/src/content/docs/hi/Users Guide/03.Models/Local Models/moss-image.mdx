@@ -17,7 +17,8 @@ weights में अलग हैं:
   स्पष्ट रूप से समूहित करता है और scenes को ज़्यादा साफ़-सुथरे ढंग से व्यवस्थित करता है।
 
 दोनों **50 steps** और **CFG 3** पर चलते हैं और negative prompts को सपोर्ट करते हैं। MOSS-Image Generate टैब में,
-Canvas पर (image-to-image, inpainting, outpainting और [regional guidance](#layout-with-canvas-regions))
+Canvas पर (image-to-image, inpainting, outpainting, [regional guidance](#layout-with-canvas-regions) और
+[edit LoRA वाली control layers](#edit-loras-on-the-canvas))
 और workflow editor में काम करता है, और यह [PiD](/users-guide/image-generation/advanced-topics/pid-decode/) से decode कर सकता है।
 
 ## लाइसेंस
@@ -324,13 +325,33 @@ weights में merge होने के बजाय उनके साथ-
 - ये पहचाने नहीं जाते और unknown model के रूप में इंस्टॉल होते हैं: `lycoris_` key names वाली SimpleTuner LyCORIS फ़ाइलें, और
   ऐसे MOSS-Image edit LoRAs जिनकी keys `.weight` के बिना `lora_A`/`lora_B` पर खत्म होती हैं, जैसे Comfy-Org का official
   MOSS-Image edit LoRA।
-- ऊपर वाले layouts में Edit, character-reference और "ControlNet" LoRAs इंस्टॉल होते हैं और चलते हैं, लेकिन वे
-  reference इमेज पर condition करते हैं, जिन्हें MOSS-Image अभी InvokeAI में नहीं लेता, इसलिए वे वह काम नहीं करते जिसके लिए बने हैं।
+- ai-toolkit के MOSS-Image edit mode से train किए गए edit LoRAs, जैसे thedeoxen के depth और pose LoRAs, साधारण
+  MOSS-Image LoRAs के रूप में इंस्टॉल होते हैं और [Canvas की control layers](#edit-loras-on-the-canvas) पर और workflows में चलते हैं
+  ([Workflow के nodes](#workflow-nodes) देखें)। दूसरे edit, character-reference और "ControlNet" LoRAs इंस्टॉल होते हैं और चलते हैं,
+  लेकिन InvokeAI उन्हें वे reference इमेज नहीं देता जिनके साथ वे train हुए थे।
 - Turbo और distillation LoRAs के लिए, उनके model card पर दिए steps और CFG Scale इस्तेमाल करें। DMD repositories जो साथ में
   `time_embedding.safetensors` और `dataspace.safetensors` भी देती हैं, उन्हें उन फ़ाइलें और अपने sampler की ज़रूरत होती है, जिन्हें InvokeAI
   लोड नहीं करता, इसलिए अकेला LoRA सिर्फ़ आंशिक speed-up देता है।
 - InvokeAI के एक पुराने version ने MOSS-Image LoRAs को Z-Image LoRAs या unknown models के रूप में register किया था। Model Manager में
   एक चुनें और **Re-identify model** इस्तेमाल करें।
+
+## Canvas पर edit LoRAs
+
+MOSS-Image model चुनकर, अपनी इमेज के साथ एक [control layer](/users-guide/canvas/introduction/#control-layers) जोड़ें
+और वह type चुनें जिसके लिए edit LoRA train हुआ था, जैसे thedeoxen के LoRAs के लिए **Depth** या **Pose**। इसका
+default detection map बनाता है, Depth के लिए **Depth Anything**; अगर आपकी इमेज पहले से map है, तो **None** विकल्प चुनें।
+Adapter type **MOSS-Image Edit LoRA** है, और **Model** row इंस्टॉल किए गए MOSS-Image LoRAs दिखाती है।
+InvokeAI edit LoRA और style LoRA में फ़र्क नहीं कर सकता, इसलिए वह ऐसा LoRA चुनता है जिसका नाम type बताता हो, जैसे
+Depth के लिए `moss_image_sft_depth_control_lora`, और नहीं तो आपको चुनने देता है। **Weight** (नई layer के लिए 1;
+0 edit को बंद करता है) और **Steps** सेट करें, फिर Invoke दबाएँ।
+
+- Canvas map को उस size तक खींचता है जिस पर इमेज denoise होती है, और उसे edit LoRA और दोनों prompts को देता है,
+  **Reference KV Cache** चालू रखकर, जैसा [workflows](#workflow-nodes) के लिए बताया गया है। वहाँ prompts को encoder का
+  vision tower भी चाहिए।
+- MOSS-Image हर generation में एक edit LoRA चलाता है। इमेज और nonzero weight वाली दूसरी control layer
+  Invoke को *Only one MOSS-Image edit LoRA can be used at a time.* के साथ रोक देती है।
+- Edit LoRA को **Concepts** में भी enable न करें: layer एक warning दिखाती है और जब तक आप उसे वहाँ disable नहीं करते,
+  Invoke रुका रहता है, क्योंकि यह सिर्फ़ layer की इमेज के साथ लागू होता है।
 
 ## अपस्केलिंग
 
@@ -340,7 +361,8 @@ MOSS-Image टैब उन components और defaults को सूचीबद
 ## सीमाएँ
 
 - ComfyUI scaled और unscaled fp8, दूसरे torchao layouts, ComfyUI-quantized layers के साथ मिला हुआ torchao fp8, nvfp4, w4a8 और ComfyUI-GGUF `Q8_CR`/`Q4_CR` transformers इंस्टॉल के समय अस्वीकार किए जाते हैं ([Installing](#installing) देखें)।
-- ControlNet, reference इमेज और seamless tiling उपलब्ध नहीं हैं।
+- ControlNet और seamless tiling उपलब्ध नहीं हैं। Control layers सिर्फ़ ai-toolkit edit LoRAs चलाती हैं, और reference
+  इमेज सिर्फ़ उन्हीं LoRAs के लिए उपलब्ध हैं, control layers पर और workflows में।
 - Regional guidance एक layout में boxes रखता है; इसमें regional negative prompts या regional reference इमेज नहीं हैं।
 
 ## Workflow के nodes
@@ -349,11 +371,34 @@ MOSS-Image टैब उन components और defaults को सूचीबद
 | --------------------------------- | -------------------------------------------------------------------------- |
 | **Main Model - MOSS-Image**       | Transformer को, और Qwen3.5 9B encoder और VAE को pipeline से या चुने गए standalone models से लोड करता है |
 | **Layout Prompt - MOSS-Image**    | Model जिस prompt को encode करता है उसे एक prompt, इमेज size और regions की एक सूची से बनाता है, जिनमें हर एक का type, caption, text regions के लिए visible text, और इमेज के top-left से एक pixel box `[x1, y1, x2, y2]` होता है। दिए गए size पर layout draft compile करता है। Generate टैब और Canvas का हर MOSS-Image graph इसे इस्तेमाल करता है; इसके regions input का कोई editor widget नहीं है |
-| **Prompt - MOSS-Image**           | Qwen3.5 9B encoder से prompt encode करता है                               |
+| **Prompt - MOSS-Image**           | Qwen3.5 9B encoder से prompt encode करता है, edit LoRA के लिए ज़्यादा से ज़्यादा तीन reference इमेज के साथ |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Transformer पर एक LoRA, या उनका collection, लागू करते हैं |
-| **Denoise - MOSS-Image**          | Sampling चलाता है; image-to-image latents और inpainting mask स्वीकार करता है, और skip layers को **Uncond Skip Layers** के रूप में लेता है |
+| **Edit LoRA - MOSS-Image**        | ai-toolkit edit LoRA के लिए ज़्यादा से ज़्यादा तीन reference इमेज encode करता है, उसकी strength और active step range के साथ |
+| **Denoise - MOSS-Image**          | Sampling चलाता है; image-to-image latents, inpainting mask और edit LoRA स्वीकार करता है, और skip layers को **Uncond Skip Layers** के रूप में लेता है |
 | **Image to Latents - FLUX2**      | VAE encode, image-to-image और inpainting के लिए                              |
 | **Latents to Image - FLUX2**      | VAE decode                                                                 |
 
 Denoise node VAE भी लेता है, जिसके statistics उस latent space को परिभाषित करते हैं जिसमें transformer काम करता है।
 MOSS-Image latents FLUX.2 layout इस्तेमाल करते हैं, इसलिए FLUX.2 encode, decode और PiD decode nodes उनके साथ काम करते हैं।
+
+ai-toolkit का edit LoRA, जैसे thedeoxen का depth या pose LoRA, ज़्यादा से ज़्यादा तीन reference इमेज पर condition करता है,
+उदाहरण के लिए एक depth map या pose skeleton। Workflow में:
+
+- वही reference इमेज, उसी क्रम में, **Edit LoRA - MOSS-Image** से और दोनों **Prompt - MOSS-Image** nodes, positive और
+  negative prompt, के **Reference Images** से जोड़ें, जैसे LoRA train हुआ था। Prompt nodes को encoder का vision tower चाहिए:
+  MOSS-Image Diffusers pipeline का अपना encoder, या एक standalone Qwen3.5 9B encoder फ़ाइल जिसमें `model.visual.*` weights हों।
+  Denoise ऐसे prompts को अस्वीकार करता है जिनकी reference इमेज की संख्या edit LoRA की इमेज से मेल नहीं खाती, और ऐसे prompts को
+  जिनमें reference इमेज हैं पर edit LoRA नहीं है।
+- **Edit LoRA - MOSS-Image** का output denoise node के **Edit LoRA** से जोड़ें, किसी Apply LoRA node से नहीं। Transformer के
+  दूसरे LoRAs लागू रहते हैं।
+- **Weight** control strength है; 0 edit को बंद करता है। **Begin Step Percent** और **End Step Percent** उन steps को सीमित
+  करते हैं जिनमें LoRA और references लागू होते हैं; उनके बाहर denoise ऐसे चलता है जैसे edit LoRA के बिना, reference इमेज
+  के बिना encode किए गए prompts पर, उसी schedule पर और बिना noise जोड़े।
+- **Reference KV Cache**, जो default रूप से चालू है, references को prompt और इमेज पर attend करने से रोकता है, जैसे thedeoxen
+  के LoRAs train हुए थे, और उन्हें हर denoise में एक बार compute करता है, **Uncond Skip Layers** के साथ दो बार। इसे सिर्फ़
+  ऐसे LoRA के लिए बंद करें जो ai-toolkit के `kv_cache` option के बिना train हुआ हो।
+- **Width** और **Height** को denoise size पर सेट करें: तब हर reference उसी size तक खींचा जाता है। इमेज से छोटा reference
+  उसके किनारों पर एक पट्टी बिना control के छोड़ देता है। Default की तरह खाली छोड़ने पर, हर reference को ज़्यादा से ज़्यादा
+  एक megapixel तक छोटा किया जाता है, aspect ratio बनाए रखकर, 16 px grid पर, जैसे ai-toolkit train करता है; तब output size के
+  references दें। दोनों सेट करें या कोई नहीं।
+- Workflow में, edit LoRA image metadata में सेव नहीं होता।

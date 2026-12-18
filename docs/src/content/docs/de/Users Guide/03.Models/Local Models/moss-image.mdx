@@ -16,7 +16,8 @@ unterstützt. Sie teilen Architektur, Text-Encoder und VAE und unterscheiden sic
   klarer und ordnet Szenen sauberer an.
 
 Beide laufen mit **50 Schritten** und **CFG 3** und unterstützen negative Prompts. MOSS-Image funktioniert im Generate-Tab,
-auf dem Canvas (Bild-zu-Bild, Inpainting, Outpainting und [Regional Guidance](#layout-with-canvas-regions))
+auf dem Canvas (Bild-zu-Bild, Inpainting, Outpainting, [Regional Guidance](#layout-with-canvas-regions) und
+[Control Layers mit Edit-LoRAs](#edit-loras-on-the-canvas))
 und im Workflow-Editor und kann mit [PiD](/users-guide/image-generation/advanced-topics/pid-decode/) dekodieren.
 
 ## Lizenz
@@ -323,13 +324,33 @@ Gewichten, statt mit ihnen verschmolzen zu werden.
 - Diese werden nicht erkannt und als unbekanntes Modell installiert: SimpleTuner-LyCORIS-Dateien mit Schlüsselnamen `lycoris_` sowie
   MOSS-Image-Edit-LoRAs, deren Schlüssel auf `lora_A`/`lora_B` ohne `.weight` enden, etwa die offizielle
   MOSS-Image-Edit-LoRA von Comfy-Org.
-- Edit-, Character-Reference- und „ControlNet“-LoRAs in den obigen Layouts werden installiert und laufen, aber sie konditionieren auf
-  Referenzbilder, die MOSS-Image in InvokeAI noch nicht entgegennimmt; sie leisten also nicht das, wofür sie gemacht sind.
+- Edit-LoRAs, die mit dem MOSS-Image-Edit-Modus von ai-toolkit trainiert wurden, etwa die Depth- und Pose-LoRAs von thedeoxen, werden
+  als gewöhnliche MOSS-Image-LoRAs installiert und laufen auf [Control Layers des Canvas](#edit-loras-on-the-canvas) und in Workflows (siehe
+  [Workflow-Nodes](#workflow-nodes)). Andere Edit-, Character-Reference- und „ControlNet“-LoRAs werden installiert und laufen, aber
+  InvokeAI gibt ihnen nicht die Referenzbilder, mit denen sie trainiert wurden.
 - Verwenden Sie für Turbo- und Distillation-LoRAs die Steps und die CFG Scale aus ihrer Model Card. DMD-Repositories, die zusätzlich
   `time_embedding.safetensors` und `dataspace.safetensors` ausliefern, benötigen diese Dateien und ihren eigenen Sampler, die InvokeAI
   nicht lädt; die LoRA allein bringt daher nur eine teilweise Beschleunigung.
 - Eine ältere Version von InvokeAI hat MOSS-Image-LoRAs als Z-Image-LoRAs oder als unbekannte Modelle registriert. Wählen Sie eine im
   Model Manager aus und verwenden Sie **Re-identify model**.
+
+## Edit-LoRAs auf dem Canvas
+
+Wählen Sie ein MOSS-Image-Modell, fügen Sie einen [Control Layer](/users-guide/canvas/introduction/#control-layers) mit Ihrem
+Bild hinzu und wählen Sie den Typ, für den die Edit-LoRA trainiert wurde, etwa **Depth** oder **Pose** für die LoRAs von thedeoxen.
+Seine Standarderkennung erstellt die Map, **Depth Anything** für Depth; wählen Sie die Option **None**, wenn Ihr Bild bereits eine
+ist. Der Adaptertyp ist **MOSS-Image Edit LoRA**, und die Zeile **Model** listet die installierten MOSS-Image-LoRAs auf.
+InvokeAI kann eine Edit-LoRA nicht von einer Stil-LoRA unterscheiden. Es wählt daher eine, deren Name den Typ nennt, etwa
+`moss_image_sft_depth_control_lora` für Depth, und lässt Sie sonst wählen. Stellen Sie **Weight** (1 für einen neuen Layer;
+0 schaltet die Bearbeitung aus) und **Steps** ein und klicken Sie dann auf Invoke.
+
+- Der Canvas streckt die Map auf die Größe, in der das Bild entrauscht wird, und gibt sie der Edit-LoRA und beiden
+  Prompts, mit eingeschaltetem **Reference KV Cache**, wie für [Workflows](#workflow-nodes) beschrieben. Die Prompts benötigen dort
+  auch den Vision Tower des Encoders.
+- MOSS-Image führt eine Edit-LoRA pro Generierung aus. Ein zweiter Control Layer mit einem Bild und einem Gewicht ungleich null
+  blockiert Invoke mit *Only one MOSS-Image edit LoRA can be used at a time.*
+- Aktivieren Sie die Edit-LoRA nicht zusätzlich unter **Concepts**: Der Layer zeigt eine Warnung, und Invoke bleibt blockiert, bis
+  Sie sie dort deaktivieren, da sie nur mit dem Bild des Layers wirkt.
 
 ## Upscaling
 
@@ -339,7 +360,8 @@ MOSS-Image-Tab listet die Komponenten und Standardwerte auf, die der Detail-Durc
 ## Einschränkungen
 
 - Skalierte und unskalierte fp8-Transformer von ComfyUI, andere torchao-Layouts, torchao-fp8 gemischt mit von ComfyUI quantisierten Schichten, nvfp4-, w4a8- und ComfyUI-GGUF-`Q8_CR`/`Q4_CR`-Transformer werden bei der Installation abgelehnt (siehe [Installation](#installing)).
-- ControlNet, Referenzbilder und nahtloses Kacheln (Seamless Tiling) sind nicht verfügbar.
+- ControlNet und nahtloses Kacheln (Seamless Tiling) sind nicht verfügbar. Control Layers führen nur Edit-LoRAs von ai-toolkit aus,
+  und Referenzbilder stehen nur diesen LoRAs zur Verfügung, auf Control Layers und in Workflows.
 - Regional Guidance platziert Rahmen in einem Layout; es gibt keine regionalen negativen Prompts und keine regionalen Referenzbilder.
 
 ## Workflow-Nodes
@@ -348,11 +370,34 @@ MOSS-Image-Tab listet die Komponenten und Standardwerte auf, die der Detail-Durc
 | --------------------------------- | -------------------------------------------------------------------------- |
 | **Main Model - MOSS-Image**       | Lädt den Transformer sowie den Qwen3.5-9B-Encoder und das VAE aus der Pipeline oder aus den ausgewählten eigenständigen Modellen |
 | **Layout Prompt - MOSS-Image**    | Erstellt den Prompt, den das Modell kodiert, aus einem Prompt, der Bildgröße und einer Liste von Regionen, jeweils mit Typ, Caption, sichtbarem Text bei Text-Regionen und einem Pixelrahmen `[x1, y1, x2, y2]` ab der oberen linken Ecke des Bildes. Kompiliert einen Layout-Entwurf in der angegebenen Größe. Jeder MOSS-Image-Graph aus dem Generate-Tab und dem Canvas verwendet ihn; sein Regions-Eingang hat kein Editor-Widget |
-| **Prompt - MOSS-Image**           | Kodiert einen Prompt mit dem Qwen3.5-9B-Encoder                            |
+| **Prompt - MOSS-Image**           | Kodiert einen Prompt mit dem Qwen3.5-9B-Encoder, mit bis zu drei Referenzbildern für eine Edit-LoRA |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Wenden eine LoRA oder eine Sammlung davon auf den Transformer an |
-| **Denoise - MOSS-Image**          | Führt das Sampling aus; akzeptiert Bild-zu-Bild-Latents und eine Inpainting-Maske und nimmt die Skip-Layers als **Uncond Skip Layers** entgegen |
+| **Edit LoRA - MOSS-Image**        | Kodiert bis zu drei Referenzbilder für eine Edit-LoRA von ai-toolkit, mit ihrer Stärke und ihrem aktiven Schrittbereich |
+| **Denoise - MOSS-Image**          | Führt das Sampling aus; akzeptiert Bild-zu-Bild-Latents, eine Inpainting-Maske und eine Edit-LoRA und nimmt die Skip-Layers als **Uncond Skip Layers** entgegen |
 | **Image to Latents - FLUX2**      | VAE-Kodierung, für Bild-zu-Bild und Inpainting                             |
 | **Latents to Image - FLUX2**      | VAE-Dekodierung                                                            |
 
 Der Denoise-Node nimmt außerdem das VAE entgegen, dessen Statistiken den Latent Space definieren, in dem der Transformer arbeitet.
 MOSS-Image-Latents verwenden das FLUX.2-Layout, daher funktionieren die FLUX.2-Nodes für Kodierung, Dekodierung und PiD-Dekodierung damit.
+
+Eine Edit-LoRA von ai-toolkit, etwa die Depth- oder Pose-LoRA von thedeoxen, konditioniert auf bis zu drei Referenzbilder,
+zum Beispiel eine Depth Map oder ein Pose-Skelett. In einem Workflow:
+
+- Verbinden Sie dieselben Referenzbilder in derselben Reihenfolge mit **Edit LoRA - MOSS-Image** und mit den **Reference Images**
+  beider **Prompt - MOSS-Image**-Nodes, dem positiven und dem negativen Prompt, wie die LoRA trainiert wurde. Die Prompt-Nodes
+  benötigen den Vision Tower des Encoders: den eigenen Encoder einer MOSS-Image-Diffusers-Pipeline oder eine eigenständige
+  Qwen3.5-9B-Encoder-Datei mit `model.visual.*`-Gewichten. Der Denoise-Node lehnt Prompts ab, deren Referenzbilder in der Anzahl
+  nicht zu denen der Edit-LoRA passen, sowie Prompts mit Referenzbildern ohne Edit-LoRA.
+- Verbinden Sie den Ausgang von **Edit LoRA - MOSS-Image** mit dem Eingang **Edit LoRA** des Denoise-Nodes, nicht mit einem
+  Apply-LoRA-Node. Die übrigen LoRAs des Transformers bleiben angewendet.
+- **Weight** ist die Control-Stärke; 0 schaltet die Bearbeitung aus. **Begin Step Percent** und **End Step Percent** begrenzen
+  die Schritte, in denen die LoRA und die Referenzen wirken; außerhalb davon läuft das Denoising wie ohne Edit-LoRA, mit den
+  ohne ihre Referenzbilder kodierten Prompts, mit demselben Zeitplan und ohne neues Rauschen hinzuzufügen.
+- **Reference KV Cache**, standardmäßig eingeschaltet, verhindert, dass die Referenzen auf den Prompt und das Bild achten, wie die
+  LoRAs von thedeoxen trainiert wurden, und berechnet sie einmal pro Denoising, zweimal mit **Uncond Skip Layers**. Schalten Sie ihn
+  nur für eine LoRA aus, die ohne die Option `kv_cache` von ai-toolkit trainiert wurde.
+- Setzen Sie **Width** und **Height** auf die Denoising-Größe: Jede Referenz wird dann darauf gestreckt. Eine Referenz, die kleiner
+  als das Bild ist, lässt an seinen Rändern einen Streifen ohne Control. Bleiben sie leer, wie standardmäßig, wird jede Referenz auf
+  höchstens ein Megapixel verkleinert, mit gleichem Seitenverhältnis und im 16-px-Raster, wie ai-toolkit trainiert; geben Sie dann
+  Referenzen in der Ausgabegröße. Setzen Sie beide oder keines.
+- In einem Workflow wird die Edit-LoRA nicht in den Bildmetadaten gespeichert.
