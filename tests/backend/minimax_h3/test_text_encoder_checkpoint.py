@@ -35,7 +35,9 @@ def test_te_converter_renames_and_markers() -> None:
         "visual.blocks.0.attn.qkv.weight": torch.zeros(4, 4, dtype=torch.bfloat16),
         "visual.patch_embed.proj.weight": torch.zeros(2, 3, 2, 4, 4, dtype=torch.bfloat16),
     }
-    converted, markers = convert_minimax_h3_text_encoder_checkpoint(sd)
+    converted, markers = convert_minimax_h3_text_encoder_checkpoint(
+        sd, header_layers={"model.layers.0.self_attn.q_proj": {"full_precision_matrix_mult": True}}
+    )
 
     assert set(converted.keys()) == {
         "model.language_model.embed_tokens.weight",
@@ -47,6 +49,7 @@ def test_te_converter_renames_and_markers() -> None:
     }
     assert set(markers.keys()) == {"model.language_model.layers.0.self_attn.q_proj"}
     assert markers["model.language_model.layers.0.self_attn.q_proj"]["convrot"] is True
+    assert markers["model.language_model.layers.0.self_attn.q_proj"]["full_precision_matrix_mult"] is True
 
 
 class _FakeEncoder(SimpleNamespace):

@@ -34,7 +34,12 @@ from invokeai.backend.model_manager.load.model_util import (
     TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
+from invokeai.backend.quantization.fp8_scaled import (
+    load_safetensors_checkpoint,
+    parse_quantization_metadata,
+    safetensors_backend,
+)
+from invokeai.backend.quantization.int8_convrot import int8_precision_hints
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.qwen3_5.qwen3_5_vl import (
     QWEN3_5_VL_LANGUAGE_MODEL_PREFIX,
@@ -157,12 +162,17 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
             case None:
                 path = Path(config.path)
                 what = f"Qwen3.5 checkpoint {path.name}"
+                metadata: dict[str, str] = {}
+                sd = load_safetensors_checkpoint(
+                    path, select=lambda names: self._without_mtp_head(names, what), metadata_out=metadata
+                )
                 model = qwen3_5_vl_from_state_dict(
-                    load_safetensors_checkpoint(path, select=lambda names: self._without_mtp_head(names, what)),
+                    sd,
                     self._compute_dtype(config.cpu_only, avoid_float16=True),
                     reserve=self._ram_cache.memory_manager.admit_construction,
                     what=what,
                     logger=self._logger,
+                    header_hints=int8_precision_hints(parse_quantization_metadata(metadata)),
                     source_tensors_mapped=safetensors_backend(path) == "mmap",
                 )
                 reject_incomplete_load(model, what=what)
@@ -199,6 +209,7 @@ def qwen3_5_vl_from_state_dict(
     reserve: HostMemoryReserver,
     what: str,
     logger: Logger,
+    header_hints: dict[str, dict[str, bool]] | None = None,
     source_tensors_mapped: bool = False,
 ) -> "Qwen3_5ForConditionalGeneration":
     """Build a `Qwen3_5ForConditionalGeneration` from a single file's state dict, bf16 or `int8_tensorwise`.
@@ -214,6 +225,7 @@ def qwen3_5_vl_from_state_dict(
         reserve: The construction admission callback, called once before anything is widened.
         what: Names the checkpoint in errors and log lines.
         logger: For the dropped and kept counts.
+        header_hints: Full-precision requirements for INT8 layers marked in the state dict.
         source_tensors_mapped: Whether the state dict came from a file-backed safetensors mapping. The production
             checkpoint path passes this; callers with owned or meta tensors retain the conservative default.
     """
@@ -228,7 +240,7 @@ def qwen3_5_vl_from_state_dict(
     checkpoint = SingleFileCheckpoint.recover(
         sd,
         what="Qwen3.5",
-        header_layers={},
+        header_layers=header_hints or {},
         int8_in_header=False,
         int8=True,
         accept_int4=False,

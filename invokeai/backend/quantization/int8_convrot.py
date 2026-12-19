@@ -204,7 +204,7 @@ def shared_regular_hadamard(size: int, device: torch.device, dtype: torch.dtype)
     return matrix
 
 
-def parse_comfy_quant_bytes(raw: bytes) -> dict:
+def parse_comfy_quant_bytes(raw: bytes, *, strict: bool = False) -> dict:
     """Decode the raw bytes of a ``<layer>.comfy_quant`` blob into its JSON dict, or ``{}``.
 
     Tolerant on purpose, and it has to be: this runs over *every* marker in the file before the
@@ -213,26 +213,58 @@ def parse_comfy_quant_bytes(raw: bytes) -> dict:
     fp8 reader documents that and strips it -- and a strict parse turns a padded marker into
     `JSONDecodeError: Extra data` out of the middle of a load, naming neither the file nor the key.
 
-    A malformed marker is a lost hint, never a failed load: an int8 weight whose marker did not
-    parse is then caught by the orphan check in the loaders, which says what is wrong.
+    Once the layer is known to carry NVFP4, strict decoding prevents a corrupt marker from
+    silently discarding the producer's full-precision hint.
 
     Takes bytes rather than a tensor so the safetensors *header* reader -- which seeks to a blob's
     offsets and never materializes a tensor -- reads markers the same way the state-dict readers do.
     """
     try:
-        parsed = json.loads(raw.decode("utf-8", errors="replace").rstrip("\x00"))
-    except Exception:
+        parsed = json.loads(raw.decode("utf-8", errors="strict" if strict else "replace").rstrip("\x00"))
+    except (ValueError, RecursionError) as e:
+        if strict:
+            raise ValueError("invalid comfy_quant marker") from e
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    if not isinstance(parsed, dict):
+        if strict:
+            raise ValueError("expected a JSON object in comfy_quant")
+        return {}
+    return parsed
 
 
-def parse_comfy_quant_marker(blob: torch.Tensor) -> dict:
-    """Decode a ``<layer>.comfy_quant`` uint8 tensor into its JSON dict, or ``{}``."""
+def parse_comfy_quant_marker(blob: torch.Tensor, *, strict: bool = False) -> dict:
+    """Decode a ``<layer>.comfy_quant`` uint8 tensor into its JSON dict, or ``{}`` unless strict."""
+    if strict:
+        if not isinstance(blob, torch.Tensor) or blob.dtype != torch.uint8:
+            raise ValueError("expected a uint8 comfy_quant marker")
+        return parse_comfy_quant_bytes(blob.cpu().numpy().tobytes(), strict=True)
     try:
         raw = blob.cpu().numpy().tobytes()
     except Exception:
         return {}
     return parse_comfy_quant_bytes(raw)
+
+
+def full_precision_matmul_hint(path: str, *entries: Mapping[str, Any]) -> bool:
+    """An INT8 or NVFP4 producer can require decoded compute in either the marker or the header."""
+    required = False
+    for entry in entries:
+        hint = entry.get("full_precision_matrix_mult", False)
+        if not isinstance(hint, bool):
+            raise ValueError(f"Layer '{path}': full_precision_matrix_mult must be a boolean")
+        required |= hint
+    return required
+
+
+def int8_precision_hints(header_layers: Mapping[str, Any]) -> dict[str, dict[str, bool]]:
+    """Keep only INT8 safety requirements, so later shards cannot clear them or declare new formats."""
+    return {
+        path: {"full_precision_matrix_mult": True}
+        for path, entry in header_layers.items()
+        if isinstance(entry, Mapping)
+        and entry.get("format") in (None, INT8_TENSORWISE_FORMAT)
+        and full_precision_matmul_hint(path, entry)
+    }
 
 
 def read_comfy_quant_markers(path: Path) -> dict[str, dict[str, Any]]:
@@ -723,7 +755,11 @@ class Int4ConvrotLinear(DequantizingLinear):
 
 
 def extract_int8_convrot_markers(
-    sd: dict[str, Any], *, accept_int4: bool = False, header_layers: Mapping[str, Any] | None = None
+    sd: dict[str, Any],
+    *,
+    accept_int4: bool = False,
+    header_layers: Mapping[str, Any] | None = None,
+    allow_header_only: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """Pop every ``int8_tensorwise`` marker -- and with ``accept_int4`` every packed int4 one -- out of ``sd``,
     keyed by the layer path it names.
@@ -737,8 +773,9 @@ def extract_int8_convrot_markers(
     decodes them. ``header_layers`` -- the safetensors ``_quantization_metadata`` entries, in ``sd``'s key
     space -- adds layers a file names only in its header, as the Starnodes converter writes every one of
     them (see :func:`marker_from_header_entry`). A per-tensor marker wins over a header entry for the same
-    layer, and a header entry only counts where the layer's weight actually is int8: a stale or bundled
-    header entry naming a dense weight is not a marker.
+    layer's format and rotation. A full-precision hint from either location must be honored, even
+    when the family requires per-tensor markers (``allow_header_only=False``). A header entry only
+    counts where the layer's weight actually is int8.
 
     Use this when the loader intends to keep the weights quantized and swap in :class:`Int8ConvrotLinear`
     or :class:`Int4ConvrotLinear`, which is what every loader here does.
@@ -746,15 +783,22 @@ def extract_int8_convrot_markers(
     formats = accepted_convrot_formats(accept_int4)
     markers = {}
     marker_keys = [k for k in sd if isinstance(k, str) and k.endswith(COMFY_QUANT_SUFFIX)]
-    # Every layer with a per-tensor marker, claimed or not: a header entry never overrides one.
+    headers = header_layers or {}
     marked = {key[: -len(COMFY_QUANT_SUFFIX)] for key in marker_keys}
     for key in marker_keys:
         marker = parse_comfy_quant_marker(sd[key])
         if marker.get("format") not in formats:
             continue
-        markers[key[: -len(COMFY_QUANT_SUFFIX)]] = marker
+        path = key[: -len(COMFY_QUANT_SUFFIX)]
+        if marker["format"] == INT8_TENSORWISE_FORMAT:
+            header = headers.get(path, {})
+            if isinstance(header, Mapping) and full_precision_matmul_hint(path, marker, header):
+                marker["full_precision_matrix_mult"] = True
+        markers[path] = marker
         del sd[key]
-    for path, entry in (header_layers or {}).items():
+    if not allow_header_only:
+        return markers
+    for path, entry in headers.items():
         if path in marked or getattr(sd.get(f"{path}.weight"), "dtype", None) is not torch.int8:
             continue
         marker = marker_from_header_entry(path, entry, formats)
@@ -1430,7 +1474,7 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
                 convrot=layout.convrot,
                 bias=bias,
                 group_size=layout.group_size,
-                full_precision_matmul=bool(marker.get("full_precision_matrix_mult", False)),
+                full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
             installed.append(layer)
         setattr(parent, attribute, layer)

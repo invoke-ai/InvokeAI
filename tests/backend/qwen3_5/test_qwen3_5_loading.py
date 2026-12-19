@@ -5,6 +5,7 @@ MOSS-Image ships it (`language_model.*` beside a `visual.*` tower, final norm in
 encoder (bare keys, a projection head under `norm.*`, the last layer without its MLP).
 """
 
+import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -111,6 +112,9 @@ def tensors_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
         def keys(self) -> list[str]:
             return self._file.keys()
+
+        def metadata(self) -> dict[str, str] | None:
+            return self._file.metadata()
 
         def get_tensor(self, key: str) -> torch.Tensor:
             read.append(key)
@@ -390,6 +394,23 @@ def test_an_int8_whole_model_file_computes_what_its_dequantized_weights_compute(
     )
 
 
+def test_int8_precision_hint_survives_shard_merge_and_language_prefix_removal(tmp_path: Path, loader) -> None:
+    sd = _int8_whole_model_file(_reference(final_norm=True))
+    layer = f"{_PREFIX}layers.0.mlp.gate_proj"
+    first, second = tmp_path / "first.safetensors", tmp_path / "second.safetensors"
+    for shard, data, hint in ((first, {f"{layer}.weight": sd.pop(f"{layer}.weight")}, True), (second, sd, False)):
+        header = {
+            layer: {"full_precision_matrix_mult": hint},
+            "model.visual.other": {"format": "float8_e4m3fn", "full_precision_matrix_mult": "unrelated"},
+        }
+        save_file(data, shard, metadata={"_quantization_metadata": json.dumps({"layers": header})})
+
+    model = load_qwen3_5_text_encoder(loader, [first, second], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    assert model.layers[0].mlp.gate_proj.full_precision_matmul
+    assert not model.layers[0].mlp.up_proj.full_precision_matmul
+
+
 def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_export(
     tmp_path: Path, loader, tensors_read: list[str]
 ) -> None:
@@ -412,9 +433,11 @@ def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_ex
 def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(tmp_path: Path, loader) -> None:
     reference = _reference(final_norm=True)
     file = _int8_whole_model_file(reference)
-    del file[f"{_PREFIX}layers.0.mlp.gate_proj.comfy_quant"]
+    layer = f"{_PREFIX}layers.0.mlp.gate_proj"
+    del file[f"{layer}.comfy_quant"]
     path = tmp_path / "qwen3.5_9b_int8_convrot.safetensors"
-    save_file(file, path)
+    header = {"layers": {layer: {"format": "int8_tensorwise", "convrot": True, "full_precision_matrix_mult": True}}}
+    save_file(file, path, metadata={"_quantization_metadata": json.dumps(header)})
 
     with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
         load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")

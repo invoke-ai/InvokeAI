@@ -43,7 +43,7 @@ Eine Auswahl erscheint nur, wenn der Loader die Konvertierung sicher durchführe
 
 FP8- und NVFP4-Aktivierungsskalierungen können von der gesamten logischen Eingabe abhängen. Wenn sich andere Beispiele im Batch ändern, kann sich das Ergebnis eines unveränderten Beispiels ändern. INT8 skaliert Aktivierungen pro Token. LoRAs werden in der Compute-Präzision angewendet und sind nicht Teil der gepackten Gewichte.
 
-Native NVFP4 wurde auf Linux GB10 mit PyTorch 2.14.1 und CUDA 13.0 qualifiziert sowie in einer begrenzten Prüfung auf Windows N1X mit PyTorch 2.14.0 und CUDA 13.4. Dies sind keine umfassenden Durchsatz- oder Geräteprüfungen. Andere Konfigurationen sind nicht verifiziert. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) und [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
+Beim partiellen Laden kann die FP8-Berechnung davon abhängen, welche Gewichte auf die GPU passen. Die native NVFP4-Berechnung ist für gestreamte und bereits auf der GPU liegende Gewichte gleich. Siehe [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) und [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
 
 ## Legacy-Speicherung bei anderen Loadern
 

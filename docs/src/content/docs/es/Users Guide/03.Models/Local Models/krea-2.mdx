@@ -39,7 +39,7 @@ LoRA). Con menos VRAM, usa una versión más pequeña del transformer:
 
 | Versión del transformer                  | Tamaño del transformer | Notas                                                                          |
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| NVFP4 (modelo inicial)                   | ≈ 7.2 GiB        | se mantiene empaquetado y se desempaqueta por capa en cualquier GPU                  |
+| [NVFP4 (modelo inicial)](/users-guide/models/model-format-support/#main-models) | ≈ 7.2 GiB | se mantiene empaquetado y se desempaqueta por capa de forma predeterminada |
 | GGUF Q4_K_M (modelo inicial)             | ≈ 7 GB           | se mantiene empaquetado y se desempaqueta por capa                                   |
 | GGUF Q8_0 (modelo inicial)               | ≈ 13 GB          | calidad casi completa                                                                |
 | int8 (`int8_convrot`, modelo inicial)    | ≈ 12.6 GiB       | se mantiene en int8 en cualquier dispositivo, sin necesidad del ajuste FP8           |

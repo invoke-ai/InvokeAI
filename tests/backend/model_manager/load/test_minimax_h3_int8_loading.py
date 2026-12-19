@@ -169,8 +169,8 @@ def test_pruned_single_file_admits_curve_table_cast_before_allocation(tmp_path, 
     converted: list[dict[str, torch.Tensor]] = []
     real_convert = state_dict_utils.convert_minimax_h3_checkpoint_to_diffusers
 
-    def observe_conversion(source):
-        result, markers = real_convert(source)
+    def observe_conversion(source, **kwargs):
+        result, markers = real_convert(source, **kwargs)
         converted.append(result)
         return result, markers
 
@@ -337,6 +337,22 @@ def test_the_text_encoder_refuses_undeclared_fp8_after_the_read(tmp_path) -> Non
         _encoder_loader()._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
 
 
+def test_an_int8_header_cannot_replace_the_text_encoder_marker(tmp_path: Path) -> None:
+    import json
+
+    layer = "model.layers.0.mlp.down_proj"
+    layers = {layer: {"format": "int8_tensorwise", "convrot": False, "full_precision_matrix_mult": True}}
+    path = tmp_path / "encoder.safetensors"
+    save_file(
+        {f"{layer}.weight": torch.zeros(4, 4, dtype=torch.int8), f"{layer}.weight_scale": torch.ones(4, 1)},
+        path,
+        metadata={"_quantization_metadata": json.dumps({"layers": layers})},
+    )
+
+    with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
+        _encoder_loader()._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
+
+
 def test_a_raw_fp8_file_with_no_scale_is_refused_too(tmp_path) -> None:
     """The dtype check keys on the dtype, not on a scale key, and that is what this pins: a raw
     float8 file carries no side channel at all, and this loader assigns without casting, so it would
@@ -352,7 +368,7 @@ def test_a_raw_fp8_file_with_no_scale_is_refused_too(tmp_path) -> None:
         _load(path)
 
 
-def test_an_int8_build_that_also_writes_the_header_still_loads(tmp_path) -> None:
+def test_int8_header_hints_reach_the_split_projections(tmp_path) -> None:
     """The other half of reading the header. No published H3 int8 build writes
     `_quantization_metadata` today, so nothing else in the tree would notice a gate that refused one:
     an `int8_tensorwise` entry has to pass, and so does an entry carrying only a per-layer flag,
@@ -361,15 +377,16 @@ def test_an_int8_build_that_also_writes_the_header_still_loads(tmp_path) -> None
 
     torch.manual_seed(0)
     sd = _tiny_remote_code_state_dict()
-    quantized, scale, _restored = quantize_convrot(sd[QUANTIZED_SOURCE_KEY], group_size=GROUP_SIZE)
-    sd[QUANTIZED_SOURCE_KEY] = quantized
-    sd["blocks.0.attn.out_proj.weight_scale"] = scale
-    sd["blocks.0.attn.out_proj.comfy_quant"] = comfy_quant_marker(
-        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
-    )
+    for layer in ("blocks.0.attn.out_proj", "blocks.0.attn.qkv_proj"):
+        payload = quantize_convrot(sd[f"{layer}.weight"], group_size=GROUP_SIZE)
+        sd[f"{layer}.weight"] = payload.codes
+        sd[f"{layer}.weight_scale"] = payload.scale
+        sd[f"{layer}.comfy_quant"] = comfy_quant_marker(
+            {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
+        )
     layers = {
         "blocks.0.attn.out_proj": {"format": "int8_tensorwise"},
-        "blocks.0.mlp.fc1": {"full_precision_matrix_mult": True},
+        "blocks.0.attn.qkv_proj": {"full_precision_matrix_mult": True},
     }
     path = tmp_path / "minimax_h3_int8_convrot_with_header.safetensors"
     save_file(
@@ -379,6 +396,9 @@ def test_an_int8_build_that_also_writes_the_header_still_loads(tmp_path) -> None
     model = _load(path)
 
     assert isinstance(_quantized_module(model), Int8ConvrotLinear)
+    assert not _quantized_module(model).full_precision_matmul
+    for proj in ("to_q", "to_k", "to_v"):
+        assert model.get_submodule(f"transformer_blocks.0.attn.{proj}").full_precision_matmul
 
 
 def test_a_per_tensor_marker_declaring_another_format_is_refused(tmp_path) -> None:

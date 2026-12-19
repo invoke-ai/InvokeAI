@@ -3,7 +3,7 @@
 import torch
 
 
-def is_oom_error(e: RuntimeError) -> bool:
+def is_oom_error(e: RuntimeError | OSError) -> bool:
     """Return True if the error indicates an out-of-memory condition.
 
     The caching allocator raises torch.cuda.OutOfMemoryError, but an OOM surfaced from inside a

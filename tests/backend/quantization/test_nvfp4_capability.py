@@ -1,0 +1,373 @@
+"""Native NVFP4 capability lifetime and probe arithmetic, without a CUDA device."""
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from invokeai.backend.quantization import nvfp4_capability as caps
+from invokeai.backend.quantization import nvfp4_matmul as matmul
+from invokeai.backend.quantization.nvfp4 import dequantize_nvfp4_weight
+from invokeai.backend.util import nvml
+
+
+@pytest.fixture(autouse=True)
+def isolation(monkeypatch, caplog):
+    monkeypatch.setattr(caps, "_capability", {})
+    caplog.set_level(logging.INFO, logger=caps.__name__)
+    caps._device_identity.cache_clear()
+    yield
+    caps._device_identity.cache_clear()
+
+
+@pytest.fixture
+def hardware(monkeypatch):
+    """A measured GB10 target. The probe operation is replaced separately."""
+    machine = SimpleNamespace(
+        system="Linux",
+        arch="aarch64",
+        driver="580.178.04",
+        count=1,
+        stream=0,
+        properties=SimpleNamespace(name="NVIDIA GB10", uuid="GPU-A", major=12, minor=1),
+    )
+    monkeypatch.setattr(caps.platform, "system", lambda: machine.system)
+    monkeypatch.setattr(caps.platform, "machine", lambda: machine.arch)
+    monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
+    monkeypatch.setattr(torch.version, "cuda", "13.0")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: machine.count)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: machine.properties)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda device: machine.stream)
+    monkeypatch.setattr(torch.cuda, "default_stream", lambda device: 0)
+    monkeypatch.setattr(nvml, "driver_version", lambda: machine.driver)
+    # Some CPU CI wheels do not ship the packed dtype or recipe API.
+    monkeypatch.setattr(torch, "float4_e2m1fn_x2", torch.uint8, raising=False)
+    monkeypatch.setattr(
+        torch.nn.functional, "scaled_mm", lambda *args, **kwargs: pytest.fail("real CUDA"), raising=False
+    )
+    monkeypatch.setattr(
+        torch.nn.functional, "ScalingType", SimpleNamespace(BlockWise1x16=1, TensorWise=2), raising=False
+    )
+    monkeypatch.setattr(
+        torch.nn.functional, "SwizzleType", SimpleNamespace(SWIZZLE_32_4_4=1, NO_SWIZZLE=2), raising=False
+    )
+    return machine
+
+
+def _key(device="cuda:0", dtype=torch.bfloat16):
+    return caps._capability_key(SimpleNamespace(device=torch.device(device), dtype=dtype))
+
+
+@pytest.fixture
+def probes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(caps, "_probe_native_compute", calls.append)
+    return calls
+
+
+def _messages(caplog):
+    return [r.message for r in caplog.records if r.name == caps.__name__]
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_only_measured_builds_probe_once_across_loads(monkeypatch, hardware, probes, windows):
+    if windows:
+        hardware.system, hardware.arch, hardware.driver = "Windows", "ARM64", "621.47"
+        hardware.properties.name = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
+        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
+        monkeypatch.setattr(torch.version, "cuda", "13.4")
+
+    key = _key()
+    assert caps.safe_nvfp4_execution_context()
+    assert caps.check_launch(key)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert all(pool.map(caps._native_compute_available, [key] * 8))
+    caps.begin_nvfp4_load()
+    assert caps._native_compute_available(_key())
+    assert probes == [key]
+
+    # A different device at the same ordinal must establish its own qualification.
+    hardware.properties.uuid = "GPU-B"
+    caps._device_identity.cache_clear()
+    assert not caps.check_launch(key)
+    assert caps._native_compute_available(_key())
+    assert len(probes) == 2
+    hardware.driver = "unknown"
+    caps._device_identity.cache_clear()
+    assert not caps._native_compute_available(_key())
+    assert len(probes) == 2
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "2.13.0+cu130",
+        "2.14.0",
+        "2.14.0rc2+cu134",
+        "2.14.1",
+        "2.14.1.dev20260601",
+        "2.14.1+cu134",
+        torch.torch_version.TorchVersion("2.14.01+cu130"),
+        "2.15.0+cu130",
+        "unparseable",
+    ],
+)
+def test_an_unqualified_build_never_queries_cuda(monkeypatch, hardware, probes, caplog, version):
+    monkeypatch.setattr(torch, "__version__", version)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA"))
+    assert not caps.safe_nvfp4_execution_context()
+    assert not caps._native_compute_available(_key())
+    assert not probes
+    (message,) = _messages(caplog)
+    assert version in message
+    assert ("shared device allocation" in message) == version.startswith("2.13.")
+
+
+@pytest.mark.parametrize("device", ["cpu", "mps", "xpu"])
+def test_non_cuda_backends_explain_once_per_dtype_without_cuda(monkeypatch, hardware, probes, caplog, device):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA"))
+    for dtype in (torch.bfloat16, torch.float32):
+        for _ in range(2):
+            assert not caps._native_compute_available(_key(device, dtype))
+    assert not probes
+    messages = _messages(caplog)
+    assert len(messages) == 2
+    assert "torch.bfloat16" in messages[0] and "torch.float32" in messages[1]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "rocm",
+        "cuda-unavailable",
+        "runtime",
+        "arch",
+        "system",
+        "fp16",
+        "fp32",
+        "old-gpu",
+        "wrong-capability",
+        "unverified-gpu",
+        "unknown-driver",
+        "wrong-driver",
+        "multi-device",
+        "zero-devices",
+        "side-stream",
+        "packed-dtype",
+        "scaled-mm",
+        "legacy-signature",
+        "scaling",
+        "swizzle",
+    ],
+)
+def test_rejects_before_probe_and_explains_once(monkeypatch, hardware, probes, caplog, condition):
+    dtype = torch.bfloat16
+    match condition:
+        case "rocm":
+            monkeypatch.setattr(torch.version, "hip", "7.0")
+        case "cuda-unavailable":
+            monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        case "runtime":
+            monkeypatch.setattr(torch.version, "cuda", "13.4")
+        case "arch":
+            hardware.arch = "AMD64"
+        case "system":
+            hardware.system = "Windows"
+        case "fp16":
+            dtype = torch.float16
+        case "fp32":
+            dtype = torch.float32
+        case "old-gpu":
+            hardware.properties.major = 9
+        case "wrong-capability":
+            hardware.properties.minor = 0
+        case "unverified-gpu":
+            hardware.properties.name = "NVIDIA GeForce RTX 5090"
+        case "unknown-driver":
+            hardware.driver = None
+        case "wrong-driver":
+            hardware.driver = "580.178.05"
+        case "multi-device":
+            hardware.count = 2
+        case "zero-devices":
+            hardware.count = 0
+        case "side-stream":
+            hardware.stream = 1
+        case "packed-dtype":
+            monkeypatch.delattr(torch, "float4_e2m1fn_x2")
+        case "scaled-mm":
+            monkeypatch.delattr(torch.nn.functional, "scaled_mm")
+        case "legacy-signature":
+            monkeypatch.setattr(torch.nn.functional, "scaled_mm", lambda a, b, scale_a, scale_b: None)
+        case "scaling":
+            monkeypatch.delattr(torch.nn.functional.ScalingType, "BlockWise1x16")
+        case "swizzle":
+            monkeypatch.delattr(torch.nn.functional.SwizzleType, "NO_SWIZZLE")
+
+    for _ in range(2):
+        key = _key(dtype=dtype)
+        assert not caps.check_launch(key)
+        assert not caps._native_compute_available(key)
+    assert not probes
+    (message,) = _messages(caplog)
+    if condition == "old-gpu":
+        assert "9.1" in message and "10.0" in message
+    if condition in {"packed-dtype", "scaled-mm", "legacy-signature", "scaling", "swizzle"}:
+        assert caplog.records[-1].levelno == logging.WARNING
+
+
+def test_context_is_checked_again_on_warm_calls_and_before_launch(hardware, probes, monkeypatch):
+    key = _key()
+    assert caps._native_compute_available(key)
+    hardware.stream = 3
+    assert not caps.check_launch(key)
+    assert not caps._native_compute_available(key)
+    hardware.stream = 0
+    hardware.count = 2
+    assert not caps.check_launch(key)
+    hardware.count = 1
+    assert caps._native_compute_available(key)
+    assert probes == [key]
+    monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
+    assert not caps.check_launch(key)
+
+
+@pytest.mark.parametrize("error", [caps._ProbeNotReady("busy"), caps._ProbeUnsupported("unsupported")])
+def test_held_key_cannot_launch_after_failed_probe(monkeypatch, hardware, error):
+    def fail(key):
+        raise error
+
+    monkeypatch.setattr(caps, "_probe_native_compute", fail)
+    key = _key()
+    assert caps.check_launch(key)  # The initial probe is permitted.
+    assert not caps._native_compute_available(key)
+    assert not caps.check_launch(key)
+
+
+@pytest.mark.parametrize("operation", ["get_device_properties", "device_count"])
+def test_oom_reading_hardware_is_not_cached(monkeypatch, hardware, probes, operation):
+    def fail(*args):
+        raise torch.cuda.OutOfMemoryError("out of memory")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch.cuda, operation, fail)
+        with pytest.raises(torch.cuda.OutOfMemoryError):
+            caps._native_compute_available(_key())
+    assert caps._native_compute_available(_key())
+    assert len(probes) == 1
+
+
+@pytest.fixture
+def cpu_probe(monkeypatch):
+    """Only the unavailable FP4 tensor cores are emulated. Exercise both real eager packers and the decoder."""
+    calls = []
+    monkeypatch.setattr(caps, "_unavailable_reason", lambda key: None)
+    monkeypatch.setattr(caps, "check_launch", lambda key: True)
+    monkeypatch.setattr(matmul, "_pack_fused", lambda *a, **kw: pytest.fail("fused probe"))
+
+    def emulate(packed, grid, g, weight, weight_scale, weight_scale_2, bias, dtype):
+        assert bias is None
+        assert g.item() != weight_scale_2.item()
+        assert grid.view(torch.uint8).unique().numel() > 2
+        assert weight_scale.view(torch.uint8).unique().numel() > 1
+        assert packed.shape == (144, 32) and grid.shape == (256, 4)
+        a = dequantize_nvfp4_weight(
+            torch.nn.functional.pad(packed, (0, 0, 0, 256 - packed.shape[0])),
+            grid.view(torch.float8_e4m3fn),
+            g,
+            torch.float32,
+        )
+        w = dequantize_nvfp4_weight(weight, weight_scale.view(torch.float8_e4m3fn), weight_scale_2, torch.float32)
+        calls.append(1)
+        return (a[:144] @ w.T).to(dtype)
+
+    monkeypatch.setattr(matmul, "_scaled_mm", emulate)
+    return calls
+
+
+def test_probe_compares_real_packed_operands_across_tile_boundary(cpu_probe):
+    caps._probe_native_compute(_key("cpu"))
+    assert cpu_probe == [1]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        torch.cuda.OutOfMemoryError("out of memory"),
+        RuntimeError("DefaultCPUAllocator: not enough memory: you tried to allocate 100 bytes"),
+        MemoryError("out of memory"),
+        RuntimeError("CUDA error: an illegal memory access was encountered"),
+        RuntimeError("CUDA error: device-side assert triggered"),
+        RuntimeError("CUDA error: context is destroyed"),
+        RuntimeError("programming error"),
+        OSError("unrelated file failure"),
+        ValueError("bad scale"),
+        KeyboardInterrupt(),
+    ],
+)
+def test_fatal_and_unknown_multiply_failures_propagate_without_a_cache_entry(monkeypatch, cpu_probe, error):
+    def fail(*args):
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(matmul, "_scaled_mm", fail)
+        with pytest.raises(type(error)):
+            caps._native_compute_available(_key("cpu"))
+    assert caps._native_compute_available(_key("cpu"))
+    assert cpu_probe == [1]
+
+
+@pytest.mark.parametrize("failure", ["last-row", "nonfinite", "shape", "unsupported"])
+def test_definitive_probe_failures_are_not_retried_next_load(cpu_probe, monkeypatch, caplog, failure):
+    emulate = matmul._scaled_mm
+
+    def faulty(*args):
+        result = emulate(*args)
+        if failure == "unsupported":
+            raise RuntimeError("CUDA error: CUBLAS_STATUS_NOT_SUPPORTED")
+        if failure == "shape":
+            return result[:128]
+        result[128, -1] = torch.nan if failure == "nonfinite" else result[128, -1] * 2
+        return result
+
+    monkeypatch.setattr(matmul, "_scaled_mm", faulty)
+    key = _key("cpu")
+    assert not caps._native_compute_available(key)
+    caps.begin_nvfp4_load()
+    assert not caps._native_compute_available(key)
+    assert cpu_probe == [1]
+    assert len(_messages(caplog)) == 1
+    assert caplog.records[-1].levelno == (logging.INFO if failure == "unsupported" else logging.WARNING)
+
+
+def test_transient_probe_failure_retries_only_on_next_model_load(cpu_probe, monkeypatch):
+    key = _key("cpu")
+    with monkeypatch.context() as patch:
+
+        def not_ready(*args):
+            raise RuntimeError("CUDA error: device not ready")
+
+        patch.setattr(matmul, "_scaled_mm", not_ready)
+        assert not caps._native_compute_available(key)
+    assert not caps._native_compute_available(key)
+    assert cpu_probe == []
+    caps.begin_nvfp4_load()
+    assert caps._native_compute_available(key)
+    assert cpu_probe == [1]
+
+
+def test_probe_refuses_changed_mode_after_packing(cpu_probe, monkeypatch):
+    pack = matmul._pack_activation
+
+    def change_mode(*args):
+        result = pack(*args)
+        monkeypatch.setattr(caps, "check_launch", lambda key: False)
+        return result
+
+    monkeypatch.setattr(matmul, "_pack_activation", change_mode)
+    assert not caps._native_compute_available(_key("cpu"))
+    assert cpu_probe == []

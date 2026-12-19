@@ -289,12 +289,20 @@ class TestTheCheckpointLoader:
         """Generation never runs it; read through ``pread`` it would cost its size in process memory first."""
         state_dict = _int8_checkpoint(_reference())
         config = _config(tmp_path)
-        save_file({key: value.contiguous() for key, value in state_dict.items()}, config.path)
+        layer = "model.language_model.layers.0.mlp.gate_proj"
+        header = {"layers": {layer: {"format": "int8_tensorwise", "full_precision_matrix_mult": True}}}
+        save_file(
+            {key: value.contiguous() for key, value in state_dict.items()},
+            config.path,
+            metadata={"_quantization_metadata": json.dumps(header)},
+        )
         run = prepare(SEAM, monkeypatch, geometry=_tiny_geometry)
         log = record_reads(monkeypatch)
 
-        run.load(config, None)
+        model = run.load(config, None)
 
+        assert not model.get_submodule(layer).int8_matmul_eligible
+        assert model.model.language_model.layers[0].mlp.up_proj.int8_matmul_eligible
         assert any(key.startswith("mtp.") for key in state_dict)
         assert set(log.tensors) == {key for key in state_dict if not key.startswith("mtp.")}
 

@@ -43,7 +43,7 @@ FP8 Compute और Storage अलग विकल्प हैं। FP8 Compute
 
 FP8 और NVFP4 activation scales पूरी logical input पर निर्भर हो सकती हैं। Batch के अन्य samples बदलने पर अपरिवर्तित sample का परिणाम भी बदल सकता है। INT8 activation को प्रति token scale करता है। LoRAs compute precision में लागू होते हैं और packed weights का हिस्सा नहीं हैं।
 
-Native NVFP4 को Linux GB10 पर PyTorch 2.14.1 और CUDA 13.0 के साथ, तथा Windows N1X पर PyTorch 2.14.0 और CUDA 13.4 के साथ सीमित रूप से qualify किया गया। यह व्यापक throughput या device coverage माप नहीं है। अन्य configurations सत्यापित नहीं हैं। [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) और [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) देखें।
+Partial loading में FP8 गणना इस पर निर्भर कर सकती है कि कौन से weights GPU पर समाते हैं। Native NVFP4 में streamed और GPU पर पहले से मौजूद weights की गणना समान रहती है। [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) और [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) देखें।
 
 ## अन्य loaders में legacy storage
 

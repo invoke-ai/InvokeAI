@@ -366,10 +366,12 @@ def estimate_krea2_denoise_working_memory(
             has_attn_mask=has_attention_mask,
         ),
         "streamed_layer_bytes": 0 if weights_resident else largest_module_bytes(blocks),
-        "dequant_transient_bytes": peak_dequant_transient_bytes(blocks, dtype),
+        "dequant_transient_bytes": peak_dequant_transient_bytes(blocks, dtype, include_streamed_weights=False),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(blocks, dtype),
         "peak_layer_bytes": _peak_layer_bytes(transformer, dtype, weights_resident),
-        "model_dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
+        "model_dequant_transient_bytes": peak_dequant_transient_bytes(
+            transformer, dtype, include_streamed_weights=False
+        ),
         "sidecar_residual_bytes": sidecar_residual_bytes(
             transformer,
             patches,

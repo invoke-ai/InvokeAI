@@ -97,7 +97,7 @@ Größen im selben Bereich sie nicht erneut bezahlen.
 | Schicht | Grund |
 | --- | --- |
 | Ohne convrot quantisiert | Ohne die Rotation bestimmt ein einzelner Ausreißerkanal den Skalierungsfaktor für ein ganzes Token, wo die Quantisierung pro Token am meisten verliert. Kein solcher Build wurde gemessen. |
-| Vom Checkpoint als volle Präzision markiert (`full_precision_matrix_mult`) | Der Autor des Modells hat sie als empfindlich gekennzeichnet. |
+| Vom Checkpoint als volle Präzision markiert (`full_precision_matrix_mult`) | `true` in der Schichtmarkierung oder im Checkpoint-Header hat Vorrang. Die Einstellung `fp8_compute_full_precision_hints` gilt nur für FP8. |
 | In anderen Gruppen als 256 rotiert | Die Kernel sind für 256 gebaut, was jeder veröffentlichte Build verwendet. |
 | Läuft in FP32 | Die Kernel laufen nur in BF16 und FP16. |
 

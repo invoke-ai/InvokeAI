@@ -100,7 +100,7 @@ sizes in the same bucket don't pay it again.
 | Layer | Why |
 | --- | --- |
 | Quantized without convrot | Without the rotation, one outlier channel sets the scale for a whole token, where per-token quantization loses the most. No such build has been measured. |
-| Marked full precision by the checkpoint (`full_precision_matrix_mult`) | The model's author flagged it as sensitive. |
+| Marked full precision by the checkpoint (`full_precision_matrix_mult`) | A `true` value in either the layer marker or the checkpoint header takes precedence. The `fp8_compute_full_precision_hints` setting applies only to FP8. |
 | Rotated in groups other than 256 | The kernels are built for 256, which every published build uses. |
 | Running in FP32 | The kernels run in BF16 and FP16 only. |
 

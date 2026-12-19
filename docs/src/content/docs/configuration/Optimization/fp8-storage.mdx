@@ -61,9 +61,8 @@ FP8 and NVFP4 activation scales can depend on the complete logical input. For th
 in a batch can change an otherwise unchanged sample's result. INT8 activation scaling is per token. LoRAs are applied
 in the compute dtype and are not included in packed stored weights.
 
-Native NVFP4 was qualified on Linux GB10 with PyTorch 2.14.1 and CUDA 13.0, and in a small qualification on Windows
-N1X with PyTorch 2.14.0 and CUDA 13.4. These checks do not establish comprehensive throughput or coverage on other
-devices. Other configurations remain unverified. See [FP8 Compute](/configuration/optimization/fp8-compute/),
+With partial loading, FP8 compute can depend on which weights fit on the GPU. Native NVFP4 uses the same math for
+streamed and resident weights. See [FP8 Compute](/configuration/optimization/fp8-compute/),
 [INT8 Compute](/configuration/optimization/int8-compute/) and
 [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) for execution details.
 

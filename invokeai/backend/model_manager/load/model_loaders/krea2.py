@@ -67,6 +67,8 @@ from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.quantization.int8_convrot import (
     extract_int8_convrot_markers,
+    full_precision_matmul_hint,
+    int8_precision_hints,
     marker_layout,
     reject_unmarked_int8_weights,
     resolve_quantized_module_paths,
@@ -485,10 +487,27 @@ def _load_qwen3vl_visual_tower(
         )
     # Each header names its layers in the key space `sd` is still in. Identification ignores the tower, so this is
     # where an undecodable tower layer is refused.
-    header_layers: dict[str, Any] = {}
-    for path in files:
-        header_layers.update(parse_quantization_metadata(read_safetensors_metadata(path)))
+    header_layers: dict[str, dict[str, Any]] = {}
     try:
+        for path in files:
+            for key, entry in parse_quantization_metadata(read_safetensors_metadata(path)).items():
+                # The weight and its scales can live in different shards. Only packed tower layers need hints.
+                if (
+                    f"{key}{WEIGHT_SCALE_2_SUFFIX}" not in sd
+                    and getattr(sd.get(f"{key}.weight"), "dtype", None) is not torch.int8
+                ):
+                    continue
+                if not isinstance(entry, dict):
+                    raise ValueError(f"Layer '{key}': invalid quantization header entry")
+                merged = header_layers.setdefault(key, {})
+                if "format" in entry:
+                    if "format" in merged and merged["format"] != entry["format"]:
+                        raise ValueError(
+                            f"Layer '{key}': conflicting formats {merged['format']!r} and {entry['format']!r}"
+                        )
+                    merged["format"] = entry["format"]
+                merged["full_precision_matrix_mult"] = full_precision_matmul_hint(key, merged, entry)
+        int8_hints = int8_precision_hints(header_layers)
         # What `recover`'s nvfp4 pop would refuse, refused here first so the message names the tower.
         find_nvfp4_layers(sd, header_layers)
     except ValueError as e:
@@ -507,9 +526,11 @@ def _load_qwen3vl_visual_tower(
         nvfp4=True,
         scaled_fp8=True,
         reserve=reserve,
-        # No header hints: every scaled layer is folded.
+        # Scaled FP8 is always folded. Only marked INT8 layers still need their precision hints.
         convert=KeyConversion(
-            state_dict=_remap_qwen3vl_tower_keys, layers=lambda _entries: {}, payloads=_remap_qwen3vl_tower_keys
+            state_dict=_remap_qwen3vl_tower_keys,
+            layers=lambda _entries: _remap_qwen3vl_tower_keys(int8_hints),
+            payloads=_remap_qwen3vl_tower_keys,
         ),
     )
 

@@ -1,7 +1,7 @@
 ---
 title: Cómputo NVFP4
 description: Ejecuta capas NVFP4 compatibles con multiplicación matricial FP4 nativa cuando haya hardware cualificado.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 8
 ---
@@ -15,26 +15,52 @@ no convierte pesos densos ni cambia la elección de Weight Storage.
 nvfp4_compute: true
 ```
 
-Si la ruta nativa no está disponible o una capa no es apta, InvokeAI decodifica los pesos empaquetados para la ruta de
-cómputo habitual. La representación empaquetada permanece instalada. Superar una comprobación de software o del
-dispositivo no garantiza un aumento de rendimiento. La aritmética NVFP4 nativa puede cambiar los resultados con la
-misma semilla respecto a la ejecución decodificada.
+Para mantener los pesos NVFP4 empaquetados y calcular en BF16, deja `nvfp4_compute: false` y usa entradas BF16.
+InvokeAI decodifica cada capa para esa llamada y después libera los pesos temporales. Las entradas FP16 y FP32
+conservan su precisión. Para volver a este comportamiento tras probar el cómputo nativo, cambia el ajuste a `false`
+y reinicia InvokeAI. El cómputo nativo puede cambiar las imágenes con la misma semilla.
 
 ## Requisitos para la ejecución nativa
 
-Actualmente la ejecución nativa está limitada a entradas BF16 en un dispositivo NVIDIA CUDA con capacidad de cómputo 10.0 o superior, PyTorch 2.14.1 o posterior y un proceso que vea exactamente un dispositivo CUDA. El perfil Windows RTX Spark N1X es una excepción concreta, cualificada con PyTorch 2.14.0+cu134 y CUDA 13.4. Otros tipos de datos CUDA, ROCm, CPU, Apple e Intel, versiones anteriores y procesos con varias GPU usan ejecución decodificada. Además, InvokeAI realiza una pequeña multiplicación matricial real para cada combinación apta de compilación, dispositivo y tipo de datos antes de permitir el cómputo nativo.
+InvokeAI solo intenta la multiplicación nativa en inferencia BF16 con el flujo predeterminado de CUDA, una sola GPU
+visible y una de estas configuraciones exactas.
 
-La ruta nativa admite carga parcial. Si un peso empaquetado sigue en la RAM del sistema, sus datos y escalas empaquetados se copian al dispositivo CUDA de la entrada para esa llamada, sin expandirlos antes en la CPU. Una capa que no pase una comprobación de aptitud o tenga un fallo nativo recuperable decodifica su peso en esa pasada y continúa con la entrada original. El peso empaquetado sigue instalado. Los errores de memoria, la cancelación, las entradas corruptas y los fallos graves del dispositivo se propagan, sin repetir la operación mediante decodificación.
+| Sistema | GPU | PyTorch | CUDA | Controlador NVIDIA |
+| --- | --- | --- | --- | --- |
+| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
 
-El empaquetado eager de activaciones sirve como referencia de corrección. El empaquetador Triton fusionado solo está habilitado en los perfiles de software cualificados Linux GB10 y Windows N1X; los demás usan el empaquetado eager. La cualificación de multiplicación matricial nativa y la del empaquetador fusionado son independientes, y ninguna garantiza por sí sola una mejora de rendimiento de extremo a extremo.
+Si la configuración o la disposición no son compatibles o la validación supera el límite de memoria previsto,
+se decodifican los pesos. La marca `full_precision_matrix_mult` del checkpoint siempre
+hace que se decodifiquen los pesos de esa capa, incluso con `fp8_compute_full_precision_hints: false`.
+
+La carga parcial mantiene el mismo cálculo nativo. InvokeAI transfiere los pesos empaquetados y las escalas desde la
+RAM según sea necesario y usa la misma escala de activación y los mismos grupos de filas que si los pesos ya estuvieran en la GPU.
+
+## Primer uso y gestión de fallos
+
+InvokeAI prueba una pequeña multiplicación en la GPU. Para cada combinación nueva de dimensiones, disposición y
+método de empaquetado, compara muestras del primer resultado real con un cálculo independiente. La validación y la
+compilación opcional de Triton pueden demorar la primera generación con un tamaño nuevo. Busca
+`Native NVFP4 scaled_mm is active` en el registro. El recuento de capas al cargar o una prueba de GPU satisfactoria por sí solos no
+confirman la ejecución nativa ni una mejora de velocidad.
+
+- Si la prueba de GPU falla temporalmente, InvokeAI espera a la siguiente carga del modelo para repetirla. Si las
+  dimensiones no son compatibles o el producto de las escalas es inseguro, decodifica los pesos solo para las entradas afectadas.
+- Si el empaquetador opcional de activaciones de Triton falla una comprobación, InvokeAI descarta el resultado
+  parcial y repite toda la capa con el empaquetador estándar de PyTorch.
+- Si la multiplicación nativa falla la validación o se produce un fallo recuperable conocido del backend, InvokeAI
+  avisa una vez, desactiva la multiplicación NVFP4 nativa en esa GPU hasta el reinicio y recalcula la capa con la
+  entrada original y los pesos decodificados. Los demás formatos siguen disponibles.
+- La falta de memoria, la cancelación, los datos no válidos, los fallos graves de GPU y los errores inesperados detienen la operación.
 
 ## Escalas, adaptadores y lotes
 
-Si no hay una escala de activación calibrada utilizable, InvokeAI la obtiene del máximo de toda la entrada lógica, incluidas todas las muestras del lote. Por eso, cambiar una muestra vecina puede modificar la cuantización de otra que no haya cambiado. Si el checkpoint incluye un escalar calibrado válido, la ejecución nativa usa esa escala fija en lugar de calcularla a partir de la entrada actual. Si falta, es un valor provisional, no es escalar o no es válido, se usa una escala dinámica.
+Para los pesos que convierte a NVFP4, InvokeAI calcula una escala de activación dinámica a partir del mayor valor
+absoluto de toda la entrada. Cambiar otra muestra del lote puede cambiar tu imagen. Los checkpoints compatibles
+pueden proporcionar una escala de calibración fija. Si falta o tiene el valor provisional `1.0`, se usa la escala dinámica.
+Los [metadatos del checkpoint](/users-guide/models/model-format-support/#main-models) no válidos o contradictorios impiden la carga.
 
 Una escala calibrada refleja las entradas de calibración del productor. Una LoRA u otro adaptador aplicado antes en el modelo puede cambiar las activaciones mientras la escala permanece fija. Esto puede aumentar el recorte y cambiar la calidad. La escala no se adapta al adaptador. Compara el mismo prompt y semilla con y sin cada adaptador, y evalúa el recorte de activaciones y la calidad de imagen. Los adaptadores se aplican con la precisión de cómputo y no se incluyen en los pesos empaquetados.
 
-La cualificación nativa documentada cubre Linux GB10 con PyTorch 2.14.1 y CUDA 13.0, además de una cualificación
-pequeña en Windows N1X con PyTorch 2.14.0 y CUDA 13.4. Son comprobaciones limitadas, no mediciones exhaustivas de
-rendimiento. Otros dispositivos y configuraciones no están verificados. Consulta [Weight Storage](/configuration/optimization/fp8-storage/)
-para conocer las opciones de almacenamiento y la cobertura de los cargadores.
+Consulta [Weight Storage](/configuration/optimization/fp8-storage/) para ver las opciones de almacenamiento y los cargadores compatibles.

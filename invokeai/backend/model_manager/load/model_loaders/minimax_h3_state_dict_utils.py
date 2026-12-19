@@ -38,8 +38,11 @@ import torch
 
 from invokeai.backend.quantization.int8_convrot import (
     dequantize_convrot_weight,
+    extract_int8_convrot_markers,
+    int8_precision_hints,
     marker_layout,
     parse_comfy_quant_marker,
+    reject_unmarked_int8_weights,
 )
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion
 
@@ -86,16 +89,16 @@ def _rename_key(key: str) -> str:
 
 def _split_quant_markers(
     layout: dict[str, torch.Tensor],
+    header_layers: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
     """Move the ``.comfy_quant`` blobs out of a converted layout, parsed, keyed by module name."""
-    converted: dict[str, torch.Tensor] = {}
-    markers: dict[str, dict[str, Any]] = {}
-    for key, tensor in layout.items():
+    markers = extract_int8_convrot_markers(layout, header_layers=header_layers, allow_header_only=False)
+    # The header gate reads raw bytes. Its marker can still be unreadable as a tensor (e.g. bfloat16).
+    for key in layout:
         if key.endswith(_COMFY_QUANT_SUFFIX):
-            markers[key[: -len(_COMFY_QUANT_SUFFIX)]] = parse_comfy_quant_marker(tensor)
-        else:
-            converted[key] = tensor
-    return converted, markers
+            raise ValueError(f"Unsupported comfy_quant format on {key.removesuffix(_COMFY_QUANT_SUFFIX)}")
+    reject_unmarked_int8_weights(layout, markers, "MiniMax H3")
+    return layout, markers
 
 
 def _convert_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -153,6 +156,8 @@ def _convert_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.T
 
 def convert_minimax_h3_checkpoint_to_diffusers(
     state_dict: dict[str, torch.Tensor],
+    *,
+    header_layers: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
     """Convert a remote-code-layout H3 state dict to the vendored diffusers layout.
 
@@ -160,7 +165,12 @@ def convert_minimax_h3_checkpoint_to_diffusers(
     converted quantized MODULE name (e.g. ``transformer_blocks.0.attn.to_q``) to its parsed
     ``comfy_quant`` JSON dict. Non-quantized checkpoints return an empty marker dict.
     """
-    return _split_quant_markers(_convert_layout(state_dict))
+    hints = {
+        target: hint
+        for path, hint in int8_precision_hints(header_layers or {}).items()
+        for target in _layer_targets(path)
+    }
+    return _split_quant_markers(_convert_layout(state_dict), hints)
 
 
 # --- MiniMax-H3-Image single files (Comfy-Org minimax_h3_image_*) ---------------------------------
@@ -271,9 +281,9 @@ def convert_minimax_h3_image_checkpoint(
     return _split_quant_markers(_convert_image_layout(state_dict))
 
 
-def _image_layer_targets(path: str) -> list[str]:
+def _layer_targets(path: str, *, image: bool = False) -> list[str]:
     """The converted module paths a checkpoint layer path ends up as (none when it is dropped or decoded away)."""
-    if path.startswith(_IMAGE_HEAD_BANK[:-1]) or path == "rope" or path.endswith(".attn.comfy_attention"):
+    if (image and path.startswith(_IMAGE_HEAD_BANK[:-1])) or path == "rope" or path.endswith(".attn.comfy_attention"):
         return []
     renamed = _rename_key(path + ".weight")[: -len(".weight")]
     if renamed.endswith(".attn.qkv_proj"):
@@ -292,7 +302,7 @@ def minimax_h3_image_key_conversion() -> KeyConversion:
     return KeyConversion(
         state_dict=_convert_image_layout,
         layers=lambda entries: {
-            target: entry for path, entry in entries.items() for target in _image_layer_targets(path)
+            target: entry for path, entry in entries.items() for target in _layer_targets(path, image=True)
         },
         payloads=None,
     )
@@ -307,8 +317,17 @@ _TE_PREFIX_RENAMES = (
 )
 
 
+def _rename_text_encoder_key(key: str) -> str:
+    for old, new in _TE_PREFIX_RENAMES:
+        if key.startswith(old):
+            return new + key[len(old) :]
+    return key
+
+
 def convert_minimax_h3_text_encoder_checkpoint(
     state_dict: dict[str, torch.Tensor],
+    *,
+    header_layers: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
     """Convert a Comfy-layout Qwen3-VL H3 text-encoder state dict to the transformers layout.
 
@@ -321,20 +340,5 @@ def convert_minimax_h3_text_encoder_checkpoint(
     The file intentionally omits ``model.norm`` (the conditioning contract is the UNNORMALIZED
     hidden state after layer 50) and ``lm_head`` (never used); the loader handles both.
     """
-    converted: dict[str, torch.Tensor] = {}
-    markers: dict[str, dict[str, Any]] = {}
-
-    for key, tensor in state_dict.items():
-        new_key = key
-        for old, new in _TE_PREFIX_RENAMES:
-            if new_key.startswith(old):
-                new_key = new + new_key[len(old) :]
-                break
-
-        if new_key.endswith(".comfy_quant"):
-            markers[new_key[: -len(".comfy_quant")]] = parse_comfy_quant_marker(tensor)
-            continue
-
-        converted[new_key] = tensor
-
-    return converted, markers
+    hints = {_rename_text_encoder_key(path): hint for path, hint in int8_precision_hints(header_layers or {}).items()}
+    return _split_quant_markers({_rename_text_encoder_key(k): t for k, t in state_dict.items()}, hints)

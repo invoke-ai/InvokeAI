@@ -881,6 +881,26 @@ def test_int8_markers_are_read_after_the_conversion(declared: str) -> None:
         torch.testing.assert_close(_decoded(layer), decoded[rows], rtol=1e-5, atol=1e-5, msg=name)
 
 
+@pytest.mark.parametrize("int8_in_header", [True, False])
+@pytest.mark.parametrize("marker_hint,header_hint", [(False, True), (True, False)])
+def test_either_int8_precision_hint_disables_native_compute_after_splitting(
+    monkeypatch, int8_in_header: bool, marker_hint: bool, header_hint: bool
+) -> None:
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", False)
+    sd = _dense()
+    codes, scale, _ = quantize_convrot(_fused(sd))
+    sd["fused.weight"], sd["fused.weight_scale"] = codes, scale
+    sd["fused.comfy_quant"] = comfy_quant_marker({**CONVROT, "full_precision_matrix_mult": marker_hint})
+    header = {"fused": {"full_precision_matrix_mult": header_hint}}
+
+    checkpoint = _recover(sd, header=header, int8_in_header=int8_in_header, convert=_SplitFused().conversion())
+    model = _install(checkpoint, keep=False).model
+
+    for layer in (model.proj, model.aux):
+        assert isinstance(layer, Int8ConvrotLinear) and layer.convrot
+        assert layer.full_precision_matmul and not layer.int8_matmul_eligible
+
+
 def test_nvfp4_payloads_are_popped_before_the_conversion_and_split_by_it() -> None:
     sd = _dense()
     _fused(sd)

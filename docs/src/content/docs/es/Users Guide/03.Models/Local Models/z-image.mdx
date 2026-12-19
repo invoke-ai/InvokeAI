@@ -67,7 +67,7 @@ Un **Z-Image Qwen3 Text Encoder** de precisión completa (~8 GB) y su versión *
 unos 4.4 GB una vez cargado) también están disponibles como modelos iniciales independientes. Un archivo de codificador Qwen3 4B scaled-fp8
 también se mantiene en fp8 en memoria en una GPU que pueda alojarlo, unos 4.4 GB en lugar de unos 8.0 GB.
 
-La versión NVFP4 mantiene sus capas cuantizadas empaquetadas en memoria y las decodifica sobre la marcha, así que necesita aproximadamente
+La [versión NVFP4](/users-guide/models/model-format-support/#main-models) mantiene sus capas cuantizadas empaquetadas en memoria y las decodifica sobre la marcha de forma predeterminada, así que necesita aproximadamente
 un tercio de la memoria del transformer de precisión completa. La versión int8 también conserva sus capas int8, unos 6.2 GB
 una vez cargada en cualquier GPU compatible, e [int8 Compute](/configuration/optimization/int8-compute/) puede ejecutarlas
 en los tensor cores int8 de NVIDIA.

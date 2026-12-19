@@ -26,7 +26,8 @@ from invokeai.backend.model_manager.load.model_util import (
     TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import safetensors_backend
+from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata, safetensors_backend
+from invokeai.backend.quantization.int8_convrot import int8_precision_hints
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys, reject_incomplete_load
@@ -93,9 +94,11 @@ def load_qwen3_5_text_encoder(
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
     keys_by_file: dict[Path, list[str]] = {}
+    hints: dict[str, dict[str, bool]] = {}
     for path in files:
         with safe_open(path, framework="pt", device="cpu") as f:
             keys_by_file[path] = list(f.keys())
+            hints.update(int8_precision_hints(parse_quantization_metadata(f.metadata())))
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:
@@ -134,7 +137,7 @@ def load_qwen3_5_text_encoder(
     checkpoint = SingleFileCheckpoint.recover(
         sd,
         what="Qwen3.5",
-        header_layers={},
+        header_layers={path.removeprefix(prefix): entry for path, entry in hints.items()},
         int8_in_header=False,
         int8=True,
         accept_int4=False,

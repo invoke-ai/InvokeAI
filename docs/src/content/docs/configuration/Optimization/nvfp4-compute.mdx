@@ -1,7 +1,7 @@
 ---
 title: NVFP4 Compute
 description: Run supported NVFP4 transformer layers with native FP4 matrix multiplication when qualified hardware is available.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 8
 ---
@@ -15,36 +15,50 @@ dense weights or change the model's Weight Storage choice.
 nvfp4_compute: true
 ```
 
-When the native path is unavailable or a layer is ineligible, InvokeAI decodes the packed weights for the regular
-compute path. The packed representation remains installed. A successful software or device probe is only a
-qualification check, not a performance guarantee. Native arithmetic may change results at a fixed seed compared
-with decoded execution.
+To keep NVFP4 weights packed and compute in BF16, leave `nvfp4_compute: false` and use BF16 inputs. InvokeAI
+decodes each layer for the current call, then releases the temporary weights. FP16 and FP32 inputs keep their
+respective precision. To return to this behavior after trying native compute, set the switch to `false` and
+restart InvokeAI. Native compute can change images at the same seed.
 
 ## Native eligibility
 
-Native execution is currently gated to BF16 inputs on an NVIDIA CUDA device with compute capability 10.0 or newer,
-PyTorch 2.14.1 or newer, and a process that sees exactly one CUDA device. The Windows RTX Spark N1X profile is a
-narrow exception, qualified with PyTorch 2.14.0+cu134 and CUDA 13.4. Other CUDA dtypes, ROCm, CPU, Apple and Intel
-devices, older builds and multi-GPU processes use decoded execution. InvokeAI also runs a small real matmul probe for
-each eligible build, device and dtype before admitting native calls.
+InvokeAI tries native multiplication only for BF16 inference on the default CUDA stream with one visible GPU
+and one of these exact configurations.
 
-The native path supports partial loading. When a packed weight is still in system RAM, its packed data and scales
-are copied to the input's CUDA device for the call, without first widening it on the host. A layer that fails an
-eligibility check or has a recoverable native launch failure decodes its weight for that forward and continues with
-the original input. The packed weight stays installed. Out-of-memory errors, cancellation, corrupt input and fatal
-device faults propagate rather than retrying the same operation through decode.
+| System | GPU | PyTorch | CUDA | NVIDIA driver |
+| --- | --- | --- | --- | --- |
+| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
 
-Activation packing uses the eager implementation as its correctness reference. A fused Triton packer is enabled only
-for the qualified Linux GB10 and Windows N1X software profiles; other profiles use eager packing. Native matmul
-qualification and fused-packer qualification are separate, and neither alone guarantees an end-to-end speedup.
+Other configurations, unsupported layouts and layers that exceed the validation memory budget use decoded
+weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that
+layer on the decoded path, even with `fp8_compute_full_precision_hints: false`.
+
+Partial loading keeps the same native computation. InvokeAI transfers packed weights and scales from RAM as needed
+and uses the same activation scale and row groups as when the weights are already on the GPU.
+
+## First use and fallback
+
+InvokeAI tests a small multiplication on the GPU, then checks samples from the first real result for each new
+combination of shape, layout and packing method against an independent calculation. Validation and optional Triton
+compilation can pause the first generation at a new size. Look for `Native NVFP4 scaled_mm is active` in the log.
+A layer count at load time or a successful GPU test alone cannot confirm native execution or a speedup.
+
+- A temporary GPU test failure defers another test until the next model load. Unsupported shapes and unsafe
+  scale products use decoded weights without disabling other inputs.
+- If the optional Triton activation packer fails a check, InvokeAI discards the partial result and retries the
+  whole layer with the standard PyTorch packer.
+- If native multiplication fails validation or encounters a known recoverable backend fault, InvokeAI warns once,
+  disables native NVFP4 multiplication on that GPU until restart and recomputes the layer from the original input
+  with decoded weights. Other formats remain available.
+- Out-of-memory errors, cancellation, invalid data, fatal GPU faults and unexpected errors stop the operation.
 
 ## Scales, adapters, and batches
 
-For weights without a usable calibrated activation scale, InvokeAI derives one from the maximum across the full
-logical input, including every sample in the batch. Changing a neighboring sample can therefore change another
-sample's quantization. If a checkpoint supplies a valid calibrated scalar, native execution uses that fixed scale
-instead of deriving one from the current input. Missing, placeholder, nonscalar or invalid calibration values use
-dynamic scaling.
+Weights converted to NVFP4 by InvokeAI use a dynamic activation scale based on the largest absolute value across
+the whole input. Changing another sample in the batch can therefore change your image. Supported checkpoints
+can supply a fixed calibration scale. A missing scale or the placeholder `1.0` selects dynamic scaling.
+Invalid or conflicting [checkpoint metadata](/users-guide/models/model-format-support/#main-models) prevents loading.
 
 A calibrated scale reflects the producer's calibration inputs. A LoRA or other adapter applied earlier in the model
 can change the activations while the scale remains fixed, which can increase clipping and alter output quality. The
@@ -52,7 +66,4 @@ scale does not adapt to the adapter. Compare the same prompt and seed with and w
 activation clipping and image quality before relying on a calibrated scale. Adapters remain applied in the compute
 dtype and are not included in packed weights.
 
-The documented native qualification covers Linux GB10 with PyTorch 2.14.1 and CUDA 13.0, plus a small Windows N1X
-qualification with PyTorch 2.14.0 and CUDA 13.4. These are limited checks, not comprehensive throughput measurements.
-Other devices and configurations are unverified. For storage choices and loader coverage, see
-[Weight Storage](/configuration/optimization/fp8-storage/).
+For storage choices and loader coverage, see [Weight Storage](/configuration/optimization/fp8-storage/).

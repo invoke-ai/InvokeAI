@@ -39,7 +39,7 @@ Krea-2 एक बड़ा model है। विवरण के लिए [स
 
 | Transformer build                        | Transformer साइज़ | टिप्पणियाँ                                                                                |
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| NVFP4 (starter model)                    | ≈ 7.2 GiB        | packed रहता है, किसी भी GPU पर हर layer के लिए unpack होता है                                          |
+| [NVFP4 (starter model)](/users-guide/models/model-format-support/#main-models) | ≈ 7.2 GiB | packed रहता है, डिफ़ॉल्ट रूप से हर layer के लिए unpack होता है |
 | GGUF Q4_K_M (starter model)              | ≈ 7 GB           | packed रहता है, हर layer के लिए unpack होता है                                                     |
 | GGUF Q8_0 (starter model)                | ≈ 13 GB          | लगभग पूरी क्वालिटी                                                                    |
 | int8 (`int8_convrot`, starter model)     | ≈ 12.6 GiB       | हर device पर int8 रहता है, FP8 सेटिंग की ज़रूरत नहीं                                    |

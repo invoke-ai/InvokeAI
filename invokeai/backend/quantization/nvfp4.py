@@ -50,6 +50,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
+from invokeai.backend.quantization import nvfp4_capability, nvfp4_health
 from invokeai.backend.quantization.block_scale_tiles import (
     TILE_BLOCKS,
     TILE_ROWS,
@@ -68,11 +69,12 @@ from invokeai.backend.quantization.fp8_scaled import (
     INPUT_SCALE_SUFFIXES,
     QUANT_METADATA_KEY,
     WEIGHT_SCALE_SUFFIXES,
-    _usable_input_scale,
     iter_weight_scale_pairs,
 )
-from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
-from invokeai.backend.quantization.nvfp4_matmul import can_use_nvfp4_matmul, nvfp4_native_linear
+from invokeai.backend.quantization.int8_convrot import full_precision_matmul_hint, parse_comfy_quant_marker
+from invokeai.backend.quantization.nvfp4_matmul import nvfp4_native_linear
+from invokeai.backend.quantization.nvfp4_workspace import nvfp4_bf16_reserve, nvfp4_chunk_rows
+from invokeai.backend.util.calc_tensor_size import module_bytes
 from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 NVFP4_FORMAT = "nvfp4"
@@ -118,17 +120,23 @@ def _check_layout(weight: torch.Tensor | None, weight_scale: torch.Tensor | None
     """Refuse checkpoint tensors this decode would misread. Reads dtypes and shapes only."""
     if weight is None or weight_scale is None:
         raise ValueError(f"has a weight_scale_2 but no {'weight' if weight is None else 'weight_scale'}")
+    if not isinstance(weight, torch.Tensor) or not isinstance(weight_scale, torch.Tensor):
+        raise ValueError("expected a packed weight tensor and a block scale tensor")
     if weight.dtype is not torch.uint8 or weight.dim() != 2:
         raise ValueError(f"expected a packed uint8 [out, in/2] weight, got {weight.dtype} {tuple(weight.shape)}")
     if weight_scale.dtype is not torch.float8_e4m3fn or weight_scale.dim() != 2:
         raise ValueError(
             f"expected a float8_e4m3fn [out, in/16] block scale, got {weight_scale.dtype} {tuple(weight_scale.shape)}"
         )
-    if weight_scale_2.numel() != 1:
-        raise ValueError(f"expected a scalar weight_scale_2, got shape {tuple(weight_scale_2.shape)}")
+    if (
+        not isinstance(weight_scale_2, torch.Tensor)
+        or weight_scale_2.dtype != torch.float32
+        or weight_scale_2.numel() != 1
+    ):
+        raise ValueError("expected a scalar weight_scale_2 of dtype float32")
     out_features, packed_width = weight.shape
     rows, blocks = weight_scale.shape
-    if rows != out_features or packed_width * 2 != blocks * NVFP4_BLOCK_SIZE:
+    if not rows or not blocks or rows != out_features or packed_width * 2 != blocks * NVFP4_BLOCK_SIZE:
         raise ValueError(
             f"a {tuple(weight_scale.shape)} block scale does not describe a {tuple(weight.shape)} packed weight "
             f"({NVFP4_BLOCK_SIZE}-element blocks, two elements per byte)"
@@ -141,15 +149,30 @@ def dequantize_nvfp4_weight(
 ) -> torch.Tensor:
     """Decode one nvfp4 weight, as the checkpoint stores it, to ``[out, in]`` in ``dtype`` on the weight's device."""
     _check_layout(weight, weight_scale, weight_scale_2)
-    _validate_weight_scale_2(weight_scale_2)
+    _validate_scalar_scale(weight_scale_2, "weight_scale_2")
+    _validate_block_scales(weight_scale)
     return _decode(weight, weight_scale.view(torch.uint8), weight_scale_2, dtype)
 
 
-def _validate_weight_scale_2(scale: torch.Tensor) -> None:
-    if scale.device.type != "meta":
-        value = scale.float().item()
-        if not math.isfinite(value) or value <= 0:
-            raise ValueError("weight_scale_2 must be positive and finite")
+def _check_scalar_layout(scale: torch.Tensor, name: str) -> None:
+    if not isinstance(scale, torch.Tensor) or not scale.is_floating_point() or scale.numel() != 1:
+        raise ValueError(f"{name} must be a floating-point scalar")
+
+
+def _validate_scalar_scale(scale: torch.Tensor, name: str) -> float | None:
+    _check_scalar_layout(scale, name)
+    if scale.device.type == "meta":
+        return None
+    value = scale.float().item()
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be positive and finite")
+    return value
+
+
+def _validate_block_scales(weight_scale: torch.Tensor) -> None:
+    # E4M3FN bytes 0..126 are finite unsigned scales, including zero for an all-zero block.
+    if weight_scale.device.type != "meta" and weight_scale.view(torch.uint8).amax().item() > 126:
+        raise ValueError("weight_scale must contain finite, nonnegative E4M3FN block scales")
 
 
 # The decode walks the weight in chunks of this many rows -- a whole scale-tile band, so no chunk boundary
@@ -189,6 +212,11 @@ def _decode(
     return values
 
 
+def _decode_transient_bytes(n: int, k: int, dtype: torch.dtype) -> int:
+    # Dense result, FP32 block grid and a single row band's int32 pair indices plus FP32 values.
+    return n * k * dtype.itemsize + n * k // NVFP4_BLOCK_SIZE * 4 + min(n, _DECODE_ROW_CHUNK) * k * (2 + 4)
+
+
 class NVFP4Linear(DequantizingLinear):
     """A linear layer storing Comfy nvfp4 weights, dequantized per forward.
 
@@ -217,41 +245,48 @@ class NVFP4Linear(DequantizingLinear):
     ) -> None:
         super().__init__()
         _check_layout(weight, weight_scale, weight_scale_2)
+        _validate_scalar_scale(weight_scale_2, "weight_scale_2")
+        _validate_block_scales(weight_scale)
+        if not isinstance(full_precision_matmul, bool):
+            raise ValueError("full_precision_matrix_mult must be a boolean")
         self.out_features = weight.shape[0]
         self.in_features = weight.shape[1] * 2
         self.register_buffer("weight", weight)
         self.register_buffer("weight_scale", weight_scale.view(torch.uint8))
         self.register_buffer("weight_scale_2", weight_scale_2)
         if bias is not None:
+            if not isinstance(bias, torch.Tensor) or bias.shape != (self.out_features,) or not bias.is_floating_point():
+                raise ValueError(f"expected a floating-point nvfp4 bias of shape ({self.out_features},)")
+            # CPU isfinite does not support every float8 format.
+            checked_bias = bias.float() if bias.element_size() == 1 else bias
+            if not bias.is_meta and not torch.isfinite(checked_bias).all().item():
+                raise ValueError("nvfp4 bias must be finite")
             self.register_buffer("bias", bias)
         else:
             self.bias = None
         if input_scale is not None:
-            # Non-persistent, as fp8's: a re-save of a loaded model must not re-emit it, or the next load
-            # would scale the activations twice. The native launch body consumes it as the activation's
-            # global scale (M07-b2).
-            self.register_buffer("input_scale", input_scale.to(weight.device), persistent=False)
-        # A plain attribute, named after int8's: the producer's full-precision hint. :meth:`forward`
-        # honors it before the eligibility check.
+            _validate_scalar_scale(input_scale, "input_scale")
+            self.register_buffer(
+                "input_scale", input_scale.to(device=weight.device, dtype=torch.float32), persistent=False
+            )
         self.full_precision_matmul = full_precision_matmul
+        # Only known producers reach installation. ModelOpt has already been converted to canonical tiles.
+        self.native_ineligibility_reason: str | None = None
+        if full_precision_matmul:
+            self.native_ineligibility_reason = "static_hint"
+        elif (
+            not weight.is_contiguous()
+            or not weight_scale.is_contiguous()
+            or (bias is not None and not bias.is_contiguous())
+        ):
+            self.native_ineligibility_reason = "static_layout"
+        elif not nvfp4_chunk_rows(self.out_features, self.in_features):
+            self.native_ineligibility_reason = "workspace"
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Dispatch per forward: native NVFP4 compute where it is enabled and eligible, the decode path
-        everywhere else.
-
-        The decision is :mod:`invokeai.backend.quantization.nvfp4_matmul`'s:
-        :func:`~invokeai.backend.quantization.nvfp4_matmul.can_use_nvfp4_matmul` reads
-        ``nvfp4_compute`` LIVE on every forward (that is what makes a mid-process config flip take
-        effect), consults the cached build-gate parse and the cached per-key capability decision
-        (each explained once), then the per-forward checks; an ineligible call delegates to
-        :meth:`DequantizingLinear.forward`, which decodes to the compute dtype, multiplies and drops the
-        temporary. The producer's ``full_precision_matmul`` hint is honored BEFORE any of that,
-        silently: the layer decodes regardless of the compute setting. On every machine this branch is
-        validated on, the native path remains gated by build, hardware, dtype and per-forward safety.
-        Fused activation packing is enabled only on the measured Linux aarch64 GB10 profile with torch
-        2.14.1+cu130 and Triton 3.8.0; all other supported native profiles use the eager packer.
-        """
-        if self.full_precision_matmul or not can_use_nvfp4_matmul(x, self.in_features):
+        """Honor the install-time decision before consulting live device and input eligibility."""
+        if self.native_ineligibility_reason is not None:
+            nvfp4_health.matmul_health.count_fallback(self.native_ineligibility_reason)
             return super().forward(x)
         return nvfp4_native_linear(
             x,
@@ -267,22 +302,17 @@ class NVFP4Linear(DequantizingLinear):
         return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
-        """The result in the compute dtype, the FP32 scale grid it is filled from, and one row chunk's scratch.
+        """Decode-only scratch, also used for CPU installation."""
+        return _decode_transient_bytes(self.out_features, self.in_features, compute_dtype)
 
-        The result is ``[out, in]`` in the compute dtype; the grid is FP32, four bytes per 16-element block;
-        and a chunk of ``min(out, 128)`` rows carries its int32 byte index -- two bytes per element --
-        beside its FP32 E2M1 values, four per element, cast into the result once the chunk is done. The
-        grid's own widening happens first, before the result exists, and peaks at half a byte per weight
-        element. Under partial load the packed payload is additionally streamed per call; the resident
-        regime pays nothing for that.
-        """
-        elements = self.out_features * self.in_features
-        chunk_rows = min(self.out_features, _DECODE_ROW_CHUNK)
-        return (
-            elements * compute_dtype.itemsize
-            + elements // NVFP4_BLOCK_SIZE * 4
-            + chunk_rows * self.in_features * (2 + 4)
-        )
+    def forward_transient_bytes(self, compute_dtype: torch.dtype, *, include_streamed_weights: bool) -> int:
+        """Reserve the larger of the two mutually exclusive attempts before selecting resident weights."""
+        n, k = self.out_features, self.in_features
+        scratch = self.dequant_transient_bytes(compute_dtype)
+        if compute_dtype is torch.bfloat16:
+            # The live compute switch can change after reservation.
+            scratch = max(scratch, nvfp4_bf16_reserve(n, k, native=self.native_ineligibility_reason is None))
+        return scratch + (module_bytes(self) if include_streamed_weights else 0)
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, nvfp4"
@@ -296,14 +326,9 @@ class NVFP4Payload:
     grid) rather than ComfyUI's, which this module decodes; :func:`install_nvfp4_layers` re-lays such a payload out as
     it installs it (:func:`in_comfyui_layout`).
 
-    ``input_scale`` is the layer's calibrated static activation scale -- a float32 scalar, or None where the
-    checkpoint shipped none, an uncalibrated 1.0 placeholder, a multi-element value nothing scalar can use, or
-    a non-positive or non-finite scalar fp8's verdict drops (the dynamic per-forward path is the fallback).
-    ``full_precision_matmul`` is the producer's ``full_precision_matrix_mult`` hint -- header entry or
-    per-layer marker, merged in fp8's order -- named after the int8 field. Both describe the layer rather than
-    its bytes, so every copy of a payload carries them: a split part, a re-laid-out layer, a re-keyed
-    conversion. The native path consumes both (M07-b2): ``input_scale`` replaces the derived activation
-    global, and ``full_precision_matmul`` decodes the layer regardless of the compute setting.
+    ``input_scale`` is a calibrated FP32 activation scale, or None for dynamic scaling.
+    ``full_precision_matmul`` requires decoded compute when either producer declaration says so.
+    Both belong to the layer and follow each part through splitting and layout conversion.
     """
 
     weight: torch.Tensor
@@ -436,6 +461,15 @@ def find_nvfp4_layers(
     keyed by layer path as ``read_comfy_quant_markers`` reads them; each ``.comfy_quant`` key in ``sd`` then
     takes its entry from there instead of from its tensor, and a marker of a layer not in ``sd`` is ignored.
     """
+    return list(_nvfp4_layer_hints(sd, header_layers, markers))
+
+
+def _nvfp4_layer_hints(
+    sd: Mapping[str, Any],
+    header_layers: Mapping[str, Any] | None,
+    markers: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, bool]:
+    """Identify the packed layers and read their full-precision hints together, before removing markers."""
     layers = sorted(
         k[: -len(WEIGHT_SCALE_2_SUFFIX)] for k in sd if isinstance(k, str) and k.endswith(WEIGHT_SCALE_2_SUFFIX)
     )
@@ -449,21 +483,21 @@ def find_nvfp4_layers(
             "wrong weights."
         )
 
-    if markers is None:
-        markers = {
-            key[: -len(COMFY_QUANT_SUFFIX)]: parse_comfy_quant_marker(sd[key])
-            for key in sd
-            if isinstance(key, str) and key.endswith(COMFY_QUANT_SUFFIX)
-        }
-    marked: dict[str, Any] = {}
-    for key in [k for k in sd if isinstance(k, str) and k.endswith(COMFY_QUANT_SUFFIX)]:
+    marked: dict[str, Mapping[str, Any]] = {}
+    for key in sd:
+        if not isinstance(key, str) or not key.endswith(COMFY_QUANT_SUFFIX):
+            continue
         path = key[: -len(COMFY_QUANT_SUFFIX)]
-        marker = parse_comfy_quant_marker(sd[key]) if markers is None else markers.get(path, {})
-        marked[path] = marker.get("format")
-        if marked[path] == NVFP4_FORMAT and path not in claimed:
+        try:
+            marker = (
+                parse_comfy_quant_marker(sd[key], strict=path in claimed) if markers is None else markers.get(path, {})
+            )
+        except ValueError as e:
+            raise ValueError(f"nvfp4 layer '{path}': {e}") from None
+        if path in claimed:
+            marked[path] = marker
+        elif marker.get("format") == NVFP4_FORMAT:
             raise ValueError(f"nvfp4 layer '{path}' has no weight_scale_2, so it cannot be decoded.")
-        if path in claimed and marked[path] not in (None, NVFP4_FORMAT):
-            raise ValueError(f"nvfp4 layer '{path}' is marked {marked[path]!r}, which contradicts its tensors.")
 
     half = sorted(
         weight_key
@@ -477,21 +511,29 @@ def find_nvfp4_layers(
             "model that runs and generates noise."
         )
 
+    headers = header_layers or {}
+    hints = {}
+    unnamed = []
     for path in layers:
         try:
             _check_layout(
                 sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale"), sd[f"{path}{WEIGHT_SCALE_2_SUFFIX}"]
             )
+            for suffix in INPUT_SCALE_SUFFIXES:
+                if f"{path}{suffix}" in sd:
+                    _check_scalar_layout(sd[f"{path}{suffix}"], suffix[1:])
+            marker, header = marked.get(path, {}), headers.get(path, {})
+            if not isinstance(header, Mapping):
+                raise ValueError("invalid quantization header entry")
+            for entry in (marker, header):
+                if "format" in entry and entry["format"] != NVFP4_FORMAT:
+                    raise ValueError(f"marked {entry['format']!r}, which contradicts its tensors")
+            if "format" not in marker and "format" not in header:
+                unnamed.append(path)
         except ValueError as e:
             raise ValueError(f"nvfp4 layer '{path}': {e}") from None
+        hints[path] = full_precision_matmul_hint(path, marker, header)
 
-    headers = header_layers or {}
-    unnamed = [
-        path
-        for path in layers
-        if marked.get(path) != NVFP4_FORMAT
-        and not (isinstance(headers.get(path), Mapping) and headers[path].get("format") == NVFP4_FORMAT)
-    ]
     if unnamed:
         raise ValueError(
             f"Checkpoint has {len(unnamed)} layer(s) laid out like nvfp4 that no ComfyUI `comfy_quant` marker or "
@@ -500,7 +542,7 @@ def find_nvfp4_layers(
             "wrong images. Use a ComfyUI nvfp4 build or the unquantized model. If this file does name its layers, "
             "look for a warning that its safetensors header could not be read."
         )
-    return layers
+    return hints
 
 
 def reject_unsupported_nvfp4_layers(
@@ -642,67 +684,46 @@ def in_comfyui_layout(payload: NVFP4Payload) -> NVFP4Payload:
 
 
 def _captured_input_scale(sd: Mapping[str, Any], path: str) -> torch.Tensor | None:
-    """The layer's activation scale, read out of ``sd`` before its side channel is stripped.
-
-    The verdict is fp8's ``_usable_input_scale``, imported rather than restated -- one source of truth for the
-    same key in the same pipeline: a scalar must be finite and positive and not the producer's uncalibrated
-    1.0 placeholder, a multi-element value is dropped rather than raising (nothing scalar can use it, and the
-    dynamic per-forward path is the correct fallback), and a non-fp32 scalar is widened to float32. What stays
-    here is the checkpoint's own question: both spellings are read, ``.input_scale`` first -- the one ComfyUI
-    normalizes to -- and the first spelling present decides.
-    """
+    """Keep either producer spelling, provided both give the same activation multiplier."""
+    scale, value = None, None
     for suffix in INPUT_SCALE_SUFFIXES:
-        scale = sd.get(f"{path}{suffix}")
-        if scale is None:
+        key = f"{path}{suffix}"
+        if key not in sd:
             continue
-        if not isinstance(scale, torch.Tensor):
-            return None
-        return _usable_input_scale(scale)
-    return None
+        previous = value
+        scale = sd[key]
+        value = _validate_scalar_scale(scale, suffix[1:])
+        if previous is not None and value != previous:
+            raise ValueError("conflicting input_scale and scale_input")
+    # The supported exports use 1.0 as the uncalibrated placeholder.
+    return None if scale is None or value == 1.0 else scale.float().reshape(())
 
 
 def pop_nvfp4_layers(sd: dict[str, Any], header_layers: Mapping[str, Any] | None = None) -> dict[str, NVFP4Payload]:
-    """Take every nvfp4 layer's packed tensors out of ``sd``, capture its activation scale and full-precision
-    hint, and drop the rest of its side channel.
+    """Validate all NVFP4 metadata before removing any tensors from the checkpoint.
 
-    For loaders that keep the layers packed. Call it before any fp8 handling or cast: the scaled-fp8
-    extraction pops every ``weight_scale`` and discards those whose weight is not float8 -- nvfp4's block
-    scales included -- and a cast would widen the packed payload. Out of ``sd`` they survive both, and
-    :func:`install_nvfp4_layers` puts them back. Whatever a decode would refuse is refused before ``sd``
-    is touched. The activation scale and the ``full_precision_matrix_mult`` hint are read before the
-    strip, so the payload carries what the side channel held. The hint is read the way fp8 reads it --
-    ``{**marker_hints, **header_layers}``, marker hints first, header entries winning per path
-    (single_file_checkpoint.py:190) -- because ComfyUI's quantized-layer config carries the flag for every
-    format, so a real nvfp4 build may carry it on the ``.comfy_quant`` marker the strip removes, and the
-    hint is the producer's safety declaration: missing it would let a full-precision layer run native FP4
-    when compute is on. Only the nvfp4 layers' markers are decoded here: ``extract_comfy_quant_hints``
-    pops every marker out of the dict it is handed, and the int8 and fp8 paths that run after this one
-    still need theirs (single_file_checkpoint.py:183/:190, mistral_encoder.py:1319/:1344 -- Comfy's
-    fp4_mixed builds keep most projections nvfp4 beside scaled fp8).
+    Capture both activation-scale spellings and the full-precision hints before the FP8 and INT8
+    passes consume their own scales and markers. A fused projection shares its hints across parts.
     """
     payloads: dict[str, NVFP4Payload] = {}
-    headers = header_layers or {}
-    paths = find_nvfp4_layers(sd, header_layers)
-    for path in paths:
+    for path, full_precision in _nvfp4_layer_hints(sd, header_layers).items():
         try:
-            _validate_weight_scale_2(sd[f"{path}{WEIGHT_SCALE_2_SUFFIX}"])
+            weight_scale = sd[f"{path}.weight_scale"]
+            weight_scale_2 = sd[f"{path}{WEIGHT_SCALE_2_SUFFIX}"]
+            _validate_scalar_scale(weight_scale_2, "weight_scale_2")
+            _validate_block_scales(weight_scale)
+            input_scale = _captured_input_scale(sd, path)
         except ValueError as e:
             raise ValueError(f"nvfp4 layer '{path}': {e}") from None
-    marker_hints: dict[str, dict[str, Any]] = {}
-    for path in paths:
-        marker = sd.get(f"{path}{COMFY_QUANT_SUFFIX}")
-        if marker is not None:
-            marker_hints[path] = parse_comfy_quant_marker(marker)
-    hints = {**marker_hints, **headers}
-    for path in paths:
-        hint = hints.get(path)
         payloads[path] = NVFP4Payload(
-            weight=sd.pop(f"{path}.weight"),
-            weight_scale=sd.pop(f"{path}.weight_scale"),
-            weight_scale_2=sd.pop(f"{path}{WEIGHT_SCALE_2_SUFFIX}"),
-            input_scale=_captured_input_scale(sd, path),
-            full_precision_matmul=isinstance(hint, Mapping) and bool(hint.get("full_precision_matrix_mult", False)),
+            weight=sd[f"{path}.weight"],
+            weight_scale=weight_scale,
+            weight_scale_2=weight_scale_2,
+            input_scale=input_scale,
+            full_precision_matmul=full_precision,
         )
+    for path in payloads:
+        del sd[f"{path}.weight"]
         for suffix in _SIDE_CHANNEL_SUFFIXES:
             sd.pop(f"{path}{suffix}", None)
     return payloads
@@ -784,9 +805,7 @@ def predict_nvfp4_install_host_size(
             completed_outputs += relayout_bytes
             continue
         output_bytes = payload.out_features * payload.in_features * dtype.itemsize
-        transient_bytes = NVFP4Linear(
-            payload.weight, payload.weight_scale, payload.weight_scale_2
-        ).dequant_transient_bytes(dtype)
+        transient_bytes = _decode_transient_bytes(payload.out_features, payload.in_features, dtype)
         peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
         if dense:
             peak = max(
@@ -864,6 +883,8 @@ def install_nvfp4_layers(
         # The strict load assigns every buffer from `sd`, so it has to find them as the module holds them.
         sd.update(module.state_dict(prefix=f"{path}."))
         packed += 1
+    if packed:
+        nvfp4_capability.begin_nvfp4_load()
     return packed
 
 
@@ -921,7 +942,7 @@ def _validate_nvfp4_payload_layouts(
     for path, payload in payloads.items():
         _stays_packed(model, path, payload, patterns)
         _check_layout(payload.weight, payload.weight_scale, payload.weight_scale_2)
-        _validate_weight_scale_2(payload.weight_scale_2)
+        _validate_scalar_scale(payload.weight_scale_2, "weight_scale_2")
         target_weight = getattr(model.get_submodule(path), "weight", None)
         if target_weight is not None and tuple(target_weight.shape) != (payload.out_features, payload.in_features):
             raise ValueError(

@@ -281,8 +281,8 @@ class SingleFileCheckpoint:
 
         ``what`` names the architecture in refusals and warnings. ``header_layers`` are the safetensors header's
         per-layer entries in ``sd``'s key space as passed (``{}`` without a header): they name nvfp4 layers and supply
-        fp8 hints, winning over per-layer ``.comfy_quant`` hints. ``int8_in_header`` makes header entries available to
-        the int8/int4 decoder and the unmarked-int8 diagnostic, even when int8 decoding is disabled.
+        precision hints. ``int8_in_header`` permits int8/int4 formats declared only in the header and
+        enables the unmarked-int8 diagnostic. An INT8 safety hint in the header always applies.
 
         The format capabilities: ``int8`` says whether the family decodes ComfyUI ``int8_tensorwise``. Without it,
         int8 markers stay in the dict and int8 weights in scope are refused. ``accept_int4`` adds the packed int4
@@ -313,11 +313,16 @@ class SingleFileCheckpoint:
         if not nvfp4 and consumed_by is not None:
             reject_unsupported_nvfp4_layers(sd, header_layers, what, consumed_by=consumed_by)
 
-        int8_header = header_layers if int8_in_header else None
         int8_layers = (
-            extract_int8_convrot_markers(sd, accept_int4=accept_int4, header_layers=int8_header) if int8 else {}
+            extract_int8_convrot_markers(
+                sd, accept_int4=accept_int4, header_layers=header_layers, allow_header_only=int8_in_header
+            )
+            if int8
+            else {}
         )
-        reject_unmarked_int8_weights(sd, int8_layers, what, consumed_by, header_layers=int8_header)
+        reject_unmarked_int8_weights(
+            sd, int8_layers, what, consumed_by, header_layers=header_layers if int8_in_header else None
+        )
         fp8_layers: dict[str, Fp8ScaledLayer] = {}
         generated_fp8 = frozenset(
             path

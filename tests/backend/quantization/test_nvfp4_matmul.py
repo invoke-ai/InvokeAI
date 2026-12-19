@@ -1,28 +1,11 @@
-"""nvfp4 compute: the dispatch gates and the decode fallback behind `NVFP4Linear` (`backend.quantization.nvfp4_matmul`).
+"""NVFP4 forward dispatch, packed streaming, chunking, and failure ownership.
 
-With `nvfp4_compute` off, on a build or device the native path does not cover, or for an input the
-per-forward checks refuse, `NVFP4Linear.forward` must produce exactly what the dequantized path produces:
-decode to the compute dtype, `F.linear`, drop the temporary, bias applied once, packed buffers untouched.
-Where native compute is enabled and eligible, the seam owns the failure contract (checklist lines
-174-184, 226): a recoverable launch failure releases its partial output, logs once per device and falls
-back with the original input; out of memory, cancellation, corrupt input and fatal device faults
-propagate -- an OOM is inconclusive evidence of device support.
-
-The CPU tests run everywhere, in float32: no CPU bf16 matmul (the fake-state fixtures widen the accepted
-dtypes the way `test_int8_matmul`'s fake kernels do, so what runs is the policy and the routing, not a
-GEMM). A faked build gate and device capability stand in for the validated torch 2.14.1+ build and a
-Blackwell GPU. The launch-body tests fake the kernel itself and the probe tests mock the probe body --
-hardware qualification is phase (c)'s, and native execution is UNVERIFIED by these CPU tests. The
-fakes establish policy and routing, not kernel arithmetic.
-
-The file also carries the phase-(c) instrument -- `TestOnNvidiaGpu` at the end, the slow mark and a
-gating skipif: the real probe, the real packer and the real kernel on Blackwell hardware, where the
-fakes above do not reach.
+CPU tests use FP32 and substitute the unavailable native kernel. TestOnNvidiaGpu requires a
+fully qualified NVIDIA device and runs the real probe and BF16 launch with the slow marker.
 """
 
 import logging
 import weakref
-from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
@@ -30,6 +13,8 @@ import torch
 import torch.nn.functional as F
 
 import invokeai.backend.quantization.nvfp4 as nvfp4_module
+import invokeai.backend.quantization.nvfp4_capability as caps
+import invokeai.backend.quantization.nvfp4_health as health
 import invokeai.backend.quantization.nvfp4_matmul as nvfp4_matmul
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_dequantizing_linear import (
     CustomNVFP4Linear,
@@ -51,7 +36,6 @@ from invokeai.backend.quantization.nvfp4 import (
 )
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 
-CPU = torch.device("cpu")
 # Added to the faked native output: a result the dequantized fallback cannot produce, so a test can tell
 # which path an output came from.
 MARK = 0.01
@@ -60,8 +44,7 @@ ROWS, COLS = 128, 64
 
 
 class CancellationRequested(Exception):
-    """Whatever cancellation signal M07's launch body may raise; the contract is that only a
-    `_RecoverableLaunchFailure` falls back."""
+    """A cancellation signal raised by a kernel caller."""
 
 
 def _packed_layer(bias: bool = True) -> tuple[NVFP4Linear, torch.Tensor]:
@@ -89,27 +72,15 @@ def _dora_delta(w: torch.Tensor, layer: DoRALayer) -> torch.Tensor:
 
 
 class FakeLaunch:
-    """Stands in for the `scaled_mm` launch body: records each call (and the activation scale it was
-    given), returns the dequantized result plus `MARK`, or raises the exception `error` builds -- after
-    allocating a partial output in its own frame, held alive only by the exception's traceback, so a
-    test can pin when it is released. The error is a factory because the real launch body raises a fresh
-    exception and keeps no reference to it: a fake that held the instance would keep its traceback --
-    and the partial tensors with it -- alive through the fallback, which is exactly what the seam must
-    not do."""
+    """Mark the successful native route so adapter and dispatch tests can distinguish decoding."""
 
-    def __init__(self, error: Callable[[], Exception] | None = None):
+    def __init__(self):
         self.calls = 0
-        self.error = error
-        self.partials: list[weakref.ref] = []
         self.input_scales: list[torch.Tensor | None] = []
 
-    def __call__(self, x, weight, weight_scale, weight_scale_2, bias, *, input_scale=None):
+    def __call__(self, x, weight, weight_scale, weight_scale_2, bias, *, context, input_scale, use_fused_activation):
         self.calls += 1
         self.input_scales.append(input_scale)
-        if self.error is not None:
-            partial = torch.empty(x.shape[:-1] + (weight.shape[0],), dtype=x.dtype, device=x.device)
-            self.partials.append(weakref.ref(partial))
-            raise self.error()
         dense = dequantize_nvfp4_weight(weight, weight_scale.view(torch.float8_e4m3fn), weight_scale_2, x.dtype)
         return F.linear(x, dense, bias) + MARK
 
@@ -117,8 +88,9 @@ class FakeLaunch:
 @pytest.fixture
 def nvfp4_compute(monkeypatch):
     """nvfp4 compute switched on, with fresh once-only state (mirrors test_int8_matmul's override fixture)."""
-    monkeypatch.setattr(nvfp4_matmul, "_capability", {})
+    monkeypatch.setattr(caps, "_capability", {})
     monkeypatch.setattr(nvfp4_matmul, "_logged_recoverable_failures", set())
+    monkeypatch.setattr(health, "matmul_health", health.NVFP4MatmulHealth())
     nvfp4_matmul.set_nvfp4_compute_enabled(True)
     yield
     nvfp4_matmul.set_nvfp4_compute_enabled(None)
@@ -130,40 +102,17 @@ def native_reachable(monkeypatch, nvfp4_compute):
     float32 (no CPU bf16 GEMM): a float32 forward is eligible, so the per-forward checks -- or the seam
     -- decide. The launch body is NOT faked here: the real body's recoverable precheck failure is
     policy, and the tests that reach the kernel fake the kernel itself."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(nvfp4_matmul, "_native_compute_available", lambda key: True)
-    monkeypatch.setattr(nvfp4_matmul, "_HALF_PRECISION", (torch.float32,))
+    monkeypatch.setattr(caps, "check_launch", lambda key: True)
+    monkeypatch.setattr(caps, "_native_compute_available", lambda key: True)
+    monkeypatch.setattr(nvfp4_matmul, "_NATIVE_DTYPES", (torch.float32,))
 
 
 @pytest.fixture
 def past_the_gates(monkeypatch, nvfp4_compute):
     """The build gate and the device capability faked to pass, with the real dtype set kept: the
     per-forward checks decide, and bf16 inputs are metadata only (no matmul runs)."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(nvfp4_matmul, "_native_compute_available", lambda key: True)
-
-
-@pytest.fixture
-def blackwell(monkeypatch, nvfp4_compute):
-    """A gate-passing build on ONE Blackwell device: the capability path proceeds to the probe.
-    Every hardware read is faked -- the probe machinery is decided on any machine."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: (10, 0))
-    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-
-
-@pytest.fixture
-def probe(monkeypatch):
-    """Stands in for the qualification probe (it is hardware qualification): records each key asked,
-    qualifies by default. Patching a missing attribute is the RED: the probe does not exist yet."""
-    calls: list[nvfp4_matmul._CapabilityKey] = []
-
-    def fake_probe(key: nvfp4_matmul._CapabilityKey) -> None:
-        calls.append(key)
-
-    monkeypatch.setattr(nvfp4_matmul, "_probe_native_compute", fake_probe)
-    return calls
+    monkeypatch.setattr(caps, "check_launch", lambda key: True)
+    monkeypatch.setattr(caps, "_native_compute_available", lambda key: True)
 
 
 # ---------------------------------------------------------------------------------------
@@ -208,14 +157,10 @@ def test_with_compute_off_the_forward_decodes_runs_the_linear_and_drops_its_temp
 
 def test_the_torch_2_13_build_gate_rejects_and_says_why_once(monkeypatch, nvfp4_compute, caplog):
     """A torch 2.13-line build: its CUDA path writes the scale product to one shared device
-    allocation, so the build gate rejects every configuration and the layer dequantizes. The version
-    is faked so the contract is pinned on ANY build (the gate-before-probe and re-check tests follow
-    the same pattern). No shipped-build assertion rides here: what each lane's torch pin is is a
-    dependency fact, and the bands' wording is pinned by the version-faked gate tests --
-    test_the_build_gate for the admit/reject decision per band,
-    test_the_2_14_0_line_is_rejected_as_unvalidated_not_by_the_hazard for the 2.14.0 wording."""
+    allocation, so the build gate rejects every configuration and the layer dequantizes."""
     monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
-    caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
+    monkeypatch.setattr(nvfp4_matmul, "_NATIVE_DTYPES", (torch.float32,))
+    caplog.set_level(logging.INFO, logger=caps.__name__)
     torch.manual_seed(1)
     module, dense = _packed_layer()
     x = torch.randn(3, COLS)
@@ -223,19 +168,20 @@ def test_the_torch_2_13_build_gate_rejects_and_says_why_once(monkeypatch, nvfp4_
     outputs = [module(x) for _ in range(3)]
 
     assert all(torch.equal(out, _dequantized(module, x)) for out in outputs)
-    records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
+    records = [r for r in caplog.records if r.name == caps.__name__]
     assert len(records) == 1 and records[0].levelno == logging.INFO
     # The explanation names the dtype of the decision (the cache key's dimension) and the build.
-    assert "nvfp4_compute is enabled, but not used for torch.float32 on cpu" in records[0].message
+    assert "torch.float32" in records[0].message and "cpu" in records[0].message
     assert "2.13.0+cu130" in records[0].message
     # Below the 2.14 line the reason IS the hazard: the shared-allocation claim must be there.
-    assert "shared device allocation" in records[0].message
+    assert "shared device" in records[0].message
 
 
 def test_a_cpu_device_is_decided_and_explained_once(monkeypatch, nvfp4_compute, caplog):
     """Past the build gate, a non-NVIDIA device falls back -- once per device, then quietly."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
+    monkeypatch.setattr(caps, "_build_gate_reason", lambda: None)
+    monkeypatch.setattr(nvfp4_matmul, "_NATIVE_DTYPES", (torch.float32,))
+    caplog.set_level(logging.INFO, logger=caps.__name__)
     torch.manual_seed(2)
     module, dense = _packed_layer()
     x = torch.randn(3, COLS)
@@ -243,30 +189,9 @@ def test_a_cpu_device_is_decided_and_explained_once(monkeypatch, nvfp4_compute, 
     outputs = [module(x) for _ in range(3)]
 
     assert all(torch.equal(out, _dequantized(module, x)) for out in outputs)
-    records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
+    records = [r for r in caplog.records if r.name == caps.__name__]
     assert len(records) == 1 and records[0].levelno == logging.INFO
     assert "NVIDIA GPUs only" in records[0].message
-
-
-@pytest.mark.parametrize("capability", [(8, 6), (9, 0)], ids=["ampere", "hopper"])
-def test_a_gpu_below_blackwell_is_decided_and_explained_once(monkeypatch, nvfp4_compute, caplog, capability):
-    """Native FP4 arithmetic needs Blackwell (compute capability 10.0+); a lower GPU falls back, and
-    says why once. The device is faked: no CUDA is needed to decide."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capability)
-    caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-    key = nvfp4_matmul._CapabilityKey(
-        build=torch.__version__,
-        device=torch.device("cuda", 0),
-        dtype=torch.bfloat16,
-        concurrency_mode=nvfp4_matmul._CONCURRENCY_MODE,
-    )
-
-    assert [nvfp4_matmul._native_compute_available(key) for _ in range(2)] == [False, False]
-    records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-    assert len(records) == 1 and records[0].levelno == logging.INFO
-    assert f"compute capability 10.0 or newer, this GPU has {capability[0]}.{capability[1]}" in records[0].message
 
 
 # ---------------------------------------------------------------------------------------
@@ -333,7 +258,7 @@ class TestPerForwardChecks:
 
 class TestTheLayerDispatch:
     def test_a_full_precision_hint_decodes_silently(self, native_reachable, caplog, monkeypatch):
-        """The hint is checked in NVFP4Linear.forward BEFORE can_use: with the hint set, an
+        """The hint is checked in NVFP4Linear.forward before device qualification: with the hint set, an
         otherwise-eligible forward decodes -- silently (no capability decision, no log) and the seam
         is never reached. Compute on does not override the producer's hint."""
         caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
@@ -348,19 +273,13 @@ class TestTheLayerDispatch:
         )
         launch = FakeLaunch()
         monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
-        consulted: list[torch.Tensor] = []
-        real_can_use = nvfp4_module.can_use_nvfp4_matmul
-
-        def counting_can_use(x, in_features):
-            consulted.append(x)
-            return real_can_use(x, in_features)
-
-        monkeypatch.setattr(nvfp4_module, "can_use_nvfp4_matmul", counting_can_use)
+        monkeypatch.setattr(
+            nvfp4_module, "nvfp4_native_linear", lambda *args, **kwargs: pytest.fail("consulted native compute")
+        )
         x = torch.randn(3, COLS)
 
         out = module(x)
 
-        assert consulted == []  # the hint decided before can_use was consulted
         assert launch.calls == 0  # and the seam was never reached
         assert torch.equal(out, _dequantized(module, x))
         assert not [r for r in caplog.records if r.name == nvfp4_matmul.__name__]  # silent
@@ -397,59 +316,13 @@ class TestTheGates:
     def test_the_config_gate_comes_first(self, monkeypatch):
         """Cheap-first, observable: with the setting off, nothing else is consulted -- not the build
         gate, not the capability cache."""
-        monkeypatch.setattr(nvfp4_matmul, "_capability", {})
+        monkeypatch.setattr(caps, "_capability", {})
         nvfp4_matmul.set_nvfp4_compute_enabled(False)
         try:
             assert not nvfp4_matmul.can_use_nvfp4_matmul(torch.randn(3, COLS, dtype=torch.bfloat16), COLS)
-            assert nvfp4_matmul._capability == {}
+            assert caps._capability == {}
         finally:
             nvfp4_matmul.set_nvfp4_compute_enabled(None)
-
-    @pytest.mark.parametrize(
-        "version, release",
-        [
-            ("2.13.0+cu130", (2, 13, 0)),
-            ("2.14.1", (2, 14, 1)),
-            ("2.14", (2, 14, 0)),
-            ("2.14.0rc2", (2, 14, 0)),  # a prerelease reads as the release it precedes
-            ("2.14.1.dev20260601", (2, 14, 1)),  # ...and a dev build carries its release's fix
-            ("not a version", None),
-        ],
-        ids=["cu130-local-tag", "plain", "two-components", "rc", "dev", "unparseable"],
-    )
-    def test_the_version_parse(self, version, release):
-        assert nvfp4_matmul._torch_release(version) == release
-
-    @pytest.mark.parametrize(
-        "version, safe",
-        [
-            ("2.13.0+cu130", False),
-            ("2.14.0", False),
-            ("2.14.0rc2", False),
-            ("2.14.1", True),
-            ("2.14.1.dev20260601", True),
-            ("2.15.0", True),
-        ],
-        ids=["branch-build", "2.14.0", "rc-below-the-gate", "2.14.1", "dev-of-the-fixed-release", "newer"],
-    )
-    def test_the_build_gate(self, monkeypatch, version, safe):
-        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Linux")
-        monkeypatch.setattr(torch, "__version__", version)
-        assert nvfp4_matmul.safe_nvfp4_execution_context() is safe
-
-    def test_only_the_measured_windows_arm64_build_bypasses_the_general_floor(self, monkeypatch):
-        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Windows")
-        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "ARM64")
-        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
-        monkeypatch.setattr(torch.version, "cuda", "13.4")
-        monkeypatch.setattr(torch.version, "hip", None)
-        assert nvfp4_matmul.safe_nvfp4_execution_context()
-
-        monkeypatch.setattr(torch, "__version__", "2.14.0rc2+cu134")
-        assert not nvfp4_matmul.safe_nvfp4_execution_context()
-        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
-        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "AMD64")
-        assert not nvfp4_matmul.safe_nvfp4_execution_context()
 
     @pytest.mark.parametrize(
         "system, machine, version, cuda, device_name, expected",
@@ -460,7 +333,7 @@ class TestTheGates:
                 "2.14.0+cu134",
                 "13.0",
                 "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
-                "needs torch 2.14.1 or newer (the validated build gate)",
+                "needs a qualified NVFP4 build",
             ),
             (
                 "Windows",
@@ -484,7 +357,7 @@ class TestTheGates:
                 "2.14.0+cu134",
                 "13.4",
                 "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
-                "needs torch 2.14.1 or newer (the validated build gate)",
+                "needs a qualified NVFP4 build",
             ),
         ],
     )
@@ -505,252 +378,6 @@ class TestTheGates:
         )
         assert _nvidia_gpu_unavailable_reason() == expected
 
-    @pytest.mark.parametrize(
-        "device_name, device_count, expected",
-        [
-            ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", 1, None),
-            ("NVIDIA RTX", 1, "not qualified"),
-            ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", 2, "multi-device"),
-        ],
-    )
-    def test_windows_native_profile_keeps_device_and_process_gates(
-        self, monkeypatch, device_name, device_count, expected
-    ):
-        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Windows")
-        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "ARM64")
-        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
-        monkeypatch.setattr(torch.version, "cuda", "13.4")
-        monkeypatch.setattr(torch.version, "hip", None)
-        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (12, 1))
-        monkeypatch.setattr(torch.cuda, "device_count", lambda: device_count)
-        monkeypatch.setattr(
-            torch.cuda,
-            "get_device_properties",
-            lambda device: SimpleNamespace(name=device_name),
-        )
-        monkeypatch.setattr(nvfp4_matmul, "_probe_native_compute", lambda key: None)
-        key = nvfp4_matmul._CapabilityKey(
-            build=torch.__version__, device=torch.device("cuda"), dtype=torch.bfloat16, concurrency_mode="serial"
-        )
-        unavailable = nvfp4_matmul._unavailable_reason(key)
-        if expected is None:
-            assert unavailable is None
-        else:
-            assert unavailable is not None and expected in unavailable[0]
-
-    @pytest.mark.parametrize("version", ["2.14.0", "2.14.0rc2", "2.14.0+cu134"], ids=["plain", "rc", "win-arm64-pin"])
-    def test_the_2_14_0_line_is_rejected_as_unvalidated_not_by_the_hazard(self, monkeypatch, version):
-        """The 2.14.0 line carries the per-call-pointer scaled_mm path (checklist line 219's v2.14.0
-        citation), so it does NOT have the 2.13 shared-allocation hazard. It is rejected by the
-        validated-combinations policy (line 195 names 2.14.1 as the validated upgrade; line 220
-        requires validated combinations). The reason must name the actual version and the 2.14.1
-        requirement -- and must not claim a hazard the build does not have."""
-        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Linux")
-        monkeypatch.setattr(torch, "__version__", version)
-        reason = nvfp4_matmul._build_gate_reason()
-        assert reason is not None
-        assert version in reason  # names the actual build
-        assert "2.14.1" in reason  # names the requirement
-        assert "validated" in reason
-        assert "shared device" not in reason  # no hazard claim: the 2.14 line is per-call-pointer
-
-    def test_the_capability_cache_is_false_on_cpu_and_says_why_once(self, monkeypatch, nvfp4_compute, caplog):
-        monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-        key = nvfp4_matmul._CapabilityKey(
-            build=torch.__version__, device=CPU, dtype=torch.float32, concurrency_mode=nvfp4_matmul._CONCURRENCY_MODE
-        )
-
-        assert [nvfp4_matmul._native_compute_available(key) for _ in range(2)] == [False, False]
-        assert len([r for r in caplog.records if r.name == nvfp4_matmul.__name__]) == 1
-
-    def test_the_capability_log_distinguishes_the_dtype_decision(self, monkeypatch, nvfp4_compute, caplog):
-        """The cache key carries the dtype (checklist line 220), so fp32 and bf16 on one device are
-        two decisions -- and the explanation must say so: two lines, each naming its dtype, not two
-        copies of one identical line (reviewer 2/3's M-2)."""
-        monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-
-        def key(dtype):
-            return nvfp4_matmul._CapabilityKey(
-                build=torch.__version__, device=CPU, dtype=dtype, concurrency_mode=nvfp4_matmul._CONCURRENCY_MODE
-            )
-
-        assert nvfp4_matmul._native_compute_available(key(torch.float32)) is False
-        assert nvfp4_matmul._native_compute_available(key(torch.bfloat16)) is False
-
-        assert len(nvfp4_matmul._capability) == 2  # the dtype dimension is real
-        messages = [r.message for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(messages) == 2
-        assert messages[0] != messages[1]  # each decision explained distinctly
-        assert "torch.float32" in messages[0] and "torch.bfloat16" in messages[1]
-
-    def test_the_build_gate_is_checked_before_the_device_probe(self, monkeypatch, nvfp4_compute):
-        """Checklist line 219: the gate runs before the probe. The build is faked to the 2.13 line,
-        which the REAL gate rejects, so the ordering contract is pinned on ANY build: on a
-        gate-passing build the probe runs legitimately, and a version-pinned test here would fail
-        post-M07 with a misleading 'probed before the build gate' message."""
-
-        def probe(*args, **kwargs):
-            raise AssertionError("the device was probed before the build gate")
-
-        monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
-        monkeypatch.setattr(torch.cuda, "get_device_capability", probe)
-        monkeypatch.setattr(torch.version, "hip", None)
-        key = nvfp4_matmul._CapabilityKey(
-            build=torch.__version__,
-            device=torch.device("cuda", 0),
-            dtype=torch.float32,
-            concurrency_mode=nvfp4_matmul._CONCURRENCY_MODE,
-        )
-
-        assert nvfp4_matmul._native_compute_available(key) is False
-
-
-# ---------------------------------------------------------------------------------------
-# The qualification probe: the capability decision's hardware half.
-
-
-class TestTheQualificationProbe:
-    """The build gate and the compute capability are static facts; whether THIS build's scaled_mm on
-    THIS device agrees with the decode path is measured -- the first eligible decision per key runs
-    one small real multiply through the real packer and launch body. The probe BODY is mocked here
-    (hardware qualification): these tests pin the machinery around it -- once per key, the
-    device-class decision cached and explained once. OOMs propagate without a cache entry.
-    The probe's numerics are verified on real hardware (phase (c)'s TestOnNvidiaGpu)."""
-
-    @staticmethod
-    def _key(
-        device: torch.device = torch.device("cuda", 0), dtype: torch.dtype = torch.bfloat16
-    ) -> nvfp4_matmul._CapabilityKey:
-        return nvfp4_matmul._CapabilityKey(
-            build=torch.__version__, device=device, dtype=dtype, concurrency_mode=nvfp4_matmul._CONCURRENCY_MODE
-        )
-
-    def test_the_probe_runs_once_per_key_and_its_success_is_cached(self, blackwell, probe, monkeypatch):
-        key = self._key()
-
-        assert nvfp4_matmul._native_compute_available(key) is True
-        assert nvfp4_matmul._native_compute_available(key) is True
-        assert probe == [key]  # the second decision is the cache: one probe per key
-        monkeypatch.setattr(torch, "__version__", "2.15.0")  # a different build is a different key
-        other = self._key()
-
-        assert nvfp4_matmul._native_compute_available(other) is True
-        assert probe == [key, other]
-
-    def test_a_probe_failure_caches_false_and_logs_once(self, blackwell, probe, caplog, monkeypatch):
-        def failing(key: nvfp4_matmul._CapabilityKey) -> None:
-            raise RuntimeError("the kernel returned garbage")
-
-        monkeypatch.setattr(nvfp4_matmul, "_probe_native_compute", failing)
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-        key = self._key()
-
-        assert nvfp4_matmul._native_compute_available(key) is False
-        assert nvfp4_matmul._native_compute_available(key) is False  # cached: no re-probe, no second log
-        records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(records) == 1 and records[0].levelno == logging.WARNING
-        assert "probe" in records[0].message
-        assert "the kernel returned garbage" in records[0].message  # the failure travels by name
-
-    def test_an_unreadable_capability_never_raises_from_the_capability_path(
-        self, blackwell, probe, caplog, monkeypatch
-    ):
-        """M-1: get_device_capability is guarded -- an unreadable device is decided unavailable, not
-        raised into the caller's forward."""
-
-        def unreadable(device=None):
-            raise RuntimeError("cuda error: no device")
-
-        monkeypatch.setattr(torch.cuda, "get_device_capability", unreadable)
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-
-        assert nvfp4_matmul._native_compute_available(self._key()) is False
-        assert probe == []  # the probe never ran
-        records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(records) == 1
-        assert "compute capability" in records[0].message
-
-    def test_an_unreadable_device_count_never_raises(self, blackwell, probe, monkeypatch):
-        def unreadable():
-            raise RuntimeError("cuda error")
-
-        monkeypatch.setattr(torch.cuda, "device_count", unreadable)
-
-        assert nvfp4_matmul._native_compute_available(self._key()) is False
-        assert probe == []
-
-    def test_a_multi_device_process_is_not_qualified_and_the_probe_never_runs(
-        self, blackwell, probe, caplog, monkeypatch
-    ):
-        """Checklist lines 221-222: until concurrency is qualified (M07), native compute is decided
-        for serial single-device processes only -- a multi-device process falls back, explained once."""
-        monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-        key = self._key()
-
-        assert nvfp4_matmul._native_compute_available(key) is False
-        assert nvfp4_matmul._native_compute_available(key) is False
-        assert probe == []
-        records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(records) == 1
-        assert "multi-device" in records[0].message
-
-    @pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
-    def test_a_non_bfloat16_key_is_decided_before_the_probe(self, blackwell, probe, caplog, dtype):
-        """Phase (b) qualifies bfloat16 only: unsupported dtypes decide False without probing."""
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-        key = self._key(dtype=dtype)
-
-        assert nvfp4_matmul._native_compute_available(key) is False
-        assert nvfp4_matmul._native_compute_available(key) is False
-        assert probe == []
-        records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(records) == 1
-        assert "bfloat16" in records[0].message
-
-    @pytest.mark.parametrize("failure_point", ["capability", "device_count", "probe"])
-    @pytest.mark.parametrize(
-        "error",
-        [
-            torch.cuda.OutOfMemoryError("out of memory"),
-            RuntimeError("DefaultCPUAllocator: not enough memory: you tried to allocate 100 bytes"),
-            MemoryError("out of memory"),
-        ],
-    )
-    def test_an_oom_is_propagated_without_caching_and_retried(
-        self, blackwell, probe, monkeypatch, failure_point, error
-    ):
-        key = self._key()
-
-        def fail(*args, **kwargs):
-            raise error
-
-        with monkeypatch.context() as patch:
-            if failure_point == "capability":
-                patch.setattr(torch.cuda, "get_device_capability", fail)
-            elif failure_point == "device_count":
-                patch.setattr(torch.cuda, "device_count", fail)
-            else:
-                patch.setattr(nvfp4_matmul, "_probe_native_compute", fail)
-
-            with pytest.raises(type(error)):
-                nvfp4_matmul._native_compute_available(key)
-        assert key not in nvfp4_matmul._capability
-        assert nvfp4_matmul._native_compute_available(key) is True
-        assert probe == [key]
-
-    def test_a_cpu_key_is_decided_before_the_probe(self, nvfp4_compute, probe, caplog, monkeypatch):
-        """The device family is decided before the probe: a CPU key never reaches hardware."""
-        monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-        caplog.set_level(logging.INFO, logger=nvfp4_matmul.__name__)
-
-        assert nvfp4_matmul._native_compute_available(self._key(device=CPU)) is False
-        assert probe == []
-        records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(records) == 1 and "NVIDIA GPUs only" in records[0].message
-
 
 # ---------------------------------------------------------------------------------------
 # 4 + 5. The seam's failure contract.
@@ -760,9 +387,7 @@ class TestTheFailureContract:
     def test_an_unsafe_scale_product_falls_back_and_says_why_once(self, native_reachable, caplog):
         """The seam's recoverable contract through the REAL launch body: a global-scale product the
         FP4 multiply cannot carry fails recoverably, so the layer dequantizes with the original input
-        and says why, once per device. (This test used to pin the deferred launch body's
-        named-reason failure; the body is real now, and the same seam contract -- fallback with the
-        original input, once-per-device log, no retirement -- rides the precheck's trigger.)"""
+        and says why once per device."""
         caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
         torch.manual_seed(5)
         module, dense = _layer_with_scales(1e25, 1e25)  # valid factors, overflowing FP32 product
@@ -775,11 +400,7 @@ class TestTheFailureContract:
         assert len(records) == 1 and records[0].levelno == logging.WARNING
         assert f"nvfp4_compute failed on {x.device}" in records[0].message
         assert "global scale" in records[0].message  # the named reason travels with the fallback
-        # The message must not imply native stops being tried: the capability stays cached and every
-        # later eligible forward re-enters the seam (only the log is suppressed). What is true: the
-        # outputs dequantize, later forwards still attempt native, and the config switch stops the
-        # attempts. No retirement exists (checklist line 224 forbids caching input-dependent
-        # failures as device failures; retirement is an M07 decision).
+        # This input cannot retire a device or variant.
         assert "until restart" not in records[0].message
         assert "still attempted" in records[0].message
         assert "nvfp4_compute: false" in records[0].message
@@ -793,7 +414,8 @@ class TestTheFailureContract:
         for any rejected band, and the bands themselves are pinned by the version-faked gate
         tests."""
         monkeypatch.setattr(torch, "__version__", "2.13.0+cu130")
-        caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
+        monkeypatch.setattr(nvfp4_matmul, "_NATIVE_DTYPES", (torch.float32,))
+        caplog.set_level(logging.INFO, logger=caps.__name__)
         torch.manual_seed(12)
         module, dense = _packed_layer()
         x = torch.randn(3, COLS)
@@ -812,34 +434,10 @@ class TestTheFailureContract:
         assert launch.calls == 0  # the gate rejected before any launch
         assert seen == [x]  # the fallback got the original input, unchanged
         assert torch.equal(out, _dequantized(module, x))
-        records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
-        assert len(records) == 1 and records[0].levelno == logging.WARNING
+        records = [r for r in caplog.records if r.name == caps.__name__]
+        assert len(records) == 1 and records[0].levelno == logging.INFO
         assert "2.13.0+cu130" in records[0].message  # the named reason travels with the fallback
-        assert "shared device allocation" in records[0].message  # the 2.13-line reason IS the hazard
-
-    def test_a_recoverable_failure_releases_the_partial_output_before_the_fallback(self, native_reachable, monkeypatch):
-        """Checklist lines 174-177: release the partial output and activation, log once, fall back with
-        the ORIGINAL input. The exception's traceback must not hold the launch's partial tensors alive
-        through the fallback (int8_linear's lesson)."""
-        torch.manual_seed(6)
-        module, dense = _packed_layer()
-        x = torch.randn(3, COLS)
-        launch = FakeLaunch(error=lambda: nvfp4_matmul._RecoverableLaunchFailure("the launch failed mid-flight"))
-        monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
-        released: list[bool] = []
-
-        def fallback(fallback_x):
-            released.append(all(ref() is None for ref in launch.partials))
-            assert fallback_x is x  # the original input, not a copy or a slice
-            return _dequantized(module, fallback_x)
-
-        out = nvfp4_matmul.nvfp4_native_linear(
-            x, module.weight, module.weight_scale, module.weight_scale_2, module.bias, fallback=fallback
-        )
-
-        assert released == [True]
-        assert torch.equal(out, _dequantized(module, x))
-        assert launch.partials and all(ref() is None for ref in launch.partials)
+        assert "shared device" in records[0].message  # the 2.13-line reason IS the hazard
 
     @pytest.mark.parametrize(
         "error",
@@ -857,12 +455,23 @@ class TestTheFailureContract:
         to absorb. None of them may be swallowed into a log or a fallback."""
         caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
         torch.manual_seed(7)
-        module, dense = _packed_layer()
+        module, _ = _packed_layer()
         x = torch.randn(3, COLS)
-        monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", FakeLaunch(error=lambda: error))
+        launches = 0
 
+        def launch(*args):
+            nonlocal launches
+            launches += 1
+            if launches == 2:
+                raise error
+            return _cpu_scaled_mm(*args)
+
+        monkeypatch.setattr(nvfp4_matmul, "nvfp4_chunk_rows", lambda n, k: 2)
+        monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", launch)
         with pytest.raises(type(error)):
             module(x)
+        assert launches == 2
+        assert not health.matmul_health.is_retired(x.device)
         assert not [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
 
 
@@ -956,8 +565,7 @@ class TestTheScaleProductPrecheck:
             nvfp4_matmul._check_global_scale_pair(torch.tensor(activation_scale), torch.tensor(0.5))
 
     def test_a_static_pair_is_checked_before_any_packing(self, native_reachable, caplog, monkeypatch):
-        """The static pair is known host-side: the check runs before the packer's amax reduction --
-        scalar reads are fine, a full amax reduction for a doomed forward is not (line 224)."""
+        """The full-input finiteness check and scale guard must run before any packing or kernel import."""
         caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
         monkeypatch.delattr(torch.nn.functional, "ScalingType", raising=False)
         monkeypatch.delattr(torch.nn.functional, "SwizzleType", raising=False)
@@ -982,26 +590,26 @@ class TestTheScaleProductPrecheck:
 
     def test_an_unsafe_product_is_retried_per_forward_and_logged_once(self, native_reachable, caplog, monkeypatch):
         """Line 224: the decision is input-dependent -- NOT cached as a device failure. Every later
-        eligible forward attempts native again (the packer runs again for a dynamic pair); only the
+        eligible forward attempts native again (the global guard runs again for a dynamic pair); only the
         log is suppressed (the seam's once-per-device wording already says native is still
         attempted)."""
         caplog.set_level(logging.WARNING, logger=nvfp4_matmul.__name__)
         torch.manual_seed(24)
         module, _ = _packed_layer()  # dynamic: weight_scale_2 = 0.25, the zero input floors g at tiny
-        packed = []
-        real_pack = nvfp4_matmul._pack_activation
+        checked = []
+        real_check = nvfp4_matmul._check_global_scale_pair
 
-        def counting_pack(*args, **kwargs):
-            packed.append(1)
-            return real_pack(*args, **kwargs)
+        def counting_check(*args, **kwargs):
+            checked.append(1)
+            return real_check(*args, **kwargs)
 
-        monkeypatch.setattr(nvfp4_matmul, "_pack_activation", counting_pack)
+        monkeypatch.setattr(nvfp4_matmul, "_check_global_scale_pair", counting_check)
         x = torch.zeros(3, COLS)
 
         first = module(x)
         second = module(x)
 
-        assert len(packed) == 2  # native was attempted on both forwards, not retired after the first
+        assert len(checked) == 2  # native was attempted on both forwards, not retired after the first
         assert torch.equal(first, _dequantized(module, x))
         assert torch.equal(second, first)
         records = [r for r in caplog.records if r.name == nvfp4_matmul.__name__]
@@ -1066,7 +674,18 @@ class TestTheLaunchBody:
                     "output_dtype": output_dtype,
                 }
             )
-            return torch.zeros(mat_a.shape[0], mat_b.shape[1], dtype=output_dtype)
+            result = _cpu_scaled_mm(
+                mat_a.view(torch.uint8),
+                scale_a[0].view(torch.uint8),
+                scale_a[1],
+                mat_b.t().view(torch.uint8),
+                scale_b[0].view(torch.uint8),
+                scale_b[1],
+                bias,
+                output_dtype,
+            )
+            calls[-1]["output"] = result
+            return result
 
         monkeypatch.setattr(torch.nn.functional, "scaled_mm", fake)
         return calls
@@ -1085,7 +704,7 @@ class TestTheLaunchBody:
         assert call["mat_a"].dtype is torch.float4_e2m1fn_x2 and call["mat_a"].shape == (16, COLS // 2)
         assert call["mat_b"].dtype is torch.float4_e2m1fn_x2 and call["mat_b"].shape == (COLS // 2, ROWS)
         assert call["output_dtype"] is torch.float32  # the input's compute dtype
-        assert torch.equal(out, torch.zeros(3, ROWS))  # the crop of the padded rows, leading dims restored
+        assert torch.equal(out, call["output"][:3])
 
     def test_the_packed_operands_are_views_of_the_packed_buffers_with_the_weight_transposed(
         self, native_reachable, kernel
@@ -1147,8 +766,8 @@ class TestTheLaunchBody:
         call = kernel[0]
         assert call["bias"] is not None
         torch.testing.assert_close(call["bias"], module.bias)
-        assert torch.equal(out, torch.zeros(3, ROWS))  # the kernel's zeros come back unchanged: no bias added
-        assert not torch.equal(out, module.bias.expand(3, ROWS))  # and the decode fallback did not run
+        assert torch.equal(out, call["output"][:3])  # no second bias added
+        assert not torch.equal(out, _dequantized(module, x))
 
     def test_a_layer_without_a_bias_passes_none(self, native_reachable, kernel):
         torch.manual_seed(35)
@@ -1222,12 +841,9 @@ class TestImportBoundaries:
 # 6 + 8. The override is reached through the bare layer and through the cache's wrapper.
 
 
-def test_the_bare_layer_reaches_the_seam(monkeypatch, nvfp4_compute):
+def test_the_bare_layer_reaches_the_seam(monkeypatch, native_reachable):
     """Checklist line 218: the override itself decides per forward; with the gates faked to pass and a
     fake launch, the output is the native route's, not the decode's."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(nvfp4_matmul, "_native_compute_available", lambda key: True)
-    monkeypatch.setattr(nvfp4_matmul, "_HALF_PRECISION", (torch.float32,))
     launch = FakeLaunch()
     monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
     torch.manual_seed(8)
@@ -1240,11 +856,8 @@ def test_the_bare_layer_reaches_the_seam(monkeypatch, nvfp4_compute):
     torch.testing.assert_close(out, F.linear(x, dense, module.bias) + MARK)
 
 
-def test_the_wrapper_reaches_the_override_without_a_patch(monkeypatch, nvfp4_compute):
+def test_the_wrapper_reaches_the_override_without_a_patch(monkeypatch, native_reachable):
     """`CustomDequantizingLinear._autocast_forward` runs the next forward in the MRO: the override."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(nvfp4_matmul, "_native_compute_available", lambda key: True)
-    monkeypatch.setattr(nvfp4_matmul, "_HALF_PRECISION", (torch.float32,))
     launch = FakeLaunch()
     monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
     torch.manual_seed(9)
@@ -1261,13 +874,10 @@ def test_the_wrapper_reaches_the_override_without_a_patch(monkeypatch, nvfp4_com
     torch.testing.assert_close(out, F.linear(x, dense, module.bias) + MARK)
 
 
-def test_the_wrapper_reaches_the_override_under_a_dora_sidecar(monkeypatch, nvfp4_compute):
+def test_the_wrapper_reaches_the_override_under_a_dora_sidecar(monkeypatch, native_reachable):
     """A value-reading patch (DoRA) cannot be written into packed buffers: it decodes the weight itself
     via `_dequantized_weight`, the base multiply rides the override, and the residual is added in
     activation space."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(nvfp4_matmul, "_native_compute_available", lambda key: True)
-    monkeypatch.setattr(nvfp4_matmul, "_HALF_PRECISION", (torch.float32,))
     launch = FakeLaunch()
     monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
     torch.manual_seed(10)
@@ -1308,12 +918,9 @@ def test_the_wrapper_reaches_the_override_under_a_dora_sidecar(monkeypatch, nvfp
     assert len(decoded) == 1 and torch.equal(decoded[0], dense)
 
 
-def test_the_wrapper_reaches_the_seam_under_a_lora_sidecar(monkeypatch, nvfp4_compute):
+def test_the_wrapper_reaches_the_seam_under_a_lora_sidecar(monkeypatch, native_reachable):
     """Checklist line 218, with and without LoRA: the sidecar's residual rides in activation space on
     top of the override's output."""
-    monkeypatch.setattr(nvfp4_matmul, "_build_gate_reason", lambda: None)
-    monkeypatch.setattr(nvfp4_matmul, "_native_compute_available", lambda key: True)
-    monkeypatch.setattr(nvfp4_matmul, "_HALF_PRECISION", (torch.float32,))
     launch = FakeLaunch()
     monkeypatch.setattr(nvfp4_matmul, "_launch_scaled_mm", launch)
     torch.manual_seed(11)
@@ -1347,20 +954,15 @@ def _nvidia_gpu_unavailable_reason() -> str | None:
 
     The hardware prerequisites (tests/AGENTS.md: state them; CPU or mocked passes do not prove
     CUDA behavior): an NVIDIA GPU -- not ROCm/HIP -- with FP4 tensor cores (compute capability
-    10.0 or newer, Blackwell and beyond), and either the validated torch line (2.14.1 or newer) or
-    the exact Windows ARM64 RTX Spark N1X build and device. Mirrors `test_int8_matmul`'s
-    `_cuda_unavailable_reason` shape.
+    10.0 or newer) and a qualified build. Check the exact device and driver in the fixture.
     """
     if not torch.cuda.is_available() or torch.version.hip is not None:
         return "needs an NVIDIA GPU"
     if torch.cuda.get_device_capability(0) < (10, 0):
         return "needs compute capability 10.0 or newer (Blackwell)"
-    release = nvfp4_matmul._torch_release(torch.__version__)
-    if release is None:
-        return "needs torch 2.14.1 or newer (the validated build gate)"
-    if release < (2, 14, 1):
-        if not nvfp4_matmul._is_windows_n1x_build():
-            return "needs torch 2.14.1 or newer (the validated build gate)"
+    if not caps.safe_nvfp4_execution_context():
+        return "needs a qualified NVFP4 build"
+    if caps._is_windows_n1x_build():
         name = torch.cuda.get_device_properties(0).name
         if name != "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)":
             return "needs the exact NVIDIA RTX Spark N1X device"
@@ -1394,12 +996,20 @@ class TestOnNvidiaGpu:
     decision and the kernel; what they cannot prove is the kernel's arithmetic, the probe's
     agreement margin, and the bias-once contract as the kernel experiences it. Those are proven
     here, on the exactly-representable data convention (the probe's), against the independently
-    decoded product, at the probe's margin (`_PROBE_TOLERANCE`). The file's `_packed_layer` /
+    decoded product, within 1% relative L2. The file's `_packed_layer` /
     `_dequantized` helpers do NOT fit this class: they feed the comparison a full-precision
     activation, and the native path quantizes the activation -- the mismatch would fold the
     quantizer's own error into every kernel comparison."""
 
     DEVICE = torch.device("cuda:0")
+
+    @pytest.fixture(autouse=True)
+    def qualified_device(self, nvfp4_compute):
+        x = torch.empty((1, COLS), device=self.DEVICE, dtype=torch.bfloat16)
+        key = caps._capability_key(x)
+        if refusal := caps._unavailable_reason(key):
+            pytest.skip(refusal[0])
+        assert caps._native_compute_available(key)
 
     @staticmethod
     def _encoded_weight() -> tuple[NVFP4Payload, torch.Tensor]:
@@ -1418,17 +1028,12 @@ class TestOnNvidiaGpu:
         real kernel (handoff §4's item 5); the decision chain then qualifies the device for real
         -- every gate, the probe, and the once-per-key cache -- with no fake anywhere (item 1's
         probe half)."""
-        if torch.cuda.device_count() > 1:
-            pytest.skip(
-                "a multi-device process is not qualified for native compute until concurrency is "
-                "qualified (M07); this test's premise is a single-device process"
-            )
-        monkeypatch.setattr(nvfp4_matmul, "_capability", {})  # a fresh decision: the probe must run
-        key = nvfp4_matmul._capability_key(torch.zeros(16, COLS, device=self.DEVICE, dtype=torch.bfloat16))
+        monkeypatch.setattr(caps, "_capability", {})  # a fresh decision: the probe must run
+        key = caps._capability_key(torch.zeros(16, COLS, device=self.DEVICE, dtype=torch.bfloat16))
 
-        assert nvfp4_matmul._native_compute_available(key) is True  # the whole chain, for real
-        assert nvfp4_matmul._capability[key] is True  # the device-class decision, cached
-        assert nvfp4_matmul._probe_native_compute(key) is None  # the body itself: the margin held
+        assert caps._native_compute_available(key) is True  # the whole chain, for real
+        assert caps._capability[key] is True  # the device-class decision, cached
+        assert caps._probe_native_compute(key) is None  # the body itself: the margin held
 
     @pytest.mark.parametrize(
         "rows", [1, 31, 128, 129, 255], ids=["single-row", "below-a-tile", "a-tile", "past-a-tile", "two-tiles-plus"]
@@ -1441,11 +1046,18 @@ class TestOnNvidiaGpu:
         x = _exactly_representable(rows, self.DEVICE).to(torch.bfloat16)
         payload, decoded = self._encoded_weight()
 
-        out = nvfp4_matmul._launch_scaled_mm(x, payload.weight, payload.weight_scale, payload.weight_scale_2, None)
+        out = nvfp4_matmul.nvfp4_native_linear(
+            x,
+            payload.weight,
+            payload.weight_scale,
+            payload.weight_scale_2,
+            None,
+            fallback=lambda _: pytest.fail("decoded"),
+        )
 
         expected = x.float() @ decoded.t()
         assert out.shape == expected.shape and out.dtype is torch.bfloat16  # output_dtype = x.dtype, for real
-        assert _relative(out.float(), expected) < nvfp4_matmul._PROBE_TOLERANCE
+        assert _relative(out.float(), expected) < 0.01
 
     def test_a_biased_layer_adds_its_bias_exactly_once(self):
         """The CPU tests pin bias-once structurally -- the kernel's own bias argument, the output
@@ -1458,12 +1070,19 @@ class TestOnNvidiaGpu:
         bias_indices = torch.arange(ROWS, device=self.DEVICE)
         bias = torch.where(bias_indices % 2 == 0, 32.0, -32.0).to(torch.bfloat16)
 
-        out = nvfp4_matmul._launch_scaled_mm(x, payload.weight, payload.weight_scale, payload.weight_scale_2, bias)
+        out = nvfp4_matmul.nvfp4_native_linear(
+            x,
+            payload.weight,
+            payload.weight_scale,
+            payload.weight_scale_2,
+            bias,
+            fallback=lambda _: pytest.fail("decoded"),
+        )
 
         expected = x.float() @ decoded.t() + bias.float()
-        assert _relative(out.float(), expected) < nvfp4_matmul._PROBE_TOLERANCE
-        assert _relative((out - bias).float(), expected) > nvfp4_matmul._PROBE_TOLERANCE
-        assert _relative((out + bias).float(), expected) > nvfp4_matmul._PROBE_TOLERANCE
+        assert _relative(out.float(), expected) < 0.01
+        assert _relative((out - bias).float(), expected) > 0.01
+        assert _relative((out + bias).float(), expected) > 0.01
 
     def test_both_operands_in_invoke_order_agree_and_a_one_sided_swap_corrupts(self):
         """Checklist line 229's both-same-order invariant on the real kernel, transposed to
@@ -1499,12 +1118,12 @@ class TestOnNvidiaGpu:
             return (packed >> 4) | ((packed & 0x0F) << 4)
 
         baseline = launch(packed, payload.weight)
-        assert _relative(baseline.float(), expected) < nvfp4_matmul._PROBE_TOLERANCE
+        assert _relative(baseline.float(), expected) < 0.01
         both_swapped = launch(swap_nibbles(packed), swap_nibbles(payload.weight))
         # The pair's products commute; only the accumulation order within fp32 can move the last ulp.
-        assert _relative(both_swapped.float(), baseline.float()) < nvfp4_matmul._PROBE_TOLERANCE
+        assert _relative(both_swapped.float(), baseline.float()) < 0.01
         one_sided = launch(packed, swap_nibbles(payload.weight))
-        assert _relative(one_sided.float(), expected) >= nvfp4_matmul._PROBE_TOLERANCE  # corrupt
+        assert _relative(one_sided.float(), expected) >= 0.01  # corrupt
 
     def test_a_static_input_scale_replaces_the_derived_global_within_the_margin(self):
         """The reading recorded for phase (c) (item 4): a layer carrying a calibrated static scale
@@ -1517,9 +1136,194 @@ class TestOnNvidiaGpu:
         x = _exactly_representable(16, self.DEVICE).to(torch.bfloat16)
         payload, decoded = self._encoded_weight()
 
-        out = nvfp4_matmul._launch_scaled_mm(
-            x, payload.weight, payload.weight_scale, payload.weight_scale_2, None, input_scale=torch.tensor(0.5)
+        out = nvfp4_matmul.nvfp4_native_linear(
+            x,
+            payload.weight,
+            payload.weight_scale,
+            payload.weight_scale_2,
+            None,
+            input_scale=torch.tensor(0.5),
+            fallback=lambda _: pytest.fail("decoded"),
         )
 
         expected = x.float() @ decoded.t()
-        assert _relative(out.float(), expected) < nvfp4_matmul._PROBE_TOLERANCE
+        assert _relative(out.float(), expected) < 0.01
+
+
+def _cpu_scaled_mm(packed, grid, g, weight, weight_scale, weight_scale_2, bias, dtype):
+    """Small CPU stand-in for the unavailable kernel, multiplying the actual packed operands."""
+    grid_rows = len(grid)
+    padded = F.pad(packed, (0, 0, 0, grid_rows - len(packed)))
+    activation = dequantize_nvfp4_weight(padded, grid.view(torch.float8_e4m3fn), g, torch.float32)
+    dense = dequantize_nvfp4_weight(weight, weight_scale.view(torch.float8_e4m3fn), weight_scale_2, torch.float32)
+    return F.linear(activation[: len(packed)], dense, bias).to(dtype)
+
+
+@pytest.mark.parametrize("calibrated", [True, False])
+def test_chunked_launch_uses_complete_input_scale_and_validates_each_tail_once(
+    native_reachable, monkeypatch, calibrated
+):
+    torch.manual_seed(42)
+    layer, _ = _layer_with_scales(0.5 if calibrated else None, 0.25)
+    x = torch.randn(3, 5, COLS).transpose(0, 1)
+    x[-1, -1, -1] = 64
+    calls = []
+    validated = []
+    reductions = []
+    expected_g = torch.tensor(0.5 if calibrated else 64.0 / 2688.0)
+    expected_packed, expected_grid, _ = nvfp4_matmul._pack_activation(x.reshape(-1, COLS), expected_g)
+
+    def launch(packed, grid, g, *args):
+        calls.append(packed)
+        torch.testing.assert_close(g.reshape(()), expected_g, rtol=0, atol=0)
+        return _cpu_scaled_mm(packed, grid, g, *args)
+
+    validate = nvfp4_matmul.validation.validate_nvfp4_result
+    check_global = nvfp4_matmul.validation.validate_nvfp4_global_scale
+
+    def check_result(**kwargs):
+        validated.append(len(kwargs["x"]))
+        validate(**kwargs)
+
+    def check_reduction(**kwargs):
+        reductions.append(kwargs["x"].shape)
+        check_global(**kwargs)
+
+    monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", launch)
+    monkeypatch.setattr(nvfp4_matmul, "nvfp4_chunk_rows", lambda n, k: 6)
+    monkeypatch.setattr(nvfp4_matmul.validation, "validate_nvfp4_result", check_result)
+    monkeypatch.setattr(nvfp4_matmul.validation, "validate_nvfp4_global_scale", check_reduction)
+    first = layer(x)
+    second = layer(x)
+    assert first.shape == (*x.shape[:-1], ROWS)
+    assert torch.equal(first, second)
+    expected = _cpu_scaled_mm(
+        expected_packed,
+        expected_grid,
+        expected_g,
+        layer.weight,
+        layer.weight_scale,
+        layer.weight_scale_2,
+        layer.bias,
+        x.dtype,
+    )
+    torch.testing.assert_close(first, expected[:15].reshape(*x.shape[:-1], ROWS))
+    assert len(calls) == 6
+    for attempt in (calls[:3], calls[3:]):
+        assert torch.equal(torch.cat([a[:m] for a, m in zip(attempt, (6, 6, 3), strict=True)]), expected_packed[:15])
+    assert validated == [6, 3]
+    assert reductions == [x.shape]
+
+
+@pytest.mark.parametrize("failure", ["validation", "unsupported", "backend", "mode"])
+def test_late_failure_discards_every_chunk_and_falls_back_with_original_input(native_reachable, monkeypatch, failure):
+    layer, _ = _packed_layer()
+    x = torch.randn(2, 3, COLS)
+    old = x.clone()
+    partials = []
+    allocations = []
+    calls = 0
+    new_empty = torch.Tensor.new_empty
+
+    def track_partial(t, shape, *args, **kwargs):
+        result = new_empty(t, shape, *args, **kwargs)
+        if shape == (6, ROWS):
+            allocations.append(weakref.ref(result))
+        return result
+
+    monkeypatch.setattr(torch.Tensor, "new_empty", track_partial)
+
+    def launch(*args):
+        nonlocal calls
+        calls += 1
+        result = _cpu_scaled_mm(*args)
+        partials.append(weakref.ref(result))
+        if calls == 2:
+            if failure == "unsupported":
+                raise RuntimeError("CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling cublasLtMatmul")
+            if failure == "backend":
+                raise RuntimeError("CUDA error: CUBLAS_STATUS_ARCH_MISMATCH when calling cublasLtMatmul")
+            result[0, 0] = float("nan")
+        return result
+
+    def fallback(original):
+        assert original is x and torch.equal(original, old)
+        assert partials and all(ref() is None for ref in partials)
+        assert len(allocations) == 1 and allocations[0]() is None
+        return torch.full((2, 3, ROWS), 42.0)
+
+    monkeypatch.setattr(nvfp4_matmul, "nvfp4_chunk_rows", lambda n, k: 4)
+    monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", launch)
+    if failure == "mode":
+        monkeypatch.setattr(nvfp4_matmul.caps, "check_launch", lambda key: calls == 0)
+    result = nvfp4_matmul.nvfp4_native_linear(
+        x, layer.weight, layer.weight_scale, layer.weight_scale_2, layer.bias, fallback=fallback
+    )
+    assert torch.equal(result, torch.full_like(result, 42.0))
+    assert calls == (1 if failure == "mode" else 2)
+    assert nvfp4_matmul.health.matmul_health.is_retired(x.device) == (failure in ("validation", "backend"))
+
+
+def test_inadequate_scratch_declines_before_copy_or_launch(native_reachable, monkeypatch):
+    layer, _ = _packed_layer()
+    x = torch.randn(2, COLS)
+    monkeypatch.setattr(nvfp4_matmul, "nvfp4_chunk_rows", lambda n, k: 0)
+    monkeypatch.setattr(nvfp4_matmul, "cast_to_device", lambda *a, **kw: pytest.fail("streamed too early"))
+    assert torch.equal(layer(x), _dequantized(layer, x))
+
+
+def test_fused_cache_failure_restarts_with_fresh_operands_from_row_zero(native_reachable, monkeypatch):
+    layer, _ = _packed_layer()
+    x = torch.randn(7, COLS)
+    streamed = []
+    packed_rows = []
+    real_pack = nvfp4_matmul._pack_activation
+
+    def copy(t, device, **kwargs):
+        result = t.to(device=device, **kwargs, copy=True)
+        streamed.append(weakref.ref(result))
+        return result
+
+    def fused(rows, g, **kwargs):
+        packed_rows.append(("fused", rows.clone()))
+        if len(packed_rows) == 2:
+            raise PermissionError("Triton cache write failed")
+        return real_pack(rows, g)
+
+    def eager(rows, g, **kwargs):
+        if len(packed_rows) >= 2:
+            assert all(ref() is None for ref in streamed[:4])
+            packed_rows.append(("eager", rows.clone()))
+        return real_pack(rows, g)
+
+    monkeypatch.setattr(nvfp4_matmul, "nvfp4_chunk_rows", lambda n, k, *, fused=False: 6 if fused else 4)
+    monkeypatch.setattr(nvfp4_matmul, "cast_to_device", copy)
+    monkeypatch.setattr(nvfp4_matmul, "_fused_pack_health", nvfp4_matmul.TritonKernelHealth())
+    monkeypatch.setattr(nvfp4_matmul, "_fused_variant_locks", {})
+    monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", _cpu_scaled_mm)
+    monkeypatch.setattr(nvfp4_matmul, "_pack_activation", eager)
+    monkeypatch.setattr(nvfp4_matmul, "_fused_activation_supported", lambda x: True)
+    monkeypatch.setattr(nvfp4_matmul, "_fused_activation_qualified", lambda x: True)
+    monkeypatch.setattr(nvfp4_matmul, "_load_fused_activation_kernels", lambda: SimpleNamespace(fused_activation=fused))
+    output = layer(x)
+    assert [packer for packer, _ in packed_rows] == ["fused", "fused", "eager", "eager"]
+    assert [len(rows) for _, rows in packed_rows] == [6, 1, 4, 3]
+    assert torch.equal(torch.cat([rows for _, rows in packed_rows[2:]]), x)
+    assert len(streamed) == 8 and all(ref() is None for ref in streamed)
+    packed, grid, g = real_pack(x, None)
+    expected = _cpu_scaled_mm(
+        packed, grid, g, layer.weight, layer.weight_scale, layer.weight_scale_2, layer.bias, x.dtype
+    )
+    torch.testing.assert_close(output, expected[: len(x)])
+
+
+@pytest.mark.parametrize(("activation_scale", "weight_scale"), [(None, 1.0), (0.5, 1.0), (1e-20, 1e-20), (1e25, 1e25)])
+def test_nonfinite_tail_rejected_before_first_chunk(native_reachable, monkeypatch, activation_scale, weight_scale):
+    layer, _ = _layer_with_scales(activation_scale, weight_scale)
+    x = torch.ones(5, COLS)
+    x[-1, -1] = torch.nan
+    monkeypatch.setattr(nvfp4_matmul, "nvfp4_chunk_rows", lambda n, k: 4)
+    monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", lambda *args: pytest.fail("launched an invalid input"))
+    with pytest.raises(ValueError, match="finite"):
+        layer(x)
+    assert not health.matmul_health.is_retired(x.device)

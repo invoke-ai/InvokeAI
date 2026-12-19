@@ -65,6 +65,13 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   अस्वीकार किए जाते हैं। Ideogram 4 उन torchao exports को अस्वीकार करता है जिन्हें वह पहचानता है; जिस export ने उन projections को भी quantize किया है जिनसे Ideogram 4
   पहचाना जाता है, वह Ideogram 4 के रूप में इंस्टॉल ही नहीं होता। ComfyUI के दूसरे low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   सपोर्टेड नहीं हैं; Krea-2, Qwen-Image और Wan 2.2 उन्हें इंस्टॉल के समय अस्वीकार करते हैं।
+- **NVFP4** फ़ाइल इंस्टॉल होने के बाद भी लोड होने में विफल हो सकती है, भले ही native compute बंद हो। हर layer
+  के लिए एक धनात्मक, परिमित FP32 scalar `weight_scale_2` और परिमित, गैर-ऋणात्मक E4M3FN block scales (`weight_scale`)
+  ज़रूरी हैं। वैकल्पिक activation scale (`input_scale` या `scale_input`) एक धनात्मक, परिमित floating-point scalar होना चाहिए।
+  दोनों नाम हों तो उनके मान समान होने चाहिए। अगर त्रुटि किसी layer में अमान्य scales या परस्पर विरोधी formats बताए,
+  तो सही checkpoint इस्तेमाल करें।
+- **INT8 और NVFP4** में `full_precision_matrix_mult` का मान boolean होना चाहिए। अगर layer marker या checkpoint header
+  में से किसी में भी यह `true` है, तो InvokeAI native compute चालू होने पर भी उस layer को decode करता है।
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।

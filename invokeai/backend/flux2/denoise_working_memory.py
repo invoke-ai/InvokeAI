@@ -396,7 +396,7 @@ def estimate_flux2_denoise_working_memory(
         ),
         "lora_count": lora_count,
         "control_blocks": control_blocks,
-        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
+        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype, include_streamed_weights=False),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),
     }
     if dora_patch_bytes:

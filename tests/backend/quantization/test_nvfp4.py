@@ -23,7 +23,7 @@ from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
+from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Linear,
     NVFP4Payload,
@@ -253,35 +253,21 @@ def test_a_calibrated_input_scale_is_captured_before_the_side_channel_is_strippe
     assert f"blocks.0.mlp{spelling}" not in sd
 
 
-def test_the_canonical_spelling_wins_when_a_checkpoint_writes_both() -> None:
-    """``.input_scale`` is the post-normalization spelling, so it is the one read when a file carries both;
-    the first spelling present decides, the other is never consulted."""
+def test_matching_input_scale_aliases_produce_one_calibrated_scale() -> None:
     sd = _layer_with_input_scale("layer", torch.tensor(0.5))
-    sd["layer.scale_input"] = torch.tensor(0.25)
+    sd["layer.scale_input"] = torch.tensor([0.5], dtype=torch.float16)
 
     payload = pop_nvfp4_layers(sd)["layer"]
 
     assert torch.equal(payload.input_scale, torch.tensor(0.5))
+    assert not sd
 
 
-@pytest.mark.parametrize(
-    "scale",
-    [
-        None,
-        torch.tensor(1.0),
-        torch.ones(16),
-    ],
-    ids=["absent", "placeholder", "multi_element"],
-)
-def test_an_input_scale_with_nothing_scalar_to_keep_captures_as_none(scale: torch.Tensor | None) -> None:
-    """Absent, or a value the per-forward amax path can serve better: the uncalibrated 1.0 placeholder
-    (taking it at face value would replace dynamic scaling with none), and a multi-element value, which
-    nothing scalar can use -- fp8's ``_usable_input_scale`` drops it rather than raising."""
+@pytest.mark.parametrize("scale", [None, torch.tensor(1.0)], ids=["absent", "placeholder"])
+def test_an_uncalibrated_input_scale_selects_dynamic_scaling(scale: torch.Tensor | None) -> None:
     sd = _layer_with_input_scale("layer", scale)
 
-    payload = pop_nvfp4_layers(sd)["layer"]
-
-    assert payload.input_scale is None
+    assert pop_nvfp4_layers(sd)["layer"].input_scale is None
 
 
 def test_a_non_fp32_input_scale_is_widened_to_float32_the_way_fp8_widens_it() -> None:
@@ -297,107 +283,80 @@ def test_a_non_fp32_input_scale_is_widened_to_float32_the_way_fp8_widens_it() ->
     assert payload.input_scale.item() == pytest.approx(0.5)
 
 
-@pytest.mark.parametrize("scale", [0.0, -2.0, float("inf"), float("nan")], ids=["zero", "negative", "infinite", "nan"])
-def test_a_non_positive_or_non_finite_input_scale_is_dropped_the_way_fp8_drops_it(scale: float) -> None:
-    """An invalid scalar cannot be a valid divisor, and the dynamic per-forward amax path is a correct
-    fallback (fp8_scaled.py:466-467) -- fp8's ``_usable_input_scale`` verdict, applied identically: the
-    same pipeline and the same key must behave the same whether the layer is fp8 or nvfp4. The checklist's
-    "a VALIDATED positive finite scalar activation scale from a known producer OR derive one from the
-    complete input" leaves an invalid scale nothing to be but the derive branch. And keeping it would lose
-    native NVFP4 for the layer permanently -- every forward precheck-rejects to decode -- while dropping
-    keeps native working with a dynamic scale. The verdict lives in one place: ``_usable_input_scale``."""
-    sd = _layer_with_input_scale("layer", torch.tensor(scale))
+@pytest.mark.parametrize(
+    "scale",
+    [torch.tensor(v) for v in (0.0, -2.0, float("inf"), float("nan"), 2)] + [torch.ones(16), torch.empty(0)],
+    ids=["zero", "negative", "infinite", "nan", "integer", "multiple", "empty"],
+)
+def test_invalid_input_scale_refuses_the_entire_extraction(scale: torch.Tensor) -> None:
+    sd = {**_zero_layer("a"), **_layer_with_input_scale("b", scale, spelling=".scale_input")}
+    keys = set(sd)
 
-    payload = pop_nvfp4_layers(sd)["layer"]
+    with pytest.raises(ValueError, match="nvfp4 layer 'b': scale_input"):
+        pop_nvfp4_layers(sd)
+    assert set(sd) == keys
 
-    assert payload.input_scale is None
+
+@pytest.mark.parametrize("alias", [0.25, 1.0])
+def test_conflicting_activation_scale_aliases_are_refused_even_for_a_placeholder(alias: float) -> None:
+    sd = _layer_with_input_scale("layer", torch.tensor(0.5))
+    sd["layer.scale_input"] = torch.tensor(alias)
+
+    with pytest.raises(ValueError, match="layer.*conflicting input_scale and scale_input"):
+        pop_nvfp4_layers(sd)
 
 
 @pytest.mark.parametrize(
-    ("entry", "expected"),
+    "marker,header,required",
     [
-        ({"format": "nvfp4", "full_precision_matrix_mult": True}, True),
-        ({"format": "nvfp4", "full_precision_matrix_mult": False}, False),
-        ({"format": "nvfp4"}, False),
-        (None, False),
+        ({"full_precision_matrix_mult": True}, {}, True),
+        ({"full_precision_matrix_mult": False}, {"full_precision_matrix_mult": True}, True),
+        ({"full_precision_matrix_mult": True}, {"full_precision_matrix_mult": False}, True),
+        ({}, {"full_precision_matrix_mult": False}, False),
     ],
-    ids=["true", "false", "absent", "not_a_mapping"],
 )
-def test_the_full_precision_hint_is_captured_from_the_header_entry(entry: dict | None, expected: bool) -> None:
-    """The producer's ``full_precision_matrix_mult`` is read from the ``_quantization_metadata`` header entry --
-    where fp8 reads it too -- and the payload field takes the int8 field's name. A non-mapping entry replaces
-    the layer's marker entry with nothing (fp8's precedence), so it names no format and says nothing; the
-    marker can still name the layer."""
+def test_either_full_precision_hint_requires_decoded_compute(marker: dict, header: dict, required: bool) -> None:
     sd = _zero_layer("layer")
-    if entry is None:
-        sd["layer.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
-        headers = {"layer": None}
-    else:
-        headers = {"layer": entry}
+    sd["layer.comfy_quant"] = comfy_quant_marker({"format": "nvfp4", **marker}, pad=4)
 
-    payload = pop_nvfp4_layers(sd, header_layers=headers)["layer"]
+    payload = pop_nvfp4_layers(sd, header_layers={"layer": {"format": "nvfp4", **header}})["layer"]
 
-    assert payload.full_precision_matmul is expected
+    assert payload.full_precision_matmul is required
 
 
-def test_a_marker_carried_full_precision_hint_sets_the_flag() -> None:
-    """ComfyUI's quantized-layer config carries ``full_precision_matrix_mult`` for every format
-    (int8_convrot.py:472-474, :1305), so a real Comfy nvfp4 build may carry the flag on the ``.comfy_quant``
-    marker -- which the strip removes -- and the hint is the producer's safety declaration: missing it means
-    a full-precision layer runs native FP4 when compute is on. So the marker is read, merged in fp8's exact
-    order (single_file_checkpoint.py:190): marker hints first, header entries win per path."""
-    sd = _zero_layer("layer")
-    sd["layer.comfy_quant"] = comfy_quant_marker({"format": "nvfp4", "full_precision_matrix_mult": True})
-
-    payload = pop_nvfp4_layers(sd)["layer"]
-
-    assert payload.full_precision_matmul is True
-
-
-@pytest.mark.parametrize(
-    ("marker_flag", "header_entry", "expected"),
-    [
-        (True, {"format": "nvfp4", "full_precision_matrix_mult": False}, False),
-        (False, {"format": "nvfp4", "full_precision_matrix_mult": True}, True),
-        # Entry-level precedence: a header entry replaces the marker's whole entry, so an entry that does
-        # not name the flag erases the marker's -- fp8's dict merge, not a key-level one.
-        (True, {"format": "nvfp4"}, False),
-    ],
-    ids=["header_overrides_true", "header_overrides_false", "entry_replaces_whole_entry"],
-)
-def test_the_header_entry_overrides_the_marker_hint_for_the_same_path(
-    marker_flag: bool, header_entry: dict, expected: bool
-) -> None:
-    """fp8's precedence, pinned: ``{**extract_comfy_quant_hints(sd), **header_layers}`` -- the header entry
-    for a path replaces that path's marker entry outright, whichever way the flag runs."""
-    sd = _zero_layer("layer")
-    sd["layer.comfy_quant"] = comfy_quant_marker({"format": "nvfp4", "full_precision_matrix_mult": marker_flag})
-
-    payload = pop_nvfp4_layers(sd, header_layers={"layer": header_entry})["layer"]
-
-    assert payload.full_precision_matmul is expected
-
-
-@pytest.mark.parametrize(
-    ("blob", "header_flag", "expected"),
-    [
-        # A marker blob that is not parseable JSON, or parses to something that is not a mapping, says
-        # nothing: extract_comfy_quant_hints skips it, and the flag comes from the header entry alone.
-        (b"{not json", True, True),
-        (b"[1, 2]", True, True),
-        (b"{not json", False, False),
-    ],
-    ids=["unparseable_marker_header_decides", "non_mapping_marker_header_decides", "unparseable_marker_no_flag"],
-)
-def test_a_malformed_marker_leaves_the_flag_to_the_header_entry(blob: bytes, header_flag: bool, expected: bool) -> None:
+@pytest.mark.parametrize("blob", [b"{not json", b"[1, 2]", b'{"full_precision_matrix_mult":0}'])
+def test_bad_nvfp4_marker_is_refused_even_with_a_valid_header(blob: bytes) -> None:
     sd = _zero_layer("layer")
     sd["layer.comfy_quant"] = torch.tensor(list(blob), dtype=torch.uint8)
 
-    payload = pop_nvfp4_layers(
-        sd, header_layers={"layer": {"format": "nvfp4", "full_precision_matrix_mult": header_flag}}
-    )["layer"]
+    with pytest.raises(ValueError, match="layer.*(comfy_quant|full_precision_matrix_mult)"):
+        pop_nvfp4_layers(sd, header_layers={"layer": {"format": "nvfp4"}})
 
-    assert payload.full_precision_matmul is expected
+
+@pytest.mark.parametrize(
+    "header", [None, {"format": "float8_e4m3fn"}, {"format": "nvfp4", "full_precision_matrix_mult": "false"}]
+)
+def test_bad_nvfp4_header_is_refused_even_with_a_valid_marker(header: dict | None) -> None:
+    with pytest.raises(ValueError, match="layer.*(header|marked|full_precision_matrix_mult)"):
+        pop_nvfp4_layers(_zero_layer("layer"), header_layers={"layer": header})
+
+
+@pytest.mark.parametrize("bad_byte", [0x7F, 0xB8, 0xFF], ids=["nan", "negative", "negative_nan"])
+def test_invalid_block_scale_is_refused_before_popping_packed_bytes(bad_byte: int) -> None:
+    sd = _zero_layer("proj")
+    sd["proj.weight_scale"].view(torch.uint8)[-1, -1] = bad_byte
+
+    with pytest.raises(ValueError, match="proj.*weight_scale.*nonnegative"):
+        pop_nvfp4_layers(sd)
+    assert "proj.weight" in sd
+
+
+def test_zero_block_scale_preserves_the_published_zero_block() -> None:
+    sd = _zero_layer("proj")
+    sd["proj.weight_scale"].view(torch.uint8)[0, 0] = 0
+    payload = pop_nvfp4_layers(sd)["proj"]
+
+    assert payload.weight_scale.view(torch.uint8)[0, 0].item() == 0
 
 
 def test_a_split_part_carries_the_layer_s_input_scale_and_flag() -> None:
@@ -602,6 +561,15 @@ def test_invalid_global_scale_is_refused_before_packed_payload_is_popped(scale: 
     assert "layer.weight" in sd and "layer.weight_scale_2" in sd
 
 
+@pytest.mark.parametrize("bad_scale", [torch.ones(2), torch.tensor(0.5, dtype=torch.float16)])
+def test_identification_refuses_invalid_global_scale_layout(bad_scale: torch.Tensor) -> None:
+    sd = _zero_layer("layer")
+    sd["layer.weight_scale_2"] = bad_scale.to("meta")
+
+    with pytest.raises(ValueError, match="layer.*scalar weight_scale_2.*float32"):
+        find_nvfp4_layers(sd, None)
+
+
 def test_meta_global_scale_still_allows_structural_identification() -> None:
     sd = _zero_layer("layer")
     sd["layer.weight"] = sd["layer.weight"].to(device="meta")
@@ -696,6 +664,29 @@ def test_a_layer_the_built_model_cannot_hold_is_refused_at_load(
         install_nvfp4_layers(model, sd, payloads, torch.float32)
 
 
+@pytest.mark.parametrize(
+    ("dtype", "value"),
+    [
+        (torch.bfloat16, float("nan")),
+        (torch.float16, float("inf")),
+        (torch.float32, float("-inf")),
+        (torch.float8_e4m3fn, float("nan")),
+    ],
+)
+def test_nonfinite_bias_is_refused_before_replacing_the_meta_linear(dtype: torch.dtype, value: float) -> None:
+    model = torch.nn.Module()
+    model.proj = torch.nn.Linear(64, 128, device="meta")
+    bias = torch.zeros(128)
+    bias[-1] = value
+    sd = {**_zero_layer("proj"), "proj.bias": bias.to(dtype)}
+    payloads = pop_nvfp4_layers(sd)
+
+    with pytest.raises(ValueError, match="nvfp4 bias must be finite"):
+        install_nvfp4_layers(model, sd, payloads, torch.bfloat16)
+
+    assert isinstance(model.proj, torch.nn.Linear)
+
+
 def test_a_fused_layer_splits_on_whole_tile_rows_and_each_part_keeps_its_own_scales() -> None:
     sd = _nvfp4_tensors("fused", torch.full((256, 64), 2, dtype=torch.uint8), block_scale=1.0, global_scale=0.5)
     # One scale per tile row reads the same tiled as row by row, so each part's scale is known without the layout.
@@ -768,7 +759,7 @@ def test_the_transient_estimate_covers_what_the_per_forward_decode_allocates(dty
     torch.cuda.synchronize()
 
     measured = torch.cuda.memory_stats()["requested_bytes.all.peak"] - baseline
-    estimate = peak_dequant_transient_bytes(model, dtype)
+    estimate = model.proj.dequant_transient_bytes(dtype)
     assert weight.dtype is dtype
     assert 0.95 * estimate <= measured <= estimate
 

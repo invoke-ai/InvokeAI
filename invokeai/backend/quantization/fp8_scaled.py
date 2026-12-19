@@ -143,6 +143,7 @@ def load_safetensors_checkpoint(
     owned: bool = False,
     component: bool = False,
     mapped_storage_ids: set[int] | None = None,
+    metadata_out: dict[str, str] | None = None,
 ) -> dict[str, torch.Tensor]:
     """Load a single-file checkpoint with the backend :func:`safetensors_backend` picks for it.
 
@@ -157,6 +158,7 @@ def load_safetensors_checkpoint(
     for a separately cached selection: a partial dense selection uses ``pread`` so it cannot pin unrelated shard
     tensors, while a selection covering the full shard keeps ``mmap``. FP8 files use the backend selected for their
     quantized weights in either mode. ``mapped_storage_ids`` reports only mapped tensors read by this call.
+    ``metadata_out`` collects the file's header metadata without reopening the checkpoint.
 
     The loader base class requests admission for the checkpoint read before ``_load_model`` runs.
     """
@@ -175,6 +177,8 @@ def load_safetensors_checkpoint(
     if component and backend == "mmap" and len(names) != len(header):
         backend = "pread"
     with safe_open(str(path), framework="pt", device="cpu", backend=backend) as f:
+        if metadata_out is not None:
+            metadata_out.update(f.metadata() or {})
         tensors = {key: f.get_tensor(key) for key in names}
     if mapped_storage_ids is not None and backend == "mmap":
         mapped_storage_ids.update(tensor.untyped_storage().data_ptr() for tensor in tensors.values())

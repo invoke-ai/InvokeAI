@@ -57,11 +57,11 @@ from invokeai.backend.util.ram import state_dict_cast_bytes
 _H3_SUPPORTED_NOTE = "Only unquantized and Comfy 'int8_tensorwise' (int8/int8-convrot) single files are supported."
 
 
-def _reject_formats_declared_in_the_header(model_path: Path, what: str, logger: Any) -> None:
+def _reject_formats_declared_in_the_header(model_path: Path, what: str, logger: Any) -> dict[str, dict[str, Any]]:
     """H3's gate: only ``int8_tensorwise`` may be declared (see the shared guard for the rules)."""
     from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT
 
-    reject_formats_declared_in_the_header(model_path, what, logger, {INT8_TENSORWISE_FORMAT}, _H3_SUPPORTED_NOTE)
+    return reject_formats_declared_in_the_header(model_path, what, logger, {INT8_TENSORWISE_FORMAT}, _H3_SUPPORTED_NOTE)
 
 
 def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> None:
@@ -267,10 +267,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_utils import (
             convert_minimax_h3_checkpoint_to_diffusers,
         )
-        from invokeai.backend.quantization.int8_convrot import (
-            INT8_TENSORWISE_FORMAT,
-            swap_in_int8_linears,
-        )
+        from invokeai.backend.quantization.int8_convrot import swap_in_int8_linears
 
         model_path = Path(config.path)
 
@@ -278,11 +275,11 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         # the vendored attention classes); see contiguous_attention for the measurements.
         patch_minimax_h3_attention_contiguous_qkv()
 
-        _reject_formats_declared_in_the_header(model_path, "MiniMax H3 checkpoint", self._logger)
+        header_layers = _reject_formats_declared_in_the_header(model_path, "MiniMax H3 checkpoint", self._logger)
         sd = load_file(model_path)
         _reject_float8_weights(sd, "MiniMax H3 checkpoint", model_path)
         rope_freq_dim = sd["rope.inv_freq"].shape[0] if "rope.inv_freq" in sd else 16
-        sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd)
+        sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd, header_layers=header_layers)
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         additional_bytes = _pruned_cast_host_bytes(sd, config.pruned, source_tensors_mapped=True)
@@ -330,17 +327,6 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         # is what applies the scale-layout check and reads each marker's own `convrot_groupsize`
         # instead of assuming 256 -- a 64-wide repack derotated with a 256-wide Hadamard runs and
         # generates noise.
-        # Not redundant with `_reject_formats_declared_in_the_header`, though it looks it. The two
-        # read the same blob by different routes: the header check decodes raw file bytes, while
-        # `parse_comfy_quant_marker` goes through `tensor.numpy()`, which returns `{}` for a dtype
-        # numpy has no equivalent for -- bfloat16 and the float8s; int8, float16 and float32 all
-        # decode the same bytes fine. A marker stored as one of those therefore passes the gate and
-        # arrives here empty -- and an empty marker is not refused downstream, it is *defaulted*:
-        # `convrot` False and a 256-wide group, so a 64-wide repack is derotated with the wrong
-        # Hadamard and renders noise. Measured at correlation 0.14 to the true weight.
-        for module_name, marker in quant_markers.items():
-            if marker.get("format") != INT8_TENSORWISE_FORMAT:
-                raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
         swap_in_int8_linears(model, sd, quant_markers)
 
         model.load_state_dict(sd, strict=True, assign=True)
@@ -409,17 +395,14 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_utils import (
             convert_minimax_h3_text_encoder_checkpoint,
         )
-        from invokeai.backend.quantization.int8_convrot import (
-            INT8_TENSORWISE_FORMAT,
-            swap_in_int8_linears,
-        )
+        from invokeai.backend.quantization.int8_convrot import swap_in_int8_linears
 
         model_path = Path(config.path)
 
-        _reject_formats_declared_in_the_header(model_path, "MiniMax H3 text encoder", self._logger)
+        header_layers = _reject_formats_declared_in_the_header(model_path, "MiniMax H3 text encoder", self._logger)
         sd = load_file(model_path)
         _reject_float8_weights(sd, "MiniMax H3 text encoder", model_path)
-        sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd)
+        sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd, header_layers=header_layers)
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
@@ -456,17 +439,6 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
 
         # Shared helper, not a second copy: it applies the scale-layout check and reads each
         # marker's own `convrot_groupsize` rather than assuming 256.
-        # Not redundant with `_reject_formats_declared_in_the_header`, though it looks it. The two
-        # read the same blob by different routes: the header check decodes raw file bytes, while
-        # `parse_comfy_quant_marker` goes through `tensor.numpy()`, which returns `{}` for a dtype
-        # numpy has no equivalent for -- bfloat16 and the float8s; int8, float16 and float32 all
-        # decode the same bytes fine. A marker stored as one of those therefore passes the gate and
-        # arrives here empty -- and an empty marker is not refused downstream, it is *defaulted*:
-        # `convrot` False and a 256-wide group, so a 64-wide repack is derotated with the wrong
-        # Hadamard and renders noise. Measured at correlation 0.14 to the true weight.
-        for module_name, marker in quant_markers.items():
-            if marker.get("format") != INT8_TENSORWISE_FORMAT:
-                raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
         swap_in_int8_linears(model, sd, quant_markers)
 
         missing, unexpected = model.load_state_dict(sd, strict=False, assign=True)

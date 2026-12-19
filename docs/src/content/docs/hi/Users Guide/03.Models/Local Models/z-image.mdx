@@ -67,7 +67,7 @@ Starter models की सूची:
 लोड होने पर लगभग 4.4 GB) भी अलग starters के रूप में उपलब्ध हैं। Scaled-fp8 Qwen3 4B encoder फ़ाइल भी,
 जिस GPU में वह समा सके उस पर, memory में fp8 ही रहती है, लगभग 8.0 GB के बजाय लगभग 4.4 GB।
 
-NVFP4 build अपनी quantized layers को memory में packed रखता है और उन्हें तुरंत decode करता है, इसलिए उसे
+[NVFP4 build](/users-guide/models/model-format-support/#main-models) अपनी quantized layers को memory में packed रखता है और उन्हें डिफ़ॉल्ट रूप से ज़रूरत पड़ने पर decode करता है, इसलिए उसे
 full-precision transformer की लगभग एक-तिहाई memory चाहिए। int8 build भी अपनी int8 layers को वैसे ही रखता है, हर सपोर्टेड GPU पर
 लोड होने के बाद लगभग 6.2 GB, और [int8 Compute](/configuration/optimization/int8-compute/) उन्हें
 NVIDIA int8 tensor cores पर चला सकता है।

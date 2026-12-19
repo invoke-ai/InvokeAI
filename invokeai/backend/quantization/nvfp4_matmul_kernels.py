@@ -105,7 +105,7 @@ def _pack_activation_kernel(
 
 
 def fused_activation(
-    x: torch.Tensor, input_scale: torch.Tensor | None = None
+    x: torch.Tensor, input_scale: torch.Tensor | None = None, *, source_checked: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Pack contiguous CUDA ``[M, K]`` activations into ``(packed bytes, tiled scale grid, global scale)``.
 
@@ -137,8 +137,13 @@ def fused_activation(
     blocks_per_program = 16
     block_groups = triton.cdiv(blocks, blocks_per_program)
     with torch.no_grad(), torch.cuda.device(x.device):
-        minimum, maximum = torch.aminmax(x)
-        if input_scale is not None and not (torch.isfinite(minimum) & torch.isfinite(maximum)).item():
+        if input_scale is None or not source_checked:
+            minimum, maximum = torch.aminmax(x)
+        if (
+            input_scale is not None
+            and not source_checked
+            and not (torch.isfinite(minimum) & torch.isfinite(maximum)).item()
+        ):
             raise ValueError("nvfp4 activation values must be finite when using a static input_scale")
         if input_scale is None:
             from invokeai.backend.quantization.nvfp4 import _e4m3_values_on, _nvfp4_global_scale

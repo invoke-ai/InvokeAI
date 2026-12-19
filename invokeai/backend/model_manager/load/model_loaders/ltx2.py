@@ -80,6 +80,7 @@ from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import WrappedGGUFReader, gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
     INT8_TENSORWISE_FORMAT,
+    int8_precision_hints,
     reject_unmarked_int8_weights,
 )
 from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
@@ -690,17 +691,19 @@ class LTX2Gemma4EncoderModel(ModelLoader):
         what = "LTX-2 Gemma-4 encoder"
         model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
 
-        reject_formats_declared_in_the_header(
+        layers = reject_formats_declared_in_the_header(
             weight_path, what, self._logger, {INT8_TENSORWISE_FORMAT}, _ENCODER_SUPPORTED_NOTE
         )
         sd = load_file(weight_path)
         reject_float8_weights(sd, what, weight_path, _ENCODER_SUPPORTED_NOTE)
 
         _normalize_gemma4_tower_keys(sd)
+        hints = int8_precision_hints(layers)
+        _normalize_gemma4_tower_keys(hints)
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="LTX-2 Gemma-4",
-            header_layers={},
+            header_layers=hints,
             int8_in_header=False,
             int8=True,
             accept_int4=False,

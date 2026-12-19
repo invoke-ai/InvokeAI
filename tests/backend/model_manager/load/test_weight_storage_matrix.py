@@ -103,7 +103,7 @@ def test_each_storage_token_keeps_its_installed_representation_for_all_compute_s
     decode_calls = {"fp8": 0, "int8": 0, "nvfp4": 0}
     original_scaled_mm = torch._scaled_mm
     original_int8_linear = int8_convrot.int8_linear
-    original_nvfp4_linear = nvfp4.nvfp4_native_linear
+    original_nvfp4_mm = nvfp4_matmul._scaled_mm
     original_generated_decode = custom_linear.dequantize_generated_fp8_weight
 
     def count_scaled_mm(*args, **kwargs):
@@ -114,9 +114,9 @@ def test_each_storage_token_keeps_its_installed_representation_for_all_compute_s
         native_calls["int8"] += 1
         return original_int8_linear(*args, **kwargs)
 
-    def count_nvfp4_linear(*args, **kwargs):
+    def count_nvfp4_mm(*args, **kwargs):
         native_calls["nvfp4"] += 1
-        return original_nvfp4_linear(*args, **kwargs)
+        return original_nvfp4_mm(*args, **kwargs)
 
     def count_generated_decode(*args, **kwargs):
         decode_calls["fp8"] += 1
@@ -124,7 +124,7 @@ def test_each_storage_token_keeps_its_installed_representation_for_all_compute_s
 
     monkeypatch.setattr(torch, "_scaled_mm", count_scaled_mm)
     monkeypatch.setattr(int8_convrot, "int8_linear", count_int8_linear)
-    monkeypatch.setattr(nvfp4, "nvfp4_native_linear", count_nvfp4_linear)
+    monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", count_nvfp4_mm)
     monkeypatch.setattr(custom_linear, "dequantize_generated_fp8_weight", count_generated_decode)
 
     try:

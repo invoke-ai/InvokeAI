@@ -39,7 +39,7 @@ LoRA) hineinpasst. Für weniger VRAM verwenden Sie einen kleineren Transformer-B
 
 | Transformer-Build                        | Transformer-Größe | Hinweise                                                                            |
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| NVFP4 (Starter-Modell)                   | ≈ 7,2 GiB        | bleibt gepackt, wird auf jeder GPU schichtweise entpackt                             |
+| [NVFP4 (Starter-Modell)](/users-guide/models/model-format-support/#main-models) | ≈ 7,2 GiB | bleibt gepackt, standardmäßig schichtweise entpackt |
 | GGUF Q4_K_M (Starter-Modell)             | ≈ 7 GB           | bleibt gepackt, wird schichtweise entpackt                                           |
 | GGUF Q8_0 (Starter-Modell)               | ≈ 13 GB          | nahezu volle Qualität                                                                |
 | int8 (`int8_convrot`, Starter-Modell)    | ≈ 12,6 GiB       | bleibt auf jedem Gerät int8, keine FP8-Einstellung nötig                             |

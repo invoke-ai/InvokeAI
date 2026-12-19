@@ -30,7 +30,9 @@ _RESIDUAL_BYTES_PER_ELEMENT: Final = torch.float32.itemsize
 
 def transient_bytes(module: torch.nn.Module, dtype: torch.dtype) -> int:
     """The dequantization and fp8 cast transients of one leaf layer's forward."""
-    return peak_dequant_transient_bytes(module, dtype) + peak_fp8_cast_transient_bytes(module, dtype)
+    return peak_dequant_transient_bytes(module, dtype, include_streamed_weights=False) + peak_fp8_cast_transient_bytes(
+        module, dtype
+    )
 
 
 def sidecar_residual_bytes(
@@ -71,7 +73,12 @@ def sidecar_residual_bytes(
         weight = getattr(module, "weight", None)
         if not isinstance(weight, torch.Tensor):
             continue
-        transient = transient_bytes(module, dtype)
+        # Weight-reading patches decode again after the base forward has released its native workspace.
+        transient = (
+            module.dequant_transient_bytes(dtype)
+            if isinstance(module, DequantizingLinear)
+            else transient_bytes(module, dtype)
+        )
         if weights_resident and not transient:
             # A resident dense layer is patched directly: its weight changes once, not per forward.
             continue

@@ -97,7 +97,7 @@ sizes के लिए यह फिर से नहीं करनी पड�
 | Layer | क्यों |
 | --- | --- |
 | Convrot के बिना quantize किए गए | Rotation के बिना, एक outlier channel पूरे token का scale तय कर देता है, और यहीं per-token quantization सबसे ज़्यादा नुकसान करता है। ऐसा कोई build मापा नहीं गया है। |
-| Checkpoint द्वारा full precision के रूप में चिह्नित (`full_precision_matrix_mult`) | Model के लेखक ने इसे संवेदनशील के रूप में चिह्नित किया है। |
+| Checkpoint द्वारा full precision के रूप में चिह्नित (`full_precision_matrix_mult`) | Layer marker या checkpoint header में से किसी में भी `true` हो तो उसे प्राथमिकता मिलती है। `fp8_compute_full_precision_hints` केवल FP8 पर लागू होता है। |
 | 256 के अलावा किसी और आकार के groups में rotated | Kernels 256 के लिए बने हैं, जिसका उपयोग हर प्रकाशित build करता है। |
 | FP32 में चलने वाले | Kernels सिर्फ़ BF16 और FP16 में चलते हैं। |
 

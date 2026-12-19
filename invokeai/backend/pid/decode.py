@@ -328,7 +328,9 @@ def required_pid_net_shapes(
     return MappingProxyType({k: tuple(v.shape) for k, v in net.state_dict().items()})
 
 
-def load_pid_decoder(state_dict: dict[Any, Tensor], backbone: BaseModelType) -> PidNet:
+def load_pid_decoder(
+    state_dict: dict[Any, Tensor], backbone: BaseModelType, *, header_layers: Mapping[str, Any] | None = None
+) -> PidNet:
     """Instantiate a PidNet for *backbone* and populate it with *state_dict*.
 
     The state dict is expected to be the model-manager loader's output, i.e.
@@ -362,7 +364,7 @@ def load_pid_decoder(state_dict: dict[Any, Tensor], backbone: BaseModelType) -> 
     # whose `weight`/`weight_scale` buffers the load below fills with the stored tensors, so the contract's keys
     # still match; the markers are taken out of *state_dict*. The dense tensors reach the float32 parameters
     # through `load_state_dict`'s own copy.
-    int8_markers = extract_int8_convrot_markers(state_dict)
+    int8_markers = extract_int8_convrot_markers(state_dict, header_layers=header_layers, allow_header_only=False)
     reject_unmarked_int8_weights(state_dict, int8_markers, "PiD")
     # Outside the branch, like the check above it and for the same reason. A scale from another
     # scheme would have its weight copied into a float32 parameter unscaled -- off by

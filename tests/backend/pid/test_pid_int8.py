@@ -9,10 +9,14 @@ the 4x4 seed), then symmetric per-row int8 — rather than with the code under t
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs.pid_decoder import PiDDecoder_Checkpoint_FLUX_Config
+from invokeai.backend.model_manager.load.model_loaders.pid_decoder import PiDDecoderLoader
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.pid import decode as pid_decode_module
 from invokeai.backend.pid._src.networks.pid_net import PidNet
@@ -124,6 +128,28 @@ def test_an_int8_checkpoint_keeps_its_block_linears_int8_and_decodes_like_the_de
     torch.testing.assert_close(_forward(net), _forward(reference))
 
 
+def test_pid_loader_honors_the_header_precision_hint_only_on_the_named_layer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _tiny_net()
+    state_dict, _ = _int8_checkpoint(source)
+    hinted, other, *_ = _quantized_layers(source)
+    layers = {f"net.{hinted}": {"format": "int8_tensorwise", "full_precision_matrix_mult": True}}
+    path = tmp_path / "pid.safetensors"
+    save_file(
+        {f"net.{key}": value for key, value in state_dict.items()},
+        path,
+        metadata={"_quantization_metadata": json.dumps({"layers": layers})},
+    )
+    monkeypatch.setattr(pid_decode_module, "build_pid_net", lambda backbone, version: _tiny_net())
+    config = PiDDecoder_Checkpoint_FLUX_Config.model_construct(path=str(path), name=path.name)
+
+    net = object.__new__(PiDDecoderLoader)._load_model(config)
+
+    assert net.get_submodule(hinted).full_precision_matmul
+    assert not net.get_submodule(other).full_precision_matmul
+
+
 def test_a_purely_scaled_fp8_checkpoint_is_refused_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """The same check, on a file with no int8 marker anywhere.
 
@@ -167,14 +193,19 @@ def test_a_scale_from_another_scheme_is_refused_rather_than_loaded_unscaled(
 
 def test_an_int8_weight_no_marker_claims_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """Loaded as the float parameter it replaces, the raw codes would decode noise without any error — including
-    when no marker at all is left to put the loader on its int8 path."""
+    when the header alone names the quantization."""
     torch.manual_seed(0)
     state_dict, _ = _int8_checkpoint(_tiny_net())
+    header_layers = {
+        k.removesuffix(".comfy_quant"): json.loads(bytes(v))
+        for k, v in state_dict.items()
+        if k.endswith(".comfy_quant")
+    }
     state_dict = {k: v for k, v in state_dict.items() if not k.endswith((".comfy_quant", ".weight_scale"))}
     monkeypatch.setattr(pid_decode_module, "build_pid_net", lambda backbone, version: _tiny_net())
 
     with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
-        load_pid_decoder(state_dict, BaseModelType.Flux)
+        load_pid_decoder(state_dict, BaseModelType.Flux, header_layers=header_layers)
 
 
 def test_the_working_memory_estimate_reserves_the_int8_dequant_transient_on_top() -> None:

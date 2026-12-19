@@ -42,7 +42,7 @@ from tests.backend.model_manager.load.ltx2_transformer_fixture import (
     tiny_transformer_checkpoint,
 )
 from tests.fixtures.loader_seams import Seam, admission_cache, prepare
-from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 
 COMPUTE_DTYPE = torch.bfloat16
 
@@ -541,6 +541,7 @@ def gemma_folder(request, tmp_path: Path) -> SimpleNamespace:
 
     torch.manual_seed(0)
     config = _tiny_gemma4_config()
+    config.intermediate_size = 256  # A rotated down projection eligible for INT8 compute without the hint.
     model = Gemma4TextModel(config)
     config_dict = {
         **config.to_dict(),
@@ -550,18 +551,19 @@ def gemma_folder(request, tmp_path: Path) -> SimpleNamespace:
     (tmp_path / "config.json").write_text(json.dumps(config_dict))
     prefix = request.param
     sd = {f"{prefix}{k}": v.detach().clone() for k, v in model.state_dict().items()}
-    key = f"{prefix}layers.0.mlp.down_proj.weight"
-    dense = sd[key]
-    scale = dense.abs().amax(dim=1, keepdim=True) / 127.0
-    sd[key] = torch.round(dense / scale).clamp(-127, 127).to(torch.int8)
-    sd[f"{prefix}layers.0.mlp.down_proj.weight_scale"] = scale.float()
-    sd[f"{prefix}layers.0.mlp.down_proj.comfy_quant"] = comfy_quant_marker(
-        {"format": "int8_tensorwise", "convrot": False}
+    layer = f"{prefix}layers.0.mlp.down_proj"
+    payload = quantize_convrot(sd[f"{layer}.weight"])
+    sd[f"{layer}.weight"], sd[f"{layer}.weight_scale"] = payload.codes, payload.scale
+    sd[f"{layer}.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": True, "full_precision_matrix_mult": False}
     )
+    header = {"layers": {layer: {"full_precision_matrix_mult": True}}}
     sd["hf_asset__video_aggregate_embed.weight"] = torch.zeros(4, 4)
     sd["model.vision_tower.patch_embedding.weight"] = torch.zeros(4, 4)
     sd["lm_head.weight"] = torch.zeros(128, 32)
-    safetensors.torch.save_file(sd, tmp_path / "te.safetensors")
+    safetensors.torch.save_file(
+        sd, tmp_path / "te.safetensors", metadata={"_quantization_metadata": json.dumps(header)}
+    )
     return SimpleNamespace(root=tmp_path, reference=model)
 
 
@@ -577,7 +579,9 @@ def test_the_text_tower_loads_from_the_file_with_its_int8_layer_packed(monkeypat
 
     model = loader._load_model(config, SubModelType.TextEncoder)
 
-    assert isinstance(model.layers[0].mlp.down_proj, Int8ConvrotLinear)
+    layer = model.layers[0].mlp.down_proj
+    assert isinstance(layer, Int8ConvrotLinear) and layer.convrot
+    assert layer.full_precision_matmul and not layer.int8_matmul_eligible
     assert not any(p.is_meta for p in model.parameters())
     assert reserved, "cache room is reserved for the tower"
     ids = torch.tensor([[2, 5, 9, 1]])

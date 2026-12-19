@@ -65,6 +65,13 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
   instalarlos. Ideogram 4 rechaza las exportaciones de torchao que reconoce; una que además cuantizó las proyecciones por las que se reconoce
   Ideogram 4 no se instala como Ideogram 4 en absoluto. Los demás formatos de pocos bits de ComfyUI (`w4a8`, `w6a8`, SVDQuant)
   no son compatibles; Krea-2, Qwen-Image y Wan 2.2 los rechazan al instalarlos.
+- Un archivo **NVFP4** puede instalarse y fallar al cargar incluso con el cómputo nativo desactivado. Cada capa
+  necesita un escalar FP32 positivo y finito (`weight_scale_2`) y escalas de bloque E4M3FN finitas y no negativas
+  (`weight_scale`). La escala de activación opcional (`input_scale` o `scale_input`) debe ser un escalar de coma
+  flotante positivo y finito. Si aparecen ambos nombres, sus valores deben coincidir. Usa un checkpoint intacto
+  si el error indica que una capa tiene escalas incorrectas o formatos contradictorios.
+- En **INT8 y NVFP4**, `full_precision_matrix_mult` debe ser un booleano. Si la marca de la capa o la cabecera del
+  checkpoint lo establece en `true`, InvokeAI decodifica la capa incluso con el cómputo nativo activado.
 - **GGUF** abarca los tipos de llama.cpp (de Q4_0 a Q8_0, las K-quants, BF16). Los archivos `Q8_CR` (int8) y
   `Q4_CR` (int4) de ComfyUI-GGUF solo se cargan para Krea-2; para cualquier otro modelo compatible con GGUF la instalación falla, igual que
   con los archivos `Q4_CR` del tipo W4A16 retirado de ComfyUI-GGUF.

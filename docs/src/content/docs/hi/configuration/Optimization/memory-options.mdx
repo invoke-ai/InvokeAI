@@ -73,9 +73,8 @@ int8 builds हर device पर memory में int8 रहते हैं, �
 full precision की 0.75–0.97× speed पर। चालू करने को कुछ नहीं।
 </MemoryOption>
 <MemoryOption id="already-quantized" title="आपका model पहले से quantized है">
-हर device पर GGUF, SDNQ और nvfp4 फ़ाइलें, और NVIDIA और AMD GPUs पर NF4, memory में packed रहती हैं और layer दर layer
-unpack होती हैं, इसलिए अलग से चालू करने को कुछ नहीं: FP8 Storage उन पर लागू नहीं होता। GPU पर, अगर वे नहीं आते, तो Low-VRAM mode
-फिर भी उन्हें stream करता है।
+GGUF, SDNQ और NVFP4 weights हर device पर और NF4 weights NVIDIA व AMD GPUs पर packed रहते हैं।
+डिफ़ॉल्ट रूप से InvokeAI इन्हें हर layer के लिए unpack करता है। GPU पर न समाने वाले weights को Low-VRAM mode अब भी stream करता है।
 </MemoryOption>
 <MemoryOption id="quantized-build" title="Model के छोटे build पर विचार करें">
 12GB या उससे कम वाले GPU पर full-precision model के साथ, या Apple silicon या CPU पर: FLUX-श्रेणी के model को उससे कहीं
@@ -116,7 +115,7 @@ RAM में।
 | fp8, scaled fp8 | 8 | लगभग आधा, FP8 Storage के साथ (इंस्टॉल के बाद चालू) | हाँ | Per layer unpack; RTX 40 और नए पर [FP8 Compute](/configuration/optimization/fp8-compute/) के साथ तेज़ | हर device; CPU और Apple silicon पर BF16 में unpack | हाँ; FP8 Compute के साथ सिर्फ़ पूरी तरह VRAM में होने पर |
 | MXFP8 | 8.25 | पूरा size: लोड पर unpack | हाँ | Baseline | हर device | हाँ |
 | int8 (`int8_convrot`) | 8 | लगभग आधा | हाँ | 0.75–0.97×; RTX 30 और नए पर [int8 Compute](/configuration/optimization/int8-compute/) के साथ 1.3–2× | हर device | हाँ |
-| nvfp4 | 4.5 | लगभग 28% | हाँ | Per layer unpack; कोई FP4 गणना नहीं | हर device | हाँ |
+| nvfp4 | 4.5 | लगभग 28% | हाँ | डिफ़ॉल्ट रूप से हर layer के लिए unpack होते हैं। समर्थित सिस्टम पर [native NVFP4](/configuration/optimization/nvfp4-compute/) वैकल्पिक है। | हर device | डिफ़ॉल्ट रूप से हाँ। Native compute के साथ batch समान रखें। |
 | GGUF | 4.5 (Q4_K) से 8.5 (Q8_0) | लगभग 28–53% | हाँ | Per layer unpack | हर device | हाँ |
 | [SDNQ](/configuration/optimization/sdnq-quantization/) | 4–5, साथ में SVD correction | लगभग एक-तिहाई | हाँ | Per layer unpack | हर device | हाँ |
 | NF4 (bitsandbytes) | 4, साथ में block scales | लगभग 28% | हाँ, DoRA को छोड़कर | Per layer unpack | NVIDIA और AMD GPUs; macOS नहीं; Intel GPUs और CPU पर परीक्षण नहीं हुआ | हाँ |

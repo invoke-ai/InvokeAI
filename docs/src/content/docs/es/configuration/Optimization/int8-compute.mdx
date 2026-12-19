@@ -97,7 +97,7 @@ tamaños del mismo grupo no vuelven a pagarlo.
 | Capa | Por qué |
 | --- | --- |
 | Cuantizada sin convrot | Sin la rotación, un único canal atípico establece la escala de todo un token, que es donde la cuantización por token pierde más. No se ha medido ninguna versión así. |
-| Marcada como de precisión completa por el checkpoint (`full_precision_matrix_mult`) | El autor del modelo la marcó como sensible. |
+| Marcada como de precisión completa por el checkpoint (`full_precision_matrix_mult`) | El valor `true` en la marca de la capa o en la cabecera del checkpoint tiene prioridad. El ajuste `fp8_compute_full_precision_hints` solo se aplica a FP8. |
 | Rotada en grupos distintos de 256 | Los kernels están hechos para 256, que es lo que usan todas las versiones publicadas. |
 | Ejecutándose en FP32 | Los kernels solo funcionan en BF16 y FP16. |
 

@@ -1,7 +1,7 @@
 ---
 title: NVFP4-Berechnung
 description: Unterstützte NVFP4-Schichten mit nativer FP4-Matrixmultiplikation ausführen, wenn qualifizierte Hardware verfügbar ist.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 8
 ---
@@ -15,26 +15,53 @@ Die Einstellung konvertiert keine dichten Gewichte und ändert nicht die Auswahl
 nvfp4_compute: true
 ```
 
-Ist der native Pfad nicht verfügbar oder eine Schicht nicht geeignet, dekodiert InvokeAI die gepackten Gewichte für
-den normalen Berechnungspfad. Die gepackte Darstellung bleibt installiert. Eine erfolgreiche Software- oder
-Geräteprüfung garantiert keine höhere Leistung. Native NVFP4-Arithmetik kann Ergebnisse gegenüber der dekodierten
-Ausführung bei gleichem Seed ändern.
+Für gepackte NVFP4-Gewichte mit BF16-Berechnung lass `nvfp4_compute: false` eingestellt und verwende BF16-Eingaben.
+InvokeAI dekodiert jede Schicht für den jeweiligen Aufruf und gibt die temporären Gewichte danach frei. FP16- und
+FP32-Eingaben behalten ihre jeweilige Präzision. Um nach einem Test zur Dekodierung zurückzukehren, setze den
+Schalter auf `false` und starte InvokeAI neu. Native Berechnung kann Bilder bei gleichem Seed verändern.
 
 ## Voraussetzungen für native Ausführung
 
-Native Ausführung ist derzeit auf BF16-Eingaben auf einem NVIDIA-CUDA-Gerät mit Compute Capability 10.0 oder höher, PyTorch 2.14.1 oder neuer und einen Prozess mit genau einem sichtbaren CUDA-Gerät beschränkt. Das Windows-Profil RTX Spark N1X ist eine eng begrenzte Ausnahme, qualifiziert mit PyTorch 2.14.0+cu134 und CUDA 13.4. Andere CUDA-Datentypen, ROCm, CPU, Apple- und Intel-Geräte, ältere Builds sowie Multi-GPU-Prozesse verwenden dekodierte Ausführung. Zusätzlich führt InvokeAI vor nativen Aufrufen eine kleine echte Matmul-Probe für jeden geeigneten Build, jedes Gerät und jeden Datentyp aus.
+InvokeAI versucht die native Multiplikation nur bei BF16-Inferenz im CUDA-Standardstream mit genau einer sichtbaren
+GPU und einer der folgenden exakten Konfigurationen.
 
-Der native Pfad unterstützt partielles Laden. Befindet sich ein gepacktes Gewicht noch im Systemspeicher, werden dessen gepackte Daten und Skalen für den Aufruf auf das CUDA-Gerät der Eingabe kopiert, ohne sie zuvor auf dem Host zu erweitern. Eine Schicht, die eine Eignungsprüfung nicht besteht oder einen behebbaren nativen Startfehler hat, dekodiert ihr Gewicht für diesen Forward und fährt mit der ursprünglichen Eingabe fort. Das gepackte Gewicht bleibt installiert. Speicherfehler, Abbruch, beschädigte Eingaben und fatale Gerätefehler werden weitergegeben, statt dieselbe Operation erneut über den Dekodierpfad auszuführen.
+| System | GPU | PyTorch | CUDA | NVIDIA-Treiber |
+| --- | --- | --- | --- | --- |
+| Linux aarch64 | NVIDIA GB10 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Windows ARM64 | NVIDIA RTX Spark N1X | `2.14.0+cu134` | 13.4 | 621.47 |
 
-Das Packen der Aktivierungen nutzt die eager Implementierung als Korrektheitsreferenz. Ein fusionierter Triton-Packer ist nur für die qualifizierten Softwareprofile Linux GB10 und Windows N1X aktiviert; andere Profile verwenden eager Packing. Native Matmul- und Fused-Packer-Qualifizierung sind getrennt und garantieren für sich keinen End-to-End-Leistungsgewinn.
+Bei anderen Konfigurationen, ungeeigneten Layouts oder zu hohem Speicherbedarf für die Prüfung dekodiert
+InvokeAI die Gewichte. Die Markierung `full_precision_matrix_mult` im
+Checkpoint erzwingt für die jeweilige Schicht immer die Dekodierung, auch bei `fp8_compute_full_precision_hints: false`.
+
+Partielles Laden ändert die native Berechnung nicht. InvokeAI überträgt bei Bedarf gepackte Gewichte und Skalen
+aus dem RAM und verwendet dieselbe Aktivierungsskala und dieselben Zeilengruppen wie bei Gewichten auf der GPU.
+
+## Erste Nutzung und Fehlerbehandlung
+
+InvokeAI testet eine kleine Multiplikation auf der GPU. Für jede neue Kombination aus Form, Layout und Packverfahren
+prüft es dann Stichproben des ersten echten Ergebnisses anhand einer unabhängigen Berechnung. Diese Prüfung und die
+optionale Triton-Kompilierung können bei einer neuen Größe die erste Generierung verzögern. Achte im Protokoll auf
+`Native NVFP4 scaled_mm is active`. Die Schichtzahl beim Laden oder ein erfolgreicher GPU-Test allein belegen
+weder die native Ausführung noch einen Geschwindigkeitsvorteil.
+
+- Scheitert der GPU-Test vorübergehend, wiederholt ihn InvokeAI erst beim nächsten Laden des Modells. Bei
+  nicht unterstützten Formen und unsicheren Skalenprodukten dekodiert es die Gewichte nur für die betroffenen Eingaben.
+- Besteht der optionale Triton-Packer für Aktivierungen eine Prüfung nicht, verwirft InvokeAI das Teilergebnis und
+  wiederholt die gesamte Schicht mit dem Standard-Packer von PyTorch.
+- Bei einem Prüffehler der nativen Multiplikation oder einem bekannten behebbaren Backend-Fehler warnt InvokeAI
+  einmal, deaktiviert die native NVFP4-Multiplikation auf dieser GPU bis zum Neustart und berechnet die Schicht
+  aus der ursprünglichen Eingabe mit dekodierten Gewichten neu. Andere Formate bleiben verfügbar.
+- Speichermangel, Abbruch, ungültige Daten, fatale GPU-Fehler und unerwartete Fehler stoppen die Ausführung.
 
 ## Skalen, Adapter und Batches
 
-Fehlt eine verwendbare kalibrierte Aktivierungsskala, leitet InvokeAI sie aus dem Maximum der gesamten logischen Eingabe einschließlich aller Batch-Beispiele ab. Eine Änderung benachbarter Beispiele kann dadurch die Quantisierung eines anderen Beispiels verändern. Liefert ein Checkpoint einen gültigen kalibrierten Skalar, verwendet native Ausführung diese feste Skala statt sie aus der aktuellen Eingabe abzuleiten. Fehlende, Platzhalter-, nicht skalare oder ungültige Kalibrierwerte führen zu dynamischer Skalierung.
+Für Gewichte, die InvokeAI in NVFP4 umwandelt, bestimmt der größte Absolutwert der gesamten Eingabe die dynamische
+Aktivierungsskala. Ein anderes Beispiel im Batch kann daher dein Bild verändern. Unterstützte Checkpoints können
+eine feste kalibrierte Skala vorgeben. Fehlt die Skala oder enthält sie den Platzhalter `1.0`, gilt dynamische
+Skalierung. Ungültige oder widersprüchliche [Checkpoint-Metadaten](/users-guide/models/model-format-support/#main-models)
+verhindern das Laden.
 
 Eine kalibrierte Skala entspricht den Kalibrierungseingaben des Produzenten. Eine LoRA oder ein anderer früher im Modell angewendeter Adapter kann die Aktivierungen verändern, während die Skala fest bleibt. Das kann Clipping erhöhen und die Bildqualität ändern. Die Skala passt sich nicht an den Adapter an. Vergleiche Prompt und Seed mit und ohne jeden Adapter und prüfe Clipping sowie Bildqualität. Adapter bleiben in der Compute-Präzision und sind nicht Teil der gepackten Gewichte.
 
-Die dokumentierte native Qualifizierung umfasst Linux GB10 mit PyTorch 2.14.1 und CUDA 13.0 sowie eine begrenzte
-Qualifizierung auf Windows N1X mit PyTorch 2.14.0 und CUDA 13.4. Dies sind begrenzte Prüfungen und keine umfassenden
-Durchsatzmessungen. Andere Geräte und Konfigurationen sind nicht verifiziert. Speicheroptionen und Loader-Abdeckung
-stehen unter [Weight Storage](/configuration/optimization/fp8-storage/).
+Speicheroptionen und unterstützte Loader findest du unter [Weight Storage](/configuration/optimization/fp8-storage/).
