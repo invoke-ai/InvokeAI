@@ -370,6 +370,73 @@ describe('durable project persistence', () => {
     expect(api.updateProject).not.toHaveBeenCalled();
   });
 
+  it('loads open projects concurrently and keeps their session order', async () => {
+    const api = createApi();
+    const projects = [createDraftProject([]), createDraftProject([]), createDraftProject([])];
+    for (const project of projects) {
+      api.records.set(project.id, toRecord(project));
+    }
+    vi.mocked(api.loadSession).mockResolvedValue({
+      account: createInitialWorkbenchState().account,
+      activeProjectId: projects[0]!.id,
+      openProjectIds: projects.map((project) => project.id),
+    });
+    const releases: Array<() => void> = [];
+    const read = vi.mocked(api.getProject).getMockImplementation()!;
+    vi.mocked(api.getProject).mockImplementation(
+      (projectId, signal) =>
+        new Promise((resolve, reject) => {
+          releases.push(() => void read(projectId, signal).then(resolve, reject));
+        })
+    );
+    const loading = createService(captureAccountScope(), api).loadWorkbench();
+
+    await vi.waitFor(() => expect(releases).toHaveLength(3));
+    for (const release of releases.reverse()) {
+      release();
+    }
+    const loaded = await loading;
+
+    expect(loaded.state.projects.map((project) => project.id)).toEqual(projects.map((project) => project.id));
+  });
+
+  it('bounds overlapping retarget reads when restoring a session from a previous editor', async () => {
+    const api = createApi();
+    const projects = Array.from({ length: 12 }, () => createDraftProject([]));
+    for (const project of projects) {
+      api.records.set(project.id, toRecord(project));
+    }
+    vi.mocked(api.loadSession).mockResolvedValue({
+      account: createInitialWorkbenchState().account,
+      activeProjectId: projects[0]!.id,
+      editorSessionId: 'older-editor',
+      openProjectIds: projects.map((project) => project.id),
+    });
+    const backingStore = createMemoryProjectDraftStore();
+    let activeReads = 0;
+    let peakReads = 0;
+    const draftStore: ProjectDraftStore = {
+      ...backingStore,
+      get: async (projectId, editorSessionId) => {
+        if (editorSessionId !== 'older-editor') {
+          return backingStore.get(projectId, editorSessionId);
+        }
+        activeReads += 1;
+        peakReads = Math.max(peakReads, activeReads);
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1);
+        });
+        activeReads -= 1;
+        return backingStore.get(projectId, editorSessionId);
+      },
+    };
+
+    const loaded = await createService(captureAccountScope(), api, draftStore).loadWorkbench();
+
+    expect(peakReads).toBe(4);
+    expect(loaded.state.projects.map((project) => project.id)).toEqual(projects.map((project) => project.id));
+  });
+
   it('activates a requested new project and restores it after saving and reloading', async () => {
     const owner = captureAccountScope();
     const api = createApi();

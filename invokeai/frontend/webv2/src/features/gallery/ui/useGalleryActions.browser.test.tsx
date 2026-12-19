@@ -209,7 +209,6 @@ const adapter: GalleryUiAdapter = {
     updateSettings,
   },
   galleryValues: resolvedValues(),
-  generateValues: {},
   getItemLabel: () => Promise.resolve(null),
   getProjectGalleryValues: (projectId: string) => {
     const values = mocks.projectGalleryValues(projectId);

@@ -544,7 +544,7 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
                 qwen3vl_visual_tower_files(encoder_path),
                 AutoConfig.from_pretrained(encoder_path, local_files_only=True).vision_config,
                 self._decision(config, submodel_type).dtype,
-                reserve=self._ram_cache.make_room,
+                reserve=self._ram_cache.memory_manager.admit_construction,
             )
 
         load_class = self.get_hf_load_class(model_path, submodel_type)
@@ -596,6 +596,7 @@ class Krea2CheckpointModel(ModelLoader):
     build, whose layers the header names too, stays packed as `NVFP4Linear`.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -645,7 +646,7 @@ class Krea2CheckpointModel(ModelLoader):
             nvfp4=True,
             scaled_fp8=True,
             convert=_native_conversion(self._logger) if _is_native_krea2_format(sd) else None,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         with accelerate.init_empty_weights():
@@ -671,7 +672,7 @@ class Krea2CheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=self._logger,
@@ -879,7 +880,7 @@ class Qwen3VLEncoderLoader(ModelLoader):
                     qwen3vl_visual_tower_files(text_encoder_path),
                     AutoConfig.from_pretrained(text_encoder_path, local_files_only=True).vision_config,
                     TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device()),
-                    reserve=self._ram_cache.make_room,
+                    reserve=self._ram_cache.memory_manager.admit_construction,
                 )
             case SubModelType.TextEncoder:
                 target_device = TorchDevice.choose_torch_device()
@@ -1048,11 +1049,11 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             [model_path],
             self._load_te_config(config).vision_config,
             TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device()),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
     def _load_text_encoder(self, config: Qwen3VLEncoder_Checkpoint_Config) -> AnyModel:
-        return self.load_language_model(config, reserve=self._ram_cache.make_room)
+        return self.load_language_model(config, reserve=self._ram_cache.memory_manager.admit_construction)
 
     def load_language_model(
         self,
@@ -1064,7 +1065,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
 
         The encoder and the Text LLM view of the same file (`TextLLMQwen3VLLoader`) both load through here, so every
         quantization decodes alike for both. `reserve` is asked for room before anything widens: the encoder passes
-        the cache's `make_room`; the Text LLM view adds the LM head it widens afterwards.
+        the memory manager's `admit_construction`; the Text LLM view adds the LM head it widens afterwards.
 
         Where the weights run, whether fp8 stays packed and the compute dtype all come from this loader's load
         decision (`_decision`), so a caller that serves the file another way gets the same answers by giving the

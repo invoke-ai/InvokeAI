@@ -1,3 +1,3 @@
-/** The generation size limits every model and the Canvas share; a leaf so provider policy can read them too. */
+/** The size limits generation shares; a leaf so provider policy can read them too. An architecture raises its own maximum through the served `max_dimension`; this is the cap everywhere else. */
 export const MIN_DIMENSION = 64;
-export const MAX_DIMENSION = 4096;
+export const DEFAULT_MAX_DIMENSION = 4096;

@@ -22,11 +22,11 @@ import { intersect, isEmpty, roundOut, transformBounds, union } from '@workbench
 import type { DerivedSurfaceCache } from './derivedSurfaceCache';
 import type { GroupCompositeScope, GroupSurfaceContent } from './groupCompositeScopes';
 import type { LayerCacheEntry, LayerCacheStore } from './layerCache';
-import type { RasterBackend, RasterSurface } from './raster';
 
 import { renderControlTransparency } from './controlTransparency';
 import { collectCompositedGroups, planGroupCompositeScopes } from './groupCompositeScopes';
 import { colorizeMask } from './maskFill';
+import { cachedPattern, type RasterBackend, type RasterSurface } from './raster';
 
 export const CHECKERBOARD_SQUARE_PX = 8;
 
@@ -88,6 +88,8 @@ export interface CompositeOptions {
    */
   adjustedSurface?: ((layer: CanvasLayerContract, entry: LayerCacheEntry) => RasterSurface | null) | null;
   derivedSurfaces?: DerivedSurfaceCache | null;
+  /** Surface-local {@link LayerCacheStore.damageSince}; without it a changed source rebuilds its derived surfaces. */
+  damageSince?: ((layerId: string, version: number) => Rect | null) | null;
   /** Layer-local, composed with the layer transform. */
   floatingSelection?: { layerId: string; surface: RasterSurface; rect: Rect; matrix: Mat2d } | null;
   /** Suppressed under isolation. */
@@ -153,7 +155,7 @@ export interface CompositePreparation {
   readonly bounds?: readonly (Rect | null)[];
 }
 
-const effectiveMatrix = (leaf: SemanticLeaf, overrides: TransformOverrides | null | undefined): Mat2d => {
+export const effectiveMatrix = (leaf: SemanticLeaf, overrides: TransformOverrides | null | undefined): Mat2d => {
   const override = overrides?.get(leaf.id);
   if (!override) {
     return leaf.worldTransform;
@@ -241,7 +243,7 @@ const drawBackground = (ctx: Ctx, tile: RasterSurface | null, bounds: Rect): voi
   if (!tile) {
     return;
   }
-  const pattern = ctx.createPattern(tile.canvas, 'repeat');
+  const pattern = cachedPattern(ctx, tile);
   if (!pattern) {
     return;
   }
@@ -271,7 +273,7 @@ const resolveDamage = (
     if (!leaf) {
       return { kind: 'full' };
     }
-    const matrix = index >= 0 ? plan.matrices[index]! : leaf.worldTransform;
+    const matrix = region.matrix ?? (index >= 0 ? plan.matrices[index]! : leaf.worldTransform);
     const bounds = transformBounds(multiply(view, matrix), region.rect);
     accumulated = accumulated ? union(accumulated, bounds) : bounds;
   }
@@ -304,6 +306,28 @@ type DrawMaskFill = (
   matrix: Mat2d,
   kind: 'mask-fill' | 'region-fill'
 ) => void;
+
+/**
+ * Surface-local rect a reused derived surface must refresh, from the source damage since the version it shows; null
+ * rebuilds it whole. A zero-size rect refreshes nothing.
+ */
+const derivedRefresh = (
+  opts: CompositeOptions,
+  layerId: string,
+  target: RasterSurface | null,
+  reusableFromVersion: number | null
+): Rect | null => {
+  if (!target || reusableFromVersion === null || !opts.damageSince) {
+    return null;
+  }
+  const damaged = opts.damageSince(layerId, reusableFromVersion);
+  if (!damaged) {
+    return null;
+  }
+  return intersect(roundOut(damaged), { height: target.height, width: target.width, x: 0, y: 0 }) ?? EMPTY_RECT;
+};
+
+const EMPTY_RECT: Rect = { height: 0, width: 0, x: 0, y: 0 };
 
 const drawCachedLayer = (
   ctx: Ctx,
@@ -351,8 +375,15 @@ const drawCachedLayer = (
   } else if (layer.type === 'control' && layer.withTransparencyEffect) {
     const effect = opts.derivedSurfaces
       ? opts.derivedSurfaces.get({
-          create: (target) =>
-            renderControlTransparency(opts.backend, entry.surface, entry.surface.width, entry.surface.height, target),
+          create: (target, reusableFromVersion) =>
+            renderControlTransparency(
+              opts.backend,
+              entry.surface,
+              entry.surface.width,
+              entry.surface.height,
+              target,
+              derivedRefresh(opts, layer.id, target, reusableFromVersion)
+            ),
           kind: 'control-transparency',
           layerId: layer.id,
           paramsKey: 'committed',
@@ -493,7 +524,7 @@ export const compositeDocument = (
       stencil.imageSmoothingEnabled = true;
       stencil.setTransform(dpr, 0, 0, dpr, offsetX - area.x, offsetY - area.y);
       stencil.globalCompositeOperation = 'source-in';
-      stencil.fillStyle = stencil.createPattern(tile.canvas, 'repeat') ?? fill.color;
+      stencil.fillStyle = cachedPattern(stencil, tile) ?? fill.color;
       stencil.fillRect((area.x - offsetX) / dpr, (area.y - offsetY) / dpr, area.width / dpr, area.height / dpr);
       stencil.restore();
 
@@ -506,7 +537,17 @@ export const compositeDocument = (
 
     const colorized = opts.derivedSurfaces
       ? opts.derivedSurfaces.get({
-          create: (target) => colorizeMask(opts.backend, surface, surface.width, surface.height, fill, tile, target),
+          create: (target, reusableFromVersion) =>
+            colorizeMask(
+              opts.backend,
+              surface,
+              surface.width,
+              surface.height,
+              fill,
+              tile,
+              target,
+              derivedRefresh(opts, layerId, target, reusableFromVersion)
+            ),
           kind,
           layerId,
           paramsKey: `${fill.style}:${fill.color}`,

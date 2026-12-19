@@ -4,12 +4,13 @@ from typing import overload
 import gguf
 import torch
 
+from invokeai.backend.model_manager.memory_capacity import device_scratch_bytes
 from invokeai.backend.quantization.gguf.utils import (
     DEQUANTIZE_FUNCTIONS,
     TORCH_COMPATIBLE_QTYPES,
     dequantize,
 )
-from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram
+from invokeai.backend.util.devices import TorchDevice
 
 
 def dequantize_and_run(func, args, kwargs):
@@ -172,10 +173,10 @@ class GGMLTensor(torch.Tensor):
         return self
 
     def get_dequantized_tensor(self):
-        """Return the dequantized tensor.
+        """Return the dequantized tensor in `compute_dtype`.
 
-        Args:
-            dtype: The dtype of the dequantized tensor.
+        For F32, F16 and BF16 in their own compute dtype the result is a view of `quantized_data`, so callers
+        must not write to it.
         """
         if self._ggml_quantization_type in TORCH_COMPATIBLE_QTYPES:
             return self.quantized_data.to(self.compute_dtype)
@@ -204,13 +205,13 @@ class GGMLTensor(torch.Tensor):
         return NotImplemented
 
 
-# What one dequantization allocates beyond its result, per weight element: the block kernels in
-# `utils.py` widen codes and scales through integer and float16 intermediates before the final cast.
-# Measured on CUDA (torch 2.13) for a 4608x53248 weight and rounded up; F32/F16 are a plain cast. Types
-# not listed get the worst measured value when they have a device kernel; types without one (the IQ
-# family) decode through the numpy fallback and get `_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT`.
-# These feed the per-forward working-memory reservation. The load-time counterpart, host RAM for
-# decoding a whole tensor at load, is `HOST_DEQUANT_PEAK_COPIES` below.
+# What one dequantization allocates beyond its result, per weight element: the block kernels in `utils.py` widen codes
+# and scales through integer and float16 intermediates before the final cast. Measured on CUDA (torch 2.13) for a
+# 4608x53248 weight and rounded up; F32/F16 are a plain cast and BF16 is read as a view of its bytes and cast like them.
+# Types not listed get the worst measured value when they have a device kernel; types without one (the IQ family) decode
+# through the numpy fallback and get `_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT`. These feed the per-forward
+# working-memory reservation. The load-time counterpart, host RAM for decoding a whole tensor at load, is
+# `HOST_DEQUANT_PEAK_COPIES` below.
 _GGMLQ = gguf.GGMLQuantizationType
 _DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT: dict[gguf.GGMLQuantizationType, float] = {
     _GGMLQ.F32: 0.05,
@@ -223,7 +224,7 @@ _DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT: dict[gguf.GGMLQuantizationType, float] 
     _GGMLQ.Q2_K: 3.25,
     _GGMLQ.Q3_K: 3.5,
     _GGMLQ.Q5_K: 5.25,
-    _GGMLQ.BF16: 6.0,
+    _GGMLQ.BF16: 0.0,
     _GGMLQ.Q5_0: 8.0,
     _GGMLQ.Q5_1: 8.0,
 }
@@ -231,20 +232,19 @@ _DEQUANT_INTERMEDIATE_BYTES_WORST = 8.0
 
 # Per-forward intermediates, in bytes per weight element beyond the result, of a type with no device
 # kernel: NumPy decoding can retain float32 chunks alongside its full float32 output. They live in host
-# RAM, so they count only when the execution device shares it (CPU, MPS, integrated XPU) and are 0 on
-# dedicated VRAM. Keep the existing conservative shared-memory allowance separate from the device-kernel
-# fallback.
-_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT = 8.0
+# RAM. Account for these separately from the device-kernel fallback so the memory manager can
+# charge them only when they compete with execution.
+_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT = 8
 
 # Load time, not per forward: host RAM one dequantization of a whole tensor takes, in multiples of its result,
 # reserved in the RAM cache before decoding (SDNQ's included, for `model_manager/load/quantized_embedding.py`; per
 # row slice in `loaders.py`). Measured, not derived: reading the dequantizers suggests 2 (an
 # intermediate plus the result), and for the 8-bit formats that is what happens -- but the k-quant, 5-bit and 4-bit
-# kernels unpack through full-size temporaries that coexist with both, and BF16 is not torch-compatible here
-# (`TORCH_COMPATIBLE_QTYPES` is F32/F16 only) so it shuffles rather than passing through. Peak host RSS over one 256
-# MB bf16 dequantization, sampled during the call, one format per fresh process:
+# kernels unpack through full-size temporaries that coexist with both. BF16 is a view of its bytes: 0.00x with a
+# bf16 result, only its result when cast. Peak host RSS over one 256 MB bf16 dequantization, sampled during the
+# call, one format per fresh process:
 #
-#     Q8_0 2.01x   Q4_0 3.04x   Q4_K 3.14x   Q2_K 3.32x   BF16 4.01x   Q5_K 4.01x
+#     Q8_0 2.01x   Q4_0 3.04x   Q4_K 3.14x   Q2_K 3.32x   Q5_K 4.01x
 #     Q6_K 4.08x   Q3_K 4.16x   Q5_1 5.37x   Q5_0 5.38x
 #     SDNQ: int8 2.00x   uint4 3.99x   int5 4.64x
 #
@@ -284,8 +284,8 @@ def peak_ggml_linear_dequant_transient_bytes(model: torch.nn.Module) -> int:
             if host_intermediates is None:
                 # Streaming can leave weights on CPU; budget against the session's execution device.
                 device = TorchDevice.choose_torch_device()
-                host_intermediates = (
-                    0.0 if device_has_dedicated_vram(device) else _HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT
+                host_intermediates = device_scratch_bytes(
+                    device, host_bytes=_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT
                 )
             intermediates = host_intermediates
         per_element = weight.compute_dtype.itemsize + intermediates

@@ -1,4 +1,5 @@
 import { Avatar, Badge, Box, Center, HStack, Spinner, Stack, Switch, Table, Text } from '@chakra-ui/react';
+import { getUserLabel } from '@features/identity/core/schemas';
 import { deleteUser, listUsers, updateUser, type UserDTO } from '@features/identity/data/api';
 import { useAuthSession } from '@features/identity/session';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
@@ -133,11 +134,14 @@ const UsersDirectory = ({
               )}
             </Center>
           ) : (
-            <Table.Root minW="42rem">
+            <Table.Root minW="48rem">
               <Table.Header>
                 <Table.Row bg="bg.muted">
                   <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" ps="4">
-                    {t('users.user')}
+                    {t('users.username')}
+                  </Table.ColumnHeader>
+                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted">
+                    {t('users.email')}
                   </Table.ColumnHeader>
                   <Table.ColumnHeader borderColor="border.subtle" color="fg.muted">
                     {t('users.role')}
@@ -181,8 +185,6 @@ const UsersDirectory = ({
   );
 };
 
-const getUserLabel = (user: UserDTO): string => user.display_name?.trim() || user.email;
-
 const formatLastSignIn = (lastLoginAt: string | null, neverLabel: string): string => {
   if (!lastLoginAt) {
     return neverLabel;
@@ -212,8 +214,8 @@ const UserRow = ({
   const handleDelete = useCallback(() => setDeleteTarget(user), [setDeleteTarget, user]);
   const handleEdit = useCallback(() => setFormTarget({ mode: 'edit', user }), [setFormTarget, user]);
   const handleIntermediates = useCallback(
-    () => onManageIntermediates?.(user.user_id, user.display_name || user.email),
-    [onManageIntermediates, user.display_name, user.email, user.user_id]
+    () => onManageIntermediates?.(user.user_id, getUserLabel(user)),
+    [onManageIntermediates, user]
   );
   const handleSetActive = useCallback(
     (event: { checked: boolean }) => void setUserActive(user, event.checked),
@@ -227,22 +229,22 @@ const UserRow = ({
           <Avatar.Root bg="accent.subtle" color="fg" size="sm">
             <Avatar.Fallback fontSize="xs" name={getUserLabel(user)} />
           </Avatar.Root>
-          <Stack gap="0">
-            <HStack gap="1.5">
-              <Text fontSize="md" fontWeight="600">
-                {getUserLabel(user)}
-              </Text>
-              {isSelf ? (
-                <Badge fontSize="xs" variant="surface">
-                  {t('users.you')}
-                </Badge>
-              ) : null}
-            </HStack>
-            <Text color="fg.muted" fontSize="xs">
-              {user.email}
+          <HStack gap="1.5">
+            <Text fontSize="md" fontWeight="600">
+              {user.username?.trim() || '—'}
             </Text>
-          </Stack>
+            {isSelf ? (
+              <Badge fontSize="xs" variant="surface">
+                {t('users.you')}
+              </Badge>
+            ) : null}
+          </HStack>
         </HStack>
+      </Table.Cell>
+      <Table.Cell borderColor="border.subtle">
+        <Text color="fg.muted" fontSize="md">
+          {user.email ?? '—'}
+        </Text>
       </Table.Cell>
       <Table.Cell borderColor="border.subtle">
         <Badge colorPalette={user.is_admin ? 'purple' : 'gray'} fontSize="xs" variant="surface">

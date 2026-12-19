@@ -17,6 +17,11 @@ from invokeai.app.util import tiny_autoencoder_previews
 from invokeai.app.util.step_callback import render_linear_preview
 from invokeai.app.util.tiny_autoencoder_previews import TinyAutoencoderPreviews, tiny_autoencoder_starters
 from invokeai.backend.architectures import resolve_latent_space
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
+    CachedModelOnlyFullLoad,
+)
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.stable_diffusion.extensions.preview import PipelineIntermediateState
@@ -43,7 +48,7 @@ def _model_load_lock_state() -> str | None:
     return "read" if MODEL_LOAD_LOCK._readers else None
 
 
-class _LoadedModel:
+class _LoadedModel(LoadedModelWithoutConfig):
     """A cache entry: counts locks, and reports how much of the decoder a lock leaves resident.
 
     Like the cache's full-load wrapper, a CPU model reports nothing resident: its lock does not move it.
@@ -51,9 +56,9 @@ class _LoadedModel:
 
     def __init__(self, decoder: torch.nn.Module, device: str = "cpu", resident_fraction_when_locked: float = 1.0):
         self.decoder = decoder
-        self.model = decoder
-        self.compute_device = torch.device(device)
-        self.weight_bytes = sum(p.numel() * p.element_size() for p in decoder.parameters())
+        weight_bytes = sum(p.numel() * p.element_size() for p in decoder.parameters())
+        cached = CachedModelOnlyFullLoad(decoder, torch.device(device), weight_bytes)
+        super().__init__(CacheRecord("decoder", cached), cache=SimpleNamespace())
         self._resident_when_locked = int(self.weight_bytes * resident_fraction_when_locked)
         self.locks_taken = 0
         self.locks_held = 0
@@ -79,9 +84,7 @@ class _LoadedModel:
 
 
 class _Load:
-    """The model load service. Its cache's `make_room_in_vram` reports `vram_available` beyond the configured
-    working-memory reserve, `working_mem_floor`; a larger requested reserve takes the difference from it, as the
-    cache's own does."""
+    """A load service that returns a handle with its own simulated capacity and cache lock boundary."""
 
     def __init__(
         self,
@@ -96,11 +99,11 @@ class _Load:
         # (call, how MODEL_LOAD_LOCK was held during it), in call order.
         self.model_load_lock_during: list[tuple[str, str | None]] = []
 
-        def make_room_in_vram(_needed: int, working_mem_bytes: int | None = None) -> int:
-            self.model_load_lock_during.append(("make_room_in_vram", _model_load_lock_state()))
-            return vram_available - max(0, (working_mem_bytes or 0) - working_mem_floor)
+        def prepare_full_residency(entry: CacheRecord, working_mem_bytes: int) -> bool:
+            self.model_load_lock_during.append(("prepare_full_residency", _model_load_lock_state()))
+            return vram_available - max(0, working_mem_bytes - working_mem_floor) >= entry.cached_model.total_bytes()
 
-        self.ram_cache = SimpleNamespace(make_room_in_vram=make_room_in_vram)
+        loaded._cache.prepare_full_residency = prepare_full_residency
 
     def load_model(self, config, submodel_type=None, user_id=None) -> _LoadedModel:
         self.model_load_lock_during.append(("load_model", _model_load_lock_state()))
@@ -370,6 +373,25 @@ def test_tae_left_partly_in_ram_by_its_lock_is_released_and_renders_linear(caplo
     assert len(_messages(caplog, logging.INFO)) == 1
 
 
+def test_failed_residency_check_releases_the_provisional_preview_lock(caplog: pytest.LogCaptureFixture):
+    class FailedCheck(_LoadedModel):
+        @property
+        def resident_weight_bytes(self):
+            if self.locks_held:
+                raise RuntimeError("residency unavailable")
+            return 0
+
+    loaded = FailedCheck(_decoder(), device="cuda")
+    load = _Load(loaded, vram_available=loaded.weight_bytes)
+    previews = _previews(_services(_Store([_tae_config()]), load))
+    sample = _sample()
+
+    assert _is_linear(previews.render(BaseModelType.StableDiffusion1, sample), sample)
+    # Even a retained diagnostic traceback must not keep the decoder pinned.
+    assert (loaded.locks_taken, loaded.locks_held) == (1, 0)
+    assert len(_messages(caplog, logging.WARNING)) == 1
+
+
 def test_the_fit_check_offloads_under_the_model_load_read_lock_and_loads_and_locks_outside_it() -> None:
     """The offload is a VRAM move: a construction on another worker would strand the weights it registers on `meta`
     unless it holds the read lock, as every VRAM move does. The load (a writer on a cache miss) and the lock take
@@ -381,7 +403,7 @@ def test_the_fit_check_offloads_under_the_model_load_read_lock_and_loads_and_loc
 
     previews.render(BaseModelType.StableDiffusion1, _sample())
 
-    assert load.model_load_lock_during == [("load_model", None), ("make_room_in_vram", "read")]
+    assert load.model_load_lock_during == [("load_model", None), ("prepare_full_residency", "read")]
     assert loaded.model_load_lock_at_lock == [None]
     assert _model_load_lock_state() is None
 
@@ -415,15 +437,13 @@ def test_fit_check_and_writer_use_one_lock_order() -> None:
             admission.release()
 
     loaded = _LoadedModel(_decoder(), device="cuda")
-    load = _Load(loaded, vram_available=loaded.weight_bytes)
 
-    def make_room(_needed: int, working_mem_bytes: int | None = None) -> int:
+    def prepare_full_residency(entry: CacheRecord, working_mem_bytes: int) -> bool:
         assert _model_load_lock_state() == "read"
         with bounded_admission(torch.device("cuda")):
-            return loaded.weight_bytes
+            return True
 
-    load.ram_cache.make_room_in_vram = make_room
-    previews = _previews(_services(_Store([_tae_config()]), load))
+    loaded._cache.prepare_full_residency = prepare_full_residency
 
     def qwen_checkpoint_and_load() -> None:
         try:
@@ -437,7 +457,7 @@ def test_fit_check_and_writer_use_one_lock_order() -> None:
 
     def render_preview() -> None:
         try:
-            assert previews._fits_in_vram(loaded, 0)
+            assert loaded.prepare_full_residency(0)
         except BaseException as error:
             errors.append(error)
         finally:

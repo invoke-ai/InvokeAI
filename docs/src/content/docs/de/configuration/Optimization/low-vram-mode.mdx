@@ -1,7 +1,7 @@
 ---
 title: Low-VRAM-Modus
 description: Wie Invoke Modelle ausführt, die größer als der Speicher Ihrer GPU sind, mit welchen invokeai.yaml-Einstellungen Sie das abstimmen und was zu tun ist, wenn der Speicher trotzdem nicht reicht.
-lastUpdated: 2026-11-14
+lastUpdated: 2026-12-12
 sidebar:
   order: 2
 ---
@@ -88,12 +88,13 @@ keine davon.
 | `enable_partial_loading` | `true` | Jedes Modell, das Sie verwenden, in den VRAM passt und Sie es vollständig laden möchten. | Deaktiviert: Einem Modell, das größer als der freie VRAM ist, geht der Speicher aus. |
 | `device_working_mem_gb` | `3` | Während der Generierung Out-of-Memory-Fehler auftreten. | Mehr VRAM für Berechnungen lässt weniger VRAM für Modellschichten übrig, sodass mehr davon aus dem RAM gestreamt werden. |
 | `reserve_vram_gb` | `0` | Ein anderes GPU-Programm VRAM benötigt, den Invoke nicht anrühren soll. | Modelle werden früher ausgelagert oder teilweise geladen. |
-| `max_cache_vram_gb` | nicht gesetzt: gemessen | Invoke weniger VRAM verwenden soll, als es könnte. | Invoke misst die GPU nicht mehr, daher wird VRAM, den andere Programme verwenden, nicht erkannt. |
-| `max_cache_ram_gb` | nicht gesetzt: die Hälfte Ihres RAM minus 2 GB, innerhalb von Grenzen | Mehr inaktive Modelle im RAM gehalten werden sollen oder Invoke weniger RAM verwenden soll. | Mehr: schnelleres Neuladen, mehr belegter RAM. |
-| `keep_ram_copy_of_weights` | `true` | Der RAM dauerhaft knapp ist. | Deaktiviert: geringere durchschnittliche RAM-Nutzung, langsamerer Modellwechsel und langsameres LoRA-Patching. |
+| `max_cache_vram_gb` | nicht gesetzt: gemessen | Invoke weniger VRAM verwenden soll, als es könnte. | Bei einer dedizierten GPU kann der Cache den Speicherbedarf anderer Programme übersehen. |
+| `max_cache_ram_gb` | Automatisch die Hälfte des RAM minus 2 GB, innerhalb von Grenzen. Spark nutzt den gemeinsamen Speicher. | Sie mehr Modellgewichte zwischenspeichern oder weniger RAM verwenden möchten. | Mehr Modelle bleiben geladen. Auf integrierten GPUs wie Spark belegen sie Speicher, den auch die GPU nutzt. |
+| `model_cache_keep_alive_min` | `0` (kein Zeitlimit) | Invoke bei Inaktivität Speicher für andere Programme freigeben soll. | Nach Ablauf der Frist werden die Gewichte beim nächsten Zugriff neu geladen. |
+| `keep_ram_copy_of_weights` | Automatisch bei fehlendem Schlüssel oder `null` (integriertes CUDA `false`, sonst `true`) | Sie bei integriertem CUDA zwischen Geschwindigkeit und Speicherverbrauch abwägen möchten. | Mit `true` beschleunigt eine CPU-Kopie Modellwechsel und LoRA-Patching. Mit `false` bleibt mehr gemeinsamer Speicher frei. |
 | [`async_weight_streaming`](/configuration/optimization/async-weight-streaming/) | `false` | Ein Modell teilweise geladen auf einer NVIDIA- oder AMD-GPU (ROCm) läuft. | Aktiviert: schnellere Schritte, identische Bilder; etwa 384MB VRAM werden für Kopien freigehalten, sodass etwas weniger vom Modell im VRAM liegt, und der RAM der gestreamten Schichten wird seitengesperrt. Benötigt Platz im RAM-Cache für die Modelle einer Generierung. |
-| `offload_on_architecture_switch` | `true` | Sie zwischen Modellarchitekturen wechseln, die gemeinsam in den VRAM passen. | Deaktiviert: Modelle anderer Architekturen bleiben im VRAM, bis ein Ladevorgang den Platz benötigt. |
-| `clear_vram_after_session` | `false` | Einer Generierung, die einmal problemlos läuft, bei Wiederholung der Speicher ausgeht oder sie stark verlangsamt wird. | Einige Sekunden pro Warteschlangenelement, um Modelle aus dem RAM neu zu laden. |
+| `offload_on_architecture_switch` | `true` | Sie zwischen Modellarchitekturen wechseln, die gemeinsam in den VRAM passen. | Bei separatem VRAM wandern Modelle in den RAM. Bei integriertem CUDA bleiben sie standardmäßig geladen, bis Platz benötigt wird. |
+| `clear_vram_after_session` | `false` | Der Speicher erst bei wiederholter Generierung knapp wird oder die Generierung dann viel langsamer läuft. Bei integriertem CUDA kann die GPU-Kopie mit aktivierter Option `keep_ram_copy_of_weights` entfallen. | Das Neuladen aus dem RAM kostet einige Sekunden pro Warteschlangenelement. Die Wirkung bei integriertem CUDA hängt von der Hardware ab. |
 | `pytorch_cuda_alloc_conf` | nicht gesetzt | Sie den maximal reservierten VRAM abstimmen möchten, zum Beispiel mit `backend:cudaMallocAsync`. | Der beste Wert hängt von GPU, Treiber und CUDA-Version ab: Testen Sie ihn. |
 | `auto_tiled_decode` | `true` | Eine Dekodierung nie gekachelt werden soll, sofern Sie es nicht verlangen. | Dekodierungen, die zu groß für die Karte sind, geht der Speicher aus. |
 | `force_tiled_decode` | `false` | Jede unterstützte Dekodierung und Kodierung gekachelt werden soll. | Langsamer und nicht pixelidentisch mit einer ungekachelten Dekodierung. |
@@ -127,18 +128,16 @@ Ihnen trotzdem der Speicher ausgeht, erhöhen Sie den Wert:
 device_working_mem_gb: 4
 ```
 
-Manche Operationen kennen ihren Bedarf im Voraus und fordern mehr an. Eine VAE-Dekodierung, die die Ausgabe der Generierung in
-ein Bild umwandelt, kann bei einem großen Bild mehr als 3GB benötigen: Invoke berechnet, wie viel, und der Modell-Cache verschiebt Modellschichten
-aus dem VRAM, bis so viel frei ist. Die größere Reservierung gilt nur für diese Operation. `device_working_mem_gb` ist
-die Untergrenze: Eine Operation erhält nie weniger.
+Eine große VAE-Dekodierung kann mehr als 3 GiB benötigen. Für jede Operation plant Invoke den größeren Wert aus
+der Schätzung und `device_working_mem_gb` ein und addiert `reserve_vram_gb`. Der tatsächlich freie Speicher kann trotzdem knapp sein.
 
 </details>
 
 <details>
 <summary><span>`reserve_vram_gb`: VRAM außerhalb des Modell-Caches</span></summary>
 
-Hält diese Menge VRAM vom Modell-Cache fern, für andere GPU-Arbeitslasten, die der Cache nicht verwaltet. Sie kommt zu
-`device_working_mem_gb` und der eigenen Anforderung jeder Operation hinzu. Um 1GB zu reservieren:
+Diese zusätzliche Reserve hält VRAM für andere GPU-Programme frei. Das Beispiel reserviert 1 GiB zusätzlich zum
+Speicher für Berechnungen.
 
 ```yaml
 reserve_vram_gb: 1
@@ -149,14 +148,22 @@ reserve_vram_gb: 1
 <details>
 <summary><span>`max_cache_vram_gb` und `max_cache_ram_gb`: Cache-Größen</span></summary>
 
-Invoke speichert Modelle im RAM und im VRAM zwischen, damit es sie selten von der Festplatte laden muss, und bemisst beide Caches selbst.
+Alle GPUs eines Invoke-Prozesses teilen sich das Budget `max_cache_ram_gb`. Gemeinsam genutzte CPU-Gewichte zählen einmal.
+`max_cache_vram_gb` gilt für jede GPU einzeln. Beide Einstellungen betreffen den Modell-Cache. Weitere Zuweisungen
+können den gesamten Speicherverbrauch über diese Budgets hinaus erhöhen.
 
 - **VRAM**: Sofern Sie `max_cache_vram_gb` nicht setzen, misst Invoke vor jedem Ladevorgang den freien VRAM und berücksichtigt dabei,
   was andere Programme verwenden (bei einem ROCm-Build unter Windows das Budget, das Windows Invoke gewährt).
-- **RAM**: Sofern Sie `max_cache_ram_gb` nicht setzen, erhält der Cache die Hälfte Ihres System-RAM minus 2GB. Auf einem Rechner mit einer
-  NVIDIA-, AMD- oder dedizierten Intel-GPU ist das auf den VRAM der GPU minus `device_working_mem_gb` begrenzt (oder auf
-  `max_cache_vram_gb`, wenn Sie es setzen), andernfalls auf 32GB, und es liegt nie unter 4GB. Das Log zeigt das Ergebnis beim
-  Start an: `Calculated model RAM cache size: … MB`.
+- **RAM** wird ohne `max_cache_ram_gb` auf die Hälfte des System-RAM minus 2 GB angesetzt. Bei dediziertem Speicher gilt als
+  Obergrenze der VRAM abzüglich `device_working_mem_gb` oder das gesetzte `max_cache_vram_gb`, sonst 32 GB. Das Minimum
+  beträgt 4 GB. Beim Start erscheint `Calculated model RAM cache size: … MB` im Log.
+  Bei nativem integriertem CUDA verwendet Invoke den von CUDA gemeldeten Speicherpool abzüglich `device_working_mem_gb`,
+  mindestens 4 GB. Mit `max_cache_vram_gb` begrenzt Invoke den Pool vor dem Abzug. Das Minimum sinkt dann auf 0 GB.
+  Auch Gewichte auf der GPU zählen hier zum Cache-Budget. Dieses beschreibt die Kapazität und lässt keinen Rückschluss
+  auf den aktuellen Verbrauch zu. Bei Speicherdruck entfernt Invoke ungenutzte Spark-Modelle aus dem Cache.
+
+Bei integriertem CUDA koordiniert Invoke Ladevorgänge innerhalb eines Prozesses. Andere Prozesse können zwischen
+Prüfung und Zuweisung gemeinsamen Speicher belegen.
 
 Zum Beispiel speichert `max_cache_ram_gb: 28` auf einem Rechner mit 32GB ohne andere speicherintensive Programme Modelle aggressiv zwischen, sodass
 sie schneller neu geladen werden.
@@ -167,12 +174,28 @@ sie schneller neu geladen werden.
 </details>
 
 <details>
+<summary><span>`model_cache_keep_alive_min` – Modelle bei Inaktivität freigeben</span></summary>
+
+Der Standardwert `0` deaktiviert das Zeitlimit. Ein positiver Wert gibt an, nach wie vielen Minuten ohne Cache-Aktivität
+Invoke ungesperrte Modelle auf dem jeweiligen Gerät entfernt. Bei integriertem CUDA können andere Programme den
+frei gewordenen gemeinsamen Speicher nutzen. Beim nächsten Zugriff lädt Invoke die Gewichte erneut.
+
+```yaml
+model_cache_keep_alive_min: 10
+```
+
+</details>
+
+<details>
 <summary><span>`keep_ram_copy_of_weights`: eine RAM-Kopie geladener Modelle</span></summary>
 
-Standardmäßig aktiviert: Invoke hält eine RAM-Kopie der Gewichte jedes Modells, während das Modell im VRAM liegt, was den Wechsel zwischen
-Modellen und das Patchen von LoRAs beschleunigt. Wenn Sie die Option deaktivieren, sinkt die durchschnittliche RAM-Nutzung (die Spitze bleibt wahrscheinlich gleich), auf
-Kosten eines langsameren Modellwechsels und LoRA-Patchings. Auf integrierten Intel-GPUs wird die Einstellung ignoriert, und das Log weist einmalig
-darauf hin.
+Lassen Sie den Schlüssel für die automatische Auswahl weg oder setzen Sie ihn auf `null`. Der Wert `auto` ist ungültig.
+Bei separatem VRAM behält Invoke eine Kopie im RAM. Bei integriertem CUDA verzichtet es darauf, da beide Kopien
+denselben Speicher belegen. Auf Spark beschleunigt `true` den Modellwechsel und das LoRA-Patching auf Kosten des Speicherbedarfs.
+Wird der Platz bei einer Übertragung zur GPU knapp, gibt Invoke zunächst die GPU-Kopie eines ungenutzten Modells frei.
+Reicht das nicht, entfernt es auch die RAM-Kopie und lädt das Modell beim nächsten Zugriff von der Festplatte.
+Beim Laden von der Festplatte unter Speicherdruck entfernt Invoke ungenutzte Modelle direkt.
+Mit `false` sparen Sie Speicher. Integrierte Intel-GPUs ignorieren die Einstellung und melden dies einmal im Log.
 
 ```yaml
 keep_ram_copy_of_weights: false
@@ -200,10 +223,11 @@ async_weight_streaming: true
 <details>
 <summary><span>`offload_on_architecture_switch`: zwischen Modellarchitekturen wechseln</span></summary>
 
-Wenn eine Generierung auf derselben GPU Hauptmodelle einer anderen Architektur als die vorherige verwendet (etwa FLUX.1 nach
-SDXL), verschiebt Invoke zuerst jedes Modell, das die neue Generierung nicht verwendet, vom VRAM in den RAM. Modelle, die beide verwenden, etwa ein
-gemeinsames VAE oder ein gemeinsamer Text-Encoder, bleiben. Das Zurückverschieben der Modelle kostet pro Wechsel einige Sekunden, mehr mit
-`keep_ram_copy_of_weights: false`. Wenn Sie zwischen Architekturen wechseln, die gemeinsam in den VRAM passen, deaktivieren Sie die Option:
+Wechselt die Architektur auf derselben GPU (etwa von SDXL zu FLUX.1), verschiebt Invoke bei separatem VRAM nicht mehr
+benötigte Modelle in den RAM. Gemeinsam verwendete Modelle wie ein VAE oder Text-Encoder bleiben auf der GPU.
+Bei integriertem CUDA bleiben mit der Standardeinstellung `keep_ram_copy_of_weights: false` auch ungesperrte Modelle
+geladen, bis das Cache-Budget oder der gemeinsame Speicher knapp wird. Mit `keep_ram_copy_of_weights: true` kann
+Invoke die RAM-Kopie behalten und die GPU-Kopie freigeben. Passen beide Architekturen in den VRAM, können Sie die Option deaktivieren.
 
 ```yaml
 offload_on_architecture_switch: false
@@ -214,11 +238,12 @@ offload_on_architecture_switch: false
 <details>
 <summary><span>`clear_vram_after_session`: VRAM nach jeder Generierung leeren</span></summary>
 
-Nach jedem Warteschlangenelement (jedem Bild eines Batches) verschiebt Invoke die Modelle, die es im VRAM hält, in den RAM und gibt den freigewordenen
-Speicher an den GPU-Treiber zurück. Die Modelle bleiben im RAM zwischengespeichert, daher kostet jedes Warteschlangenelement dann einige Sekunden, um sie neu
-zu laden, keinen Ladevorgang von der Festplatte; mit `keep_ram_copy_of_weights: false` zusätzlich die Zeit, um sie zurück in den RAM zu kopieren. Bei mehreren
-GPUs hält die Rückgabe des Speichers eine Generierung, die auf einer anderen GPU läuft, kurz auf. Auf der CPU, Apple Silicon und
-integrierten Intel-GPUs, deren VRAM Systemspeicher ist, ändert sie nichts.
+Nach jedem Warteschlangenelement (jedem Bild eines Batches) verschiebt Invoke Modelle aus separatem VRAM in den RAM
+und gibt den freien Speicher an den GPU-Treiber zurück. Das Neuladen aus dem RAM dauert einige Sekunden pro Element.
+Bei `keep_ram_copy_of_weights: false` kommt die Zeit zum Zurückkopieren hinzu. Bei integriertem NVIDIA-CUDA kann
+Invoke die zusätzliche CUDA-Kopie nur mit `keep_ram_copy_of_weights: true` freigeben. Bei automatischer Auswahl oder
+`false` gibt es keinen separaten GPU-Speicher zurückzugeben. Die Auswirkung auf den physischen Speicher hängt von der
+Hardware ab und wurde auf Spark noch nicht überprüft. Die Freigabe kann eine Generierung auf einer anderen GPU kurz anhalten.
 
 ```yaml
 clear_vram_after_session: true
@@ -347,15 +372,15 @@ Die Messungen werden neben der Datenbank in `working_memory/<device class id>.js
 
 ## Das VRAM-Budget
 
-Die meisten Benutzer sollten `max_cache_vram_gb` nicht setzen. Wenn Sie es setzen, begrenzt es alles, wofür der Modell-Cache auf der
-GPU plant, und der Cache zieht davon den VRAM für Berechnungen und die Reserve ab, bevor er ein Modell lädt:
+Lassen Sie `max_cache_vram_gb` im Normalfall weg. Jeder explizite Wert, auch `0`, legt das GPU-Cache-Budget fest.
+Invoke zieht den Speicher für Berechnungen und die Reserve ab, bevor es entscheidet, wie viele Modellgewichte auf der GPU bleiben.
 
 <VramBudget title="Was der Modell-Cache bei einer Obergrenze von 12GB und Standardeinstellungen füllen darf" cap={12} working={3} reserve={0} />
 
-- Setzen Sie den Wert nicht höher als den VRAM, den Invoke tatsächlich nutzen kann. Eine Obergrenze ersetzt die Messung des freien VRAM, daher wird Speicher, den andere
-  Programme belegen, nicht mehr berücksichtigt.
-- Eine Obergrenze bei oder unter `device_working_mem_gb` plus `reserve_vram_gb` lässt keinen Platz für Modelle, was ein aggressives
-  Auslagern erzwingt. Mit `device_working_mem_gb: 4` und `reserve_vram_gb: 1` lässt eine Obergrenze von 12GB 7GB für Modelle übrig.
+- Auf einer dedizierten GPU ersetzt die Obergrenze beim Laden in den Cache die Messung des freien VRAM. Lassen Sie Platz für andere Programme.
+  Bei integrierten NVIDIA-GPUs mit CUDA prüft Invoke auch mit Obergrenze, wie viel gemeinsamer Speicher aktuell verfügbar ist.
+- Bei einer Obergrenze von 12 GiB, mindestens 4 GiB für Berechnungen und 1 GiB Reserve bleiben höchstens 7 GiB für Gewichte.
+  Bei einem geschätzten Bedarf von 6 GiB bleiben 5 GiB. Bereits geladene Gewichte und Streaming belegen davon ebenfalls Platz.
 - Die meisten, die den Wert setzen, möchten, dass Invoke deutlich weniger VRAM verwendet, und setzen ihn weit unter den VRAM ihrer GPU.
 
 ## Gekachelte VAE-Dekodierung und -Kodierung
@@ -425,7 +450,7 @@ Derselbe Seed reproduziert ein ungekacheltes Ergebnis jedoch nicht exakt.
 | Out-of-Memory-Fehler während der Generierung | Erhöhen Sie `device_working_mem_gb` auf 4 oder mehr. Prüfen Sie, ob `max_cache_vram_gb` nicht zu hoch gesetzt ist (siehe [Das VRAM-Budget](#the-vram-budget)). |
 | Speicher reicht beim Dekodieren eines großen Bildes nicht aus | Prüfen Sie die [Kachel-Tabelle](#tiled-vae-decode-and-encode): Setzen Sie `force_tiled_decode: true` oder aktivieren Sie **Tiled** im Node. SD 1.5 und SDXL werden nicht automatisch gekachelt. |
 | Eine Generierung läuft einmal problemlos, bei Wiederholung geht jedoch der Speicher aus oder sie wird stark langsamer | `clear_vram_after_session: true`. |
-| Die Generierung ist sehr langsam, und der Task-Manager zeigt belegten gemeinsam genutzten GPU-Speicher an (Windows) | NVIDIA: Deaktivieren Sie den Sysmem-Fallback. AMD: Schließen Sie andere Programme, die die GPU verwenden, und lesen Sie die AMD-Hinweise. Beides unter [Plattformhinweise](#platform-notes). |
+| Die Generierung ist sehr langsam, und der Task-Manager zeigt belegten gemeinsam genutzten GPU-Speicher an (Windows) | Deaktivieren Sie den Sysmem-Fallback bei diskreten NVIDIA-GPUs. Schließen Sie bei AMD andere GPU-Programme und lesen Sie die AMD-Hinweise. Beides finden Sie unter [Plattformhinweise](#platform-notes). |
 | Der Wechsel etwa zwischen SDXL und FLUX.1 dauert jedes Mal einige Sekunden | Wenn beide gemeinsam in den VRAM passen, `offload_on_architecture_switch: false`. |
 | Die RAM-Nutzung ist dauerhaft hoch | `keep_ram_copy_of_weights: false` oder ein niedrigerer Wert für `max_cache_ram_gb`. |
 | Invoke beendet sich unter Windows mit dem Fehlercode `3221225477` oder stürzt mit `0xc0000005` in `eventvwr.msc` ab | Die Windows-Auslagerungsdatei ist voll: siehe unten. |
@@ -439,4 +464,14 @@ Code in Hexadezimalschreibweise) in `eventvwr.msc`.
 
 - Stellen Sie sicher, dass auf dem Datenträger Platz zum Wachsen der Auslagerungsdatei ist. Beobachten Sie die Datenträgerauslastung, während Invoke läuft: Wenn sie
   vor dem Absturz auf nahezu 100 % steigt, ist dies sehr wahrscheinlich die Ursache. Geben Sie Speicherplatz frei.
-- Stellen Sie sicher, dass die Auslagerungsdatei auf **System managed size** (Standard) eingestellt ist, nicht auf eine benutzerdefinierte Größe, damit sie nach Bedarf wächst.
+- Lassen Sie die Auslagerungsdatei auf **System managed** (Standard), damit Windows sie bei Bedarf vergrößern kann.
+  Große CUDA-Zuweisungen auf RTX Spark können trotzdem die Commit-Grenze erreichen.
+
+:::note[Windows auf ARM64 (RTX Spark)]
+Windows kann die Grenze für zugesicherten Speicher erreichen, bevor das GPU-Budget von Spark erschöpft ist.
+Laut einer [Antwort im NVIDIA-Entwicklerforum](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)
+hat ein Spark-Entwickler von NVIDIA dieses Verhalten bestätigt. Auf einem Spark mit 128 GB, davon 96 GiB für die GPU,
+half dem Bericht zufolge eine Auslagerungsdatei mit **98.304 MB** als Anfangs- und Maximalgröße.
+Dieser Wert gilt für diese Konfiguration. Der Bedarf hängt von der Aufteilung zwischen GPU und CPU und von anderen
+Prozessen ab. Eine größere Auslagerungsdatei erhöht die Commit-Grenze von Windows. Der physische GPU-Speicher bleibt gleich.
+:::

@@ -410,6 +410,10 @@ GENERATION_MODES = Literal[
     "minimax_h3_extend_video",
     "minimax_h3_ref2v",
     "minimax_h3_txt2img",
+    "minimax_h3_image_txt2img",
+    "minimax_h3_image_img2img",
+    "minimax_h3_image_inpaint",
+    "minimax_h3_image_outpaint",
 ]
 
 
@@ -432,7 +436,7 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 # other 1.x, ignoring unknown keys); a major bump renames, removes or retypes one. A record
 # without the key predates versioning and is read with the same rules. Documented, with the
 # field table, in docs/development/Architecture/media-metadata.
-CORE_METADATA_VERSION = "1.4.0"
+CORE_METADATA_VERSION = "1.5.0"
 
 
 def _serialize_lora_entry(
@@ -730,7 +734,7 @@ def build_denoise_metadata(existing: Optional[MetadataField], updates: dict[str,
     title="Core Metadata",
     tags=["metadata"],
     category="metadata",
-    version="2.11.0",
+    version="2.12.0",
     classification=Classification.Internal,
 )
 class CoreMetadataInvocation(BaseInvocation):
@@ -892,6 +896,11 @@ class CoreMetadataInvocation(BaseInvocation):
     minimax_h3_component_source: Optional[ModelIdentifierField] = InputField(
         default=None,
         description="The MiniMax H3 Diffusers install whose VAEs and encoder served a single-file transformer",
+    )
+    minimax_h3_image_component_source: Optional[ModelIdentifierField] = InputField(
+        default=None,
+        description="The MiniMax-H3-Image Diffusers install whose VAE, tokenizer and processor served a single-file "
+        "transformer",
     )
     minimax_h3_hybrid_base_model: Optional[ModelIdentifierField] = InputField(
         default=None,

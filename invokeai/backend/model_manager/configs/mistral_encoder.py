@@ -429,6 +429,7 @@ class MistralEncoder_Diffusers_Config(Config_Base):
                 f"config.json does not describe a recognized Mistral variant (expected {_ACCEPTED_GEOMETRIES})."
             )
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
 
@@ -466,6 +467,7 @@ class MistralEncoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
         if variant is None:
             raise NotAMatchError(_unrecognized_geometry(state_dict))
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
 
 
@@ -515,4 +517,5 @@ class MistralEncoder_GGUF_Config(Checkpoint_Config_Base, Config_Base):
         if refusal := unsupported_rope_refusal(metadata):
             raise NotAMatchError(refusal)
 
+        variant = override_fields.pop("variant", None) or variant
         return cls(variant=variant, **override_fields)
