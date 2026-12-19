@@ -327,7 +327,7 @@ dependencies = [
 # these extras install nothing.
 "onnx-cuda" = ["onnxruntime-gpu; (sys_platform != 'win32' or platform_machine != 'ARM64')"]
 "onnx-directml" = ["onnxruntime-directml; (sys_platform != 'win32' or platform_machine != 'ARM64')"]
-"s3" = ["boto3"]
+"s3" = ["boto3>=1.35.2"]
 "dist" = ["pip-tools", "pipdeptree", "twine"]
 "dev" = ["jurigged", "pudb", "snakeviz", "gprof2dot"]
 "test" = [
@@ -344,7 +344,7 @@ dependencies = [
   "httpx",
   "polyfactory==2.19.0",
   "humanize==4.12.1",
-  "boto3",
+  "boto3>=1.35.2",
 ]
 
 [tool.uv]
