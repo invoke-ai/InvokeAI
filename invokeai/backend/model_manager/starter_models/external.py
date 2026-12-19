@@ -325,7 +325,7 @@ ATLASCLOUD_NANO_BANANA_ASPECT_RATIOS = [
 ]
 
 
-def _atlascloud_aspect_ratio_sizes(aspect_ratios: list[str], base: int = 1024) -> dict[str, ExternalImageSize]:
+def _aspect_ratio_sizes(aspect_ratios: list[str], base: int = 1024) -> dict[str, ExternalImageSize]:
     """Pixel dimensions for each aspect ratio, with the long edge at or just below `base` px.
 
     Both sides are exact multiples of the ratio, so a capability check reduces the
@@ -349,7 +349,7 @@ def _atlascloud_resolution_presets(
     presets: list[ExternalResolutionPreset] = []
     for image_size in image_sizes:
         base = base_pixels[image_size]
-        for ratio_str, size in _atlascloud_aspect_ratio_sizes(aspect_ratios, base=base).items():
+        for ratio_str, size in _aspect_ratio_sizes(aspect_ratios, base=base).items():
             presets.append(
                 ExternalResolutionPreset(
                     label=f"{ratio_str} ({image_size}) \u2014 {size.width}\u00d7{size.height}",
@@ -498,7 +498,7 @@ atlascloud_ideogram_v4_turbo = StarterModel(
         supports_seed=True,
         max_images_per_request=1,
         allowed_aspect_ratios=ATLASCLOUD_PRESET_ASPECT_RATIOS,
-        aspect_ratio_sizes=_atlascloud_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
+        aspect_ratio_sizes=_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
     ),
     default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
     panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
@@ -517,7 +517,7 @@ atlascloud_ideogram_v4_quality = StarterModel(
         supports_seed=True,
         max_images_per_request=1,
         allowed_aspect_ratios=ATLASCLOUD_PRESET_ASPECT_RATIOS,
-        aspect_ratio_sizes=_atlascloud_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
+        aspect_ratio_sizes=_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
     ),
     default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
     panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
@@ -536,7 +536,7 @@ atlascloud_krea_2_turbo = StarterModel(
         supports_seed=True,
         max_images_per_request=4,
         allowed_aspect_ratios=ATLASCLOUD_PRESET_ASPECT_RATIOS,
-        aspect_ratio_sizes=_atlascloud_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
+        aspect_ratio_sizes=_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
     ),
     default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
     panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
@@ -555,7 +555,7 @@ atlascloud_hidream_o1_1_5 = StarterModel(
         supports_seed=False,
         max_images_per_request=1,
         allowed_aspect_ratios=ATLASCLOUD_PRESET_ASPECT_RATIOS,
-        aspect_ratio_sizes=_atlascloud_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
+        aspect_ratio_sizes=_aspect_ratio_sizes(ATLASCLOUD_PRESET_ASPECT_RATIOS),
     ),
     default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
     panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
@@ -574,7 +574,7 @@ atlascloud_grok_imagine_image_2 = StarterModel(
         supports_seed=False,
         max_images_per_request=4,
         allowed_aspect_ratios=ATLASCLOUD_GROK_ASPECT_RATIOS,
-        aspect_ratio_sizes=_atlascloud_aspect_ratio_sizes(ATLASCLOUD_GROK_ASPECT_RATIOS),
+        aspect_ratio_sizes=_aspect_ratio_sizes(ATLASCLOUD_GROK_ASPECT_RATIOS),
     ),
     default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
     panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
@@ -801,4 +801,66 @@ seedream_4_0 = StarterModel(
     ),
     default_settings=ExternalApiModelDefaultSettings(width=2048, height=2048, num_images=1),
     panel_schema=SEEDREAM_PANEL_SCHEMA,
+)
+
+IMAGINEART_2_ASPECT_RATIOS = ["1:1", "9:16", "16:9", "4:3", "3:4", "2:3", "3:2", "21:9", "4:5", "5:4"]
+IMAGINEART_1_5_PRO_ASPECT_RATIOS = ["1:1", "9:16", "16:9", "4:3", "3:4", "1:3", "3:1", "2:3", "3:2"]
+
+imagineart_2_0 = StarterModel(
+    name="ImagineArt 2.0",
+    base=BaseModelType.External,
+    source="external://imagineart/imagineart-2.0",
+    description="ImagineArt 2.0 text-to-image generation model (external API). Requires a configured ImagineArt API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        modes=["txt2img"],
+        supports_negative_prompt=False,
+        supports_seed=False,
+        max_images_per_request=1,
+        allowed_aspect_ratios=IMAGINEART_2_ASPECT_RATIOS,
+        aspect_ratio_sizes=_aspect_ratio_sizes(IMAGINEART_2_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
+)
+
+imagineart_2_0_edit = StarterModel(
+    name="ImagineArt 2.0 Edit",
+    base=BaseModelType.External,
+    source="external://imagineart/imagineart-2.0-edit",
+    description="ImagineArt 2.0 image editing model (external API). Takes one to three input images. Requires a configured ImagineArt API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        modes=["img2img"],
+        supports_negative_prompt=False,
+        supports_seed=False,
+        supports_reference_images=True,
+        max_reference_images=3,
+        max_images_per_request=1,
+        allowed_aspect_ratios=IMAGINEART_2_ASPECT_RATIOS,
+        aspect_ratio_sizes=_aspect_ratio_sizes(IMAGINEART_2_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}]),
+)
+
+imagineart_1_5_pro = StarterModel(
+    name="ImagineArt 1.5 Pro",
+    base=BaseModelType.External,
+    source="external://imagineart/imagineart-1.5-pro",
+    description="ImagineArt 1.5 Pro text-to-image generation model (external API). Requires a configured ImagineArt API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        modes=["txt2img"],
+        supports_negative_prompt=False,
+        supports_seed=False,
+        max_images_per_request=1,
+        allowed_aspect_ratios=IMAGINEART_1_5_PRO_ASPECT_RATIOS,
+        aspect_ratio_sizes=_aspect_ratio_sizes(IMAGINEART_1_5_PRO_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
 )
