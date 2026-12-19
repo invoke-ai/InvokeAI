@@ -2,7 +2,8 @@
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from functools import reduce
 from pathlib import Path
 from typing import Any, Optional
 
@@ -80,12 +81,15 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
     convert_flux2_vae_bfl_to_diffusers,
+    flux2_gguf_conversion_bytes,
 )
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
+    held_tensor_bytes,
 )
+from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -116,6 +120,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     safetensors_backend,
     strip_layer_path_prefix,
 )
+from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
 from invokeai.backend.quantization.int8_convrot import (
@@ -128,6 +133,7 @@ from invokeai.backend.quantization.sdnq.loaders import (
     raise_on_incomplete_sdnq_load,
     sdnq_sd_loader,
 )
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.t5.t5_encoder import (
     infer_t5_encoder_config,
@@ -401,6 +407,8 @@ class CLIPSingleFileLoader(ModelLoader):
     value as SD 3's identity projection gives. CLIP-G is built with its projection, which SD 3 conditions on.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
@@ -457,7 +465,7 @@ class CLIPSingleFileLoader(ModelLoader):
             model,
             self._torch_dtype,
             keep_fp8=False,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             # Ignored: `logit_scale` and a CLIP-L projection, which belong to the full CLIP model, and the persistent
             # `position_ids` older exports carry.
             load=lambda state_dict: load_state_dict_ignoring_extras(
@@ -474,19 +482,12 @@ class CLIPSingleFileLoader(ModelLoader):
 class BnbQuantizedLlmInt8bCheckpointModel(ModelLoader):
     """Class to load main models."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _local_t5_tokenizer_size(model_path / "tokenizer_2")
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _local_t5_tokenizer_size(model_path / "tokenizer_2", cold_peak=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / "tokenizer_2", TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -559,21 +560,13 @@ class _T5DtypeByDevice(ModelLoader):
         return ""
 
 
-def _bundled_t5_tokenizer_size(*, cold_peak: bool = False) -> int:
+def _bundled_t5_tokenizer_sizing() -> TokenizerSizing:
+    """Size vendored tokenizer assets, not the encoder checkpoint."""
     from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
 
     if load_bundled_t5_tokenizer.cache_info().currsize:
-        return 0
-    size = calc_tokenizer_size_by_fs(_T5_TOKENIZER_DIR)
-    return size + TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold_peak else size
-
-
-def _local_t5_tokenizer_size(tokenizer_dir: Optional[Path], *, cold_peak: bool = False) -> int:
-    if tokenizer_dir is None:
-        return 0
-    return calc_tokenizer_size_by_fs(
-        tokenizer_dir, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold_peak else 0
-    )
+        return TokenizerSizing(None, 0)
+    return TokenizerSizing(_T5_TOKENIZER_DIR, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.T5Encoder, format=ModelFormat.T5Encoder)
@@ -584,8 +577,6 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
-        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _local_t5_tokenizer_size(model_path / "tokenizer_2")
         if submodel_type in (SubModelType.TextEncoder2, SubModelType.TextEncoder3):
             # The cache makes room for this size before the build, so it is sized at the dtype the encoder is built in
             # (`_t5_dtype`), whatever the folder stores: a bf16 folder built in float32 on the CPU is twice its size on
@@ -605,12 +596,12 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
                 return elements * self._t5_dtype(config, submodel_type).itemsize
         return super().get_size_fs(config, model_path, submodel_type)
 
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _local_t5_tokenizer_size(model_path / "tokenizer_2", cold_peak=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / "tokenizer_2", TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -642,21 +633,13 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
 class T5EncoderSDNQLoader(ModelLoader):
     """Class to load SDNQ-quantized T5 Encoder models."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
             tokenizer_dir = T5Encoder_SDNQ_Config.resolve_tokenizer_dir(model_path)
-            return _local_t5_tokenizer_size(tokenizer_dir)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            tokenizer_dir = T5Encoder_SDNQ_Config.resolve_tokenizer_dir(model_path)
-            return _local_t5_tokenizer_size(tokenizer_dir, cold_peak=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(tokenizer_dir, TOKENIZER_RUNTIME_OVERHEAD_BYTES if tokenizer_dir is not None else 0)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -717,20 +700,12 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
     that dtype, since embedding lookups can't operate on quantized tensors.
     """
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # GGUF files use the vendored tokenizer, so size the assets that the tokenizer actually reads.
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _bundled_t5_tokenizer_size(cold_peak=False)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _bundled_t5_tokenizer_size(cold_peak=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return _bundled_t5_tokenizer_sizing()
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -742,7 +717,9 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
 
         match submodel_type:
             case SubModelType.Tokenizer2 | SubModelType.Tokenizer3:
-                return self._load_tokenizer()
+                from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
+
+                return load_bundled_t5_tokenizer()
             case SubModelType.TextEncoder2 | SubModelType.TextEncoder3:
                 return self._load_from_gguf(config, submodel_type)
 
@@ -750,18 +727,7 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
             f"Only Tokenizer and TextEncoder submodels are currently supported. Received: {submodel_type.value if submodel_type else 'None'}"
         )
 
-    def _load_tokenizer(self) -> AnyModel:
-        # GGUF T5 files don't bundle a tokenizer that transformers can read. Reuse the T5 v1.1 XXL
-        # tokenizer already vendored in the repo (Apache-2.0, same vocab), so no download is needed.
-        from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
-
-        tokenizer = load_bundled_t5_tokenizer()
-        tokenizer.model_max_length = 512
-        return tokenizer
-
     def _load_from_gguf(self, config: T5Encoder_GGUF_Config, submodel_type: SubModelType) -> AnyModel:
-        from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-
         model_path = Path(config.path)
 
         sd = gguf_sd_loader(model_path, compute_dtype=self._t5_dtype(config, submodel_type))
@@ -785,21 +751,14 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
         # Leave transformer Linear weights as GGMLTensors; the autocast cache handles them.
         load_state_dict_ignoring_extras(model, sd, source="FLUX GGUF T5 encoder", assign=True, allow_missing=True)
 
-        # Embedding lookups can't run on quantized GGMLTensors, so dequantize the token embeddings and
-        # re-tie the encoder's embed_tokens to the shared embedding.
-        shared_weight = model.shared.weight
-        if isinstance(shared_weight, GGMLTensor):
-            shared_weight = torch.nn.Parameter(shared_weight.get_dequantized_tensor(), requires_grad=False)
-            model.shared.weight = shared_weight
+        materialize_quantized_embedding(model.shared, model=model, state_dict=sd, ram_cache=self._ram_cache)
         model.encoder.embed_tokens.weight = model.shared.weight
 
-        # The relative attention bias (only on the first block) is also an embedding lookup.
+        # Only the first block has a relative attention bias. It is also an embedding lookup.
         first_block_attn = model.encoder.block[0].layer[0].SelfAttention
-        rel_bias = first_block_attn.relative_attention_bias.weight
-        if isinstance(rel_bias, GGMLTensor):
-            first_block_attn.relative_attention_bias.weight = torch.nn.Parameter(
-                rel_bias.get_dequantized_tensor(), requires_grad=False
-            )
+        materialize_quantized_embedding(
+            first_block_attn.relative_attention_bias, model=model, state_dict=sd, ram_cache=self._ram_cache
+        )
 
         make_feed_forward_gguf_safe(model)
 
@@ -835,21 +794,14 @@ class T5EncoderSingleFileLoader(ModelLoader):
     elsewhere.
     """
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # The tokenizer is bundled, not read from the file: sizing it as the file would make room for the
-        # whole encoder and evict models to load a few hundred kilobytes.
-        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _bundled_t5_tokenizer_size(cold_peak=False)
-        return super().get_size_fs(config, model_path, submodel_type)
+    _safetensors_readers = {SubModelType.TextEncoder2: "auto", SubModelType.TextEncoder3: "auto"}
 
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _bundled_t5_tokenizer_size(cold_peak=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return _bundled_t5_tokenizer_sizing()
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder2, SubModelType.TextEncoder3})
     _encoder_fp8_storage = True
@@ -912,7 +864,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         with accelerate.init_empty_weights():
@@ -934,7 +886,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             # Not the model's own `_keep_in_fp32_modules` (`wo`): this loader never read them.
@@ -990,32 +942,35 @@ class FluxCheckpointModel(ModelLoader):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
-        if submodel_type is SubModelType.Transformer and model_path.is_file() and model_path.suffix == ".safetensors":
-            header = read_safetensors_header(model_path)
-            if _FLUX_BUNDLE_MARKER_KEY in header:
-                return safetensors_payload_bytes(model_path, _transformer_of_flux_bundle(header))
-        return super().get_size_fs(config, model_path, submodel_type)
+        return self._get_load_size_estimates(config, model_path, submodel_type, include_host=False)[0]
 
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
+    def _get_load_size_estimates(
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
+    ) -> tuple[int, int | None]:
         if (
             submodel_type is not SubModelType.Transformer
             or not model_path.is_file()
             or model_path.suffix != ".safetensors"
         ):
-            return None
+            return super().get_size_fs(config, model_path, submodel_type), None
         header = read_safetensors_header(model_path)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return None
+            return super().get_size_fs(config, model_path, submodel_type), None
         selected = _transformer_of_flux_bundle(header)
         source_bytes = safetensors_payload_bytes(model_path, selected)
+        if not include_host:
+            return source_bytes, None
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()
             if key.endswith("scale") and not is_scale_metadata_key(key) and entry.get("dtype") != "BF16"
         )
-        return source_bytes + converted_scale_bytes
+        return source_bytes, source_bytes + converted_scale_bytes
 
     def _load_model(
         self,
@@ -1084,14 +1039,14 @@ class FluxCheckpointModel(ModelLoader):
             nvfp4=False,
             scaled_fp8=True,
             consumed_by=model,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
         installed = checkpoint.install(
             model,
             torch.bfloat16,
             # The `match` above admits only the transformer, so keep and cast decide on the same input.
             keep_fp8=self._keep_fp8_weights(config, SubModelType.Transformer),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=lambda state_dict: load_state_dict_ignoring_extras(
                 model, state_dict, source="FLUX transformer checkpoint", assign=True
             ),
@@ -1397,7 +1352,7 @@ class Flux2CheckpointModel(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             convert=KeyConversion(
                 state_dict=lambda bfl: convert_flux2_bfl_to_diffusers(bfl, module_map=flux2_modules),
                 layers=lambda entries: {
@@ -1482,7 +1437,7 @@ class Flux2CheckpointModel(ModelLoader):
             torch.bfloat16,
             # The `match` above admits only the transformer, so keep and cast decide on the same input.
             keep_fp8=self._keep_fp8_weights(config, SubModelType.Transformer),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=lambda state_dict: load_state_dict_ignoring_extras(
                 model, state_dict, source="FLUX.2 transformer checkpoint", assign=True
             ),
@@ -1728,6 +1683,9 @@ class Flux2GGUFCheckpointModel(ModelLoader):
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
         # Convert BFL format state dict to diffusers format
+        cache_bytes, host_bytes = flux2_gguf_conversion_bytes(sd)
+        if host_bytes:
+            self._ram_cache.memory_manager.admit_construction(cache_bytes, host_bytes_needed=host_bytes)
         converted_sd = convert_flux2_bfl_to_diffusers(sd)
 
         # Detect architecture from checkpoint keys
@@ -1945,25 +1903,38 @@ class FluxReduxModelLoader(ModelLoader):
 _is_sdnq_folder = is_sdnq_folder
 
 
+def _sdnq_fusion_peak_bytes(groups: Iterable[tuple[torch.Tensor, ...]]) -> int:
+    """Completed projections stay live while the next group decodes and concatenates."""
+    completed = peak = 0
+    for group in groups:
+        decoded = 0
+        dtypes = []
+        for tensor in group:
+            if isinstance(tensor, SDNQTensor):
+                size = tensor.shape.numel() * tensor.compute_dtype.itemsize
+                peak = max(peak, completed + decoded + HOST_DEQUANT_PEAK_COPIES * size)
+                decoded += size
+                dtypes.append(tensor.compute_dtype)
+            else:
+                dtypes.append(tensor.dtype)
+        completed += sum(t.shape.numel() for t in group) * reduce(torch.promote_types, dtypes).itemsize
+        peak = max(peak, completed + decoded)
+    return peak
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.Main, format=ModelFormat.SDNQQuantized)
 class FluxSDNQDiffusersModel(ModelLoader):
     """Class to load SDNQ-quantized Flux models in diffusers format."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer2:
-            tokenizer_path = resolve_submodel_path(config, submodel_type, model_path / submodel_type.value)
-            return _local_t5_tokenizer_size(tokenizer_path)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer2:
-            tokenizer_path = resolve_submodel_path(config, submodel_type, model_path / submodel_type.value)
-            return _local_t5_tokenizer_size(tokenizer_path, cold_peak=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(
+                resolve_submodel_path(config, submodel_type, model_path / submodel_type.value),
+                TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+            )
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -2048,24 +2019,21 @@ class FluxSDNQDiffusersModel(ModelLoader):
         load_state_dict_ignoring_extras(model, sd, source="SDNQ FLUX transformer", assign=True)
         return model
 
-    def _convert_diffusers_sd_to_bfl(self, sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def _convert_diffusers_sd_to_bfl(self, source: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Convert a Flux transformer state dict from diffusers format to BFL format.
 
-        Note: For SDNQTensor objects, Q/K/V tensors are dequantized before fusion since
-        torch.cat doesn't work with quantized tensors. Other layers retain quantization.
+        Plan every concatenation before decoding. Other layers retain their quantization.
         """
-        from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+        sd = source.copy()
+        new_sd: dict[str, torch.Tensor] = {}
+        fusions: dict[str, tuple[torch.Tensor, ...]] = {}
 
-        # Helper to dequantize SDNQTensor or return as-is
+        def plan_linear(prefix: str, target: str, *parts: str) -> None:
+            for suffix in ("bias", "weight"):
+                fusions[f"{target}.{suffix}"] = tuple(sd.pop(f"{prefix}.{part}.{suffix}") for part in parts)
+
         def maybe_dequantize(t: torch.Tensor) -> torch.Tensor:
-            if isinstance(t, SDNQTensor):
-                return t.get_dequantized_tensor()
-            return t
-
-        # Helper to fuse weights, handling SDNQTensor
-        def fuse_weights(*tensors: torch.Tensor) -> torch.Tensor:
-            dequantized = [maybe_dequantize(t) for t in tensors]
-            return torch.cat(dequantized, dim=0)
+            return t.get_dequantized_tensor() if isinstance(t, SDNQTensor) else t
 
         def _swap_scale_shift_halves(t: torch.Tensor) -> torch.Tensor:
             """Swap the (scale, shift) halves along dim 0 to (shift, scale).
@@ -2079,10 +2047,6 @@ class FluxSDNQDiffusersModel(ModelLoader):
                 return t
             scale, shift = t.chunk(2, dim=0)
             return torch.cat([shift, scale], dim=0)
-
-        # Make a shallow copy so we can pop keys
-        sd = sd.copy()
-        new_sd: dict[str, torch.Tensor] = {}
 
         # Basic 1-to-1 key conversions
         basic_key_map = {
@@ -2125,8 +2089,9 @@ class FluxSDNQDiffusersModel(ModelLoader):
             v = sd.pop(old_key, None)
             if v is not None:
                 if old_key in SWAP_SCALE_SHIFT_KEYS:
-                    v = _swap_scale_shift_halves(v)
-                new_sd[new_key] = v
+                    fusions[new_key] = (v,)
+                else:
+                    new_sd[new_key] = v
 
         # Handle the double_blocks (19 blocks for FLUX)
         block_index = 0
@@ -2134,29 +2099,10 @@ class FluxSDNQDiffusersModel(ModelLoader):
             from_prefix = f"transformer_blocks.{block_index}"
             to_prefix = f"double_blocks.{block_index}"
 
-            # txt_attn.qkv (fuse add_q, add_k, add_v)
-            new_sd[f"{to_prefix}.txt_attn.qkv.bias"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.add_q_proj.bias"),
-                sd.pop(f"{from_prefix}.attn.add_k_proj.bias"),
-                sd.pop(f"{from_prefix}.attn.add_v_proj.bias"),
+            plan_linear(
+                from_prefix, f"{to_prefix}.txt_attn.qkv", "attn.add_q_proj", "attn.add_k_proj", "attn.add_v_proj"
             )
-            new_sd[f"{to_prefix}.txt_attn.qkv.weight"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.add_q_proj.weight"),
-                sd.pop(f"{from_prefix}.attn.add_k_proj.weight"),
-                sd.pop(f"{from_prefix}.attn.add_v_proj.weight"),
-            )
-
-            # img_attn.qkv (fuse to_q, to_k, to_v)
-            new_sd[f"{to_prefix}.img_attn.qkv.bias"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.bias"),
-                sd.pop(f"{from_prefix}.attn.to_k.bias"),
-                sd.pop(f"{from_prefix}.attn.to_v.bias"),
-            )
-            new_sd[f"{to_prefix}.img_attn.qkv.weight"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.weight"),
-                sd.pop(f"{from_prefix}.attn.to_k.weight"),
-                sd.pop(f"{from_prefix}.attn.to_v.weight"),
-            )
+            plan_linear(from_prefix, f"{to_prefix}.img_attn.qkv", "attn.to_q", "attn.to_k", "attn.to_v")
 
             # 1-to-1 key mappings for double block
             double_block_key_map = {
@@ -2200,19 +2146,7 @@ class FluxSDNQDiffusersModel(ModelLoader):
             from_prefix = f"single_transformer_blocks.{block_index}"
             to_prefix = f"single_blocks.{block_index}"
 
-            # linear1 (fuse to_q, to_k, to_v, proj_mlp)
-            new_sd[f"{to_prefix}.linear1.bias"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.bias"),
-                sd.pop(f"{from_prefix}.attn.to_k.bias"),
-                sd.pop(f"{from_prefix}.attn.to_v.bias"),
-                sd.pop(f"{from_prefix}.proj_mlp.bias"),
-            )
-            new_sd[f"{to_prefix}.linear1.weight"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.weight"),
-                sd.pop(f"{from_prefix}.attn.to_k.weight"),
-                sd.pop(f"{from_prefix}.attn.to_v.weight"),
-                sd.pop(f"{from_prefix}.proj_mlp.weight"),
-            )
+            plan_linear(from_prefix, f"{to_prefix}.linear1", "attn.to_q", "attn.to_k", "attn.to_v", "proj_mlp")
 
             # 1-to-1 key mappings for single block
             single_block_key_map = {
@@ -2232,6 +2166,18 @@ class FluxSDNQDiffusersModel(ModelLoader):
                     new_sd[f"{to_prefix}.{to_key}"] = v
 
             block_index += 1
+
+        # The source stays live throughout conversion. Only the extra peak needs fresh host space.
+        peak = _sdnq_fusion_peak_bytes(fusions.values())
+        if peak:
+            self._ram_cache.memory_manager.admit_construction(
+                held_tensor_bytes(source.values()) + peak, host_bytes_needed=peak
+            )
+        for key, group in fusions.items():
+            if len(group) == 1:
+                new_sd[key] = _swap_scale_shift_halves(group[0])
+            else:
+                new_sd[key] = torch.cat([maybe_dequantize(t) for t in group], dim=0)
 
         # Any remaining keys that weren't converted - just pass through
         for k, v in sd.items():
@@ -2263,7 +2209,6 @@ class FluxSDNQDiffusersModel(ModelLoader):
 
     def _load_sdnq_clip(self, clip_path: Path) -> AnyModel:
         """Load SDNQ-quantized CLIP text encoder."""
-        from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 
         # Load SDNQ state dict
         sd = sdnq_sd_loader(clip_path, compute_dtype=torch.bfloat16)
@@ -2283,18 +2228,14 @@ class FluxSDNQDiffusersModel(ModelLoader):
             "SDNQ CLIP text encoder", missing, unexpected, allowed_missing={"embeddings.position_ids"}
         )
 
-        # Dequantize embedding layer
-        embed_weight = model.embeddings.token_embedding.weight
-        if isinstance(embed_weight, SDNQTensor):
-            model.embeddings.token_embedding.weight = torch.nn.Parameter(
-                embed_weight.get_dequantized_tensor(), requires_grad=False
-            )
+        materialize_quantized_embedding(
+            model.embeddings.token_embedding, model=model, state_dict=sd, ram_cache=self._ram_cache
+        )
 
         return model
 
     def _load_sdnq_t5(self, t5_path: Path) -> AnyModel:
         """Load SDNQ-quantized T5 text encoder."""
-        from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 
         # Load SDNQ state dict
         sd = sdnq_sd_loader(t5_path, compute_dtype=torch.bfloat16)
@@ -2311,10 +2252,8 @@ class FluxSDNQDiffusersModel(ModelLoader):
             "SDNQ T5 text encoder", missing, unexpected, allowed_missing={"encoder.embed_tokens.weight"}
         )
 
-        # Dequantize shared embedding
-        if hasattr(model, "shared") and isinstance(model.shared.weight, SDNQTensor):
-            dequantized = model.shared.weight.get_dequantized_tensor()
-            model.shared.weight = torch.nn.Parameter(dequantized, requires_grad=False)
+        if hasattr(model, "shared"):
+            materialize_quantized_embedding(model.shared, model=model, state_dict=sd, ram_cache=self._ram_cache)
 
         # Re-tie weights after dequantization
         if hasattr(model, "encoder") and hasattr(model.encoder, "embed_tokens"):

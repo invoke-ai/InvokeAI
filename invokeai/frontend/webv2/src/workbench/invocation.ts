@@ -30,8 +30,8 @@ import {
   type ProjectPromptDraft,
   sanitizeBatchCount,
 } from '@features/generation/settings';
-import { getUpscaleValidationReasons, normalizeUpscaleWidgetValues, readsUpscalePrompt } from '@features/upscale';
-import { getVideoWidgetValidationReasons, normalizeVideoWidgetValues } from '@features/video';
+import { getUpscaleReadinessReasons, readsUpscalePrompt } from '@features/upscale';
+import { getVideoReadinessReasons, normalizeVideoWidgetValues } from '@features/video';
 import { getProjectGraphReadiness } from '@features/workflow/graph';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { localizeWorkflowReadinessReason, type WorkflowFieldContext } from '@features/workflow/utility';
@@ -174,6 +174,26 @@ export interface InvocationRouteInput {
   canvasRegionalLayersInFrame: readonly CanvasRegionalGuidanceLayerContract[];
 }
 
+// Created on first use: a module-scope `new WeakMap()` makes the module side-effectful to the bundler. Keyed by the
+// stored values object, so an entry lives only as long as the project state it was read from.
+let normalizedGenerateValuesMemo:
+  | WeakMap<Record<string, unknown>, ReturnType<typeof normalizeGenerateWidgetValues>>
+  | undefined;
+
+/** Every route resolution reads Generate's values up to twice per Workbench change; readers here never mutate them. */
+const readGenerateWidgetValues = (values: Record<string, unknown>) => {
+  normalizedGenerateValuesMemo ??= new WeakMap();
+
+  let normalized = normalizedGenerateValuesMemo.get(values);
+
+  if (normalized === undefined) {
+    normalized = normalizeGenerateWidgetValues(values);
+    normalizedGenerateValuesMemo.set(values, normalized);
+  }
+
+  return normalized;
+};
+
 const getMountedWidgetIds = (project: Project): WidgetId[] => {
   const mountedWidgetIds = new Set<WidgetId>();
 
@@ -306,7 +326,7 @@ const getGenerateSnapshotValidationReasons = (
   models?: readonly ModelConfig[],
   canvasBbox?: InvocationRouteInput['canvasBbox']
 ): InvocationValidationReason[] => {
-  const values = normalizeGenerateWidgetValues(generateValues);
+  const values = readGenerateWidgetValues(generateValues);
 
   if (!values || !isSupportedGenerateModel(values.model)) {
     return [{ generationIssue: NO_GENERATE_MODEL_ISSUE }];
@@ -383,19 +403,11 @@ export const resolveInvocationRouteInput = (
   }
 
   if (sourceId === 'upscale') {
-    const values = normalizeUpscaleWidgetValues(input.upscaleValues);
-
-    validationReasons.push(
-      ...(values ? getUpscaleValidationReasons(values, models) : ['Upscale settings are incomplete.'])
-    );
+    validationReasons.push(...getUpscaleReadinessReasons(input.upscaleValues, models));
   }
 
   if (sourceId === 'video') {
-    const values = normalizeVideoWidgetValues(input.videoValues);
-
-    validationReasons.push(
-      ...(values ? getVideoWidgetValidationReasons(values, models) : ['Video settings are incomplete.'])
-    );
+    validationReasons.push(...getVideoReadinessReasons(input.videoValues, models));
   }
 
   if (sourceId === 'canvas') {
@@ -405,7 +417,7 @@ export const resolveInvocationRouteInput = (
       validationReasons.push({ routeIssue: { kind: 'emptyCanvasFrame' } });
     }
 
-    const values = normalizeGenerateWidgetValues(input.generateValues);
+    const values = readGenerateWidgetValues(input.generateValues);
     if (values && (values.model.type === 'external_image_generator' || isSupportedGenerateModel(values.model))) {
       validationReasons.push(
         ...getCanvasInputIssues({

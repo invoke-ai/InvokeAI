@@ -73,6 +73,7 @@ class GroundingDinoInvocation(BaseInvocation):
         grounding_dino_pipeline = pipeline(
             model=str(model_path),
             task="zero-shot-object-detection",
+            device="cpu",
             local_files_only=True,
             # TODO(ryand): Setting the torch_dtype here doesn't work. Investigate whether fp16 is supported by the
             # model, and figure out how to make it work in the pipeline.

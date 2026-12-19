@@ -39,10 +39,9 @@ it('keeps the outer page at the test viewport after each device pixel ratio emul
   // The first emulation of a page leaves its size alone; later ones fall back to the size an earlier file left behind.
   for (let emulation = 0; emulation < 2; emulation++) {
     await page.viewport(1000, 700);
+    await expect.poll(() => window.parent.innerWidth).toBe(1000);
     await page.viewport(testSize.width, testSize.height);
-    await new Promise((resolve) => {
-      globalThis.setTimeout(resolve, 500);
-    });
+    await expect.poll(() => window.parent.innerWidth).toBe(testSize.width);
 
     await server.commands.emulateDevicePixelRatio(1.25);
     await server.commands.emulateDevicePixelRatio(null);

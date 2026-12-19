@@ -415,6 +415,22 @@ describe('image recall', () => {
     expect(result?.fields).toContain('seed');
   });
 
+  it.each(['fixed', 'increment'] as const)('remixes a %s panel with a random seed, recalling no seed', (seedMode) => {
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ seed: 42, seedMode }),
+      image,
+      kind: 'remix',
+      metadata,
+      models: [sd1Model, vaeModel],
+      supportedModels: [sd1Model],
+      vaeModels: [vaeModel],
+    });
+
+    expect(result?.values).toMatchObject({ positivePrompt: 'a recalled prompt', seedMode: 'random' });
+    expect(result?.fields).not.toContain('seed');
+  });
+
   describe("the recorded model's default VAE", () => {
     const sdxlVae: VaeModelConfig = { base: 'sdxl', key: 'sdxl-vae', name: 'SDXL VAE', type: 'vae' };
     const recall = (current: GenerateWidgetValues, model: MainModelConfig, vaeModels: VaeModelConfig[]) =>
@@ -622,6 +638,23 @@ describe('image recall', () => {
     expect(result?.values.width).toBe(512);
     expect(result?.values.height).toBe(768);
     expect(result?.values.aspectRatioId).toBe('2:3');
+  });
+
+  it('keeps the shape of a recorded or actual size past the current model maximum', () => {
+    const recall = (kind: 'dimensions' | 'all') =>
+      buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues(),
+        image: { ...image, height: 3136, width: 6272 },
+        kind,
+        metadata: { height: 3136, width: 6272 },
+        models: [],
+        supportedModels: [],
+        vaeModels: [],
+      })?.values;
+
+    expect(recall('dimensions')).toMatchObject({ height: 2048, width: 4096 });
+    expect(recall('all')).toMatchObject({ height: 2048, width: 4096 });
   });
 
   describe('before the capability table arrives', () => {

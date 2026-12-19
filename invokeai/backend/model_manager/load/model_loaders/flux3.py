@@ -42,7 +42,7 @@ from invokeai.backend.model_manager.configs.main import (
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
-from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower, normalize_qwen3vl_rope_config
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
@@ -55,8 +55,12 @@ from invokeai.backend.quantization.fp8_scaled import (
     translate_torchao_fp8_layers,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
-from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
+from invokeai.backend.quantization.gguf.loaders import (
+    UNQUANTIZED_GGML_TYPES,
+    ggml_unpack_is_zero_copy,
+    gguf_sd_loader,
+    unpack_ggml_at_load,
+)
 from invokeai.backend.quantization.int8_convrot import (
     parse_comfy_quant_marker,
 )
@@ -65,7 +69,7 @@ from invokeai.backend.quantization.nvfp4 import NVFP4Payload, is_modelopt_nvfp4
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
+from invokeai.backend.util.ram import HostMemoryReserver
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _QK_NORM_WEIGHTS = (".norm_q.weight", ".norm_k.weight")
@@ -222,23 +226,13 @@ class Flux3DiffusersModel(ModelLoader):
             return TorchDevice.dtype_avoiding_float16(self._torch_dtype, device)
         return super()._select_model_dtype(config, submodel_type, device)
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # The tokenizer lives in `text_encoder/` and has no folder of its own; the generic sizing would fall
-        # back to the folder root, which in a full repo download holds BFL's 11 GB single-file package.
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        # Tokenizer assets share text_encoder/; the enclosing repo can also contain a large single-file package.
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path, "text_encoder")
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(
-                model_path, "text_encoder", runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / "text_encoder", TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_Flux3_Config):
@@ -304,7 +298,7 @@ class Flux3CheckpointModel(ModelLoader):
         model = flux3_transformer_from_single_file(
             load_safetensors_checkpoint(model_path),
             decision.dtype,
-            self._ram_cache.make_room,
+            self._ram_cache.memory_manager.admit_construction,
             metadata=read_safetensors_metadata(model_path, self._logger),
             keep_fp8=decision.keep_checkpoint_fp8,
             source_tensors_mapped=source_tensors_mapped,
@@ -353,8 +347,8 @@ class Flux3GGUFCheckpointModel(ModelLoader):
         if adaln is not None:
             if isinstance(adaln, GGMLTensor):
                 output_bytes = adaln.tensor_shape.numel() * compute_dtype.itemsize
-                if adaln._ggml_quantization_type in TORCH_COMPATIBLE_QTYPES:
-                    conversion_bytes = output_bytes if adaln.quantized_data.dtype == compute_dtype else 2 * output_bytes
+                if adaln._ggml_quantization_type in UNQUANTIZED_GGML_TYPES:
+                    conversion_bytes = output_bytes if ggml_unpack_is_zero_copy(adaln) else 2 * output_bytes
                 else:
                     conversion_bytes = output_bytes * (1 + HOST_DEQUANT_PEAK_COPIES)
             else:
@@ -362,7 +356,7 @@ class Flux3GGUFCheckpointModel(ModelLoader):
                     adaln.numel() * compute_dtype.itemsize if adaln.dtype != compute_dtype else 0
                 )
             if conversion_bytes:
-                require_ram_headroom(self._ram_cache.make_room(0, host_bytes_needed=conversion_bytes), conversion_bytes)
+                self._ram_cache.memory_manager.admit_construction(0, host_bytes_needed=conversion_bytes)
         sd = convert_flux3_native_to_diffusers(sd)
         # The output adaLN weight comes back unpacked from the [shift, scale] swap; it joins the compute dtype
         # the packed tensors dequantize to.
@@ -380,7 +374,9 @@ class Flux3GGUFCheckpointModel(ModelLoader):
                     if stored.is_floating_point() and stored.shape == value.shape
                     else value.get_dequantized_tensor().to(torch.float32)
                 )
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         load_state_dict_ignoring_extras(model, sd, source="FLUX.3 GGUF checkpoint", assign=True, allow_missing=True)
         reject_incomplete_load(model, what="FLUX.3 GGUF checkpoint")
         _keep_qk_norms_in_fp32(model)

@@ -19,7 +19,7 @@ const summaryDto = {
       reclaimable_bytes: 42,
       referenced_bytes: 7,
       unknown_size_count: 1,
-      user_display_name: null,
+      user_username: null,
       user_email: 'a@example.com',
       user_id: 'a',
       videos: { active: 0, recent: 0, referenced: 0, safe: 1 },

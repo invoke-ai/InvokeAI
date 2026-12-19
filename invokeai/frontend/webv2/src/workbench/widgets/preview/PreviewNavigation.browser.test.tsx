@@ -12,6 +12,7 @@ import type { WidgetContributionSource, WidgetViewProps } from '@workbench/widge
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, useSensor, useSensors, type DndContextProps } from '@dnd-kit/core';
 import { requestGalleryItemReveal } from '@features/gallery/contracts';
+import { noteGallerySelectionIntent } from '@features/gallery/core/selection';
 import { createQueueCoordinator, type QueueCoordinatorBackendPort } from '@features/queue/runtime/coordinator';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
@@ -186,6 +187,7 @@ const mocks = vi.hoisted(() => {
     },
     recentImages,
     framedProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
+    previewHeld: false,
     runningProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
     slotProgressImage: undefined as unknown,
     slotProgress: new Map<string, { message: string; percentage: number | null }>(),
@@ -240,7 +242,10 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: mocks.project }) }),
   useWorkbenchSubscription: () => () => () => {},
   useWorkbenchSelector: (selector: (snapshot: unknown) => unknown) =>
-    selector({ backendConnection: { status: 'connected' } }),
+    selector({
+      activeAutoSwitchHolds: { canvas: false, gallery: mocks.previewHeld },
+      backendConnection: { status: 'connected' },
+    }),
 }));
 
 const mockProgressTargets = () => {
@@ -909,6 +914,7 @@ beforeEach(() => {
   mocks.useActiveProgressTarget.mockReturnValue(null);
   mocks.useProgressImage.mockReturnValue(null);
   mocks.framedProgressTargets = undefined;
+  mocks.previewHeld = false;
   mocks.runningProgressTargets = undefined;
   mocks.slotProgressImage = undefined;
   mocks.slotProgress.clear();
@@ -1298,6 +1304,91 @@ describe('preview keyboard navigation boundary', () => {
     );
   });
 
+  it('steps from the place the shown item held when starring or unstarring moves it between strip and listing', async () => {
+    const top = { ...createImageItem('starred-top', '2026-07-23T00:00:00.000Z'), starred: true };
+    const [first, middle, last] = ['first', 'middle', 'last'].map((name, index) =>
+      createImageItem(name, `2026-07-2${2 - index}T00:00:00.000Z`)
+    ) as [GalleryImageItem, GalleryImageItem, GalleryImageItem];
+    let board = [top, first, middle, last];
+    const setStarred = async (item: GalleryImageItem, starred: boolean) => {
+      board = board.map((candidate) => (candidate.name === item.name ? { ...candidate, starred } : candidate));
+      mocks.galleryItemPages = [{ items: board, total: board.filter((candidate) => !candidate.starred).length }];
+      mocks.galleryStripItems = board.filter((candidate) => candidate.starred);
+      await act(async () => {
+        publishGalleryValues({ selectedImage: { ...item, starred } });
+        await Promise.resolve();
+      });
+      await act(() => queryClient!.invalidateQueries());
+    };
+    const expectStep = async (key: 'ArrowLeft' | 'ArrowRight', name: string) => {
+      await pressArrow(key);
+      expect(mocks.commands.gallery.selectItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name }),
+        undefined,
+        expect.any(Number),
+        true
+      );
+    };
+
+    mocks.galleryStripItems = [top];
+    mocks.galleryItemPages = [{ items: board, total: 3 }];
+    setGalleryValues({ recentImages: [], selectedImage: middle, selectedImageName: middle.name });
+    await render();
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(2);
+
+    await setStarred(middle, true);
+    await expect.poll(() => headerPosition).toEqual({ boardItemCount: 4, isLoadingBoard: false, selectedIndex: 1 });
+    await expectStep('ArrowRight', 'last');
+    await expectStep('ArrowLeft', 'first');
+    act(() => noteGallerySelectionIntent());
+    await expectStep('ArrowRight', 'first');
+
+    setGalleryValues({ selectedImage: top, selectedImageName: top.name });
+    await rerender();
+    await setStarred(top, false);
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
+    await expectStep('ArrowRight', 'middle');
+    await act(() => host!.querySelector<HTMLElement>('[data-preview-filmstrip] [aria-current="true"]')!.click());
+    await expectStep('ArrowRight', 'first');
+  });
+
+  it('enters a paginated listing at its page after the shown newest item is unstarred to its top', async () => {
+    const top = { ...createImageItem('starred-top', '2026-07-23T00:00:00.000Z'), starred: true };
+    const shown = { ...createImageItem('shown', '2026-07-30T00:00:00.000Z'), starred: true };
+    const previousPageItem = createImageItem('previous-page', '2026-07-22T00:00:00.000Z');
+    const pageStart = createImageItem('page-start', '2026-07-21T00:00:00.000Z');
+
+    mocks.galleryStripItems = [top, shown];
+    mocks.galleryItemPages = [
+      { items: [previousPageItem], total: 61 },
+      { items: [pageStart], total: 61 },
+    ];
+    setGalleryValues({
+      galleryPage: 1,
+      recentImages: [],
+      selectedImage: shown,
+      selectedImageName: shown.name,
+      selectedImageQuery: { ...deepQuery, page: 1, paginationMode: 'paginated' },
+    });
+    await render();
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
+
+    mocks.galleryStripItems = [top];
+    await act(async () => {
+      publishGalleryValues({ selectedImage: { ...shown, starred: false } });
+      await Promise.resolve();
+    });
+    await act(() => queryClient!.invalidateQueries());
+    await pressArrow('ArrowRight');
+
+    expect(mocks.commands.gallery.selectItem).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'page-start' }),
+      undefined,
+      1,
+      true
+    );
+  });
+
   it('handles one arrow press as exactly one selection and claims the key', async () => {
     await render();
     const event = await pressArrow('ArrowRight');
@@ -1630,6 +1721,35 @@ describe('preview keyboard navigation boundary', () => {
     await rerender();
     expect(followControls.pinnedSessionId).toBe('queue-item-live:1');
     expect(mocks.commands.gallery.selectItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no live frames while a picked result holds Auto-switch, and follows them once released', async () => {
+    const slot = { itemIndex: 1, queueItemId: 'queue-item-live' };
+    const liveFrames = () =>
+      [...host!.querySelectorAll<HTMLImageElement>('img:not([data-preview-filmstrip] img)')].filter((image) =>
+        image.getAttribute('src')?.startsWith('data:image/png')
+      );
+    mocks.project.queue.items = [queueItem];
+    mocks.project.settings.viewerAutoSwitch = 'progress';
+    mocks.useActiveProgressTarget.mockReturnValue(slot);
+    mocks.framedProgressTargets = [slot];
+    mocks.useProgressImage.mockReturnValue({
+      dataUrl: 'data:image/png;base64,live',
+      height: 64,
+      target: slot,
+      width: 64,
+    });
+    setGalleryValues({ selectedImage: legacyImage('oldest', '2026-07-20T00:00:00.000Z'), selectedImageName: 'oldest' });
+    mocks.previewHeld = true;
+
+    await render();
+    expect(followControls.followsLive).toBe(false);
+    expect(liveFrames()).toEqual([]);
+
+    mocks.previewHeld = false;
+    await rerender();
+    expect(followControls.followsLive).toBe(true);
+    expect(liveFrames()).toHaveLength(1);
   });
 
   it("holds the finished slot's last frame while its result routes, then shows the result until the next first frame", async () => {

@@ -23,7 +23,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader, _model
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import safetensors_backend
@@ -153,7 +153,7 @@ def load_qwen3_5_text_encoder(
         model_dtype,
         source_tensors_mapped=mapped_storage_ids,
         keep_fp8=keep_fp8,
-        reserve=loader.ram_cache.make_room,
+        reserve=loader.ram_cache.memory_manager.admit_construction,
         load=load,
         logger=loader._logger,
         skip_patterns=_model_declared_skip_patterns(model),
@@ -174,11 +174,12 @@ def load_qwen3_5_text_encoder(
 class Qwen35EncoderCheckpointLoader(ModelLoader):
     """Loads a single-file Qwen3.5 text encoder and the vendored Qwen3.5 tokenizer."""
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
             from invokeai.backend.qwen3_5.qwen3_5_encoder import (
                 _TOKENIZER_DIR,
@@ -186,26 +187,9 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
             )
 
             if load_bundled_qwen3_5_tokenizer.cache_info().currsize:
-                return 0
-            return calc_tokenizer_size_by_fs(_TOKENIZER_DIR)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            from invokeai.backend.qwen3_5.qwen3_5_encoder import (
-                _TOKENIZER_DIR,
-                load_bundled_qwen3_5_tokenizer,
-            )
-
-            if load_bundled_qwen3_5_tokenizer.cache_info().currsize:
-                return 0
-            return calc_tokenizer_size_by_fs(
-                _TOKENIZER_DIR,
-                runtime_overhead_bytes=QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+                return TokenizerSizing(None, 0)
+            return TokenizerSizing(_TOKENIZER_DIR, QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Qwen35Encoder_Checkpoint_Config):

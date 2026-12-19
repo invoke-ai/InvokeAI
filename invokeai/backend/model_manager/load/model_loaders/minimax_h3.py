@@ -22,6 +22,7 @@ The two ``MiniMaxH3Scheduler`` instances (video shift 12.0, audio shift 3.0) are
 directly by the denoise invocation - they are stateless configs, not loaded weights.
 """
 
+from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
@@ -41,7 +42,7 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
 )
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -52,7 +53,6 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.model_manager.util.qwen3_vl import normalize_qwen3vl_rope_config
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
 
 _H3_SUPPORTED_NOTE = "Only unquantized and Comfy 'int8_tensorwise' (int8/int8-convrot) single files are supported."
 
@@ -69,36 +69,89 @@ def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> N
     reject_float8_weights(sd, what, model_path, _H3_SUPPORTED_NOTE)
 
 
-def _is_pruned_fp32_cast_key(key: str) -> bool:
-    return key == "adaln_t_table" or ".adaln_proj.linear." in key or key.startswith("norm_out.linear.")
+def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp32_modules: list[str]) -> torch.dtype:
+    """The dtype of the packed sequence, which the vendored forward takes from the text projection's weight.
+
+    A quantized text projection is decoded, so the dtype is chosen here, from what would refuse any other: the
+    dense linears of the token refiner, which reads the text projection's output first, and of the block stack.
+    They need their input in their own dtype; the cache's wrappers would cast them on every forward instead.
+    Norms return their input's dtype, block AdaLN modulation is cast to it (see stream_adaln), and
+    quantized layers cast their bias to it, so none has a say; a float32 island casts its own input. With
+    every such linear quantized nothing constrains it, and it is bfloat16, the width the working-memory estimate
+    prices the dequantized weights at.
+    """
+    if "context_embedder" not in quant_markers:
+        return sd["context_embedder.weight"].dtype
+    stored: Counter[torch.dtype] = Counter()
+    for key, tensor in sd.items():
+        parts = key.split(".")
+        if (
+            parts[0] in ("token_refiner", "transformer_blocks")
+            and tensor.dim() == 2
+            and tensor.is_floating_point()
+            and key.rsplit(".", 1)[0] not in quant_markers
+            and "adaln_proj" not in parts
+            and not any(module in parts for module in fp32_modules)
+        ):
+            stored[tensor.dtype] += tensor.nelement() * tensor.element_size()
+    return max(stored, key=stored.__getitem__, default=torch.bfloat16)
 
 
-def _pruned_cast_host_bytes(sd: dict[str, torch.Tensor], pruned: bool, *, source_tensors_mapped: bool = False) -> int:
-    """Estimate pruned AdaLN cast demand without retaining a shallow source mapping."""
-    if not pruned:
-        return 0
-    cast_sd = {key: tensor for key, tensor in sd.items() if _is_pruned_fp32_cast_key(key)}
-    _, additional_bytes = state_dict_cast_bytes(
-        cast_sd, torch.float32, in_place=True, source_tensors_mapped=source_tensors_mapped
-    )
-    del cast_sd
-    return additional_bytes
-
-
-def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None:
+def raise_if_no_weight_shards(submodel_path: Path, submodel_label: str, remedy: str) -> None:
     """Fail with an actionable message when a components-only (slim) install is asked for a
     submodel whose weights it does not carry.
 
     A slim MiniMax H3 install ships the shared components (tokenizer, processor, VAEs) plus bare
     config JSONs, so a generic from_pretrained() here would otherwise die on a cryptic
-    missing-shard error deep inside diffusers/transformers.
+    missing-shard error deep inside diffusers/transformers. ``remedy`` says what to select instead.
     """
     if not any(any(submodel_path.glob(pattern)) for pattern in ("*.safetensors", "*.bin", "*.pth", "*.pt", "*.ckpt")):
         raise ValueError(
             f"This MiniMax H3 model folder has no {submodel_label} weights - it is a components-only "
-            f"(slim) install. In the MiniMax H3 Model Loader, select a single-file {submodel_label} "
-            f"(for example the Comfy-Org int8 release) to use with it."
+            f"(slim) install. {remedy}"
         )
+
+
+def _video_remedy(submodel_label: str) -> str:
+    return (
+        f"In the MiniMax H3 Model Loader, select a single-file {submodel_label} "
+        "(for example the Comfy-Org int8 release) to use with it."
+    )
+
+
+def load_minimax_h3_text_submodel(
+    submodel_type: SubModelType, submodel_path: Path, dtype: torch.dtype, *, no_weights_remedy: str
+) -> AnyModel | None:
+    """The Qwen3-VL text encoder, tokenizer and processor that MiniMax H3 (video) and MiniMax-H3-Image share.
+
+    Both repos carry the same conditioner (the full 64-layer Qwen3-VL-32B; only layer 50's hidden state is used).
+    Returns None for any other submodel type, which the calling loader owns. ``no_weights_remedy`` is the loader's
+    wording for what to select instead when the text encoder folder holds no weights (a components-only install).
+    """
+    match submodel_type:
+        case SubModelType.TextEncoder:
+            raise_if_no_weight_shards(submodel_path, "text encoder", no_weights_remedy)
+
+            from transformers import AutoConfig, Qwen3VLForConditionalGeneration
+
+            te_config = normalize_qwen3vl_rope_config(AutoConfig.from_pretrained(submodel_path, local_files_only=True))
+            return Qwen3VLForConditionalGeneration.from_pretrained(
+                submodel_path,
+                config=te_config,
+                torch_dtype=dtype,
+                low_cpu_mem_usage=True,
+                local_files_only=True,
+            )
+        case SubModelType.Tokenizer:
+            from transformers import AutoTokenizer
+
+            return AutoTokenizer.from_pretrained(submodel_path, local_files_only=True)
+        case SubModelType.Processor:
+            from transformers import AutoProcessor
+
+            return AutoProcessor.from_pretrained(submodel_path, local_files_only=True)
+        case _:
+            return None
 
 
 @ModelLoaderRegistry.register(
@@ -113,21 +166,12 @@ def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None
 class MiniMaxH3DiffusersModel(ModelLoader):
     """Loader for MiniMax H3 diffusers-format models (FL2VA)."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(model_path, submodel_type.value)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(
-                model_path, submodel_type.value, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / submodel_type.value, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -145,9 +189,15 @@ class MiniMaxH3DiffusersModel(ModelLoader):
         target_device = TorchDevice.choose_torch_device()
         dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
 
+        text_submodel = load_minimax_h3_text_submodel(
+            submodel_type, submodel_path, dtype, no_weights_remedy=_video_remedy("text encoder")
+        )
+        if text_submodel is not None:
+            return text_submodel
+
         match submodel_type:
             case SubModelType.Transformer:
-                _raise_if_no_weight_shards(submodel_path, "transformer")
+                raise_if_no_weight_shards(submodel_path, "transformer", _video_remedy("transformer"))
 
                 from invokeai.backend.minimax_h3 import MiniMaxH3Transformer3DModel
                 from invokeai.backend.minimax_h3.contiguous_attention import (
@@ -161,29 +211,6 @@ class MiniMaxH3DiffusersModel(ModelLoader):
                 return MiniMaxH3Transformer3DModel.from_pretrained(
                     submodel_path, torch_dtype=dtype, local_files_only=True
                 )
-            case SubModelType.TextEncoder:
-                _raise_if_no_weight_shards(submodel_path, "text encoder")
-
-                from transformers import AutoConfig, Qwen3VLForConditionalGeneration
-
-                te_config = normalize_qwen3vl_rope_config(
-                    AutoConfig.from_pretrained(submodel_path, local_files_only=True)
-                )
-                return Qwen3VLForConditionalGeneration.from_pretrained(
-                    submodel_path,
-                    config=te_config,
-                    torch_dtype=dtype,
-                    low_cpu_mem_usage=True,
-                    local_files_only=True,
-                )
-            case SubModelType.Tokenizer:
-                from transformers import AutoTokenizer
-
-                return AutoTokenizer.from_pretrained(submodel_path, local_files_only=True)
-            case SubModelType.Processor:
-                from transformers import AutoProcessor
-
-                return AutoProcessor.from_pretrained(submodel_path, local_files_only=True)
             case SubModelType.VAE:
                 from invokeai.backend.minimax_h3 import AutoencoderKLMiniMaxH3
                 from invokeai.backend.minimax_h3.rocm_causal_conv3d import patch_minimax_h3_causal_conv3d_for_rocm
@@ -216,10 +243,12 @@ class MiniMaxH3CheckpointModel(ModelLoader):
     """Loader for MiniMax H3 single-file transformer checkpoints (bf16 or Comfy int8-convrot,
     full or AdaLN-pruned).
 
-    The file holds ONLY the transformer. Quantized linears keep their int8 weights + per-channel
-    scales resident (`Int8ConvrotLinear` dequantizes and derotates per forward call); everything
-    else loads at the dtype stored in the file (the fp32 patch projections / output heads and the
-    bf16 block stack mirror the diffusers folder's mixed-precision islands).
+    The file holds ONLY the transformer. The modules in the model class's `_keep_in_fp32_modules`
+    load float32 whatever the file stores, decoded if it quantizes them, as on the diffusers-folder
+    path. The text projection and the full model's output AdaLN are decoded if quantized. Every other
+    quantized linear keeps its int8 weight + per-channel scale resident
+    (`Int8ConvrotLinear` dequantizes and derotates per forward call), and everything else, the block
+    stack included, loads at the dtype stored in the file.
     """
 
     def _load_model(
@@ -245,6 +274,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         from invokeai.backend.minimax_h3.contiguous_attention import (
             patch_minimax_h3_attention_contiguous_qkv,
         )
+        from invokeai.backend.minimax_h3.stream_adaln import replace_block_adaln
         from invokeai.backend.minimax_h3.transformer_minimax_h3_pruned import (
             MiniMaxH3PrunedTransformer3DModel,
             set_curve_modulation_dtype,
@@ -254,6 +284,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         )
         from invokeai.backend.quantization.int8_convrot import (
             INT8_TENSORWISE_FORMAT,
+            install_int8_convrot_layers,
             swap_in_int8_linears,
         )
 
@@ -268,21 +299,6 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         _reject_float8_weights(sd, "MiniMax H3 checkpoint", model_path)
         rope_freq_dim = sd["rope.inv_freq"].shape[0] if "rope.inv_freq" in sd else 16
         sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd)
-
-        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        additional_bytes = _pruned_cast_host_bytes(sd, config.pruned, source_tensors_mapped=True)
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-        )
-
-        # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class). So does
-        # the curve table they read: the class declares it float32 and `_curve_temb` lerps it with a
-        # float32 weight, but `assign=True` below would keep the file's dtype, and community repacks
-        # store it bf16 -- which `torch.lerp` refuses on the first denoise step.
-        if config.pruned:
-            for key in list(sd.keys()):
-                if _is_pruned_fp32_cast_key(key):
-                    sd[key] = sd[key].to(torch.float32)
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is
         # constant across every released H3 checkpoint.
@@ -328,20 +344,52 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         for module_name, marker in quant_markers.items():
             if marker.get("format") != INT8_TENSORWISE_FORMAT:
                 raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
+
+        def in_modules(name: str, modules: list[str]) -> bool:
+            return any(module in name.split(".") for module in modules)
+
+        def install_dense(modules: list[str], dtype: torch.dtype, keys: list[str]) -> None:
+            """Cast `keys` to `dtype`, decoding the marked ones. Reserves for the whole model before it allocates."""
+            dense = {key: sd.pop(key) for key in keys}
+            markers = {path: quant_markers.pop(path) for path in list(quant_markers) if in_modules(path, modules)}
+            install_int8_convrot_layers(
+                model,
+                dense,
+                markers,
+                dtype,
+                architecture="MiniMax H3",
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                skip_patterns=modules,
+                extra_reserved_bytes=sum(t.nelement() * t.element_size() for t in sd.values()),
+                source_tensors_mapped=True,
+            )
+            sd.update(dense)
+
+        # The vendored forwards cast the input of these modules, and of the float32 islands below, to the weight's
+        # dtype. Kept packed that is int8, so a marked one is decoded, at the packed sequence's dtype. They are
+        # ~60 MB each in bf16. The full model's block AdaLN has the same problem but is 13 GB, so it stays packed
+        # behind its own forward (see stream_adaln).
+        fp32_modules = model._keep_in_fp32_modules
+        stream_dtype = _stream_dtype(sd, quant_markers, fp32_modules)
+        stream_modules = [m for m in ("context_embedder", "norm_out") if m not in fp32_modules]
+        marked = [key for key in sd if key.rsplit(".", 1)[0] in quant_markers and in_modules(key, stream_modules)]
+        if marked:
+            install_dense(stream_modules, stream_dtype, marked)
+
+        # `assign=True` below keeps the file's dtype, so the float32 islands are widened here. Stored bf16,
+        # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
+        # silently.
+        install_dense(fp32_modules, torch.float32, [key for key in sd if in_modules(key, fp32_modules)])
+
         swap_in_int8_linears(model, sd, quant_markers)
+        replace_block_adaln(model, stream_dtype)
 
         model.load_state_dict(sd, strict=True, assign=True)
 
         if isinstance(model, MiniMaxH3PrunedTransformer3DModel):
-            # Match the modulation dtype to the LOADED block stack (bf16 from the file), not the
-            # device's preferred compute dtype: on fp16-fallback devices the latter would emit
-            # fp16 modulation into a bf16 stream and promote every block's activations to fp32.
-            #
-            # Read off a block norm rather than `context_embedder`, which is an ordinary Linear and
-            # so a legitimate quantization target: on an `Int8ConvrotLinear` that reads `torch.int8`
-            # and every block would modulate in int8. A norm weight cannot be quantized here -- 1-D
-            # weights are refused by the swap above -- so this one is float by the time it is read.
-            set_curve_modulation_dtype(model, model.transformer_blocks[0].norm1.weight.dtype)
+            # Modulate in the packed sequence's dtype, not the device's preferred compute dtype or any one
+            # block tensor's: either can differ from the stream and promote every block's activations to fp32.
+            set_curve_modulation_dtype(model, stream_dtype)
 
         return model
 
@@ -363,6 +411,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
     residency is all-or-nothing: the int8 file needs ~26 GiB free VRAM while encoding (it
     idle-offloads afterwards); graceful partial-load degradation is the folder encoder's job.
     """
+
+    _safetensors_readers = {SubModelType.TextEncoder: "mmap"}
 
     def _load_model(
         self,
@@ -407,7 +457,7 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd)
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
 
         layer_prefix = "model.language_model.layers."
         num_layers = 1 + max(int(k.removeprefix(layer_prefix).split(".")[0]) for k in sd if k.startswith(layer_prefix))

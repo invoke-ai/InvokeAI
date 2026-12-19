@@ -1,1 +1,702 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Înapoi"
+    },
+    "groups": {
+      "boards": "Boards",
+      "canvas": "Canvas",
+      "gallery": "Galerie",
+      "generation": "Generare",
+      "models": "Modele",
+      "queue": "Coadă",
+      "settings": "Setări",
+      "workflows": "Workflows"
+    },
+    "providers": {
+      "models": "Modele",
+      "uncategorized": "Necategorizat",
+      "workflow": "Workflow",
+      "workflows": "Workflows"
+    },
+    "queueStatuses": {
+      "canceled": "Anulat",
+      "completed": "Completat",
+      "failed": "Eșuat",
+      "pending": "În așteptare"
+    },
+    "settings": {
+      "current": "Curent",
+      "off": "Oprit",
+      "on": "Pornit",
+      "sections": {
+        "developer": "Developer",
+        "hotkeys": "Scurtături",
+        "queue": "Coadă",
+        "workflow": "Workflow"
+      },
+      "values": {
+        "language": "Limbă"
+      }
+    }
+  },
+  "common": {
+    "active": "Activ",
+    "add": "Adaugă",
+    "apply": "Aplică",
+    "archived": "Arhivat",
+    "auto": "Auto",
+    "cancel": "Anulează",
+    "canceled": "Anulat",
+    "clear": "Golește",
+    "searchOptions": "Caută",
+    "copy": "Copiază",
+    "created": "Creat",
+    "delete": "Șterge",
+    "duplicate": "Duplică",
+    "edit": "Editează",
+    "error": "Eroare",
+    "failed": "Eșuat",
+    "graph": "Graf",
+    "item": "Item",
+    "managerQueue": {
+      "name": "Nume",
+      "status": "Status"
+    },
+    "name": "Nume",
+    "none": "Niciunul",
+    "prompt": "Prompt",
+    "reset": "Resetează",
+    "save": "Salvează",
+    "seed": "Seed",
+    "settings": "Setări",
+    "status": {
+      "canceled": "Anulat",
+      "completed": "Completat",
+      "failed": "Eșuat",
+      "pending": "În așteptare"
+    },
+    "view": "Vizualizează",
+    "loading": "Se încarcă",
+    "seedMode": {
+      "random": "Random"
+    },
+    "on": "Pornit",
+    "off": "Oprit",
+    "videoPlayer": {
+      "pause": "Întrerupe"
+    }
+  },
+  "app": {
+    "name": "Invocă"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Eroare",
+      "info": "Informații"
+    }
+  },
+  "topbar": {
+    "invoke": {
+      "invoke": "Invocă"
+    },
+    "iterations": {
+      "label": "Iterații"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "Workflow",
+        "edit": "Editează"
+      }
+    },
+    "routing": {
+      "source": "Sursă"
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "Nume"
+    }
+  },
+  "fonts": {
+    "filters": {
+      "shared": "Partajat"
+    },
+    "scope": {
+      "shared": "Partajat"
+    },
+    "details": "Detalii"
+  },
+  "graphPreview": {
+    "loras": "LoRAs",
+    "model": "Model",
+    "scheduler": "Planificator",
+    "seed": "Seed",
+    "steps": "Pași"
+  },
+  "hotkeys": {
+    "categories": {
+      "canvas": "Canvas",
+      "gallery": "Galerie",
+      "queue": "Coadă",
+      "workflows": "Workflows"
+    },
+    "disable": "Dezactivează",
+    "disabled": "Dezactivat",
+    "title": "Scurtături"
+  },
+  "hints": {
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "creativity": {
+      "heading": "Creativitate"
+    },
+    "height": {
+      "heading": "Înălțime"
+    },
+    "model": {
+      "heading": "Model"
+    },
+    "scheduler": {
+      "heading": "Planificator"
+    },
+    "seed": {
+      "heading": "Seed"
+    },
+    "steps": {
+      "heading": "Pași"
+    },
+    "structure": {
+      "heading": "Structură"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "upscaleScale": {
+      "heading": "Scale"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "width": {
+      "heading": "Lățime"
+    }
+  },
+  "models": {
+    "base": "Bază",
+    "convert": "Convertește",
+    "defaultFields": {
+      "height": "Înălțime",
+      "scheduler": "Planificator",
+      "steps": "Pași",
+      "vae": "VAE",
+      "weight": "Weight",
+      "width": "Lățime"
+    },
+    "description": "Descriere",
+    "install": "Instalează",
+    "installed": "Instalat",
+    "path": "Path",
+    "scopeConcepts": "Concepte",
+    "scopeModels": "Modele",
+    "sort": {
+      "base": "Bază",
+      "name": "Nume",
+      "path": "Path",
+      "type": "Tip"
+    },
+    "source": "Sursă",
+    "title": "Modele",
+    "type": "Tip",
+    "variant": "Variantă"
+  },
+  "nodes": {
+    "batch": "Lot",
+    "input": "Input",
+    "install": "Instalează",
+    "installed": "Instalat",
+    "savedWorkflowShared": "Partajat",
+    "executionCompleted": "Completat",
+    "executionFailed": "Eșuat",
+    "recordListLoading": "Se încarcă...",
+    "generatorLoading": "Se încarcă...",
+    "generatorSeed": "Seed",
+    "generatorInput": "Input",
+    "sort": {
+      "name": "Nume",
+      "path": "Path"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Deconectat"
+    },
+    "help": {
+      "community": "Comunitate",
+      "discord": "Discord"
+    },
+    "home": {
+      "resumeAction": "Reia"
+    },
+    "openProjects": {
+      "current": "Curent"
+    },
+    "sections": {
+      "models": "Modele"
+    }
+  },
+  "settings": {
+    "title": "Setări",
+    "language": "Limbă",
+    "tabs": {
+      "about": "Despre",
+      "developer": "Developer",
+      "hotkeys": "Scurtături",
+      "queue": "Coadă",
+      "workflow": "Workflow"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "Completat",
+        "error": "Eșuat"
+      }
+    },
+    "catalog": {
+      "language": {
+        "label": "Limbă"
+      },
+      "options": {
+        "small": "Mică",
+        "large": "Mare",
+        "trace": "Trace",
+        "debug": "Debug",
+        "info": "Informații",
+        "warn": "Avertizează",
+        "error": "Eroare",
+        "fatal": "Fatal"
+      },
+      "sections": {
+        "gallery": "Galerie",
+        "preview": "Previzualizare",
+        "workflow": "Workflow",
+        "queue": "Coadă",
+        "developer": "Developer",
+        "about": "Despre"
+      }
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "Adaugă"
+    },
+    "queueRecovery": {
+      "next": "Următorul"
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Setări",
+        "input": "Input"
+      },
+      "rows": {
+        "weight": "Weight",
+        "aspect": "Aspect",
+        "mode": "Mod"
+      }
+    },
+    "transform": {
+      "title": "Transformă"
+    },
+    "labels": {
+      "canvas": "Canvas",
+      "gallery": "Galerie",
+      "transform": "Transformă",
+      "preview": "Previzualizare",
+      "queue": "Coadă",
+      "upscale": "Upscale",
+      "workflow": "Workflow"
+    },
+    "generate": {
+      "activeStepsShort": "Pași",
+      "advanced": "Avansat",
+      "compositing": "Se compune",
+      "conceptMenu": {
+        "disable": "Dezactivează",
+        "enable": "Activează"
+      },
+      "concepts": "Concepte",
+      "dynamicPrompts": {
+        "preview": "Previzualizare",
+        "wildcardName": "Nume",
+        "mode": "Mod",
+        "off": "Oprit"
+      },
+      "enabled": "Activat",
+      "height": "Înălțime",
+      "ideogram4Steps": "Pași",
+      "krea2RebalancePresetSaveAction": "Salvează",
+      "dypePresetOff": "Oprit",
+      "dypePresetManual": "Manual",
+      "mode": "Mod",
+      "modeEdit": "Editează",
+      "model": "Model",
+      "savePresetAction": "Salvează",
+      "systemPrompts": {
+        "new": "Nou",
+        "name": "Nume",
+        "shared": "Partajat",
+        "duplicate": "Duplică"
+      },
+      "promptTemplates": {
+        "clear": "Golește",
+        "name": "Nume",
+        "preview": "Previzualizare"
+      },
+      "scheduler": "Planificator",
+      "steps": "Pași",
+      "strength": "Putere",
+      "upload": "Încarcă",
+      "vae": "VAE",
+      "weight": "Weight",
+      "width": "Lățime",
+      "pidOff": "Oprit",
+      "providerOptions": {
+        "openaiQualityOptions": {
+          "auto": "Auto"
+        },
+        "openaiBackgroundOptions": {
+          "auto": "Auto"
+        }
+      },
+      "refiner": "Refiner",
+      "refinerNone": "Niciunul",
+      "issueFixes": {
+        "clear": "Golește"
+      },
+      "switchSubjects": {
+        "vae": "VAE"
+      }
+    },
+    "upscale": {
+      "concepts": "Concepte",
+      "advanced": "Avansat",
+      "creativity": "Creativitate",
+      "generation": "Generare",
+      "inputSize": "Input",
+      "scale": "Scale",
+      "mode": "Mod",
+      "scheduler": "Planificator",
+      "seed": "Seed",
+      "shared": "Partajat",
+      "steps": "Pași",
+      "structure": "Structură",
+      "upscale": "Upscale",
+      "vae": "VAE"
+    },
+    "preview": {
+      "details": "Detalii",
+      "fields": {
+        "model": "Model",
+        "prompt": "Prompt",
+        "scheduler": "Planificator",
+        "seed": "Seed",
+        "steps": "Pași"
+      },
+      "graph": "Graf",
+      "metadata": "Metadata",
+      "slider": "Slider",
+      "hover": "Hover",
+      "workflow": "Workflow",
+      "metadataLabels": {
+        "vae": "VAE",
+        "loras": "LoRAs"
+      }
+    },
+    "queue": {
+      "batch": "Lot",
+      "cache": {
+        "clear": "Golește",
+        "disable": "Dezactivează",
+        "enable": "Activează",
+        "loading": "Se încarcă...",
+        "models": "Modele"
+      },
+      "detailViews": {
+        "error": "Eroare",
+        "graph": "Graf",
+        "item": "Item",
+        "workflow": "Workflow"
+      },
+      "invocationCache": {
+        "off": "Oprit"
+      }
+    },
+    "autosaveStatus": {
+      "error": "Eșuat"
+    },
+    "canvas": {
+      "settings": {
+        "sections": {
+          "debug": "Debug",
+          "grid": "Grid"
+        }
+      },
+      "staging": {
+        "autoSwitchOff": "Oprit"
+      },
+      "toolOptions": {
+        "gradientLinear": "Linear",
+        "opacity": "Opacitate",
+        "selectionAdd": "Adaugă",
+        "shapeRect": "Dreptunghi",
+        "textWeight": "Weight"
+      },
+      "tools": {
+        "brush": "Pensulă",
+        "eraser": "Radieră",
+        "move": "Mută",
+        "transform": "Transformă"
+      }
+    },
+    "workflow": {
+      "about": "Despre",
+      "addNodeDialog": {
+        "notesTitle": "Note"
+      },
+      "author": "Autor",
+      "contact": "Contact",
+      "description": "Descriere",
+      "details": "Detalii",
+      "detailsWithEllipsis": "Detalii",
+      "formBuilder": {
+        "control": "Control",
+        "controlNumberInput": "Input",
+        "controlSlider": "Slider",
+        "controlTextInput": "Input"
+      },
+      "inspectorTabs": {
+        "data": "Date",
+        "details": "Detalii",
+        "outputs": "Outputs",
+        "template": "Șablon"
+      },
+      "notes": "Note",
+      "runStatus": {
+        "completed": "Completat",
+        "failed": "Eșuat"
+      },
+      "status": "Status",
+      "tags": "Etichete",
+      "type": "Tip",
+      "version": "Versiune"
+    },
+    "layers": {
+      "actions": {
+        "opacity": "Opacitate",
+        "transform": "Transformă"
+      },
+      "control": {
+        "apply": "Aplică",
+        "cancel": "Anulează",
+        "filter": "Filtrează",
+        "filterParams": {
+          "coarse": "Coarse",
+          "scale": "Scale",
+          "scribble": "Scribble"
+        },
+        "filterOptions": {
+          "model_size": {
+            "base": "Bază",
+            "large": "Mare",
+            "small": "Mică"
+          }
+        },
+        "filters": {
+          "scribble_edge_detection": "Scribble"
+        },
+        "kinds": {
+          "controlnet": "ControlNet"
+        },
+        "model": "Model",
+        "weight": "Weight",
+        "modelAction": {
+          "reset": "Resetează"
+        },
+        "priorityModes": {
+          "more_prompt": "Prompt",
+          "more_control": "Control"
+        },
+        "rows": {
+          "image": "Imagine",
+          "type": "Tip",
+          "steps": "Pași"
+        },
+        "source": {
+          "upload": "Încarcă"
+        }
+      },
+      "rasterFilter": {
+        "categories": {
+          "upscale": "Upscale"
+        },
+        "cancel": "Anulează",
+        "copy": "Copiază",
+        "preview": "Previzualizare",
+        "process": "Procesează",
+        "title": "Filtrează"
+      },
+      "selectObject": {
+        "model": "Model",
+        "prompt": "Prompt",
+        "promptMode": "Prompt"
+      },
+      "runWorkflow": {
+        "cancel": "Anulează",
+        "gallery": "Galerie"
+      },
+      "adjustments": {
+        "channels": {
+          "r": "Roșu",
+          "g": "Verde",
+          "b": "Albastru"
+        }
+      },
+      "maskFill": {
+        "styles": {
+          "crosshatch": "Crosshatch",
+          "grid": "Grid",
+          "horizontal": "Orizontal",
+          "solid": "Solid",
+          "vertical": "Vertical"
+        }
+      },
+      "menuGroups": {
+        "regional": "Regional"
+      },
+      "labels": {
+        "none": "Niciunul",
+        "red": "Roșu",
+        "green": "Verde",
+        "blue": "Albastru"
+      },
+      "regionalGuidance": {
+        "model": "Model",
+        "weight": "Weight"
+      },
+      "types": {
+        "control": "Control",
+        "image": "Imagine"
+      },
+      "vector": {
+        "edit": "Editează",
+        "apply": "Aplică",
+        "cancel": "Anulează",
+        "reset": "Resetează",
+        "delete": "Șterge"
+      },
+      "colorPane": {
+        "channels": {
+          "blue": "Albastru",
+          "green": "Verde",
+          "red": "Roșu"
+        }
+      },
+      "historyPane": {
+        "pointCanvas": "Canvas"
+      },
+      "modifiers": {
+        "disable": "Dezactivează",
+        "enable": "Activează"
+      }
+    },
+    "gallery": {
+      "deleteConfirmLabel": "Șterge",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "loras": "Concepte",
+            "steps": "Pași"
+          }
+        },
+        "upscale": {
+          "label": "Upscale"
+        }
+      },
+      "picker": {
+        "boardsLabel": "Boards",
+        "upload": "Încarcă"
+      },
+      "settingsGridSize": "Grid",
+      "statusChipUnknown": "Galerie",
+      "thumbnailFitAspect": "Aspect",
+      "uncategorized": "Necategorizat"
+    },
+    "video": {
+      "mainModel": "Model",
+      "seed": "Seed",
+      "steps": "Pași",
+      "clearStaleMedia": "Golește",
+      "concepts": "Concepte"
+    },
+    "diagnostics": {
+      "details": "Detalii"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "Activ",
+    "clearTags": "Golește",
+    "layoutGrid": "Grid",
+    "delete": "Șterge",
+    "duplicate": "Duplică",
+    "preview": {
+      "action": "Previzualizare",
+      "actionHint": "Previzualizare",
+      "graph": "Graf",
+      "kindShared": "Partajat",
+      "kindTemplate": "Șablon",
+      "valueOff": "Oprit",
+      "valueOn": "Pornit"
+    },
+    "copyChoice": {
+      "copy": "Copiază"
+    },
+    "private": "Privat",
+    "requirementInstalled": "Instalat",
+    "saveToLibraryConfirm": "Salvează",
+    "tags": "Etichete",
+    "title": "Workflows",
+    "sortName": "Nume",
+    "factCreated": "Creat",
+    "factUpdated": "Actualizat",
+    "projectCopiesNone": "Niciunul",
+    "sortDirectionGroup": "Direcție"
+  },
+  "settingsDialog": {
+    "groups": {
+      "system": "Sistem"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Șterge"
+    },
+    "operation": {
+      "failed": "Eșuat"
+    },
+    "list": {
+      "delete": "Șterge"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "invoke": "Invocă"
+      }
+    }
+  }
+}

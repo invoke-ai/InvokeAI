@@ -1,4 +1,3 @@
-import pathlib
 from typing import Literal
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, invocation, invocation_output
@@ -6,7 +5,6 @@ from invokeai.app.invocations.fields import ImageField, InputField, OutputField,
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.image_util.pbr_maps.architecture.pbr_rrdb_net import PBR_RRDB_Net
 from invokeai.backend.image_util.pbr_maps.pbr_maps import NORMAL_MAP_MODEL, OTHER_MAP_MODEL, PBRMapsGenerator
-from invokeai.backend.util.devices import TorchDevice
 
 
 @invocation_output("pbr_maps-output")
@@ -31,18 +29,14 @@ class PBRMapsInvocation(BaseInvocation, WithMetadata, WithBoard):
     def invoke(self, context: InvocationContext) -> PBRMapsOutput:
         image_pil = context.images.get_pil(self.image.image_name, mode="RGB")
 
-        def loader(model_path: pathlib.Path):
-            return PBRMapsGenerator.load_model(model_path, TorchDevice.choose_torch_device())
-
-        torch_device = TorchDevice.choose_torch_device()
-
+        normal_map_info = context.models.load_remote_model(NORMAL_MAP_MODEL, PBRMapsGenerator.load_model)
         with (
-            context.models.load_remote_model(NORMAL_MAP_MODEL, loader) as normal_map_model,
-            context.models.load_remote_model(OTHER_MAP_MODEL, loader) as other_map_model,
+            normal_map_info as normal_map_model,
+            context.models.load_remote_model(OTHER_MAP_MODEL, PBRMapsGenerator.load_model) as other_map_model,
         ):
             assert isinstance(normal_map_model, PBR_RRDB_Net)
             assert isinstance(other_map_model, PBR_RRDB_Net)
-            pbr_pipeline = PBRMapsGenerator(normal_map_model, other_map_model, torch_device)
+            pbr_pipeline = PBRMapsGenerator(normal_map_model, other_map_model, normal_map_info.compute_device)
             normal_map, roughness_map, displacement_map = pbr_pipeline.generate_maps(
                 image_pil, self.tile_size, self.border_mode
             )

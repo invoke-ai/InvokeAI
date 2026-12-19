@@ -10,6 +10,7 @@ import type { CreateCanvasFromImagesResult } from '@workbench/canvas-operations/
 import type * as SettingsStoreModule from '@workbench/settings/store';
 
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { getQueueReadModelOptions } from '@features/queue';
 import { parseOpenApiToTemplates } from '@features/workflow/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
@@ -287,6 +288,7 @@ vi.mock('react-i18next', () => ({
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
+let queryClient: QueryClient;
 const actionsRef = createRef<ImageActions>();
 interface ItemActionContext {
   getItemSelectionPage?: (item: GalleryItem) => number;
@@ -465,9 +467,11 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
 
+  queryClient = new QueryClient();
+
   await act(() => {
     root?.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <Probe ref={actionsRef} />
       </QueryClientProvider>
     );
@@ -992,11 +996,20 @@ describe('mixed item mutation outcomes', () => {
 
   it('deletes one visible item without asking once the check finds nothing using it', async () => {
     const refs = [{ kind: 'image' as const, name: 'image.png' }];
+    const queueKey: readonly unknown[] = getQueueReadModelOptions({}).queryKey;
     mocks.itemDelete.mockResolvedValue({ affectedBoardIds: ['none'], failed: [], succeeded: refs });
+    // A queue read model, as far as a deleted result reads it.
+    queryClient.setQueryData(queueKey, {
+      current: null,
+      items: [{ id: 1, resultImageNames: ['image.png'] }],
+      next: null,
+    });
 
     await act(async () => {
       await getItemActions().deleteItems(refs);
     });
+
+    expect(queryClient.getQueryData(queueKey)).toMatchObject({ items: [{ id: 1, resultImageNames: [] }] });
 
     // A click is waiting: a few seconds per stage, not the dialog's longer allowance.
     expect(mocks.resolveMediaUsage).toHaveBeenCalledWith({ kind: 'items', refs }, expect.anything(), {

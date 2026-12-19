@@ -8,6 +8,7 @@ tokenizer for the `Tokenizer` submodel.
 """
 
 import re
+from itertools import chain
 from pathlib import Path
 from typing import Any, Optional
 
@@ -20,11 +21,14 @@ from invokeai.backend.model_manager.configs.gemma2_encoder import (
     Gemma2Encoder_GGUF_Config,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
+    held_tensor_bytes,
 )
+from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys
@@ -84,19 +88,12 @@ def _convert_gemma_llamacpp_to_pytorch(sd: dict[str, Any]) -> dict[str, Any]:
 class Gemma2EncoderLoader(ModelLoader):
     """Loads a Gemma-2 causal LM directory and exposes its decoder + tokenizer."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path, GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -146,20 +143,13 @@ class Gemma2EncoderGGUFLoader(ModelLoader):
     metadata. Mirrors the Qwen3 GGUF encoder loader in ``z_image.py``.
     """
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        # The tokenizer lives in GGUF metadata; do not reserve the weight payload.
         if submodel_type is SubModelType.Tokenizer:
-            # The tokenizer is serialized in the GGUF metadata; it does not read the weight payload.
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return _GEMMA2_GGUF_TOKENIZER_HOST_BYTES
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(None, _GEMMA2_GGUF_TOKENIZER_HOST_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -177,14 +167,14 @@ class Gemma2EncoderGGUFLoader(ModelLoader):
                 return AutoTokenizer.from_pretrained(gguf_path.parent, gguf_file=gguf_path.name, local_files_only=True)
             case SubModelType.TextEncoder:
                 compute_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
-                return load_gemma2_model_from_gguf(gguf_path, compute_dtype)
+                return load_gemma2_model_from_gguf(gguf_path, compute_dtype, ram_cache=self._ram_cache)
 
         raise ValueError(
             f"Unsupported submodel type for Gemma2 encoder: {submodel_type!r}. Expected Tokenizer or TextEncoder."
         )
 
 
-def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: "torch.dtype") -> AnyModel:
+def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: torch.dtype, *, ram_cache: ModelCache) -> AnyModel:
     """Build a Gemma2Model from a single-file llama.cpp GGUF, keeping the 2D projection weights quantized.
 
     The large 2D projection weights stay as InvokeAI ``GGMLTensor`` (dequantized on demand by the model
@@ -195,7 +185,12 @@ def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: "torch.dtype") -
     from transformers.modeling_gguf_pytorch_utils import load_gguf_checkpoint
 
     from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-    from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
+    from invokeai.backend.quantization.gguf.loaders import (
+        ggml_unpack_is_zero_copy,
+        ggml_unpack_temp_bytes,
+        gguf_sd_loader,
+        unpack_ggml_tensor,
+    )
 
     # Read the Gemma-2 config from the GGUF metadata (avoids re-deriving Gemma-2 defaults), then load the
     # quantized storage as GGMLTensor wrappers.
@@ -214,14 +209,27 @@ def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: "torch.dtype") -
     #    folds +1 into the stored norm weight while Gemma2RMSNorm re-adds it at runtime (`1 + weight`), so
     #    we subtract 1 to match transformers' Gemma2TensorProcessor. The large 2D projection weights stay
     #    GGMLTensor and are dequantized on demand by the model cache.
+    norms = []
+    retained = peak = 0
     for module in model.modules():
-        for name, param in list(module.named_parameters(recurse=False)):
+        for name, param in module.named_parameters(recurse=False):
             if not isinstance(param, GGMLTensor):
                 continue
             if isinstance(module, torch.nn.Embedding):
-                setattr(module, name, torch.nn.Parameter(param.get_dequantized_tensor(), requires_grad=False))
+                materialize_quantized_embedding(module, model=model, state_dict=sd, ram_cache=ram_cache)
             elif param.ndim == 1:
-                setattr(module, name, torch.nn.Parameter(param.get_dequantized_tensor() - 1.0, requires_grad=False))
+                norms.append((module, name, param))
+                # The checkpoint retains each original. One decode overlaps the accumulated adjusted weights.
+                size = param.tensor_shape.numel() * param.compute_dtype.itemsize
+                retained += size
+                decoded = 0 if ggml_unpack_is_zero_copy(param) else size
+                peak = max(peak, retained + max(decoded, ggml_unpack_temp_bytes(param)))
+
+    if norms:
+        held = held_tensor_bytes(chain(sd.values(), model.parameters(), model.buffers()))
+        ram_cache.memory_manager.admit_construction(held + peak, host_bytes_needed=peak)
+        for module, name, param in norms:
+            setattr(module, name, torch.nn.Parameter(unpack_ggml_tensor(param) - 1.0, requires_grad=False))
 
     # Re-materialize meta buffers not present in the GGUF (the rotary embedding's inv_freq).
     for name, buf in list(model.named_buffers()):

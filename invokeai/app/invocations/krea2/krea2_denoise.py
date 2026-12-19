@@ -746,9 +746,9 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
 
         num_train_timesteps = scheduler.config.num_train_timesteps
 
-        # Loaded once: the estimate prices these patches and the patcher applies the same ones. Each load reports its
+        # Load active LoRAs once for the estimate, the patcher and the control projection. Each load reports its
         # progress, and the un-entered wrappers keep the LoRA records shielded from eviction until the patcher pins them.
-        loaded_loras = [(lora, self._load_lora(context, lora)) for lora in self.transformer.loras]
+        loaded_loras = [(lora, self._load_lora(context, lora)) for lora in self.transformer.loras if lora.weight != 0]
         loaded_control_lora = self._load_lora(context, control_lora) if control_lora is not None else None
         # The Control LoRA's block layers go on with the others; its input projection goes on as a hook below.
         patch_loras = (

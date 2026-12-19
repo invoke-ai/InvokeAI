@@ -2,7 +2,11 @@
 
 import json
 import logging
+import os
 import stat
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Optional
 
@@ -14,22 +18,28 @@ from transformers import CLIPTokenizer, PreTrainedTokenizerBase, ProcessorMixin,
 
 from invokeai.backend.image_util.depth_anything.depth_anything_pipeline import DepthAnythingPipeline
 from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
+from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline import SegmentAnything2Pipeline
 from invokeai.backend.image_util.segment_anything.segment_anything_pipeline import SegmentAnythingPipeline
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.taxonomy import AnyModel
 from invokeai.backend.onnx.onnx_runtime import IAIOnnxRuntimeModel
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.spandrel_image_to_image_model import SpandrelImageToImageModel
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.ram import reraise_allocation_failure
 
 # Cold construction peaks above baseline: Qwen3 119 MiB, Qwen3.5 213 MiB, Gemma-3 307 MiB.
 # Allowance excludes on-disk tokenizer/processor files, which are charged separately.
 TOKENIZER_RUNTIME_OVERHEAD_BYTES = 130 * 2**20
 QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 220 * 2**20
 GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 330 * 2**20
+# DeepBeepMeep/LTX-2 1798f80b: cold Gemma4 parser peak 437.62 MiB over baseline,
+# including 30.70 MiB of files. Generic TextLLM parses the same assets at 436.79 MiB.
+GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 450 * 2**20
 _TOKENIZER_FILENAMES = {
-    "tokenizer.json",
     "tokenizer.json.gz",
     "tokenizer.model",
     "spiece.model",
@@ -59,6 +69,8 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         return _calc_pipeline_by_data(model)
     elif isinstance(model, torch.nn.Module):
         return calc_module_size(model)
+    elif isinstance(model, dict):
+        return held_tensor_bytes(_checkpoint_tensors(model))
     elif isinstance(model, IAIOnnxRuntimeModel):
         return _calc_onnx_model_by_data(model)
     elif isinstance(model, SchedulerMixin):
@@ -75,6 +87,7 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
             SpandrelImageToImageModel,
             GroundingDinoPipeline,
             SegmentAnythingPipeline,
+            SegmentAnything2Pipeline,
             DepthAnythingPipeline,
         ),
     ):
@@ -114,6 +127,49 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
             "having size 0."
         )
         return 0
+
+
+def _checkpoint_tensors(checkpoint: dict) -> Iterator[torch.Tensor]:
+    """Walk raw checkpoint containers once, including repeated or cyclic metadata."""
+    pending: list[object] = [checkpoint]
+    seen: set[int] = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, torch.Tensor):
+            yield value
+        elif isinstance(value, (dict, list, tuple)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
+
+
+def held_tensor_bytes(tensors: Iterable[torch.Tensor | None]) -> int:
+    """Live backing storage, including quantized payloads and storage retained by tensor views."""
+    seen: set[torch.UntypedStorage] = set()
+    total = 0
+    for tensor in tensors:
+        if tensor is None:
+            continue
+        if isinstance(tensor, SDNQTensor):
+            payloads = tensor.storage_tensors()
+        elif isinstance(tensor, GGMLTensor):
+            payloads = (tensor.quantized_data,)
+        elif tensor.is_sparse:
+            # COO public accessors require coalescing, which would allocate and change the stored size.
+            payloads = (tensor._indices(), tensor._values())
+        elif tensor.layout in (torch.sparse_csr, torch.sparse_bsr):
+            payloads = (tensor.crow_indices(), tensor.col_indices(), tensor.values())
+        elif tensor.layout in (torch.sparse_csc, torch.sparse_bsc):
+            payloads = (tensor.ccol_indices(), tensor.row_indices(), tensor.values())
+        else:
+            payloads = (tensor,)
+        for payload in payloads:
+            if payload.is_meta:
+                continue
+            storage = payload.untyped_storage()
+            if storage not in seen:
+                seen.add(storage)
+                total += storage.nbytes()
+    return total
 
 
 def _calc_pipeline_by_data(pipeline: DiffusionPipeline) -> int:
@@ -259,6 +315,17 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     return 0  # scheduler/feature_extractor/tokenizer - models without loading to gpu
 
 
+def iter_tokenizer_assets(directory: Path, pattern: str) -> Iterator[Path]:
+    """Probe an optional directory without letting Path.glob suppress ENOMEM."""
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if fnmatch(entry.name, pattern):
+                    yield Path(entry.path)
+    except OSError as e:
+        reraise_allocation_failure(e)
+
+
 def calc_tokenizer_size_by_fs(
     model_path: Path,
     subfolder: Optional[str] = None,
@@ -277,16 +344,34 @@ def calc_tokenizer_size_by_fs(
             for file in path.iterdir()
             if file.name in _TOKENIZER_FILENAMES or (file.name.startswith("tokenizer.") and file.name.endswith(".json"))
         ]
-        files.extend((path / "additional_chat_templates").glob("*.jinja"))
-    except OSError:
+    except OSError as e:
+        reraise_allocation_failure(e)
         return runtime_overhead_bytes
+    files.extend(iter_tokenizer_assets(path / "additional_chat_templates", "*.jinja"))
     size = runtime_overhead_bytes
     for file in files:
         try:
             info = file.stat()
             if stat.S_ISREG(info.st_mode):
                 size += info.st_size
-        except OSError:
+        except OSError as e:
+            reraise_allocation_failure(e)
             # Missing/stale files are the parser's concern, not an admission failure.
             continue
     return size
+
+
+@dataclass(frozen=True)
+class TokenizerSizing:
+    """Directory assets and the family's extra host bytes for cold construction.
+
+    No directory means no file bytes (a warm shared tokenizer, or an embedded vocabulary
+    with a host-only allowance). An empty or missing directory still incurs its allowance.
+    """
+
+    directory: Path | None
+    cold_overhead_bytes: int
+
+    def estimates(self, *, include_host: bool) -> tuple[int, int | None]:
+        size_fs = calc_tokenizer_size_by_fs(self.directory) if self.directory is not None else 0
+        return size_fs, size_fs + self.cold_overhead_bytes if include_host else None

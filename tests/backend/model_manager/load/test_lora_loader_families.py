@@ -73,7 +73,7 @@ _CONVERTERS = {
     "z-image": (f"{_CONVERSIONS}.z_image_lora_conversion_utils", "lora_model_from_z_image_state_dict"),
     "qwen-image": (f"{_CONVERSIONS}.qwen_image_lora_conversion_utils", "lora_model_from_qwen_image_state_dict"),
     "sd": (f"{_CONVERSIONS}.sd_lora_conversion_utils", "lora_model_from_sd_state_dict"),
-    "sdxl-keys": (f"{_CONVERSIONS}.sdxl_lora_conversion_utils", "convert_sdxl_keys_to_diffusers_format"),
+    "sdxl": (f"{_CONVERSIONS}.sdxl_lora_conversion_utils", "lora_model_from_sdxl_state_dict"),
 }
 
 _LORA, _CONTROL = ModelType.LoRA, ModelType.ControlLoRa
@@ -107,7 +107,7 @@ _DISPATCH = [
     ("z_image_lora_aitoolkit", _LORA, B.ZImage, {"z-image"}),
     ("qwen_image_lora_diffusers", _LORA, B.QwenImage, {"qwen-image"}),
     ("sd1-kohya", _LORA, B.StableDiffusion1, {"sd"}),
-    ("sdxl-with-both-clips", _LORA, B.StableDiffusionXL, {"sdxl-keys", "sd"}),
+    ("sdxl-with-both-clips", _LORA, B.StableDiffusionXL, {"sdxl"}),
     # The stored base decides, not what the file reads as: Krea-2's explicit override installs this file.
     (_TRANSFORMER_ONLY, _LORA, B.Krea2, {"krea2"}),
     # The same BFL file under FLUX.1: its names apply as they are, where FLUX.2 renames them onto its diffusers model.
@@ -157,8 +157,7 @@ def test_the_stored_type_and_base_choose_the_conversion(
     def spy(name: str):
         def converted(*args, **kwargs):
             called.append(name)
-            state_dict = kwargs.get("state_dict", args[0] if args else None)
-            return state_dict if name == "sdxl-keys" else ModelPatchRaw({})
+            return ModelPatchRaw({})
 
         return converted
 

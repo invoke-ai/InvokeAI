@@ -87,7 +87,7 @@ import {
 import { useWorkflowProjectSelector, useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
 import {
   getNodeFieldSliderRange,
-  getResolvedWorkflowEdges,
+  getCanonicalWorkflowEdges,
   isLoraFieldCollectionEntry,
   isLoraFieldWeightValid,
   isNamedAutoBoard,
@@ -1240,12 +1240,13 @@ const VideoFrameIndexInput = (props: WorkflowFieldInputProps) => {
   const { t } = useTranslation();
   const { nodeId, onChange, value } = props;
 
-  // A connected `video` field's stored value is stale; resolved edges are the editor's "connected" signal.
+  // A connected `video` field's stored value is stale; connector-resolved edges are the editor's "connected" signal,
+  // cached per graph topology so a value edit elsewhere does not resolve them again.
   const isVideoConnected = useWorkflowProjectSelector(
     (project) =>
       nodeId !== undefined &&
-      getResolvedWorkflowEdges(project.projectGraph.nodes, project.projectGraph.edges).some(
-        (edge) => edge.target === nodeId && edge.targetHandle === COMPANION_VIDEO_FIELD_NAME
+      getCanonicalWorkflowEdges(project.projectGraph).some(
+        (edge) => edge.destination.node_id === nodeId && edge.destination.field === COMPANION_VIDEO_FIELD_NAME
       )
   );
   const siblingVideoName = useWorkflowProjectSelector((project) => {

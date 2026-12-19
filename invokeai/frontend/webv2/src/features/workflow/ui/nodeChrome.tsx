@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from 'react';
 
 import { Box, Icon, IconButton, ProgressCircle, Spinner } from '@chakra-ui/react';
 import { getFieldTypeColor, isModelFieldType } from '@features/workflow/utility';
-import { Tooltip } from '@platform/ui';
+import { Tooltip } from '@platform/ui/Tooltip';
 import { CheckIcon, InfoIcon, OctagonXIcon, SquareArrowUpIcon, TriangleAlertIcon } from 'lucide-react';
 import { createContext, useContext } from 'react';
 
@@ -120,7 +120,14 @@ const NODE_RUNNING_GLOW = '0 0 0 2px {colors.brand.solid/70}, 0 0 10px {colors.b
 const NODE_FOCUS_RING_PROPERTY = '--wb-node-focus-ring';
 const NODE_FOCUS_RING = `0 0 0 4px ${RING_GAP}, 0 0 0 6px {colors.fg}`;
 
-export const getWorkflowNodeChromeProps = (state: WorkflowNodeChromeState): BoxProps => {
+const getChromeStateKey = ({ failed, invalid, outdated, running, selected }: WorkflowNodeChromeState): number =>
+  (failed ? 1 : 0) | (invalid ? 2 : 0) | (outdated ? 4 : 0) | (running ? 8 : 0) | (selected ? 16 : 0);
+
+// Shared per state, so every node render hands Chakra the same style objects.
+const chromePropsCache = new Map<number, BoxProps>();
+const shellPropsCache = new Map<number, BoxProps>();
+
+const createWorkflowNodeChromeProps = (state: WorkflowNodeChromeState): BoxProps => {
   const { border, glows, hoverBorder, selectionRing } = getWorkflowNodeAppearance(state);
   // Earlier shadows paint on top: the selection ring over the focus ring's gap, both over the glow.
   const shadows = [
@@ -140,12 +147,33 @@ export const getWorkflowNodeChromeProps = (state: WorkflowNodeChromeState): BoxP
   };
 };
 
-export const getWorkflowNodeShellProps = (state: WorkflowNodeChromeState): BoxProps => ({
-  bg: 'bg',
-  fontSize: 'md',
-  rounded: 'lg',
-  ...getWorkflowNodeChromeProps(state),
-});
+export const getWorkflowNodeChromeProps = (state: WorkflowNodeChromeState): BoxProps => {
+  const key = getChromeStateKey(state);
+  const cached = chromePropsCache.get(key);
+
+  if (cached) {
+    return cached;
+  }
+
+  const props = createWorkflowNodeChromeProps(state);
+  chromePropsCache.set(key, props);
+
+  return props;
+};
+
+export const getWorkflowNodeShellProps = (state: WorkflowNodeChromeState): BoxProps => {
+  const key = getChromeStateKey(state);
+  const cached = shellPropsCache.get(key);
+
+  if (cached) {
+    return cached;
+  }
+
+  const props: BoxProps = { bg: 'bg', fontSize: 'md', rounded: 'lg', ...getWorkflowNodeChromeProps(state) };
+  shellPropsCache.set(key, props);
+
+  return props;
+};
 
 const HEADER_TONES: Record<WorkflowNodeTone, Pick<FlexProps, 'bg' | 'color'>> = {
   error: { bg: 'bg.error', color: 'fg.error' },

@@ -1,3 +1,4 @@
+import openapi from '@api/openapi.json';
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -411,51 +412,9 @@ describe('compileProjectGraph', () => {
   });
 
   it('preserves the direct loop_linkage edge type in the queue graph', () => {
-    const forTemplate: InvocationTemplate = {
-      ...template('for', {
-        collection: input('collection', {
-          default: [],
-          type: { batch: false, cardinality: 'COLLECTION', name: 'CollectionField' },
-        }),
-      }),
-      outputs: {
-        item: {
-          description: '',
-          name: 'item',
-          outputScope: 'iteration',
-          title: 'Item',
-          type: { batch: false, cardinality: 'SINGLE', name: 'CollectionItemField' },
-        },
-        loop_linkage: {
-          description: '',
-          name: 'loop_linkage',
-          title: 'Loop linkage',
-          type: { batch: false, cardinality: 'SINGLE', name: 'AnyField' },
-        },
-        output_collection: {
-          description: '',
-          name: 'output_collection',
-          outputScope: 'final',
-          title: 'Output collection',
-          type: { batch: false, cardinality: 'COLLECTION', name: 'CollectionField' },
-        },
-      },
-    };
-    const returnTemplate: InvocationTemplate = {
-      ...template('for_return', {
-        loop_linkage: input('loop_linkage', {
-          input: 'connection',
-          type: { batch: false, cardinality: 'SINGLE', name: 'AnyField' },
-        }),
-        output: input('output', {
-          input: 'any',
-          type: { batch: false, cardinality: 'SINGLE', name: 'CollectionItemField' },
-        }),
-      }),
-      outputs: {},
-    };
-    const forNode = buildInvocationNode(forTemplate, { x: 0, y: 0 });
-    const returnNode = buildInvocationNode(returnTemplate, { x: 100, y: 0 });
+    const loopTemplates = parseOpenApiToTemplates(openapi);
+    const forNode = buildInvocationNode(loopTemplates.for, { x: 0, y: 0 });
+    const returnNode = buildInvocationNode(loopTemplates.for_return, { x: 100, y: 0 });
     let doc = createProjectGraph('loop-compile');
 
     doc = projectGraphReducer(doc, { node: forNode, type: 'addNode' });
@@ -483,7 +442,7 @@ describe('compileProjectGraph', () => {
       type: 'addEdge',
     });
 
-    const graph = compileProjectGraph(doc, { for: forTemplate, for_return: returnTemplate }).backendGraph;
+    const graph = compileProjectGraph(doc, loopTemplates).backendGraph;
 
     expect(graph.edges).toEqual([
       {
@@ -559,7 +518,7 @@ describe('planWorkflowSubmission', () => {
     return { doc, ids };
   };
 
-  it('records one start per stepping seed and where each field goes after the batch', () => {
+  it('starts each stepping seed at its authored value and leaves fixed seeds as authored', () => {
     const { doc, ids } = buildSeeded([
       { seed: 42, seedMode: 'increment' },
       { seed: 100, seedMode: 'decrement' },
@@ -571,17 +530,13 @@ describe('planWorkflowSubmission', () => {
       { fieldName: 'seed', nodeId: ids[0], seed: 42, seedStep: 1 },
       { fieldName: 'seed', nodeId: ids[1], seed: 100, seedStep: -1 },
     ]);
-    expect(plan.seedAdvances).toEqual([
-      { fieldName: 'seed', fromSeed: 42, nodeId: ids[0], seedMode: 'increment', toSeed: 45 },
-      { fieldName: 'seed', fromSeed: 100, nodeId: ids[1], seedMode: 'decrement', toSeed: 97 },
-    ]);
     // Every node carries its first run's seed as a constant; the fixed one stays as authored.
     expect(plan.graph.backendGraph.nodes[ids[0] as string]?.seed).toBe(42);
     expect(plan.graph.backendGraph.nodes[ids[2] as string]?.seed).toBe(5);
     expect(plan.graph.nodes.find((node) => node.id === ids[1])?.inputs.seed).toBe(100);
   });
 
-  it('draws a random start into the graph and never advances the entered seed', () => {
+  it('draws a random start into the graph and keeps the entered seed', () => {
     const { doc, ids } = buildSeeded([
       { seed: 42, seedMode: 'random' },
       { seed: 42, seedMode: 'random' },
@@ -597,7 +552,6 @@ describe('planWorkflowSubmission', () => {
         { fieldName: 'seed', nodeId: ids[0], seed: start, seedStep: 1 },
         { fieldName: 'seed', nodeId: ids[1], seed: start, seedStep: 1 },
       ]);
-      expect(plan.seedAdvances).toEqual([]);
       expect(plan.graph.backendGraph.nodes[ids[0] as string]?.seed).toBe(start);
       // The document keeps the entered seed in reserve.
       expect(doc.nodes[0]).toMatchObject({ data: { inputs: { seed: { value: 42 } } } });
@@ -793,11 +747,6 @@ describe('batch nodes', () => {
       batchSize: 2,
       seeds: [{ fieldName: 'seed', nodeId: noiseId, seed: 0, seedStep: 1 }],
     });
-    // Three runs of two sessions: the next authored seed sits past all six.
-    expect(plan?.seedAdvances).toEqual([
-      { fieldName: 'seed', fromSeed: 0, nodeId: noiseId, seedMode: 'increment', toSeed: 6 },
-    ]);
-
     expect(planWorkflowSubmission(build([]).doc, batchTemplates, { batchCount: 1 })).toBeNull();
     expect(planWorkflowSubmission(doc, batchTemplates, { batchCount: 6_000 })).toBeNull();
   });

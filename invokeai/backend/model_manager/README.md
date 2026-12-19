@@ -74,32 +74,27 @@ Model loaders handle instantiating models from disk into memory.
 
 **Model Cache** (`load/model_cache/`):
 
-> This system typically does not require changes to support new model types, but it is important to understand how it works.
+Each generation device has a `ModelCache` that tracks entries, lookups, first-use protection and locks. Each cache owns a `MemoryManager` (`load/model_cache/memory_manager.py`) that calculates capacity, decides which models to admit or evict, and plans residency and transfers. For RAM eviction the manager selects eligible entries in least-recently-used order. Device offload starts with smaller models. The cache removes entries and the cached model implementations move the tensors.
 
-- Manages models in memory with RAM and VRAM limits.
-- Handles moving models between CPU (storage device) and GPU (execution device).
-- Implements LRU eviction for RAM and smallest-first offload for VRAM.
-- Supports partial loading for large models on CUDA.
-- Thread-safe with locks on all public methods.
+The application's device caches share one `RamBudget` and one `SharedCpuWeightsStore`, so shared CPU weights count once.
 
 **Loading Process**:
 
-1. The appropriate loader is selected based on the model config's `base`, `type`, and `format` attributes.
-2. The loader's `_load_model()` method is called with the model config.
-3. The loaded model is added to the model cache via `ModelCache.put()`.
-4. When needed, the model is moved into VRAM via `ModelCache.get()` and `ModelCache.lock()`.
+1. The registry selects a loader for the model and submodel.
+2. On a cache miss, the loader can request room for the construction peak before reading weights. It builds or adopts the model and adds it to the cache.
+3. The loader returns a `LoadedModel` handle. Entering its device context locks the entry and prepares the model for inference.
 
 ### Model Running
 
-Model running is architecture-specific and typically implemented in folders adjacent to `model_manager/`.
+In a node, load the model through the invocation context. Keep inference inside the lock.
 
-Inference code doesn't necessarily follow any specific pattern, and doesn't interact directly with the model management system except to receive model configs and loaded models.
+```py
+loaded_model = context.models.load(identifier)
+with loaded_model.model_on_device(working_memory=estimate, max_resident_bytes=2 * 2**30) as (_, model):
+    output = model(**inputs)
+```
 
-At a high level, when a node needs to run a model, it will:
-
-- Receive a model identifier as an input or constant. This is typically the model's database ID (aka the `key`).
-- The node will use the `InvocationContext` API to load the model. The request is dispatched to the model manager which will load the model and return the a model loader with a context manager that yields the in-memory model, mediating VRAM/RAM management as needed.
-- The node will run inference using the loaded model using whatever patterns or libraries it needs.
+Pass the operation's `WorkingMemoryEstimate` as `working_memory` or a raw byte count as `working_mem_bytes`. The two are mutually exclusive. The optional keyword-only `max_resident_bytes` sets a separate target for weight residency, leaving the estimate available for calibration. Omit it for automatic placement. With partial loading, required weights and existing locks take priority over the target. A model that requires a full load still loads in full.
 
 ## Common Tasks
 
