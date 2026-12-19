@@ -1,0 +1,153 @@
+---
+title: Remote Workers
+description: Configure other InvokeAI instances on your network to render alongside, or instead of, the primary server.
+lastUpdated: 2026-12-05
+---
+
+Remote Workers let one InvokeAI instance (the **primary**) dispatch generation work to other InvokeAI instances (the **workers**) on your network. You can use remote GPUs alongside the primary GPU(s), or reserve a queue item exclusively for remote execution. Jobs remain in the primary's normal queue, and completed media is imported back into the primary.
+
+Remote Workers are optional. When disabled, new invocations use normal local execution. Remote dispatch settings are captured when a generation is submitted; changing those settings does not rewrite existing queue items.
+
+## Before you begin
+
+- Run compatible InvokeAI builds on the primary and every worker. Any custom nodes used by the workflow must also be installed on the workers.
+- Ensure the primary can reach each worker over your network. For automatic model transfers, workers must also be able to reach the primary.
+- Configure each worker's generation devices and model storage as needed. A worker can use one GPU or several GPUs.
+- Keep the worker services on a trusted LAN or behind appropriate network access controls. Do not expose an unauthenticated InvokeAI worker directly to the public internet.
+
+A worker is a complete InvokeAI instance, not a separate node pack.
+
+### Prepare a worker
+
+In the worker's `invokeai.yaml` configuration file, listen on a network-accessible interface rather than only localhost:
+
+```yaml
+host: 0.0.0.0
+```
+
+Restart InvokeAI after changing its configuration. If the worker is running in Docker, make sure the container's InvokeAI port is published to the host and permitted through the host firewall. See [Docker configuration](/configuration/docker/) and [InvokeAI settings](/configuration/invokeai-yaml/).
+
+For a worker with two CUDA GPUs, InvokeAI's built-in multi-GPU configuration can enable a generation session on each:
+
+```yaml
+generation_devices: [cuda:0, cuda:1]
+```
+
+Alternatively, `generation_devices: auto` uses the available CUDA generation devices unless a legacy device override restricts it. See [Multi-GPU Generation](/configuration/invokeai-yaml/#multi-gpu-generation). Remote Workers detect the worker's configured generation-session capacity; a dual-GPU worker can process two queue items concurrently.
+
+## Add workers on the primary
+
+1. Open the workbench's **Widgets** list and add **Remote Workers** (the panel titled Distributed rendering).
+2. Turn on **Enable distributed rendering**.
+3. Click **Edit worker addresses** and enter the full URL of each worker, one per line, for example:
+
+   ```text
+   http://192.168.1.100:9090
+   http://192.168.1.101:9090
+   ```
+
+4. Click **Done editing addresses**. Each configured worker appears with its address and availability status.
+5. Expand a worker's settings to give it a recognizable name, and, if that worker requires multi-user authentication, enter **your account's email and password on that worker** and click **Save login**.
+6. Choose a **Dispatch** mode and submit generations normally.
+
+![Remote Workers panel showing configured worker settings](https://github.com/user-attachments/assets/2cb29e51-fab4-43e5-8337-d5b4d2f499d0)
+
+:::caution
+Do not put passwords in worker URLs. The panel saves each user's worker login on the primary server in encrypted storage, rather than embedding it in a workflow. Protect the primary's data directory and use HTTPS when connections cross untrusted networks.
+:::
+
+### Worker availability and pause controls
+
+Each worker row shows one of these states:
+
+| State | Meaning |
+| --- | --- |
+| **Online** | The primary can currently reach and authenticate with the worker. |
+| **Offline** | The primary could not successfully complete its availability check. |
+| **Login required** | The worker is reachable but needs valid login credentials. |
+| **Checking** | The primary is checking availability. |
+| **Paused** | Distributed rendering is turned off, so worker availability checks are paused. |
+| **Disabled** | This particular worker is excluded from new submissions. |
+
+The badges are informational and are refreshed while the widget is open. The backend checks worker eligibility and availability independently. An offline worker stays configured and can accept eligible pending work after it reconnects if that worker was included in the submission.
+
+Use the **power** icon beside a worker to exclude it from **future submissions** without removing its configuration. Jobs already queued retain their captured worker selection, including jobs still waiting to run. To change the dispatch settings for those jobs, cancel them and submit new generations.
+
+Pausing the primary's generation queue prevents both local and remote workers from claiming new queue items. Generations already in progress can finish. Resuming the queue allows eligible pending work to continue.
+
+## Dispatch modes
+
+| Mode | Behavior |
+| --- | --- |
+| **Distributed** | Local GPUs and enabled Remote Workers share the primary's queue. Available local GPUs are favored for eligible work, while other jobs can run on remote GPUs concurrently. |
+| **Remote Only** | Eligible jobs are reserved for Remote Workers. Local GPUs do not execute those jobs or remain occupied while waiting for remote capacity. |
+
+Remote Only requires at least one configured and enabled worker when submitting a job. If those workers are temporarily unavailable or busy, the job waits for remote capacity instead of falling back to local rendering. For Distributed jobs, local rendering can continue even when a worker is offline.
+
+Workers with multiple configured generation sessions can execute more than one remote queue item at a time. For example, a primary may render locally while a single worker with two GPUs runs two other jobs in parallel.
+
+![Queue displaying jobs assigned to local and remote execution](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
+
+## Models and automatic transfer
+
+Workers may already have the required models installed. When **Transfer missing models** is enabled (the default), the primary can automatically transfer supported missing single-file models and complete Diffusers model directories to a worker before that job renders.
+
+- Transfers use a temporary, token-protected HTTP endpoint on the primary over the LAN; model data is not encrypted in transit. The receiving worker installs the model using its normal model installation service.
+- Transfer progress and cancellation are surfaced through the primary's normal job notifications.
+- Concurrent jobs from the same primary needing the same model on the same worker coordinate the transfer to avoid redundant downloads.
+- Other eligible work can proceed on available generation slots while a model transfer is in progress.
+
+On **each receiving worker** that needs to download models from a private-network address, enable the following setting in `invokeai.yaml`:
+
+```yaml
+allow_private_download_urls: true
+```
+
+Private-network model downloads are blocked by default. Only enable this setting in a trusted network environment: it permits the worker's model installer and directory model transfers to fetch private-network URLs. Directory transfers verify the size and SHA-256 hash of each file before installation and do not follow HTTP redirects. If the primary's network address is not detected correctly (for example, with Docker or multiple network adapters), open **Advanced model transfer settings** on the primary and set **Primary host address for model transfers** to an address workers can reach.
+
+Automatic transfer does not install custom nodes and cannot transfer every model format. In multi-user mode, automatic model installation requires the necessary permissions on the worker; directory installation requires an administrator. Install unsupported models manually on the worker.
+
+**Keep copies on remote workers** controls automatic cleanup of transferred inputs and returned media on the workers. It is off by default. Returned media is eligible for cleanup after the primary records successful completion, and only when its worker session identity matches the completed execution. Pre-existing media and media with unverified ownership are preserved by output cleanup. Cleanup is best effort.
+
+## Results, previews and cancellation
+
+Remote jobs retain their primary queue items, and the Queue can display the assigned remote worker name. Progress can appear in the normal Queue, Preview, Gallery and Canvas flows. After a job completes, supported image and video results are imported to the primary rather than requiring users to browse the worker's Gallery.
+
+Results follow the destination selected when the job was submitted:
+
+- **Gallery** outputs use the board captured at submission time, or an explicit output board in the workflow. If that destination board no longer exists, returned media can be saved without a board. A board that still exists but is inaccessible is not an authorized destination.
+- **Canvas** image outputs appear as staging candidates for review and acceptance.
+
+Remote cancellation is coordinated through the original primary queue item. Cancel the generation from the primary; it will attempt to cancel the corresponding worker job and any associated in-progress model transfer.
+
+During a graceful primary shutdown, InvokeAI stops claiming new remote jobs and attempts to cancel remote jobs it has already started. Cancellation is best effort: if a worker is unreachable or the primary stops unexpectedly, a remote generation may continue running on that worker.
+
+On restart, pending jobs and Remote Only jobs that were waiting for capacity without having started are eligible for dispatch again, unless queue clearing on startup is enabled. Interrupted jobs are marked as canceled and can be retried from the primary queue.
+
+## Troubleshooting
+
+### A worker shows Offline
+
+Check that InvokeAI is running on the worker, the configured URL and port are correct, `host: 0.0.0.0` (or another accessible bind address) is configured, and the firewall or Docker port mapping permits access. The primary must reach the worker directly.
+
+### A worker shows Login required
+
+Expand its settings and save valid credentials for your account on that worker. Credentials are saved separately for each primary user; another user's saved login is not reused.
+
+### A worker cannot run a workflow
+
+Ensure it has a compatible InvokeAI build, the required custom nodes and sufficient GPU memory. If a model is missing, check whether it can be transferred automatically or install it manually. A remote out-of-memory failure is reported on the primary rather than endlessly retrying the same impossible workload.
+
+An individual remote job failure does not prevent the worker from processing other eligible queue items. Depending on the failure and dispatch mode, the affected item may be returned to the queue for another worker or local execution in Distributed mode. If a Remote Only item remains waiting after a failure, check the primary logs, resolve the underlying issue, and cancel and retry the item if necessary.
+
+### A model transfer does not start or finish
+
+Check that **Transfer missing models** is on, the receiving worker allows the required private-network model download URLs, and the worker can reach the primary's advertised transfer host. For Docker or multi-network hosts, try the advanced primary-host override.
+
+### A Remote Only job stays waiting
+
+Check that a worker included when the item was submitted is reachable, has valid login credentials if required, and has available generation capacity. Remote Only intentionally does not render waiting jobs on local GPUs. Editing the current worker list does not change the captured worker list of a queued item.
+
+### Missing or unexpected results
+
+Confirm the chosen Gallery or Canvas destination at submission time. Check the primary queue item and logs for worker execution or result-import failures. If the workflow relies on custom node outputs, ensure the same nodes and compatible versions are installed on the worker.
