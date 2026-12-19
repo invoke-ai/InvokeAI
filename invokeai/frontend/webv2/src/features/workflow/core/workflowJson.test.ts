@@ -628,3 +628,9 @@ describe('summarizeWorkflowLoadWarnings', () => {
     expect(summarizeWorkflowLoadWarnings([])).toBeNull();
   });
 });
+
+it('refuses damaged branch ownership instead of discarding an arm on import', () => {
+  const doc = serializeWorkflowJson(createProjectGraph('damaged'));
+  doc.branches = { entry: { return_id: 'join', false_members: [], typo_members: ['call'] } };
+  expect(() => parseWorkflowJson(doc)).toThrow(/not a recognizable/);
+});

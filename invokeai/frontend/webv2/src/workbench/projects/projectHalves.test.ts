@@ -214,3 +214,19 @@ describe('joining a project for a member', () => {
     expect(join({ content, workspace: { ...workspace, documentSchemaVersion: 5 } }).status).toBe('malformed');
   });
 });
+
+it('retains detached member references in an unfinished Branch and refuses damaged ownership', () => {
+  const project = workedOnProject();
+  const document = project.workflows.entries[0]!.document;
+  const branches = { entry: { return_id: 'join', true_members: ['call'], false_members: [] } };
+  document.branches = branches;
+  const halves = splitProjectDocument(serializeProjectDocumentV3(project));
+  const joined = join({ content: JSON.parse(halves.contentJson), workspace: JSON.parse(halves.workspaceJson) });
+  if (joined.status !== 'migrated') {
+    throw new Error('Could not reassemble project');
+  }
+  expect(load(joined.document).workflows.entries[0]?.document.branches).toEqual(branches);
+  const damaged = JSON.parse(JSON.stringify(joined.document));
+  delete damaged.workflows.entries[0].document.branches.entry.true_members;
+  expect(deserializeProjectDocument(damaged).status).toBe('refused');
+});

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type {
   FieldInputTemplate,
   ProjectGraphState,
+  WorkflowBranches,
   WorkflowEdge,
   WorkflowFieldInstance,
   WorkflowForm,
@@ -13,7 +14,7 @@ import type {
 
 import { clearSavedWorkflowDynamicFields } from './callSavedWorkflow';
 import { createWorkflowForm, createWorkflowId } from './document';
-import { isInvocationNode } from './types';
+import { isInvocationNode, isWorkflowBranches } from './types';
 
 /** Round-trips legacy WorkflowV3 files; unknown elements and dangling edges recover as warnings. */
 
@@ -177,6 +178,7 @@ const zFormElement = z.discriminatedUnion('type', [
 ]);
 
 const zWorkflowJson = z.looseObject({
+  branches: z.custom<WorkflowBranches>(isWorkflowBranches).optional(),
   author: z.string().catch(''),
   contact: z.string().catch(''),
   description: z.string().catch(''),
@@ -397,6 +399,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
 
   const document: ProjectGraphState = {
     author: parsed.data.author,
+    ...(parsed.data.branches && { branches: structuredClone(parsed.data.branches) }),
     contact: parsed.data.contact,
     description: parsed.data.description,
     edges,
@@ -464,6 +467,10 @@ const buildSerializedWorkflowJson = (
 
   return {
     author: document.author,
+    ...(document.branches &&
+      Object.keys(document.branches).length > 0 && {
+        branches: options.clone ? structuredClone(document.branches) : document.branches,
+      }),
     contact: document.contact,
     description: document.description,
     edges: document.edges.map((edge) => ({ ...edge })),

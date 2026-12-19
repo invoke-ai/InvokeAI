@@ -22,7 +22,14 @@ import {
   projectGraphReducer,
 } from './document';
 import { isNamedAutoBoard } from './fields';
+import { previewGraphToDocument, storedGraphToDocument } from './graphToDocument';
 import { formatWorkflowReadinessReason } from './readinessIssues';
+import {
+  parseWorkflowJson,
+  serializeWorkflowJson,
+  stringifyWorkflowJson,
+  serializeWorkflowJsonForSubmission,
+} from './workflowJson';
 
 vi.mock('./connectors', async (importOriginal) => {
   const actual = await importOriginal<typeof Connectors>();
@@ -749,5 +756,236 @@ describe('batch nodes', () => {
     });
     expect(planWorkflowSubmission(build([]).doc, batchTemplates, { batchCount: 1 })).toBeNull();
     expect(planWorkflowSubmission(doc, batchTemplates, { batchCount: 6_000 })).toBeNull();
+  });
+});
+
+describe('structured branches', () => {
+  const real = parseOpenApiToTemplates(openapi);
+  const snapshot = { error: null, status: 'loaded', templates: real } as const;
+  const branches = { entry: { return_id: 'join', true_members: ['enhance', 'call'], false_members: [] } };
+  const node = (id: string, type: string, values: Record<string, unknown> = {}) => {
+    const built = buildInvocationNode(real[type]!, { x: 0, y: 0 });
+    built.id = id;
+    for (const [name, value] of Object.entries(values)) {
+      built.data.inputs[name]!.value = value;
+    }
+    return built;
+  };
+  const wire = (source: string, target: string, targetHandle: string, sourceHandle = 'value') => ({
+    source,
+    sourceHandle,
+    target,
+    targetHandle,
+    type: 'default' as const,
+    id: `${source}-${target}-${targetHandle}`,
+  });
+  const specimen = (): ProjectGraphState => ({
+    ...createProjectGraph('enhance'),
+    branches: structuredClone(branches),
+    nodes: [
+      node('raw', 'string', { value: 'raw' }),
+      node('observer', 'string'),
+      node('entry', 'branch'),
+      node('enhance', 'text_llm', {
+        text_llm_model: { key: 'llm', name: 'LLM', hash: 'x', base: 'any', type: 'text_llm' },
+      }),
+      node('call', 'call_saved_workflow', { workflow_id: 'child' }),
+      node('join', 'branch_return'),
+      node('collect', 'collect'),
+      node('legacy', 'if', { condition: true, false_input: 'other' }),
+      node('return', 'workflow_return'),
+      { ...buildConnectorNode({ x: 50, y: 0 }), id: 'pass' },
+    ],
+    edges: [
+      wire('raw', 'observer', 'value'),
+      wire('raw', 'enhance', 'prompt'),
+      wire('enhance', 'join', 'true_input'),
+      wire('raw', 'pass', 'in'),
+      wire('pass', 'join', 'false_input', 'out'),
+      wire('entry', 'legacy', 'true_input'),
+      wire('entry', 'collect', 'item'),
+    ],
+  });
+
+  it('preserves the detached call and pair through library, file, submission and graph recall', () => {
+    const doc = specimen();
+    const saved = serializeWorkflowJson(doc);
+    const exported = JSON.parse(stringifyWorkflowJson(doc));
+    const workflow = serializeWorkflowJsonForSubmission(doc);
+    const compiled = compileProjectGraph(doc, real);
+    const graph = compiled.backendGraph;
+    const files = [saved, exported, workflow].map((payload) => parseWorkflowJson(payload).document);
+    for (const parsed of [
+      ...files,
+      storedGraphToDocument(graph, real).document,
+      previewGraphToDocument(compiled, real).document,
+    ]) {
+      expect.soft(parsed.branches).toEqual(branches);
+      expect(
+        parsed.edges.filter((edge) => edge.source === 'entry').map((edge) => [edge.sourceHandle, edge.target])
+      ).toEqual([
+        ['value', 'legacy'],
+        ['value', 'collect'],
+      ]);
+    }
+    expect.soft(graph.branches).toEqual(branches);
+    expect(
+      graph.edges.filter((edge) => edge.source.node_id === 'entry').map((edge) => edge.destination.node_id)
+    ).toEqual(['legacy', 'collect']);
+    expect(graph.edges.some((edge) => edge.source.node_id === 'join')).toBe(false);
+    expect(graph.nodes.join).not.toHaveProperty('branch_linkage');
+    expect(
+      graph.edges.filter((e) => e.destination.node_id === 'join').map((e) => [e.source.node_id, e.destination.field])
+    ).toEqual([
+      ['enhance', 'true_input'],
+      ['raw', 'false_input'],
+    ]);
+    expect(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+  });
+
+  it.each([
+    'integer_batch',
+    'float_generator',
+    'branch',
+    'branch_return',
+    'iterate',
+    'for',
+    'for_return',
+    'workflow_return',
+  ])('rejects %s as a member before compilation can drop it', (type) => {
+    const doc = specimen();
+    doc.nodes.push(node('blocked', type));
+    doc.branches!.entry!.false_members.push('blocked');
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toMatch(/only one arm/);
+    expect(() => compileProjectGraph(doc, real)).toThrow(/only one arm/);
+  });
+
+  it.each(['missing member', 'repeated member', 'duplicate owner', 'missing owner', 'missing return', 'orphan return'])(
+    'blocks %s instead of releasing detached work',
+    (fault) => {
+      const doc = specimen();
+      const record = doc.branches!.entry!;
+      if (fault === 'missing member') {
+        record.true_members.push('gone');
+      }
+      if (fault === 'repeated member') {
+        record.false_members.push('call');
+      }
+      if (fault === 'duplicate owner') {
+        doc.nodes.push(node('also', 'branch'));
+        doc.branches!.also = { ...record };
+      }
+      if (fault === 'missing owner') {
+        delete doc.branches;
+      }
+      if (fault === 'missing return') {
+        doc.nodes = doc.nodes.filter((n) => n.id !== 'join');
+      }
+      if (fault === 'orphan return') {
+        doc.nodes.push(node('orphan', 'branch_return'));
+      }
+      expect.soft(readinessInEnglish(doc, snapshot).canInvoke).toBe(false);
+      expect(() => compileProjectGraph(doc, real)).toThrow(/linked Branch|one arm/);
+    }
+  );
+
+  it.each(['true_input', 'false_input', 'both'])('allows %s to be unwired, keeping owned side effects', (socket) => {
+    const doc = specimen();
+    doc.edges = doc.edges.filter(
+      (edge) => edge.target !== 'join' || (socket !== 'both' && socket !== edge.targetHandle)
+    );
+    expect(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+    const graph = compileProjectGraph(doc, real).backendGraph;
+    expect(graph.branches).toEqual(branches);
+    expect(graph.edges.filter((edge) => edge.destination.node_id === 'join')).toHaveLength(socket === 'both' ? 0 : 1);
+  });
+
+  it.each([
+    ['wrong socket', wire('enhance', 'join', 'false_input'), 'matching Branch Return'],
+    ['leak through connector', wire('enhance', 'pass', 'in'), 'matching Branch Return'],
+    ['duplicate result', wire('raw', 'join', 'true_input'), 'at most one'],
+    ['mistyped condition', wire('raw', 'entry', 'condition'), 'invalid input'],
+    ['implicit cycle', wire('entry', 'call', 'workflow_id'), 'cycle'],
+    ['return output', wire('join', 'observer', 'value'), 'final output of Branch'],
+    ['hidden selection', wire('entry', 'observer', 'value', 'selected'), 'final output of Branch'],
+    ['linkage output', wire('entry', 'observer', 'value', 'branch_linkage'), 'final output of Branch'],
+    ['linkage input', wire('raw', 'join', 'branch_linkage'), 'final output of Branch'],
+  ] as const)('blocks a %s during readiness and compilation', (fault, edge, reason) => {
+    const doc = specimen();
+    if (fault !== 'duplicate result') {
+      doc.edges = doc.edges.filter((e) => !(e.target === edge.target && e.targetHandle === edge.targetHandle));
+    }
+    doc.edges.push(edge);
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain(reason);
+    expect(() => compileProjectGraph(doc, real)).toThrow(reason);
+  });
+
+  it.each([
+    ['join', 'true_input', 'at most one'],
+    ['join', 'branch_linkage', 'final output of Branch'],
+    ['entry', 'condition', 'invalid input'],
+  ])('refuses invalid literals on %s.%s even when a result is wired', (id, field, reason) => {
+    const doc = specimen();
+    const boundary = doc.nodes.find((candidate) => candidate.id === id)!;
+    if (boundary.type !== 'invocation') {
+      throw new Error('Expected a boundary invocation');
+    }
+    boundary.data.inputs[field]!.value = 'mistyped';
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain(reason);
+    expect(() => compileProjectGraph(doc, real)).toThrow(reason);
+  });
+
+  it('does not let an unwired arm hide an incompatible result on another arm', () => {
+    const doc = specimen();
+    doc.edges = doc.edges.filter((e) => e.target !== 'join' && e.target !== 'observer');
+    doc.nodes.push(node('image', 'image', { image: { image_name: 'demo.png' } }));
+    doc.edges.push(wire('image', 'join', 'true_input', 'image'), wire('entry', 'observer', 'value'));
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('match every destination');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/match every destination/);
+  });
+
+  it('requires an Iterate input to be collected before selection', () => {
+    const doc = specimen();
+    doc.nodes.push(node('items', 'iterate'), node('values', 'string_collection'));
+    doc.edges.push(
+      wire('values', 'items', 'collection', 'collection'),
+      wire('items', 'enhance', 'system_prompt', 'item')
+    );
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('outside the loop');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/outside the loop/);
+  });
+
+  it('retains collection element types through Collect and a Branch Return', () => {
+    const doc = specimen();
+    doc.nodes.push(node('capture', 'collect'), node('wrong', 'image_collection'));
+    doc.edges = [
+      wire('raw', 'capture', 'item'),
+      wire('capture', 'join', 'false_input', 'collection'),
+      wire('entry', 'wrong', 'collection'),
+    ];
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('match every destination');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/match every destination/);
+  });
+
+  it('does not let a Branch mix incompatible item types in an untyped Collect', () => {
+    const doc = specimen();
+    doc.nodes.push(node('image', 'image', { image: { image_name: 'demo.png' } }));
+    doc.edges = doc.edges.filter((edge) => edge.targetHandle !== 'false_input');
+    doc.edges.push(wire('image', 'join', 'false_input', 'image'));
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('match every destination');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/match every destination/);
+  });
+
+  it('checks the source behind an existing If after Branch Return', () => {
+    const doc = specimen();
+    doc.nodes.push(node('wrong', 'image'));
+    doc.edges.push(wire('raw', 'legacy', 'false_input'), wire('legacy', 'wrong', 'image'));
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('match every destination');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/match every destination/);
+  });
+
+  it('does not drop missing boundary types during direct compilation', () => {
+    const { branch_return: _unavailable, ...remaining } = real;
+    expect(() => compileProjectGraph(specimen(), remaining)).toThrow(/linked Branch/);
   });
 });

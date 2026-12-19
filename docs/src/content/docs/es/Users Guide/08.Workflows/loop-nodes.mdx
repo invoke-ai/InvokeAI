@@ -1,9 +1,9 @@
 ---
 title: Nodos de bucle
-description: Repite pasos de un workflow sobre una colección y, opcionalmente, pasa valores de una iteración a la siguiente.
+description: Repite pasos con For e Iterate o ejecuta solo los pasos elegidos con Branch y Branch Return.
 sidebar:
   order: 4
-lastUpdated: 2026-11-07
+lastUpdated: 2026-12-19
 ---
 
 Los nodos de bucle permiten que un workflow repita el mismo grupo de pasos para cada elemento de una colección. Por ejemplo, un workflow puede
@@ -225,7 +225,61 @@ Una colección vacía es un bucle correcto con cero iteraciones del cuerpo:
 Establece `ForReturn.continue_condition` en `False` cuando el bucle deba detenerse después del elemento actual. Los resultados y el estado
 de las iteraciones completadas siguen disponibles a través de las salidas finales habituales.
 
+## Ejecutar solo la rama elegida
+
+Usa **Branch** y **Branch Return** para decidir qué nodos se ejecutan. Por ejemplo, al activar **Mejorar prompt**,
+un modelo de lenguaje mejora el prompt. Si desactivas la opción, se conserva el texto original.
+
+1. En **Añadir nodo**, busca **Branch** o **Branch Return**. Elige **Branch + Branch Return** para añadir el par
+   vinculado. El editor dibuja **Branch Linkage** automáticamente. Esta conexión identifica el par y no transmite
+   datos. Define `Branch.condition` directamente o conecta un **Boolean Primitive**.
+2. Añade dos nodos **String Primitive**, **Raw** con el valor `raw` y **Observer** para leer el original. Configura
+   **Text LLM** para mejorar el prompt. Añade **Call Saved Workflow** y elige un workflow guardado con
+   **Workflow Return** y sin entradas obligatorias. Deja la llamada sin conexiones.
+3. Selecciona **Text LLM** y **Call Saved Workflow** juntos o por separado. Abre **Asignar rama** en la parte inferior
+   del editor y elige **Branch 1 · Verdadero**. Comprueba la etiqueta de cada nodo. Deja ambos nodos de texto fuera
+   de las ramas y **Branch 1 · Falso** sin miembros.
+4. Conecta los nodos como se indica. **Branch Return** no tiene salidas. Conecta la salida final de **Branch**
+   a **Collect**.
+
+```text
+Raw.value      -> Observer.value
+Raw.value      -> Text LLM.prompt
+Text LLM.value -> Branch Return.true_input
+Raw.value      -> Branch Return.false_input
+Branch.value   -> Collect.item
+```
+
+Con la opción desactivada, **Collect** recibe `raw`. El modelo queda sin usar y la llamada no crea un workflow hijo.
+Con la opción activada, `Branch.value` entrega el texto mejorado cuando **Text LLM** y la llamada sin conexiones
+terminan correctamente. Un fallo o una cancelación antes del retorno bloquea los destinos. No se pasa a la otra rama.
+
+Por compatibilidad con un **If** existente, también puedes conectar `Branch.value` a `If.true_input`. Establece su
+condición en verdadero y conecta un tercer **String Primitive** con el valor `other` a `If.false_input`.
+
+- **La asignación controla la ejecución.** Los recuadros **Verdadero** y **Falso** siguen a los nodos asignados.
+  Las ramas vacías no tienen recuadro. Arrastrar un nodo al interior de un recuadro conserva su asignación.
+  La etiqueta del nodo indica a qué rama pertenece. Para cambiar o quitar la asignación, usa
+  **Asignar rama** y elige otra rama o **Fuera de las ramas**. Con el teclado, pulsa **Intro** para seleccionar el
+  nodo que tiene el foco. Usa **Tab** para ir a **Asignar rama**, pulsa **Intro**, elige con las flechas y confirma
+  con **Intro**.
+- **Los nodos externos se ejecutan con normalidad.** Pueden alimentar cualquiera de las ramas o conectarse
+  directamente a las entradas de retorno. La salida de un miembro solo puede ir a su propia rama o a la entrada de
+  retorno correspondiente. El resultado sale por `Branch.value`.
+- **Cada entrada de retorno admite como máximo una conexión.** Puedes dejar una o ambas sin conectar. Si la rama
+  elegida no tiene conexión de retorno, devuelve `None` al terminar correctamente. Usa destinos que admitan `None`.
+  Cada valor conectado debe ser compatible con todos los destinos, incluso con una condición fija.
+- **Mantén el par y sus miembros en el nivel superior.** Usa las salidas finales del bucle o reúne los elementos
+  con **Collect** primero. No se pueden anidar ramas en otra rama, en **For** ni en **Iterate**. Los controles de
+  lotes y generadores quedan fuera.
+- **Copia o duplica el grupo completo.** Selecciona ambos extremos y todos los miembros. Al borrar un miembro, se
+  elimina de su rama. Si falta un extremo, la ejecución queda bloqueada. Deshaz el borrado o elimina el otro
+  extremo y borra los miembros restantes o quítales la asignación.
+
 ## Ejecución de ramas If
+
+Usa el nodo antiguo **If** solo por compatibilidad con workflows existentes. Para nuevos pasos condicionales,
+usa **Branch** y **Branch Return**.
 
 Un `If` devuelve el valor de su rama seleccionada. En la mayoría de los workflows, después de que se resuelve su condición, el motor de
 ejecución admite ambas rutas de rama, pero solo vincula al `If` el valor de la rama seleccionada. El trabajo de la otra ruta puede
@@ -242,12 +296,20 @@ Esto tiene algunas consecuencias:
 - Las rutas no seleccionadas pueden realizar trabajo o tener efectos secundarios, como guardar un archivo o llamar a un proveedor, antes de que termine
   la ejecución.
 
-Dos formas restringidas siguen siendo perezosas: un `If` raíz con rutas de rama privadas y sin ningún otro flujo de control ni ejes de iterador; y un
-grafo `Iterate -> If -> Collect` de un solo eje con exactamente seis nodos y siete conexiones. En el grafo mixto, un único origen de colección
-sin entradas alimenta un `Iterate`; su `item` alimenta directamente `If.condition` y un productor para cada rama; cada productor
-consume ese mismo elemento y alimenta solo su entrada de rama correspondiente; e `If.value` es la única entrada de un
-`Collect.item` terminal. Los nodos o conexiones adicionales hacen que el `If` sea ansioso (eager). Los errores o la cancelación también pueden detener un workflow antes de tiempo, así que la ejecución
-ansiosa no garantiza que todos los nodos terminen.
+Aparte de la excepción de un solo eje que se explica a continuación, `If` puede omitir la otra rama si ambas rutas
+son privadas y ninguna ruta entre nodos `If` afecta a la condición o entrada elegida de un `If`. El grafo tampoco
+debe contener `For`, `ForReturn` ni llamadas a workflows guardados, y no puede haber `Iterate` ni `Collect` antes
+o después del `If` en su flujo de control. Los subgrafos desconectados de `Iterate` o `Collect` por sí solos no
+obligan a ejecutar ambas ramas. También se omiten un `If` anidado y sus nodos privados si solo son accesibles por
+una rama descartada por una condición fija. Las entradas compartidas, las salidas con varios destinos y los
+consumidores externos mantienen activos los nodos correspondientes.
+
+Esto también se aplica a un grafo `Iterate -> If -> Collect` de un solo eje con exactamente seis nodos y siete
+conexiones. Un único origen de colección sin entradas alimenta un `Iterate`. Su `item` alimenta directamente
+`If.condition` y un productor por rama. Cada productor consume el mismo elemento y alimenta solo la entrada
+correspondiente de su rama. `If.value` es la única entrada de un `Collect.item` terminal. Con nodos o conexiones
+adicionales, ambas ramas pueden ejecutarse. Un error o una cancelación puede detener el workflow antes de que
+terminen todos los nodos.
 
 ## Comprobaciones de tipo de las colecciones
 

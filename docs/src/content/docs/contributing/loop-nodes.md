@@ -2,14 +2,13 @@
 title: Loop Nodes Architecture
 ---
 
-This page records the implementation contract for the collection-based `For` and `ForReturn` nodes. The durable
-contract is shared by the backend graph executor, saved workflow format, and workflow editor.
+The workflow editor, saved workflow format, and graph executor share the following contracts for loops and conditional
+execution.
 
 ## Current execution-engine shape
 
-The author-time graph contract is unchanged. `GraphExecutionState` remains the execution façade: it owns graph
-validation, prepared execution-node identity, frame and iteration-path metadata, persistence, and the boundary between
-invocation results and scheduling.
+`GraphExecutionState` owns graph validation, prepared execution-node identity, frame and iteration-path metadata,
+persistence, and the boundary between invocation results and scheduling.
 
 Readiness is split by admitted topology:
 
@@ -19,7 +18,8 @@ Readiness is split by admitted topology:
   the ordinary static-DAG/legacy compatibility path.
 - `_GenericForPlanner`, the bounded `Iterate` planners, and the frame-scoped `If` dependency code supply the
   control-flow-specific preparation and activation rules for their exact admitted shapes.
-- `_ExecutionMaterializer` remains the compatibility owner for unsupported topologies and legacy snapshots.
+- `_ExecutionMaterializer` prepares graphs with explicit `Branch` pairs, other topologies outside the generic
+  scheduler's scope, and legacy snapshots.
 - `CallSavedWorkflowInvocation` declares one capability-bound `spawn_execution` plus matching `await` effect (or a
   capability-bound `fail`). `GraphExecutionState` persists the pending lifecycle effects and generic child dependency;
   `WorkflowCallCoordinator` and `WorkflowCallQueueLifecycle` remain the durable owner of saved-workflow child queue
@@ -29,12 +29,48 @@ Control-flow nodes remain concrete `BaseInvocation` subclasses. They do not inhe
 hierarchy, and they do not return a literal next-node ID. Internal planners and records may share implementation
 helpers, while successor readiness is selected from frame-scoped dependencies and effects.
 
-Ownership is topology-dependent: admitted fresh `If` branches require matching activation tokens; bounded planners own
-admitted loop expansion and continuation. Compatibility adapters own the remaining shapes. Execution ledgers are
-internal persistence data, excluded from ordinary model serialization and public schemas. Version-2
-`dump_execution_state()` rebuilds references and ordinary output tokens, retains activation tokens and effects needed
-for resume, and omits terminal lifecycle records and completed child dependencies. They add no author-time ports or
-frontend/backend external fields.
+Execution ledgers are internal persistence data excluded from ordinary model serialization and public schemas.
+Version 3 of `dump_execution_state()` omits derived execution references, ordinary output tokens, terminal lifecycle
+records and completed child dependencies. Activation tokens and effects needed for resume are retained.
+
+## Branch and Branch Return
+
+Use `branch` to control which invocations run. The legacy `if` selects a value and can evaluate both paths.
+A saved workflow and its compiled `Graph` use the same optional top-level `branches` map. In this example, `entry`
+and `join` are the source node IDs of a `branch` and its `branch_return`.
+
+```json
+{
+  "branches": {
+    "entry": { "return_id": "join", "true_members": ["enhance", "call"], "false_members": [] }
+  }
+}
+```
+
+The graph is sufficient for a graph-only batch. When submitting both graph and workflow, send identical `branches`
+metadata, including member order. Both lists are required even when empty. Their order does not schedule the members.
+The editor draws **Branch Linkage** from `return_id` and remaps IDs when duplicating the full pair. This association
+carries no data. Omit `branch_linkage` from graph edges and literal inputs.
+
+- `branch.condition` accepts a Boolean literal or a compatible wire. Batch substitution for `branch.condition`
+  accepts only JSON Booleans such as `[false, true]`, and the wire-only return inputs cannot be batched.
+  Both endpoints and all members execute in the root frame. Use finalized loop outputs or close iterator streams
+  with `Collect` before crossing into a branch. Each member belongs to one arm of one pair. Loop boundaries, another
+  pair, `workflow_return`, and editor-only batch and generator nodes cannot be members.
+- Ordinary outside sources may supply either arm, including directly wiring the raw prompt to `join.false_input`.
+  A member may feed only its own arm or the matching return input. Each of `true_input` and `false_input` accepts
+  zero or one wire and no literal. `branch_return` has no outgoing ports. Wire downstream nodes to `entry.value`,
+  the final `BranchOutput.value` of type `Optional[Any]`. Every known wired source must match every destination,
+  including collection item types. A fixed condition or an unwired sibling cannot hide an incompatible source.
+- The return waits for the selected source, if wired, and **all** selected members. For example, wiring
+  `enhance.value` to `join.true_input` still requires the disconnected `call` to succeed on true. False skips both.
+  Either or both inputs may be unwired. Selecting an unwired input produces `None` after the selected work succeeds.
+  Failure or cancellation before the join releases no consumers and never switches arms.
+
+A checkpoint preserves the hidden decision in `BranchOutput.selected`, completed work and any pending child identity.
+The paired return result marks `entry.value` final, even when its value is `None`. Resume reuses those records.
+Queue startup cancels interrupted active or waiting workflow-call chains. An explicit root retry starts a fresh
+execution and may repeat side effects, including work interrupted before its completion was recorded.
 
 ## Core contract
 
@@ -266,10 +302,8 @@ rehydration, source completion, and failure parity. Nine-level or deeper chains,
 sibling nested loops, and unsupported mixed shapes remain compatibility-owned. The exact fresh two-sibling
 `For`/`ForReturn` `CollectionConcat` fan-in shape, the exact fresh three-level serial nested-`For` shape with its
 bounded static `CollectionConcat` producer, and the exact fresh four-level serial nested-`For` shape are
-generic-routed. The only frontend/API artifacts changed are generated OpenAPI and TypeScript declarations for the
-optional persisted `prepared_iteration_axes` field in the queue-session response. Author-time workflow JSON and
-invocation contracts are unchanged. Branch-membership analysis remains internal,
-while fresh execution no longer creates skipped-state projection and old snapshots retain it for compatibility.
+generic-routed. For `If`, inferred branch membership stays internal and old snapshots retain their skipped-state
+projection for compatibility. Explicit `Branch` membership travels with the author-time graph.
 
 The frontend and backend validate the same boundary rules. Saved workflows preserve node types, field handles, and the
 direct linkage edge. The current invocation templates provide output-scope metadata when a workflow is loaded. The

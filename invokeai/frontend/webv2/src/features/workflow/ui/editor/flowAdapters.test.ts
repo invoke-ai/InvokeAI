@@ -329,6 +329,55 @@ describe('flowAdapters identity preservation', () => {
     });
   });
 
+  it('draws a stable, read-only Branch link from ownership alone, only while both boundaries exist', () => {
+    const entry = createNode('entry');
+    entry.data.type = 'branch';
+    const join = createNode('join');
+    join.data.type = 'branch_return';
+    const document = createDoc({
+      nodes: [entry, join, createNode('consumer')],
+      branches: { entry: { true_members: [], false_members: [], return_id: join.id } },
+      edges: [createEdge('output', entry.id, 'consumer')],
+    });
+    const drawn = toFlowEdges(document);
+    const link = drawn.find((edge) => edge.sourceHandle === 'branch_linkage');
+    expect(link).toMatchObject({
+      data: { strokeDasharray: '6 4' },
+      deletable: false,
+      focusable: false,
+      reconnectable: false,
+      selectable: false,
+      source: entry.id,
+      target: join.id,
+      targetHandle: 'branch_linkage',
+    });
+    expect(document.edges).toHaveLength(1);
+    expect(toFlowEdges(document, drawn)).toBe(drawn);
+    const afterDeletion = toFlowEdges({ ...document, nodes: document.nodes.filter((node) => node !== join) }, drawn);
+    expect(afterDeletion.map(({ id }) => id)).toEqual(['output']);
+  });
+
+  it('retains Branch link endpoints in compact mode without exposing the hidden selection output', () => {
+    const entry = createNode('a');
+    entry.data.type = 'branch';
+    const join = createNode('b');
+    join.data.type = 'branch_return';
+    const doc = createDoc({
+      branches: { a: { true_members: [], false_members: [], return_id: 'b' } },
+      nodes: [entry, join],
+      edges: [],
+    });
+    const branch = { ...createTemplate(), type: 'branch' };
+    branch.outputs.selected = { ...branch.outputs.value!, name: 'selected', uiHidden: true };
+    branch.outputs.branch_linkage = { ...branch.outputs.value!, name: 'branch_linkage' };
+    const [source, target] = toFlowNodes(doc, [], { branch }, undefined, true);
+    expect(source?.type === 'invocation' && source.data.connectedSourceHandles).toEqual(['branch_linkage']);
+    expect(target?.type === 'invocation' && target.data.connectedTargetHandles).toEqual(['branch_linkage']);
+    expect(
+      source?.type === 'invocation' && source.data.template?.outputTemplates.map(({ name }) => name)
+    ).not.toContain('selected');
+  });
+
   it('renders direct loop linkage edges with their dedicated flow type and style', () => {
     const doc = createDoc({
       edges: [{ ...createEdge('link', 'a', 'value', 'b', 'a'), type: 'loop_linkage' }],

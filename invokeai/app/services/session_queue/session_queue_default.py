@@ -859,6 +859,12 @@ class SessionQueue(SessionQueueBase):
             execution = parent_queue_item.session.waiting_workflow_call_execution
             if execution is not None and child_item_id in execution.completed_child_item_ids:
                 return None
+            # The parent may have resumed or started another call before a duplicate completion arrives.
+            if (execution is None or child_item_id not in execution.child_item_ids) and any(
+                child_item_id in call.completed_child_item_ids
+                for call in parent_queue_item.session.workflow_call_history
+            ):
+                return None
             generic_update = parent_queue_item.session.record_generic_child_completion(child_item_id, output_values)
             if generic_update is not None and not generic_update.changed:
                 return None

@@ -12,8 +12,7 @@ import type {
 
 import {
   getWorkflowBatchCollectionField,
-  isWorkflowBatchNodeType,
-  isWorkflowGeneratorNodeType,
+  isExecutableInvocationType,
   planWorkflowBatch,
   WORKFLOW_BATCH_MAX_ITEMS,
   type WorkflowBatchDatum,
@@ -33,7 +32,7 @@ import {
   createForLoopValidationReason,
   ForLoopGraphValidationError,
   getCanonicalWorkflowEdges,
-  hasCanonicalWorkflowCycle,
+  getWorkflowExecutionOrder,
   validateForLoopGraph,
 } from './forLoops';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
@@ -44,11 +43,9 @@ import {
   type WorkflowReadinessReason,
 } from './readinessIssues';
 import { isInvocationNode } from './types';
+import { validateBranches } from './validation';
 
-/** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
-
-export const isExecutableInvocationType = (type: string): boolean =>
-  !isWorkflowBatchNodeType(type) && !isWorkflowGeneratorNodeType(type);
+export { isExecutableInvocationType } from './batch';
 
 const getExecutableNodes = (document: ProjectGraphState): WorkflowInvocationNode[] =>
   document.nodes.filter(
@@ -198,7 +195,15 @@ export const getProjectGraphReadiness = (
     }
   }
 
-  if (hasCanonicalWorkflowCycle(document)) {
+  const branchIssue = validateBranches(document, templates);
+  if (branchIssue) {
+    const { nodeId, fieldName } = branchIssue.workflowIssue;
+    if (!nodeId || !fieldName || !judgement.nodes.get(nodeId)?.fields.get(fieldName)?.issue) {
+      reasons.push(branchIssue);
+    }
+  }
+
+  if (!document.branches && getWorkflowExecutionOrder(document) === null) {
     reasons.push(createWorkflowIssue('cycle'));
   }
 
@@ -247,6 +252,11 @@ export const compileProjectGraph = (
   templates: InvocationTemplates,
   { autoBoardId, isBoardDestination }: CompileProjectGraphOptions = {}
 ): CompiledWorkflowGraph => {
+  const branchIssue = validateBranches(document, templates);
+  if (branchIssue) {
+    throw new Error(branchIssue.workflowIssue.message);
+  }
+
   const forLoopError = validateForLoopGraph(document);
 
   if (forLoopError) {
@@ -256,6 +266,9 @@ export const compileProjectGraph = (
   const executableNodes = getExecutableNodes(document).filter((node) => templates[node.data.type] !== undefined);
   const executableNodeIds = new Set(executableNodes.map((node) => node.id));
   const backendGraph: WorkflowBackendGraph = { edges: [], id: createWorkflowId('workflow-graph'), nodes: {} };
+  if (document.branches && Object.keys(document.branches).length > 0) {
+    backendGraph.branches = structuredClone(document.branches);
+  }
   const resolvedEdges = getCanonicalWorkflowEdges(document);
 
   for (const node of executableNodes) {

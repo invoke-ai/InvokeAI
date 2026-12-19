@@ -12,6 +12,7 @@ import { Box, Checkbox, Field, Flex, HStack, Icon, IconButton, Input, Stack, Tex
 import { getWorkflowFieldSeedMode, isSeedInputField } from '@features/workflow/graph';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
 import { WorkflowFieldInput, WorkflowFieldSnapshot } from '@features/workflow/ui/fields/WorkflowFieldInput';
+import { LOOP_LINKAGE_STROKE } from '@features/workflow/ui/loopLinkage';
 import {
   getWorkflowNodeAppearance,
   getWorkflowNodeBodyProps,
@@ -38,6 +39,7 @@ import {
   useWorkflowNodeExecutionState,
 } from '@features/workflow/ui/WorkflowUiContext';
 import {
+  BRANCH_LINKAGE_FIELD,
   CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX,
   cloneWorkflowFieldDefault,
   formatOutputFieldValue,
@@ -748,10 +750,28 @@ const InputFieldActions = ({
   );
 };
 
+const getFieldPort = (
+  template: FieldInputTemplate | FieldOutputTemplate,
+  side: 'left' | 'right',
+  isBranchLinkage: boolean
+) => ({
+  id: template.name,
+  isConnectable: !isBranchLinkage,
+  position: side === 'left' ? Position.Left : Position.Right,
+  style: {
+    ...getWorkflowNodeHandleStyle(template.type, side),
+    [side]: -ROW_PADDING_X,
+    top: PORT_TOP,
+    ...(isBranchLinkage && { background: LOOP_LINKAGE_STROKE, cursor: 'default' }),
+  },
+  type: side === 'left' ? ('target' as const) : ('source' as const),
+});
+
 /** Memoized on the row's own input, so an edit to one field renders that row alone. */
 const InputFieldRow = memo(function InputFieldRow({
   fieldState,
   instance,
+  isBranchLinkage,
   isExposed,
   isPointerArmed,
   isSkeleton,
@@ -762,6 +782,7 @@ const InputFieldRow = memo(function InputFieldRow({
   /** Absent only when the row's template has no judged state; the row then shows no control. */
   fieldState: WorkflowFieldState | undefined;
   instance: WorkflowFieldInstance | undefined;
+  isBranchLinkage: boolean;
   isExposed: boolean;
   /** Pointer-only parts (tooltips, row actions) mount once the pointer or focus first reaches the node. */
   isPointerArmed: boolean;
@@ -780,7 +801,9 @@ const InputFieldRow = memo(function InputFieldRow({
   const isInvalid = issue !== null;
   const showInvalid = isInvalid && !isWorkflowImageExport;
   const showsInForm = isExposed && !isWorkflowImageExport;
-  const handleTooltip = getHandleTypeTooltip(template.type, t('nodes.any'), t);
+  const handleTooltip = isBranchLinkage
+    ? t('nodes.branchLinkage')
+    : getHandleTypeTooltip(template.type, t('nodes.any'), t);
   const [isEditingLabel, setIsEditingLabel] = useState(false);
   const fieldTitle = (
     <Text
@@ -814,12 +837,7 @@ const InputFieldRow = memo(function InputFieldRow({
         <HStack gap="1.5" h={WORKFLOW_NODE_DENSITY.labelLine} position="relative">
           {template.input !== 'direct' ? (
             <Tooltip content={handleTooltip} disabled={!isPointerArmed} showArrow>
-              <Handle
-                id={template.name}
-                position={Position.Left}
-                style={{ ...getWorkflowNodeHandleStyle(template.type, 'left'), left: -ROW_PADDING_X, top: PORT_TOP }}
-                type="target"
-              />
+              <Handle {...getFieldPort(template, 'left', isBranchLinkage)} />
             </Tooltip>
           ) : null}
           <SkeletonBar w="55%" />
@@ -856,12 +874,7 @@ const InputFieldRow = memo(function InputFieldRow({
               positioning={INPUT_HANDLE_TOOLTIP_POSITIONING}
               showArrow
             >
-              <Handle
-                id={template.name}
-                position={Position.Left}
-                style={{ ...getWorkflowNodeHandleStyle(template.type, 'left'), left: -ROW_PADDING_X, top: PORT_TOP }}
-                type="target"
-              />
+              <Handle {...getFieldPort(template, 'left', isBranchLinkage)} />
             </Tooltip>
           ) : null}
           {isWorkflowImageExport ? (
@@ -954,11 +967,13 @@ const InputFieldRow = memo(function InputFieldRow({
 });
 
 const OutputFieldRow = memo(function OutputFieldRow({
+  isBranchLinkage,
   isPointerArmed,
   isSkeleton,
   latestResult,
   template,
 }: {
+  isBranchLinkage: boolean;
   isPointerArmed: boolean;
   isSkeleton: boolean;
   latestResult: unknown;
@@ -966,9 +981,13 @@ const OutputFieldRow = memo(function OutputFieldRow({
 }) {
   const isWorkflowImageExport = useIsWorkflowImageExport();
   const { t } = useTranslation();
-  const handleTooltip = getHandleTypeTooltip(template.type, t('nodes.any'), t);
+  const handleTooltip = isBranchLinkage
+    ? t('nodes.branchLinkage')
+    : getHandleTypeTooltip(template.type, t('nodes.any'), t);
   const value =
-    !isWorkflowImageExport && latestResult !== undefined ? formatOutputFieldValue(latestResult, template.name) : null;
+    !isBranchLinkage && !isWorkflowImageExport && latestResult !== undefined
+      ? formatOutputFieldValue(latestResult, template.name)
+      : null;
 
   return (
     <Box px={WORKFLOW_NODE_DENSITY.rowPaddingX} py={WORKFLOW_NODE_DENSITY.rowPaddingY}>
@@ -985,12 +1004,7 @@ const OutputFieldRow = memo(function OutputFieldRow({
           positioning={OUTPUT_HANDLE_TOOLTIP_POSITIONING}
           showArrow
         >
-          <Handle
-            id={template.name}
-            position={Position.Right}
-            style={{ ...getWorkflowNodeHandleStyle(template.type, 'right'), right: -ROW_PADDING_X, top: PORT_TOP }}
-            type="source"
-          />
+          <Handle {...getFieldPort(template, 'right', isBranchLinkage)} />
         </Tooltip>
         {isSkeleton ? (
           <Flex justify="flex-end" w="full">
@@ -1068,8 +1082,10 @@ const OutputScopeHeader = ({ scope }: { scope: 'iteration' | 'final' }) => {
 /** Keeps every handle mounted (invisible) so edges stay attached when rows are not rendered. */
 const HiddenHandles = ({
   inputTemplates,
+  nodeType,
   outputTemplates,
 }: {
+  nodeType: string;
   inputTemplates: FieldInputTemplate[];
   outputTemplates: FieldOutputTemplate[];
 }) => (
@@ -1078,6 +1094,7 @@ const HiddenHandles = ({
       <Handle
         key={outputTemplate.name}
         id={outputTemplate.name}
+        isConnectable={nodeType !== 'branch' || outputTemplate.name !== BRANCH_LINKAGE_FIELD}
         position={Position.Right}
         style={{ ...getWorkflowNodeHandleStyle(outputTemplate.type, 'right'), opacity: 0, right: 0, top: -14 }}
         type="source"
@@ -1088,6 +1105,7 @@ const HiddenHandles = ({
         <Handle
           key={inputTemplate.name}
           id={inputTemplate.name}
+          isConnectable={nodeType !== 'branch_return' || inputTemplate.name !== BRANCH_LINKAGE_FIELD}
           position={Position.Left}
           style={{ ...getWorkflowNodeHandleStyle(inputTemplate.type, 'left'), left: 0, opacity: 0, top: -14 }}
           type="target"
@@ -1174,8 +1192,10 @@ const CompactHiddenHandles = ({
   connectedSourceHandles,
   connectedTargetHandles,
   inputTemplates,
+  nodeType,
   outputTemplates,
 }: {
+  nodeType: string;
   connectedSourceHandles: string[];
   connectedTargetHandles: readonly string[];
   inputTemplates: FieldInputTemplate[];
@@ -1187,6 +1207,7 @@ const CompactHiddenHandles = ({
   return (
     <HiddenHandles
       inputTemplates={inputTemplates.filter((inputTemplate) => connectedTargets.has(inputTemplate.name))}
+      nodeType={nodeType}
       outputTemplates={outputTemplates.filter((outputTemplate) => connectedSources.has(outputTemplate.name))}
     />
   );
@@ -1241,6 +1262,18 @@ const MissingNodeTypeAction = () => {
   );
 };
 
+const BranchLabel = ({ data }: { data: InvocationFlowNodeType['data'] }) => {
+  const { t } = useTranslation();
+  const { branchArm, branchNumber } = data;
+  return (
+    <Text color="fg.muted" css={WORKFLOW_NODE_LABEL_TEXT_CSS} flexShrink={0} fontSize="sm" fontWeight="600" ms="1">
+      {branchArm
+        ? t(branchArm === 'true' ? 'nodes.branchTrue' : 'nodes.branchFalse', { number: branchNumber })
+        : `#${branchNumber}`}
+    </Text>
+  );
+};
+
 const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeType>) => {
   const { t } = useTranslation();
   const node = data.documentNode;
@@ -1272,6 +1305,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
         {templateView ? <NodeClassificationIcon classification={templateView.template.classification} isPlain /> : null}
         <MiddleTruncate {...WORKFLOW_NODE_SPLIT_LABEL_TEXT_PROPS} fontWeight="600" minW="0" text={title} />
         <BatchGroupSuffix node={node} />
+        {data.branchNumber ? <BranchLabel data={data} /> : null}
         <Box flex="1" />
         {templateView ? (
           <NodeStatusButton isPlain issues={fieldIssues} node={node} status={status} template={templateView.template} />
@@ -1296,6 +1330,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
             connectedSourceHandles={data.connectedSourceHandles}
             connectedTargetHandles={data.connectedTargetHandles}
             inputTemplates={inputTemplates}
+            nodeType={node.data.type}
             outputTemplates={outputTemplates}
           />
         </>
@@ -1411,20 +1446,21 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
           <>
             <NodeTitle isWorkflowImageExport={isWorkflowImageExport} node={node} title={title} />
             <BatchGroupSuffix node={node} />
-            <Box flex="1" />
-            {!isWorkflowImageExport ? (
-              <>
-                <NodeStatusButton issues={fieldIssues} node={node} status={status} template={template} />
-                <NodeInfoButton node={node} template={template} />
-              </>
-            ) : null}
           </>
         )}
+        {data.branchNumber ? <BranchLabel data={data} /> : null}
+        {!isZoomedOut && !isWorkflowImageExport ? (
+          <>
+            <Box flex="1" />
+            <NodeStatusButton issues={fieldIssues} node={node} status={status} template={template} />
+            <NodeInfoButton node={node} template={template} />
+          </>
+        ) : null}
       </Flex>
       {isOpen && isCompact ? (
         <>
           <CompactNodeBody inputCount={inputTemplates.length} outputCount={outputTemplates.length} />
-          <HiddenHandles inputTemplates={inputTemplates} outputTemplates={outputTemplates} />
+          <HiddenHandles inputTemplates={inputTemplates} nodeType={node.data.type} outputTemplates={outputTemplates} />
         </>
       ) : isOpen ? (
         <Box {...getWorkflowNodeBodyProps({ roundedBottom: !withFooter })}>
@@ -1434,6 +1470,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
             ) : (
               <OutputFieldRow
                 key={row.fieldName}
+                isBranchLinkage={template.type === 'branch' && row.fieldName === BRANCH_LINKAGE_FIELD}
                 isPointerArmed={isRowPointerArmed}
                 isSkeleton={isZoomedOut}
                 latestResult={latestResult}
@@ -1444,6 +1481,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
           {inputTemplates.map((inputTemplate) => (
             <InputFieldRow
               key={inputTemplate.name}
+              isBranchLinkage={template.type === 'branch_return' && inputTemplate.name === BRANCH_LINKAGE_FIELD}
               fieldState={data.fieldStates?.fields.get(inputTemplate.name)}
               instance={node.data.inputs[inputTemplate.name]}
               issue={issuesByField.get(inputTemplate.name) ?? null}

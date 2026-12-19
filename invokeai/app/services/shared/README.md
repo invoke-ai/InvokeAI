@@ -7,7 +7,8 @@ High-level design for the graph module. Focuses on responsibilities, data flow, 
 Provide a typed, acyclic workflow model (**Graph**) plus a runtime scheduler (**GraphExecutionState**) that expands
 iterator patterns, tracks readiness via indegree (the number of incoming edges to a node in the directed graph), and
 executes nodes from class-grouped ready queues. In normal execution, runtime expansion happens in a separate execution
-graph instead of mutating the source graph. Fresh `If` graphs are eager by default: both branch paths are admitted and
+graph instead of mutating the source graph. [Structured branches](#48-structured-branches) explicitly assign work to
+one of two arms. Fresh `If` graphs are eager by default: both branch paths are admitted and
 evaluated after the condition gate resolves, while the pending `If` attaches and hydrates only the selected branch
 edge/value. An ordinary `If` runs only its selected private branch when no connected If-to-If path affects an `If`
 condition or selected branch input, no `For`, `ForReturn`, or saved-workflow call exists anywhere in the graph, and no
@@ -174,6 +175,10 @@ A container for declared nodes and edges. Does **not** perform iteration expansi
 
 - `nodes: dict[str, AnyInvocation]` - key must equal `node.id`.
 - `edges: list[Edge]` - zero or more.
+- `branches: dict[str, BranchSpec]` maps each `branch` source ID to a unique `return_id` and disjoint
+  `true_members` and `false_members` source ID lists. An absent map means no explicit pairs. A batch that includes
+  workflow JSON must have the same mapping and member order in both representations. The editor derives the
+  visible `branch_linkage` association from `return_id`. The graph accepts no data edges or literals for that field.
 - Utility: `_get_input_edges(node_id, field?)`, `_get_output_edges(node_id, field?)` These use cached per-node
   adjacency indexes rebuilt when the edge list changes.
 
@@ -187,12 +192,16 @@ Runs a sequence of checks:
 
 1. **Port existence** Input ports must exist on the node class; output ports on the node's output model.
 
-1. **DAG constraint** Build a *flat* `DiGraph` (no runtime expansion) and assert acyclicity.
+1. **DAG constraint** Check acyclicity on a flat graph. For structured branches, the validation view adds
+   entry-to-return, entry-to-member, and member-to-return precedence for both arms. Consumers of final outputs
+   depend on the corresponding `Branch Return` or `ForReturn`. These constraints catch cycles through disconnected
+   leaves without introducing data edges. Both branch boundaries and their members must be in the root frame.
+   Members can consume outer inputs but can only feed their own arm or the corresponding return socket.
 
 1. **Type compatibility** `get_output_field_type` vs `get_input_field_type` and `are_connection_types_compatible`.
 
-   If output types:
-
+   - For `Branch.value`, resolve each wired arm of the paired return against every consumer, including inferred
+     collection item types. Either or both arms may have no wire. Each wired arm still has to pass the usual checks.
    - For `IfInvocation.value`, resolve both branch inputs to their source ports, following nested `If` outputs and
      deduplicating shared sources. Check every resolved source against the destination using the existing compatibility
      hooks; the current condition value does not narrow the possible types.
@@ -206,7 +215,7 @@ Runs a sequence of checks:
      collector input. For example, `If(Collect[int], StringCollection) -> Collect.collection` is rejected.
    - Iterators over collectors validate their item consumers against the same inferred collector root type. Mixed
      `int` and `float` items therefore require consumers compatible with `float`.
-   - If a branch is unresolved, retain the declared output compatibility behavior (`Any` for collector type
+   - If an `If` input is unresolved, retain the declared output compatibility behavior (`Any` for collector type
      inference), and stop downstream incremental type revalidation at that unresolved `If`. The graph's separate DAG
      check rejects cycles before projection.
    - This widens compatibility: a direct collector with both `int` and `float` items, previously rejected, now resolves
@@ -509,8 +518,8 @@ graphs admit and evaluate both branch paths by default, then attach only the sel
 `If`; only the two bounded candidates run just the selected path. Legacy snapshots retain their recorded selected-only
 projection and skipped metadata. This is not token-built successor topology. Loop and
 workflow-call adapters still own materialization for unsupported shapes
-and durable queue lifecycle. Web UI interactions remain unchanged; the generated queue-session API contracts add the
-optional `prepared_iteration_axes` runtime metadata field described above.
+and durable queue lifecycle. The queue-session API exposes the optional `prepared_iteration_axes` runtime metadata
+field described above.
 
 The test-only differential harness at `tests/app/services/shared/test_execution_engine_differential.py` compares
 generic and forced-compatibility scheduling for static DAGs, a constructed mixed/nested `If` graph, the supported
@@ -889,6 +898,33 @@ Run `C` -> `D:0` -> enqueue `D`. Run `D` -> done.
 - Shared ancestors still execute if they are required by the selected branch or by any other live path in the graph.
 
 This behavior is implemented in the runtime scheduler, not in the invocation body itself.
+
+### 4.8 Structured branches
+
+`GraphExecutionState._can_use_generic_scheduler()` routes every graph with `branches` through `_ExecutionScheduler`
+and `_ExecutionMaterializer`. The same checks apply alongside ordinary `If`, `Collect`, unrelated loops and saved calls.
+
+1. The hidden `BranchOutput.selected` records the decision for the prepared entry at the root path `()`. Completion
+   validates it against the prepared condition and the literal or completed wired source, including Boolean coercion.
+   The public `BranchOutput.value` is still pending. Its initial `None` cannot release consumers.
+2. No member can be prepared before the choice is recorded. The materializer admits selected members and retires
+   the others with empty prepared sets. Unselected nodes never reach dispatch, cache lookup or child creation.
+   Ordinary selected nodes keep their cache policy. Outer inputs remain ordinary work. Inferred `If` dependencies
+   cannot claim the pair's members, return or required outer inputs as private work.
+3. `_branch_return_inputs()` waits for a successful result from every selected member, including disconnected
+   leaves, plus the selected source if present. A selected saved call uses the ordinary child lifecycle above.
+   Only the selected wire becomes an execution edge. An unwired selected input yields `BranchReturnOutput(value=None)`.
+4. `Branch Return` has no outgoing sockets. Its successful completion validates the selected value, updates the
+   entry's `BranchOutput.value`, refreshes its output tokens and reports the finalized entry. The paired return's
+   result marks the value ready even when it is `None`. Repeating the same choice or return is idempotent.
+   Conflicting results fail. Failure or cancellation before the join blocks publication and any dependent work.
+
+`load_execution_state()` rebuilds readiness from the prepared mappings and results. `validate_branch_state()` checks
+the frame, recorded choice, member admission, completion markers, selected return edges and agreement between
+the source, return and final entry value. It rejects premature consumers. Restoring a checkpoint preserves
+completed members and pending child identity. Duplicate child completion cannot release the return twice or revive
+a terminal parent. Queue startup cancels interrupted workflow-call chains. A fresh root retry may repeat side
+effects, including work interrupted before it was recorded.
 
 ## 5) Traversal Summary
 

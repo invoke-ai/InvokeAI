@@ -3,7 +3,9 @@ import type { WorkflowEdge, WorkflowNode, ProjectGraphState } from './types';
 import { getResolvedWorkflowEdgesIndexed, resolveLoopLinkagePath } from './connectors';
 import { createWorkflowGraphIndex } from './graphIndex';
 import { isInvocationNode } from './types';
-import { LOOP_LINKAGE_FIELD } from './validation';
+
+export const LOOP_LINKAGE_FIELD = 'loop_linkage';
+export const BRANCH_LINKAGE_FIELD = 'branch_linkage';
 
 const FOR_LOOP_GRAPH_ERROR_CODES = [
   'nodes.forLoopMissingIterationOutput',
@@ -187,7 +189,8 @@ const resolveCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes'
 interface WorkflowTopologyCacheEntry {
   canonicalEdges: readonly LoopEdge[];
   forLoopValidation?: ForLoopGraphError | null;
-  hasCycle?: boolean;
+  order?: string[] | null;
+  orderBranches?: ProjectGraphState['branches'];
   loopBodyBoundaries?: LoopBodyBoundary[];
   nodes: WorkflowNode[];
 }
@@ -218,12 +221,14 @@ const getTopologyCacheEntry = (document: Pick<ProjectGraphState, 'nodes' | 'edge
 export const getCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): readonly LoopEdge[] =>
   getTopologyCacheEntry(document).canonicalEdges;
 
-/** True when the canonical invocation graph contains any data-edge cycle; memoized per graph topology. */
-export const hasCanonicalWorkflowCycle = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): boolean => {
+/** Branch ordering edges exist only for validation, never for compilation or input hydration. */
+export const getWorkflowExecutionOrder = (
+  document: Pick<ProjectGraphState, 'nodes' | 'edges' | 'branches'>
+): readonly string[] | null => {
   const entry = getTopologyCacheEntry(document);
 
-  if (entry.hasCycle !== undefined) {
-    return entry.hasCycle;
+  if (entry.order !== undefined && entry.orderBranches === document.branches) {
+    return entry.order;
   }
 
   const adjacency = new Map<string, string[]>();
@@ -236,6 +241,34 @@ export const hasCanonicalWorkflowCycle = (document: Pick<ProjectGraphState, 'nod
     pushToMap(adjacency, edge.source.node_id, edge.destination.node_id);
   }
 
+  if (document.branches) {
+    const loopReturns = new Map(
+      entry.canonicalEdges
+        .filter((e) => e.type === 'loop_linkage')
+        .map((e) => [e.source.node_id, e.destination.node_id])
+    );
+    for (const edge of entry.canonicalEdges) {
+      const { node_id, field } = edge.source;
+      const end =
+        field === 'value'
+          ? document.branches[node_id]?.return_id
+          : FINAL_OUTPUT_FIELDS.has(field)
+            ? loopReturns.get(node_id)
+            : undefined;
+      if (end) {
+        pushToMap(adjacency, end, edge.destination.node_id);
+      }
+    }
+    for (const [id, spec] of Object.entries(document.branches)) {
+      pushToMap(adjacency, id, spec.return_id);
+      for (const member of [...spec.true_members, ...spec.false_members]) {
+        pushToMap(adjacency, id, member);
+        pushToMap(adjacency, member, spec.return_id);
+      }
+    }
+  }
+
+  const order: string[] = [];
   const state = new Map<string, 'visiting' | 'done'>();
 
   const visit = (nodeId: string): boolean => {
@@ -258,7 +291,7 @@ export const hasCanonicalWorkflowCycle = (document: Pick<ProjectGraphState, 'nod
     }
 
     state.set(nodeId, 'done');
-
+    order.push(nodeId);
     return false;
   };
 
@@ -271,8 +304,9 @@ export const hasCanonicalWorkflowCycle = (document: Pick<ProjectGraphState, 'nod
     }
   }
 
-  entry.hasCycle = cyclic;
-  return cyclic;
+  entry.orderBranches = document.branches;
+  entry.order = cyclic ? null : order.reverse();
+  return entry.order;
 };
 
 const walk = (startIds: Iterable<string>, adjacency: Map<string, string[]>): Set<string> => {

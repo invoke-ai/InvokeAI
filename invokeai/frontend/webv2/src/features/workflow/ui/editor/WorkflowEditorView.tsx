@@ -6,7 +6,7 @@ import type {
 } from '@features/workflow/contracts';
 import type { WorkflowPerfSource, WorkflowRuntimeApi } from '@features/workflow/ui/contracts';
 
-import { Box, Flex, HStack, Spinner, Stack, Text } from '@chakra-ui/react';
+import { Box, Flex, HStack, Spinner, Stack, Text, createListCollection } from '@chakra-ui/react';
 import { getArrangedLayout } from '@features/workflow/core/graphLayout';
 import '@xyflow/react/dist/style.css';
 import { ensureInvocationTemplatesLoaded, useInvocationTemplatesSelector } from '@features/workflow/react';
@@ -22,6 +22,7 @@ import {
 import { setAddNodeOpen } from '@features/workflow/ui/workflowUiStore';
 import {
   buildConnectorNode,
+  canBeBranchMember,
   createWorkflowGraphIndex,
   createWorkflowId,
   getNodeUpdateStatus,
@@ -35,6 +36,7 @@ import {
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
+import { Select } from '@platform/ui/Select';
 import {
   Background,
   BackgroundVariant,
@@ -135,6 +137,7 @@ const nodeTypes: NodeTypes = {
 };
 
 const edgeTypes: EdgeTypes = {
+  branch_linkage: WorkflowEdge,
   default: WorkflowEdge,
   loop_linkage: WorkflowEdge,
   step: WorkflowEdge,
@@ -363,6 +366,63 @@ export const getRenderedFlowModel = (
   { isFullGraphMounted, isLargeGraph }: { isFullGraphMounted: boolean; isLargeGraph: boolean }
 ): WorkflowFlowModel | null =>
   model && isLargeGraph && !isFullGraphMounted ? getInitialRenderFlowModel(model, viewport) : model;
+
+const NO_BRANCH_SELECTION: string[] = [];
+
+const BranchAssignment = ({ graph, nodeIds }: { graph: ProjectGraphState; nodeIds: string[] }) => {
+  const { editGraph } = useProjectGraphCommands();
+  const { t } = useTranslation();
+  const collection = useMemo(() => {
+    const items = Object.keys(graph.branches ?? {}).flatMap((ownerId, index) => [
+      { ownerId, arm: 'true' as const, value: `true:${ownerId}`, label: t('nodes.branchTrue', { number: index + 1 }) },
+      {
+        ownerId,
+        arm: 'false' as const,
+        value: `false:${ownerId}`,
+        label: t('nodes.branchFalse', { number: index + 1 }),
+      },
+    ]);
+    return createListCollection({
+      items: [...items, { ownerId: null, arm: 'false' as const, value: 'outside', label: t('nodes.branchOutside') }],
+    });
+  }, [graph.branches, t]);
+  const assign = useCallback(
+    ({ value }: { value: string[] }) => {
+      const choice = collection.find(value[0]!);
+      if (choice) {
+        editGraph({ type: 'setBranchMembership', nodeIds, ownerId: choice.ownerId, arm: choice.arm });
+      }
+    },
+    [collection, editGraph, nodeIds]
+  );
+  const selected = new Set(nodeIds);
+  if (!graph.nodes.every((node) => !selected.has(node.id) || canBeBranchMember(node))) {
+    return null;
+  }
+
+  return (
+    <Box
+      data-branch-assignment
+      bg="bg.panel"
+      bottom="2"
+      left="50%"
+      transform="translateX(-50%)"
+      position="absolute"
+      rounded="md"
+      w="13rem"
+      maxW="80%"
+      zIndex="5"
+    >
+      <Select
+        aria-label={t('nodes.assignBranch')}
+        collection={collection}
+        value={NO_BRANCH_SELECTION}
+        valueText={t('nodes.assignBranch')}
+        onValueChange={assign}
+      />
+    </Box>
+  );
+};
 
 const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const projectGraph = useWorkflowProjectSelector((project) => project.projectGraph);
@@ -777,7 +837,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     (nodeId?: string) => {
       const copiedCount = copyNodesToClipboard(projectGraph, getActionNodeIds(nodeId));
 
-      if (copiedCount > 0) {
+      if (copiedCount === null) {
+        notify.error(t('nodes.branchCopyWhole'));
+      } else if (copiedCount > 0) {
         notify.success(t('widgets.workflow.copiedNodes', { count: copiedCount }));
       }
     },
@@ -808,35 +870,40 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     };
   }, [flowInstance]);
 
-  const pasteNodes = useCallback(
-    (withConnections: boolean, at?: XYPosition) => {
-      const { edges, nodes } = buildPasteElements({
-        placement: at ? { align: 'top-left', point: at } : getPastePlacement(),
-        withConnections,
-      });
-
-      if (nodes.length === 0) {
+  const insertSelection = useCallback(
+    (elements: ReturnType<typeof buildPasteElements>) => {
+      if (elements.nodes.length === 0) {
         return;
       }
-
-      pendingSelectionRef.current = nodes.map((node) => node.id);
-      editGraph({ edges, nodes, type: 'addGraphElements' });
+      pendingSelectionRef.current = elements.nodes.map((node) => node.id);
+      editGraph({ ...elements, type: 'addGraphElements' });
     },
-    [editGraph, getPastePlacement]
+    [editGraph]
+  );
+
+  const pasteNodes = useCallback(
+    (withConnections: boolean, at?: XYPosition) => {
+      insertSelection(
+        buildPasteElements({
+          placement: at ? { align: 'top-left', point: at } : getPastePlacement(),
+          withConnections,
+        })
+      );
+    },
+    [insertSelection, getPastePlacement]
   );
 
   const duplicateNodes = useCallback(
     (nodeId?: string) => {
-      const { edges, nodes } = buildDuplicateElements(projectGraph, getActionNodeIds(nodeId));
+      const elements = buildDuplicateElements(projectGraph, getActionNodeIds(nodeId));
 
-      if (nodes.length === 0) {
+      if (!elements) {
+        notify.error(t('nodes.branchCopyWhole'));
         return;
       }
-
-      pendingSelectionRef.current = nodes.map((node) => node.id);
-      editGraph({ edges, nodes, type: 'addGraphElements' });
+      insertSelection(elements);
     },
-    [editGraph, getActionNodeIds, projectGraph]
+    [insertSelection, getActionNodeIds, notify, projectGraph, t]
   );
 
   const deleteNodes = useCallback(
@@ -1463,6 +1530,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     return <Box ref={mountContainerRef} bg="bg.inset" h="full" w="full" />;
   }
 
+  const boundaries = (
+    <LoopBodyBoundaryOverlay branches={projectGraph.branches} edges={projectGraph.edges} nodes={projectGraph.nodes} />
+  );
   return (
     <Box
       ref={attachEditorElement}
@@ -1526,7 +1596,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           size={1.5}
           variant={BackgroundVariant.Dots}
         />
-        <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+        {boundaries}
         <WorkflowEditorToolbar
           arrangeScope={arrangeScope}
           getEditorElement={getEditorElement}
@@ -1541,6 +1611,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           <WorkflowEditorMiniMap nodeIds={invocationNodeIds} />
         ) : null}
       </ReactFlow>
+      {selectedNodeIds.length > 0 && projectGraph.branches && Object.keys(projectGraph.branches).length > 0 ? (
+        <BranchAssignment graph={projectGraph} nodeIds={selectedNodeIds} />
+      ) : null}
       {ExportView ? (
         <ExportView
           containerRef={exportRef}
@@ -1552,7 +1625,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           nodeTypes={nodeTypes}
           style={flowStyle}
         >
-          <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+          {boundaries}
         </ExportView>
       ) : null}
       {flowInstance ? (

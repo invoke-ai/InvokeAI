@@ -59,6 +59,40 @@ const createDoc = (): ProjectGraphState => ({
 });
 
 describe('workflow clipboard', () => {
+  it('remaps both boundaries, arm members and wires together', () => {
+    const ids = ['entry', 'join', 'enhance', 'call', 'raw'];
+    const doc = {
+      ...createProjectGraph('branch'),
+      branches: { entry: { false_members: [], return_id: 'join', true_members: ['enhance', 'call'] } },
+      edges: [
+        { ...createEdge('on', 'enhance', 'join'), targetHandle: 'true_input' },
+        { ...createEdge('off', 'raw', 'join'), targetHandle: 'false_input' },
+      ],
+      nodes: ids.map((id, i) => createNode(id, i * 300, 0)),
+    };
+    expect(copyNodesToClipboard(doc, ids)).toBe(5);
+    for (const copy of [buildPasteElements(), buildDuplicateElements(doc, ids)!]) {
+      const [entry, join, enhance, call, raw] = copy.nodes.map(({ id }) => id);
+      expect(copy.nodes.every(({ id }) => !ids.includes(id))).toBe(true);
+      expect(copy.branches).toEqual({
+        [entry!]: { false_members: [], return_id: join, true_members: [enhance, call] },
+      });
+      expect(copy.edges.map(({ source, target }) => [source, target])).toEqual([
+        [enhance, join],
+        [raw, join],
+      ]);
+    }
+  });
+
+  it('declines partial copies and duplicates without overwriting the clipboard', () => {
+    const doc = createDoc();
+    doc.branches = { 'node-a': { false_members: [], return_id: 'node-b', true_members: ['node-outside'] } };
+    copyNodesToClipboard(createDoc(), ['node-a']);
+    expect.soft(copyNodesToClipboard(doc, ['node-outside'])).toBeNull();
+    expect.soft(buildDuplicateElements(doc, ['node-a', 'node-b'])).toBeNull();
+    expect(buildPasteElements().nodes).toHaveLength(1);
+  });
+
   it('copies selected nodes with only their internal edges', () => {
     const copiedCount = copyNodesToClipboard(createDoc(), ['node-a', 'node-b']);
 
@@ -181,7 +215,7 @@ describe('workflow clipboard', () => {
   it('duplicates in place without touching the clipboard', () => {
     copyNodesToClipboard(createDoc(), ['node-a']);
 
-    const { edges, nodes } = buildDuplicateElements(createDoc(), ['node-a', 'node-b']);
+    const { edges, nodes } = buildDuplicateElements(createDoc(), ['node-a', 'node-b'])!;
 
     expect(nodes).toHaveLength(2);
     expect(edges).toHaveLength(1);

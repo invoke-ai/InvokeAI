@@ -1,4 +1,4 @@
-import type { InvocationTemplate, ProjectWorkflowSource, XYPosition } from '@features/workflow/contracts';
+import type { InvocationTemplate, ProjectWorkflowSource, WorkflowEdge, XYPosition } from '@features/workflow/contracts';
 import type * as ScrollableMenuModule from '@platform/ui/ScrollableMenuContent';
 
 import { Box, Center, HStack, Icon, Menu, Portal, Spinner, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
@@ -874,11 +874,28 @@ export const WorkflowDialogHost = () => {
   }, [addNodePosition]);
 
   const addNode = useCallback(
-    (template: InvocationTemplate) => {
-      const node = buildInvocationNode(template, getInsertPosition());
+    (template: InvocationTemplate, pairedReturn?: InvocationTemplate) => {
+      const position = getInsertPosition();
+      const node = buildInvocationNode(
+        template,
+        pairedReturn && !addNodeConnection ? { ...position, x: position.x - 320 } : position
+      );
+      const join =
+        pairedReturn &&
+        buildInvocationNode(pairedReturn, {
+          x: node.position.x + 352,
+          y: node.position.y + (addNodeConnection?.kind === 'target' ? 224 : 0),
+        });
+      const insert = (edge?: WorkflowEdge | WorkflowEdge[]) => {
+        if (edge || join) {
+          editGraph({ edge: edge ?? [], node, pairedReturn: join, type: 'addNodeAndEdge' });
+        } else {
+          editGraph({ node, type: 'addNode' });
+        }
+      };
 
       if (!addNodeConnection) {
-        editGraph({ node, type: 'addNode' });
+        insert();
         return;
       }
 
@@ -891,7 +908,7 @@ export const WorkflowDialogHost = () => {
               : getCompatibleInputTemplate(template, addNodeConnection.sourceType);
 
         if (!targetInput) {
-          editGraph({ node, type: 'addNode' });
+          insert();
           return;
         }
 
@@ -935,7 +952,7 @@ export const WorkflowDialogHost = () => {
           });
         }
 
-        editGraph({ edge: edges, node, type: 'addNodeAndEdge' });
+        insert(edges);
         return;
       }
 
@@ -945,24 +962,18 @@ export const WorkflowDialogHost = () => {
           : getCompatibleOutputTemplate(template, addNodeConnection.targetType);
 
       if (!sourceOutput) {
-        editGraph({ node, type: 'addNode' });
+        insert();
         return;
       }
 
-      editGraph({
-        edge: {
-          id: createWorkflowId('edge'),
-          source: node.id,
-          sourceHandle: sourceOutput.name,
-          target: addNodeConnection.targetNodeId,
-          targetHandle: addNodeConnection.targetHandle,
-          type:
-            addNodeConnection.targetHandle === LOOP_LINKAGE_FIELD && template.type === 'for'
-              ? 'loop_linkage'
-              : 'default',
-        },
-        node,
-        type: 'addNodeAndEdge',
+      insert({
+        id: createWorkflowId('edge'),
+        source: node.id,
+        sourceHandle: sourceOutput.name,
+        target: addNodeConnection.targetNodeId,
+        targetHandle: addNodeConnection.targetHandle,
+        type:
+          addNodeConnection.targetHandle === LOOP_LINKAGE_FIELD && template.type === 'for' ? 'loop_linkage' : 'default',
       });
     },
     [addNodeConnection, editGraph, getInsertPosition, projectStore]

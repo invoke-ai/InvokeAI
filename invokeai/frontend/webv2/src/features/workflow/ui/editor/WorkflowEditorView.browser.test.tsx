@@ -2,9 +2,11 @@ import type { ProjectGraphState, WorkflowInvocationNode } from '@features/workfl
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
 /* eslint-disable react-perf/jsx-no-new-object-as-prop -- each test mounts a fresh editor on purpose */
+import openapi from '@api/openapi.json';
 import { ChakraProvider } from '@chakra-ui/react';
+import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
-import { createProjectGraph } from '@features/workflow/utility';
+import { buildInvocationNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -69,6 +71,9 @@ const templatesSnapshot = vi.hoisted(() => {
   };
 });
 
+const { branch, branch_return } = parseOpenApiToTemplates(openapi);
+Object.assign(templatesSnapshot.templates, { branch, branch_return });
+
 vi.mock('@features/workflow/react', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ensureInvocationTemplatesLoaded: () => {},
@@ -88,7 +93,11 @@ void i18n.use(initReactI18next).init({
   fallbackLng: 'en',
   initAsync: false,
   lng: 'en',
-  resources: { en: { translation: {} } },
+  resources: {
+    en: {
+      translation: { nodes: { branchTrue: 'Branch {{number}} · True', branchFalse: 'Branch {{number}} · False' } },
+    },
+  },
 });
 
 const PROJECT_ID = 'project-1';
@@ -369,6 +378,109 @@ describe('WorkflowEditorView first open', () => {
     await act(() => project.setGraph({ ...empty, nodes: [addNode('only', 0, 0)] }));
 
     await expect.poll(minimap).not.toBeNull();
+  });
+
+  it('assigns a selected node by keyboard, shows its arm and explains a partial copy', async () => {
+    const graph = {
+      ...createProjectGraph('branch'),
+      branches: { entry: { false_members: [], return_id: 'join', true_members: [] } },
+      nodes: [addNode('entry', 0, 0), addNode('join', 360, 0), addNode('member', 0, 210), addNode('leaf', 360, 210)],
+    };
+    const project = createProjectStore(graph);
+    const adapter = await renderEditor(root, project);
+    vi.mocked(adapter.commands.editGraph).mockImplementation((action) =>
+      project.setGraph(projectGraphReducer(project.getSnapshot().projectGraph, action))
+    );
+    await expect.poll(getWorkflowFlowInstance).toBeTruthy();
+    const member = host.querySelector<HTMLElement>('.react-flow__node[data-id="member"]')!;
+    member.focus();
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.poll(getSelectedNodes).toEqual(['member']);
+    const trigger = host.querySelector<HTMLElement>('[data-branch-assignment] [role="combobox"]');
+    expect(trigger).not.toBeNull();
+    trigger!.focus();
+    await act(() => userEvent.keyboard('{Enter}{Home}{Enter}'));
+    await expect.poll(() => project.getSnapshot().projectGraph.branches?.entry?.true_members).toEqual(['member']);
+    await expect.poll(() => member.textContent).toContain('Branch 1 · True');
+    await expect.poll(() => document.activeElement).toBe(trigger);
+    await act(() => commandHandlers.get('workflows.copySelection')!());
+    expect(adapter.notifications.error).toHaveBeenCalledWith('nodes.branchCopyWhole');
+    host.querySelector<HTMLElement>('.react-flow__node[data-id="leaf"]')!.focus();
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.poll(getSelectedNodes).toEqual(['leaf']);
+    host.querySelector<HTMLElement>('[data-branch-assignment] [role="combobox"]')!.focus();
+    await act(() => userEvent.keyboard('{Enter}{Home}{Enter}'));
+    await expect
+      .poll(() => project.getSnapshot().projectGraph.branches?.entry?.true_members)
+      .toEqual(['member', 'leaf']);
+    await act(async () => {
+      await getWorkflowFlowInstance()!.zoomTo(CONTENT_VISIBILITY_ZOOM / 2);
+    });
+    expect(member.textContent).toContain('Branch 1 · True');
+  });
+
+  it('outlines only measured arm members, following detached nodes, zoom and reassignment', async () => {
+    const graph = {
+      ...createProjectGraph('branch-outlines'),
+      branches: {
+        first: { false_members: [], return_id: 'end', true_members: [] },
+        entry: { false_members: ['other'], return_id: 'join', true_members: ['member', 'leaf'] },
+      },
+      nodes: [
+        addNode('first', 0, -500),
+        addNode('end', 440, -500),
+        addNode('entry', 0, -250),
+        addNode('join', 440, -250),
+        addNode('member', 0, 0),
+        addNode('leaf', 0, 250),
+        addNode('other', 440, 0),
+      ],
+    };
+    const project = createProjectStore(graph);
+    await renderEditor(root, project);
+    const outline = (arm: string) => host.querySelector<HTMLElement>(`[aria-label="Branch 2 · ${arm}"]`);
+    const bounds = (id: string) => host.querySelector(`.react-flow__node[data-id="${id}"]`)!.getBoundingClientRect();
+    await expect.poll(() => host.querySelectorAll('[data-branch-arm]')).toHaveLength(2);
+    const yes = outline('True')!;
+    const no = outline('False')!;
+    expect(yes.textContent).toBe('Branch 2 · True');
+    expect(no.textContent).toBe('Branch 2 · False');
+    expect(getComputedStyle(yes).pointerEvents).toBe('none');
+    expect(getComputedStyle(yes).borderColor).not.toBe(getComputedStyle(no).borderColor);
+    const flow = getWorkflowFlowInstance()!;
+    await act(async () => {
+      await flow.zoomTo(0.5);
+    });
+    expect(yes.getBoundingClientRect().top).toBeGreaterThan(bounds('entry').bottom);
+    expect(yes.getBoundingClientRect().top).toBeLessThan(bounds('member').top);
+    expect(yes.getBoundingClientRect().bottom).toBeGreaterThan(bounds('leaf').bottom);
+    expect(yes.getBoundingClientRect().right).toBeLessThan(no.getBoundingClientRect().left);
+    const caption = (box: HTMLElement) => box.firstElementChild!.getBoundingClientRect();
+    const leftInset = (box: HTMLElement) => caption(box).left - box.getBoundingClientRect().left;
+    const topInset = (box: HTMLElement) => box.getBoundingClientRect().top - caption(box).top;
+    expect(leftInset(no)).toBeCloseTo(leftInset(yes), 0);
+    expect(topInset(no)).toBeCloseTo(topInset(yes), 0);
+    expect(caption(no).bottom).toBeLessThan(no.getBoundingClientRect().top);
+    await act(() => flow.updateNode('other', { position: { x: 0, y: 0 } }));
+    await expect.poll(() => no.getBoundingClientRect().left).toBeCloseTo(yes.getBoundingClientRect().left, 0);
+    expect(caption(no).bottom).toBeLessThanOrEqual(caption(yes).top);
+    await act(() => flow.updateNode('other', { position: { x: 440, y: 0 } }));
+    await expect.poll(() => topInset(no)).toBeCloseTo(topInset(yes), 0);
+    await act(() => flow.updateNode('leaf', { position: { x: 900, y: 250 } }));
+    await expect.poll(() => yes.getBoundingClientRect().right).toBeGreaterThan(bounds('other').right);
+    expect(yes.getBoundingClientRect().right).toBeGreaterThan(bounds('leaf').right);
+    await act(() =>
+      project.setGraph(
+        projectGraphReducer(graph, {
+          arm: 'true',
+          nodeIds: ['other'],
+          ownerId: 'entry',
+          type: 'setBranchMembership',
+        })
+      )
+    );
+    await expect.poll(() => outline('False')).toBeNull();
+    expect(outline('True')!.getBoundingClientRect().right).toBeGreaterThan(bounds('other').right);
   });
 
   it('gives the next workflow its own flow, without errors from the outgoing one', async () => {
@@ -844,11 +956,48 @@ describe('WorkflowEditorView edges and minimap', () => {
     expect(restingOpacity).not.toBe('0.25');
   });
 
-  it('exports edges at the same strength whether or not a node is selected in the editor', async () => {
+  it('keeps the Branch link attached and non-interactive beside the connectable final output', async () => {
+    const entry = buildInvocationNode(branch!, { x: 0, y: 0 });
+    const join = buildInvocationNode(branch_return!, { x: 500, y: 0 });
+    const graph = {
+      ...createProjectGraph('branch-link'),
+      branches: { [entry.id]: { false_members: [], return_id: join.id, true_members: [] } },
+      nodes: [entry, join],
+    };
+    await renderEditor(root, createProjectStore(graph));
+    await expect.poll(getWorkflowFlowInstance).toBeTruthy();
+    const flow = getWorkflowFlowInstance()!;
+    await act(async () => {
+      await flow.zoomTo(1);
+    });
+    const ports = '[data-handleid="branch_linkage"]';
+    await expect.poll(() => host.querySelectorAll(ports)).toHaveLength(2);
+    expect(host.querySelector(`${ports}.connectable`)).toBeNull();
+    expect(host.querySelector(`[data-id="${entry.id}"] [data-handleid="value"].connectable`)).not.toBeNull();
+    expect(host.querySelector(`[data-id="${join.id}"] .react-flow__handle.source`)).toBeNull();
+    const path = () => host.querySelector<SVGPathElement>('.react-flow__edge-path[aria-label="nodes.branchLinkage"]');
+    await expect.poll(path).not.toBeNull();
+    expect(getComputedStyle(path()!).pointerEvents).toBe('none');
+    expect(host.querySelector('.react-flow__edge-interaction')).toBeNull();
+    const before = path()!.getAttribute('d');
+    await act(() => flow.updateNode(join.id, { position: { x: 540, y: 220 } }));
+    await expect.poll(() => path()?.getAttribute('d')).not.toBe(before);
+    await act(async () => {
+      await flow.zoomTo(CONTENT_VISIBILITY_ZOOM / 2);
+    });
+    expect(host.querySelector(`${ports}.connectable`)).toBeNull();
+    expect(host.querySelector('[data-handleid="selected"]')).toBeNull();
+    expect(path()).not.toBeNull();
+  });
+
+  it('exports arm outlines, the structural link and full-strength edges regardless of selection', async () => {
+    const entry = buildInvocationNode(branch!, { x: 0, y: -260 });
+    const join = buildInvocationNode(branch_return!, { x: 400, y: -260 });
     const graph = {
       ...createProjectGraph('emphasis-export'),
+      branches: { [entry.id]: { false_members: ['d'], return_id: join.id, true_members: ['b'] } },
       edges: [edge('ab', 'a', 'b'), edge('cd', 'c', 'd')],
-      nodes: [addNode('a', 0, 0), addNode('b', 400, 0), addNode('c', 0, 300), addNode('d', 400, 300)],
+      nodes: [entry, join, addNode('a', 0, 0), addNode('b', 400, 0), addNode('c', 0, 300), addNode('d', 400, 300)],
     };
     await renderEditor(root, createProjectStore(graph));
     await expect.poll(() => edgeElement('cd')).not.toBeNull();
@@ -865,6 +1014,12 @@ describe('WorkflowEditorView edges and minimap', () => {
         userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.exportAsPng"]')!)
       );
       await expect.poll(() => exportMocks.rasterize.mock.calls.length).toBe(1);
+      const clone = exportMocks.rasterize.mock.calls[0]![0] as HTMLElement;
+      expect(clone.querySelector('.react-flow__edge-path[aria-label="nodes.branchLinkage"]')).not.toBeNull();
+      expect([...clone.querySelectorAll('[data-branch-arm]')].map((box) => box.textContent)).toEqual([
+        'Branch 1 · True',
+        'Branch 1 · False',
+      ]);
       await expect
         .poll(() => host.querySelector('button[aria-label="widgets.workflow.exportAsPng"]:disabled'))
         .toBeNull();
@@ -872,7 +1027,7 @@ describe('WorkflowEditorView edges and minimap', () => {
     };
 
     const unselected = await exportedOpacities();
-    expect(unselected).toHaveLength(2);
+    expect(unselected).toHaveLength(3);
     await act(() => userEvent.click(host.querySelector<HTMLElement>('.react-flow__node[data-id="a"]')!));
     await expect.poll(() => editor().hasAttribute('data-node-selected')).toBe(true);
 

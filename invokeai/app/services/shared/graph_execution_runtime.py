@@ -8,7 +8,7 @@ from invokeai.app.invocations.call_saved_workflow import (
     CallSavedWorkflowInvocation,
     is_call_saved_workflow_dynamic_input,
 )
-from invokeai.app.invocations.logic import IfInvocation
+from invokeai.app.invocations.logic import BranchReturnInvocation, IfInvocation
 from invokeai.app.services.shared.graph_iterator_ancestry import _IteratorAncestry
 from invokeai.app.services.shared.graph_models import Edge
 from invokeai.app.services.shared.graph_validation import (
@@ -265,5 +265,9 @@ class _ExecutionRuntime:
         if isinstance(node, IfInvocation):
             self._prepare_if_inputs(node, input_edges)
             return
+
+        if isinstance(node, BranchReturnInvocation) and input_edges:
+            (selected_edge,) = input_edges
+            node._selected = selected_edge.destination.field == "true_input"
 
         self._prepare_default_inputs(node, input_edges)

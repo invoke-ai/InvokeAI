@@ -2044,6 +2044,11 @@
     }
   },
   "nodes": {
+    "assignBranch": "Assign branch",
+    "branchTrue": "Branch {{number}} · True",
+    "branchFalse": "Branch {{number}} · False",
+    "branchOutside": "Outside any branch",
+    "branchCopyWhole": "Select both branch nodes and all their members to copy or duplicate them.",
     "addNodes": "Add Nodes",
     "alreadyInstalledError": "'{{name}}' is already installed. Uninstall it first to reinstall.",
     "backToList": "Back to node packs",
@@ -2099,6 +2104,7 @@
     "nodeDefinitionsUnavailable": "Node definitions could not be loaded.",
     "unknownFieldType": "Unknown field type",
     "loopLinkage": "Loop linkage",
+    "branchLinkage": "Branch linkage",
     "batch": "batch",
     "any": "Any",
     "anyInput": "Any input",
@@ -2187,6 +2193,12 @@
     "forLoopLinkageDuplicate": "A For and ForReturn can each belong to only one loop",
     "forReturnOwnership": "Each ForReturn must belong to exactly one For",
     "readiness": {
+      "branchPair": "Create a linked Branch and Branch Return, or remove the incomplete pair.",
+      "branchMember": "Assign \"{{node}}\" to only one arm. Use ordinary nodes outside loops and batches.",
+      "branchWire": "Keep outputs from \"{{node}}\" in its arm or connect them to its matching Branch Return input.",
+      "branchResult": "Connect at most one value per arm of \"{{node}}\". Each value must match every destination.",
+      "branchOutput": "Connect consumers to the final output of Branch. The link to Branch Return carries no data.",
+      "branchFrame": "Move \"{{node}}\" outside the loop or collect its inputs first.",
       "batchCap": "This batch would queue {{sessions, number}} sessions; the queue accepts at most {{max, number}}.",
       "batchEmpty": "Batch node \"{{node}}\" has an empty collection.",
       "batchGroupMixedSizes": "Batch group \"{{group}}\" mixes collection sizes ({{sizes}}).",

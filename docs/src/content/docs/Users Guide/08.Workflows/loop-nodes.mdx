@@ -1,9 +1,9 @@
 ---
 title: Loop Nodes
-description: Repeat workflow steps over a collection and optionally carry values from one iteration to the next.
+description: Repeat steps with For and Iterate, or run only the selected steps with Branch and Branch Return.
 sidebar:
   order: 4
-lastUpdated: 2026-11-07
+lastUpdated: 2026-12-19
 ---
 
 Loop nodes let a workflow repeat the same group of steps for every item in a collection. For example, a workflow can
@@ -225,7 +225,59 @@ An empty collection is a successful loop with zero body iterations:
 Set `ForReturn.continue_condition` to `False` when the loop should stop after the current item. The results and state
 from completed iterations remain available through the normal final outputs.
 
+## Run Only The Selected Branch
+
+Use **Branch** and **Branch Return** when a choice should control which nodes run. For example, an **Enhance Prompt**
+switch can send a prompt through a language model when on and pass the original text through when off.
+
+1. In **Add node**, search for **Branch** or **Branch Return**. Choose **Branch + Branch Return** to add a linked pair.
+   The editor draws **Branch Linkage** automatically. It shows the pairing and carries no data.
+   Set `Branch.condition` directly or connect a **Boolean Primitive**.
+2. Add two **String Primitive** nodes, **Raw** with the value `raw` and **Observer** to read it. Configure **Text LLM**
+   to enhance the prompt. Add **Call Saved Workflow**, choose a saved workflow with a **Workflow Return** and no
+   required inputs, and leave the call disconnected.
+3. Select **Text LLM** and **Call Saved Workflow** together or one at a time. At the bottom of the editor, open
+   **Assign branch** and choose **Branch 1 · True**. Check the label on each node. Leave both strings outside and
+   **Branch 1 · False** empty.
+4. Connect the nodes as shown. **Branch Return** has no output sockets. Connect the final output on **Branch**
+   to **Collect**.
+
+```text
+Raw.value      -> Observer.value
+Raw.value      -> Text LLM.prompt
+Text LLM.value -> Branch Return.true_input
+Raw.value      -> Branch Return.false_input
+Branch.value   -> Collect.item
+```
+
+With the switch off, **Collect** receives `raw`. The model stays unused and the call creates no child workflow.
+With it on, `Branch.value` delivers the enhanced text once **Text LLM** and the disconnected call both succeed.
+Failure or cancellation before the return blocks consumers. There is no fallback to the other side.
+
+For compatibility with an existing **If**, you can also wire `Branch.value` to `If.true_input`. Set its condition to
+true and connect a third **String Primitive** with the value `other` to `If.false_input`.
+
+- **Assignment controls execution.** The **True** and **False** outlines follow their assigned nodes. Empty arms have
+  no outline. Dragging a node inside an outline leaves its assignment unchanged. Check the node label to see which
+  arm it belongs to. To change or remove an assignment, use **Assign branch** and choose another arm or
+  **Outside any branch**. With the keyboard, press
+  **Enter** on a focused node to select it. Tab to **Assign branch**, press **Enter**, choose with the arrow keys
+  and press **Enter** to confirm.
+- **Outside nodes run normally.** They can supply either arm or connect directly to either return input. A member's
+  output can feed its own arm or the matching return input. Only `Branch.value` carries a result out.
+- **Each return input accepts zero or one wire.** Leave either or both unwired to run steps for their effects.
+  An unwired selected arm returns `None` after its work succeeds. Use consumers that can handle `None`. Each wired
+  value must be compatible with every destination, even with a fixed condition.
+- **Keep the pair and its members at the top level.** Use a loop's final outputs or gather items with **Collect**
+  first. Branches cannot nest inside another branch, **For** or **Iterate**. Batch and generator controls stay outside.
+- **Copy or duplicate the whole group.** Select both endpoints and all members. Deleting a member removes it from
+  its arm. Deleting an endpoint blocks Run while the pair is incomplete. Undo the deletion or remove the other
+  endpoint and delete or explicitly unassign the remaining members.
+
 ## If Branch Execution
+
+Keep the legacy **If** node for compatibility with existing workflows. For new conditional work, use **Branch**
+and **Branch Return**.
 
 An `If` returns the value from its selected branch. In most workflows, after its condition resolves, the execution
 engine admits both branch paths but attaches only the selected branch value to the `If`. The other path's work may be

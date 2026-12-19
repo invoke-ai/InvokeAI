@@ -9,6 +9,7 @@ import type {
   InvocationTemplates,
   NodeFieldFormElement,
   ProjectGraphState,
+  WorkflowBranches,
   WorkflowCurrentImageNode,
   WorkflowConnectorNode,
   WorkflowEdge,
@@ -31,9 +32,15 @@ import {
   syncCallSavedWorkflowFields,
   type SavedWorkflowDynamicField,
 } from './callSavedWorkflow';
-import { getConnectorDeletionSpliceConnections } from './connectors';
+import {
+  getConnectorDeletionSpliceConnections,
+  getConnectorInputEdgeIndexed,
+  getConnectorOutputEdgesIndexed,
+} from './connectors';
 import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs } from './fields';
-import { isInvocationNode, isNotesNode } from './types';
+import { LOOP_LINKAGE_FIELD } from './forLoops';
+import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
+import { isConnectorNode, isInvocationNode, isNotesNode, isWorkflowBranches } from './types';
 
 const now = (): string => new Date().toISOString();
 
@@ -67,6 +74,174 @@ export const createProjectGraph = (id: string, name = 'Untitled Workflow'): Proj
 });
 
 export const cloneProjectGraph = (document: ProjectGraphState): ProjectGraphState => structuredClone(document);
+
+export type WorkflowGraphElements = Pick<ProjectGraphState, 'branches' | 'nodes' | 'edges'>;
+
+export interface WorkflowGraphSelection extends WorkflowGraphElements {
+  /** Wires from outside the selection, kept only when pasting with connections. */
+  incomingEdges: WorkflowEdge[];
+}
+
+/**
+ * Unselected connectors that carry a copied node's output on to another copied node. Copying them keeps A → C → B
+ * intact when only A and B are selected.
+ */
+const getBridgingConnectorIds = (
+  nodes: WorkflowNode[],
+  index: WorkflowGraphIndex,
+  copiedIds: ReadonlySet<string>
+): Set<string> => {
+  const upstreamCache = new Map<string, boolean>();
+  const downstreamCache = new Map<string, boolean>();
+
+  const isConnectorId = (id: string): boolean => {
+    const node = index.nodesById.get(id);
+    return node !== undefined && isConnectorNode(node);
+  };
+
+  const startsAtCopiedNode = (connectorId: string, visiting: Set<string>): boolean => {
+    const cached = upstreamCache.get(connectorId);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const source = getConnectorInputEdgeIndexed(connectorId, index)?.source;
+    let result = false;
+
+    if (source !== undefined && !visiting.has(source)) {
+      visiting.add(source);
+      result = copiedIds.has(source) || (isConnectorId(source) && startsAtCopiedNode(source, visiting));
+    }
+
+    upstreamCache.set(connectorId, result);
+    return result;
+  };
+
+  const reachesCopiedNode = (connectorId: string, visiting: Set<string>): boolean => {
+    const cached = downstreamCache.get(connectorId);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let result = false;
+
+    for (const edge of getConnectorOutputEdgesIndexed(connectorId, index)) {
+      if (visiting.has(edge.target)) {
+        continue;
+      }
+
+      visiting.add(edge.target);
+
+      if (copiedIds.has(edge.target) || (isConnectorId(edge.target) && reachesCopiedNode(edge.target, visiting))) {
+        result = true;
+        break;
+      }
+    }
+
+    downstreamCache.set(connectorId, result);
+    return result;
+  };
+
+  const bridgingIds = new Set<string>();
+
+  for (const node of nodes) {
+    if (
+      isConnectorNode(node) &&
+      !copiedIds.has(node.id) &&
+      startsAtCopiedNode(node.id, new Set([node.id])) &&
+      reachesCopiedNode(node.id, new Set([node.id]))
+    ) {
+      bridgingIds.add(node.id);
+    }
+  }
+
+  return bridgingIds;
+};
+
+const isLoopLinkageEdge = (edge: WorkflowEdge): boolean =>
+  edge.type === 'loop_linkage' || edge.targetHandle === LOOP_LINKAGE_FIELD;
+
+export const getWorkflowGraphSelection = (
+  document: ProjectGraphState,
+  selectedIds: ReadonlySet<string>
+): WorkflowGraphSelection | null => {
+  const index = createWorkflowGraphIndex(document.nodes, document.edges);
+  const copiedIds = new Set([...selectedIds, ...getBridgingConnectorIds(document.nodes, index, selectedIds)]);
+  const nodes = document.nodes.filter((node) => copiedIds.has(node.id));
+  const branches = new Map<string, WorkflowBranches[string]>();
+  for (const [owner, pair] of Object.entries(document.branches ?? {})) {
+    const bundle = [owner, pair.return_id, ...pair.true_members, ...pair.false_members];
+    if (!bundle.some((id) => copiedIds.has(id))) {
+      continue;
+    }
+    if (!bundle.every((id) => copiedIds.has(id) && index.nodesById.has(id))) {
+      return null;
+    }
+    branches.set(owner, pair);
+  }
+  const edges: WorkflowEdge[] = [];
+  const incomingEdges: WorkflowEdge[] = [];
+
+  for (const edge of document.edges) {
+    if (!copiedIds.has(edge.target)) {
+      continue;
+    }
+
+    if (copiedIds.has(edge.source)) {
+      edges.push(edge);
+    } else if (!isLoopLinkageEdge(edge)) {
+      // A For links to exactly one ForReturn, so a pasted ForReturn never takes the original's linkage.
+      incomingEdges.push(edge);
+    }
+  }
+
+  return { edges, incomingEdges, nodes, ...(branches.size && { branches: Object.fromEntries(branches) }) };
+};
+
+export const cloneWorkflowGraphElements = (
+  selection: WorkflowGraphSelection,
+  offset: XYPosition,
+  withConnections = false
+): WorkflowGraphElements => {
+  const { nodes, edges, branches } = structuredClone({
+    nodes: selection.nodes,
+    edges: withConnections ? [...selection.edges, ...selection.incomingEdges] : selection.edges,
+    branches: selection.branches,
+  });
+  const ids = new Map<string, string>();
+  for (const node of nodes) {
+    const id = createWorkflowId(node.type === 'invocation' ? node.data.type : node.type);
+    ids.set(node.id, id);
+    node.id = id;
+    node.position = { x: node.position.x + offset.x, y: node.position.y + offset.y };
+  }
+  // Every internal endpoint was selected. Incoming edges retain their outside source.
+  const remap = (id: string) => ids.get(id) ?? id;
+  for (const edge of edges) {
+    edge.id = createWorkflowId('edge');
+    edge.source = remap(edge.source);
+    edge.target = remap(edge.target);
+  }
+  if (!branches) {
+    return { edges, nodes };
+  }
+  return {
+    edges,
+    nodes,
+    branches: Object.fromEntries(
+      Object.entries(branches).map(([id, pair]) => [
+        remap(id),
+        {
+          return_id: remap(pair.return_id),
+          true_members: pair.true_members.map(remap),
+          false_members: pair.false_members.map(remap),
+        },
+      ])
+    ),
+  };
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
@@ -142,6 +317,7 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
     !candidate.nodes.every(isNodeLike) ||
     !Array.isArray(candidate.edges) ||
     !candidate.edges.every(isEdgeLike) ||
+    (candidate.branches !== undefined && !isWorkflowBranches(candidate.branches)) ||
     !isFormLike(candidate.form)
   ) {
     return null;
@@ -668,8 +844,14 @@ export const updateWorkflowNodes = (
 
 export type ProjectGraphAction =
   | { type: 'addNode'; node: WorkflowNode }
-  | { type: 'addNodeAndEdge'; node: WorkflowNode; edge: WorkflowEdge | WorkflowEdge[] }
-  | { type: 'addGraphElements'; nodes: WorkflowNode[]; edges: WorkflowEdge[] }
+  | {
+      type: 'addNodeAndEdge';
+      node: WorkflowNode;
+      pairedReturn?: WorkflowInvocationNode;
+      edge: WorkflowEdge | WorkflowEdge[];
+    }
+  | ({ type: 'addGraphElements' } & WorkflowGraphElements)
+  | { type: 'setBranchMembership'; nodeIds: string[]; ownerId: string | null; arm: 'true' | 'false' }
   | { type: 'removeNodes'; nodeIds: string[] }
   | { type: 'setNodePosition'; nodeId: string; position: XYPosition }
   /** `fromDrag`: a dragged selection lands as one edit and, like a single node's move, earns no undo step. */
@@ -731,6 +913,7 @@ const undoLabels: Partial<Record<ProjectGraphAction['type'], string>> = {
   removeEdges: 'Disconnect workflow fields',
   removeFormElement: 'Edit workflow form',
   removeNodes: 'Delete workflow nodes',
+  setBranchMembership: 'Change branch membership',
   renameWorkflow: 'Rename workflow',
   setContainerLayout: 'Edit workflow form',
   setFieldDescription: 'Edit workflow field description',
@@ -874,6 +1057,48 @@ const addEdgeToDocument = (document: ProjectGraphState, edge: WorkflowEdge): Pro
   return { ...document, edges: [...edges, edge] };
 };
 
+const updateMembership = (
+  branches: WorkflowBranches,
+  nodeIds: Set<string>,
+  remaining: Set<string>,
+  ownerId?: string | null,
+  arm?: 'true' | 'false'
+): WorkflowBranches | undefined => {
+  let next = branches;
+  for (const [id, pair] of Object.entries(branches)) {
+    const members = {
+      ...pair,
+      true_members: pair.true_members.filter((member) => !nodeIds.has(member)),
+      false_members: pair.false_members.filter((member) => !nodeIds.has(member)),
+    };
+    if (id === ownerId && arm) {
+      members[`${arm}_members`].push(...nodeIds);
+    }
+    // Keep broken pairs visible and blocked until all surviving nodes are deleted or explicitly unassigned.
+    const empty =
+      !remaining.has(id) &&
+      !remaining.has(pair.return_id) &&
+      !members.true_members.length &&
+      !members.false_members.length;
+    if (
+      !empty &&
+      members.true_members.length === pair.true_members.length &&
+      members.false_members.length === pair.false_members.length
+    ) {
+      continue;
+    }
+    if (next === branches) {
+      next = { ...branches };
+    }
+    if (empty) {
+      delete next[id];
+    } else {
+      next[id] = members;
+    }
+  }
+  return Object.keys(next).length ? next : undefined;
+};
+
 export const projectGraphReducer = (document: ProjectGraphState, action: ProjectGraphAction): ProjectGraphState => {
   const next = applyProjectGraphAction(document, action);
 
@@ -886,11 +1111,19 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       return { ...document, nodes: [...document.nodes, action.node] };
     }
     case 'addNodeAndEdge': {
-      if (document.nodes.some((node) => node.id === action.node.id)) {
+      const { node, pairedReturn } = action;
+      if (document.nodes.some((existing) => existing.id === node.id || existing.id === pairedReturn?.id)) {
         return document;
       }
 
-      const documentWithNode = { ...document, nodes: [...document.nodes, action.node] };
+      const documentWithNode = { ...document, nodes: [...document.nodes, node] };
+      if (pairedReturn) {
+        documentWithNode.nodes.push(pairedReturn);
+        documentWithNode.branches = {
+          ...document.branches,
+          [node.id]: { false_members: [], return_id: pairedReturn.id, true_members: [] },
+        };
+      }
       return (Array.isArray(action.edge) ? action.edge : [action.edge]).reduce(addEdgeToDocument, documentWithNode);
     }
     case 'addGraphElements': {
@@ -937,7 +1170,32 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
         return true;
       });
 
-      return { ...document, edges: [...document.edges, ...edges], nodes: [...document.nodes, ...nodes] };
+      if (
+        action.branches &&
+        (droppedNodeIds.size || Object.keys(action.branches).some((id) => Object.hasOwn(document.branches ?? {}, id)))
+      ) {
+        return document;
+      }
+      return {
+        ...document,
+        ...(action.branches && { branches: { ...document.branches, ...action.branches } }),
+        edges: [...document.edges, ...edges],
+        nodes: [...document.nodes, ...nodes],
+      };
+    }
+    case 'setBranchMembership': {
+      if (!document.branches || (action.ownerId !== null && !Object.hasOwn(document.branches, action.ownerId))) {
+        return document;
+      }
+      const remaining = new Set(document.nodes.map(({ id }) => id));
+      const branches = updateMembership(
+        document.branches,
+        new Set(action.nodeIds),
+        remaining,
+        action.ownerId,
+        action.arm
+      );
+      return branches === document.branches ? document : { ...document, branches };
     }
     case 'removeNodes': {
       const removedNodeIds = new Set(action.nodeIds);
@@ -974,6 +1232,7 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
         ...document,
         edges,
         form: removeNodeFieldElements(document.form, removedNodeIds),
+        ...(document.branches && { branches: updateMembership(document.branches, removedNodeIds, remainingNodeIds) }),
         nodes: document.nodes.filter((node) => !removedNodeIds.has(node.id)),
       };
     }

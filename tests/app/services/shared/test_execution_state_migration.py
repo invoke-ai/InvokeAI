@@ -6,8 +6,9 @@ from pydantic import ValidationError
 
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.collections import RangeInvocation
+from invokeai.app.invocations.logic import BranchInvocation, BranchOutput, BranchReturnInvocation
 from invokeai.app.invocations.math import AddInvocation
-from invokeai.app.invocations.primitives import IntegerCollectionOutput
+from invokeai.app.invocations.primitives import BooleanInvocation, BooleanOutput, IntegerCollectionOutput
 from invokeai.app.services.session_queue.session_queue_common import get_session
 from invokeai.app.services.shared.execution_effects import (
     AwaitEffect,
@@ -34,7 +35,9 @@ from invokeai.app.services.shared.graph import (
     GraphExecutionState,
     IterateInvocation,
 )
+from invokeai.app.services.shared.graph_models import BranchSpec
 from invokeai.app.services.shared.graph_validation import IterateInvocationOutput
+from tests.test_nodes import create_edge
 
 
 def _make_state() -> GraphExecutionState:
@@ -606,3 +609,28 @@ def test_failed_workflow_call_snapshot_does_not_retain_lifecycle_effects() -> No
 
     assert parent.workflow_call_history[0].status == "failed"
     assert execution_ref.reference_id not in snapshot["execution_effects"]
+
+
+def test_structured_branch_rejects_saved_choice_contradicting_wired_condition() -> None:
+    graph = Graph(
+        nodes={
+            "switch": BooleanInvocation(id="switch", value=True),
+            "entry": BranchInvocation(id="entry"),
+            "join": BranchReturnInvocation(id="join"),
+        },
+        edges=[create_edge("switch", "value", "entry", "condition")],
+        branches={"entry": BranchSpec(return_id="join", true_members=[], false_members=[])},
+    )
+    state = GraphExecutionState(graph=graph)
+    switch = state.next()
+    assert isinstance(switch, BooleanInvocation)
+    state.complete(switch.id, BooleanOutput(value=True))
+    entry = state.next()
+    assert isinstance(entry, BranchInvocation)
+    state.complete(entry.id, BranchOutput(selected=True))
+
+    snapshot = dump_execution_state(state)
+    snapshot["execution_graph"]["nodes"][entry.id]["condition"] = False
+    snapshot["results"][entry.id]["selected"] = False
+    with pytest.raises(ValueError, match="Branch"):
+        load_execution_state(snapshot)

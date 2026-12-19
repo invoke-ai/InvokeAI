@@ -4,9 +4,16 @@ import itertools
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any, Iterable, Optional
 
-from invokeai.app.invocations.baseinvocation import BaseInvocation
+from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
 from invokeai.app.invocations.fields import OutputScope
-from invokeai.app.invocations.logic import IfInvocation
+from invokeai.app.invocations.logic import (
+    BRANCH_LINKAGE_FIELD,
+    BranchInvocation,
+    BranchOutput,
+    BranchReturnInvocation,
+    BranchReturnOutput,
+    IfInvocation,
+)
 from invokeai.app.invocations.loops import (
     LOOP_LINKAGE_FIELD,
     ForInvocation,
@@ -50,7 +57,32 @@ class _ExecutionNodeBuilder:
 
     def __init__(self, state: "GraphExecutionState") -> None:
         self._state = state
+        self._branch_members = {
+            member: (entry, arm)
+            for entry, spec in state.graph.branches.items()
+            for arm, members in ((True, spec.true_members), (False, spec.false_members))
+            for member in members
+        }
+        self._branch_owners = {spec.return_id: entry for entry, spec in state.graph.branches.items()}
+        # Data consumers see only the final value. A return itself waits on just its selected socket.
+        self._branch_dependencies: dict[str, set[str]] = defaultdict(set)
+        for entry in state.graph.branches:
+            for edge in state.graph._get_output_edges(entry):
+                if edge.destination.node_id not in self._branch_owners:
+                    self._branch_dependencies[edge.destination.node_id].add(entry)
         self._has_if_nodes = any(isinstance(node, IfInvocation) for node in state.graph.nodes.values())
+        # A downstream If cannot claim explicitly owned work or its required outer captures as private inputs.
+        self.branch_sources = self._branch_members.keys() | self._branch_owners.keys() | state.graph.branches.keys()
+        if self._has_if_nodes and self.branch_sources:
+            pending = list(self.branch_sources)
+            while pending:
+                target = pending.pop()
+                # An unowned If retains its private producers. An owned If may never open its own gate.
+                outer_if = target not in self._branch_members and isinstance(state.graph.nodes[target], IfInvocation)
+                for edge in state.graph._get_input_edges(target, "condition" if outer_if else None):
+                    if edge.source.node_id not in self.branch_sources:
+                        self.branch_sources.add(edge.source.node_id)
+                        pending.append(edge.source.node_id)
         self._activation_candidate_graph: Optional[nx.DiGraph] = None
         self._activation_candidate_topological_order: tuple[str, ...] = ()
         self._activation_candidate_topological_index: dict[str, int] = {}
@@ -3567,6 +3599,131 @@ class _ExecutionNodeBuilder:
             deferred_node_ids.update(nx.descendants(graph, if_node_id))
         return deferred_node_ids
 
+    def _branch_result(self, source: str) -> BaseInvocationOutput | None:
+        prepared = self._state._prepared_registry().get_prepared_id_at_path(source, ())
+        return self._state.results.get(prepared) if prepared is not None else None
+
+    def branch_finalized(self, entry: str) -> bool:
+        return isinstance(self._branch_result(self._state.graph.branches[entry].return_id), BranchReturnOutput)
+
+    def _branch_choice(self, entry: str) -> bool | None:
+        # The prepared entry's result is the durable decision. It exists only after successful completion.
+        output = self._branch_result(entry)
+        return output.selected if isinstance(output, BranchOutput) else None
+
+    def validate_branch_choice(self, entry_id: str, output: BaseInvocationOutput) -> bool:
+        node = self._state.execution_graph.get_node(entry_id)
+        source = self._state.graph.get_node(self._state.prepared_source_mapping[entry_id])
+        if not isinstance(node, BranchInvocation) or not isinstance(source, BranchInvocation):
+            raise ValueError(f"Invalid Branch owner for {entry_id}")
+        if inputs := self._state.graph._get_input_edges(source.id, "condition"):
+            (edge,) = inputs
+            parents = self._get_ordered_prepared_nodes_for_edge(edge)
+            if len(parents) != 1 or parents[0] not in self._state.results:
+                raise ValueError(f"Missing Branch condition for {entry_id}")
+            # Use the same assignment validation as hydration, including Boolean coercion of dynamic values.
+            source = source.model_copy()
+            source.condition = getattr(self._state.results[parents[0]], edge.source.field, None)
+        if (
+            not isinstance(output, BranchOutput)
+            or output.selected != node.condition
+            or output.selected != source.condition
+            or output.branch_linkage != BRANCH_LINKAGE_FIELD
+        ):
+            raise ValueError(f"Conflicting Branch choice for {entry_id}")
+        returned = self._branch_result(self._state.graph.branches[source.id].return_id)
+        expected = returned.value if isinstance(returned, BranchReturnOutput) else None
+        if not self._state._payload_values_match(output.value, expected):
+            raise ValueError(f"Conflicting Branch final output for {entry_id}")
+        return output.selected
+
+    def _branch_admitted(self, source_id: str) -> bool:
+        if any(not self.branch_finalized(entry) for entry in self._branch_dependencies.get(source_id, ())):
+            return False
+        requirement = self._branch_members.get(source_id)
+        if requirement is None:
+            return True
+        entry, arm = requirement
+        return self._branch_choice(entry) is arm
+
+    def _branch_return_inputs(self, entry: str) -> list[tuple[Edge, str]] | None:
+        """None means pending. An empty list is a ready return with no value wire."""
+        choice = self._branch_choice(entry)
+        if choice is None:
+            return None
+        spec = self._state.graph.branches[entry]
+        members = spec.true_members if choice else spec.false_members
+        if any(self._branch_result(member) is None for member in members):
+            return None
+        field = "true_input" if choice else "false_input"
+        edges = self._state.graph._get_input_edges(spec.return_id, field)
+        if not edges:
+            return []
+        (edge,) = edges
+        source = self._state.graph.get_node(edge.source.node_id)
+        if isinstance(source, BranchInvocation) and not self.branch_finalized(source.id):
+            return None
+        if isinstance(source, ForInvocation) and not self._state._all_for_contexts_finalized(source.id):
+            return None
+        prepared = self._get_ordered_prepared_nodes_for_edge(edge)
+        if not prepared or prepared[0] not in self._state.results:
+            return None
+        return [(edge, prepared[0])]
+
+    def validate_branch_return(self, join_id: str, output: BaseInvocationOutput | None) -> str:
+        state = self._state
+        entry = self._branch_owners[state.prepared_source_mapping[join_id]]
+        entry_id = state._prepared_registry().get_prepared_id_at_path(entry, ())
+        expected = self._branch_return_inputs(entry)
+        edges = state.execution_graph._get_input_edges(join_id)
+        if (
+            entry_id is None
+            or expected is None
+            or [(edge.source.node_id, edge.source.field, edge.destination.field) for edge in edges]
+            != [(parent_id, edge.source.field, edge.destination.field) for edge, parent_id in expected]
+        ):
+            raise ValueError(f"Invalid Branch Return inputs for {join_id}")
+        if output is not None:
+            value = getattr(state.results[edges[0].source.node_id], edges[0].source.field) if edges else None
+            if not isinstance(output, BranchReturnOutput) or not state._payload_values_match(output.value, value):
+                raise ValueError(f"Conflicting Branch Return output for {join_id}")
+        return entry_id
+
+    def validate_branch_state(self) -> None:
+        state = self._state
+        for exec_id, source_id in state.prepared_source_mapping.items():
+            node = state.execution_graph.get_node(exec_id)
+            if not self._branch_admitted(source_id):
+                raise ValueError(f"Inactive or premature Branch node {source_id} was prepared")
+            if source_id not in self._branch_members and not isinstance(
+                node, (BranchInvocation, BranchReturnInvocation)
+            ):
+                continue
+            if state.prepared_iteration_paths.get(exec_id) or state.source_prepared_mapping.get(source_id) != {exec_id}:
+                raise ValueError(f"Invalid Branch frame for {source_id}")
+            if (exec_id in state.results) != (exec_id in state.executed):
+                raise ValueError(f"Missing or premature Branch result for {source_id}")
+            if isinstance(node, BranchInvocation) and exec_id in state.results:
+                self.validate_branch_choice(exec_id, state.results[exec_id])
+            elif isinstance(node, BranchReturnInvocation):
+                self.validate_branch_return(exec_id, state.results.get(exec_id))
+
+    def _prepare_branch_return(self) -> str | None:
+        for entry, spec in self._state.graph.branches.items():
+            if spec.return_id in self._state.source_prepared_mapping:
+                continue
+            selected = self._branch_return_inputs(entry)
+            if selected is None:
+                continue
+            (join_id,) = self.create_execution_node(
+                spec.return_id,
+                [(edge.source.node_id, parent_id) for edge, parent_id in selected],
+                (),
+                input_fields={edge.destination.field for edge, _ in selected},
+            )
+            return join_id
+        return None
+
     def prepare(self, base_g: Optional["nx.DiGraph"] = None) -> Optional[str]:
         g = base_g if base_g is not None else self._state._get_source_graph_flat()
         self._get_sibling_iterate_if_collect_branches()
@@ -3574,6 +3731,8 @@ class _ExecutionNodeBuilder:
         iterator_ancestry = self._get_iterator_ancestry(iterator_graph)
         iterator_ancestry.clear_effective_iteration_paths()
         self._attach_pending_if_inputs()
+        if self._state.graph.branches and (join_id := self._prepare_branch_return()) is not None:
+            return join_id
         expanded_if_id = self._expand_root_if_for_completed_collect_branch(g)
         if expanded_if_id is not None:
             return expanded_if_id
@@ -3600,6 +3759,11 @@ class _ExecutionNodeBuilder:
                 for node_id in nx.topological_sort(g)
                 if node_id not in self._state.source_prepared_mapping
                 and node_id not in self._state.executed
+                and (
+                    not self._state.graph.branches
+                    or not isinstance(self._state.graph.get_node(node_id), BranchReturnInvocation)
+                    and self._branch_admitted(node_id)
+                )
                 and not (
                     isinstance(self._state.graph.get_node(node_id), ForReturnInvocation)
                     and self._is_deferred_nested_for_return(node_id)

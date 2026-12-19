@@ -33,23 +33,23 @@ BATCH_GROUP_IDS = Literal[
 ]
 
 
-class NotExecutableNodeError(Exception):
+class NotExecutableNodeError(ValueError):
     def __init__(self, message: str = "This class should never be executed or instantiated directly."):
         super().__init__(message)
 
-    pass
+
+class _EditorOnlyInvocation(BaseInvocation):
+    def __init__(self, **data: object):
+        raise NotExecutableNodeError(f"{type(self).__name__} node '{data.get('id')}' cannot be executed directly")
 
 
-class BaseBatchInvocation(BaseInvocation):
+class BaseBatchInvocation(_EditorOnlyInvocation):
     batch_group_id: BATCH_GROUP_IDS = InputField(
         default="None",
         description="The ID of this batch node's group. If provided, all batch nodes in with the same ID will be 'zipped' before execution, and all nodes' collections must be of the same size.",
         input=Input.Direct,
         title="Batch Group",
     )
-
-    def __init__(self):
-        raise NotExecutableNodeError()
 
 
 @invocation(
@@ -91,7 +91,7 @@ class ImageGeneratorField(BaseModel):
     version="1.0.0",
     classification=Classification.Special,
 )
-class ImageGenerator(BaseInvocation):
+class ImageGenerator(_EditorOnlyInvocation):
     """Generated a collection of images for use in a batched generation"""
 
     generator: ImageGeneratorField = InputField(
@@ -99,9 +99,6 @@ class ImageGenerator(BaseInvocation):
         input=Input.Direct,
         title="Generator Type",
     )
-
-    def __init__(self):
-        raise NotExecutableNodeError()
 
     def invoke(self, context: InvocationContext) -> ImageGeneratorOutput:
         raise NotExecutableNodeError()
@@ -146,7 +143,7 @@ class StringGeneratorField(BaseModel):
     version="1.0.0",
     classification=Classification.Special,
 )
-class StringGenerator(BaseInvocation):
+class StringGenerator(_EditorOnlyInvocation):
     """Generated a range of strings for use in a batched generation"""
 
     generator: StringGeneratorField = InputField(
@@ -154,9 +151,6 @@ class StringGenerator(BaseInvocation):
         input=Input.Direct,
         title="Generator Type",
     )
-
-    def __init__(self):
-        raise NotExecutableNodeError()
 
     def invoke(self, context: InvocationContext) -> StringGeneratorOutput:
         raise NotExecutableNodeError()
@@ -199,7 +193,7 @@ class IntegerGeneratorField(BaseModel):
     version="1.0.0",
     classification=Classification.Special,
 )
-class IntegerGenerator(BaseInvocation):
+class IntegerGenerator(_EditorOnlyInvocation):
     """Generated a range of integers for use in a batched generation"""
 
     generator: IntegerGeneratorField = InputField(
@@ -207,9 +201,6 @@ class IntegerGenerator(BaseInvocation):
         input=Input.Direct,
         title="Generator Type",
     )
-
-    def __init__(self):
-        raise NotExecutableNodeError()
 
     def invoke(self, context: InvocationContext) -> IntegerGeneratorOutput:
         raise NotExecutableNodeError()
@@ -254,7 +245,7 @@ class FloatGeneratorField(BaseModel):
     version="1.0.0",
     classification=Classification.Special,
 )
-class FloatGenerator(BaseInvocation):
+class FloatGenerator(_EditorOnlyInvocation):
     """Generated a range of floats for use in a batched generation"""
 
     generator: FloatGeneratorField = InputField(
@@ -262,9 +253,6 @@ class FloatGenerator(BaseInvocation):
         input=Input.Direct,
         title="Generator Type",
     )
-
-    def __init__(self):
-        raise NotExecutableNodeError()
 
     def invoke(self, context: InvocationContext) -> FloatGeneratorOutput:
         raise NotExecutableNodeError()

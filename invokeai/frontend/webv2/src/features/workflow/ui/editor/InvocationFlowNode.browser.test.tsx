@@ -42,7 +42,7 @@ import { toFlowEdges, toFlowNodes } from './flowAdapters';
 import { InvocationFlowNode } from './InvocationFlowNode';
 import { NotesFlowNode } from './NotesFlowNode';
 import { WorkflowEdge as WorkflowEdgeComponent } from './WorkflowEdge';
-import { exportWorkflowAsPng, WORKFLOW_EXPORT_TIMEOUT_MS } from './workflowImageExport';
+import { EXPORT_STYLE_PROPERTIES, exportWorkflowAsPng, WORKFLOW_EXPORT_TIMEOUT_MS } from './workflowImageExport';
 import { WorkflowImageExportView } from './WorkflowImageExportView';
 
 import '@xyflow/react/dist/style.css';
@@ -323,6 +323,45 @@ describe('InvocationFlowNode chrome and export', () => {
         </ChakraProvider>
       )
     );
+
+  it.each([false, true])('aligns Branch tags with the title baseline (image export: %s)', async (isExport) => {
+    const entry = { ...documentNode, id: 'entry', position: { x: 0, y: 240 } };
+    const graph = {
+      ...projectGraph,
+      nodes: [entry, documentNode],
+      branches: { entry: { return_id: 'join', true_members: [NODE_ID], false_members: [] } },
+    };
+    await render(createAdapter(createExecutionPort().port), 1, isExport, toFlowNodes(graph, [], { preview: template }));
+    let rendered: Element | ShadowRoot = host;
+    if (isExport) {
+      // The rasterizer copies a subset of computed styles into an SVG without the editor stylesheets.
+      const { toSvg } = await import('html-to-image');
+      const uri = await toSvg(host.querySelector<HTMLElement>('.react-flow__nodes')!, {
+        includeStyleProperties: [...EXPORT_STYLE_PROPERTIES],
+        skipFonts: true,
+        width: 480,
+        height: 520,
+      });
+      const svg = new DOMParser().parseFromString(decodeURIComponent(uri.slice(uri.indexOf(',') + 1)), 'image/svg+xml');
+      const shadow = host.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+      shadow.append(svg.documentElement);
+      rendered = shadow;
+    }
+    // A zero-height inline block sits on the text baseline even when the adjoining font sizes differ.
+    const baseline = (text: Element) => {
+      const marker = document.createElement('span');
+      marker.style.cssText = 'display:inline-block; width:0; height:0; vertical-align:baseline';
+      text.append(marker);
+      return marker.getBoundingClientRect().top;
+    };
+    for (const label of ['#1', 'Branch 1 · True']) {
+      const tag = [...rendered.querySelectorAll('p')].find((p) => p.textContent === label)!;
+      const title = tag.parentElement!.querySelector('p > span')!;
+      expect.soft(Math.abs(baseline(title) - baseline(tag))).toBeLessThanOrEqual(1);
+      expect.soft(tag.getBoundingClientRect().left - title.getBoundingClientRect().right).toBeGreaterThanOrEqual(5);
+      expect(tag.getBoundingClientRect().right).toBeLessThan(tag.parentElement!.getBoundingClientRect().right);
+    }
+  });
 
   it('disables both HiDiffusion numeric controls under one Auto switch and retains manual values', async () => {
     const denoiseTemplates = parseOpenApiToTemplates(openapi);
