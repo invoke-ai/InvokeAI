@@ -1,61 +1,22 @@
 ---
-title: Transfer workflows and models
-description: Use Invoke Transfer in a terminal to copy selected workflows and local models between Invoke installations in a ZIP file.
+title: Run and package Invoke Transfer
+description: Run Invoke Transfer from source or build a portable Python application.
 ---
 
-Use `invoke-transfer` to create a ZIP on one computer and import selected items on another. Each computer needs a trusted Invoke v7 server running on `127.0.0.1`.
+For instructions on selecting workflows, including dependencies and importing a ZIP, see [Transfer workflows and models](/users-guide/workflows/invoke-transfer/).
 
-## Start the tool
+Invoke installs `invoke-transfer` alongside `invoke-db-copy` and `invoke-userlist`. To run the tool from a checkout, start Invoke locally and run this command from the InvokeAI repository root.
 
-After installing a version of Invoke that includes the tool, open a terminal in Invoke's Python environment and run `invoke-transfer`. It installs alongside `invoke-db-copy` and `invoke-userlist`.
+```sh
+python -m invokeai.app.util.transfer
+```
 
-To run from source, use `python -m invokeai.app.util.transfer` from the InvokeAI repository root. You can also build a portable copy from the same directory for a computer where the command is unavailable.
+## Build a portable copy
+
+To use the tool on a computer without the installed command, package the same source as a single Python application. From the repository root, run the following command.
 
 ```sh
 python -m zipapp invokeai/app/util/transfer -o invoke-transfer.pyz
 ```
 
-Copy `invoke-transfer.pyz` to the other computer and run `python invoke-transfer.pyz` there with Python 3.11 or newer. The portable tool uses only the standard library.
-
-## Export
-
-1. Choose **E**, enter the local Invoke port (default `9090`), and sign in if prompted. Choose a new ZIP path (default `invoke-transfer.zip`).
-2. Choose workflows from **My library**, **Shared**, or individual projects. The list excludes bundled templates, project copies linked to those templates, and project workflows without nodes.
-3. Select any models you want to include and press **Enter**. At each `[y/N]` prompt, type `y` or `yes` to add items, or press **Enter** to skip them.
-4. If **Call Saved Workflow** nodes reference additional user workflows, the tool first asks whether to include those workflows too. You can include your own workflows and those shared with you, even without administrator access. The search follows nested calls recursively, includes each workflow once and leaves out bundled templates.
-5. Administrators can then choose whether to add local models used by the selected workflows. The search includes models from nested calls even if you declined to include the called workflows themselves.
-6. Review the final list of workflows and models. Check for warnings about unavailable workflows, missing or ambiguous model matches, or a search stopped at 256 additional workflows. Type `yes` to write the ZIP.
-
-Both the export and import lists use the same controls.
-
-| Input | Action |
-| --- | --- |
-| `1,3-6` | Toggle item 1 and items 3 through 6 |
-| `/text` or `/` | Filter the list or remove the filter |
-| `n` or `p` | Show the next or previous page |
-| `all` or `clear` | Select all matching items or clear the entire selection |
-| `q` | Cancel |
-
-Model transfers require administrator access. Invoke and the tool must see the same local file paths. The list omits external providers and symlinked models. Export stops if a model folder contains visible symbolic links, Python source files or pickled weights.
-
-The ZIP carries model names, `.safetensors` or `.gguf` weights, and supported configuration and tokenizer files, which can include a chat template. Model Manager edits to descriptions, trigger phrases, default settings and preview images stay behind. Invoke may recover some metadata from the weights.
-
-Import accepts only the Invoke Transfer ZIP format. Each ZIP can contain up to 10,000 files including the manifest, with up to 32 MiB of workflow JSON in total. The manifest and ZIP central directory each have a 4 MiB limit. Split large selections across ZIPs if needed.
-
-:::caution
-The ZIP is unencrypted. Review prompts, notes and other workflow inputs for private information before sharing. Only import ZIPs from trusted sources. Checksums detect corruption but cannot verify the sender.
-:::
-
-## Import
-
-1. Copy the ZIP to the destination. Choose **I**, enter the destination's local port, sign in if prompted, and enter the ZIP path.
-2. Select your workflows, the saved workflows they call and any models you need. Use `all` on the unfiltered list to select everything. Press **Enter** and review the planned changes and dependency warnings. For models, allow enough free space and write access to create a private temporary folder beside Invoke's models directory.
-3. Type `yes` to proceed. After the tool checks the selected files, Invoke installs models first, then adds all selected workflows to **My library**, including those from projects. Installed models are available server-wide. On multi-user installations the new workflows are private to your account.
-
-The tool automatically relinks **Call Saved Workflow** nodes to the matching library copies by ID, even when workflows share a name. If you omit a called workflow, the tool links to a previously imported copy and warns that it cannot verify its contents, or reports the copy missing. Calls to bundled templates keep their original IDs. Repeating an identical import reuses the same copies and links.
-
-The tool reuses models from an earlier transfer or matches installed models by hash, base and type. Conflicts stop the import, preserving earlier edits. Projects stay untouched.
-
-Before running a workflow, relink any missing models or saved workflows. The ZIP omits custom nodes and media, so install required nodes separately and reconnect media inputs. To move a whole project with its media, use [project export and import](/users-guide/projects/introduction/#exporting-and-importing) with an `.invk` file.
-
-If a transfer stops, completed imports remain in Invoke. Check the Model Manager and workflow library before retrying. If the tool reports an uncertain installation and prints a temporary folder path, keep that folder until you know Invoke has finished using it.
+Copy `invoke-transfer.pyz` to the computer running Invoke and run `python invoke-transfer.pyz` there with Python 3.11 or newer. The portable tool uses only the standard library. The `.pyz` file runs the tool. It creates a separate `.zip` file for the workflows and models.

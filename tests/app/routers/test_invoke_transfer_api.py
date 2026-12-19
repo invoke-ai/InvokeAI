@@ -1,6 +1,7 @@
 """Exercise the external tool against Invoke routes, real account storage and a tiny local model."""
 
 import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,9 +11,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.app.util.transfer import transfer_archive
 from invokeai.app.util.transfer import transfer_invoke as transfer
 from tests.app.routers.conftest import _auth
 from tests.app.routers.test_workflows_multiuser import WORKFLOW_BODY, create_workflow
+from tests.backend.model_manager.load.state_dicts import flux3_pup_int8_convrot_keys
+from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
 
 
 @pytest.fixture
@@ -57,7 +61,7 @@ def _node(value):
 
 
 def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retry(
-    invoke, client, admin_token, user1_token, user2_token
+    invoke, client, admin_token, user1_token, user2_token, monkeypatch
 ):
     shared = create_workflow(client, user1_token, {**WORKFLOW_BODY, "name": "Public"})
     create_workflow(client, user1_token, {**WORKFLOW_BODY, "name": "Private"})
@@ -99,15 +103,23 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
     assert client.post("/api/v1/projects/", json=old, headers=_auth(admin_token)).is_success
     visitor = transfer.Client(9090)
     visitor.login("user2@test.com", "TestPass123")
-    assert [item["name"] for item in transfer.catalog(visitor, print)] == ["Public"]
+    assert [(item["name"], item["origin"]) for item in transfer.catalog(visitor, print)] == [("Public", "Shared")]
+    owner = transfer.Client(9090)
+    owner.login("user1@test.com", "TestPass123")
+    assert {item["origin"] for item in transfer.catalog(owner, print)} == {"My library"}
     choices = transfer.catalog(invoke, print)
     assert sorted(item["name"] for item in choices) == ["My edits", "Older", "Public"]
-    items = transfer.prepare_export(invoke, [item for item in choices if item["name"] != "Older"])
+    selected = [item for item in choices if item["name"] != "Older"]
+    items = transfer.prepare_export(invoke, selected)
     graph = next(item for item in items if item["name"] == "My edits")["workflow"]
     assert "secret" not in str(items) and "libraryWorkflowId" not in str(items)
     assert graph["version"] == "1.2.3" and "id" not in graph and graph["form"] == doc["form"]
     assert graph["nodes"][0]["data"]["id"] == "node"
     assert "callSavedWorkflowStatus" not in graph["nodes"][0]["data"]
+    with monkeypatch.context() as limits:
+        limits.setattr(transfer_archive, "MAX_WORKFLOW_BYTES", len(json.dumps(graph, separators=(",", ":")).encode()))
+        with pytest.raises(ValueError, match="transfer limit"):
+            transfer.prepare_export(invoke, selected)
 
     def mine():
         rows = invoke.get("/api/v1/workflows/?categories=user")["items"]
@@ -136,13 +148,19 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
         transfer.prepare_export(invoke, choices)
 
 
-def test_import_installs_and_relinks_nested_model_reuses_on_retry_and_refuses_missing_record(
-    invoke, mock_invoker, mm2_installer, mm2_app_config, embedding_file, monkeypatch
-):
+@pytest.fixture
+def installer_api(invoke, mock_invoker, mm2_installer, mm2_app_config, monkeypatch):
     mock_invoker.services.model_manager = SimpleNamespace(install=mm2_installer, store=mm2_installer.record_store)
     mock_invoker.services.configuration.models_dir = mm2_app_config.models_path
     mock_invoker.services.model_images = SimpleNamespace(get_url=lambda key: None)
     monkeypatch.setattr(transfer, "POLL_SECONDS", 0.001)
+    return invoke
+
+
+def test_import_installs_and_relinks_nested_model_reuses_on_retry_and_refuses_missing_record(
+    installer_api, mm2_app_config, embedding_file
+):
+    invoke = installer_api
     payload = embedding_file.read_bytes()
     identifier = {"key": "old", "hash": "random:old", "name": "Embedding", "type": "embedding", "base": "sd-1"}
     model = {
@@ -336,3 +354,145 @@ def test_omitted_call_cannot_bind_to_another_owners_shared_copy(invoke, client, 
     parent = {"kind": "workflow", "source_id": "parent", "workflow": {**WORKFLOW_BODY, "nodes": [_node("child")]}}
     with pytest.raises(ValueError, match="another account"):
         transfer.plan_import(invoke, [parent])
+
+
+def test_ambiguous_encoder_installs_as_selected_and_reuses_only_verified_roles(installer_api, tmp_path):
+    path = write_header_only_safetensors(
+        tmp_path / "encoder.safetensors",
+        flux3_pup_int8_convrot_keys.state_dict_keys,
+        flux3_pup_int8_convrot_keys.markers,
+    )
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    model = {
+        "kind": "model",
+        "name": "Qwen3.5",
+        "key": "old",
+        "base": "any",
+        "type": "qwen3_5_encoder",
+        "hash": "sha256:" + digest,
+        "files": {path.name: digest},
+        "path": path,
+    }
+    duplicate = {**model, "key": "copy", "name": "Copy", "files": {"copy.safetensors": digest}}
+    plan = transfer.plan_import(installer_api, [model, duplicate])
+    assert len(plan.installs) == 1
+    transfer.apply_import(installer_api, [model, duplicate], plan, print)
+    [installed] = transfer.catalog(installer_api, print)
+    assert installed["type"] == "qwen3_5_encoder"
+    assert installed["hash"] != model["hash"]
+    assert not transfer.plan_import(installer_api, [model]).installs
+    assert not transfer.plan_import(installer_api, [model, duplicate]).installs
+    assert not transfer.plan_import(installer_api, [duplicate, model]).installs
+    alternate = {
+        **model,
+        "key": "text",
+        "type": "text_llm",
+        "hash": installed["hash"],
+        "files": {"other.safetensors": "f" * 64},
+    }
+    assert not transfer.plan_import(installer_api, [model, alternate]).installs
+    exact_role = {**alternate, "key": "text-copy", "files": model["files"]}
+    assert not transfer.plan_import(installer_api, [exact_role, alternate]).installs
+    with pytest.raises(ValueError, match="conflict"):
+        transfer.plan_import(installer_api, [{**model, "type": "main"}])
+
+
+def test_dynamic_saved_workflow_override_moves_the_active_grandchild_and_its_model(invoke, client, admin_token):
+    def save(name, nodes):
+        return create_workflow(client, admin_token, {**WORKFLOW_BODY, "name": name, "nodes": nodes})
+
+    base = save("Base", [])
+    child = save("Child", [_node(base)])
+    model = {"kind": "model", "name": "Model", "key": "m", "base": "any", "type": "main", "hash": "hash"}
+    loader = _node("")
+    loader["data"] = {"type": "load", "inputs": {"model": {"value": {"key": "m"}}}}
+    active = save("Active", [loader])
+    ordinary = save("Unrelated", [])
+    node = _node(child)
+    override = "saved_workflow_input::node::workflow_id"
+    string = "saved_workflow_input::text::workflow_id"
+    invalid = "saved_workflow_input::::workflow_id"
+    node["data"]["dynamicInputTemplates"] = {
+        override: {"type": {"name": "SavedWorkflowField"}},
+        string: {"type": {"name": "StringField"}},
+        invalid: {"type": {"name": "SavedWorkflowField"}},
+    }
+    for name, value in ((override, active), (string, ordinary), (invalid, ordinary)):
+        node["data"]["inputs"][name] = {"name": name, "value": value}
+    parent = save("Parent", [node])
+    catalog = transfer.catalog(invoke, print) + [model]
+    prepared = transfer.prepare_export(
+        invoke, [row for row in catalog if row.get("source_id") in (parent, child, base)]
+    )
+    assert transfer.has_nested_workflows(prepared)
+    extra = transfer.related_items(invoke, prepared, catalog, print, include_workflows=True, include_models=True)
+    assert {item["name"] for item in extra} == {"Active", "Model"}
+    batch = prepared + [item for item in extra if item["kind"] == "workflow"]
+    plan = transfer.plan_import(invoke, batch)
+    transfer.apply_import(invoke, batch, plan, print)
+    copies = {post["workflow"]["name"]: post["workflow_id"] for post in plan.posts}
+    inputs = invoke.get("/api/v1/workflows/i/" + copies["Parent"])["workflow"]["nodes"][0]["data"]["inputs"]
+    assert inputs[override]["value"] == copies["Active"]
+    assert inputs[string]["value"] == inputs[invalid]["value"] == ordinary
+
+
+@pytest.mark.parametrize("feed", ["dangling", "cycle", "fed"])
+def test_only_fed_connector_chains_hide_literal_calls_and_models(invoke, client, admin_token, feed):
+    child = create_workflow(client, admin_token, WORKFLOW_BODY)
+    model = {"kind": "model", "name": "Model", "key": "m", "base": "any", "type": "main", "hash": "hash"}
+    node = _node(child)
+    node["data"]["inputs"]["model"] = {"value": {"key": "m"}}
+    connectors = [{"id": name, "type": "connector", "data": {}} for name in ("a", "b")]
+
+    def edge(source, target, handle):
+        return {"type": "default", "source": source, "sourceHandle": "out", "target": target, "targetHandle": handle}
+
+    edges = [edge("a", "b", "in"), edge("b", "node", "workflow_id"), edge("b", "node", "model")]
+    if feed != "dangling":
+        edges.append(edge("source" if feed == "fed" else "b", "a", "in"))
+    nodes = [{**_node(""), "id": "source"}, *connectors, node]
+    parent = {"kind": "workflow", "source_id": "parent", "workflow": {**WORKFLOW_BODY, "nodes": nodes, "edges": edges}}
+    catalog = transfer.catalog(invoke, print) + [model]
+    extra = transfer.related_items(invoke, [parent], catalog, print, include_workflows=True, include_models=True)
+    assert {item["name"] for item in extra} == (set() if feed == "fed" else {WORKFLOW_BODY["name"], "Model"})
+    plan = transfer.plan_import(invoke, [parent])
+    inputs = plan.posts[0]["workflow"]["nodes"][-1]["data"]["inputs"]
+    assert (inputs["workflow_id"]["value"] == child) == (feed == "fed")
+
+
+def test_nested_workflow_budget_includes_selected_utf8_and_repaired_keys(invoke, client, admin_token, monkeypatch):
+    model = {"name": "Weights", "key": "longer-key", "base": "any", "type": "main", "hash": "hash"}
+    loader = _node("")
+    loader["data"]["inputs"]["model"] = {"value": {"key": "other"}}
+    leaf = create_workflow(client, admin_token, {**WORKFLOW_BODY, "name": "Leaf", "nodes": [loader]})
+    child = create_workflow(client, admin_token, {**WORKFLOW_BODY, "name": "Child", "nodes": [_node(leaf)]})
+    node = _node(child)
+    node["data"]["inputs"]["model"] = {"value": {**model, "key": "m"}}
+    create_workflow(client, admin_token, {**WORKFLOW_BODY, "name": "雪", "nodes": [node]})
+    catalog = transfer.catalog(invoke, print)
+    selected = [item for item in catalog if item["source_id"] != leaf]
+    manual = transfer.prepare_export(invoke, selected)
+    size = sum(len(json.dumps(item["workflow"], ensure_ascii=False, separators=(",", ":")).encode()) for item in manual)
+    monkeypatch.setattr(transfer_archive, "MAX_WORKFLOW_BYTES", size - 1)
+    with pytest.raises(ValueError, match="transfer limit"):
+        transfer.prepare_export(invoke, selected)
+    monkeypatch.setattr(transfer_archive, "MAX_WORKFLOW_BYTES", size)
+    assert transfer.prepare_export(invoke, selected) == manual
+    parent = [item for item in manual if item["name"] == "雪"]
+    catalog.extend(
+        [
+            {**model, "kind": "model"},
+            {**model, "kind": "model", "key": "other", "name": "Leaf model", "hash": "other"},
+        ]
+    )
+    warnings = []
+    extra = transfer.related_items(
+        invoke,
+        parent,
+        catalog,
+        warnings.append,
+        include_workflows=True,
+        include_models=True,
+    )
+    assert {item["name"] for item in extra} == {"Weights", "Leaf model"}
+    assert any("limit" in line for line in warnings)

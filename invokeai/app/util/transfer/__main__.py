@@ -147,10 +147,7 @@ def _import(client: transfer_invoke.Client, path: Path, items: list[dict], plan:
     parent = None
     if plan.installs:
         payloads.extend(model for model, _ in plan.installs)
-        models = Path(client.get("/api/v2/models/models_dir"))
-        if not models.is_absolute() or not models.is_dir() or models == models.parent:
-            raise ValueError("Run this tool on the Invoke host with access to its models directory.")
-        parent = models.parent
+        parent = transfer_invoke.models_directory(client, for_staging=True).parent
     stage = Path(tempfile.mkdtemp(prefix="invoke-transfer-", dir=parent))
     pending = False
     try:

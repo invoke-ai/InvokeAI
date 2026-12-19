@@ -12,15 +12,18 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 from uuid import NAMESPACE_URL, uuid5
 
+if __package__:
+    from invokeai.app.util.transfer import transfer_archive
+else:
+    import transfer_archive
+
 WORKFLOWS = "/api/v1/workflows/"
 PROJECTS = "/api/v1/projects/"
 MODELS = "/api/v2/models/"
-MODEL_FIELDS = ("key", "name", "hash", "base", "type")
 MAX_RESPONSE = 128 * 1024 * 1024  # A project can carry two 32 MiB documents.
 POLL_SECONDS = 1
 INSTALL_TIMEOUT = 3600
 MAX_CALLED_WORKFLOWS = 256
-MAX_NESTED_BYTES = 32 << 20
 
 
 class InstallPendingError(RuntimeError):
@@ -155,10 +158,15 @@ def _portable(doc: dict) -> dict:
     }
 
 
-def _model_files(client: Client) -> Iterator[dict]:
+def models_directory(client: Client, *, for_staging: bool = False) -> Path:
     directory = Path(client.get(MODELS + "models_dir"))
-    if not directory.is_absolute() or not directory.is_dir():
-        raise ValueError("Run on the Invoke host to access local model files.")
+    if not directory.is_absolute() or not directory.is_dir() or (for_staging and directory == directory.parent):
+        raise ValueError("Run this tool on the Invoke host with access to its models directory.")
+    return directory
+
+
+def _model_files(client: Client) -> Iterator[dict]:
+    directory = models_directory(client)
     for model in client.get(MODELS)["models"]:
         if model["format"] == "external_api" or model["base"] == "external":
             continue
@@ -167,7 +175,9 @@ def _model_files(client: Client) -> Iterator[dict]:
         try:
             if not relative.is_absolute() and (not relative.parts or relative.anchor or path.resolve() != path):
                 continue
-            if path.is_symlink() or not (path.is_dir() or path.is_file() and path.suffix in (".safetensors", ".gguf")):
+            if path.is_symlink() or not (
+                path.is_dir() or path.is_file() and path.suffix in transfer_archive.WEIGHT_SUFFIXES
+            ):
                 continue
         except (OSError, RuntimeError):
             continue
@@ -176,7 +186,7 @@ def _model_files(client: Client) -> Iterator[dict]:
             "path": path,
             "size": model["file_size"],
             "roles": model.get("roles", []),
-            **{k: model[k] for k in MODEL_FIELDS},
+            **{k: model[k] for k in transfer_archive.MODEL_IDENTIFIER_FIELDS},
         }
 
 
@@ -186,7 +196,7 @@ def catalog(client: Client, report: Callable[[str], None]) -> list[dict]:
         {
             "kind": "workflow",
             "name": row["name"],
-            "origin": "Shared" if row["is_public"] else "My library",
+            "origin": "My library" if row["user_id"] == client.user_id else "Shared",
             "source_id": wid,
             "revision": row["revision"],
         }
@@ -226,27 +236,35 @@ def _library_body(client: Client, wid: str, revision: int, category: str) -> dic
 
 
 def _workflow_item(item: dict, workflow: dict) -> dict:
-    return {k: item[k] for k in ("kind", "name", "origin", "source_id")} | {"workflow": workflow}
+    return {k: item[k] for k in transfer_archive.WORKFLOW_FIELDS} | {"workflow": workflow}
 
 
 def prepare_export(client: Client, items: list[dict]) -> list[dict]:
     output = []
     projects: dict[str, dict] = {}
+    workflow_bytes = 0
+
+    def add_workflow(item: dict, workflow: dict) -> None:
+        nonlocal workflow_bytes
+        workflow_bytes += len(transfer_archive.encode_json(workflow))
+        transfer_archive.check_workflow_bytes(workflow_bytes)
+        output.append(_workflow_item(item, workflow))
+
     for item in items:
         if item["kind"] == "model":
             if not client.is_admin:
                 raise ValueError("Only administrators can export models.")
-            output.append({k: item[k] for k in (*MODEL_FIELDS, "kind", "path")})
+            output.append({k: item[k] for k in (*transfer_archive.MODEL_IDENTIFIER_FIELDS, "kind", "path")})
         elif "project_id" in item:
             projects.setdefault(item["project_id"], {})[item["source_id"]] = item
         else:
             workflow = _library_body(client, item["source_id"], item["revision"], "user")
-            output.append(_workflow_item(item, workflow))
+            add_workflow(item, workflow)
     for project_id, chosen in projects.items():
         for summary, doc in _project_graphs(client, project_id):
             if chosen.get(summary["source_id"]) == summary:
                 item = chosen.pop(summary["source_id"])
-                output.append(_workflow_item(item, _portable(doc)))
+                add_workflow(item, _portable(doc))
         if chosen:
             raise ValueError("A project changed. Select its workflows again.")
     return output
@@ -260,8 +278,8 @@ def _identifiers(value, known: dict) -> Iterator[dict]:
         key = value.get("key")
         # A partial identifier is meaningful only when its key names a known model.
         if isinstance(key, str) and (
-            all(isinstance(value.get(field), str) for field in MODEL_FIELDS)
-            or (key in known and value.keys() <= {*MODEL_FIELDS, "submodel_type"})
+            all(isinstance(value.get(field), str) for field in transfer_archive.MODEL_IDENTIFIER_FIELDS)
+            or (key in known and value.keys() <= {*transfer_archive.MODEL_IDENTIFIER_FIELDS, "submodel_type"})
         ):
             yield value
         else:
@@ -269,8 +287,48 @@ def _identifiers(value, known: dict) -> Iterator[dict]:
                 yield from _identifiers(child, known)
 
 
+def _connected_inputs(workflow: dict) -> set[tuple[str, str]]:
+    # Only an invocation can supply a value. Consume each outgoing edge once, even in connector cycles.
+    if not workflow["edges"]:
+        return set()
+    kinds = {node["id"]: node["type"] for node in workflow["nodes"]}
+    outgoing = defaultdict(list)
+    for edge in workflow["edges"]:
+        if edge.get("type") == "default":
+            outgoing[edge["source"]].append(edge)
+    pending = [source for source in outgoing if kinds.get(source) == "invocation"]
+    connected = set()
+    while pending:
+        source = pending.pop()
+        for edge in outgoing.pop(source, ()):
+            if kinds[source] == "connector" and edge.get("sourceHandle") != "out":
+                continue
+            target, handle = edge["target"], edge.get("targetHandle")
+            if kinds.get(target) == "connector":
+                if handle == "in" and isinstance(edge.get("sourceHandle"), str):
+                    pending.append(target)
+            elif isinstance(handle, str):
+                connected.add((target, handle))
+    return connected
+
+
+def _is_workflow_input(data: dict, name: str) -> bool:
+    if data.get("type") != "call_saved_workflow":
+        return False
+    if name == "workflow_id":
+        return True
+    prefix = "saved_workflow_input::"
+    child, _, field = name.removeprefix(prefix).rpartition("::")
+    templates = data.get("dynamicInputTemplates")
+    if name.startswith(prefix) and child and field == "workflow_id" and isinstance(templates, dict):
+        match templates.get(name):
+            case {"type": {"name": "SavedWorkflowField"}}:
+                return True
+    return False
+
+
 def _dependencies(workflow: dict, known: dict | None = None) -> tuple[list[dict], list[dict]]:
-    connected = {(edge["target"], edge.get("targetHandle")) for edge in workflow["edges"]}
+    connected = _connected_inputs(workflow)
     references, calls = [], []
     for node in workflow["nodes"]:
         if node["type"] != "invocation":
@@ -282,7 +340,7 @@ def _dependencies(workflow: dict, known: dict | None = None) -> tuple[list[dict]
             if not isinstance(field, dict):
                 raise ValueError("Invalid workflow input.")
             value = field.get("value")
-            if data.get("type") == "call_saved_workflow" and name == "workflow_id":
+            if _is_workflow_input(data, name):
                 if isinstance(value, str) and value:
                     calls.append(field)
             elif known is not None:
@@ -294,13 +352,16 @@ def _signature(model: dict) -> tuple:
     return model.get("hash"), model.get("base"), model.get("type")
 
 
+def _model_types(model: dict) -> set[str]:
+    return {model["type"], *(role["type"] for role in model.get("roles", []))}
+
+
 def _index_models(models) -> dict:
-    by_hash = defaultdict(list)
+    by_hash = defaultdict(dict)
     for model in models:
         if model["hash"]:
-            by_hash[_signature(model)].append(model)
-            for role in model.get("roles", []):
-                by_hash[model["hash"], model["base"], role["type"]].append(model)
+            for model_type in _model_types(model):
+                by_hash[model["hash"], model["base"], model_type][model["key"]] = model
     return by_hash
 
 
@@ -333,7 +394,7 @@ def related_items(
     seen = {w["source_id"] for w in prepared if w["kind"] == "workflow"}
     pending, found = {}, set()
     extra = []
-    remaining = MAX_NESTED_BYTES
+    workflow_bytes = 0
 
     def visit(workflow: dict) -> None:
         refs, calls = _dependencies(workflow, models if include_models else None)
@@ -349,14 +410,13 @@ def related_items(
         for ref in refs:
             model = models.get(ref["key"])
             if model is None:
-                candidates = by_hash.get(_signature(ref), ())
-                model = candidates[0] if len(candidates) == 1 else None
+                candidates = by_hash.get(_signature(ref), {})
+                model = next(iter(candidates.values())) if len(candidates) == 1 else None
             if (
                 model is None
                 or ref.get("hash", model["hash"]) != model["hash"]
                 or ref.get("base", model["base"]) != model["base"]
-                or ref.get("type", model["type"])
-                not in {model["type"], *(role["type"] for role in model.get("roles", []))}
+                or ref.get("type", model["type"]) not in _model_types(model)
             ):
                 report(f"Cannot uniquely match model {ref.get('name', ref['key'])} in {workflow['name']}.")
             else:
@@ -367,6 +427,9 @@ def related_items(
     for item in prepared:
         if item["kind"] == "workflow":
             visit(item["workflow"])
+            # Model key repairs can change the encoded size after the manual selection was checked.
+            workflow_bytes += len(transfer_archive.encode_json(item["workflow"]))
+            transfer_archive.check_workflow_bytes(workflow_bytes)
     defaults = None
     for _ in range(MAX_CALLED_WORKFLOWS):
         if not pending:
@@ -384,10 +447,16 @@ def related_items(
             workflow = _library_body(client, wid, summary["revision"], "default" if bundled else "user")
             visit(workflow)
             if include_workflows and not bundled:
-                remaining -= len(json.dumps(workflow, ensure_ascii=False, separators=(",", ":")).encode())
-                if remaining < 0:
-                    report("Stopped adding called workflows at the 32 MiB limit. Some dependencies may be missing.")
-                    break
+                workflow_bytes += len(transfer_archive.encode_json(workflow))
+                if workflow_bytes > transfer_archive.MAX_WORKFLOW_BYTES:
+                    report(
+                        f"Stopped adding called workflows at the {transfer_archive.WORKFLOW_LIMIT} limit. "
+                        "Some dependencies may be missing."
+                    )
+                    if not include_models:
+                        break
+                    include_workflows = False
+                    continue
                 extra.append(_workflow_item(summary, workflow))
             else:
                 report(
@@ -410,7 +479,11 @@ def _check_model(source: dict, actual: dict) -> None:
     expected, found = source["hash"], actual["hash"]
     # Invoke's hash setting can differ across installations. A random hash is a per-registration ID.
     comparable = not expected.startswith("random:") and expected.partition(":")[0] == found.partition(":")[0]
-    if actual["base"] != source["base"] or actual["type"] != source["type"] or (comparable and expected != found):
+    if (
+        actual["base"] != source["base"]
+        or source["type"] not in _model_types(actual)
+        or (comparable and expected != found)
+    ):
         raise ValueError(f"Model identity conflict for {source['name']}. Check the installed model in Invoke.")
 
 
@@ -430,13 +503,20 @@ def _plan_models(client: Client, selected: dict, references: list[dict], plan: I
         matches = by_hash[_signature(model)]
         if len(matches) > 1:
             raise ValueError(f"Multiple installed models match {model['name']}. Resolve the ambiguity in Invoke.")
-        return matches[0] if matches else None
+        return next(iter(matches.values()), None)
+
+    # A previous transfer may have been rehashed by Invoke. Index its source signature before
+    # resolving any same-content aliases, whose filenames (and thus transfer IDs) can differ.
+    transfers = []
+    for model in selected.values():
+        key = str(uuid5(NAMESPACE_URL, "invoke-transfer:model:" + json.dumps(model["files"], sort_keys=True)))
+        transfers.append((model, key))
+        if key in existing and key not in missing:
+            by_hash[_signature(model)][key] = existing[key]
 
     names = {(m["name"].casefold(), m["base"], m["type"]) for m in existing.values()}
     destinations = {}
-    for model in selected.values():
-        # Stable across retries, including when the two installations use different hashing algorithms.
-        key = str(uuid5(NAMESPACE_URL, "invoke-transfer:model:" + json.dumps(model["files"], sort_keys=True)))
+    for model, key in transfers:
         target = existing.get(key) or by_signature(model)
         if target:
             if target["key"] in missing:
@@ -452,7 +532,7 @@ def _plan_models(client: Client, selected: dict, references: list[dict], plan: I
             target = {**model, "key": key}
             plan.installs.append((model, key))
             existing[key] = target
-            by_hash[_signature(model)].append(target)
+            by_hash[_signature(model)][key] = target
         destinations[model["key"]] = target
 
     for ref in references:
@@ -531,7 +611,8 @@ def _install(client: Client, model: dict, key: str) -> dict:
     deadline = time.monotonic() + INSTALL_TIMEOUT
     job = None
     try:
-        job = client.post(MODELS + "install?" + query, {"key": key, "name": model["name"]})
+        config = {"key": key, "name": model["name"], "base": model["base"], "type": model["type"]}
+        job = client.post(MODELS + "install?" + query, config)
         while True:
             if Path(job["local_path"]) != path:
                 raise RuntimeError("The installer job changed.")

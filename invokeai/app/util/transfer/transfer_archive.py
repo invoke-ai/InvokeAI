@@ -16,9 +16,12 @@ from zipfile import ZIP_STORED, ZipFile
 _FORMAT = "invoke-transfer/1"
 _MAX_MEMBERS = 10000
 _MAX_METADATA = 4 << 20
-_MAX_WORKFLOWS = 32 << 20
+MAX_WORKFLOW_BYTES = 32 << 20
+WORKFLOW_LIMIT = f"{MAX_WORKFLOW_BYTES >> 20} MiB"
 WEIGHT_SUFFIXES = (".safetensors", ".gguf")
-_MODEL_FIELDS = ("kind", "name", "key", "hash", "base", "type")
+WORKFLOW_FIELDS = ("kind", "name", "origin", "source_id")
+MODEL_IDENTIFIER_FIELDS = ("name", "key", "hash", "base", "type")
+_MODEL_FIELDS = ("kind", *MODEL_IDENTIFIER_FIELDS)
 _SIDECARS = {
     "model_index.json",
     "modular_model_index.json",
@@ -109,8 +112,13 @@ def _model_files(path: Path, depth: int = 0) -> Iterator[Path]:
         raise ValueError(f"Unsupported model file {path.name!r}. Only safetensors and GGUF weights can be exported.")
 
 
-def _encode(data: dict) -> bytes:
+def encode_json(data: dict) -> bytes:
     return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def check_workflow_bytes(total: int) -> None:
+    if total > MAX_WORKFLOW_BYTES:
+        raise ValueError(f"Workflows exceed the {WORKFLOW_LIMIT} transfer limit")
 
 
 def write_archive(path: Path, items: list[dict], report: Callable[[str], None]) -> None:
@@ -124,11 +132,10 @@ def write_archive(path: Path, items: list[dict], report: Callable[[str], None]) 
             for index, item in enumerate(items):
                 report(f"Exporting {item['name']}")
                 if item["kind"] == "workflow":
-                    body = _encode(item["workflow"])
+                    body = encode_json(item["workflow"])
                     workflow_bytes += len(body)
-                    if workflow_bytes > _MAX_WORKFLOWS:
-                        raise ValueError("Workflows exceed the 32 MiB transfer limit")
-                    record = {key: item[key] for key in ("kind", "name", "origin", "source_id")}
+                    check_workflow_bytes(workflow_bytes)
+                    record = {key: item[key] for key in WORKFLOW_FIELDS}
                     record["sha256"] = hashlib.sha256(body).hexdigest()
                     archive.writestr(f"workflows/{index}.json", body)
                 else:
@@ -153,7 +160,7 @@ def write_archive(path: Path, items: list[dict], report: Callable[[str], None]) 
                                 raise ValueError(f"Model changed while exporting {source.name}")
                     record["files"] = files
                 records.append(record)
-            archive.writestr("manifest.json", _encode({"format": _FORMAT, "items": records}))
+            archive.writestr("manifest.json", encode_json({"format": _FORMAT, "items": records}))
         read_archive(path)  # Apply the same portability and metadata limits on both ends.
     except BaseException:
         if path.exists() and os.path.samestat(created, path.lstat()):
@@ -281,7 +288,7 @@ def _read(archive: ZipFile) -> list[dict]:
     if archive.getinfo("manifest.json").file_size > _MAX_METADATA:
         raise ValueError("ZIP manifest exceeds the 4 MiB limit")
     manifest = json.loads(archive.read("manifest.json"), object_pairs_hook=_object)
-    _encode(manifest)  # Reject non-finite numbers and malformed Unicode before any writes.
+    encode_json(manifest)  # Reject non-finite numbers and malformed Unicode before any writes.
     items = manifest["items"]
     if (
         manifest["format"] != _FORMAT
@@ -295,7 +302,7 @@ def _read(archive: ZipFile) -> list[dict]:
     for index, item in enumerate(items):
         if item["kind"] == "workflow":
             if (
-                set(item) != {"kind", "name", "origin", "source_id", "sha256"}
+                set(item) != {*WORKFLOW_FIELDS, "sha256"}
                 or not isinstance(item["origin"], str)
                 or not item["source_id"]
                 or item["source_id"].startswith("default_")
@@ -304,15 +311,14 @@ def _read(archive: ZipFile) -> list[dict]:
             member_name = f"workflows/{index}.json"
             expected.add(member_name)
             workflow_bytes += archive.getinfo(member_name).file_size
-            if workflow_bytes > _MAX_WORKFLOWS:
-                raise ValueError("Workflows exceed the 32 MiB transfer limit")
+            check_workflow_bytes(workflow_bytes)
             body = io.BytesIO()
             with archive.open(member_name) as member:
                 if _copy(member, body) != item["sha256"]:
                     raise ValueError("Workflow checksum mismatch")
             item["workflow"] = json.loads(body.getvalue(), object_pairs_hook=_object)
             _workflow(item["workflow"], item["name"])
-            _encode(item["workflow"])
+            encode_json(item["workflow"])
         elif item["kind"] == "model":
             if set(item) != {*_MODEL_FIELDS, "files"} or not all(
                 isinstance(item[k], str) and item[k] for k in _MODEL_FIELDS
