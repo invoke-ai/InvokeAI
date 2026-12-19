@@ -492,10 +492,37 @@ const applyLayerStackMutation = (
     return document;
   }
   stacks = removeNodes(moved, removeIds);
-  const index = indexStacks(stacks);
+  let index = indexStacks(stacks);
+  const configUpdates = mutation.configUpdates ?? [];
+  if (
+    new Set(configUpdates.map((update) => update.id)).size !== configUpdates.length ||
+    configUpdates.some(({ config, id }) => {
+      const node = index.byId.get(id)?.node;
+      return !node || isGroupNode(node) || node.type !== config.layerType;
+    })
+  ) {
+    return document;
+  }
+  if (configUpdates.length > 0) {
+    stacks = updateNodeValues(
+      stacks,
+      new Map(
+        configUpdates.map(({ config, id }): [string, (node: CanvasNodeContract) => CanvasNodeContract] => [
+          id,
+          (node) => patchLayerConfig(node, config),
+        ])
+      )
+    );
+    index = indexStacks(stacks);
+  }
   if (
     mutation.enabledUpdates.some((update) => !index.byId.has(update.id)) ||
     (mutation.lockedUpdates?.some((update) => !index.byId.has(update.id)) ?? false) ||
+    (mutation.hiddenUpdates?.some((update) => {
+      const entry = index.byId.get(update.id);
+      return !entry || !isHideableNode(index, entry.node);
+    }) ??
+      false) ||
     (mutation.selectedLayerId !== undefined &&
       mutation.selectedLayerId !== null &&
       !index.byId.has(mutation.selectedLayerId))
@@ -504,16 +531,23 @@ const applyLayerStackMutation = (
   }
   const enabledById = new Map(mutation.enabledUpdates.map((update) => [update.id, update.isEnabled]));
   const lockedById = new Map(mutation.lockedUpdates?.map((update) => [update.id, update.isLocked]) ?? []);
+  const hiddenById = new Map(mutation.hiddenUpdates?.map((update) => [update.id, update.isHidden]) ?? []);
   stacks = updateNodeValues(
     stacks,
     new Map(
-      [...new Set([...enabledById.keys(), ...lockedById.keys()])].map(
+      [...new Set([...enabledById.keys(), ...lockedById.keys(), ...hiddenById.keys()])].map(
         (id): [string, (node: CanvasNodeContract) => CanvasNodeContract] => [
           id,
           (node) => {
             const isEnabled = enabledById.get(id) ?? node.isEnabled;
             const isLocked = lockedById.get(id) ?? node.isLocked;
-            return isEnabled === node.isEnabled && isLocked === node.isLocked ? node : { ...node, isEnabled, isLocked };
+            const isHidden = hiddenById.get(id) ?? isNodeHidden(node);
+            if (isEnabled === node.isEnabled && isLocked === node.isLocked && isHidden === isNodeHidden(node)) {
+              return node;
+            }
+            // Absence is the one spelling of "not hidden", so an undo restores the exact node.
+            const { isHidden: _hidden, ...rest } = node as CanvasNodeContract & { isHidden?: boolean };
+            return { ...rest, isEnabled, isLocked, ...(isHidden ? { isHidden } : {}) } as CanvasNodeContract;
           },
         ]
       )

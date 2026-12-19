@@ -263,6 +263,9 @@ describe('feature public-interface registry', () => {
       checkDependency('features/generation/ui/CapabilitiesGate.tsx', '@features/models/architecturesStore')
     ).toEqual([]);
     expect(checkDependency('workbench/widgets/canvas/invoke.ts', '@features/generation/canvasGraph')).toEqual([]);
+    expect(
+      checkDependency('workbench/canvas-operations/recallControlLayers.ts', '@features/generation/controlValidation')
+    ).toEqual([]);
     expect(checkDependency('workbench/WorkbenchContext.tsx', '@features/intermediates/holdLease')).toEqual([]);
     expect(
       checkDependency('features/workflow/ui/fields/RecordPickerInput.tsx', '@features/generation/systemPrompts')

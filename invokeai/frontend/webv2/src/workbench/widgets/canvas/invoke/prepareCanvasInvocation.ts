@@ -11,6 +11,7 @@ import type { ComposeForGenerationOptions, ComposeForGenerationResult } from '@w
 import type { CanvasInputIssue, ControlLayerVerdict, RegionalLayerVerdict } from '@workbench/canvasGenerationInputs';
 import type { ControlModelMemory } from '@workbench/controlModelResolution';
 import type { ExpandedPositivePrompts, ResultDestination } from '@workbench/invocationContracts';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { CanvasCompositingSettings } from '@workbench/widgets/canvas/invoke/canvasCompositing';
 import type { WorkbenchCommands, WorkbenchNotificationCommands } from '@workbench/workbenchStore';
 
@@ -231,6 +232,8 @@ registerAccountOwnedResource({
 
 export interface PrepareCanvasInvocationArgs {
   projectId: string;
+  /** The submitting Workbench: only its engine composes the canvas, never another's released one for the project. */
+  liveEngines: LiveCanvasEngines;
   /** The resolved result destination (Canvas staging vs. a durable Gallery image). */
   destination: ResultDestination;
   generateValues: Record<string, unknown>;
@@ -257,7 +260,7 @@ export const prepareCanvasInvocation = async (args: PrepareCanvasInvocationArgs)
     return;
   }
 
-  const engine = getCanvasEngine(args.projectId);
+  const engine = getCanvasEngine(args.projectId, args.liveEngines);
   if (!engine) {
     recordFailure(args.commands.notifications, args.formatCanvasInvocationFailure, { kind: 'canvas_not_open' });
     return;

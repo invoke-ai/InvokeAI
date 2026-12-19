@@ -12,7 +12,12 @@ import {
   DEFAULT_CANVAS_COMPOSITING,
   readCanvasCompositingSettings,
 } from '@workbench/widgets/canvas/invoke/canvasCompositing';
-import { useActiveProjectId, useWidgetValuesSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
+import {
+  useActiveProjectId,
+  useWidgetValuesSelector,
+  useWorkbenchCommands,
+  useWorkbenchLiveCanvasEngines,
+} from '@workbench/WorkbenchContext';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -36,6 +41,7 @@ export const GenerateCanvasCompositingSection = () => {
   const { t } = useTranslation();
   const { widgets } = useWorkbenchCommands();
   const projectId = useActiveProjectId();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const values = useWidgetValuesSelector('canvas', (canvasValues) => canvasValues);
   const settings = useMemo(() => readCanvasCompositingSettings(values), [values]);
 
@@ -130,8 +136,8 @@ export const GenerateCanvasCompositingSection = () => {
   // The generate form outlives the canvas widget's engine lease, so the sampler peeks non-owningly at click time
   // instead of holding an engine alive.
   const handleSampleInfillColor = useCallback(
-    () => getCanvasEngine(projectId)?.tools.requestColorSample() ?? Promise.resolve(null),
-    [projectId]
+    () => getCanvasEngine(projectId, liveEngines)?.tools.requestColorSample() ?? Promise.resolve(null),
+    [liveEngines, projectId]
   );
 
   const opt = (key: string) => t(`widgets.generate.compositingOptions.${key}`);

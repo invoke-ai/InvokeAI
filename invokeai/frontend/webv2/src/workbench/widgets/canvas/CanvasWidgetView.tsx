@@ -30,6 +30,7 @@ import {
   useActiveProjectSelector,
   useWidgetValuesSelector,
   useWorkbenchCommands,
+  useWorkbenchLiveCanvasEngines,
   useWorkbenchQueries,
   useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
@@ -161,6 +162,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const { canvas: canvasCommands, notifications } = useWorkbenchCommands();
   const canvasDispatch = useCanvasProjectMutationDispatch();
   const queries = useWorkbenchQueries();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const engine = useCanvasEngine();
   const projectId = useActiveProjectId();
   const operation = useCanvasOperation(engine);
@@ -256,6 +258,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
             canvas: canvasCommands,
             destination,
             files: images,
+            liveEngines,
             notifications,
             queries,
             queryClient,
@@ -264,7 +267,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         runFailedMessage: t('widgets.canvas.import.failed'),
       });
     },
-    [canvasCommands, notifications, queries, queryClient, startDroppedFileUpload, t]
+    [canvasCommands, liveEngines, notifications, queries, queryClient, startDroppedFileUpload, t]
   );
   const openSurfaceContextMenu = useCallback(
     (surface: HTMLDivElement, clientX: number, clientY: number, keyboard: boolean) => {

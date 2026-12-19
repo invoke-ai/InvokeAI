@@ -1,4 +1,5 @@
 import type { WorkbenchNotificationAction, WorkbenchNotificationKind } from '@workbench/projectContracts';
+import type { WorkbenchCommands } from '@workbench/workbenchStore';
 
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { ACTION_TOAST_DURATION_MS, createActionToast, toaster } from '@platform/ui/toaster';
@@ -69,71 +70,74 @@ const notificationToastType: Record<WorkbenchNotificationKind, 'error' | 'info' 
   success: 'success',
 };
 
+/** `useNotify` outside React: records into `commands`' workbench when given, global toasts otherwise. */
+export const createNotify = (commands: Pick<WorkbenchCommands, 'notifications'> | null): Notify => {
+  const record =
+    (kind: WorkbenchNotificationKind) =>
+    (title: string, message?: string, options: NotifyOptions = {}): void => {
+      if (commands) {
+        commands.notifications.add({ ...options, kind, message, title });
+      } else if (options.persistent) {
+        createActionToast({
+          actions: [],
+          description: message,
+          duration: Number.POSITIVE_INFINITY,
+          signal: captureAccountScope().signal,
+          title,
+          type: notificationToastType[kind],
+        });
+      } else {
+        toaster.create({ description: message, title, type: notificationToastType[kind] });
+      }
+    };
+
+  const undoable = (
+    title: string,
+    { holdsActions = [], message, onUndo, projectId, supersedes, transient, undoLabel }: UndoableNotice
+  ): void => {
+    const undoId = registerNotificationUndo(onUndo, supersedes);
+
+    if (commands && !transient) {
+      // The center keeps the notice as data; the closure waits in the registry while the record is listed.
+      commands.notifications.add({
+        actions: [
+          { kind: 'undo', undoId, ...(projectId ? { projectId } : {}), ...(undoLabel ? { label: undoLabel } : {}) },
+        ],
+        kind: 'success',
+        message,
+        title,
+      });
+      return;
+    }
+
+    const withdrawal = getNotificationUndoWithdrawal(undoId);
+
+    createActionToast({
+      // Read at call time: only this path needs a translation, and the hook must not suspend or change identity.
+      actions: [{ label: undoLabel ?? i18next.t('common.undo'), onClick: () => runNotificationUndo(undoId) }],
+      description: message,
+      duration: ACTION_TOAST_DURATION_MS,
+      // Without a center record this toast is the only way to Undo.
+      essential: true,
+      onStatusChange: ({ status }) => {
+        if (status === 'unmounted') {
+          releaseNotificationUndo(undoId);
+          releaseNotificationActions(holdsActions);
+        }
+      },
+      signal: withdrawal ? AbortSignal.any([captureAccountScope().signal, withdrawal]) : captureAccountScope().signal,
+      title,
+      type: 'success',
+    });
+    holdNotificationUndo(undoId);
+    holdNotificationActions(holdsActions);
+  };
+
+  return { error: record('error'), info: record('info'), success: record('success'), undoable };
+};
+
 export const useNotify = (): Notify => {
   const commands = useOptionalWorkbenchCommands();
 
-  return useMemo(() => {
-    const record =
-      (kind: WorkbenchNotificationKind) =>
-      (title: string, message?: string, options: NotifyOptions = {}): void => {
-        if (commands) {
-          commands.notifications.add({ ...options, kind, message, title });
-        } else if (options.persistent) {
-          createActionToast({
-            actions: [],
-            description: message,
-            duration: Number.POSITIVE_INFINITY,
-            signal: captureAccountScope().signal,
-            title,
-            type: notificationToastType[kind],
-          });
-        } else {
-          toaster.create({ description: message, title, type: notificationToastType[kind] });
-        }
-      };
-
-    const undoable = (
-      title: string,
-      { holdsActions = [], message, onUndo, projectId, supersedes, transient, undoLabel }: UndoableNotice
-    ): void => {
-      const undoId = registerNotificationUndo(onUndo, supersedes);
-
-      if (commands && !transient) {
-        // The center keeps the notice as data; the closure waits in the registry while the record is listed.
-        commands.notifications.add({
-          actions: [
-            { kind: 'undo', undoId, ...(projectId ? { projectId } : {}), ...(undoLabel ? { label: undoLabel } : {}) },
-          ],
-          kind: 'success',
-          message,
-          title,
-        });
-        return;
-      }
-
-      const withdrawal = getNotificationUndoWithdrawal(undoId);
-
-      createActionToast({
-        // Read at call time: only this path needs a translation, and the hook must not suspend or change identity.
-        actions: [{ label: undoLabel ?? i18next.t('common.undo'), onClick: () => runNotificationUndo(undoId) }],
-        description: message,
-        duration: ACTION_TOAST_DURATION_MS,
-        // Without a center record this toast is the only way to Undo.
-        essential: true,
-        onStatusChange: ({ status }) => {
-          if (status === 'unmounted') {
-            releaseNotificationUndo(undoId);
-            releaseNotificationActions(holdsActions);
-          }
-        },
-        signal: withdrawal ? AbortSignal.any([captureAccountScope().signal, withdrawal]) : captureAccountScope().signal,
-        title,
-        type: 'success',
-      });
-      holdNotificationUndo(undoId);
-      holdNotificationActions(holdsActions);
-    };
-
-    return { error: record('error'), info: record('info'), success: record('success'), undoable };
-  }, [commands]);
+  return useMemo(() => createNotify(commands), [commands]);
 };

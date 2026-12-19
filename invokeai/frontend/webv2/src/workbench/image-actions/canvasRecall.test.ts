@@ -16,9 +16,14 @@ import {
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { QueryClient } from '@tanstack/react-query';
+import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
 import * as CanvasOperations from '@workbench/canvas-operations/api';
+import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
+import { getOrCreateEngine, releaseEngine } from '@workbench/canvas-operations/engineRegistry';
 import { recordCanvasMetadata } from '@workbench/canvas-operations/saveCanvasToGallery';
 import { createEmptyCanvasDocument } from '@workbench/canvasMigration';
+import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
+import { createLiveCanvasEngines, type LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { DEFAULT_CANVAS_COMPOSITING } from '@workbench/widgets/canvas/invoke/canvasCompositing';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
@@ -130,9 +135,31 @@ const largeRecord = () => {
   }));
   return recordCanvasMetadata(document, { settings: { strength: 0.35 } });
 };
-const targetFor = (store: ReturnType<typeof createWorkbenchStore>) => {
+const targetFor = (store: ReturnType<typeof createWorkbenchStore>, liveEngines = createLiveCanvasEngines()) => {
   const projectId = store.queries.getSnapshot().activeProject.id;
-  return { commands: store.commands, projectId, getProject: () => store.queries.getProject(projectId) ?? null };
+  return {
+    commands: store.commands,
+    liveEngines,
+    projectId,
+    getProject: () => store.queries.getProject(projectId) ?? null,
+  };
+};
+
+/** Mounts `store`'s Canvas in the Workbench `liveEngines` belongs to: an engine writing to that store. */
+const mountCanvas = (store: ReturnType<typeof createWorkbenchStore>, liveEngines: LiveCanvasEngines) => {
+  const projectId = store.queries.getSnapshot().activeProject.id;
+  return getOrCreateEngine(
+    projectId,
+    {
+      backend: createTestStubRasterBackend(),
+      ensureProjectOnServer: () => Promise.resolve(),
+      imageResolver: () => Promise.resolve(new Blob()),
+      liveEngines,
+      mutationPort: createCanvasProjectMutationPort(store, projectId),
+      reportError: () => undefined,
+    },
+    createCanvasEngine
+  );
 };
 
 seedArchitectureCapabilities();
@@ -670,6 +697,73 @@ describe('canvas record to recall', () => {
     expect(target.getProject()!.canvas.document).toBe(beforeMalformed);
   });
 
+  it('commits a parameter recall to the current Workbench only, never to an engine another Workbench released for the project', async () => {
+    const previous = createWorkbenchStore();
+    const projectId = previous.queries.getSnapshot().activeProject.id;
+    const released = mountCanvas(previous, createLiveCanvasEngines());
+    // Its Canvas closed; the engine lingers in the release grace period while the project opens elsewhere.
+    releaseEngine(projectId);
+    const store = createWorkbenchStore(previous.getState());
+    const target = targetFor(store);
+    expect(target.projectId).toBe(projectId);
+    const previousProject = previous.queries.getProject(projectId);
+    const execute = (parameters: Record<string, unknown>) =>
+      executeRecallParameters({
+        commands: store.commands,
+        canvasTarget: target,
+        getGenerateValues: () => ({ modelKey: main.key }),
+        models,
+        owner: captureAccountScope(),
+        parameters,
+        projectId,
+        t,
+      });
+    const control = {
+      model_key: controlModel.key,
+      image: { image_name: 'original.png', width: 640, height: 480 },
+      processed_image: { image_name: 'map.png', width: 640, height: 480 },
+      weight: 0.6,
+    };
+
+    expect(await execute({ append: true, control_layers: [control] })).toBe(true);
+    const [appended] = target.getProject()!.canvas.document.stacks.control;
+    expect(appended).toMatchObject({ adapter: { weight: 0.6 }, source });
+    expect(await execute({ control_layers: [control, { ...control, weight: 0.8 }] })).toBe(true);
+    expect(target.getProject()!.canvas.document.stacks.control).toMatchObject([
+      { adapter: { weight: 0.6 } },
+      { adapter: { weight: 0.8 } },
+    ]);
+    expect(target.getProject()!.canvas.snapshots).toHaveLength(1);
+
+    expect(previous.queries.getProject(projectId)).toBe(previousProject);
+    expect(released.history.getEntries().past).toEqual([]);
+    accountLifecycle.invalidate();
+  });
+  it('refuses to replace the canvas over an open text draft, keeping it and saving no restore point', async () => {
+    const store = createWorkbenchStore();
+    const liveEngines = createLiveCanvasEngines();
+    const engine = mountCanvas(store, liveEngines);
+    const target = targetFor(store, liveEngines);
+    engine.tools.setTool('text');
+    engine.layers.openTextCreate({ x: 10, y: 20 });
+    const before = target.getProject()!.canvas.document;
+    const plan = await prepareCanvasRecall({
+      metadata: { canvas_v3_metadata: record() },
+      model: main,
+      models,
+      owner: captureAccountScope(),
+    });
+    expect(plan.document).not.toBeNull();
+
+    // The record's denoise strength still applies; only the canvas replacement is refused.
+    commitCanvasRecall({ plan, target, expectedDocument: before, restorePointName: 'Before recall' });
+
+    expect(plan.problems).toContain('canvas-busy');
+    expect(engine.interaction.get('textEditSession')).toMatchObject({ mode: 'create' });
+    expect(target.getProject()!.canvas.document).toBe(before);
+    expect(target.getProject()!.canvas.snapshots).toEqual([]);
+    accountLifecycle.invalidate();
+  });
   it('reads legacy image-backed controls, rasters and masks without treating the legacy empty record as Clear Canvas', async () => {
     const legacyBase = {
       id: 'old',

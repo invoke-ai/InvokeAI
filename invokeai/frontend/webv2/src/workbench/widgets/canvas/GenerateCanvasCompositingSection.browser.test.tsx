@@ -15,9 +15,11 @@ const canvas = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async () => {
   const { useSyncExternalStore } = await import('react');
   return {
+    useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
     useActiveProjectId: () => 'project-1',
     useWidgetValuesSelector: <Selected,>(_typeId: string, selector: (values: Record<string, unknown>) => Selected) =>
       useSyncExternalStore(canvas.values.subscribe, () => selector(canvas.values.getSnapshot())),

@@ -15,6 +15,9 @@ import {
   resolveFilterOutputRect,
 } from '@workbench/canvas-operations/layerFilterRunner';
 
+/** Detection graphs a coordinator or an external recall runs at once. */
+export const CONTROL_DETECTION_MAX_CONCURRENT = 2;
+
 /**
  * An expected detection failure with its typed code; `detail` is raw backend or engine text, never copy. Aborts
  * propagate as `AbortError` instead.

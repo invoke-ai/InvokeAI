@@ -109,6 +109,10 @@ export class PixelEditController {
     return this.open !== null && !this.open.publishing && layerIds.includes(this.open.layerId);
   }
 
+  isOpen(): boolean {
+    return this.open !== null && !this.open.publishing;
+  }
+
   /** Replays a whole-layer snapshot; throws, leaving the layer unchanged, when the document refuses it. */
   private applySnapshot: LayerPixelSnapshotApply = (snapshot) => {
     const o = this.options;

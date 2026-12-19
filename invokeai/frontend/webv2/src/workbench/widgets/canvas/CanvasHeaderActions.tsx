@@ -20,7 +20,12 @@ import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { useShortcutBinding } from '@workbench/hotkeys/useShortcutBinding';
 import { useNotify } from '@workbench/useNotify';
 import { getProjectWidgetValues } from '@workbench/widgetState';
-import { useActiveProjectId, useActiveProjectSelector, useWidgetValuesSelector } from '@workbench/WorkbenchContext';
+import {
+  useActiveProjectId,
+  useActiveProjectSelector,
+  useWidgetValuesSelector,
+  useWorkbenchLiveCanvasEngines,
+} from '@workbench/WorkbenchContext';
 import {
   BugIcon,
   ChevronDownIcon,
@@ -556,7 +561,7 @@ const SaveMenuItems = ({
 /** Diagnostics use an existing engine; opening settings must never acquire a canvas engine lease. */
 export const CanvasSettingsActions = (_props: WidgetViewProps) => {
   const projectId = useActiveProjectId();
-  const engine = getCanvasEngine(projectId);
+  const engine = getCanvasEngine(projectId, useWorkbenchLiveCanvasEngines());
   return engine ? <CanvasSettingsActionsInner engine={engine} /> : null;
 };
 

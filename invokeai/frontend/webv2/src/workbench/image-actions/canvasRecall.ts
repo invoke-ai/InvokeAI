@@ -3,6 +3,7 @@ import type { GenerateModelConfig, ComponentModelConfig } from '@features/genera
 import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { CanvasDocumentContractV3, CanvasLayerContract, CanvasNodeContract } from '@workbench/canvas-engine/api';
 import type { Project } from '@workbench/projectContracts';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { WorkbenchCommands } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
@@ -32,6 +33,8 @@ export interface CanvasRecallTarget {
   commands: Pick<WorkbenchCommands, 'canvas' | 'widgets'>;
   /** Null when the originating project is closed or no longer active. */
   getProject(): Project | null;
+  /** The Workbench whose canvas engine the recall goes through; another Workbench's released one writes elsewhere. */
+  liveEngines: LiveCanvasEngines;
   projectId: string;
 }
 
@@ -591,7 +594,9 @@ export const settleCanvasRecall = async (
     return;
   }
   try {
-    await getCanvasEngine(target.projectId)?.lifecycle.flushPendingUploads({ waitForHeldPixels: false });
+    await getCanvasEngine(target.projectId, target.liveEngines)?.lifecycle.flushPendingUploads({
+      waitForHeldPixels: false,
+    });
     assertAccountScopeCurrent(owner);
   } catch (error) {
     assertAccountScopeCurrent(owner);

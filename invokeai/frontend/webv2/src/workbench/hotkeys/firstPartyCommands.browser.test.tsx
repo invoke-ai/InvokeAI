@@ -53,6 +53,7 @@ vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
   getGalleryImageMetadata: recallFixtures.metadata,
   getGalleryVideoMetadata: recallFixtures.videoMetadata,
 }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => {
   const getProject = () => ({
     id: 'project-1',
@@ -65,6 +66,7 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => {
   return {
     ...(await importOriginal<Record<string, unknown>>()),
     useWorkbenchCommands: () => workbench.commands,
+    useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
     useWorkbenchExtensions: () => ({
       commands: {
         register: ({ handler, id }: { handler: () => unknown; id: string }) => {

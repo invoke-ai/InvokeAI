@@ -40,6 +40,7 @@ import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invok
 import {
   useActiveProjectSelector,
   useWorkbenchCommands,
+  useWorkbenchLiveCanvasEngines,
   useWorkbenchQueries,
   useWorkbenchSelector,
   useWorkbenchSubscription,
@@ -146,6 +147,7 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
   const placedTypeIds = useActiveProjectSelector(getPlacedWidgetTypeIds, areTypeIdSetsEqual);
   const commands = useWorkbenchCommands();
   const queries = useWorkbenchQueries();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const backendConnectionStatus = useWorkbenchSelector((snapshot) => snapshot.backendConnection.status);
   const models = useModelsSelector((snapshot) => snapshot.models);
   const modelsStatus = useModelsSelector((snapshot) => snapshot.status);
@@ -272,9 +274,10 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
         formatCanvasInvocationFailure: (failure) => describeCanvasInvocationFailure(t, failure),
         formatUpscaleMetadataFailure: (name) => t('widgets.gallery.itemActions.upscale.metadataFailed', { name }),
         getModels: () => availabilityModels,
+        liveEngines,
         queries,
       }),
-    [availabilityModels, commands, queries, sourceId, t]
+    [availabilityModels, commands, liveEngines, queries, sourceId, t]
   );
 
   return {

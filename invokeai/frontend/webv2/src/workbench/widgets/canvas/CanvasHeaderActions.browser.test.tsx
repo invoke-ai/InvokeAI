@@ -36,8 +36,10 @@ const harness = vi.hoisted(() => ({
 }));
 const activeProject = () => harness.store!.getState().projects[0]!;
 
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectId: () => activeProject().id,
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(activeProject()),
   useWidgetValuesSelector: (widgetId: string, selector: (values: Record<string, unknown>) => unknown) =>

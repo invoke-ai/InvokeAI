@@ -15,8 +15,10 @@ const harness = vi.hoisted(() => ({
   store: null as ReturnType<typeof createWorkbenchStore> | null,
 }));
 
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectId: () => harness.store!.getState().activeProjectId,
   useOptionalWorkbenchCommands: () => harness.store!.commands,
   useWorkbenchCommands: () => harness.store!.commands,
