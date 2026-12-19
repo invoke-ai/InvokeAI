@@ -1,10 +1,13 @@
 ---
 title: Editing video on the Timeline
 description: An introduction to the Video editor — opening it with the Video Edit layout, the parts of the Timeline, and a first edit from importing a video to generating a region and rendering the sequence.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 ---
 
 import { Steps } from '@astrojs/starlight/components';
+import Annotated from '@components/annotated/Annotated.astro';
+import Callout from '@components/annotated/Callout.astro';
+import timeline from '../assets/video-editor-timeline.webp';
 
 The **Video editor** is where you assemble videos into one sequence on a **Timeline**. Trim, split and arrange clips on video and audio tracks, blend them with transitions, and let a video model fill in what is missing: new shots, continuations of a clip, the frames between two clips, a fresh soundtrack, or a stretch of a clip you want done again. When the sequence is ready, render it to the Gallery as one video.
 
@@ -14,14 +17,18 @@ This page introduces the editor and walks through a first edit. The [Video edito
 
 ## The parts of the Timeline
 
-From top to bottom:
-
-- **The monitor** shows the sequence at the playhead, letterboxed to its format, with buttons to play, pause, step a frame and go to the start or the end. Drag the divider under it to make it taller or shorter.
-- **The inspector**, beside the monitor, edits what is selected: a clip's gain and fades, a transition's type and duration, or a region's start and end.
-- **The toolbar** shows the sequence's size and frame rate and holds the **Select**, **Split** and **Range** tools, the **Add element** menu, **Snap**, **Linked selection**, **Clip frames**, **Loop playback**, **Inspector**, undo and redo, zoom, and **Render sequence**.
-- **The ruler and playhead.** Click the ruler or an empty part of a track to move the playhead there. In to out is drawn in orange on the ruler and down across all the tracks.
-- **Tracks and track headers.** Video and audio tracks hold clips and generation regions; a video track higher up shows over the ones below it. Each header can collapse, hide, mute, solo or lock its track, and its grip reorders tracks.
-- **The strip of takes** below the tracks lists the takes generated for the selected region, as the Canvas's staging area does for images.
+<Annotated src={timeline} alt="The Video Edit layout: the Video panel editing a selected generation region, and the Timeline with its monitor, inspector, toolbar, ruler, a video and an audio track, and the strip of takes.">
+  <Callout x={15.6} y={45.4} label="Video panel">While a generation region is selected, the **Video** panel edits that region's model, prompt and settings, under a notice naming the region; **Stop editing** gives the panel its own settings back.</Callout>
+  <Callout x={71.9} y={30.3} label="Monitor">Shows the sequence at the playhead, letterboxed to its format, with buttons to play, pause, step a frame and go to the start or the end. Drag the divider under it to make it taller or shorter.</Callout>
+  <Callout x={88.6} y={28.3} label="Inspector">Edits what is selected: a clip's gain and fades, a transition's type and duration, or a region's start and end.</Callout>
+  <Callout x={65.7} y={53.8} labelSide="top" label="Toolbar">Shows the sequence's size and frame rate and holds the **Select**, **Split** and **Range** tools, the **Add element** menu, **Snap**, **Linked selection**, **Clip frames**, **Loop playback**, **Inspector**, undo and redo, zoom, and **Render sequence**.</Callout>
+  <Callout x={53.2} y={58.7} label="Ruler">Click the ruler or an empty part of a track to move the playhead there. In to out is drawn in orange on the ruler and down across all the tracks.</Callout>
+  <Callout x={44.6} y={83.8} label="Playhead">The dashed line marks the frame the monitor shows.</Callout>
+  <Callout x={34.4} y={66.7} label="Track headers">Each header can collapse, hide, mute, solo or lock its track, and its grip reorders tracks.</Callout>
+  <Callout x={65.2} y={78.2} label="Tracks">Video and audio tracks hold clips and generation regions; a video track higher up shows over the ones below it. A clip's sound sits on the audio track below its picture, linked to it, and a transition's chip sits where two clips overlap.</Callout>
+  <Callout x={81.1} y={71.8} label="Generation region">A part of the sequence a video model fills in, with a sparkle before its name and a dashed purple outline; stripes mark the frames with no accepted take yet.</Callout>
+  <Callout x={77.7} y={93.5} labelSide="left" label="Strip of takes">Lists the takes generated for the selected region, as the Canvas's staging area does for images, with **Generate a video take**, **Play take**, **Accept**, **Discard** and **Discard all**.</Callout>
+</Annotated>
 
 ## A first edit
 
