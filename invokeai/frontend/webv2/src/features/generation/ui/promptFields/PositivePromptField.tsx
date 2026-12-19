@@ -170,18 +170,14 @@ export const PositivePromptField = ({
     selectedModel,
   });
 
-  const insertTrigger = useCallback(
-    (trigger: string) => {
-      insertPromptText({
-        onChange: commitPromptChange,
-        textarea: textareaRef.current,
-        text: trigger,
-        value: draftValue,
-      });
+  // Inserts read the draft as of the latest edit, so the actions row holds its memo between keystrokes.
+  const insertTextAtCaret = useCallback(
+    (text: string) => {
+      insertPromptText({ onChange: commitPromptChange, textarea: textareaRef.current, text, value: readDraftValue() });
     },
-    [commitPromptChange, draftValue]
+    [commitPromptChange, readDraftValue]
   );
-  const triggerPicker = usePromptTriggerPicker({ insert: insertTrigger });
+  const triggerPicker = usePromptTriggerPicker({ insert: insertTextAtCaret });
 
   const handlePromptKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -213,13 +209,6 @@ export const PositivePromptField = ({
     [focusOwner]
   );
 
-  const insertTextAtCaret = useCallback(
-    (text: string) => {
-      insertPromptText({ onChange: commitPromptChange, textarea: textareaRef.current, text, value: draftValue });
-    },
-    [commitPromptChange, draftValue]
-  );
-
   // Merge against the live draft so expansion counts do not lag behind debounce.
   const effectivePositivePrompt = useMemo(
     () => getEffectivePositivePrompt(draftValue, promptTemplate),
@@ -235,8 +224,8 @@ export const PositivePromptField = ({
     [flushDraftValue, onFlattenPromptTemplate, writePrompt]
   );
   const mergePromptTemplate = useCallback(
-    () => flattenPromptTemplate(effectivePositivePrompt),
-    [effectivePositivePrompt, flattenPromptTemplate]
+    () => flattenPromptTemplate(getEffectivePositivePrompt(readDraftValue(), promptTemplate)),
+    [flattenPromptTemplate, promptTemplate, readDraftValue]
   );
   const expansion = useDynamicPrompts(effectivePositivePrompt, dynamicPrompts);
 
@@ -261,6 +250,8 @@ export const PositivePromptField = ({
     ]
   );
 
+  const hasPositivePrompt = draftValue.trim() !== '';
+  const { isOpen: isTriggerPickerOpen, open: openTriggerPicker } = triggerPicker;
   const labelEnd = useMemo(
     () => (
       <PositivePromptActions
@@ -270,30 +261,32 @@ export const PositivePromptField = ({
         dynamicPrompts={dynamicPrompts}
         expandPromptSuggestion={expandPromptSuggestion}
         expansion={expansion}
-        isPromptTriggerPickerOpen={triggerPicker.isOpen}
+        hasPositivePrompt={hasPositivePrompt}
+        isPromptTriggerPickerOpen={isTriggerPickerOpen}
         showSyntaxHighlighting={showSyntaxHighlighting}
         onInsertText={insertTextAtCaret}
         loras={loras}
-        positivePrompt={draftValue}
         promptEditor={promptEditor}
         template={templateState}
         projectId={projectId}
         savedPromptModels={savedPromptModels}
         selectedModel={selectedModel}
-        onOpenPromptTriggerPicker={triggerPicker.open}
+        onOpenPromptTriggerPicker={openTriggerPicker}
         onUsePrompt={handleUsePrompt}
       />
     ),
     [
       batchCount,
-      draftValue,
       dynamicPrompts,
       expandPromptSuggestion,
       expansion,
       handleUsePrompt,
+      hasPositivePrompt,
       droppedImage,
       insertTextAtCaret,
+      isTriggerPickerOpen,
       loras,
+      openTriggerPicker,
       projectId,
       promptEditor,
       readsAttentionSyntax,
@@ -301,7 +294,6 @@ export const PositivePromptField = ({
       selectedModel,
       showSyntaxHighlighting,
       templateState,
-      triggerPicker,
     ]
   );
 

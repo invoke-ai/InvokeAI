@@ -90,7 +90,7 @@ vi.mock('./core/tokenStorage', () => ({ browserIdentityTokenAdapter: storage.ada
 
 const user = {
   created_at: '2026-07-25T12:00:00Z',
-  display_name: 'Ada',
+  username: 'Ada',
   email: 'ada@example.com',
   is_active: true,
   is_admin: false,
@@ -99,7 +99,7 @@ const user = {
   user_id: 'user-a',
 };
 
-const userB = { ...user, display_name: 'Grace', email: 'grace@example.com', user_id: 'user-b' };
+const userB = { ...user, username: 'Grace', email: 'grace@example.com', user_id: 'user-b' };
 
 /** An unsigned token carrying the backend's `user_id` claim, which is all the client reads. */
 const tokenFor = (userId: string, nonce: string): string =>
@@ -171,7 +171,7 @@ const nextRequestToken = async (): Promise<string | null> => {
 
 const signIn = async (): Promise<void> => {
   await session.ensureAuthSession();
-  await session.loginWithCredentials(user.email, 'password', false);
+  await session.loginWithCredentials(user.username, 'password', false);
   accountCacheClears = 0;
 };
 
@@ -486,7 +486,7 @@ describe('administrator edits', () => {
 
   it.each([
     { changes: { password: 'new-password' }, name: "another user's password reset", userId: 'user-b' },
-    { changes: { display_name: 'Ada L.' }, name: 'an own edit without a password', userId: 'user-a' },
+    { changes: { username: 'Ada L.' }, name: 'an own edit without a password', userId: 'user-a' },
   ])('treats $name as an ordinary mutation that rotates nothing', async ({ changes, userId }) => {
     const edit = createDeferredResponse();
     const path = `/api/v1/auth/users/${userId}`;
@@ -517,7 +517,7 @@ describe('signing in', () => {
     storage.seed(otherTabToken);
     route = (request) => (request.path === '/api/v1/auth/login' ? attempt.promise : authRoutes(request));
 
-    const pendingLogin = session.loginWithCredentials(user.email, 'wrong-password', false);
+    const pendingLogin = session.loginWithCredentials(user.username, 'wrong-password', false);
     await vi.waitFor(() => {
       expect(sentTo('/api/v1/auth/login', 'POST')).toHaveLength(1);
     });

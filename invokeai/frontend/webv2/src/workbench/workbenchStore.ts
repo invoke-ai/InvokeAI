@@ -30,13 +30,18 @@ import { areWidgetsLoaded } from './widgetRegistry';
 import { getProjectWidgetValues } from './widgetState';
 import {
   createInitialWorkbenchState,
+  getAutoSwitchHolds,
   __workbenchReducerInternal,
+  type AutoSwitchHolds,
   type __WorkbenchReducerActionInternal,
 } from './workbenchState';
 
+const findActiveProject = (state: WorkbenchState) =>
+  state.projects.find((candidate) => candidate.id === state.activeProjectId);
+
 /** Visible-widget changes dismiss overlays that would otherwise outlive their widgets in portals. */
 const visibleWidgetsKey = (state: WorkbenchState): string => {
-  const project = state.projects.find((candidate) => candidate.id === state.activeProjectId);
+  const project = findActiveProject(state);
   if (!project) {
     return '';
   }
@@ -44,6 +49,23 @@ const visibleWidgetsKey = (state: WorkbenchState): string => {
     ([region, { activeInstanceId }]) => `${region}=${activeInstanceId}`
   );
   return [project.id, ...regions, ...Object.keys(project.floatingWidgets ?? {})].join('|');
+};
+
+// Most dispatches edit project content rather than placement, so the key is rebuilt only when what it reads changed.
+const haveVisibleWidgetsChanged = (previous: WorkbenchState, next: WorkbenchState): boolean => {
+  if (previous.activeProjectId === next.activeProjectId) {
+    const previousProject = findActiveProject(previous);
+    const nextProject = findActiveProject(next);
+
+    if (
+      previousProject?.widgetRegions === nextProject?.widgetRegions &&
+      previousProject?.floatingWidgets === nextProject?.floatingWidgets
+    ) {
+      return false;
+    }
+  }
+
+  return visibleWidgetsKey(next) !== visibleWidgetsKey(previous);
 };
 
 type WorkbenchAction = __WorkbenchReducerActionInternal;
@@ -728,6 +750,8 @@ export interface WorkbenchInternalAdapters {
 
 export interface WorkbenchSnapshot {
   activeProject: Project;
+  /** The active project's Auto-switch holds; transient, like the state they come from. */
+  activeAutoSwitchHolds: AutoSwitchHolds;
   account: WorkbenchState['account'];
   autosave: WorkbenchState['autosave'];
   backendConnection: WorkbenchState['backendConnection'];
@@ -766,6 +790,7 @@ const getActiveProject = (state: WorkbenchState): Project =>
 
 const createSnapshot = (state: WorkbenchState, hasHydrated: boolean): WorkbenchSnapshot => ({
   account: state.account,
+  activeAutoSwitchHolds: getAutoSwitchHolds(state, getActiveProject(state).id),
   activeProject: getActiveProject(state),
   autosave: state.autosave,
   backendConnection: state.backendConnection,
@@ -1000,7 +1025,7 @@ export const createWorkbenchStore = (
       autoSwitchInvocationRoute: getWorkbenchPreferences().autoSwitchInvocationRoute,
     });
 
-    if (nextState !== previousState && visibleWidgetsKey(nextState) !== visibleWidgetsKey(previousState)) {
+    if (nextState !== previousState && haveVisibleWidgetsChanged(previousState, nextState)) {
       closeWidgetOverlays();
     }
 
@@ -1014,7 +1039,7 @@ export const createWorkbenchStore = (
 
     if (action.type === 'hydrateWorkbench') {
       clearLayerPanelStates();
-    } else if (nextState !== previousState) {
+    } else if (nextState.projects !== previousState.projects) {
       // Runs here so stale secondaries collapse even while the Layers widget is unmounted.
       reconcileLayerPanelStates(nextState.projects);
     }

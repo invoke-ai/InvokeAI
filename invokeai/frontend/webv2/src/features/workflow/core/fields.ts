@@ -1,6 +1,6 @@
 import { SEED_MAX } from '@platform/core/seed';
 
-import type { FieldInputTemplate, FieldType, WorkflowFieldInstance, WorkflowInvocationNode } from './types';
+import type { FieldInputTemplate, FieldType, WorkflowFieldInstance } from './types';
 
 import {
   getWorkflowGeneratorInvalidReason,
@@ -83,7 +83,7 @@ const countDecimals = (value: number): number => {
   return Math.min(100, Math.max(0, fraction.length - Number(exponent)));
 };
 
-export const finiteNumberOrNull = (value: number | null | undefined): number | null =>
+const finiteNumberOrNull = (value: number | null | undefined): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
 /** The integer `value / step` is a multiple at, or null when it is not a multiple. Validation and bounds share it. */
@@ -97,8 +97,46 @@ const exactStepIndex = (value: number, step: number): number | null => {
   return Math.abs(quotient - nearest) <= tolerance ? nearest : null;
 };
 
+export const isWorkflowFieldStepMultiple = (value: number, step: number): boolean =>
+  exactStepIndex(value, step) !== null;
+
 const stepIndex = (value: number, step: number, round: (quotient: number) => number): number =>
   exactStepIndex(value, step) ?? round(value / step);
+
+export interface WorkflowFieldNumericBounds {
+  /** Null while the upper end is open. */
+  highest: number | null;
+  isHighestExcluded: boolean;
+  isLowestExcluded: boolean;
+  /** Null while the lower end is open. */
+  lowest: number | null;
+}
+
+/** The tighter bound at each end; a template can declare both kinds, and the exclusive one wins a tie. */
+export const getWorkflowFieldNumericBounds = (
+  template: Pick<FieldInputTemplate, 'exclusiveMaximum' | 'exclusiveMinimum' | 'maximum' | 'minimum'>
+): WorkflowFieldNumericBounds => {
+  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
+  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
+  const maximum = finiteNumberOrNull(template.maximum);
+  const minimum = finiteNumberOrNull(template.minimum);
+  const isHighestExcluded = exclusiveMaximum !== null && (maximum === null || exclusiveMaximum <= maximum);
+  const isLowestExcluded = exclusiveMinimum !== null && (minimum === null || exclusiveMinimum >= minimum);
+
+  return {
+    highest: isHighestExcluded ? exclusiveMaximum : maximum,
+    isHighestExcluded,
+    isLowestExcluded,
+    lowest: isLowestExcluded ? exclusiveMinimum : minimum,
+  };
+};
+
+/** The step every value must be a multiple of: the declared one, else 1 for an integer; null when any value goes. */
+export const getWorkflowFieldStep = (template: Pick<FieldInputTemplate, 'multipleOf' | 'type'>): number | null => {
+  const multipleOf = finiteNumberOrNull(template.multipleOf);
+
+  return multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
+};
 
 export interface WorkflowFieldStepIndexBounds {
   /** Index of the first multiple of the step the bounds admit; null while the lower end is open. */
@@ -109,37 +147,40 @@ export interface WorkflowFieldStepIndexBounds {
 
 /** First and last step multiples (counted from zero) inside the bounds; `first` exceeds `last` when none fit. */
 export const getWorkflowFieldStepIndexBounds = (
-  template: FieldInputTemplate,
+  template: Parameters<typeof getWorkflowFieldNumericBounds>[0],
   step: number
 ): WorkflowFieldStepIndexBounds => {
-  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
-  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
-  const maximum = finiteNumberOrNull(template.maximum);
-  const minimum = finiteNumberOrNull(template.minimum);
+  const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
 
   return {
     first:
-      minimum !== null
-        ? stepIndex(minimum, step, Math.ceil)
-        : exclusiveMinimum !== null
-          ? stepIndex(exclusiveMinimum, step, Math.floor) + 1
-          : null,
+      lowest === null
+        ? null
+        : isLowestExcluded
+          ? stepIndex(lowest, step, Math.floor) + 1
+          : stepIndex(lowest, step, Math.ceil),
     last:
-      maximum !== null
-        ? stepIndex(maximum, step, Math.floor)
-        : exclusiveMaximum !== null
-          ? stepIndex(exclusiveMaximum, step, Math.ceil) - 1
-          : null,
+      highest === null
+        ? null
+        : isHighestExcluded
+          ? stepIndex(highest, step, Math.ceil) - 1
+          : stepIndex(highest, step, Math.floor),
   };
 };
 
-/** False when the bounds admit no multiple of the field's step (every integer for an integer field without one). */
+/** False when the bounds cross, or admit no multiple of the step (every integer for an integer field without one). */
 export const admitsWorkflowFieldStepValue = (template: FieldInputTemplate): boolean => {
-  const multipleOf = finiteNumberOrNull(template.multipleOf);
-  const step = multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
+  const step = getWorkflowFieldStep(template);
 
   if (step === null) {
-    return true;
+    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
+
+    return (
+      lowest === null ||
+      highest === null ||
+      lowest < highest ||
+      (lowest === highest && !isLowestExcluded && !isHighestExcluded)
+    );
   }
 
   const { first, last } = getWorkflowFieldStepIndexBounds(template, step);
@@ -151,22 +192,27 @@ export const admitsWorkflowFieldStepValue = (template: FieldInputTemplate): bool
 export const toWorkflowFieldStepMultiple = (index: number, step: number): number =>
   Number((index * step).toFixed(countDecimals(step)));
 
-/** A random value inside the template's bounds, snapped to its step; unbounded ends default to 0…SEED_MAX. */
+/** Open ends default to 0…`span`, moved past a bound that leaves no room there (a maximum of -2, say). */
+const closeOpenEnds = (low: number | null, high: number | null, span: number): [low: number, high: number] => [
+  low ?? (high !== null && high <= 0 ? high - span : 0),
+  high ?? (low !== null && low >= span ? low + span : span),
+];
+
+/** A random value the template admits, on its step; meaningful only while `isShuffleableField` holds. */
 export const getRandomWorkflowFieldValue = (template: FieldInputTemplate, random = Math.random): number => {
-  const isInteger = template.type.name === 'IntegerField';
-  const multipleOf = finiteNumberOrNull(template.multipleOf);
-  const step = multipleOf !== null && multipleOf > 0 ? multipleOf : isInteger ? 1 : 0;
+  const step = getWorkflowFieldStep(template);
 
-  if (step <= 0) {
-    const min = finiteNumberOrNull(template.minimum) ?? finiteNumberOrNull(template.exclusiveMinimum) ?? 0;
-    const max = finiteNumberOrNull(template.maximum) ?? finiteNumberOrNull(template.exclusiveMaximum) ?? SEED_MAX;
+  if (step === null) {
+    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
+    const [low, high] = closeOpenEnds(lowest, highest, SEED_MAX);
+    const value = Math.min(high, low + random() * (high - low));
+    const isExcluded = (isLowestExcluded && value === lowest) || (isHighestExcluded && value === highest);
 
-    return min + random() * (max - min);
+    return isExcluded ? low + (high - low) / 2 : value;
   }
 
   const bounds = getWorkflowFieldStepIndexBounds(template, step);
-  const first = bounds.first ?? 0;
-  const last = bounds.last ?? Math.floor(SEED_MAX / step);
+  const [first, last] = closeOpenEnds(bounds.first, bounds.last, Math.floor(SEED_MAX / step));
   const index = first + Math.floor(random() * (last - first + 1));
 
   return toWorkflowFieldStepMultiple(Math.min(last, index), step);
@@ -290,7 +336,7 @@ const isNumberFieldValueValid = (template: FieldInputTemplate, value: unknown): 
 
   const multipleOf = finiteNumberOrNull(template.multipleOf);
 
-  return multipleOf === null || multipleOf <= 0 || exactStepIndex(value, multipleOf) !== null;
+  return multipleOf === null || multipleOf <= 0 || isWorkflowFieldStepMultiple(value, multipleOf);
 };
 
 const isStringFieldValueValid = (template: FieldInputTemplate, value: unknown): boolean => {
@@ -319,7 +365,10 @@ export const isWorkflowCollectionItemValid = (template: FieldInputTemplate, item
 };
 
 /** Count rules first, then the first bad entry, so the message names one thing to fix. */
-const getCollectionInvalidReason = (template: FieldInputTemplate, items: readonly unknown[]): string | null => {
+export const getWorkflowCollectionInvalidReason = (
+  template: FieldInputTemplate,
+  items: readonly unknown[]
+): string | null => {
   const minItems = finiteNumberOrNull(template.minItems);
   const maxItems = finiteNumberOrNull(template.maxItems);
 
@@ -374,7 +423,7 @@ export const isWorkflowFieldValueValid = (template: FieldInputTemplate, value: u
       template.type.name === 'FloatField' ||
       template.type.name === 'ImageField')
   ) {
-    return Array.isArray(value) && getCollectionInvalidReason(template, value) === null;
+    return Array.isArray(value) && getWorkflowCollectionInvalidReason(template, value) === null;
   }
 
   switch (template.type.name) {
@@ -443,22 +492,40 @@ const isEmptyOptionalValue = (value: unknown): boolean => value === undefined ||
 
 export type WorkflowFieldIssueKind = 'invalidValue' | 'missingConnection' | 'missingValue';
 
+/** Reasons the UI translates by code; `reason` stays their English fallback. */
+export type WorkflowFieldIssueCode = 'outsideFormLimits' | 'savedWorkflowUnavailable';
+
 export interface WorkflowFieldIssue {
+  code?: WorkflowFieldIssueCode;
   kind: WorkflowFieldIssueKind;
   reason: string;
 }
 
 const MISSING_CONNECTION: WorkflowFieldIssue = { kind: 'missingConnection', reason: 'Required connection.' };
-const MISSING_VALUE: WorkflowFieldIssue = { kind: 'missingValue', reason: 'Required value.' };
+export const WORKFLOW_FIELD_MISSING_VALUE: WorkflowFieldIssue = { kind: 'missingValue', reason: 'Required value.' };
 
 const toInvalidValueIssue = (reason: string | null): WorkflowFieldIssue | null =>
   reason === null ? null : { kind: 'invalidValue', reason };
 
+export interface WorkflowFieldContext {
+  /** Auto board fields land on a named board; false while they save to Uncategorized, which no graph can name. */
+  hasAutoBoard: boolean;
+}
+
+/** Whether automatic results have a board a graph can name; Uncategorized has no id. */
+export const isNamedAutoBoard = (autoBoardId: string | null | undefined): autoBoardId is string =>
+  !!autoBoardId && autoBoardId !== 'none';
+
+/** A field whose issue depends on {@link WorkflowFieldContext}: Auto supplies a required board only when it names one. */
+export const isRequiredBoardField = (template: FieldInputTemplate): boolean =>
+  template.required && template.type.name === 'BoardField';
+
 export const getWorkflowFieldIssue = ({
+  hasAutoBoard,
   isConnected,
   template,
   value,
-}: {
+}: WorkflowFieldContext & {
   isConnected: boolean;
   template: FieldInputTemplate;
   value: unknown;
@@ -473,7 +540,7 @@ export const getWorkflowFieldIssue = ({
 
   // An editable list reports which count or entry rule it breaks; the generic reasons cannot say.
   if (template.type.cardinality === 'COLLECTION' && Array.isArray(value) && isDirectInputField(template)) {
-    return toInvalidValueIssue(getCollectionInvalidReason(template, value));
+    return toInvalidValueIssue(getWorkflowCollectionInvalidReason(template, value));
   }
 
   if (template.type.name === 'LoRAField' && isDirectInputField(template) && !isEmptyOptionalValue(value)) {
@@ -500,6 +567,14 @@ export const getWorkflowFieldIssue = ({
     return MISSING_CONNECTION;
   }
 
+  // An unset board compiles as Auto; None never names a board.
+  if (
+    isRequiredBoardField(template) &&
+    (value === 'none' || (!hasAutoBoard && (value === 'auto' || isEmptyOptionalValue(value))))
+  ) {
+    return WORKFLOW_FIELD_MISSING_VALUE;
+  }
+
   if (isWorkflowFieldValueValid(template, value)) {
     return null;
   }
@@ -508,11 +583,8 @@ export const getWorkflowFieldIssue = ({
     return MISSING_CONNECTION;
   }
 
-  return isEmptyOptionalValue(value) ? MISSING_VALUE : toInvalidValueIssue('Invalid value.');
+  return isEmptyOptionalValue(value) ? WORKFLOW_FIELD_MISSING_VALUE : toInvalidValueIssue('Invalid value.');
 };
-
-export const getWorkflowFieldInvalidReason = (field: Parameters<typeof getWorkflowFieldIssue>[0]): string | null =>
-  getWorkflowFieldIssue(field)?.reason ?? null;
 
 // Raw hex (not Chakra tokens) because xyflow handles are styled inline.
 const FIELD_TYPE_COLORS: Record<string, string> = {
@@ -601,56 +673,3 @@ export const normalizeHiDiffusionInputs = (
 
 export const isHiDiffusionRatioField = (name: string): boolean =>
   name === 'hidiffusion_t1_ratio' || name === 'hidiffusion_t2_ratio';
-
-export const areHiDiffusionRatiosAutomatic = (node: WorkflowInvocationNode): boolean => {
-  const auto = node.data.inputs.hidiffusion_auto_ratios?.value;
-  return typeof auto === 'boolean'
-    ? auto
-    : node.data.inputs.hidiffusion_t1_ratio?.value === null && node.data.inputs.hidiffusion_t2_ratio?.value === null;
-};
-
-export const getHiDiffusionRatioOrderIssue = (
-  node: WorkflowInvocationNode,
-  connectedFields: ReadonlySet<string>
-): string | null => {
-  if (
-    !isHiDiffusionNode(node.data.type) ||
-    areHiDiffusionRatiosAutomatic(node) ||
-    node.data.inputs.hidiffusion?.value !== true ||
-    node.data.inputs.hidiffusion_raunet?.value === false ||
-    ['hidiffusion', 'hidiffusion_raunet', 'hidiffusion_t1_ratio', 'hidiffusion_t2_ratio'].some((name) =>
-      connectedFields.has(name)
-    )
-  ) {
-    return null;
-  }
-  const t1 = node.data.inputs.hidiffusion_t1_ratio?.value ?? 0;
-  const t2 = node.data.inputs.hidiffusion_t2_ratio?.value ?? 0;
-  return typeof t1 === 'number' && typeof t2 === 'number' && t2 > t1
-    ? 'HiDiffusion T2 ratio must be less than or equal to the T1 ratio.'
-    : null;
-};
-
-export const getHiDiffusionRatioTemplate = (
-  node: WorkflowInvocationNode,
-  template: FieldInputTemplate,
-  connectedFields: ReadonlySet<string>
-): FieldInputTemplate => {
-  if (
-    !isHiDiffusionNode(node.data.type) ||
-    !isHiDiffusionRatioField(template.name) ||
-    areHiDiffusionRatiosAutomatic(node) ||
-    node.data.inputs.hidiffusion?.value !== true ||
-    node.data.inputs.hidiffusion_raunet?.value === false
-  ) {
-    return template;
-  }
-  const companion = template.name === 'hidiffusion_t1_ratio' ? 'hidiffusion_t2_ratio' : 'hidiffusion_t1_ratio';
-  const value = node.data.inputs[companion]?.value;
-  if (connectedFields.has(companion) || typeof value !== 'number') {
-    return template;
-  }
-  return template.name === 'hidiffusion_t1_ratio'
-    ? { ...template, minimum: Math.max(template.minimum ?? 0, value) }
-    : { ...template, maximum: Math.min(template.maximum ?? 1, value) };
-};

@@ -50,17 +50,21 @@ class _GenerationWatch(StoppingCriteria):
         prompt_length: int,
         is_canceled: Callable[[], bool] | None,
         on_progress: Callable[[int], None] | None,
+        on_generation_progress: Callable[[], None] | None,
     ) -> None:
         super().__init__()
         self._prompt_length = prompt_length
         self._is_canceled = is_canceled
         self._on_progress = on_progress
+        self._on_generation_progress = on_generation_progress
         self.canceled = False
 
     def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor, **kwargs: Any) -> torch.BoolTensor:
         if self._is_canceled is not None and self._is_canceled():
             self.canceled = True
         generated = input_ids.shape[1] - self._prompt_length
+        if self._on_generation_progress is not None:
+            self._on_generation_progress()
         if self._on_progress is not None and generated % PROGRESS_TOKEN_INTERVAL == 0:
             self._on_progress(generated)
         return torch.full((input_ids.shape[0],), self.canceled, dtype=torch.bool, device=input_ids.device)
@@ -77,6 +81,7 @@ def upsample_flux3_prompt(
     device: torch.device,
     is_canceled: Callable[[], bool] | None = None,
     on_progress: Callable[[int], None] | None = None,
+    on_generation_progress: Callable[[], None] | None = None,
 ) -> str:
     """The caption for ``request``, written from the prepared reference ``images`` (an edit) and around the
     ``locked_rows`` of a layout, which the answer is reconciled with.
@@ -94,6 +99,7 @@ def upsample_flux3_prompt(
         device: Where the inputs go; the model's compute device.
         is_canceled: Polled once per generated token.
         on_progress: Called with the generated token count every ``PROGRESS_TOKEN_INTERVAL`` tokens.
+        on_generation_progress: Called after each generated token, for internal generation progress tracking.
 
     Raises:
         PromptUpsamplerCanceled: ``is_canceled`` returned true; nothing is returned or reconciled.
@@ -127,7 +133,7 @@ def upsample_flux3_prompt(
     ).to(device=device, dtype=model.dtype)
 
     prompt_length = inputs["input_ids"].shape[1]
-    watch = _GenerationWatch(prompt_length, is_canceled, on_progress)
+    watch = _GenerationWatch(prompt_length, is_canceled, on_progress, on_generation_progress)
     generated = model.generate(
         **inputs,
         max_new_tokens=max_new_tokens,

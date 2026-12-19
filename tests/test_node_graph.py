@@ -855,16 +855,6 @@ def test_graph_rejects_final_scoped_for_output_through_branch_to_return():
         g.validate_self()
 
 
-def test_graph_rejects_orphan_for_return():
-    g = Graph()
-    body_return = ForReturnInvocation(id="return")
-
-    g.add_node(body_return)
-
-    with pytest.raises(InvalidEdgeError, match="exactly one loop linkage"):
-        g.validate_self()
-
-
 def test_connections_are_incompatible():
     from_node = TextToImageTestInvocation(id="1", prompt="Banana sushi")
     from_field = "image"

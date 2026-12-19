@@ -1,4 +1,5 @@
-import { getGalleryBoardDestinationIds } from '@features/gallery/queries';
+import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
+import { getGalleryBoardDestinationIds, mayAddToCachedGalleryBoard } from '@features/gallery/queries';
 import { captureRemoteWorkersSettings, ensureRemoteWorkersSettings } from '@features/queue';
 import { getGenerationDevicesSnapshot, resolveRandDeviceMetadata } from '@features/queue/devices';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
@@ -12,7 +13,9 @@ import { useExternalStoreSelector } from '@platform/state/selectors';
 import i18next from 'i18next';
 
 import type { InvocationRuntimeInputs, InvocationSourceId } from './invocationContracts';
-import type { WorkbenchCommands } from './workbenchStore';
+import type { WorkbenchCommands, WorkbenchSnapshot } from './workbenchStore';
+
+import { getResolvedProjectWidgetValues } from './widgetState';
 
 interface InvocationPreparationSnapshot {
   leases: ReadonlyMap<string, number>;
@@ -91,6 +94,19 @@ export const ensureInvocationRemoteWorkersSettings = (
     return ready;
   });
 };
+
+/**
+ * The board Auto board fields would take now, for readiness and labels outside the reducer; it can change with any
+ * board listing (`subscribeGalleryBoardListings`). The reducer decides again from the listing a submission ensured.
+ */
+export const getCachedAutoBoardId = ({
+  activeProject,
+  scopedDefaults,
+}: Pick<WorkbenchSnapshot, 'activeProject' | 'scopedDefaults'>): string | null =>
+  getGalleryAutoAddBoardId(
+    getResolvedProjectWidgetValues(activeProject, 'gallery', scopedDefaults),
+    mayAddToCachedGalleryBoard
+  );
 
 /** Capture after async prerequisites; the template owner replaces snapshots, so its published value is safe to share. */
 export const captureInvocationRuntimeInputs = (sourceId: InvocationSourceId): InvocationRuntimeInputs => ({

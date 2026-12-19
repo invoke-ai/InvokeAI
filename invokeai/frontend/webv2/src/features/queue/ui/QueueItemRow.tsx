@@ -92,9 +92,9 @@ export const QueueItemRow = memo(
     const progress = useItemProgress(item.id);
     const liveImage = progress?.image ?? null;
     const resultImageName = getResultImageName(item);
-    const statusLabel = t(getStatusMeta(item.status).labelKey);
-    // A running item's device arrives on the progress event before the row's DTO is
-    // refetched, so prefer the live value and fall back to the persisted one.
+    const statusMeta = getStatusMeta(item.status);
+    const statusLabel = t(statusMeta.shortLabelKey ?? statusMeta.labelKey);
+    // Prefer the live device before the queue item's DTO is refreshed.
     const rawDevice = progress?.device ?? item.device;
     const remoteWorkerName = rawDevice?.startsWith('remote:') ? rawDevice.slice('remote:'.length) : null;
     const deviceLabel = useDeviceLabel(remoteWorkerName ? null : rawDevice);
@@ -133,8 +133,13 @@ export const QueueItemRow = memo(
               <Text
                 fontVariantNumeric="tabular-nums"
                 title={
-                  remoteWorkerName ??
-                  (deviceLabel ? t('widgets.queue.device.tooltip', { name: deviceLabel.name }) : undefined)
+                  [
+                    statusMeta.shortLabelKey ? t(statusMeta.labelKey) : null,
+                    remoteWorkerName ??
+                      (deviceLabel ? t('widgets.queue.device.tooltip', { name: deviceLabel.name }) : null),
+                  ]
+                    .filter(Boolean)
+                    .join('\n') || undefined
                 }
                 truncate
               >

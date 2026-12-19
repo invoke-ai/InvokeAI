@@ -11,8 +11,8 @@ from typing import Any
 
 def reject_formats_declared_in_the_header(
     model_path: Path, what: str, logger: Any, accepted_formats: Collection[str], supported_note: str
-) -> None:
-    """Refuse a quantization format the caller cannot read, from the header alone.
+) -> dict[str, dict[str, Any]]:
+    """Refuse unsupported formats and return the validated header layers for use after mapping.
 
     Before the tensor read, which is ~20 GiB for a transformer. Both header transports are read,
     because which one a file uses depends on the tool that produced it, not on the format: a
@@ -30,17 +30,34 @@ def reject_formats_declared_in_the_header(
     from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata, read_safetensors_metadata
     from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
 
-    declared = [marker.get("format") for marker in read_comfy_quant_markers(model_path).values()]
-    for entry in parse_quantization_metadata(read_safetensors_metadata(model_path, logger)).values():
+    layers = parse_quantization_metadata(read_safetensors_metadata(model_path, logger))
+    reject_declared_formats(
+        read_comfy_quant_markers(model_path), layers, model_path.name, what, accepted_formats, supported_note
+    )
+    return layers
+
+
+def reject_declared_formats(
+    markers: Mapping[str, Mapping[str, Any]],
+    header_layers: Mapping[str, Any],
+    file_name: str,
+    what: str,
+    accepted_formats: Collection[str],
+    supported_note: str,
+) -> None:
+    """`reject_formats_declared_in_the_header` on markers and header entries that are already read.
+
+    For callers that do not read them from the path: model identification gets them from its `ModelOnDisk`.
+    """
+    declared = [marker.get("format") for marker in markers.values()]
+    for entry in header_layers.values():
         if not isinstance(entry, Mapping):
             declared.append(None)
         elif "format" in entry:
             declared.append(entry["format"])
     unsupported = sorted({str(fmt or "unreadable") for fmt in declared if fmt not in accepted_formats})
     if unsupported:
-        raise ValueError(
-            f"Unsupported quantization format(s) {unsupported} in {what} {model_path.name}. {supported_note}"
-        )
+        raise ValueError(f"Unsupported quantization format(s) {unsupported} in {what} {file_name}. {supported_note}")
 
 
 def reject_float8_weights(sd: Mapping[str, Any], what: str, model_path: Path, supported_note: str) -> None:

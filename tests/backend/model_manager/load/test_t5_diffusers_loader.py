@@ -21,6 +21,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import T5EncoderChec
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.loader_seams import admission_cache
 
 
 def _write_bf16_folder(root: Path, max_shard_size: str | None = None) -> T5EncoderModel:
@@ -57,7 +58,7 @@ def _config(path: Path, cpu_only: bool | None = None) -> T5Encoder_T5Encoder_Con
 @pytest.fixture
 def loader() -> T5EncoderCheckpointModel:
     loader = object.__new__(T5EncoderCheckpointModel)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = InvokeAILogger.get_logger("test")
     loader._torch_device = torch.device("cpu")
     return loader
@@ -187,9 +188,9 @@ def test_a_cold_cpu_load_makes_room_for_the_float32_encoder_not_the_bf16_folder(
     reservations: list[int] = []
     make_room = loader._ram_cache.make_room
 
-    def recording_make_room(needed: int):
+    def recording_make_room(needed: int, *, host_bytes_needed: int | None = None):
         reservations.append(needed)
-        return make_room(needed)
+        return make_room(needed, host_bytes_needed=host_bytes_needed)
 
     loader._ram_cache.make_room = recording_make_room
 

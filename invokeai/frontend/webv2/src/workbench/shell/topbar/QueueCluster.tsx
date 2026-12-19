@@ -156,8 +156,9 @@ export const QueueCluster = () => {
     }
   }, []);
 
+  // Mounted only while open: the tooltip and menu otherwise re-render, hidden, on every progress step.
   return (
-    <Menu.Root>
+    <Menu.Root lazyMount unmountOnExit>
       <Group attached colorPalette={activityPalettes[activity]} flexShrink={0}>
         <QueueButtonTooltip
           activity={activity}
@@ -330,7 +331,7 @@ const QueueButtonTooltip = ({
   );
 
   return (
-    <Tooltip content={content} contentProps={TOOLTIP_CONTENT_PROPS} openDelay={200} showArrow>
+    <Tooltip content={content} contentProps={TOOLTIP_CONTENT_PROPS} lazyMount openDelay={200} showArrow unmountOnExit>
       {children}
     </Tooltip>
   );

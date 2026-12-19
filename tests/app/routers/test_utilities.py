@@ -38,9 +38,7 @@ def _save_image(mock_invoker: Invoker, image_name: str, user_id: str) -> None:
 def _create_extra_user(mock_invoker: Invoker, email: str) -> str:
     from invokeai.app.services.users.users_common import UserCreateRequest
 
-    user = mock_invoker.services.users.create(
-        UserCreateRequest(email=email, display_name=email, password="TestPass123", is_admin=False)
-    )
+    user = mock_invoker.services.users.create(UserCreateRequest(email=email, password="TestPass123", is_admin=False))
     return user.user_id
 
 
