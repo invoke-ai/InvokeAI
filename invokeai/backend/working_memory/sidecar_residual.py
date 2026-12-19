@@ -1,5 +1,5 @@
 """The per-forward cost of patches that ride beside a layer's weight instead of changing it, shared by the transformer
-denoise estimators (`krea2`, `qwen_image`).
+denoise estimators (`flux2`, `krea2`, `qwen_image`).
 
 A patch that is no `LoRALayer` (LoKr, LoHa, DoRA, a full layer) costs a full residual weight per forward on a layer that
 is patched as a sidecar: a quantized or fp8-stored layer, or one partial loading leaves in RAM. Derived from the code
@@ -41,6 +41,7 @@ def sidecar_residual_bytes(
     weights_resident: bool,
     *,
     rows_for_path: Callable[[str], int | None] | None = None,
+    skip_layer: Callable[[BaseLayerPatch], bool] | None = None,
 ) -> int:
     """The largest per-forward residual a patch that is no `LoRALayer` costs on a layer patched as a sidecar; 0 without
     such a patch. For the largest layer such a patch targets: the layer's streamed copy (unless resident), its
@@ -48,13 +49,14 @@ def sidecar_residual_bytes(
     layers run one after another. A packed nvfp4 weight counts half its logical elements, so the residual reads low
     there; its dequantization transient covers that in practice. Layer keys start with `prefix` and are resolved as
     `LayerPatcher` resolves them. A caller can supply row counts for selected DoRA linears. On those modules,
-    the dense sidecar workspace includes one sidecar output and uses the logical weight dimensions.
+    the dense sidecar workspace includes one sidecar output and uses the logical weight dimensions. A caller that
+    prices some layers elsewhere can skip them with `skip_layer`; they still count when telling flattened keys apart.
     """
     targets: dict[torch.nn.Module, tuple[str, list[BaseLayerPatch]]] = {}
     for patch in patches:
         flattened = not any("." in key for key in patch.layers)
         for key, layer in patch.layers.items():
-            if isinstance(layer, LoRALayer) or not key.startswith(prefix):
+            if isinstance(layer, LoRALayer) or not key.startswith(prefix) or (skip_layer and skip_layer(layer)):
                 continue
             try:
                 path, module = LayerPatcher._get_submodule(
