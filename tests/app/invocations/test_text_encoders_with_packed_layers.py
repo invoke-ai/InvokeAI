@@ -25,7 +25,7 @@ from invokeai.app.invocations.text_encoder.ltx2_text_encoder import LTX2TextEnco
 from invokeai.app.invocations.text_encoder.sd3_text_encoder import Sd3TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.z_image_text_encoder import ZImageTextEncoderInvocation
 from invokeai.backend.ltx2.text_conditioning import estimate_tower_working_memory
-from invokeai.backend.model_manager.taxonomy import ModelFormat
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
@@ -192,7 +192,9 @@ def test_the_krea2_node_reserves_the_dequant_transient_and_patches_quantized_enc
     monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", stop)
     node = Krea2TextEncoderInvocation.model_construct(
         prompt="a prompt",
-        qwen3_vl_encoder=SimpleNamespace(text_encoder=SimpleNamespace(), tokenizer=SimpleNamespace(), loras=[]),
+        qwen3_vl_encoder=SimpleNamespace(
+            text_encoder=SimpleNamespace(base=BaseModelType.Any), tokenizer=SimpleNamespace(), loras=[]
+        ),
         mask=None,
     )
 

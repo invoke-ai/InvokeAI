@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
     Qwen3VLEncoderCheckpointLoader,
     Qwen3VLEncoderLoader,
 )
-from invokeai.backend.model_manager.taxonomy import Krea2VariantType, Qwen3VLVariantType, SubModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType, Qwen3VLVariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int4ConvrotLinear, Int8ConvrotLinear
 from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import record_reads, served_checkpoint
@@ -294,6 +294,55 @@ def test_diffusers_loader_reaches_transformer_from_pretrained(monkeypatch, tmp_p
     )
 
 
+def _pre_ampere_gpu(monkeypatch) -> torch.device:
+    """An NVIDIA GPU of compute capability 7.5, which accepts bfloat16 but emulates its math."""
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (7, 5))
+    # The bfloat16 probe itself, which such a GPU passes.
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_bfloat16_safe_dtype",
+        lambda _device=None: torch.bfloat16,
+    )
+    return torch.device("cuda:0")
+
+
+@pytest.mark.parametrize(
+    ("submodel_type", "expected"),
+    [
+        (SubModelType.Transformer, torch.float16),
+        (SubModelType.TextEncoder, torch.float16),
+        (SubModelType.VisionEncoder, torch.float16),
+        (SubModelType.VAE, torch.bfloat16),
+    ],
+)
+def test_diffusers_loader_runs_krea2_components_in_float16_on_pre_ampere_gpus(
+    monkeypatch, submodel_type, expected
+) -> None:
+    """The components the Krea-2 nodes run opt into float16; the VAE keeps the shared bfloat16-safe policy."""
+    device = _pre_ampere_gpu(monkeypatch)
+    config = Main_Diffusers_Krea2_Config.model_construct(repo_variant=None)
+
+    assert object.__new__(Krea2DiffusersModel)._select_model_dtype(config, submodel_type, device) is expected
+
+
+def test_pre_ampere_float16_reaches_krea2_checkpoints_and_opted_in_qwen3_vl_encoders(monkeypatch) -> None:
+    """A standalone Qwen3-VL encoder is shared with families that have not opted into float16."""
+    device = _pre_ampere_gpu(monkeypatch)
+    transformer = Main_Checkpoint_Krea2_Config.model_construct()
+    encoder = Qwen3VLEncoder_Checkpoint_Config.model_construct()
+
+    transformer_dtype = object.__new__(Krea2CheckpointModel)._select_model_dtype(
+        transformer, SubModelType.Transformer, device
+    )
+    loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
+    assert loader._select_model_dtype(encoder, SubModelType.TextEncoder, device) is torch.bfloat16
+    loader.model_family = BaseModelType.Krea2
+
+    assert transformer_dtype is torch.float16
+    assert loader._select_model_dtype(encoder, SubModelType.TextEncoder, device) is torch.float16
+
+
 def test_gguf_loader_constructs_and_materializes_model(monkeypatch, tmp_path) -> None:
     import diffusers
 
@@ -530,6 +579,7 @@ def test_directory_encoder_loader_reaches_transformers_from_pretrained(monkeypat
     (tmp_path / "config.json").write_text("{}")
     config = Qwen3VLEncoder_Qwen3VLEncoder_Config.model_construct(path=str(tmp_path))
     loader = object.__new__(Qwen3VLEncoderLoader)
+    loader._torch_device = torch.device("cpu")
     text_config = SimpleNamespace(rope_parameters={"rope_type": "default"}, rope_scaling=None)
     encoder_config = SimpleNamespace(text_config=text_config)
     # Carries a vision tower, because the loader drops it on what `from_pretrained` returns.

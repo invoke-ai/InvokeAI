@@ -38,6 +38,9 @@ def _constructor_case(family, monkeypatch, tmp_path):
     """Use tiny geometry and real files for checkpoint constructors, with lightweight folder loaders."""
     import diffusers
 
+    # The simulated GPUs are Ampere or newer; a real machine cannot describe the ones it lacks.
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
+
     from invokeai.backend.model_manager.configs import main
     from invokeai.backend.model_manager.load.model_loaders import (
         cogview4,
