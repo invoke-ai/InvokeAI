@@ -1,4 +1,5 @@
 # Copyright (c) 2026 The InvokeAI Team
+import hashlib
 import io
 import json
 import os
@@ -48,6 +49,10 @@ _S3_NOT_FOUND_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
 def _is_not_found_error(error: "ClientError") -> bool:
     """True when a botocore ClientError denotes a missing object/key."""
     return error.response.get("Error", {}).get("Code", "") in _S3_NOT_FOUND_CODES
+
+
+def _is_precondition_failed(error: "ClientError") -> bool:
+    return error.response.get("Error", {}).get("Code", "") in ("PreconditionFailed", "412")
 
 
 def _unavailable(error: Exception) -> ImageStorageUnavailableException:
@@ -242,7 +247,7 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
                     IfNoneMatch="*",
                 )
         except ClientError as e:
-            if e.response.get("Error", {}).get("Code", "") in ("PreconditionFailed", "412"):
+            if _is_precondition_failed(e):
                 return False
             raise
         finally:
@@ -419,34 +424,18 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
                     compress_level=self._pil_compress_level,
                 )
                 png_buffer.seek(0)
-                put_kwargs: dict[str, Any] = {
-                    "Bucket": self._bucket,
-                    "Key": key,
-                    # Pass the file-like buffer (seeked to 0) so boto3 streams it
-                    # rather than copying the whole buffer to bytes.
-                    "Body": png_buffer,
-                    "ContentType": "image/png",
-                    # Image names are expected to be unique. Make the write
-                    # create-only so rollback can never delete a pre-existing
-                    # object after an accidental same-name save attempt.
-                    "IfNoneMatch": "*",
-                }
+                # Create-only, so rollback can never delete a pre-existing object after a same-name save.
+                put_kwargs: dict[str, Any] = {"ContentType": "image/png"}
                 if obj_metadata:
                     put_kwargs["Metadata"] = obj_metadata
-                self._client.put_object(**put_kwargs)
+                self._put_create_only(key, png_buffer, **put_kwargs)
                 uploaded_keys.append(key)
 
             thumbnail_image = make_thumbnail(image, thumbnail_size)
             with io.BytesIO() as thumb_buffer:
                 thumbnail_image.save(thumb_buffer, format="WEBP")
                 thumb_buffer.seek(0)
-                self._client.put_object(
-                    Bucket=self._bucket,
-                    Key=thumb_key,
-                    Body=thumb_buffer,
-                    ContentType="image/webp",
-                    IfNoneMatch="*",
-                )
+                self._put_create_only(thumb_key, thumb_buffer, ContentType="image/webp")
                 uploaded_keys.append(thumb_key)
         except Exception as e:
             # Best-effort rollback so a partial failure (e.g. the image uploaded
@@ -454,6 +443,29 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
             # delete keys that this save call definitely created.
             self._delete_quietly(*uploaded_keys)
             raise ImageFileSaveException from e
+
+    def _put_create_only(self, key: str, buffer: io.BytesIO, **kwargs: Any) -> None:
+        """PUT with `If-None-Match: *`. A 412 on an object holding these exact bytes is our own retried PUT."""
+        from botocore.exceptions import ClientError
+
+        try:
+            self._client.put_object(Bucket=self._bucket, Key=key, Body=buffer, IfNoneMatch="*", **kwargs)
+        except ClientError as e:
+            if not _is_precondition_failed(e) or not self._holds_bytes(key, buffer.getvalue()):
+                raise
+
+    def _holds_bytes(self, key: str, data: bytes) -> bool:
+        head = self._head(key)
+        if head is None or head.get("ContentLength") not in (None, len(data)):
+            return False
+        if str(head.get("ETag", "")).strip('"') == hashlib.md5(data, usedforsecurity=False).hexdigest():
+            return True
+        # An ETag that is not the MD5 (for example under SSE-KMS) needs the bytes themselves.
+        body = self._client.get_object(Bucket=self._bucket, Key=key)["Body"]
+        try:
+            return body.read() == data
+        finally:
+            body.close()
 
     def _delete_quietly(self, *keys: Optional[str]) -> None:
         """Best-effort delete of object keys; never raises (used to roll back a partial save)."""

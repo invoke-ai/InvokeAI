@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 from types import SimpleNamespace
 from typing import Any
@@ -50,7 +51,12 @@ class _FakeS3Client:
     def head_object(self, Bucket: str, Key: str) -> dict:
         if Key not in self.store:
             raise _client_error("404")
-        return {"Metadata": self.store[Key]["Metadata"], "ContentLength": len(self.store[Key]["Body"])}
+        body = self.store[Key]["Body"]
+        return {
+            "Metadata": self.store[Key]["Metadata"],
+            "ContentLength": len(body),
+            "ETag": f'"{hashlib.md5(body).hexdigest()}"',
+        }
 
     def delete_object(self, Bucket: str, Key: str) -> dict:
         self.store.pop(Key, None)
@@ -574,3 +580,40 @@ def test_served_path_reports_a_missing_original_as_missing_not_unavailable(thumb
     assert f"thumbnails/{get_thumbnail_name('img.png')}" in fake.store
     with pytest.raises(ImageFileNotFoundException):
         service.get_served_path("img.png", thumbnail=thumbnail)
+
+
+class _LostResponseS3Client(_FakeS3Client):
+    """The first PUT of each key lands but its response is lost, so botocore's retry answers 412."""
+
+    def put_object(self, Bucket: str, Key: str, Body: Any, **kwargs: Any) -> dict:
+        existed = Key in self.store
+        super().put_object(Bucket, Key, Body, **{k: v for k, v in kwargs.items() if k != "IfNoneMatch"})
+        if not existed:
+            raise _client_error("PreconditionFailed")
+        return {}
+
+
+@pytest.mark.parametrize("etag_is_md5", [True, False])
+def test_save_treats_412_on_its_own_landed_put_as_success(etag_is_md5: bool) -> None:
+    fake = _LostResponseS3Client()
+    if not etag_is_md5:
+        plain_head = fake.head_object
+        fake.head_object = lambda Bucket, Key: {**plain_head(Bucket, Key), "ETag": '"not-an-md5"'}  # type: ignore[method-assign]
+    storage = S3CompatibleImageFileStorage(bucket="test-bucket", client=fake)
+
+    storage.save(_solid_png(), "retried.png")
+
+    assert "images/retried.png" in fake.store
+    assert f"thumbnails/{get_thumbnail_name('retried.png')}" in fake.store
+    assert storage.get("retried.png").size == (8, 8)
+
+
+def test_save_still_refuses_412_on_a_different_existing_object() -> None:
+    storage, fake = _make_storage()
+    fake.store["images/taken.png"] = {"Body": b"someone else", "Metadata": {}, "ContentType": "image/png"}
+
+    with pytest.raises(ImageFileSaveException):
+        storage.save(_solid_png(), "taken.png")
+
+    assert fake.store["images/taken.png"]["Body"] == b"someone else"
+    assert f"thumbnails/{get_thumbnail_name('taken.png')}" not in fake.store
