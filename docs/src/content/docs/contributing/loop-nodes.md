@@ -77,6 +77,16 @@ In this variant, `false_members` includes **Keep original**. The disconnected **
 
 ![Branch links to Branch Return and sends its final output to Collect. Labeled outlines group the True and False nodes.](./assets/workflow-branch.png)
 
+### Return a prompt and a seed together
+
+Each arm chains two **Set Loop State Value** nodes to store a string under `prompt` and an integer under `seed`.
+Connect the second node’s **State** output to the matching **Branch Return** input. No loop is required.
+
+Connect `Branch.value` to the **State** inputs of two **Get Loop State Value** nodes. Read `prompt` from one
+and `seed` from the other. True yields `"sunrise"` and `42`. False yields `"sunset"` and `7`.
+
+![The True and False groups each build a state. Two nodes read the selected prompt and seed from the Branch output.](./assets/workflow-branch-values.png)
+
 ## Core contract
 
 `For` is a bounded collection loop, not a general `While` node. Its source is one `collection: list[Any]` input. Each
