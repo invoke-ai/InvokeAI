@@ -82,6 +82,8 @@ class BaseModelType(str, Enum):
     LTX2 = "ltx-2"
     """Indicates the model is associated with the Lightricks LTX-2 family (LTX-2.5 in this version), a
     dual-stream video+audio DiT conditioned by a Gemma text encoder through learned connectors."""
+    SenseNova = "sensenova"
+    """SenseNova NEO-unify pixel-space image generation."""
     MossImage = "moss-image"
     """Indicates the model is associated with the OpenMOSS MOSS-Image architecture: a single-stream DiT on the
     FLUX.2 VAE latent, conditioned by Qwen3.5-9B."""
@@ -142,6 +144,9 @@ class SubModelType(str, Enum):
     # A vision-language encoder's vision tower alone, which the text encoder is loaded without; edits attach it
     # while they encode, so the language model is cached once. Krea-2 and Qwen-Image-2.1.
     VisionEncoder = "vision_encoder"
+    LanguageModelHead = "language_model_head"
+    SenseNovaUnderstanding = "sensenova_understanding"
+    SenseNovaGeneration = "sensenova_generation"
     PromptEnhancer = "pe"
     PromptEnhancerTokenizer = "pe_tokenizer"
     VAE = "vae"

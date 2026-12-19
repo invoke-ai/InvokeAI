@@ -2551,6 +2551,87 @@ export const buildExternalGraph = (
   return graph;
 };
 
+const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const graph: BackendGraphContract = {
+    edges: [],
+    id: createId('sensenova_graph'),
+    nodes: {},
+  };
+  const positivePrompt = addNode(graph, { id: 'positive_prompt', type: 'string' });
+  const seed = addNode(graph, { id: 'seed', type: 'integer' });
+  const size = getDenoiseSize(settings, model);
+
+  const modelLoader = addNode(graph, {
+    id: 'model_loader',
+    model,
+    type: 'sensenova_model_loader',
+  });
+  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'sensenova_reference_image').flatMap(
+    ({ config }) => (config.image ? [toImageField(config.image)] : [])
+  );
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    ...(referenceImages.length > 0 ? { reference_images: referenceImages } : {}),
+    type: 'sensenova_prompt',
+  });
+  const denoise = addNode(graph, {
+    cfg_scale: settings.cfgScale,
+    height: size.height,
+    id: 'denoise_latents',
+    steps: settings.steps,
+    img_cfg_scale: settings.sensenovaImageCfgScale,
+    self_correction: settings.sensenovaSelfCorrection && referenceImages.length === 0,
+    max_revisions: settings.sensenovaMaxRevisions,
+    critique_token_limit: settings.sensenovaCritiqueTokenLimit,
+    timestep_shift: settings.sensenovaTimestepShift,
+    type: 'sensenova_denoise',
+    width: size.width,
+  });
+  const output = addImageOutputNode(graph, 'sensenova_rgb_to_image', outputIsIntermediate);
+
+  addEdge(graph, modelLoader, 'model', posCond, 'model');
+  addEdge(graph, modelLoader, 'model', denoise, 'model');
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'conditioning');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', output, 'latents');
+
+  addMetadata(
+    graph,
+    output,
+    settings,
+    model,
+    referenceImages.length > 0 ? 'sensenova_img2img' : 'sensenova_txt2img',
+    projectSettings,
+    {
+      clip_skip: undefined,
+      cfg_rescale_multiplier: undefined,
+      rand_device: undefined,
+      scheduler: undefined,
+      seamless_x: undefined,
+      seamless_y: undefined,
+      sensenova_img_cfg_scale: denoise.img_cfg_scale,
+      sensenova_self_correction: denoise.self_correction,
+      sensenova_max_revisions: denoise.max_revisions,
+      sensenova_critique_token_limit: denoise.critique_token_limit,
+      sensenova_timestep_shift: denoise.timestep_shift,
+    }
+  );
+  addReferenceImageMetadata(graph, settings);
+
+  // Queue prompt batching requires a negative-prompt input even when the model does not use it.
+  addNode(graph, { id: 'negative_prompt', type: 'string' });
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: size,
+    graph,
+    latents: null,
+    layoutPrompt: null,
+  };
+};
+
 export const GRAPH_BUILDERS = {
   'sd-1': buildSDGraph,
   'sd-2': buildSDGraph,
@@ -2569,6 +2650,7 @@ export const GRAPH_BUILDERS = {
   anima: buildAnimaGraph,
   'moss-image': buildMossImageGraph,
   'minimax-h3-image': buildMiniMaxH3ImageGraph,
+  sensenova: buildSenseNovaGraph,
   wan: buildWanGraph,
 } satisfies Record<SupportedGenerateBase, GenerateGraphBuilder>;
 

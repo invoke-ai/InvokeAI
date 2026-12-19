@@ -96,6 +96,20 @@ void i18n.use(initReactI18next).init({
             seedVarianceRandomize: 'Randomized channels',
             seedVarianceStrength: 'Variance strength',
             timestepShift: 'Shift',
+            sensenovaImageCfg: 'Image CFG',
+            sensenovaImageCfgHelp: 'Image guidance for reference-conditioned generation.',
+            sensenovaMaxRevisions: 'Maximum Revisions',
+            sensenovaMaxRevisionsHelp: 'Maximum number of image revisions. The model may stop earlier.',
+            sensenovaCritiqueTokenLimit: 'Critique Token Limit',
+            sensenovaCritiqueTokenLimitHelp: 'Total text-token budget for self-correction.',
+            sensenovaSelfCorrection: 'Self-Correction',
+            sensenovaSelfCorrectionCanvas: 'Self-Correction (Text-to-Image)',
+            sensenovaSelfCorrectionCanvasHelp: 'Skipped when editing the Canvas source.',
+            sensenovaSelfCorrectionCanvasNotice:
+              'Only used for text-only Canvas generation without active references. Skipped when editing the Canvas source. Your setting is retained.',
+            sensenovaSelfCorrectionHelp: 'Enables native image self-correction.',
+            sensenovaSelfCorrectionReferencesHelp: 'Self-correction is unavailable while reference images are active.',
+            sensenovaTimestepShiftHelp: 'Adjusts the SenseNova flow-matching timestep schedule.',
             qwenImageShiftHelp: 'Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.',
             timestepShiftHelp: 'Auto derives the schedule shift from the image size.',
             recentSeeds: 'Recent seeds',
@@ -142,6 +156,14 @@ const miniMaxH3ImageModel: MainModelConfig = {
   format: 'diffusers',
   key: 'minimax-h3-image',
   name: 'MiniMax-H3-Image',
+  type: 'main',
+};
+
+const senseNovaModel: MainModelConfig = {
+  base: 'sensenova',
+  format: 'diffusers',
+  key: 'sensenova',
+  name: 'SenseNova',
   type: 'main',
 };
 
@@ -271,6 +293,14 @@ describe('GenerateRenderSection seed field', () => {
 });
 
 describe('GenerateRenderSection denoising strength', () => {
+  it('omits latent strength for SenseNova Canvas editing', async () => {
+    harness.invocationSourceId = 'canvas';
+    await render(senseNovaModel, {}, true);
+
+    expect(host?.querySelector('[data-testid="strength-field"]')).toBeNull();
+    expect(host?.querySelector('[data-testid="strength-badge"]')).toBeNull();
+  });
+
   it('adds the canvas strength to the header badges and under guidance only when the canvas is the destination', async () => {
     await render(sd1Model);
 
@@ -382,9 +412,146 @@ describe('GenerateRenderSection model-family tuning', () => {
       (element) => element.textContent === label
     ) ?? null;
 
+  it.each(['canvas', 'generate'] as const)(
+    'communicates conditional self-correction availability for the %s source without changing settings',
+    async (sourceId) => {
+      harness.invocationSourceId = sourceId;
+      const onCommit = await render(
+        senseNovaModel,
+        { sensenovaSelfCorrection: true, sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 },
+        true
+      );
+      const label = sourceId === 'canvas' ? 'Self-Correction (Text-to-Image)' : 'Self-Correction';
+      const control = () => switchNamed(label)?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const notice =
+        'Only used for text-only Canvas generation without active references. Skipped when editing the Canvas source. Your setting is retained.';
+
+      expect(control()?.checked).toBe(true);
+      expect(control()?.disabled).toBe(false);
+      if (sourceId === 'canvas') {
+        expect(host?.textContent).toContain(notice);
+      } else {
+        expect(host?.textContent).not.toContain(notice);
+      }
+      expect(slidersNamed('Maximum Revisions')[0]?.getAttribute('aria-valuenow')).toBe('4');
+      expect(slidersNamed('Critique Token Limit')[0]?.getAttribute('aria-valuenow')).toBe('8192');
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(draftStore?.getSnapshot()).toMatchObject({
+        sensenovaSelfCorrection: true,
+        sensenovaMaxRevisions: 4,
+        sensenovaCritiqueTokenLimit: 8192,
+      });
+    }
+  );
+
+  it('toggles SenseNova self-correction and suspends it while references are active', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const control = () => switchNamed('Self-Correction')?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const label = () => switchNamed('Self-Correction')?.querySelector<HTMLElement>('[data-part="label"]');
+
+    const limits = () => [slidersNamed('Maximum Revisions'), slidersNamed('Critique Token Limit')];
+    const expectHidden = () => {
+      expect(limits()).toEqual([[], []]);
+      expect(host?.textContent).not.toContain('Maximum number of image revisions.');
+      expect(host?.textContent).not.toContain('Total text-token budget for self-correction.');
+    };
+    const expectValues = (revisions: number, tokens: number) => {
+      expect(limits().map((sliders) => sliders.map((slider) => slider.getAttribute('aria-valuenow')))).toEqual([
+        [String(revisions)],
+        [String(tokens)],
+      ]);
+    };
+    expect(control()?.checked).toBe(false);
+    expectHidden();
+    await act(() => userEvent.click(label()!));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaSelfCorrection: true });
+    expectValues(1, 2048);
+    for (const [name, patch, reset] of [
+      ['Maximum Revisions', { sensenovaMaxRevisions: 2 }, { sensenovaMaxRevisions: 1 }],
+      ['Critique Token Limit', { sensenovaCritiqueTokenLimit: 2560 }, { sensenovaCritiqueTokenLimit: 2048 }],
+    ] as const) {
+      const slider = slidersNamed(name)[0] as HTMLElement;
+      await settle(() => slider.focus());
+      await act(() => userEvent.keyboard('{ArrowRight}'));
+      expect(onCommit).toHaveBeenLastCalledWith(patch);
+      await act(() => userEvent.keyboard('{Delete}'));
+      expect(onCommit).toHaveBeenLastCalledWith(reset);
+    }
+    await settle(() => draftStore?.patchSnapshot({ sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 }));
+    expectValues(4, 8192);
+    await act(() => userEvent.click(label()!));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaSelfCorrection: false });
+    expectHidden();
+    expect(draftStore?.getSnapshot()).toMatchObject({ sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 });
+    await act(() => userEvent.click(label()!));
+    expectValues(4, 8192);
+
+    const reference = {
+      config: {
+        image: { original: { image: { height: 512, image_name: 'ref.png', width: 512 } } },
+        type: 'sensenova_reference_image' as const,
+      },
+      id: 'ref',
+      isEnabled: true,
+    };
+    await settle(() => draftStore?.patchSnapshot({ referenceImages: [reference] }));
+    expect(control()?.disabled).toBe(true);
+    expect(draftStore?.getSnapshot().sensenovaSelfCorrection).toBe(true);
+    expectHidden();
+    expect(draftStore?.getSnapshot()).toMatchObject({ sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 });
+
+    await settle(() => draftStore?.patchSnapshot({ referenceImages: [{ ...reference, isEnabled: false }] }));
+    expect(control()?.disabled).toBe(false);
+    expect(control()?.checked).toBe(true);
+    expectValues(4, 8192);
+
+    await settle(() => root?.unmount());
+    await render(sd1Model);
+    expect(host?.textContent).not.toContain('Self-Correction');
+    expectHidden();
+  });
+
+  it('offers SenseNova image CFG with keyboard editing and reset', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const slider = slidersNamed('Image CFG')[0] as HTMLElement;
+
+    expect(slidersNamed('Image CFG')).toHaveLength(1);
+    expect(slider.getAttribute('aria-valuenow')).toBe('1');
+
+    await settle(() => slider.focus());
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaImageCfgScale: 1.1 });
+
+    await act(() => userEvent.keyboard('{Delete}'));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaImageCfgScale: 1 });
+
+    await settle(() => root?.unmount());
+    await render(sd1Model);
+    expect(slidersNamed('Image CFG')).toHaveLength(0);
+  });
+
+  it('offers a fixed SenseNova shift with keyboard editing and reset', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const slider = slidersNamed('Shift')[0] as HTMLElement;
+
+    expect(slidersNamed('Shift')).toHaveLength(1);
+    expect(switchNamed('Shift')).toBeNull();
+    expect(slider.getAttribute('aria-valuenow')).toBe('3');
+
+    await settle(() => slider.focus());
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaTimestepShift: 3.1 });
+
+    await act(() => userEvent.keyboard('{Delete}'));
+
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaTimestepShift: 3 });
+  });
+
   it('offers DyPE only for FLUX.1, revealing scale and exponent under the manual preset', async () => {
     await render(sd1Model);
     expect(selectTrigger('DyPE')).toBeNull();
+    expect(slidersNamed('Shift')).toHaveLength(0);
 
     await settle(() => root?.unmount());
     await render(fluxDevModel, { fluxDypePreset: 'auto' });

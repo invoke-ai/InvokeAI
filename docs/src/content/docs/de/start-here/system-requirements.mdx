@@ -2,7 +2,7 @@
 title: Hardwareanforderungen
 sidebar:
   order: 1
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-13
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -39,6 +39,7 @@ Die folgenden Anforderungen sind grobe Richtwerte für die beste Leistung. GPUs 
 | ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Einzeldatei-Transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) plus der Ministral-3B-Encoder ~7.7GB, der nicht daneben passen muss. Die Dekodierung mit dem FLUX.2 VAE benötigt bei 1024x1024 ~4.3GB VRAM als Arbeitsspeicher (~9.6GB bei 1536x1536). Siehe [ERNIE-Image](/users-guide/models/local-models/ernie-image/) |
 | MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (5.3GB mit FP8 Storage) plus der Qwen3.5-9B-Encoder 16.8GB, die zusammen nicht in 24GB passen, daher tauscht Invoke sie aus. ~70 s pro 1024x1024-Bild auf einer RTX 4090. Diffusers ~27GB. Siehe [MOSS-Image](/users-guide/models/local-models/moss-image/) |
 | MiniMax-H3-Image | 2048x2048 | Nvidia 40xx | 24GB | 64GB | int8-Transformer ~21GB (etwa 75 % davon liegen auf einer 24GB-Karte im VRAM) plus der Qwen3-VL-32B-int8-Encoder ~27GB und ~2,4GB Komponenten, zusammen ~50GB. Etwa 4s pro Schritt bei 2048x2048 auf einer RTX 4090, 6 Schritte. Bei weniger als ~48GB RAM-Cache wird bei jeder Generierung eines der beiden neu geladen. Diffusers bf16 ~69GB. Siehe [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) |
+| SenseNova-U1.6-8B-MoT | 1024x1024 | NVIDIA CUDA (getestet) | 24GB (empfohlen) | 64GB (empfohlen) | Mindestanforderungen an den Speicher wurden nicht ermittelt; nativer BF16-Checkpoint ~35GB auf dem Datenträger. Partielles Laden wird unterstützt. Konfigurationen mit weniger Speicher und andere Beschleuniger-Backends wurden nicht validiert. Siehe [SenseNova](/users-guide/models/local-models/sensenova/) |
 | Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | MoE mit zwei Experten; Q4_K_M 12GB; Q8 18GB+; Diffusers benötigt 32GB+ |
 | Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Einzelner Transformer; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |
 

@@ -683,6 +683,27 @@ describe('component policies', () => {
     }
   });
 
+  it('reserves a SenseNova reference slot only for a populated Canvas frame', () => {
+    const model = createModel('sensenova', { format: 'diffusers' });
+    const settings = createSettings(model, {
+      referenceImages: Array.from({ length: 4 }, (_, i) => ({
+        config: { image: referenceImage, type: 'sensenova_reference_image' },
+        id: `ref-${i}`,
+        isEnabled: true,
+      })),
+    });
+
+    expect(needsEmptyCanvasFrameForReferenceBudget(model, settings)).toBe(true);
+    expect(getGenerationValidationReasons(model, settings, 'canvasFrame')).toEqual([]);
+    expect(getGenerationValidationReasons(model, settings, 'txt2img')).toEqual([]);
+    expect(getGenerationValidationReasons(model, settings, 'img2img')).toEqual([
+      `${model.name} needs one reference image slot for the Canvas source. Turn off or remove a reference image.`,
+    ]);
+    settings.referenceImages[0]!.isEnabled = false;
+    expect(needsEmptyCanvasFrameForReferenceBudget(model, settings)).toBe(false);
+    expect(getGenerationValidationReasons(model, settings, 'img2img')).toEqual([]);
+  });
+
   it('warns when only visible Canvas content would exceed the reference budget', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
@@ -1212,6 +1233,103 @@ describe('component policies', () => {
       expect(reasonsFor(krea2, { referenceImages: [style('a', false), style('b'), edit('c', false)] })).toEqual([]);
       expect(reasonsFor(krea2, { referenceImages: [style('a', false), edit('b'), edit('c')] })).toEqual([]);
     });
+  });
+
+  it('adds SenseNova references up to the capability limit without an adapter or vision component', () => {
+    const model = createModel('sensenova');
+    const result = addReferenceImages({
+      additions: Array.from({ length: 5 }, (_, index) => ({ id: `ref-${index}`, image: referenceImage })),
+      components: {},
+      mode: 'strict',
+      model,
+      models: [],
+      referenceImages: [],
+    });
+
+    expect(result).toMatchObject({ added: 4, dropped: 1, limit: 4, unavailableReason: null });
+    expect(result.referenceImages).toEqual(
+      Array.from({ length: 4 }, (_, index) => ({
+        config: { image: referenceImage, type: 'sensenova_reference_image' },
+        id: `ref-${index}`,
+        isEnabled: true,
+      }))
+    );
+    expect(getReferenceImageRoom(model, {}, result.referenceImages)).toMatchObject({ free: 0, refusal: 'full' });
+    const settings = createSettings(model, { referenceImages: result.referenceImages });
+
+    expect(getGenerationValidationReasons(model, settings)).toEqual([]);
+  });
+
+  it('blocks excess enabled SenseNova references and offers to disable only the extra ones', () => {
+    const model = createModel('sensenova');
+    const referenceImages: GenerateReferenceImage[] = Array.from({ length: 6 }, (_, index) => ({
+      config: { image: referenceImage, type: 'sensenova_reference_image' },
+      id: `ref-${index}`,
+      isEnabled: index !== 1,
+    }));
+    const settings = createSettings(model, { referenceImages });
+    const issues = getGenerationValidationIssues(model, settings);
+
+    expect(issues).toEqual([
+      expect.objectContaining({
+        fix: { kind: 'turnOffReferenceImages', referenceImageIds: ['ref-5'] },
+        message: `${model.name} supports at most 4 reference images. Turn off or remove the extra ones.`,
+      }),
+    ]);
+    const fixed = { ...settings, ...getGenerationIssueFixPatch(settings, issues[0]!.fix!) };
+
+    expect(fixed.referenceImages).toEqual(
+      referenceImages.map((reference) => (reference.id === 'ref-5' ? { ...reference, isEnabled: false } : reference))
+    );
+    expect(getGenerationValidationIssues(model, fixed)).toEqual([]);
+  });
+
+  it('requires an image only for enabled SenseNova reference cards', () => {
+    const model = createModel('sensenova');
+    const reference: GenerateReferenceImage = {
+      config: { image: null, type: 'sensenova_reference_image' },
+      id: 'empty',
+      isEnabled: true,
+    };
+
+    expect(getGenerationValidationReasons(model, createSettings(model, { referenceImages: [reference] }))).toEqual([
+      'Reference image 1 needs an image.',
+    ]);
+    expect(
+      getGenerationValidationReasons(
+        model,
+        createSettings(model, { referenceImages: [{ ...reference, isEnabled: false }] })
+      )
+    ).toEqual([]);
+  });
+
+  it.each([0, -1, NaN, Infinity, -Infinity])('rejects invalid SenseNova Image CFG %s only for SenseNova', (scale) => {
+    const model = createModel('sensenova');
+    const settings = createSettings(model, { sensenovaImageCfgScale: scale });
+
+    expect(getGenerationValidationIssues(model, settings)).toEqual([
+      expect.objectContaining({
+        message: 'SenseNova Image CFG must be a finite number of at least 1.',
+        target: { section: 'render' },
+      }),
+    ]);
+    const otherModel = createModel('sdxl');
+    expect(
+      getGenerationValidationReasons(otherModel, createSettings(otherModel, { sensenovaImageCfgScale: scale }))
+    ).toEqual(getGenerationValidationReasons(otherModel, createSettings(otherModel)));
+  });
+
+  it('retargets plain references to and from SenseNova, preserving their order and enabled state', () => {
+    const referenceImages: GenerateReferenceImage[] = [
+      { config: { image: referenceImage, type: 'flux2_reference_image' }, id: 'first', isEnabled: true },
+      { config: { image: referenceImage, type: 'flux2_reference_image' }, id: 'second', isEnabled: false },
+    ];
+    const converted = getCompatibleReferenceImages(referenceImages, createModel('sensenova'), []);
+
+    expect(converted).toEqual(
+      referenceImages.map((ref) => ({ ...ref, config: { image: referenceImage, type: 'sensenova_reference_image' } }))
+    );
+    expect(getCompatibleReferenceImages(converted, createModel('flux2'), [])).toEqual(referenceImages);
   });
 
   it('reports reference image support per model', () => {
