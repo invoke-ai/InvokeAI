@@ -82,9 +82,9 @@ def transport_security_settings(app_config: InvokeAIAppConfig) -> TransportSecur
 
 
 def build_mcp_transport(server: MCPServer, app_config: InvokeAIAppConfig) -> ASGIApp:
-    app = server.streamable_http_app(
-        streamable_http_path="/mcp",
+    server.streamable_http_app(
+        streamable_http_path="/api/mcp",
         stateless_http=True,
         transport_security=transport_security_settings(app_config),
     )
-    return MCPAuthMiddleware(app)
+    return MCPAuthMiddleware(server.session_manager.handle_request)

@@ -79,8 +79,11 @@ def _mount_mcp_server(app: FastAPI, enabled: bool) -> Any | None:
     from invokeai.mcp.transport import build_mcp_transport
 
     server = create_mcp_server()
-    app.mount("/api", build_mcp_transport(server, app_config), name="mcp")
-    return server
+    transport = build_mcp_transport(server, app_config)
+    session_manager = server.session_manager
+    app.add_route("/api/mcp", transport, methods=["GET", "POST", "DELETE"], name="mcp")
+    app.state.mcp_session_manager_run = session_manager.run
+    return session_manager
 
 
 def _log_always(msg: str) -> None:
@@ -160,6 +163,7 @@ def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) ->
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialized = False
+    socket_started = False
     try:
         ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
         initialized = True
@@ -178,15 +182,17 @@ async def lifespan(app: FastAPI):
             for line in admin_lines:
                 _log_always(line)
 
-        mcp_server = getattr(app.state, "mcp_server", None)
-        mcp_lifespan = mcp_server.session_manager.run() if mcp_server is not None else nullcontext()
+        mcp_session_manager_run = getattr(app.state, "mcp_session_manager_run", None)
+        mcp_lifespan = mcp_session_manager_run() if mcp_session_manager_run is not None else nullcontext()
         async with mcp_lifespan:
+            socket_started = True
             # Re-derive open sockets' authorization after changes made by another process.
             socket_io.start()
             yield
     finally:
         try:
-            socket_io.stop()
+            if socket_started:
+                socket_io.stop()
         finally:
             if initialized:
                 ApiDependencies.shutdown()
@@ -920,9 +926,7 @@ app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
 
-mcp_server = _mount_mcp_server(app, getattr(InvokeAIArgs.args, "enable_mcp_server", False))
-if mcp_server is not None:
-    app.state.mcp_server = mcp_server
+_mount_mcp_server(app, getattr(InvokeAIArgs.args, "enable_mcp_server", False))
 
 app.openapi = get_openapi_func(app)
 

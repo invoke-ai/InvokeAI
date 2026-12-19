@@ -239,79 +239,92 @@ def _get_loop_linkage_edges(workflow_edges: Sequence[Any]) -> list[Mapping[str, 
     return [edge for edge in workflow_edges if _is_mapping(edge) and edge.get("type") == "loop_linkage"]
 
 
-def _get_connector_input_edge(
-    connector_id: str, workflow_edges: Sequence[Mapping[str, Any]]
-) -> Mapping[str, Any] | None:
-    return next(
-        (
-            edge
-            for edge in workflow_edges
-            if edge.get("target") == connector_id and edge.get("targetHandle") == CONNECTOR_INPUT_HANDLE
-        ),
-        None,
-    )
+def _get_workflow_nodes(workflow_nodes_raw: Any) -> dict[str, Mapping[str, Any]]:
+    workflow_nodes: dict[str, Mapping[str, Any]] = {}
+    if not isinstance(workflow_nodes_raw, Sequence):
+        return workflow_nodes
+    for node in workflow_nodes_raw:
+        if not _is_mapping(node) or not isinstance(node.get("id"), str):
+            continue
+        node_id = node["id"]
+        is_invocation = _is_invocation_node(node)
+        existing_node = workflow_nodes.get(node_id)
+        if existing_node is not None and (is_invocation or _is_invocation_node(existing_node)):
+            raise InvalidWorkflowInputError("workflow contains ambiguous invocation node identifiers")
+        if is_invocation:
+            data_node_id = node["data"].get("id")
+            if data_node_id is not None and data_node_id != node_id:
+                raise InvalidWorkflowInputError("workflow contains ambiguous invocation node identifiers")
+        workflow_nodes[node_id] = node
+    return workflow_nodes
 
 
-def _get_connector_input_edges(
-    connector_id: str, workflow_edges: Sequence[Mapping[str, Any]]
-) -> list[Mapping[str, Any]]:
-    return [
-        edge
-        for edge in workflow_edges
-        if edge.get("target") == connector_id
-        and edge.get("targetHandle") == CONNECTOR_INPUT_HANDLE
-        and isinstance(edge.get("sourceHandle"), str)
-    ]
+def _index_connector_edges(
+    workflow_edges: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Mapping[str, Any]], dict[str, list[Mapping[str, Any]]], dict[str, list[Mapping[str, Any]]]]:
+    first_inputs: dict[str, Mapping[str, Any]] = {}
+    inputs: dict[str, list[Mapping[str, Any]]] = {}
+    outputs: dict[str, list[Mapping[str, Any]]] = {}
+    for edge in workflow_edges:
+        target = edge.get("target")
+        target_handle = edge.get("targetHandle")
+        source_handle = edge.get("sourceHandle")
+        if isinstance(target, str) and target_handle == CONNECTOR_INPUT_HANDLE:
+            first_inputs.setdefault(target, edge)
+            if isinstance(source_handle, str):
+                inputs.setdefault(target, []).append(edge)
 
-
-def _get_connector_output_edges(
-    connector_id: str, workflow_edges: Sequence[Mapping[str, Any]]
-) -> list[Mapping[str, Any]]:
-    return [
-        edge
-        for edge in workflow_edges
-        if edge.get("source") == connector_id
-        and edge.get("sourceHandle") == CONNECTOR_OUTPUT_HANDLE
-        and isinstance(edge.get("targetHandle"), str)
-    ]
+        source = edge.get("source")
+        if isinstance(source, str) and source_handle == CONNECTOR_OUTPUT_HANDLE and isinstance(target_handle, str):
+            outputs.setdefault(source, []).append(edge)
+    return first_inputs, inputs, outputs
 
 
 def _resolve_connector_source(
-    connector_id: str, workflow_nodes: dict[str, Mapping[str, Any]], workflow_edges: Sequence[Mapping[str, Any]]
+    connector_id: str,
+    workflow_nodes: dict[str, Mapping[str, Any]],
+    connector_inputs: Mapping[str, Mapping[str, Any]],
+    cache: dict[str, tuple[str, str] | None],
 ) -> tuple[str, str] | None:
+    current_id = connector_id
     visited: set[str] = set()
+    path: list[str] = []
+    resolved: tuple[str, str] | None = None
+    while True:
+        if current_id in cache:
+            resolved = cache[current_id]
+            break
+        if current_id in visited:
+            break
+        visited.add(current_id)
+        path.append(current_id)
 
-    def resolve(node_id: str) -> tuple[str, str] | None:
-        if node_id in visited:
-            return None
-        visited.add(node_id)
-
-        incoming_edge = _get_connector_input_edge(node_id, workflow_edges)
+        incoming_edge = connector_inputs.get(current_id)
         if incoming_edge is None:
-            return None
-
+            break
         source_id = incoming_edge.get("source")
         source_handle = incoming_edge.get("sourceHandle")
         if not isinstance(source_id, str) or not isinstance(source_handle, str):
-            return None
+            break
 
         source_node = workflow_nodes.get(source_id)
-        if source_node is None:
-            return None
-
         if _is_invocation_node(source_node):
-            return (source_id, source_handle)
+            resolved = (source_id, source_handle)
+            break
+        if not _is_connector_node(source_node) or source_handle != CONNECTOR_OUTPUT_HANDLE:
+            break
+        current_id = source_id
 
-        if _is_connector_node(source_node):
-            return resolve(source_id)
-
-        return None
-
-    return resolve(connector_id)
+    for path_id in path:
+        cache[path_id] = resolved
+    return resolved
 
 
 def _resolve_for_connector_loop_linkage_path(
-    edge: Mapping[str, Any], workflow_nodes: dict[str, Mapping[str, Any]], workflow_edges: Sequence[Mapping[str, Any]]
+    edge: Mapping[str, Any],
+    workflow_nodes: dict[str, Mapping[str, Any]],
+    connector_inputs: Mapping[str, list[Mapping[str, Any]]],
+    connector_outputs: Mapping[str, list[Mapping[str, Any]]],
 ) -> _ConnectorLoopLinkagePath | None:
     """Resolve one connector alias path from a For to its direct ForReturn association."""
     if edge.get("sourceHandle") != LOOP_LINKAGE_FIELD or edge.get("targetHandle") != CONNECTOR_INPUT_HANDLE:
@@ -319,14 +332,12 @@ def _resolve_for_connector_loop_linkage_path(
 
     source_id = edge.get("source")
     connector_id = edge.get("target")
-    source_node = workflow_nodes.get(source_id)
-    if (
-        not isinstance(source_id, str)
-        or not _is_invocation_node(source_node)
-        or source_node.get("data", {}).get("type") != "for"
-    ):
+    if not isinstance(source_id, str) or not isinstance(connector_id, str):
         return None
-    if not isinstance(connector_id, str) or not _is_connector_node(workflow_nodes.get(connector_id)):
+    source_node = workflow_nodes.get(source_id)
+    if not _is_invocation_node(source_node) or source_node.get("data", {}).get("type") != "for":
+        return None
+    if not _is_connector_node(workflow_nodes.get(connector_id)):
         return None
 
     path_edges: list[Mapping[str, Any]] = [edge]
@@ -338,11 +349,11 @@ def _resolve_for_connector_loop_linkage_path(
             return None
         visited_connectors.add(current_connector_id)
 
-        input_edges = _get_connector_input_edges(current_connector_id, workflow_edges)
+        input_edges = connector_inputs.get(current_connector_id, [])
         if len(input_edges) != 1 or input_edges[0] is not path_edges[-1]:
             return None
 
-        output_edges = _get_connector_output_edges(current_connector_id, workflow_edges)
+        output_edges = connector_outputs.get(current_connector_id, [])
         if len(output_edges) != 1:
             return None
         output_edge = output_edges[0]
@@ -350,37 +361,28 @@ def _resolve_for_connector_loop_linkage_path(
 
         target_id = output_edge.get("target")
         target_handle = output_edge.get("targetHandle")
+        if not isinstance(target_id, str):
+            return None
         target_node = workflow_nodes.get(target_id)
         if _is_invocation_node(target_node):
             if target_node.get("data", {}).get("type") != "for_return" or target_handle != LOOP_LINKAGE_FIELD:
                 return None
             return _ConnectorLoopLinkagePath(source_id=source_id, target_id=target_id, edge_path=tuple(path_edges))
-        if (
-            not isinstance(target_id, str)
-            or not _is_connector_node(target_node)
-            or target_handle != CONNECTOR_INPUT_HANDLE
-        ):
+        if not _is_connector_node(target_node) or target_handle != CONNECTOR_INPUT_HANDLE:
             return None
         current_connector_id = target_id
 
 
-def build_graph_from_workflow(
-    workflow: Mapping[str, Any], *, workflow_mode: Literal["callable_child", "root"] = "callable_child"
-) -> Graph:
+def resolve_workflow_edges(workflow: Mapping[str, Any]) -> list[Edge]:
+    """Resolve the workflow's executable edges, flattening connector aliases."""
     workflow_nodes_raw = workflow.get("nodes", [])
     workflow_edges_raw = workflow.get("edges", [])
-    if workflow_mode == "callable_child":
-        _validate_callable_workflow_nodes(workflow_nodes_raw if isinstance(workflow_nodes_raw, Sequence) else [])
-    elif workflow_mode != "root":
-        raise ValueError(f"Unsupported workflow mode: {workflow_mode}")
-
-    workflow_nodes = {
-        node["id"]: node for node in workflow_nodes_raw if _is_mapping(node) and isinstance(node.get("id"), str)
-    }
+    workflow_nodes = _get_workflow_nodes(workflow_nodes_raw)
     workflow_edges = workflow_edges_raw if isinstance(workflow_edges_raw, Sequence) else []
     default_edges = _get_default_edges(workflow_edges)
     loop_linkage_edges = _get_loop_linkage_edges(workflow_edges)
-
+    first_connector_inputs, connector_inputs, connector_outputs = _index_connector_edges(default_edges)
+    connector_source_cache: dict[str, tuple[str, str] | None] = {}
     connector_loop_linkage_paths: list[_ConnectorLoopLinkagePath] = []
     connector_loop_linkage_edge_keys: set[tuple[str, str, str, str]] = set()
     linked_for_ids = {
@@ -403,11 +405,15 @@ def build_graph_from_workflow(
         source_node = workflow_nodes.get(source_id)
         if not _is_invocation_node(source_node) or source_node.get("data", {}).get("type") != "for":
             continue
+        if not isinstance(target_id, str):
+            raise InvalidWorkflowInputError(
+                "loop_linkage connector path must resolve to exactly one For and one ForReturn without branching"
+            )
         target_node = workflow_nodes.get(target_id)
         if not _is_connector_node(target_node) or target_handle != CONNECTOR_INPUT_HANDLE:
             continue
 
-        path = _resolve_for_connector_loop_linkage_path(edge, workflow_nodes, default_edges)
+        path = _resolve_for_connector_loop_linkage_path(edge, workflow_nodes, connector_inputs, connector_outputs)
         if path is None:
             raise InvalidWorkflowInputError(
                 "loop_linkage connector path must resolve to exactly one For and one ForReturn without branching"
@@ -423,6 +429,90 @@ def build_graph_from_workflow(
         linked_for_ids.add(path.source_id)
         linked_return_ids.add(path.target_id)
 
+    parsed_edges: list[Edge] = []
+    seen_edges: set[tuple[str, str, str, str]] = set()
+
+    for edge in default_edges:
+        if _workflow_edge_key(edge) in connector_loop_linkage_edge_keys:
+            continue
+        source_id = edge.get("source")
+        target_id = edge.get("target")
+        source_handle = edge.get("sourceHandle")
+        target_handle = edge.get("targetHandle")
+        if not all(isinstance(v, str) for v in (source_id, target_id, source_handle, target_handle)):
+            continue
+
+        target_node = workflow_nodes.get(target_id)
+        if not _is_invocation_node(target_node):
+            continue
+
+        source_node = workflow_nodes.get(source_id)
+        resolved_source: tuple[str, str] | None = None
+        if _is_invocation_node(source_node):
+            resolved_source = (source_id, source_handle)
+        elif _is_connector_node(source_node) and source_handle == CONNECTOR_OUTPUT_HANDLE:
+            resolved_source = _resolve_connector_source(
+                source_id, workflow_nodes, first_connector_inputs, connector_source_cache
+            )
+
+        if resolved_source is None:
+            continue
+
+        resolved_source_id, resolved_source_handle = resolved_source
+        edge_key = (resolved_source_id, resolved_source_handle, target_id, target_handle)
+        if edge_key in seen_edges:
+            continue
+        seen_edges.add(edge_key)
+
+        parsed_edges.append(
+            Edge(
+                type="default",
+                source=EdgeConnection(node_id=resolved_source_id, field=resolved_source_handle),
+                destination=EdgeConnection(node_id=target_id, field=target_handle),
+            )
+        )
+
+    for edge in loop_linkage_edges:
+        source_id = edge.get("source")
+        target_id = edge.get("target")
+        source_handle = edge.get("sourceHandle")
+        target_handle = edge.get("targetHandle")
+        if not all(isinstance(v, str) for v in (source_id, target_id, source_handle, target_handle)):
+            continue
+        if not _is_invocation_node(workflow_nodes.get(source_id)) or not _is_invocation_node(
+            workflow_nodes.get(target_id)
+        ):
+            continue
+        parsed_edges.append(
+            Edge(
+                type="loop_linkage",
+                source=EdgeConnection(node_id=source_id, field=source_handle),
+                destination=EdgeConnection(node_id=target_id, field=target_handle),
+            )
+        )
+
+    for path in connector_loop_linkage_paths:
+        parsed_edges.append(
+            Edge(
+                type="loop_linkage",
+                source=EdgeConnection(node_id=path.source_id, field=LOOP_LINKAGE_FIELD),
+                destination=EdgeConnection(node_id=path.target_id, field=LOOP_LINKAGE_FIELD),
+            )
+        )
+
+    return parsed_edges
+
+
+def build_graph_from_workflow(
+    workflow: Mapping[str, Any], *, workflow_mode: Literal["callable_child", "root"] = "callable_child"
+) -> Graph:
+    workflow_nodes_raw = workflow.get("nodes", [])
+    if workflow_mode == "callable_child":
+        _validate_callable_workflow_nodes(workflow_nodes_raw if isinstance(workflow_nodes_raw, Sequence) else [])
+    elif workflow_mode != "root":
+        raise ValueError(f"Unsupported workflow mode: {workflow_mode}")
+
+    workflow_nodes = _get_workflow_nodes(workflow_nodes_raw)
     parsed_nodes: dict[str, dict[str, Any]] = {}
     for node in workflow_nodes.values():
         if not _is_invocation_node(node):
@@ -460,94 +550,16 @@ def build_graph_from_workflow(
                         dynamic_workflow_inputs[field_name] = field_value["value"]
                         continue
                     graph_node[field_name] = field_value["value"]
-            if dynamic_workflow_inputs:
-                workflow_inputs = graph_node.get("workflow_inputs", {})
-                if not isinstance(workflow_inputs, Mapping):
-                    raise InvalidWorkflowInputError(f"call_saved_workflow node '{node_id}' has invalid workflow_inputs")
-                graph_node["workflow_inputs"] = {**workflow_inputs, **dynamic_workflow_inputs}
+            if node_type == "call_saved_workflow":
+                graph_node["workflow_inputs"] = dynamic_workflow_inputs
 
         parsed_nodes[node_id] = graph_node
 
-    parsed_edges: list[dict[str, Any]] = []
-    seen_edges: set[tuple[str, str, str, str]] = set()
-
-    for edge in default_edges:
-        if _workflow_edge_key(edge) in connector_loop_linkage_edge_keys:
-            continue
-        source_id = edge.get("source")
-        target_id = edge.get("target")
-        source_handle = edge.get("sourceHandle")
-        target_handle = edge.get("targetHandle")
-        if not all(isinstance(v, str) for v in (source_id, target_id, source_handle, target_handle)):
-            continue
-
-        target_node = workflow_nodes.get(target_id)
-        if not _is_invocation_node(target_node):
-            continue
-
-        source_node = workflow_nodes.get(source_id)
-        resolved_source: tuple[str, str] | None = None
-        if _is_invocation_node(source_node):
-            resolved_source = (source_id, source_handle)
-        elif _is_connector_node(source_node):
-            resolved_source = _resolve_connector_source(source_id, workflow_nodes, default_edges)
-
-        if resolved_source is None:
-            continue
-
-        resolved_source_id, resolved_source_handle = resolved_source
-        edge_key = (resolved_source_id, resolved_source_handle, target_id, target_handle)
-        if edge_key in seen_edges:
-            continue
-        seen_edges.add(edge_key)
-
-        parsed_edges.append(
-            {
-                "type": "default",
-                "source": {
-                    "node_id": resolved_source_id,
-                    "field": resolved_source_handle,
-                },
-                "destination": {
-                    "node_id": target_id,
-                    "field": target_handle,
-                },
-            }
-        )
-
-    for edge in loop_linkage_edges:
-        source_id = edge.get("source")
-        target_id = edge.get("target")
-        source_handle = edge.get("sourceHandle")
-        target_handle = edge.get("targetHandle")
-        if not all(isinstance(v, str) for v in (source_id, target_id, source_handle, target_handle)):
-            continue
-        if not _is_invocation_node(workflow_nodes.get(source_id)) or not _is_invocation_node(
-            workflow_nodes.get(target_id)
-        ):
-            continue
-        parsed_edges.append(
-            {
-                "type": "loop_linkage",
-                "source": {"node_id": source_id, "field": source_handle},
-                "destination": {"node_id": target_id, "field": target_handle},
-            }
-        )
-
-    for path in connector_loop_linkage_paths:
-        parsed_edges.append(
-            {
-                "type": "loop_linkage",
-                "source": {"node_id": path.source_id, "field": LOOP_LINKAGE_FIELD},
-                "destination": {"node_id": path.target_id, "field": LOOP_LINKAGE_FIELD},
-            }
-        )
-
+    parsed_edges = resolve_workflow_edges(workflow)
     for edge in parsed_edges:
-        if edge["type"] == "default":
-            destination_node_id = edge["destination"]["node_id"]
-            destination_field = edge["destination"]["field"]
-            destination_node = parsed_nodes[destination_node_id]
+        if edge.type == "default":
+            destination_field = edge.destination.field
+            destination_node = parsed_nodes[edge.destination.node_id]
             if destination_node["type"] == "call_saved_workflow" and destination_field.startswith(
                 CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX
             ):
@@ -560,13 +572,6 @@ def build_graph_from_workflow(
     return Graph.model_validate(
         {
             "nodes": parsed_nodes,
-            "edges": [
-                Edge(
-                    type=edge["type"],
-                    source=EdgeConnection(**edge["source"]),
-                    destination=EdgeConnection(**edge["destination"]),
-                )
-                for edge in parsed_edges
-            ],
+            "edges": parsed_edges,
         }
     )

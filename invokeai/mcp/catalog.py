@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any, get_args, get_origin
 
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
 from starlette.requests import Request
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.invocations.baseinvocation import InvocationRegistry
 from invokeai.app.invocations.fields import UIType
 from invokeai.app.services.shared.pagination import SQLiteDirection
+from invokeai.app.services.shared.workflow_graph_builder import InvalidWorkflowInputError, resolve_workflow_edges
 from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowCategory,
     WorkflowNotFoundError,
@@ -167,16 +169,9 @@ def _node_maps(nodes: Any) -> dict[str, Mapping[str, Any]]:
     return by_id
 
 
-def _connected_inputs(edges: Any) -> set[tuple[str, str]]:
-    if not isinstance(edges, Sequence) or isinstance(edges, (str, bytes)):
-        return set()
-    return {
-        (target, target_handle)
-        for edge in edges
-        if isinstance(edge, Mapping)
-        for target, target_handle in [(edge.get("target"), edge.get("targetHandle"))]
-        if isinstance(target, str) and isinstance(target_handle, str)
-    }
+def _connected_inputs(workflow: Any) -> set[tuple[str, str]]:
+    workflow_data = {"nodes": workflow.nodes, "edges": workflow.edges}
+    return {(edge.destination.node_id, edge.destination.field) for edge in resolve_workflow_edges(workflow_data)}
 
 
 def _is_resource_input(
@@ -641,9 +636,9 @@ def _field_parameter(
     return parameter
 
 
-def _workflow_parameters(workflow: Any) -> list[dict[str, Any]]:
+def _workflow_parameters(workflow: Any, connected: set[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
     nodes = _node_maps(workflow.nodes)
-    connected = _connected_inputs(workflow.edges)
+    connected = connected if connected is not None else _connected_inputs(workflow)
     invocation_cache: dict[str, tuple[Any, Mapping[str, Any], Mapping[str, Any]] | None] = {}
 
     def extract(references: Sequence[tuple[str, str, Mapping[str, Any] | None]]) -> list[dict[str, Any]]:
@@ -668,9 +663,8 @@ def _workflow_parameters(workflow: Any) -> list[dict[str, Any]]:
     return extract(_legacy_field_references(workflow.exposedFields))
 
 
-def _workflow_seed_parameters(workflow: Any) -> list[dict[str, Any]]:
+def _workflow_seed_parameters(workflow: Any, connected: set[tuple[str, str]]) -> list[dict[str, Any]]:
     nodes = _node_maps(workflow.nodes)
-    connected = _connected_inputs(workflow.edges)
     invocation_cache: dict[str, tuple[Any, Mapping[str, Any], Mapping[str, Any]] | None] = {}
     return [
         parameter
@@ -691,6 +685,11 @@ def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str,
         return {"status": "not_found"}
 
     workflow = record.workflow
+    try:
+        parameters = _workflow_parameters(workflow)
+    except InvalidWorkflowInputError as error:
+        raise ToolError("Workflow graph is invalid or cannot be described") from error
+
     return {
         "status": "ok",
         "workflow_id": record.workflow_id,
@@ -700,5 +699,5 @@ def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str,
         "version": workflow.version,
         "category": workflow.meta.category.value,
         "tags": _tags(workflow.tags),
-        "parameters": _workflow_parameters(workflow),
+        "parameters": parameters,
     }

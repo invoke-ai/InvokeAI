@@ -1,5 +1,6 @@
 """Per-request InvokeAI authentication for MCP requests."""
 
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
@@ -15,24 +16,16 @@ from invokeai.app.services.auth.token_service import TokenData
 MCP_USER_SCOPE_KEY = "invokeai_mcp_user"
 
 
+@dataclass(frozen=True, slots=True)
 class MCPAuthMiddleware:
-    """Resolve InvokeAI identity for each MCP HTTP request."""
+    """Resolve request identity before dispatch through a private ASGI callable."""
 
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
+    _app: ASGIApp
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
-            await self.app(scope, receive, send)
+            await self._app(scope, receive, send)
             return
-        path = scope.get("path", "")
-        root_path = scope.get("root_path", "")
-        if root_path and (path == root_path or path.startswith(root_path + "/")):
-            path = path[len(root_path) :] or "/"
-        if path != "/mcp":
-            await self.app(scope, receive, send)
-            return
-
         state: dict[str, Any] = scope.setdefault("state", {})
         state.pop(MCP_USER_SCOPE_KEY, None)
         request = Request(scope, receive)
@@ -45,7 +38,7 @@ class MCPAuthMiddleware:
             return
 
         state[MCP_USER_SCOPE_KEY] = token_data
-        await self.app(scope, receive, send)
+        await self._app(scope, receive, send)
 
 
 def require_mcp_user(ctx: Context[Any, Request]) -> TokenData:

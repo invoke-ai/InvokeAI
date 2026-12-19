@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import Annotated, Any
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, DirectoryPath, Field
 from typing_extensions import TypeAliasType
 
@@ -106,6 +107,16 @@ def _workflow(
 
 def _node(node_id: str, inputs: dict[str, Any], node_type: str = "catalog_node") -> dict[str, Any]:
     return {"id": node_id, "type": "invocation", "data": {"type": node_type, "inputs": inputs}}
+
+
+def _edge(source: Any, source_handle: str, target: Any, target_handle: str) -> dict[str, Any]:
+    return {
+        "type": "default",
+        "source": source,
+        "sourceHandle": source_handle,
+        "target": target,
+        "targetHandle": target_handle,
+    }
 
 
 def _field_element(element_id: str, field_name: str, *, node_id: str = "node") -> dict[str, Any]:
@@ -287,6 +298,143 @@ def test_describe_defaults_missing_seed_mode_to_fixed(catalog_records: Any, monk
     assert random_result["parameters"][0]["seed_mode"] == "random"
 
 
+@pytest.mark.parametrize("connected", [False, True], ids=["dangling-connector", "connected-connector"])
+def test_describe_resolves_connector_connections_before_hiding_seed(
+    catalog_records: Any, monkeypatch: pytest.MonkeyPatch, connected: bool
+) -> None:
+    _register_catalog_invocation(monkeypatch)
+    connector = {"id": "connector", "type": "connector", "data": {"id": "connector", "type": "connector"}}
+    nodes = [_node("node", {"seed": {"value": 42, "seedMode": "increment"}}), connector]
+    source_id = "source" if connected else "missing-source"
+    if connected:
+        nodes.append(_node("source", {}))
+    workflow = catalog_records.create(
+        _workflow(
+            "Connector seed",
+            nodes=nodes,
+            edges=[
+                {
+                    "id": "input",
+                    "type": "default",
+                    "source": source_id,
+                    "sourceHandle": "value",
+                    "target": "connector",
+                    "targetHandle": "in",
+                },
+                {
+                    "id": "output",
+                    "type": "default",
+                    "source": "connector",
+                    "sourceHandle": "out",
+                    "target": "node",
+                    "targetHandle": "seed",
+                },
+            ],
+            exposed_fields=[{"nodeId": "node", "fieldName": "seed"}],
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+    result = describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+    if connected:
+        assert result["parameters"] == []
+    else:
+        assert [parameter["name"] for parameter in result["parameters"]] == ["node::seed"]
+        assert result["parameters"][0]["seed_mode"] == "increment"
+
+
+def test_describe_returns_safe_tool_error_for_malformed_connector_loop(catalog_records: Any) -> None:
+    connector = {"id": "connector", "type": "connector", "data": {"id": "connector", "type": "connector"}}
+    workflow = catalog_records.create(
+        _workflow(
+            "Malformed connector loop",
+            nodes=[_node("for-node", {}, "for"), connector, _node("return-node", {}, "for_return"), _node("node", {})],
+            edges=[
+                {
+                    "type": "default",
+                    "source": "for-node",
+                    "sourceHandle": "loop_linkage",
+                    "target": "connector",
+                    "targetHandle": "in",
+                },
+                {
+                    "type": "default",
+                    "source": "connector",
+                    "sourceHandle": "out",
+                    "target": "return-node",
+                    "targetHandle": "loop_linkage",
+                },
+                {
+                    "type": "default",
+                    "source": "connector",
+                    "sourceHandle": "out",
+                    "target": "node",
+                    "targetHandle": "seed",
+                },
+            ],
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be described"):
+        describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+
+@pytest.mark.parametrize("target_id", [[], {}], ids=["list-target", "mapping-target"])
+@pytest.mark.parametrize("through_connector", [False, True], ids=["direct", "connector"])
+def test_describe_returns_safe_tool_error_for_unhashable_loop_target(
+    catalog_records: Any, target_id: Any, through_connector: bool
+) -> None:
+    connector = {"id": "connector", "type": "connector", "data": {"id": "connector", "type": "connector"}}
+    nodes = [_node("for", {}, "for"), *([connector] if through_connector else [])]
+    edges = [
+        _edge(
+            "for",
+            "loop_linkage",
+            "connector" if through_connector else target_id,
+            "in" if through_connector else "loop_linkage",
+        ),
+        *([_edge("connector", "out", target_id, "loop_linkage")] if through_connector else []),
+    ]
+    workflow = catalog_records.create(
+        _workflow("Unhashable loop target", nodes=nodes, edges=edges), user_id="owner", is_public=True
+    )
+
+    describe_workflow, _ = _catalog_tools()
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be described"):
+        describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+
+def test_describe_rejects_duplicate_ids_before_seed_modes_can_hide_fields(
+    catalog_records: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _register_catalog_invocation(monkeypatch)
+    workflow = catalog_records.create(
+        _workflow(
+            "Duplicate seed IDs",
+            nodes=[
+                _node("noise", {"seed": {"value": 42, "seedMode": "fixed"}}),
+                _node("noise", {"seed": {"value": 42, "seedMode": "increment"}}),
+            ],
+            exposed_fields=[{"nodeId": "noise", "fieldName": "seed"}],
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be described"):
+        describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+
 def test_describe_uses_cycle_safe_form_order_and_registered_safe_inputs(
     catalog_records: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -314,7 +462,8 @@ def test_describe_uses_cycle_safe_form_order_and_registered_safe_inputs(
                 "file_path": {"value": "/private/path.txt"},
                 "unregistered": {"value": "unregistered-secret"},
             },
-        )
+        ),
+        _node("source", {}),
     ]
     form = _form(
         [
@@ -342,7 +491,15 @@ def test_describe_uses_cycle_safe_form_order_and_registered_safe_inputs(
         _workflow(
             "Safe parameters",
             nodes=nodes,
-            edges=[{"source": "source", "sourceHandle": "value", "target": "node", "targetHandle": "connected"}],
+            edges=[
+                {
+                    "type": "default",
+                    "source": "source",
+                    "sourceHandle": "value",
+                    "target": "node",
+                    "targetHandle": "connected",
+                }
+            ],
             form=form,
             notes="secret workflow notes",
         ),
@@ -643,8 +800,16 @@ def test_describe_does_not_restore_legacy_fields_when_form_refs_are_unusable(
     _register_catalog_invocation(monkeypatch)
     workflow = _workflow(
         "Unusable form fields",
-        nodes=[_node("node", {})],
-        edges=[{"source": "source", "sourceHandle": "value", "target": "node", "targetHandle": "connected"}],
+        nodes=[_node("node", {}), _node("source", {})],
+        edges=[
+            {
+                "type": "default",
+                "source": "source",
+                "sourceHandle": "value",
+                "target": "node",
+                "targetHandle": "connected",
+            }
+        ],
         exposed_fields=[{"nodeId": "node", "fieldName": "alpha"}],
         form=_form(["hidden", "connected"]),
     )

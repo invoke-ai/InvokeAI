@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -50,6 +51,17 @@ def _build_connector_node(node_id: str):
             "label": "Connector",
             "isOpen": True,
         },
+    }
+
+
+def _build_edge(source: Any, source_handle: str, target: Any, target_handle: str) -> dict[str, Any]:
+    return {
+        "id": f"edge-{source}-{source_handle}-{target}-{target_handle}",
+        "type": "default",
+        "source": source,
+        "sourceHandle": source_handle,
+        "target": target,
+        "targetHandle": target_handle,
     }
 
 
@@ -187,6 +199,67 @@ def test_build_root_graph_packs_saved_call_dynamic_literals_into_workflow_inputs
     graph = build_graph_from_workflow(workflow, workflow_mode="root")
 
     assert graph.nodes["call-1"].workflow_inputs == {dynamic_input: "the stored prompt"}
+
+
+@pytest.mark.parametrize("workflow_mode", ["root", "callable_child"])
+def test_build_graph_replaces_stale_saved_call_workflow_inputs_with_current_dynamic_literals(workflow_mode: str):
+    stale_input = "saved_workflow_input::removed-node::value"
+    saved_input = "saved_workflow_input::current-node::value"
+    workflow = _build_workflow(
+        nodes=[
+            _build_workflow_node(
+                "call-1",
+                "call_saved_workflow",
+                {
+                    "workflow_id": "child-workflow",
+                    "workflow_inputs": {stale_input: "stale"},
+                    saved_input: "saved literal",
+                },
+            ),
+            *(_build_named_return_nodes() if workflow_mode == "callable_child" else []),
+        ],
+        edges=[],
+    )
+
+    graph = build_graph_from_workflow(workflow, workflow_mode=workflow_mode)
+
+    assert graph.nodes["call-1"].workflow_inputs == {saved_input: "saved literal"}
+
+
+def test_build_graph_connected_saved_call_input_drops_only_its_literal():
+    connected_input = "saved_workflow_input::child-prompt::value"
+    sibling_input = "saved_workflow_input::child-style::value"
+    workflow = _build_workflow(
+        nodes=[
+            _build_workflow_node("source-1", "string", {"value": "connected prompt"}),
+            _build_workflow_node(
+                "call-1",
+                "call_saved_workflow",
+                {
+                    "workflow_id": "child-workflow",
+                    "workflow_inputs": {"saved_workflow_input::removed::value": "stale"},
+                    connected_input: "stale prompt",
+                    sibling_input: "saved style",
+                },
+            ),
+        ],
+        edges=[
+            {
+                "id": "edge-connected-input",
+                "type": "default",
+                "source": "source-1",
+                "sourceHandle": "value",
+                "target": "call-1",
+                "targetHandle": connected_input,
+            }
+        ],
+    )
+
+    graph = build_graph_from_workflow(workflow, workflow_mode="root")
+
+    assert graph.nodes["call-1"].workflow_inputs == {sibling_input: "saved style"}
+    assert len(graph.edges) == 1
+    assert graph.edges[0].destination.field == connected_input
 
 
 def test_build_graph_from_workflow_preserves_loop_linkage_edges():
@@ -581,3 +654,84 @@ def test_build_graph_from_workflow_rejects_workflows_with_multiple_workflow_retu
 
     with pytest.raises(UnsupportedWorkflowNodeError, match="exactly one workflow_return"):
         build_graph_from_workflow(workflow)
+
+
+@pytest.mark.parametrize("bad_handle", ["final", "intermediate"])
+def test_build_root_graph_rejects_non_output_connector_handles(bad_handle: str) -> None:
+    first_handle, final_handle = ("invalid", "out") if bad_handle == "intermediate" else ("out", "invalid")
+    workflow = _build_workflow(
+        nodes=[
+            _build_workflow_node("source", "integer", {"value": 1}),
+            _build_connector_node("connector-1"),
+            _build_connector_node("connector-2"),
+            _build_workflow_node("noise", "noise", {"seed": 123}),
+        ],
+        edges=[
+            _build_edge("source", "value", "connector-1", "in"),
+            _build_edge("connector-1", first_handle, "connector-2", "in"),
+            _build_edge("connector-2", final_handle, "noise", "seed"),
+        ],
+    )
+
+    graph = build_graph_from_workflow(workflow, workflow_mode="root")
+
+    assert graph.edges == []
+    assert graph.nodes["noise"].seed == 123
+
+
+@pytest.mark.parametrize("target_id", [[], {}], ids=["list-target", "mapping-target"])
+@pytest.mark.parametrize("through_connector", [False, True], ids=["direct", "connector"])
+def test_build_root_graph_rejects_unhashable_for_loop_linkage_targets(target_id: Any, through_connector: bool) -> None:
+    nodes = [_build_workflow_node("for", "for", {})]
+    nodes.extend([_build_connector_node("connector")] if through_connector else [])
+    edges = [
+        _build_edge(
+            "for",
+            "loop_linkage",
+            "connector" if through_connector else target_id,
+            "in" if through_connector else "loop_linkage",
+        ),
+        *([_build_edge("connector", "out", target_id, "loop_linkage")] if through_connector else []),
+    ]
+
+    with pytest.raises(InvalidWorkflowInputError, match="loop_linkage connector path"):
+        build_graph_from_workflow(_build_workflow(nodes=nodes, edges=edges), workflow_mode="root")
+
+
+@pytest.mark.parametrize("identity_case", ["duplicate_outer", "duplicate_inner", "mismatched_identity"])
+def test_build_root_graph_rejects_ambiguous_invocation_ids(identity_case: str) -> None:
+    first = _build_workflow_node("first", "integer", {"value": 1})
+    second = _build_workflow_node("second", "integer", {"value": 2})
+    if identity_case == "duplicate_outer":
+        second["id"] = "first"
+        second["data"]["id"] = "first"
+    elif identity_case == "duplicate_inner":
+        second["data"]["id"] = "first"
+    else:
+        first["data"]["id"] = "inner-id"
+
+    with pytest.raises(InvalidWorkflowInputError, match="ambiguous invocation node identifiers"):
+        build_graph_from_workflow(_build_workflow(nodes=[first, second], edges=[]), workflow_mode="root")
+
+
+def test_build_root_graph_resolves_long_connector_chains_without_recursion() -> None:
+    connector_ids = [f"connector-{index}" for index in range(1_024)]
+    nodes = [
+        _build_workflow_node("source", "integer", {"value": 1}),
+        *(_build_connector_node(connector_id) for connector_id in connector_ids),
+        _build_workflow_node("noise", "noise", {"seed": 123}),
+    ]
+    edges = [
+        _build_edge("source", "value", connector_ids[0], "in"),
+        *(
+            _build_edge(connector_id, "out", connector_ids[index + 1], "in")
+            for index, connector_id in enumerate(connector_ids[:-1])
+        ),
+        _build_edge(connector_ids[-1], "out", "noise", "seed"),
+    ]
+
+    graph = build_graph_from_workflow(_build_workflow(nodes=nodes, edges=edges), workflow_mode="root")
+
+    assert len(graph.edges) == 1
+    assert graph.edges[0].source.node_id == "source"
+    assert graph.edges[0].destination.node_id == "noise"

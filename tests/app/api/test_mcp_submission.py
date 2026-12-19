@@ -644,6 +644,40 @@ def test_submit_workflow_rejects_nonfinite_parameter_values_before_receipt_looku
     assert harness.events == []
 
 
+def test_submit_workflow_rejects_invalid_unicode_before_receipt_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = _configure_submission(monkeypatch)
+
+    with pytest.raises(ToolError, match="valid Unicode"):
+        _call_submit(parameters={"add-1::a": "\ud800"})
+
+    assert harness.events == []
+
+
+def test_submit_workflow_rejects_invalid_unicode_in_idempotency_key_before_receipt_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from invokeai.mcp.server import create_mcp_server
+
+    harness = _configure_submission(monkeypatch)
+
+    with pytest.raises(ToolError) as exc_info:
+        asyncio.run(
+            create_mcp_server().call_tool(
+                "submit_workflow",
+                {
+                    "workflow_id": "workflow-id",
+                    "revision": 4,
+                    "parameters": {},
+                    "idempotency_key": "\ud800",
+                },
+                context=_ctx("submission-owner"),
+            )
+        )
+
+    assert not isinstance(exc_info.value, UnexpectedToolError)
+    assert harness.events == []
+
+
 def test_submit_workflow_conflicting_key_fails_before_workflow_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     workflow = _submission_workflow(exposed_fields=[{"nodeId": "add-1", "fieldName": "a"}])
     harness = _configure_submission(monkeypatch, workflow)
@@ -761,9 +795,8 @@ def test_submit_workflow_accepts_collection_invocations_through_registered_tool(
             "image_generator",
             {"generator": {"value": {"type": "image_generator_images_from_board", "board_id": "board-id"}}},
         ),
-        _workflow_node("custom-generator-1", "async_prompt_generator", {}),
     ],
-    ids=["disconnected-special-batch", "dynamic-prompt-generator", "board-image-generator", "async-generator"],
+    ids=["disconnected-special-batch", "dynamic-prompt-generator", "board-image-generator"],
 )
 def test_submit_workflow_rejects_batch_and_generator_nodes_before_enqueue(
     monkeypatch: pytest.MonkeyPatch, node: dict[str, Any]
@@ -775,6 +808,180 @@ def test_submit_workflow_rejects_batch_and_generator_nodes_before_enqueue(
 
     assert harness.events == ["receipt", "workflow"]
     assert harness.queue_calls == []
+
+
+def test_submit_rejects_registered_async_batch_generators_even_when_disconnected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from invokeai.app.invocations.baseinvocation import Classification, InvocationRegistry
+
+    async_generator = SimpleNamespace(UIConfig=SimpleNamespace(category="batch", classification=Classification.Special))
+    monkeypatch.setattr(
+        InvocationRegistry,
+        "get_invocation_for_type",
+        classmethod(lambda _cls, invocation_type: async_generator if invocation_type == "async_prompt" else None),
+    )
+    harness = _configure_submission(
+        monkeypatch,
+        _submission_workflow(nodes=[_workflow_node("async-generator", "async_prompt", {})]),
+    )
+
+    with pytest.raises(ToolError, match="Batch and generator nodes"):
+        _call_submit()
+
+    assert harness.events == ["receipt", "workflow"]
+    assert harness.queue_calls == []
+
+
+def test_submit_does_not_reject_registered_invocations_by_type_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from invokeai.app.invocations.baseinvocation import Classification, InvocationRegistry
+    from invokeai.mcp.submission import _reject_unsupported_nodes
+
+    ordinary = SimpleNamespace(UIConfig=SimpleNamespace(category="math", classification=Classification.Stable))
+    monkeypatch.setattr(
+        InvocationRegistry,
+        "get_invocation_for_type",
+        classmethod(
+            lambda _cls, invocation_type: ordinary if invocation_type in {"custom_batch", "custom_generator"} else None
+        ),
+    )
+
+    _reject_unsupported_nodes(
+        _submission_workflow(
+            nodes=[
+                _workflow_node("batch-named", "custom_batch", {}),
+                _workflow_node("generator-named", "custom_generator", {}),
+            ]
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("output_handle", "expose_seed", "expected_error"),
+    [
+        ("out", True, None),
+        ("stale", False, "Increment and decrement seed modes are not supported"),
+    ],
+    ids=["resolved", "stale-output-hidden-seed"],
+)
+def test_submit_uses_resolved_connector_edges_for_seed_policy(
+    monkeypatch: pytest.MonkeyPatch, output_handle: str, expose_seed: bool, expected_error: str | None
+) -> None:
+    workflow = _submission_workflow(
+        nodes=[
+            _workflow_node("seed-source", "integer", {"value": {"value": 81}}),
+            {"id": "connector", "type": "connector", "data": {"id": "connector", "type": "connector"}},
+            _workflow_node("noise-1", "noise", {"seed": {"value": 42, "seedMode": "increment"}}),
+        ],
+        edges=[
+            {
+                "id": "into-connector",
+                "type": "default",
+                "source": "seed-source",
+                "sourceHandle": "value",
+                "target": "connector",
+                "targetHandle": "in",
+            },
+            {
+                "id": "out-of-connector",
+                "type": "default",
+                "source": "connector",
+                "sourceHandle": output_handle,
+                "target": "noise-1",
+                "targetHandle": "seed",
+            },
+        ],
+        exposed_fields=[{"nodeId": "noise-1", "fieldName": "seed"}] if expose_seed else [],
+    )
+    harness = _configure_submission(monkeypatch, workflow)
+
+    if expected_error is not None:
+        with pytest.raises(ToolError, match=expected_error):
+            _call_submit()
+
+        assert harness.events == ["receipt", "workflow"]
+        assert harness.queue_calls == []
+        return
+
+    _call_submit()
+
+    batch = harness.queue_calls[0]["batch"]
+    assert [(edge.source.node_id, edge.destination.node_id, edge.destination.field) for edge in batch.graph.edges] == [
+        ("seed-source", "noise-1", "seed")
+    ]
+
+
+def test_submit_rejects_duplicate_noise_ids_with_hidden_advancing_seed_before_enqueue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _submission_workflow(
+        nodes=[
+            _workflow_node("noise-1", "noise", {"seed": {"value": 42, "seedMode": "fixed"}}),
+            _workflow_node("noise-1", "noise", {"seed": {"value": 43, "seedMode": "increment"}}),
+        ]
+    )
+    harness = _configure_submission(monkeypatch, workflow)
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid"):
+        _call_submit()
+
+    assert harness.events == ["receipt", "workflow"]
+    assert harness.queue_calls == []
+
+
+@pytest.mark.parametrize("malformed_kind", ["workflow", "edge"], ids=["pydantic", "key-error"])
+def test_submit_maps_malformed_stored_workflows_to_safe_tool_errors(
+    monkeypatch: pytest.MonkeyPatch, malformed_kind: str
+) -> None:
+    from invokeai.mcp.server import create_mcp_server
+
+    workflow = _submission_workflow()
+    harness = _configure_submission(monkeypatch, workflow)
+    if malformed_kind == "workflow":
+        malformed_workflow = workflow.model_dump(exclude={"id"})
+        malformed_workflow["name"] = {"private": "stored-data"}
+        harness.record.workflow = SimpleNamespace(
+            meta=workflow.meta,
+            model_dump=lambda **_: malformed_workflow,
+        )
+    else:
+        harness.record.workflow.nodes = [
+            _workflow_node("outer-target", "add", {"a": {"value": 1}, "b": {"value": 2}})
+            | {"data": {**_workflow_node("inner-target", "add", {"a": {"value": 1}, "b": {"value": 2}})["data"]}}
+        ]
+        harness.record.workflow.edges = [
+            {
+                "id": "edge-to-malformed-node",
+                "type": "default",
+                "source": "outer-target",
+                "sourceHandle": "value",
+                "target": "outer-target",
+                "targetHandle": "a",
+            }
+        ]
+
+    with pytest.raises(ToolError) as exc_info:
+        asyncio.run(
+            create_mcp_server().call_tool(
+                "submit_workflow",
+                {
+                    "workflow_id": "workflow-id",
+                    "revision": 4,
+                    "parameters": {},
+                    "idempotency_key": "mcp-submit-key",
+                },
+                context=_ctx("submission-owner"),
+            )
+        )
+
+    assert "Workflow graph is invalid" in str(exc_info.value)
+    assert not isinstance(exc_info.value, UnexpectedToolError)
+    assert "private" not in str(exc_info.value)
+    assert "stored-data" not in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
@@ -1011,6 +1218,24 @@ def test_acknowledge_submission_fails_closed_without_identity(monkeypatch: pytes
         asyncio.run(server.call_tool("acknowledge_submission", {"idempotency_key": "submission-key"}, context=ctx))
 
     assert isinstance(exc_info.value.__cause__, PermissionError)
+    assert queue_calls == []
+
+
+def test_acknowledge_submission_rejects_invalid_unicode_key_before_queue_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, queue_calls = _server_with_queue_spy(monkeypatch)
+
+    with pytest.raises(ToolError) as exc_info:
+        asyncio.run(
+            server.call_tool(
+                "acknowledge_submission",
+                {"idempotency_key": "\ud800"},
+                context=_ctx("submission-owner"),
+            )
+        )
+
+    assert not isinstance(exc_info.value, UnexpectedToolError)
     assert queue_calls == []
 
 

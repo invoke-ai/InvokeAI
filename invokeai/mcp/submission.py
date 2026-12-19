@@ -28,11 +28,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
     EnqueueReceiptLimitError,
     TooManySessionsError,
 )
-from invokeai.app.services.shared.workflow_graph_builder import (
-    InvalidWorkflowInputError,
-    UnsupportedWorkflowNodeError,
-    build_graph_from_workflow,
-)
+from invokeai.app.services.shared.workflow_graph_builder import build_graph_from_workflow
 from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowCategory,
     WorkflowNotFoundError,
@@ -40,7 +36,12 @@ from invokeai.app.services.workflow_records.workflow_records_common import (
 )
 from invokeai.app.util.misc import SEED_MAX
 from invokeai.mcp.auth import require_mcp_user
-from invokeai.mcp.catalog import _schema_value_matches, _workflow_parameters, _workflow_seed_parameters
+from invokeai.mcp.catalog import (
+    _connected_inputs,
+    _schema_value_matches,
+    _workflow_parameters,
+    _workflow_seed_parameters,
+)
 
 _ACCEPTED_SEED_MODES = frozenset({"fixed", "random"})
 
@@ -54,9 +55,9 @@ def _request_fingerprint(workflow_id: str, revision: int, parameters: Mapping[st
             sort_keys=True,
             allow_nan=False,
         )
+        return hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
     except (TypeError, ValueError) as error:
-        raise ToolError("parameters must contain only finite JSON values") from error
-    return hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
+        raise ToolError("parameters must contain only finite JSON values and valid Unicode") from error
 
 
 def _random_seed(schema: Mapping[str, Any]) -> int:
@@ -108,7 +109,7 @@ def _reject_unsupported_nodes(workflow: WorkflowWithoutID) -> None:
         if not isinstance(node_type, str):
             continue
         invocation_class = InvocationRegistry.get_invocation_for_type(node_type)
-        if node_type.endswith(("_batch", "_generator")) or (
+        if (
             invocation_class is not None
             and invocation_class.UIConfig.category == "batch"
             and invocation_class.UIConfig.classification == Classification.Special
@@ -117,14 +118,15 @@ def _reject_unsupported_nodes(workflow: WorkflowWithoutID) -> None:
 
 
 def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]) -> None:
-    described_parameters = _workflow_parameters(workflow)
+    connected_inputs = _connected_inputs(workflow)
+    described_parameters = _workflow_parameters(workflow, connected_inputs)
     by_name = {parameter["name"]: parameter for parameter in described_parameters}
     unknown_parameters = parameters.keys() - by_name.keys()
     if unknown_parameters:
         raise ToolError(f"Unknown workflow parameter: {sorted(unknown_parameters)[0]}")
 
     all_parameters = dict(by_name)
-    for parameter in _workflow_seed_parameters(workflow):
+    for parameter in _workflow_seed_parameters(workflow, connected_inputs):
         all_parameters.setdefault(parameter["name"], parameter)
     valid_defaults = {
         name: parameter["input_schema"]["default"]
@@ -206,13 +208,13 @@ def _prepare_submission(
     if record.revision != revision:
         raise ToolError("Workflow revision is stale; describe the workflow again before submitting")
 
-    workflow = WorkflowWithoutID.model_validate(record.workflow.model_dump(exclude={"id"}))
-    _reject_unsupported_nodes(workflow)
-    _apply_parameters(workflow, parameters)
     try:
+        workflow = WorkflowWithoutID.model_validate(record.workflow.model_dump(exclude={"id"}))
+        _reject_unsupported_nodes(workflow)
+        _apply_parameters(workflow, parameters)
         graph = build_graph_from_workflow(workflow.model_dump(mode="python"), workflow_mode="root")
         graph.validate_self()
-    except (InvalidWorkflowInputError, UnsupportedWorkflowNodeError, ValueError, TypeError) as error:
+    except (ValueError, KeyError, TypeError) as error:
         raise ToolError("Workflow graph is invalid or cannot be submitted") from error
 
     return request_fingerprint, Batch(
@@ -249,7 +251,6 @@ async def submit_workflow(
         raise ToolError("revision must be a positive integer")
     if not isinstance(parameters, Mapping) or any(not isinstance(key, str) for key in parameters):
         raise ToolError("parameters must be an object with string keys")
-
     try:
         request_fingerprint, prepared = await asyncio.to_thread(
             _prepare_submission, token.user_id, workflow_id, revision, parameters, idempotency_key

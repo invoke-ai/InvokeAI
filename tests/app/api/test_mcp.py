@@ -75,6 +75,19 @@ def _get(app: Any, headers: dict[str, str] | None = None) -> httpx.Response:
     return asyncio.run(send())
 
 
+def _register_mcp_test_tool(monkeypatch: pytest.MonkeyPatch, tool: Any, name: str) -> None:
+    from invokeai.mcp import server as mcp_server
+
+    create_mcp_server = mcp_server.create_mcp_server
+
+    def create_test_mcp_server() -> Any:
+        server = create_mcp_server()
+        server.add_tool(tool, name=name)
+        return server
+
+    monkeypatch.setattr(mcp_server, "create_mcp_server", create_test_mcp_server)
+
+
 def test_require_mcp_user_fails_closed_without_request_scope_identity(mcp_users: Any) -> None:
     from invokeai.app.services.auth.token_service import verify_token
     from invokeai.mcp.auth import MCP_USER_SCOPE_KEY, require_mcp_user
@@ -260,7 +273,7 @@ sys.argv = ["invokeai"]
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
 assert InvokeAIArgs.parse_args().enable_mcp_server is False
 from invokeai.app import api_app
-assert getattr(api_app.app.state, "mcp_server", None) is None
+assert not hasattr(api_app.app.state, "mcp_server")
 assert not any(getattr(route, "name", None) == "mcp" for route in api_app.app.routes)
 assert not any(
     name == "mcp" or name.startswith("mcp.") or name == "invokeai.mcp" or name.startswith("invokeai.mcp.")
@@ -298,7 +311,6 @@ def test_mcp_mount_preserves_api_and_supports_base_url_with_host_origin_checks(
         return {"ok": True}
 
     app.add_api_route("/api/v1/health", health, methods=["GET"])
-    server = api_app._mount_mcp_server(app, enabled=True)
     tool_calls: list[str] = []
     from mcp.server.mcpserver import Context
     from mcp_types import CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY
@@ -310,7 +322,9 @@ def test_mcp_mount_preserves_api_and_supports_base_url_with_host_origin_checks(
         tool_calls.append(user.user_id)
         return user.user_id
 
-    server.add_tool(count_tool, name="count")
+    _register_mcp_test_tool(monkeypatch, count_tool, "count")
+    session_manager = api_app._mount_mcp_server(app, enabled=True)
+    assert session_manager is not None
     routed_app = SubPathASGIMiddleware(app, "/invoke")
     token = mcp_users.token(mcp_users.first.user_id, mcp_users.first.email)
 
@@ -318,7 +332,7 @@ def test_mcp_mount_preserves_api_and_supports_base_url_with_host_origin_checks(
         event_loop_thread_id = threading.get_ident()
         transport = httpx.ASGITransport(app=routed_app)
         async with (
-            server.session_manager.run(),
+            session_manager.run(),
             httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
         ):
             health = await client.get("/invoke/api/v1/health")
@@ -394,15 +408,15 @@ def test_mcp_image_url_uses_scope_root_for_nested_and_root_deployments(
         "app_config",
         InvokeAIAppConfig(host="127.0.0.1", port=9090, allow_origins=["http://localhost:9090"]),
     )
-    app = FastAPI()
-    server = api_app._mount_mcp_server(app, enabled=True)
-    assert server is not None
 
     async def image_url(ctx: Context) -> str:
         scope = ctx.request_context.request.scope
         return _request_path("api/v1/images/i/mounted-output/full", scope)
 
-    server.add_tool(image_url, name="image_url")
+    _register_mcp_test_tool(monkeypatch, image_url, "image_url")
+    app = FastAPI()
+    session_manager = api_app._mount_mcp_server(app, enabled=True)
+    assert session_manager is not None
     routed_app = SubPathASGIMiddleware(app, "/invoke")
     token = mcp_users.token(mcp_users.first.user_id, mcp_users.first.email)
     tool_call = {
@@ -430,7 +444,7 @@ def test_mcp_image_url_uses_scope_root_for_nested_and_root_deployments(
     }
 
     async def requests() -> tuple[httpx.Response, httpx.Response]:
-        async with server.session_manager.run():
+        async with session_manager.run():
             routed_transport = httpx.ASGITransport(app=routed_app)
             async with httpx.AsyncClient(transport=routed_transport, base_url="http://localhost") as client:
                 proxied = await client.post("/invoke/api/mcp", json=tool_call, headers=headers)
@@ -493,8 +507,8 @@ def test_mcp_list_shared_workflows_returns_only_shared_records_over_http(
         InvokeAIAppConfig(host="127.0.0.1", port=9090, allow_origins=["https://studio.example:8443"]),
     )
     app = FastAPI()
-    server = api_app._mount_mcp_server(app, enabled=True)
-    assert server is not None
+    session_manager = api_app._mount_mcp_server(app, enabled=True)
+    assert session_manager is not None
     routed_app = SubPathASGIMiddleware(app, "/invoke")
     token = mcp_users.token(mcp_users.first.user_id, mcp_users.first.email)
     from mcp_types import CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY
@@ -517,7 +531,7 @@ def test_mcp_list_shared_workflows_returns_only_shared_records_over_http(
     async def request() -> httpx.Response:
         transport = httpx.ASGITransport(app=routed_app)
         async with (
-            server.session_manager.run(),
+            session_manager.run(),
             httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
         ):
             return await client.post(
@@ -545,41 +559,100 @@ def test_mcp_list_shared_workflows_returns_only_shared_records_over_http(
     assert private.name not in {item["name"] for item in items}
 
 
-@pytest.mark.parametrize("startup_failure", [False, True])
-def test_mcp_lifespan_cleans_up_server_socket_and_dependencies(
-    monkeypatch: pytest.MonkeyPatch, startup_failure: bool
+@pytest.mark.parametrize(
+    ("failure", "mcp_enabled", "expected"),
+    [
+        ("disabled", False, ["initialize", "socket_start", "inside", "socket_stop", "shutdown"]),
+        ("admin_lookup", False, ["initialize", "admin_lookup", "socket_start", "inside", "socket_stop", "shutdown"]),
+        ("initialize", True, ["initialize"]),
+        ("mcp_entry", True, ["initialize", "mcp_start", "shutdown"]),
+        (
+            "socket_start",
+            True,
+            ["initialize", "mcp_start", "socket_start", "mcp_stop", "socket_stop", "shutdown"],
+        ),
+        (
+            "serve",
+            True,
+            ["initialize", "mcp_start", "socket_start", "inside", "mcp_stop", "socket_stop", "shutdown"],
+        ),
+        (
+            "mcp_teardown",
+            True,
+            ["initialize", "mcp_start", "socket_start", "inside", "mcp_stop", "socket_stop", "shutdown"],
+        ),
+        (
+            "socket_teardown",
+            True,
+            ["initialize", "mcp_start", "socket_start", "inside", "mcp_stop", "socket_stop", "shutdown"],
+        ),
+    ],
+)
+def test_mcp_lifespan_cleans_up_initialized_services(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Any, failure: str, mcp_enabled: bool, expected: list[str]
 ) -> None:
     from invokeai.app import api_app
 
     events: list[str] = []
-    monkeypatch.setattr(api_app.ApiDependencies, "initialize", lambda **_kwargs: events.append("initialize"))
+
+    def initialize(**_kwargs: Any) -> None:
+        events.append("initialize")
+        if failure == "initialize":
+            raise RuntimeError("dependency initialization failed")
+
+    monkeypatch.setattr(api_app.ApiDependencies, "initialize", initialize)
     monkeypatch.setattr(api_app.ApiDependencies, "shutdown", lambda: events.append("shutdown"))
-    monkeypatch.setattr(api_app.socket_io, "start", lambda: events.append("socket_start"))
-    monkeypatch.setattr(api_app.socket_io, "stop", lambda: events.append("socket_stop"))
+    monkeypatch.setattr(api_app.ApiDependencies, "invoker", mock_invoker, raising=False)
+
+    def socket_start() -> None:
+        events.append("socket_start")
+        if failure == "socket_start":
+            raise RuntimeError("socket startup failed")
+
+    def socket_stop() -> None:
+        events.append("socket_stop")
+        if failure == "socket_teardown":
+            raise RuntimeError("socket cleanup failed")
+
+    monkeypatch.setattr(api_app.socket_io, "start", socket_start)
+    monkeypatch.setattr(api_app.socket_io, "stop", socket_stop)
+    if failure == "admin_lookup":
+        monkeypatch.setattr(api_app, "app_config", InvokeAIAppConfig(multiuser=True))
+
+        def fail_admin_lookup() -> None:
+            events.append("admin_lookup")
+            raise RuntimeError("administrator lookup failed")
+
+        monkeypatch.setattr(mock_invoker.services.users, "get_admin_email", fail_admin_lookup)
+    else:
+        monkeypatch.setattr(api_app, "_admin_account_message", lambda *_args: [])
 
     @asynccontextmanager
     async def run_session_manager():
         events.append("mcp_start")
-        if startup_failure:
+        if failure == "mcp_entry":
             raise RuntimeError("MCP startup failed")
         try:
             yield
         finally:
             events.append("mcp_stop")
+            if failure == "mcp_teardown":
+                raise RuntimeError("MCP teardown failed")
 
     app = FastAPI()
-    app.state.mcp_server = SimpleNamespace(session_manager=SimpleNamespace(run=run_session_manager))
+    if mcp_enabled:
+        app.state.mcp_session_manager_run = run_session_manager
 
     async def run_lifespan() -> None:
         async with api_app.lifespan(app):
             events.append("inside")
-            if not startup_failure:
+            if failure == "serve":
                 raise RuntimeError("server stopped")
 
-    with pytest.raises(RuntimeError):
+    if failure in {"initialize", "mcp_entry", "socket_start", "serve", "mcp_teardown", "socket_teardown"}:
+        with pytest.raises(RuntimeError):
+            asyncio.run(run_lifespan())
+    else:
         asyncio.run(run_lifespan())
 
-    if startup_failure:
-        assert events == ["initialize", "mcp_start", "socket_stop", "shutdown"]
-    else:
-        assert events == ["initialize", "mcp_start", "socket_start", "inside", "mcp_stop", "socket_stop", "shutdown"]
+    assert events == expected
