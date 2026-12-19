@@ -5,8 +5,8 @@ compute dtype on every forward and multiplies in bf16/fp16, dropping the tempora
 ``nvfp4_compute`` on, an eligible forward instead packs its activation to FP4 and multiplies on the FP4
 tensor cores (``torch.nn.functional.scaled_mm``): no dense weight is materialized per call.
 
-That changes numerics, which is why it is opt-in. And on this branch it cannot run: the project checklist
-ties native enablement to a validated build and hardware combination, and neither is here --
+That changes numerics, which is why it is opt-in. The project checklist ties native enablement to a
+validated build and hardware combination, and the gates reject on both axes:
 
 * Stock PyTorch 2.13's CUDA path writes the FP4/FP8 scale product to ONE shared device allocation
   (``aten/src/ATen/cuda/CUDABlas.cpp``, ``detail/BLASConstants.cu``): two native calls in flight would
@@ -16,23 +16,29 @@ ties native enablement to a validated build and hardware combination, and neithe
   requires validated combinations -- the checklist tensions on the exact release, so the build gate
   (:func:`safe_nvfp4_execution_context`) takes the safe side and rejects everything below the
   VALIDATED build 2.14.1, with distinct wording: the hazard for the 2.13 line, the
-  validated-combinations policy for 2.14.0. Every configuration this branch ships is rejected (torch
-  2.13, and the Windows ARM64 pin at 2.14.0).
-* Native FP4 arithmetic needs Blackwell (compute capability 10.0+); the machines this branch is
-  validated on are sm_86.
+  validated-combinations policy for 2.14.0.
+* Native FP4 arithmetic needs Blackwell (compute capability 10.0+), one device at a time until
+  concurrency is qualified, and bfloat16 in this phase -- and the static checks are only the
+  beginning: the first eligible decision per key probes the device with one small real multiply,
+  because a build's scaled_mm either agrees with the decode path or it does not, and only the device
+  knows.
 
-So every forward on this branch takes the decode fallback, and the ``scaled_mm`` launch body is deferred
-to M07, which upgrades to torch 2.14.1 and validates the combination on Blackwell hardware. The seam
-below owns the dispatch and failure contracts regardless (checklist lines 144, 174-184, 226): a
-recoverable launch failure releases its partial output and activation, logs once per device, and falls
-back with the original input; out of memory, cancellation, corrupt input and fatal device faults
-propagate -- an OOM is inconclusive evidence of device support, and the fallback would not fit either.
+So the launch body is real -- packer, scale-product precheck, the ``scaled_mm`` two-level recipe --
+but native compute runs only where every gate admits. Every machine this branch is validated on
+decodes today: the sm_86 GPUs are below Blackwell, the cpu lane's torch 2.13 is below the gate, macOS
+and linux-aarch64 ride 2.7.1, and Windows ARM64's pin is the unvalidated 2.14.0. Native execution is
+UNVERIFIED until phase (c) measures it on Blackwell hardware. The seam below owns the dispatch and
+failure contracts regardless (checklist lines 144, 174-184, 226): a recoverable launch failure
+releases its partial output and activation, logs once per device, and falls back with the original
+input; out of memory, cancellation, corrupt input and fatal device faults propagate -- an OOM is
+inconclusive evidence of device support, and the fallback would not fit either.
 
-The gates are checked per forward, and every condition falls back rather than raising: a
+The gates are checked per forward, and ineligible conditions fall back rather than raising: a
 mid-generation failure is far worse than losing the speedup. The order is config -> build gate ->
 capability -> per-forward checks. It is NOT cost-optimal: the cached capability decision (~1 us warm)
 is consulted before the cheap per-forward checks, where int8 checks capability last; the cost is
-bounded (measured <= 0.08% of a ~1.5 ms forward) and M07 may profile a reorder or a last-key cache.
+bounded (measured <= 0.08% of a ~1.5 ms forward; M05/review-002, CPU, torch 2.13.0+cu130,
+warm [1024, 2048] FP32) and M07 may profile a reorder or a last-key cache.
 The capability decision is cached by (build, device, dtype, validated concurrency mode) -- the
 components checklist line 220 lists -- and explained once per key. This module must not import
 :mod:`invokeai.backend.quantization.nvfp4`: the dependency runs one way (nvfp4 imports nvfp4_matmul).
@@ -47,14 +53,19 @@ from dataclasses import dataclass
 
 import torch
 
+from invokeai.backend.quantization.block_scale_tiles import TILE_ROWS, block_scale_grid
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.oom import is_oom_error
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 logger = InvokeAILogger.get_logger(__name__)
 
 _HALF_PRECISION = (torch.float16, torch.bfloat16)
-# FP4 tensor cores: Blackwell and newer. Nothing is measured on this branch yet; on real hardware the
-# build gate decides long before this is consulted.
+# FP4 tensor cores: Blackwell and newer. A static gate; the probe behind it measures what the
+# static checks cannot.
 _MIN_CAPABILITY = (10, 0)
+
+
 # The torch release line whose scaled_mm path uses a per-call scale pointer: checklist line 219's own
 # citation is v2.14.0 (CUDABlas.cpp#L1945), so the 2.13 shared-allocation hazard ends at the 2.14
 # line. A prerelease reads as the release it precedes: 2.14.0rc2 is below it.
@@ -179,20 +190,115 @@ def _capability_key(x: torch.Tensor) -> _CapabilityKey:
     return _CapabilityKey(build=torch.__version__, device=x.device, dtype=x.dtype, concurrency_mode=_CONCURRENCY_MODE)
 
 
+def _is_oom_exception(exc: Exception) -> bool:
+    return isinstance(exc, MemoryError) or (isinstance(exc, RuntimeError) and is_oom_error(exc))
+
+
 def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
     """Why native compute cannot run under ``key``, and how loudly to say so; None where it can.
 
-    The build gate comes first: it is checked before the device probe (checklist line 219).
+    The order (checklist lines 219-222): the build gate, the device family, the qualified dtype, the
+    compute capability, the process shape -- then, for what passes every static check, the probe:
+    one small real multiply that qualifies THIS build's arithmetic on THIS device (fp8's
+    ``_probe_fp8_matmul`` precedent: asking the device is the only reliable test). The probe
+    decision is device-class -- cached per key and explained once. OOMs propagate without caching,
+    since they say nothing about device support; other hardware-read failures conservatively disable
+    native compute for this key.
     """
     if (reason := _build_gate_reason()) is not None:
         return reason, logging.INFO
     if key.device.type != "cuda" or torch.version.hip is not None:
         return "it runs on NVIDIA GPUs only", logging.INFO
-    major, minor = torch.cuda.get_device_capability(key.device)
+    if key.dtype is not torch.bfloat16:
+        return "native NVFP4 compute is qualified for bfloat16 only in this phase", logging.INFO
+    try:
+        major, minor = torch.cuda.get_device_capability(key.device)
+    except Exception as exc:
+        if _is_oom_exception(exc):
+            raise
+        return f"the compute capability of {key.device} could not be read", logging.INFO
     if (major, minor) < _MIN_CAPABILITY:
         required = ".".join(map(str, _MIN_CAPABILITY))
         return f"it needs compute capability {required} or newer, this GPU has {major}.{minor}", logging.INFO
+    try:
+        devices = torch.cuda.device_count()
+    except Exception as exc:
+        if _is_oom_exception(exc):
+            raise
+        return "the number of CUDA devices could not be read", logging.INFO
+    if devices > 1:
+        return (
+            "a multi-device process is not qualified for native NVFP4 compute until concurrency is "
+            f"qualified (M07); this process sees {devices} CUDA devices"
+        ), logging.INFO
+    try:
+        _probe_native_compute(key)
+    except Exception as exc:
+        if _is_oom_exception(exc):
+            raise
+        return f"the qualification probe failed: {exc}", logging.WARNING
     return None
+
+
+# The probe's problem: the weight encoder's minimum shape, and one 16-row data tile for the
+# activation -- small enough to run once per key mid-generation, large enough to exercise the real
+# packing, the kernel's operand views and the decode comparison.
+_PROBE_ROWS, _PROBE_COLS = 128, 64
+_PROBE_ACT_ROWS = 16
+# The relative L2 the probe's result must stay within of the independently decoded product.
+_PROBE_TOLERANCE = 0.01
+
+
+def _probe_native_compute(key: _CapabilityKey) -> None:
+    """Qualify THIS build's native NVFP4 arithmetic on key.device with one small real multiply.
+
+    A [128, 64] dense weight -- the encoder's minimum shape -- goes through the REAL weight encoder;
+    a [16, 64] activation packs and launches through the REAL packer and launch body; the result is
+    checked against the product with the weight independently decoded (the lazy nvfp4 decoder):
+    shape, finiteness, and relative L2 below :data:`_PROBE_TOLERANCE`.
+
+    The synthetic data is exactly representable -- E2M1 levels with one +-6 in every 16-block, so
+    each block's scale rounds to an exact E4M3FN value and the effective scale divides the grid --
+    which pins the launch machinery (operand views, nibble order, scales being read, accumulation)
+    rather than the quantizer's own rounding. Uniform block scales cannot expose a scale-placement
+    permutation. No bias and no static scale: the probe qualifies the
+    arithmetic; the surrounding contracts are pinned by the tests. Deterministic data: no RNG state
+    is touched.
+
+    Returns None where the device qualifies; raises with a named reason otherwise. Non-OOM probe
+    failures are cached as unavailable; OOM is propagated and leaves the decision un-cached.
+    """
+    from invokeai.backend.quantization.nvfp4 import (
+        _e2m1_positive_values_on,
+        dequantize_nvfp4_weight,
+        quantize_dense_to_nvfp4,
+    )
+
+    device, dtype = key.device, key.dtype
+    levels = _e2m1_positive_values_on(device)
+
+    def synthetic(rows: int) -> torch.Tensor:
+        """E2M1 levels with one +-6 per 16-block (the block's peak) and signs cycling every 8
+        columns: exactly representable, never flat."""
+        index = torch.arange(rows * _PROBE_COLS, device=device).reshape(rows, _PROBE_COLS)
+        values = levels[index % 7]  # 0 .. 4, cycling (never a block's peak)
+        values = torch.where(index % 16 == 0, levels[7], values)
+        return values * torch.where((index // 8) % 2 == 0, 1.0, -1.0)
+
+    weight = synthetic(_PROBE_ROWS)
+    activation = synthetic(_PROBE_ACT_ROWS).to(dtype)
+    payload = quantize_dense_to_nvfp4(weight, "nvfp4-probe")
+    result = _launch_scaled_mm(activation, payload.weight, payload.weight_scale, payload.weight_scale_2, None)
+    decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.float32)
+    expected = activation.float() @ decoded.t()
+    actual = result.float()
+    if actual.shape != expected.shape:
+        raise RuntimeError(f"the probe result has shape {tuple(actual.shape)}, expected {tuple(expected.shape)}")
+    if not torch.isfinite(actual).all():
+        raise RuntimeError("the probe result is not finite")
+    relative = (actual - expected).norm() / expected.norm()
+    if not torch.isfinite(relative) or relative >= _PROBE_TOLERANCE:
+        raise RuntimeError(f"the probe result deviates from the decoded product (relative L2 {relative})")
 
 
 def _native_compute_available(key: _CapabilityKey) -> bool:
@@ -256,38 +362,165 @@ class _RecoverableLaunchFailure(Exception):
     """
 
 
+# torch's scaled_mm requires every GEMM dimension to be a multiple of 16 (fp8_scaled.py's _MM_ALIGNMENT
+# states the same fact for fp8); the activation's data rows pad to it, and the launch crops the
+# padding off the result.
+_GEMM_ROW_ALIGNMENT = 16
+
+
+def _check_global_scale_pair(activation_scale: torch.Tensor, weight_scale_2: torch.Tensor) -> None:
+    """Propagate invalid factors and recoverably refuse a valid pair its FP4 multiply cannot carry.
+
+    Each individual scale must be positive and finite or a named ValueError propagates. A zero,
+    subnormal or overflowing product of valid factors fails recoverably -- the seam releases the
+    partials, logs once and decodes with the original input. The verdict is input-dependent (the
+    dynamic global is derived from the activation), so nothing here is cached as a device failure:
+    every later eligible forward attempts native again.
+    """
+    activation_scale = activation_scale.float()
+    weight_scale_2 = weight_scale_2.float()
+    product = activation_scale * weight_scale_2
+    invalid_activation = ~torch.isfinite(activation_scale) | (activation_scale <= 0)
+    invalid_weight = ~torch.isfinite(weight_scale_2) | (weight_scale_2 <= 0)
+    unsafe_product = ~torch.isfinite(product) | (product.abs() < torch.finfo(torch.float32).tiny)
+    unsafe = (invalid_activation | invalid_weight | unsafe_product).item()
+    if not unsafe:
+        return
+    if invalid_activation.item():
+        raise ValueError("nvfp4 activation global scale must be positive and finite")
+    if invalid_weight.item():
+        raise ValueError("nvfp4 weight_scale_2 global scale must be positive and finite")
+    raise _RecoverableLaunchFailure("the valid global scales have a zero, subnormal or overflowing FP32 product")
+
+
+def _pack_activation(
+    x: torch.Tensor, input_scale: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pack activations for the native launch: ``(packed bytes, tiled scale grid, global scale)``.
+
+    ``x`` is ``[M, K]`` on the execution device in any accepted dtype; ``K`` a multiple of 64 is
+    guaranteed by layer eligibility (the weight's own scale grid divides only whole tiles). The
+    numbers follow the checklist's runnable reference (``encode_nv``) in FP32 on the input's device:
+    per-16-block peaks; a global scale derived from the whole input's peak (``max(amax / 2688, fp32
+    tiny)``) or -- where the layer carries a validated static ``input_scale`` -- that scale in its
+    place, the per-block scales still rounding ``peak / (6 g)`` to E4M3FN bytes 1..126 either way;
+    E2M1 codes nearest-even with the sign in bit 3; the earlier of each element pair in the HIGH
+    nibble, the order Invoke's stored weights use (line 229). The tables and the rounding rule are
+    the weight encoder's, lazy-imported: this module must not import nvfp4 at module level (M05's
+    one-way rule), and the seam is only reached from nvfp4's forward path.
+
+    ``M`` is arbitrary: the scale grid pads to whole 128-row tiles (zero bytes -- ``block_scale_grid``
+    refuses unaligned grids) and the data rows pad to :data:`_GEMM_ROW_ALIGNMENT` zero rows, so the
+    packed rows the kernel sees are ``ceil(M / 16) * 16`` and the grid rows ``ceil(M / 128) * 128``.
+    The caller crops the result's data padding and restores the input's leading dimensions. The input
+    is read, never written.
+    """
+    # Lazy: the one-way dependency rule (see the docstring). The seam runs only from nvfp4's path,
+    # so nvfp4 is loaded by the time this import resolves.
+    from invokeai.backend.quantization.nvfp4 import (
+        NVFP4_BLOCK_SIZE,
+        _e2m1_positive_values_on,
+        _e4m3_values_on,
+        _nearest_level_index,
+        _nvfp4_global_scale,
+    )
+
+    with torch.no_grad(), torch.autocast(device_type=x.device.type, enabled=False):
+        values = x.float()
+        rows, cols = values.shape
+        blocks = values.reshape(rows, cols // NVFP4_BLOCK_SIZE, NVFP4_BLOCK_SIZE)
+        peak = blocks.abs().amax(-1)
+        if input_scale is not None and not torch.isfinite(peak).all().item():
+            raise ValueError("nvfp4 activation values must be finite when using a static input_scale")
+        e4 = _e4m3_values_on(x.device).flatten()[:127]  # The positive finite E4M3FN values by byte; byte 127 is NaN.
+        if input_scale is None:
+            g = _nvfp4_global_scale(peak.max(), e4)
+        else:
+            g = input_scale
+        e2 = _e2m1_positive_values_on(x.device)
+        scale_code = _nearest_level_index(peak / (6.0 * g), e4).clip(1, 126)
+        effective = g * e4[scale_code.long()].unsqueeze(-1)
+        norm = torch.clamp(blocks / effective, -6.0, 6.0)
+        code = _nearest_level_index(norm.abs(), e2) | (torch.signbit(norm).to(torch.uint8) << 3)
+        code = code.reshape(rows, cols)
+        # The grid's padding rows are zero bytes; the data rows' padding packs to zero codes (a zero
+        # block's scale code floors at 1, so only the grid padding -- past the data -- is byte 0).
+        grid_rows = -(-rows // TILE_ROWS) * TILE_ROWS
+        if grid_rows != rows:
+            scale_code = torch.nn.functional.pad(scale_code, (0, 0, 0, grid_rows - rows))
+        grid = block_scale_grid(scale_code)
+        data_rows = -(-rows // _GEMM_ROW_ALIGNMENT) * _GEMM_ROW_ALIGNMENT
+        if data_rows != rows:
+            code = torch.nn.functional.pad(code, (0, 0, 0, data_rows - rows))
+        packed = (code[:, ::2] << 4) | code[:, 1::2]
+    return packed, grid, g
+
+
 def _launch_scaled_mm(
     x: torch.Tensor,
     weight: torch.Tensor,
     weight_scale: torch.Tensor,
     weight_scale_2: torch.Tensor,
     bias: torch.Tensor | None,
+    *,
+    input_scale: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """The native ``scaled_mm`` launch: pack the activation, check the scale product, launch, view the
-    result in the input's shape.
+    """The native ``scaled_mm`` launch (checklist lines 223-225): pack, check, launch, crop.
 
-    DEFERRED on this branch (the M05 scope decision; the tracker's M05 section is the record). The
-    launch body lands with M07 -- the torch 2.14.1 upgrade plus a validated Blackwell combination --
-    because a launch that cannot be verified here is unverifiable production code. Until then, every
-    call that reaches this body -- only via a faked gate state in tests, since the build gate rejects
-    every configuration this branch ships -- fails recoverably with a named reason, so the dispatch and
-    failure contracts are exercised without an unverifiable production path.
+    The input is flattened to ``[M, K]``; the weight's buffers are streamed to the input's device
+    when they live elsewhere -- the decode path's precedent, one transient copy per call, never a
+    second resident copy. The activation packs per :func:`_pack_activation` (Invoke's nibble order,
+    the derived or the layer's static global scale). Then the two global scales and their FP32
+    product are checked (:func:`_check_global_scale_pair`): a static pair is checked BEFORE the
+    packer runs -- the scalars are known, and the activation's amax reduction is wasted on a doomed
+    forward -- while a dynamic pair is checked after packing, where the packer's reduction IS the
+    derivation (checklist line 224).
 
-    The M07 body will, per checklist lines 223-225: flatten compatible input to ``[M, K]``; pack the
-    activation in Invoke's nibble order (the earlier value in the high nibble) with a validated
-    positive finite input scale; check the FP32 product of both global scales before dispatch (a zero,
-    subnormal or overflowing product releases the packed activations and decodes with the original
-    input); and launch ``torch.nn.functional.scaled_mm`` with the two-level recipe, the tiled block
-    scales and both global scales exactly once, keeping the transpose a temporary view. The bias is
-    applied EXACTLY ONCE (line 187): the native path receives ``bias`` and must add it exactly once --
-    the fallback already does; dropping it (or adding it twice, e.g. on top of a fallback that adds
-    it) corrupts every nvfp4 layer that has one. Recoverable failures raise
-    :class:`_RecoverableLaunchFailure`; everything else propagates.
+    ``torch.nn.functional.scaled_mm`` is launched with the two-level recipe: each operand's scale
+    list is its tiled block grid (E4M3FN, cuBLAS's 32x4x4 swizzle) and one FP32 global scalar, the
+    recipes ``[BlockWise1x16, TensorWise]``; the weight goes in as its packed ``[N, K/2]`` buffer
+    transposed -- a temporary VIEW, never a second copy. The bias reaches the kernel's own
+    ``bias`` argument EXACTLY ONCE (line 187): the body adds nothing on top, and the fallback (the
+    decode path) adds it there instead -- dropping it, or adding it twice, corrupts every nvfp4
+    layer that has one. The result's row padding is cropped and the input's leading dimensions
+    restored. A recoverable failure raises :class:`_RecoverableLaunchFailure`; everything else
+    propagates.
     """
-    raise _RecoverableLaunchFailure(
-        "the native scaled_mm launch body is deferred until the torch 2.14.1 upgrade and validated "
-        "Blackwell hardware (M07); native NVFP4 compute is UNVERIFIED on this build"
+    # Streaming: the decode path's precedent (NVFP4Linear._dequantized_weight, DequantizingLinear.forward).
+    weight = copy_weight_to_device(weight, x.device)
+    weight_scale = copy_weight_to_device(weight_scale, x.device)
+    weight_scale_2 = copy_weight_to_device(weight_scale_2, x.device)
+    if bias is not None:
+        bias = copy_weight_to_device(bias, x.device, dtype=x.dtype)
+    if input_scale is not None:
+        input_scale = copy_weight_to_device(input_scale, x.device)
+
+    leading = x.shape[:-1]
+    rows = x.numel() // x.shape[-1]
+    x = x.reshape(rows, x.shape[-1])
+
+    if input_scale is not None:
+        _check_global_scale_pair(input_scale, weight_scale_2)
+    packed, grid, g = _pack_activation(x, input_scale)
+    if input_scale is None:
+        _check_global_scale_pair(g, weight_scale_2)
+
+    # Lazy: only require this surface once the launch has passed every input-specific guard.
+    from torch.nn.functional import ScalingType, SwizzleType, scaled_mm
+
+    result = scaled_mm(
+        packed.view(torch.float4_e2m1fn_x2),
+        weight.view(torch.float4_e2m1fn_x2).t(),
+        [grid.view(torch.float8_e4m3fn), g.reshape(1)],
+        [ScalingType.BlockWise1x16, ScalingType.TensorWise],
+        [weight_scale.view(torch.float8_e4m3fn), weight_scale_2.float().reshape(1)],
+        [ScalingType.BlockWise1x16, ScalingType.TensorWise],
+        swizzle_a=[SwizzleType.SWIZZLE_32_4_4, SwizzleType.NO_SWIZZLE],
+        swizzle_b=[SwizzleType.SWIZZLE_32_4_4, SwizzleType.NO_SWIZZLE],
+        bias=bias,
+        output_dtype=x.dtype,
     )
+    return result[:rows].reshape(*leading, weight.shape[0])
 
 
 _logged_recoverable_failures: set[torch.device] = set()
@@ -321,14 +554,17 @@ def nvfp4_native_linear(
     bias: torch.Tensor | None,
     *,
     fallback: Callable[[torch.Tensor], torch.Tensor],
+    input_scale: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """``F.linear`` of ``x`` with a packed nvfp4 weight on native NVFP4 compute, or ``fallback(x)``
     where the launch failed recoverably.
 
     Call only where :func:`can_use_nvfp4_matmul` agreed; ``fallback`` computes the same layer on the
-    decode path for any rows of ``x``. The safe execution context is re-checked here at call time
-    (checklist line 219): a decision taken by :func:`can_use_nvfp4_matmul` does not outlive the moment
-    it is made.
+    decode path for any rows of ``x``. ``input_scale`` is the layer's validated static activation
+    scale (None: the packer derives one per forward); it travels to the launch body, which checks
+    the static pair before the packer spends its reduction. The safe execution context is re-checked
+    here at call time (checklist line 219): a decision taken by :func:`can_use_nvfp4_matmul` does not
+    outlive the moment it is made.
 
     On a recoverable failure the partial output and activation are released before the fallback runs,
     the failure is logged once per device, and ``fallback(x)`` runs with the original input. Out of
@@ -343,7 +579,7 @@ def nvfp4_native_linear(
         _log_recoverable_failure_once(device, reason)
         return fallback(x)
     try:
-        return _launch_scaled_mm(x, weight, weight_scale, weight_scale_2, bias)
+        return _launch_scaled_mm(x, weight, weight_scale, weight_scale_2, bias, input_scale=input_scale)
     except _RecoverableLaunchFailure as failure:
         # Only the description leaves the except block: the exception's traceback would keep any
         # partial tensors the launch allocated alive through the fallback (int8_linear's lesson).

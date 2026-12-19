@@ -39,7 +39,7 @@ LoRA). For lower VRAM, use a smaller transformer build:
 
 | Transformer build                        | Transformer size | Notes                                                                                |
 | ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| NVFP4 (starter model)                    | ≈ 7.2 GiB        | stays packed, unpacked per layer on any GPU                                          |
+| [NVFP4 (starter model)](/users-guide/models/model-format-support/#main-models) | ≈ 7.2 GiB | stays packed, unpacked per layer by default |
 | GGUF Q4_K_M (starter model)              | ≈ 7 GB           | stays packed, unpacked per layer                                                     |
 | GGUF Q8_0 (starter model)                | ≈ 13 GB          | near-full quality                                                                    |
 | int8 (`int8_convrot`, starter model)     | ≈ 12.6 GiB       | stays int8 on every device, no FP8 setting needed                                    |

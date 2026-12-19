@@ -83,6 +83,8 @@ class Built:
     int8_marked: int = 0
     nvfp4_packed: int = 0
     nvfp4_marked: int = 0
+    nvfp4_input_scales: dict[str, torch.Tensor] = field(default_factory=dict)
+    nvfp4_full_precision: frozenset[str] = frozenset()
     header: dict[str, Any] = field(default_factory=dict)
 
 
@@ -203,8 +205,21 @@ def _nvfp4(keep: bool) -> Built:
         sd.update(tensors)
         sd[f"{name}.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
         expect[name].weight = weight
+    # A calibrated activation scale and the producer's full-precision flag on the layer that stays packed:
+    # both must ride the pipeline through to the module, and the scale's four bytes are part of what the
+    # reservation covers beyond the dict. The guard layer is decoded, so it carries neither.
+    sd["proj.input_scale"] = torch.tensor(0.25)
     expect["proj"].module, expect["proj"].dtype = NVFP4Linear, torch.uint8
-    return Built(sd, expect, nvfp4_packed=1, nvfp4_marked=2)
+    return Built(
+        sd,
+        expect,
+        scale_bytes=torch.float32.itemsize,
+        nvfp4_packed=1,
+        nvfp4_marked=2,
+        nvfp4_input_scales={"proj": torch.tensor(0.25)},
+        nvfp4_full_precision=frozenset({"proj"}),
+        header={"proj": {"format": "nvfp4", "full_precision_matrix_mult": True}},
+    )
 
 
 def _int8_and_nvfp4(keep: bool) -> Built:
@@ -338,6 +353,15 @@ def test_each_format_loads_to_its_reference_with_one_reservation(
         else:
             torch.testing.assert_close(_decoded(module), expect.weight, rtol=1.6e-2, atol=1e-5, msg=name)
     assert set(_attached(run.model)) == built.attached
+    # A packed layer's captured activation scale rides as a non-persistent buffer beside its weight, and the
+    # producer's full-precision flag as a plain attribute -- neither re-emitted by a state_dict.
+    for name, scale in built.nvfp4_input_scales.items():
+        module = run.model.get_submodule(name)
+        assert torch.equal(module.input_scale, scale), name
+        assert module.input_scale.device == module.weight.device, name
+        assert "input_scale" not in module.state_dict(), name
+    for name in built.nvfp4_full_precision:
+        assert run.model.get_submodule(name).full_precision_matmul is True, name
 
     assert len(run.reserved) == 1
     assert run.dtypes_at_reserve == [run.dtypes_before_install], "the dict was widened before room was reserved"

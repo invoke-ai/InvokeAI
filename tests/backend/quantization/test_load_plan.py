@@ -797,6 +797,33 @@ class TestTheDictAndThePayloads:
         # -- `needed >= packed` alone is satisfied by the payload term on its own.
         assert needed == dense.nelement() * torch.bfloat16.itemsize + payloads["lin"].nbytes()
 
+    def test_a_retained_input_scale_is_charged_once_through_the_payload(self) -> None:
+        """A captured activation scale is part of the payload's bytes, charged through ``payload.nbytes()``
+        in the install prediction -- and nowhere a second time: ``side_channel_bytes`` counts fp8 layers
+        only, and the shared tensor adds no host demand of its own, because install never copies it."""
+        tensors, _expected = nvfp4_signed_tensors("lin", torch.randint(0, 2, (128, 64), dtype=torch.bool))
+        sd = dict(tensors)
+        sd["lin.input_scale"] = torch.tensor(0.5)
+        payloads = pop_nvfp4_layers(sd, {"lin": {"format": "nvfp4"}})
+        asked: list[tuple[int, dict[str, int]]] = []
+
+        def reserve(cache_bytes: int, *, host_bytes_needed: int) -> None:
+            asked.append((cache_bytes, {"host_bytes_needed": host_bytes_needed}))
+
+        needed = reserve_for_load(
+            reserve,
+            sd,
+            torch.bfloat16,
+            keep_fp8=False,
+            model=_linear_model(64, 128),
+            fp8_layers={},
+            nvfp4_payloads=payloads,
+        )
+
+        assert payloads["lin"].input_scale is not None
+        assert needed == payloads["lin"].nbytes()
+        assert asked == [(needed, {"host_bytes_needed": 0})]
+
     def test_payloads_without_the_model_that_sizes_them_are_refused(self) -> None:
         """`predict_nvfp4_install_size` needs the model to decide which payloads stay packed.
 

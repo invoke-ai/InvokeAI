@@ -42,6 +42,7 @@ plain decode would produce wrong weights.
 """
 
 import functools
+import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -62,6 +63,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     INPUT_SCALE_SUFFIXES,
     QUANT_METADATA_KEY,
     WEIGHT_SCALE_SUFFIXES,
+    _usable_input_scale,
     iter_weight_scale_pairs,
 )
 from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
@@ -81,6 +83,7 @@ PRE_QUANT_SCALE_SUFFIX = ".pre_quant_scale"
 _SIDE_CHANNEL_SUFFIXES = (".weight_scale", WEIGHT_SCALE_2_SUFFIX, COMFY_QUANT_SUFFIX, *INPUT_SCALE_SUFFIXES)
 
 _E2M1_VALUES = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0])
+_E2M1_POSITIVE_VALUES = _E2M1_VALUES[:8].contiguous()
 # Both decoded elements of every possible byte, upper nibble first: one lookup per byte.
 _E2M1_PAIRS_BY_BYTE = torch.stack([_E2M1_VALUES[torch.arange(256) >> 4], _E2M1_VALUES[torch.arange(256) & 0x0F]], dim=1)
 # Every float8_e4m3fn value by its bit pattern. Block scales are widened through this rather than cast, so the
@@ -99,6 +102,11 @@ def _e2m1_pairs_on(device: torch.device, dtype: torch.dtype) -> torch.Tensor:
 @functools.cache
 def _e4m3_values_on(device: torch.device) -> torch.Tensor:
     return _E4M3_BY_BYTE.to(device)
+
+
+@functools.cache
+def _e2m1_positive_values_on(device: torch.device) -> torch.Tensor:
+    return _E2M1_POSITIVE_VALUES.to(device)
 
 
 def _check_layout(weight: torch.Tensor | None, weight_scale: torch.Tensor | None, weight_scale_2: torch.Tensor) -> None:
@@ -128,7 +136,15 @@ def dequantize_nvfp4_weight(
 ) -> torch.Tensor:
     """Decode one nvfp4 weight, as the checkpoint stores it, to ``[out, in]`` in ``dtype`` on the weight's device."""
     _check_layout(weight, weight_scale, weight_scale_2)
+    _validate_weight_scale_2(weight_scale_2)
     return _decode(weight, weight_scale.view(torch.uint8), weight_scale_2, dtype)
+
+
+def _validate_weight_scale_2(scale: torch.Tensor) -> None:
+    if scale.device.type != "meta":
+        value = scale.float().item()
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("weight_scale_2 must be positive and finite")
 
 
 # The decode walks the weight in chunks of this many rows -- a whole scale-tile band, so no chunk boundary
@@ -191,6 +207,8 @@ class NVFP4Linear(DequantizingLinear):
         weight_scale: torch.Tensor,
         weight_scale_2: torch.Tensor,
         bias: torch.Tensor | None = None,
+        input_scale: torch.Tensor | None = None,
+        full_precision_matmul: bool = False,
     ) -> None:
         super().__init__()
         _check_layout(weight, weight_scale, weight_scale_2)
@@ -203,6 +221,14 @@ class NVFP4Linear(DequantizingLinear):
             self.register_buffer("bias", bias)
         else:
             self.bias = None
+        if input_scale is not None:
+            # Non-persistent, as fp8's: a re-save of a loaded model must not re-emit it, or the next load
+            # would scale the activations twice. The native launch body consumes it as the activation's
+            # global scale (M07-b2).
+            self.register_buffer("input_scale", input_scale.to(weight.device), persistent=False)
+        # A plain attribute, named after int8's: the producer's full-precision hint. :meth:`forward`
+        # honors it before the eligibility check.
+        self.full_precision_matmul = full_precision_matmul
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Dispatch per forward: native NVFP4 compute where it is enabled and eligible, the decode path
@@ -214,11 +240,12 @@ class NVFP4Linear(DequantizingLinear):
         effect), consults the cached build-gate parse and the cached per-key capability decision
         (each explained once), then the per-forward checks; an ineligible call delegates to
         :meth:`DequantizingLinear.forward`, which decodes to the compute dtype, multiplies and drops the
-        temporary. On every configuration this branch ships the gates reject (the torch 2.13 build
-        gate; no Blackwell GPU here), so the decode fallback runs; native execution is UNVERIFIED on
-        this branch and its ``scaled_mm`` launch body lands with M07.
+        temporary. The producer's ``full_precision_matmul`` hint is honored BEFORE any of that,
+        silently: the layer decodes regardless of the compute setting. On every machine this branch is
+        validated on the gates reject today (no Blackwell GPU here); native execution is UNVERIFIED
+        until phase (c) measures it on Blackwell hardware.
         """
-        if not can_use_nvfp4_matmul(x, self.in_features):
+        if self.full_precision_matmul or not can_use_nvfp4_matmul(x, self.in_features):
             return super().forward(x)
         return nvfp4_native_linear(
             x,
@@ -227,6 +254,7 @@ class NVFP4Linear(DequantizingLinear):
             self.weight_scale_2,
             self.bias,
             fallback=functools.partial(DequantizingLinear.forward, self),
+            input_scale=getattr(self, "input_scale", None),
         )
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
@@ -261,12 +289,23 @@ class NVFP4Payload:
     ``modelopt_layout`` says they are still in NVIDIA ModelOpt's layout (lower nibble first, row-major block-scale
     grid) rather than ComfyUI's, which this module decodes; :func:`install_nvfp4_layers` re-lays such a payload out as
     it installs it (:func:`in_comfyui_layout`).
+
+    ``input_scale`` is the layer's calibrated static activation scale -- a float32 scalar, or None where the
+    checkpoint shipped none, an uncalibrated 1.0 placeholder, a multi-element value nothing scalar can use, or
+    a non-positive or non-finite scalar fp8's verdict drops (the dynamic per-forward path is the fallback).
+    ``full_precision_matmul`` is the producer's ``full_precision_matrix_mult`` hint -- header entry or
+    per-layer marker, merged in fp8's order -- named after the int8 field. Both describe the layer rather than
+    its bytes, so every copy of a payload carries them: a split part, a re-laid-out layer, a re-keyed
+    conversion. The native path consumes both (M07-b2): ``input_scale`` replaces the derived activation
+    global, and ``full_precision_matmul`` decodes the layer regardless of the compute setting.
     """
 
     weight: torch.Tensor
     weight_scale: torch.Tensor
     weight_scale_2: torch.Tensor
     modelopt_layout: bool = False
+    input_scale: torch.Tensor | None = None
+    full_precision_matmul: bool = False
 
     @property
     def out_features(self) -> int:
@@ -277,7 +316,10 @@ class NVFP4Payload:
         return self.weight.shape[1] * 2
 
     def nbytes(self) -> int:
-        return sum(t.nelement() * t.element_size() for t in (self.weight, self.weight_scale, self.weight_scale_2))
+        scales = (self.weight, self.weight_scale, self.weight_scale_2)
+        if self.input_scale is not None:
+            scales = (*scales, self.input_scale)
+        return sum(t.nelement() * t.element_size() for t in scales)
 
 
 def _nearest_level_index(values: torch.Tensor, levels: torch.Tensor) -> torch.Tensor:
@@ -289,6 +331,11 @@ def _nearest_level_index(values: torch.Tensor, levels: torch.Tensor) -> torch.Te
     a, b = values - levels[hi - 1], levels[hi] - values
     use_lo = (a < b) | ((a == b) & (hi % 2 == 1))
     return (hi - use_lo.to(hi.dtype)).to(torch.uint8)
+
+
+def _nvfp4_global_scale(peak: torch.Tensor, e4: torch.Tensor) -> torch.Tensor:
+    # A Python divisor is lowered to reciprocal multiplication on CUDA, which can change FP32 ties.
+    return torch.clamp(peak / (6.0 * e4[-1]), min=torch.finfo(torch.float32).tiny)
 
 
 def quantize_dense_to_nvfp4(weight: torch.Tensor, name: str, *, row_chunk: int = TILE_ROWS) -> NVFP4Payload:
@@ -324,14 +371,14 @@ def quantize_dense_to_nvfp4(weight: torch.Tensor, name: str, *, row_chunk: int =
     with torch.no_grad(), torch.autocast(device_type=weight.device.type, enabled=False):
         device = weight.device
         e4 = _e4m3_values_on(device).flatten()[:127]  # The positive finite E4M3FN values by byte; byte 127 is NaN.
-        e2 = _E2M1_VALUES.to(device)[:8]  # The eight non-negative E2M1 levels.
+        e2 = _e2m1_positive_values_on(device)
         amax = torch.zeros((), dtype=torch.float32, device=device)
         for start in range(0, rows, row_chunk):
             amax = torch.maximum(amax, weight[start : start + row_chunk].float().abs().amax())
         # A NaN or an infinite source weight reaches here as a non-finite maximum; refuse it by name.
         if not torch.isfinite(amax):
             raise ValueError(f"nvfp4 layer '{name}': has non-finite weights; refusing to quantize them.")
-        g = torch.clamp(amax / 2688.0, min=torch.finfo(torch.float32).tiny)
+        g = _nvfp4_global_scale(amax, e4)
         codes = torch.empty(rows, cols, dtype=torch.uint8, device=device)
         scale_bytes = torch.empty(rows, cols // NVFP4_BLOCK_SIZE, dtype=torch.uint8, device=device)
         for start in range(0, rows, row_chunk):
@@ -570,24 +617,73 @@ def in_comfyui_layout(payload: NVFP4Payload) -> NVFP4Payload:
         weight=(payload.weight << 4) | (payload.weight >> 4),
         weight_scale=block_scale_grid(payload.weight_scale.view(torch.uint8)).view(payload.weight_scale.dtype),
         weight_scale_2=payload.weight_scale_2,
+        # The activation scale and the flag are the layer's, not its bytes': shared, not copied.
+        input_scale=payload.input_scale,
+        full_precision_matmul=payload.full_precision_matmul,
     )
 
 
+def _captured_input_scale(sd: Mapping[str, Any], path: str) -> torch.Tensor | None:
+    """The layer's activation scale, read out of ``sd`` before its side channel is stripped.
+
+    The verdict is fp8's ``_usable_input_scale``, imported rather than restated -- one source of truth for the
+    same key in the same pipeline: a scalar must be finite and positive and not the producer's uncalibrated
+    1.0 placeholder, a multi-element value is dropped rather than raising (nothing scalar can use it, and the
+    dynamic per-forward path is the correct fallback), and a non-fp32 scalar is widened to float32. What stays
+    here is the checkpoint's own question: both spellings are read, ``.input_scale`` first -- the one ComfyUI
+    normalizes to -- and the first spelling present decides.
+    """
+    for suffix in INPUT_SCALE_SUFFIXES:
+        scale = sd.get(f"{path}{suffix}")
+        if scale is None:
+            continue
+        if not isinstance(scale, torch.Tensor):
+            return None
+        return _usable_input_scale(scale)
+    return None
+
+
 def pop_nvfp4_layers(sd: dict[str, Any], header_layers: Mapping[str, Any] | None = None) -> dict[str, NVFP4Payload]:
-    """Take every nvfp4 layer's packed tensors out of ``sd`` and drop the rest of its side channel.
+    """Take every nvfp4 layer's packed tensors out of ``sd``, capture its activation scale and full-precision
+    hint, and drop the rest of its side channel.
 
     For loaders that keep the layers packed. Call it before any fp8 handling or cast: the scaled-fp8
     extraction pops every ``weight_scale`` and discards those whose weight is not float8 -- nvfp4's block
     scales included -- and a cast would widen the packed payload. Out of ``sd`` they survive both, and
     :func:`install_nvfp4_layers` puts them back. Whatever a decode would refuse is refused before ``sd``
-    is touched.
+    is touched. The activation scale and the ``full_precision_matrix_mult`` hint are read before the
+    strip, so the payload carries what the side channel held. The hint is read the way fp8 reads it --
+    ``{**marker_hints, **header_layers}``, marker hints first, header entries winning per path
+    (single_file_checkpoint.py:190) -- because ComfyUI's quantized-layer config carries the flag for every
+    format, so a real nvfp4 build may carry it on the ``.comfy_quant`` marker the strip removes, and the
+    hint is the producer's safety declaration: missing it would let a full-precision layer run native FP4
+    when compute is on. Only the nvfp4 layers' markers are decoded here: ``extract_comfy_quant_hints``
+    pops every marker out of the dict it is handed, and the int8 and fp8 paths that run after this one
+    still need theirs (single_file_checkpoint.py:183/:190, mistral_encoder.py:1319/:1344 -- Comfy's
+    fp4_mixed builds keep most projections nvfp4 beside scaled fp8).
     """
     payloads: dict[str, NVFP4Payload] = {}
-    for path in find_nvfp4_layers(sd, header_layers):
+    headers = header_layers or {}
+    paths = find_nvfp4_layers(sd, header_layers)
+    for path in paths:
+        try:
+            _validate_weight_scale_2(sd[f"{path}{WEIGHT_SCALE_2_SUFFIX}"])
+        except ValueError as e:
+            raise ValueError(f"nvfp4 layer '{path}': {e}") from None
+    marker_hints: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        marker = sd.get(f"{path}{COMFY_QUANT_SUFFIX}")
+        if marker is not None:
+            marker_hints[path] = parse_comfy_quant_marker(marker)
+    hints = {**marker_hints, **headers}
+    for path in paths:
+        hint = hints.get(path)
         payloads[path] = NVFP4Payload(
             weight=sd.pop(f"{path}.weight"),
             weight_scale=sd.pop(f"{path}.weight_scale"),
             weight_scale_2=sd.pop(f"{path}{WEIGHT_SCALE_2_SUFFIX}"),
+            input_scale=_captured_input_scale(sd, path),
+            full_precision_matmul=isinstance(hint, Mapping) and bool(hint.get("full_precision_matrix_mult", False)),
         )
         for suffix in _SIDE_CHANNEL_SUFFIXES:
             sd.pop(f"{path}{suffix}", None)
@@ -599,7 +695,8 @@ def split_nvfp4_rows(path: str, payload: NVFP4Payload, parts: int) -> list[NVFP4
 
     The block scales split by rows too, but only on whole tile rows (see :func:`unblock_scale_grid`): a part
     made of whole tile rows is a valid grid of its own, while any other cut hands one part another's scales.
-    That is refused rather than guessed. The global scale belongs to every part.
+    That is refused rather than guessed. The global scale belongs to every part, and so do the layer's
+    activation scale and full-precision flag -- all three describe the whole fused layer.
     """
     rows = payload.out_features
     if rows % parts or (rows // parts) % TILE_ROWS:
@@ -614,6 +711,8 @@ def split_nvfp4_rows(path: str, payload: NVFP4Payload, parts: int) -> list[NVFP4
             payload.weight_scale[start : start + step],
             payload.weight_scale_2,
             payload.modelopt_layout,
+            payload.input_scale,
+            payload.full_precision_matmul,
         )
         for start in range(0, rows, step)
     ]
@@ -690,12 +789,22 @@ def install_nvfp4_layers(
     for path, stored in payloads.items():
         payload = in_comfyui_layout(stored)
         if not _stays_packed(model, path, payload, patterns):
+            # The decoded layer is an ordinary Linear: no fp4 compute to scale activations for and no packed
+            # compute to skip, so the captured activation scale and full-precision flag go with the dropped
+            # payload. Nothing is refused -- the data simply has no consumer here.
             sd[f"{path}.weight"] = dequantize_nvfp4_weight(
                 payload.weight, payload.weight_scale, payload.weight_scale_2, dtype
             )
             del payload
             continue
-        module = NVFP4Linear(payload.weight, payload.weight_scale, payload.weight_scale_2, bias=sd.get(f"{path}.bias"))
+        module = NVFP4Linear(
+            payload.weight,
+            payload.weight_scale,
+            payload.weight_scale_2,
+            bias=sd.get(f"{path}.bias"),
+            input_scale=payload.input_scale,
+            full_precision_matmul=payload.full_precision_matmul,
+        )
         # The strict load that follows checks keys against the new module, not the model's Linear, so a bias one of
         # them has and the other lacks would pass it unnoticed.
         if (module.bias is None) != (model.get_submodule(path).bias is None):

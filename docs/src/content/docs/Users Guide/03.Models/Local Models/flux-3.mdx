@@ -35,7 +35,7 @@ commercially.
 | bf16 (Diffusers or single file) | ≈ 10.3 GiB   | reference quality                       |
 | int8 (starter model)        | ≈ 5.4 GiB        | stays int8 on every GPU                 |
 | fp8r (Black Forest Labs)    | ≈ 5.8 GiB        | with FP8 Storage (switched on at install) or `fp8_compute`; ≈ 10.3 GiB otherwise |
-| nvfp4 (starter model, or Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, decoded on every step |
+| nvfp4 (starter model, or Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, decoded on every step by default |
 | GGUF Q8_0 (starter model)   | ≈ 5.6 GiB        | close to bf16                           |
 | GGUF Q4_K_M (starter model) | ≈ 3.1 GiB        | lowest VRAM; fine detail differs from bf16 |
 
@@ -113,7 +113,8 @@ extra pass over the weights on every load.
 
 - **int8** keeps its quantized layers in int8 on every GPU and decodes them on every step. On an RTX 30-series or
   newer, [int8 Compute](/configuration/optimization/int8-compute/) multiplies them in int8 instead.
-- **nvfp4** keeps 33 of the 43 transformer blocks in 4 bits and decodes them on every step, on every GPU.
+- [**nvfp4**](/users-guide/models/model-format-support/#main-models) keeps 33 of the 43 transformer blocks in 4 bits
+  and, by default, decodes them on every step on every GPU.
 - **fp8r** stores fp8 weights with one scale per row. With [FP8 Storage](/configuration/optimization/fp8-storage/), which
   installing it switches on, or with `fp8_compute`, the weights stay fp8; otherwise they are expanded to bf16 as the
   model loads.

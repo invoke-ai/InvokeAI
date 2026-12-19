@@ -65,6 +65,8 @@ reader's error; if the file is incomplete or corrupt, download it again.
   install. Ideogram 4 refuses the torchao exports it recognizes; one that also quantized the projections Ideogram 4 is
   recognized by does not install as Ideogram 4 at all. ComfyUI's other low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   are not supported; Krea-2, Qwen-Image and Wan 2.2 refuse them at install.
+- An NVFP4 file can install and still fail to load if a layer's global scale (`weight_scale_2`) is zero, negative, or
+  nonfinite. The error names the layer. Use an intact checkpoint even when native NVFP4 compute is off.
 - **GGUF** covers the llama.cpp types (Q4_0 through Q8_0, the K-quants, BF16). ComfyUI-GGUF's `Q8_CR` (int8) and
   `Q4_CR` (int4) files load for Krea-2 only; for every other model with GGUF support the install fails, as it does
   for `Q4_CR` files of ComfyUI-GGUF's retired W4A16 kind.
