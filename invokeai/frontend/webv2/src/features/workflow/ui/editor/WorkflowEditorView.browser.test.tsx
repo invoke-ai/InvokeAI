@@ -14,7 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import '@xyflow/react/dist/style.css';
 
 import { clearWorkflowClipboard, copyNodesToClipboard } from './clipboard';
@@ -381,6 +381,15 @@ describe('WorkflowEditorView first open', () => {
   });
 
   it('assigns a selected node by keyboard, shows its arm and explains a partial copy', async () => {
+    const assignTrueByKeyboard = async () => {
+      const trigger = host.querySelector<HTMLElement>('[data-branch-assignment] [role="combobox"]');
+      expect(trigger).not.toBeNull();
+      trigger!.focus();
+      await act(() => userEvent.keyboard('{Enter}'));
+      await expect.element(page.getByRole('listbox')).toHaveFocus();
+      await act(() => userEvent.keyboard('{Home}{Enter}'));
+      await expect.poll(() => document.activeElement).toBe(trigger);
+    };
     const graph = {
       ...createProjectGraph('branch'),
       branches: { entry: { false_members: [], return_id: 'join', true_members: [] } },
@@ -396,20 +405,15 @@ describe('WorkflowEditorView first open', () => {
     member.focus();
     await act(() => userEvent.keyboard('{Enter}'));
     await expect.poll(getSelectedNodes).toEqual(['member']);
-    const trigger = host.querySelector<HTMLElement>('[data-branch-assignment] [role="combobox"]');
-    expect(trigger).not.toBeNull();
-    trigger!.focus();
-    await act(() => userEvent.keyboard('{Enter}{Home}{Enter}'));
+    await assignTrueByKeyboard();
     await expect.poll(() => project.getSnapshot().projectGraph.branches?.entry?.true_members).toEqual(['member']);
     await expect.poll(() => member.textContent).toContain('Branch 1 · True');
-    await expect.poll(() => document.activeElement).toBe(trigger);
     await act(() => commandHandlers.get('workflows.copySelection')!());
     expect(adapter.notifications.error).toHaveBeenCalledWith('nodes.branchCopyWhole');
     host.querySelector<HTMLElement>('.react-flow__node[data-id="leaf"]')!.focus();
     await act(() => userEvent.keyboard('{Enter}'));
     await expect.poll(getSelectedNodes).toEqual(['leaf']);
-    host.querySelector<HTMLElement>('[data-branch-assignment] [role="combobox"]')!.focus();
-    await act(() => userEvent.keyboard('{Enter}{Home}{Enter}'));
+    await assignTrueByKeyboard();
     await expect
       .poll(() => project.getSnapshot().projectGraph.branches?.entry?.true_members)
       .toEqual(['member', 'leaf']);
