@@ -1,4 +1,5 @@
 import type * as GalleryQueriesModule from '@features/gallery/queries';
+import type * as GalleryStorageModule from '@features/gallery/storage';
 import type * as IdentityModule from '@features/identity';
 import type * as HttpModule from '@platform/transport/http';
 import type * as ImageMapStoreModule from '@workbench/image-map/imageMapStore';
@@ -7,7 +8,7 @@ import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, queryOptions } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act, Activity } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   invalidateGallery: vi.fn(),
   refreshImageMapPoints: vi.fn(),
   refreshGalleryThumbnails: vi.fn(),
+  storageBackend: 'disk' as 'disk' | 's3',
 }));
 
 const thumbnailRouteCommands = commands as typeof commands & {
@@ -49,6 +51,12 @@ vi.mock('@features/gallery/queries', async (importOriginal) => ({
       return actual.refreshGalleryThumbnails(...args);
     },
   }))(await importOriginal<typeof GalleryQueriesModule>()),
+}));
+// The backend comes from its own query so the preview and execute calls below stay the only requests.
+vi.mock('@features/gallery/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof GalleryStorageModule>()),
+  imageStorageBackendQueryOptions: () =>
+    queryOptions({ queryFn: () => mocks.storageBackend, queryKey: ['test-storage-backend', mocks.storageBackend] }),
 }));
 vi.mock('@workbench/image-map/imageMapStore', async (importOriginal) => ({
   ...(await importOriginal<typeof ImageMapStoreModule>()),
@@ -199,6 +207,7 @@ describe('gallery maintenance in Data & workspace settings', () => {
 
   beforeEach(() => {
     mocks.canManageAppConfig = true;
+    mocks.storageBackend = 'disk';
     mocks.apiFetchJson.mockReset();
     mocks.invalidateGallery.mockReset().mockResolvedValue(undefined);
     mocks.refreshImageMapPoints.mockReset().mockResolvedValue(undefined);
@@ -236,6 +245,18 @@ describe('gallery maintenance in Data & workspace settings', () => {
     for (const action of operations) {
       expect(getButton(action.button)).toBeUndefined();
     }
+  });
+
+  it('replaces the actions with a notice when images live in object storage', async () => {
+    mocks.storageBackend = 's3';
+    await renderSettings();
+
+    await expect.poll(() => host.textContent).toContain('settings.galleryMaintenance.objectStorage');
+    for (const action of operations) {
+      expect(getButton(action.button)).toBeUndefined();
+    }
+    expect(host.textContent).toContain('settings.databaseMaintenance.compactDatabase');
+    expect(mocks.apiFetchJson).not.toHaveBeenCalled();
   });
 
   it.each(operations)('$operation previews before confirmation and cancel sends no execute request', async (action) => {

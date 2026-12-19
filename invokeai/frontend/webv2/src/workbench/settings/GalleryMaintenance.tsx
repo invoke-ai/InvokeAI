@@ -3,6 +3,7 @@ import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { Box, Flex, Stack, Text } from '@chakra-ui/react';
 import { invalidateGallery, refreshGalleryThumbnails } from '@features/gallery/queries';
+import { imageStorageBackendQueryOptions } from '@features/gallery/storage';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import {
   captureAccountScope,
@@ -12,7 +13,7 @@ import {
 import { apiFetchJson, getApiErrorMessage, ApiError } from '@platform/transport/http';
 import { Button } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshImageMapPoints } from '@workbench/image-map/imageMapStore';
 import { createElement, useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -76,7 +77,26 @@ const tKey = (key: string): string => `settings.galleryMaintenance.${key}`;
 const ROW_ALIGN = { base: 'stretch', md: 'center' } as const;
 const ROW_DIRECTION = { base: 'column', md: 'row' } as const;
 
+/** Maintenance compares records with files on a local disk, so it has nothing to work on with object storage. */
 export const GalleryMaintenance = () => {
+  const { t } = useTranslation();
+  const backendQuery = useQuery(imageStorageBackendQueryOptions());
+
+  if (backendQuery.isPending) {
+    return null;
+  }
+  if (backendQuery.data === 's3') {
+    return (
+      <Text color="fg.muted" fontSize="md">
+        {t(tKey('objectStorage'))}
+      </Text>
+    );
+  }
+
+  return <GalleryMaintenanceActions />;
+};
+
+const GalleryMaintenanceActions = () => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const resourceId = useId();

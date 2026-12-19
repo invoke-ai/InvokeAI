@@ -23,6 +23,9 @@ export type ImageStorageLayout = (typeof IMAGE_STORAGE_LAYOUTS)[number];
 export const isImageStorageLayout = (value: unknown): value is ImageStorageLayout =>
   IMAGE_STORAGE_LAYOUTS.includes(value as ImageStorageLayout);
 
+/** Where the server keeps image files. Layouts, moves, recovery and gallery maintenance need a local disk. */
+export type ImageStorageBackend = 'disk' | 's3';
+
 type ImageMoveOperation = 'move_all' | 'recovery';
 
 export type ImageMoveJobState = 'planned' | 'moving' | 'moved' | 'committed' | 'error';
@@ -38,9 +41,9 @@ export interface ImageMoveStatus {
   needsMoveCount: number;
 }
 
-/** `GET/PATCH /app/runtime_config` nest the settings under `config`; only the layout field is read here. */
+/** `GET/PATCH /app/runtime_config` nest the settings under `config`; only the storage fields are read here. */
 interface RuntimeConfigDTO {
-  config?: { image_subfolder_strategy?: unknown } | null;
+  config?: { image_subfolder_strategy?: unknown; storage_backend?: unknown } | null;
 }
 
 interface ImageMoveStatusDTO {
@@ -55,6 +58,9 @@ interface ImageMoveStatusDTO {
 /** An unrecognised server value is kept, not coerced: the editor shows it as unknown instead of lying. */
 const readImageStorageLayout = (dto: RuntimeConfigDTO | null): string =>
   typeof dto?.config?.image_subfolder_strategy === 'string' ? dto.config.image_subfolder_strategy : 'flat';
+
+const readImageStorageBackend = (dto: RuntimeConfigDTO | null): ImageStorageBackend =>
+  dto?.config?.storage_backend === 's3' ? 's3' : 'disk';
 
 const toImageMoveStatus = (dto: ImageMoveStatusDTO): ImageMoveStatus => ({
   activeJobId: dto.active_job_id ?? null,
@@ -71,6 +77,7 @@ const getAccountKey = (owner: AccountScope) => ({ accountId: owner.accountId, ep
 
 export const imageStorageKeys = {
   all: ['gallery', 'image-storage'] as const,
+  backend: (owner: AccountScope) => [...imageStorageKeys.all, 'backend', getAccountKey(owner)] as const,
   layout: (owner: AccountScope) => [...imageStorageKeys.all, 'layout', getAccountKey(owner)] as const,
   moveStatus: (owner: AccountScope) => [...imageStorageKeys.all, 'move-status', getAccountKey(owner)] as const,
 };
@@ -89,6 +96,17 @@ export const imageStorageLayoutQueryOptions = (owner = captureAccountScope()) =>
     queryFn: ({ signal }) => fenced(owner, getImageStorageLayout, signal),
     queryKey: imageStorageKeys.layout(owner),
     staleTime: 30_000,
+  });
+
+const getImageStorageBackend = (signal?: AbortSignal): Promise<ImageStorageBackend> =>
+  apiFetchJson<RuntimeConfigDTO>('/api/v1/app/runtime_config', { signal }).then(readImageStorageBackend);
+
+/** The backend is fixed for the life of the server process. */
+export const imageStorageBackendQueryOptions = (owner = captureAccountScope()) =>
+  queryOptions<ImageStorageBackend>({
+    queryFn: ({ signal }) => fenced(owner, getImageStorageBackend, signal),
+    queryKey: imageStorageKeys.backend(owner),
+    staleTime: Infinity,
   });
 
 /** Takes effect for new images at once; existing files move only through {@link startImageMove}. */
