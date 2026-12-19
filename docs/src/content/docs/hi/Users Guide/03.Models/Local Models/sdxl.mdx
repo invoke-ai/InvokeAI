@@ -97,12 +97,14 @@ Generate पैनल का **Advanced** सेक्शन SDXL के लि�
 - **VAE** और **VAE Precision** — [VAE](#vae) देखें।
 - **Color Compensation** — inpainting, outpainting और image-to-image के दौरान color shifts कम करने के लिए
   input इमेज को adjust करता है। यह control सिर्फ़ SDXL के लिए उपलब्ध है।
+- **CFG Rescale** — zero-terminal SNR के साथ train किए गए models के लिए; उनके लिए लगभग `0.7` की value
+  सुझाई जाती है। सामान्य models के लिए इसे 0 पर छोड़ें।
 - **Seamless Tiling** — ऐसी इमेज जनरेट करता है जो बिना दिखने वाली seams के tile होती हैं, X axis, Y axis या दोनों पर।
 - **HiDiffusion** — ऊँचे resolutions पर structure सुधारता है (यह 1536px और उससे ऊपर सबसे ज़्यादा
   दिखता है)। [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/) देखें।
 - **PiD** — [PiD decoding](#pid-decoding) देखें।
 
-CLIP Skip और CFG Rescale SDXL के लिए उपलब्ध नहीं हैं।
+CLIP Skip SDXL के लिए उपलब्ध नहीं है।
 
 ### Turbo वर्ज़न के models
 

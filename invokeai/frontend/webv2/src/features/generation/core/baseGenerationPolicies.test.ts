@@ -811,15 +811,25 @@ describe('component policies', () => {
     expect(result.settings.vae).toEqual(sdxlVae);
     expect(result.settings.t5EncoderModel).toBeNull();
     expect(result.settings.clipSkip).toBe(0);
-    expect(result.settings.cfgRescaleMultiplier).toBe(0);
+    expect(result.settings.cfgRescaleMultiplier).toBe(0.5);
     expect(result.settings.seamlessXAxis).toBe(true);
     expect(result.changes).toEqual([
       { count: 1, kind: 'turnedOff', subject: 'concepts' },
       { kind: 'removed', subject: 't5EncoderModel' },
       { kind: 'reset', subject: 'clipSkip' },
-      { kind: 'reset', subject: 'cfgRescale' },
     ]);
     expect(isLossyModelSwitch(result)).toBe(true);
+  });
+
+  it('resets CFG rescale on a switch to a family whose graph ignores it', () => {
+    const result = getGenerateModelSelectionResult({
+      currentValues: createSettings(createModel('sdxl'), { cfgRescaleMultiplier: 0.5 }),
+      model: createModel('flux'),
+      models: [],
+    });
+
+    expect(result.settings.cfgRescaleMultiplier).toBe(0);
+    expect(result.changes).toEqual([{ kind: 'reset', subject: 'cfgRescale' }]);
   });
 
   it('keeps concepts and their weights through SDXL -> FLUX -> SDXL, reporting only the ones that stop', () => {
