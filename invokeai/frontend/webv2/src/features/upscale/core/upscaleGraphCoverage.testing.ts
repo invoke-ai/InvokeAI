@@ -113,8 +113,9 @@ export const valuesForCase = ({ main, patch }: (typeof CASES)[number]) => {
   const defaults = createDefaultUpscaleWidgetValues(installed);
   const values: UpscaleWidgetValues = {
     ...defaults,
-    // Stored for every case; only the architectures that show CFG rescale let it reach the graph and the record.
+    // Stored for every case; only the architectures that show CFG rescale or CLIP skip let them reach the graph and the record.
     cfgRescaleMultiplier: 0.3,
+    clipSkip: 2,
     inputImage: { height: 101, image_name: 'input.png', width: 203 },
     loras: [{ isEnabled: true, model: installed.at(-1) as UpscaleWidgetValues['loras'][number]['model'], weight: 1 }],
     ...patch,

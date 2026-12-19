@@ -774,6 +774,31 @@ describe('upscale metadata', () => {
     expect(hidden.metadata).not.toHaveProperty('cfg_rescale_multiplier');
   });
 
+  it('runs and records the stored CLIP skip only where the architecture has it', () => {
+    const compile = () => {
+      const { nodes } = compileUpscaleGraph({ ...createValues('sd-1'), clipSkip: 2 }, 'gallery', {
+        useCpuNoise: true,
+      }).backendGraph;
+
+      return { clipSkipNode: nodes.clip_skip, metadata: nodes.core_metadata };
+    };
+
+    const shown = compile();
+
+    expect(shown.clipSkipNode).toMatchObject({ skipped_layers: 2 });
+    expect(shown.metadata).toMatchObject({ clip_skip: 2 });
+
+    setArchitectureCapabilities(
+      architectureCapabilitiesFixture.map((row) =>
+        row.base === 'sd-1' ? { ...row, features: { ...row.features, clip_skip_max: null } } : row
+      )
+    );
+    const hidden = compile();
+
+    expect(hidden.clipSkipNode).toMatchObject({ skipped_layers: 0 });
+    expect(hidden.metadata).not.toHaveProperty('clip_skip');
+  });
+
   it('records the slider as guidance for a family that reads no negative prompt, and as CFG elsewhere', () => {
     const metadataFor = (values: UpscaleWidgetValues) =>
       compileUpscaleGraph(values, 'gallery', { useCpuNoise: true }).backendGraph.nodes.core_metadata;

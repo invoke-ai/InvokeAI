@@ -200,6 +200,23 @@ describe('architecture-driven validation', () => {
     expect(getUpscaleValidationReasons(values)).not.toContain('CFG rescale must be between 0 and 0.99.');
   });
 
+  it('checks the CLIP skip range against the served maximum, and not where there is none', () => {
+    const values = {
+      ...upscaleReady([model('main', 'main', 'sd-1'), model('spandrel', 'spandrel_image_to_image', 'any')]),
+      clipSkip: 13,
+    };
+
+    expect(getUpscaleValidationReasons(values)).toContain('CLIP skip must be between 0 and 12.');
+
+    setArchitectureCapabilities(
+      architectureCapabilitiesFixture.map((row) =>
+        row.base === 'sd-1' ? { ...row, features: { ...row.features, clip_skip_max: null } } : row
+      )
+    );
+
+    expect(getUpscaleValidationReasons(values).some((reason) => reason.startsWith('CLIP skip'))).toBe(false);
+  });
+
   it('does not demand a tile ControlNet for an architecture that has none', () => {
     const values = upscaleReady([
       model('main', 'main', 'flux'),

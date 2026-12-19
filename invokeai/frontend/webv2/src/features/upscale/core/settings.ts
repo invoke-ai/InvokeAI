@@ -357,6 +357,13 @@ export const effectiveUpscaleCfgRescale = (
   values: Pick<UpscaleWidgetValues, 'cfgRescaleMultiplier' | 'model'>
 ): number => (upscaleShowsCfgRescale(values.model) ? values.cfgRescaleMultiplier : 0);
 
+export const upscaleClipSkipMax = (model: MainModelConfig | null): number | null =>
+  model === null ? null : getGenerationUiPolicy(model).clipSkipMax;
+
+/** The stored value is kept while another model has no CLIP skip, but only a model that has it runs with it. */
+export const effectiveUpscaleClipSkip = (values: Pick<UpscaleWidgetValues, 'clipSkip' | 'model'>): number =>
+  upscaleClipSkipMax(values.model) === null ? 0 : values.clipSkip;
+
 /** The base's schedulers, less those that would ignore Creativity; see `schedulers`. */
 export const upscaleSchedulerOptions = (model: MainModelConfig | null) => {
   const options = getSchedulerOptions(model ?? undefined);
@@ -962,6 +969,11 @@ export const getUpscaleValidationIssues = (
       UPSCALE_CFG_RESCALE_MIN,
       UPSCALE_CFG_RESCALE_MAX
     );
+  }
+  const clipSkipMax = upscaleClipSkipMax(values.model);
+
+  if (clipSkipMax !== null) {
+    addRangeIssue(issues, 'advanced', 'CLIP skip', values.clipSkip, 0, clipSkipMax);
   }
   addRangeIssue(issues, 'generation', 'Steps', values.steps, upscaleMinSteps(values.model), 1000);
   addRangeIssue(issues, 'generation', 'CFG scale', values.cfgScale, 1, upscaleMaxCfgScale(values.model));
