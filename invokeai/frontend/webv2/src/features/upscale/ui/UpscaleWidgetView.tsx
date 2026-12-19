@@ -59,6 +59,9 @@ import {
   resolveUpscaleWidgetValues,
   selectUpscaleMainModel,
   upscaleArchitectureFor,
+  upscaleClipSkipMax,
+  UPSCALE_CFG_RESCALE_MAX,
+  UPSCALE_CFG_RESCALE_MIN,
   UPSCALE_CREATIVITY_MAX,
   UPSCALE_CREATIVITY_MIN,
   UPSCALE_PRESETS,
@@ -74,6 +77,7 @@ import {
   upscaleMaxCfgScale,
   upscaleMinSteps,
   upscaleSchedulerOptions,
+  upscaleShowsCfgRescale,
 } from '@features/upscale/core/settings';
 import { SEED_MAX } from '@platform/core/seed';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -415,35 +419,56 @@ const resolveValues = (
 ) => resolveUpscaleWidgetValues(rawValues, models);
 
 /** The table revision is an argument: the React Compiler does not see a table read through a function call. */
-const getFieldErrors = (t: (key: string) => string, values: UpscaleWidgetValues, _capabilitiesRevision: number) => ({
-  cfgScale: getRangeError(t('widgets.upscale.cfgScale'), values.cfgScale, 1, upscaleMaxCfgScale(values.model)),
-  creativity: getRangeError(
-    t('widgets.upscale.creativity'),
-    values.creativity,
-    UPSCALE_CREATIVITY_MIN,
-    UPSCALE_CREATIVITY_MAX
-  ),
-  scale: getRangeError(t('widgets.upscale.scale'), values.scale, UPSCALE_SCALE_MIN, UPSCALE_SCALE_MAX),
-  seed: getRangeError(t('widgets.upscale.seed'), values.seed, 0, SEED_MAX),
-  steps: getRangeError(t('widgets.upscale.steps'), values.steps, upscaleMinSteps(values.model), 1000),
-  structure: getRangeError(
-    t('widgets.upscale.structure'),
-    values.structure,
-    UPSCALE_STRUCTURE_MIN,
-    UPSCALE_STRUCTURE_MAX
-  ),
-  tileOverlap: getRangeError(
-    t('widgets.upscale.tileOverlap'),
-    values.tileOverlap,
-    UPSCALE_TILE_OVERLAP_MIN,
-    UPSCALE_TILE_OVERLAP_MAX
-  ),
-  tileSize: getRangeError(t('widgets.upscale.tileSize'), values.tileSize, UPSCALE_TILE_SIZE_MIN, UPSCALE_TILE_SIZE_MAX),
-});
+const getFieldErrors = (t: (key: string) => string, values: UpscaleWidgetValues, _capabilitiesRevision: number) => {
+  const clipSkipMax = upscaleClipSkipMax(values.model);
+
+  return {
+    cfgRescale: upscaleShowsCfgRescale(values.model)
+      ? getRangeError(
+          t('widgets.upscale.cfgRescale'),
+          values.cfgRescaleMultiplier,
+          UPSCALE_CFG_RESCALE_MIN,
+          UPSCALE_CFG_RESCALE_MAX
+        )
+      : undefined,
+    cfgScale: getRangeError(t('widgets.upscale.cfgScale'), values.cfgScale, 1, upscaleMaxCfgScale(values.model)),
+    clipSkip:
+      clipSkipMax === null ? undefined : getRangeError(t('widgets.upscale.clipSkip'), values.clipSkip, 0, clipSkipMax),
+    creativity: getRangeError(
+      t('widgets.upscale.creativity'),
+      values.creativity,
+      UPSCALE_CREATIVITY_MIN,
+      UPSCALE_CREATIVITY_MAX
+    ),
+    scale: getRangeError(t('widgets.upscale.scale'), values.scale, UPSCALE_SCALE_MIN, UPSCALE_SCALE_MAX),
+    seed: getRangeError(t('widgets.upscale.seed'), values.seed, 0, SEED_MAX),
+    steps: getRangeError(t('widgets.upscale.steps'), values.steps, upscaleMinSteps(values.model), 1000),
+    structure: getRangeError(
+      t('widgets.upscale.structure'),
+      values.structure,
+      UPSCALE_STRUCTURE_MIN,
+      UPSCALE_STRUCTURE_MAX
+    ),
+    tileOverlap: getRangeError(
+      t('widgets.upscale.tileOverlap'),
+      values.tileOverlap,
+      UPSCALE_TILE_OVERLAP_MIN,
+      UPSCALE_TILE_OVERLAP_MAX
+    ),
+    tileSize: getRangeError(
+      t('widgets.upscale.tileSize'),
+      values.tileSize,
+      UPSCALE_TILE_SIZE_MIN,
+      UPSCALE_TILE_SIZE_MAX
+    ),
+  };
+};
 
 /** All read from the served table; the revision is an argument for the reason `getFieldErrors` gives. */
 const getServedSamplingFields = (model: MainModelConfig | null, scheduler: string, _capabilitiesRevision: number) => ({
+  cfgRescaleVisible: upscaleShowsCfgRescale(model),
   cfgScaleMax: upscaleMaxCfgScale(model),
+  clipSkipMax: upscaleClipSkipMax(model),
   scheduler: coerceUpscaleScheduler(model, scheduler),
   schedulerOptions: upscaleSchedulerOptions(model),
 });
@@ -600,6 +625,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
   // Create field setters per patch identity so inline handlers cannot defeat section memoization.
   const set = useMemo(
     () => ({
+      cfgRescaleMultiplier: (cfgRescaleMultiplier: number) => patch({ cfgRescaleMultiplier }),
       cfgScale: (cfgScale: number) => patch({ cfgScale }),
       clipSkip: (clipSkip: number) => patch({ clipSkip }),
       creativity: (creativity: number) => patch({ creativity }),
@@ -658,7 +684,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
 
   const vaePrecisionValue = useMemo(() => [values.vaePrecision], [values.vaePrecision]);
   // Schedulers that would ignore Creativity are dropped; with one left, the field goes.
-  const { cfgScaleMax, scheduler, schedulerOptions } = useMemo(
+  const { cfgRescaleVisible, cfgScaleMax, clipSkipMax, scheduler, schedulerOptions } = useMemo(
     () => getServedSamplingFields(values.model, values.scheduler, capabilitiesRevision),
     [capabilitiesRevision, values.model, values.scheduler]
   );
@@ -1046,15 +1072,28 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                 />
               </Field>
             </SimpleGrid>
-            {values.model?.base === 'sd-1' ? (
+            {clipSkipMax !== null ? (
               <ScrubberField
+                error={errors.clipSkip}
                 hint="clipSkip"
                 label={t('widgets.upscale.clipSkip')}
-                max={12}
+                max={clipSkipMax}
                 min={0}
                 step={1}
                 value={values.clipSkip}
                 onChange={set.clipSkip}
+              />
+            ) : null}
+            {cfgRescaleVisible ? (
+              <ScrubberField
+                error={errors.cfgRescale}
+                hint="cfgRescale"
+                label={t('widgets.upscale.cfgRescale')}
+                max={UPSCALE_CFG_RESCALE_MAX}
+                min={UPSCALE_CFG_RESCALE_MIN}
+                step={0.05}
+                value={values.cfgRescaleMultiplier}
+                onChange={set.cfgRescaleMultiplier}
               />
             ) : null}
           </Stack>

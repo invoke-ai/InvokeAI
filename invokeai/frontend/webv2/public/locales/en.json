@@ -3896,6 +3896,7 @@
       "concepts": "Concepts",
       "advanced": "Advanced",
       "bundledVae": "Bundled VAE",
+      "cfgRescale": "CFG rescale",
       "cfgScale": "CFG scale",
       "clipSkip": "CLIP skip",
       "controlNetChanged": "Tile ControlNet changed to {{name}}.",

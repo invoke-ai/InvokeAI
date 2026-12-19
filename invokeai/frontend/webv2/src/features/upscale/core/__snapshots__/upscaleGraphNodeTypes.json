@@ -491,7 +491,7 @@
           true
         ],
         "skipped_layers": [
-          0
+          2
         ],
         "use_cache": [
           true
@@ -578,6 +578,9 @@
         "width"
       ],
       "literalInputs": {
+        "cfg_rescale_multiplier": [
+          0.3
+        ],
         "cfg_scale": [
           1,
           2,
@@ -588,6 +591,9 @@
           6
         ],
         "clip_embed_model": [],
+        "clip_skip": [
+          2
+        ],
         "creativity": [
           0
         ],
@@ -1625,7 +1631,7 @@
       ],
       "literalInputs": {
         "cfg_rescale_multiplier": [
-          0
+          0.3
         ],
         "cfg_scale": [
           2
