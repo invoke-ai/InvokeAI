@@ -21,7 +21,7 @@ Geschwindigkeiten finden Sie auf der Seite der jeweiligen Familie.
 
 Wie eine nicht unterstützte Datei fehlschlägt, hängt von der Datei ab. Manche werden gar nicht erkannt und als unbekanntes Modell installiert, wobei
 der Grund nur im Server-Log steht: das Diffusers-Layout von LTX-2, Diffusers-benannte FLUX.3-Einzeldateien, die keine
-torchao-Exporte sind, die GGUF-Builds von MiniMax H3 und llama.cpp-GGUFs in der Form von Mistral Small 3, die skaliertes RoPE
+torchao-Exporte sind, und llama.cpp-GGUFs in der Form von Mistral Small 3, die skaliertes RoPE
 oder eine Attention-Temperatur deklarieren, wie Devstral Small 2.
 Andere werden an ihren Schichtnamen erkannt und schlagen erst beim Laden fehl oder verhalten sich dann fehlerhaft.
 
@@ -50,8 +50,8 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | torchao-Build von unsloth ✓, andere R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (nur 2.5) | offizielles Layout ✓, Diffusers-Layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
-| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 - **int8** bezeichnet die `int8_convrot`-Builds (`int8_tensorwise`) von ComfyUI; auf NVIDIA-GPUs führt [int8 Compute](/configuration/optimization/int8-compute/)
   sie auf den int8-Tensor-Cores aus. **int4** bezeichnet deren gepackte 4-Bit-Gegenstücke, `convrot_w4a4` und
@@ -65,6 +65,14 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   Installation abgelehnt. Ideogram 4 lehnt die torchao-Exporte ab, die es erkennt; ein Export, der auch die Projektionen quantisiert hat, an denen Ideogram 4
   erkannt wird, wird gar nicht als Ideogram 4 installiert. Die anderen Low-Bit-Layouts von ComfyUI (`w4a8`, `w6a8`, SVDQuant)
   werden nicht unterstützt; Krea-2, Qwen-Image und Wan 2.2 lehnen sie bei der Installation ab.
+- **Speicherbedarf von int8.** int8-Gewichte bleiben im Speicher int8, außer in Normen, Embeddings und Schichten, die
+  ein Modell in höherer Genauigkeit benötigt. MiniMax H3 erweitert die Schichten, die es in höherer Genauigkeit
+  benötigt, beim Laden auf float32, was das Vierfache ihrer Größe in der Datei belegt. In jedem Build sind das die
+  Eingabeprojektionen und Ausgabeköpfe für Video und Audio; bei Pruned-Builds kommen die AdaLN-Projektionen und die
+  Ausgabenorm hinzu, bei vollständigen Builds der Timestep-Embedder. Eine Datei, deren `comfy_quant`-Marker eine
+  Schicht als int8 ausweist, deren Gewicht aber in einem anderen Typ gespeichert ist, wird beim Laden des Modells
+  abgelehnt, weil die übrig gebliebene int8-Skalierung das Gewicht verfälschen würde. Verwenden Sie einen anderen
+  Build des Modells.
 - **GGUF** umfasst die llama.cpp-Typen (Q4_0 bis Q8_0, die K-Quants, BF16). Die Dateien `Q8_CR` (int8) und
   `Q4_CR` (int4) von ComfyUI-GGUF werden nur für Krea-2 geladen; für jedes andere Modell mit GGUF-Unterstützung schlägt die Installation fehl, ebenso
   wie für `Q4_CR`-Dateien der eingestellten W4A16-Art von ComfyUI-GGUF.

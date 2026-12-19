@@ -21,7 +21,7 @@ speeds are on each family's own page.
 
 How an unsupported file fails depends on the file. Some are not recognized at all and install as an unknown model, with
 the reason only in the server log: the Diffusers layout of LTX-2, Diffusers-named FLUX.3 single files that are not
-torchao exports, the GGUF builds of MiniMax H3, and llama.cpp GGUFs of Mistral Small 3's shape that declare scaled RoPE
+torchao exports, and llama.cpp GGUFs of Mistral Small 3's shape that declare scaled RoPE
 or an attention temperature, such as Devstral Small 2.
 Others are recognized by their layer names and fail, or misbehave, only when they load.
 
@@ -50,8 +50,8 @@ reader's error; if the file is incomplete or corrupt, download it again.
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | unsloth torchao build ✓, others R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (2.5 only) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
-| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 - **int8** means ComfyUI's `int8_convrot` (`int8_tensorwise`) builds; on NVIDIA GPUs, [int8 Compute](/configuration/optimization/int8-compute/)
   runs them on the int8 tensor cores. **int4** means their packed 4-bit counterparts, `convrot_w4a4` and
@@ -65,6 +65,12 @@ reader's error; if the file is incomplete or corrupt, download it again.
   install. Ideogram 4 refuses the torchao exports it recognizes; one that also quantized the projections Ideogram 4 is
   recognized by does not install as Ideogram 4 at all. ComfyUI's other low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   are not supported; Krea-2, Qwen-Image and Wan 2.2 refuse them at install.
+- **int8 memory use.** int8 weights stay int8 in memory, except in norms, embeddings and layers that a model needs at
+  higher precision. MiniMax H3 expands the layers it needs at higher precision to float32 when it loads, which takes
+  four times their size in the file. In every build they are the video and audio input projections and output heads;
+  pruned builds add the AdaLN projections and the output norm, full builds the timestep embedder. A file whose
+  `comfy_quant` marker calls a layer int8 but whose weight is stored in another type is refused when the model loads,
+  because applying the leftover int8 scale would corrupt the weight. Use another build of the model.
 - **GGUF** covers the llama.cpp types (Q4_0 through Q8_0, the K-quants, BF16). ComfyUI-GGUF's `Q8_CR` (int8) and
   `Q4_CR` (int4) files load for Krea-2 only; for every other model with GGUF support the install fails, as it does
   for `Q4_CR` files of ComfyUI-GGUF's retired W4A16 kind.
@@ -103,6 +109,11 @@ a GPU) is held and computed in float32: bf16 matrix multiplication on the CPU fa
 slowly where the CPU has no native bf16 support. That takes about 19 GB of RAM for a single-file or Diffusers T5-XXL, so
 if the RAM cache (`max_cache_ram_gb`) is smaller than that, raise it or use a GGUF T5. A GGUF T5 keeps its quantized
 weights packed; only its dequantized embeddings and the per-layer dequantization transients are float32.
+
+Standalone Wan UMT5-XXL base folders run in float32 on CPU when they have no quantization, fusion, or PEFT adapter.
+The encoder needs about 22.7 GB (21.1 GiB) in float32 and 11.4 GB (10.6 GiB) in bfloat16. If the encoder exceeds
+`max_cache_ram_gb`, which uses GiB, it may evict other cached models and reload for each prompt. Raise the limit
+if the system has enough RAM. Wan UMT5 GGUF uses a separate loader.
 
 Single-file Qwen3 and Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) encoders in ComfyUI's scaled fp8 layout also keep their
 Linear layers in fp8, with the file's own scales, on a GPU that can hold fp8: about 4.4 GB instead of about 8.0 GB for

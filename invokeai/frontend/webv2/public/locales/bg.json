@@ -1,1 +1,149 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Назад"
+    },
+    "providers": {
+      "uncategorized": "Некатегоризирани"
+    },
+    "settings": {
+      "values": {
+        "language": "Език"
+      }
+    }
+  },
+  "common": {
+    "cancel": "Отказ",
+    "learnMore": "Научете повече",
+    "error": "Грешка",
+    "loading": "Зареждане"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Грешка"
+    }
+  },
+  "fonts": {
+    "details": "Детайли"
+  },
+  "hints": {
+    "tileControlNet": {
+      "heading": "ControlNet"
+    }
+  },
+  "models": {
+    "modelManager": "Мениджър на модели",
+    "externalModes": {
+      "img2img": "Снимка към снимка"
+    }
+  },
+  "nodes": {
+    "recordListLoading": "Зареждане...",
+    "generatorLoading": "Зареждане...",
+    "generatorSelectBoard": "Изберете табло"
+  },
+  "launchpad": {
+    "help": {
+      "community": "Общност",
+      "discord": "Дискорд"
+    }
+  },
+  "settings": {
+    "language": "Език",
+    "about": {
+      "discord": "Дискорд"
+    },
+    "catalog": {
+      "language": {
+        "label": "Език"
+      },
+      "options": {
+        "error": "Грешка"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "rows": {
+        "mode": "Режим"
+      }
+    },
+    "generate": {
+      "dynamicPrompts": {
+        "mode": "Режим"
+      },
+      "mode": "Режим"
+    },
+    "upscale": {
+      "mode": "Режим"
+    },
+    "preview": {
+      "details": "Детайли"
+    },
+    "queue": {
+      "cache": {
+        "loading": "Зареждане..."
+      },
+      "detailViews": {
+        "error": "Грешка"
+      }
+    },
+    "workflow": {
+      "details": "Детайли",
+      "detailsWithEllipsis": "Детайли",
+      "formBuilder": {
+        "control": "Контрол"
+      },
+      "inspectorTabs": {
+        "details": "Детайли"
+      }
+    },
+    "layers": {
+      "control": {
+        "cancel": "Отказ",
+        "kinds": {
+          "controlnet": "ControlNet"
+        },
+        "priorityModes": {
+          "more_control": "Контрол"
+        },
+        "rows": {
+          "image": "Изображение"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Отказ"
+      },
+      "runWorkflow": {
+        "cancel": "Отказ"
+      },
+      "types": {
+        "control": "Контрол",
+        "image": "Изображение"
+      },
+      "vector": {
+        "cancel": "Отказ"
+      }
+    },
+    "gallery": {
+      "deleteBoard": "Изтриване на табло",
+      "uncategorized": "Некатегоризирани",
+      "itemMenu": {
+        "openInNewTab": "Отворете в нов таб"
+      }
+    },
+    "video": {
+      "uploadImageReference": "Качете изображение"
+    },
+    "diagnostics": {
+      "details": "Детайли"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Следваща снимка"
+      }
+    }
+  }
+}

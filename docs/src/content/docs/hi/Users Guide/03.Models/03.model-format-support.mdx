@@ -65,6 +65,13 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   अस्वीकार किए जाते हैं। Ideogram 4 उन torchao exports को अस्वीकार करता है जिन्हें वह पहचानता है; जिस export ने उन projections को भी quantize किया है जिनसे Ideogram 4
   पहचाना जाता है, वह Ideogram 4 के रूप में इंस्टॉल ही नहीं होता। ComfyUI के दूसरे low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   सपोर्टेड नहीं हैं; Krea-2, Qwen-Image और Wan 2.2 उन्हें इंस्टॉल के समय अस्वीकार करते हैं।
+- **int8 का memory उपयोग।** int8 weights memory में int8 ही रहते हैं, सिवाय norms, embeddings और उन layers के जिनकी
+  मॉडल को ज़्यादा precision में ज़रूरत होती है। MiniMax H3 को जिन layers की ज़्यादा precision में ज़रूरत होती है,
+  उन्हें वह लोड होते समय float32 में expand करता है, जो फ़ाइल में उनके आकार से चार गुना जगह लेता है। हर build में ये
+  video और audio के input projections और output heads हैं; pruned builds में AdaLN projections और output norm भी, और
+  full builds में timestep embedder भी। जिस फ़ाइल का `comfy_quant` marker किसी layer को int8 बताता है लेकिन उसका
+  weight किसी और type में रखा है, उसे मॉडल लोड होते समय अस्वीकार कर दिया जाता है, क्योंकि बचा हुआ int8 scale लगाने से
+  weight खराब हो जाएगा। मॉडल का कोई दूसरा build इस्तेमाल करें।
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
