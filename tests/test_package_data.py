@@ -1,4 +1,4 @@
-"""Every data file a backend module reads at runtime ships in the wheel.
+"""Runtime packages and vendored backend data ship in the wheel.
 
 Vendored tokenizers and configs are read from the installed package, so a file that
 `[tool.setuptools.package-data]` does not match is absent from a wheel install: the loader raises
@@ -9,15 +9,25 @@ nothing. A source checkout has every file, so nothing but this test notices.
 import tomllib
 from fnmatch import fnmatch
 from pathlib import Path
+from shutil import copyfile, copytree
+
+from setuptools.config.expand import find_packages
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BACKEND = REPO_ROOT / "invokeai" / "backend"
 DATA_SUFFIXES = (".json", ".json.gz")
 
 
-def _package_data() -> dict[str, list[str]]:
-    with open(REPO_ROOT / "pyproject.toml", "rb") as f:
-        return tomllib.load(f)["tool"]["setuptools"]["package-data"]
+with open(REPO_ROOT / "pyproject.toml", "rb") as f:
+    SETUPTOOLS = tomllib.load(f)["tool"]["setuptools"]
+
+
+def test_wheel_discovery_includes_mcp_server(tmp_path: Path) -> None:
+    # Limit setuptools' recursive scan to the real MCP package, avoiding frontend dependencies and other worktrees.
+    copytree(REPO_ROOT / "invokeai/mcp", tmp_path / "invokeai/mcp")
+    copyfile(REPO_ROOT / "invokeai/__init__.py", tmp_path / "invokeai/__init__.py")
+    packages = find_packages(root_dir=tmp_path, **SETUPTOOLS["packages"]["find"])
+    assert "invokeai.mcp" in packages
 
 
 def _is_shipped(path: Path, package_data: dict[str, list[str]]) -> bool:
@@ -35,7 +45,7 @@ def _is_shipped(path: Path, package_data: dict[str, list[str]]) -> bool:
 
 
 def test_every_vendored_backend_data_file_is_package_data() -> None:
-    package_data = _package_data()
+    package_data = SETUPTOOLS["package-data"]
     vendored = [
         p for p in BACKEND.rglob("*") if p.is_file() and p.name.endswith(DATA_SUFFIXES) and "__pycache__" not in p.parts
     ]

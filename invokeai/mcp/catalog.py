@@ -5,10 +5,11 @@ import re
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, get_args, get_origin
+from typing import Annotated, Any, get_args, get_origin
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field
 from starlette.requests import Request
 
 from invokeai.app.api.dependencies import ApiDependencies
@@ -66,8 +67,12 @@ def _tags(value: str) -> list[str]:
     return [tag.strip() for tag in value.split(",") if tag.strip()]
 
 
-def list_shared_workflows(ctx: Context[Any, Request], page: int = 0, per_page: int = 20) -> dict[str, Any]:
-    """List built-in and published workflows. Pages are zero-based; page size is capped at 100."""
+def list_shared_workflows(
+    ctx: Context[Any, Request],
+    page: Annotated[int, Field(strict=True, ge=0, le=_MAX_PAGE)] = 0,
+    per_page: Annotated[int, Field(strict=True, ge=1, le=_MAX_PER_PAGE)] = 20,
+) -> dict[str, Any]:
+    """List built-in and published workflows, starting at page zero."""
     require_mcp_user(ctx)
     page, per_page = _bounded_page(page, per_page)
     records = ApiDependencies.invoker.services.workflow_records.get_many(

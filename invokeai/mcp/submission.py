@@ -266,10 +266,22 @@ async def submit_workflow(
     revision: Annotated[
         int, Field(strict=True, gt=0, description="The workflow revision returned by describe_workflow.")
     ],
-    parameters: dict[str, Any],
-    idempotency_key: Annotated[str, Field(min_length=1, max_length=255)],
+    parameters: Annotated[
+        dict[str, Any], Field(description="Values keyed by the exact parameter names returned by describe_workflow.")
+    ],
+    idempotency_key: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=255,
+            description="Use a new key for each run. Reuse it only to retry the identical request.",
+        ),
+    ],
 ) -> dict[str, Any]:
-    """Submit one run of a public or built-in workflow with exposed parameter values."""
+    """Submit one run of a public or built-in workflow.
+
+    Record the accepted batch and item IDs, then immediately call acknowledge_submission with the same key.
+    """
     token = require_mcp_user(ctx)
     if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
         raise ToolError("revision must be a positive integer")
@@ -316,9 +328,12 @@ async def submit_workflow(
 
 
 def acknowledge_submission(
-    ctx: Context[Any, Request], idempotency_key: Annotated[str, Field(min_length=1, max_length=255)]
+    ctx: Context[Any, Request],
+    idempotency_key: Annotated[
+        str, Field(min_length=1, max_length=255, description="The key used in the accepted submit_workflow request.")
+    ],
 ) -> dict[str, str]:
-    """Acknowledge a submission only after receiving and recording its accepted result."""
+    """Acknowledge a submission immediately after recording its accepted batch and item IDs. Do not wait for results."""
     token = require_mcp_user(ctx)
     ApiDependencies.invoker.services.session_queue.acknowledge_enqueue(
         queue_id=DEFAULT_QUEUE_ID,

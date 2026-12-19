@@ -85,6 +85,8 @@ dependencies = [
 
   # Core application dependencies, pinned for reproducible builds.
   "fastapi-events",
+  # Pin the tested MCPServer and Streamable HTTP session manager APIs. The SDK pulls in pyjwt[crypto]
+  # on every platform, so the locked cryptography must provide a Windows ARM64 wheel.
   "mcp==2.3.0",
   "filelock>=3.20.1",                     # cross-process lock for the shared model download cache
   # The old pin sat at 0.118.3 because 0.119.0 crashed generating our OpenAPI schema. That was a FastAPI bug, not

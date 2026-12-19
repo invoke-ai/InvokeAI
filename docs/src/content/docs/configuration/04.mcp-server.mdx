@@ -20,7 +20,9 @@ Enabling the server is a CLI-only setting.
 
 ## Authentication
 
-In multi-user mode, each request must include an InvokeAI bearer token for the user making the request. A missing or invalid token receives HTTP `401`. MCP does not provide OAuth sign-in or token renewal. InvokeAI's API adds an `X-Refreshed-Token` header to successful authenticated `POST`, `PUT`, `PATCH`, and `DELETE` responses, including successful MCP HTTP `POST` responses. A client that adopts this replacement token can keep its session active. In a local check with Codex CLI 0.166.0 configured with `bearer_token_env_var`, Codex reused the previous bearer token after receiving `X-Refreshed-Token`. Reconnect or reconfigure after token expiry when using this setup. Other MCP clients have not been verified.
+In multi-user mode, each request must include an InvokeAI bearer token for the user making the request. A missing or invalid token receives HTTP `401`. [Sign in through the API](/configuration/multi-user-mode/api-guide/#login-endpoint) to get a token. Tokens expire after 24 hours by default or 7 days with `remember_me: true`.
+
+MCP does not provide OAuth sign-in or token renewal. InvokeAI's API adds an `X-Refreshed-Token` header to successful authenticated `POST`, `PUT`, `PATCH`, and `DELETE` responses, including successful MCP HTTP `POST` responses. A client that adopts this replacement token can keep its session active. In a local check with Codex CLI 0.166.0 configured with `bearer_token_env_var`, Codex reused the previous bearer token after receiving `X-Refreshed-Token`. Reconnect or reconfigure after token expiry when using this setup. Other MCP clients have not been verified.
 
 In single-user mode, InvokeAI supplies its system identity and does not require a token. Any client that can reach the MCP endpoint receives that identity, so protect network access with the same care as the API, including TLS and reverse-proxy access controls.
 
@@ -42,28 +44,34 @@ allow_origins:
   - "https://invoke.lan:9443"
 ```
 
-If a reverse proxy serves InvokeAI beneath a path such as `/invoke`, set `base_url: /invoke` when the proxy preserves that path in requests to InvokeAI. If the proxy strips the prefix, `base_url` is optional but can still be set so generated API and documentation URLs include the public prefix. When `base_url` is set, configure `forwarded_allow_ips` with the reverse proxy's IP so InvokeAI trusts its `X-Forwarded-*` headers.
+If a reverse proxy serves InvokeAI at `/invoke`, set `base_url: /invoke` even if the proxy strips the prefix before forwarding requests. Otherwise, the image and thumbnail URLs returned by `get_job_results` will lack the public prefix. Set `forwarded_allow_ips` to the proxy's IP so InvokeAI trusts its `X-Forwarded-*` headers.
 
 MCP tools use the caller's InvokeAI permissions. The workflow catalog includes Default-category workflows and public workflows. System ownership alone does not expose a private workflow.
 
 ## Browse and submit workflows
 
-`list_shared_workflows` lists workflows available to the caller. `describe_workflow` reports the current revision and supported exposed inputs, including each input's schema, requiredness, and default. A saved value is advertised as the default when it is valid for that schema; otherwise the schema default is used. Seed inputs also report their saved seed mode, with a missing mode treated as `fixed`.
+`list_shared_workflows` lists workflows available to the caller. Use `page` from 0 to 1000 (default 0) and `per_page` from 1 to 100 (default 20).
 
-Submit a described workflow with its revision and exposed parameter values. Submission rejects a stale revision, unknown parameters, and values that do not match the input schemas. It queues one run. The returned receipt IDs identify only that root admission; authored child workflow calls can enqueue child work under standard InvokeAI permissions and queue limits. Queue batch-expansion nodes and generator nodes are unsupported, including disconnected ones; ordinary collection nodes such as `range` remain allowed. Seed modes `fixed` and `random` are supported. Increment and decrement seed modes are rejected. A random seed is drawn once when omitted; an explicit seed value acts as a fixed override.
+`describe_workflow` reports the current revision and supported exposed inputs, including each input's schema, requiredness, and default. A saved value is advertised as the default when it is valid for that schema; otherwise the schema default is used. Seed inputs also report their saved seed mode, with a missing mode treated as `fixed`.
+
+Call `submit_workflow` with the workflow ID, revision, and exposed parameter values. Submission rejects a stale revision, unknown parameters, and values that do not match the input schemas. It queues one run. The returned receipt IDs identify only that root admission; authored child workflow calls can enqueue child work under standard InvokeAI permissions and queue limits. Queue batch-expansion nodes and generator nodes are unsupported, including disconnected ones; ordinary collection nodes such as `range` remain allowed. Seed modes `fixed` and `random` are supported. Increment and decrement seed modes are rejected. A random seed is drawn once when omitted; an explicit seed value acts as a fixed override.
+
+If the root workflow specifies an output board that is missing or you cannot write to, InvokeAI uses **Auto** for that output on this run. The saved workflow stays unchanged.
 
 Give each logical submission an idempotency key. Repeating an accepted request with the same key and request values returns the original batch and item IDs rather than compiling or enqueueing another run. JSON object key order does not change the request identity, while `30` and `30.0` are different values. A replay returns the original `enqueued` count. A different request with the same key is a conflict.
 
-Unacknowledged receipts remain stored and count toward a per-account quota shared with the web queue. If that quota is full, new submissions are rejected rather than evicting receipts. Record the accepted batch and item IDs, then call `acknowledge_submission` immediately. Do not wait for generation or results. Acknowledged receipts remain replayable for seven days, subject to the overall retention limits. An already accepted retry still returns its receipt during image-storage maintenance, while new submissions wait until maintenance ends.
+Unacknowledged receipts remain stored and count toward a per-account quota shared with the web queue. If that quota is full, new submissions are rejected rather than evicting receipts. Record the accepted batch and item IDs, then call `acknowledge_submission` immediately. Do not wait for generation or results. Acknowledged receipts remain replayable for seven days, subject to the overall retention limits. During image-storage maintenance, retrying an accepted submission still returns its receipt. New submissions fail immediately without adding a job to the queue. Retry them after maintenance ends.
 
 ## Check jobs and image results
 
-`get_job_status` and `get_job_results` take the batch ID and exact item IDs returned by submission. Provide 1–1000 unique item IDs per call. They only report items in the default queue that belong to the authenticated caller and that batch. Unknown, pruned, or inaccessible items return an unavailable result without item details.
+`get_job_status` and `get_job_results` take the batch ID and exact item IDs returned by submission. Provide 1–1000 unique item IDs per call. They only report items in the default queue that belong to the authenticated caller and that batch. If even one requested item is missing, inaccessible, or in another batch, both tools return `unavailable` for the entire job without any item details.
 
 After transfer of single-user work, the new queue owner can read the job by its exact IDs subject to image permissions; retry and acknowledgement remain with the submitting account.
 
-Results come from those queue items, not from the newest gallery images. They include accessible final image outputs only; intermediate images and gallery images passed through an `image` input are omitted. Completed audio- or video-only jobs can therefore have an empty image list. Images are checked against the caller's image access before metadata, URLs, or image data are returned. Deleted records or files are marked unavailable. A partially successful job can include both available images and failed item statuses. Job status and error type are kept, but raw error messages are omitted.
+Results come from those queue items, not from the newest gallery images. They include accessible final image outputs only; intermediate images and gallery images passed through an `image` input are omitted. Completed audio- or video-only jobs can therefore have an empty image list. If you lack access to an image or its record or file is missing, only that image is marked `unavailable`. Its metadata, URLs, and image data are omitted. A partially successful job can include both available images and failed item statuses. Job status and error type are kept, but raw error messages are omitted.
 
-Each results call embeds at most four images and at most 16 MiB of raw image data in total. Accessible outputs that do not fit those limits still include image and thumbnail URLs without embedded image data. In multi-user mode, fetching those URLs requires the same valid bearer token. During image-storage maintenance, the results tool returns a retryable error; retry after it ends.
+For text-only clients, `get_job_results` also returns its structured metadata as JSON text. Image bytes appear only in image content blocks.
+
+Each results call embeds at most four images and at most 16 MiB of raw image data in total. Accessible outputs that do not fit those limits still include image and thumbnail URLs without embedded image data. In multi-user mode, fetching those URLs requires the same valid bearer token. Retry `get_job_results` later if image storage is under maintenance or the server process is already preparing two result responses.
 
 The workflow catalog does not yet list model, LoRA, or ControlNet compatibility. A workflow may therefore be listed and accepted for queueing even if its resources are unavailable or incompatible at execution time.

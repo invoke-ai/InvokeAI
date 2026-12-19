@@ -2,17 +2,20 @@
 
 import asyncio
 import base64
+import json
 import mimetypes
 import types
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
+from contextvars import copy_context
 from pathlib import Path
+from threading import BoundedSemaphore
 from time import monotonic
 from typing import Annotated, Any, Union, get_args, get_origin
 
 from fastapi import HTTPException
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, ImageContent
+from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import Field, ValidationError
 from starlette.requests import Request
 
@@ -38,6 +41,7 @@ from invokeai.mcp.auth import require_mcp_user
 
 MAX_EMBEDDED_IMAGES = 4
 MAX_EMBEDDED_IMAGE_BYTES = 16 * 1024 * 1024
+_RESULT_BUILD_SLOTS = BoundedSemaphore(2)
 
 JobItemId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 JobItemIds = Annotated[list[JobItemId], Field(min_length=1, max_length=MAX_QUEUE_ITEM_IDS_PER_REQUEST)]
@@ -76,7 +80,10 @@ def _item_status(item_id: int, status: str, error_type: str | None, has_error_me
 
 
 async def get_job_status(ctx: Context[Any, Request], batch_id: BatchId, item_ids: JobItemIds) -> dict[str, Any]:
-    """Get queue status for the exact items returned when a workflow was submitted."""
+    """Get queue status using the batch and item IDs from submission.
+
+    If any requested item is missing, inaccessible or outside the batch, the entire request returns unavailable.
+    """
     token = require_mcp_user(ctx)
     _validate_job_item_ids(item_ids)
     statuses = await asyncio.to_thread(_get_job_statuses, batch_id, item_ids, token.user_id)
@@ -259,6 +266,13 @@ def _append_image_result(
     return image_result, image_content, embedded_bytes + len(image_bytes)
 
 
+def _job_result(metadata: dict[str, Any], images: Sequence[ImageContent] = ()) -> CallToolResult:
+    return CallToolResult(
+        content=[*images, TextContent(text=json.dumps(metadata, separators=(",", ":")))],
+        structured_content=metadata,
+    )
+
+
 def _build_job_results(
     batch_id: str,
     item_ids: list[int],
@@ -267,7 +281,7 @@ def _build_job_results(
 ) -> CallToolResult:
     queue = ApiDependencies.invoker.services.session_queue
     if _get_job_statuses(batch_id, item_ids, user.user_id) is None:
-        return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+        return _job_result(_unavailable(batch_id, item_ids))
 
     batch_started_at = monotonic()
     content: list[ImageContent] = []
@@ -279,9 +293,9 @@ def _build_job_results(
         try:
             item = queue.get_queue_item_for_api(item_id)
         except SessionQueueItemNotFoundError:
-            return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+            return _job_result(_unavailable(batch_id, item_ids))
         if item.queue_id != DEFAULT_QUEUE_ID or item.batch_id != batch_id or item.user_id != user.user_id:
-            return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+            return _job_result(_unavailable(batch_id, item_ids))
 
         entry = _item_status(item.item_id, item.status, item.error_type, item.error_message is not None) | {
             "images": []
@@ -310,15 +324,35 @@ def _build_job_results(
                     embedded_count += 1
         structured_items.append(entry)
 
-    return CallToolResult(
-        content=content,
-        structured_content={"status": "available", "batch_id": batch_id, "items": structured_items},
-    )
+    return _job_result({"status": "available", "batch_id": batch_id, "items": structured_items}, content)
+
+
+def _release_result_slot(worker: asyncio.Future[CallToolResult]) -> None:
+    _RESULT_BUILD_SLOTS.release()
+    if not worker.cancelled():
+        worker.exception()  # Observe failures even if the client disconnected.
 
 
 async def get_job_results(ctx: Context[Any, Request], batch_id: BatchId, item_ids: JobItemIds) -> CallToolResult:
-    """Get final image outputs for the exact submitted items, embedding a bounded number of images."""
+    """Get final image outputs using the batch and item IDs from submission.
+
+    If any requested item is missing, inaccessible or outside the batch, the entire request returns unavailable.
+    The last content block contains JSON metadata. Up to four images (16 MiB of raw data total) precede it.
+    When embedded is false, fetch image_url or thumbnail_url from the same InvokeAI origin,
+    using the same bearer token in multi-user mode.
+    """
     token = require_mcp_user(ctx)
     _validate_job_item_ids(item_ids)
     scope = ctx.request_context.request.scope
-    return await asyncio.to_thread(_build_job_results, batch_id, item_ids, token, scope)
+    if not _RESULT_BUILD_SLOTS.acquire(blocking=False):
+        raise ToolError("Job results are busy. Please retry later.")
+    try:
+        worker = asyncio.get_running_loop().run_in_executor(
+            None, copy_context().run, _build_job_results, batch_id, item_ids, token, scope
+        )
+    except BaseException:
+        _RESULT_BUILD_SLOTS.release()
+        raise
+    # Cancelling the request cannot stop a running thread. Keep its slot until it actually finishes.
+    worker.add_done_callback(_release_result_slot)
+    return await asyncio.shield(worker)

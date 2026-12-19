@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import json
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -134,6 +136,11 @@ def _set_results(job_env: SimpleNamespace, item_id: int, results: dict[str, Any]
     job_env.queue.set_queue_item_session(item_id, item.session)
 
 
+def _assert_result_content(result: Any, image_count: int) -> None:
+    assert [block.type for block in result.content] == ["image"] * image_count + ["text"]
+    assert json.loads(result.content[-1].text) == result.structured_content
+
+
 def test_status_and_results_return_queue_state_and_final_image_content(job_env: SimpleNamespace) -> None:
     image_name = "final-output.png"
     image_bytes = b"final image bytes"
@@ -224,7 +231,7 @@ def test_status_and_results_return_queue_state_and_final_image_content(job_env: 
     assert "TRACEBACK_SECRET" not in str(structured)
     assert "/mnt/AI/InvokeAI3/outputs/private.png" not in str(status_result)
     assert "/mnt/AI/InvokeAI3/outputs/private.png" not in str(structured)
-    assert len(result.content) == 1
+    _assert_result_content(result, image_count=1)
     assert base64.b64decode(result.content[0].data) == image_bytes
 
 
@@ -433,19 +440,26 @@ def test_results_preflight_all_ids_before_loading_any_api_item(
         "batch_id": owned_batch_id,
         "item_ids": requested_ids,
     }
-    assert result.content == []
+    _assert_result_content(result, image_count=0)
 
 
 def test_results_recheck_current_queue_item_owner_after_api_projection(
     job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    batch_id, item_ids = _enqueue(job_env)
+    batch_id, item_ids = _enqueue(job_env, runs=2)
+    _save_image(job_env, "first-output.png", b"first image")
+    _set_results(
+        job_env,
+        item_ids[0],
+        {"first": ImageOutput(image=ImageField(image_name="first-output.png"), width=8, height=8)},
+    )
     get_projected = job_env.queue.get_queue_item_for_api
     projected_calls: list[int] = []
 
     def get_transferred_item(item_id: int) -> Any:
         projected_calls.append(item_id)
-        return get_projected(item_id).model_copy(update={"user_id": "other-user"})
+        item = get_projected(item_id)
+        return item.model_copy(update={"user_id": "other-user"}) if item_id == item_ids[1] else item
 
     monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", get_transferred_item)
 
@@ -453,7 +467,7 @@ def test_results_recheck_current_queue_item_owner_after_api_projection(
 
     assert projected_calls == item_ids
     assert result.structured_content == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
-    assert result.content == []
+    _assert_result_content(result, image_count=0)
 
 
 def test_results_hide_item_pruned_after_preflight_before_api_load(
@@ -474,7 +488,7 @@ def test_results_hide_item_pruned_after_preflight_before_api_load(
 
     assert projected_calls == item_ids
     assert result.structured_content == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
-    assert result.content == []
+    _assert_result_content(result, image_count=0)
 
 
 def test_results_skip_image_primitive_pass_through_using_execution_source_mapping(job_env: SimpleNamespace) -> None:
@@ -602,6 +616,8 @@ def test_status_and_results_replace_all_error_messages_with_safe_text(job_env: S
         assert posix_path not in str(result.structured_content)
         assert windows_path not in str(result.structured_content)
         assert network_path not in str(result.structured_content)
+        if tool_name == "get_job_results":
+            _assert_result_content(result, image_count=0)
 
 
 def test_results_ignore_image_references_nested_in_metadata(job_env: SimpleNamespace) -> None:
@@ -715,6 +731,49 @@ def test_results_retry_during_image_move_maintenance_but_status_remains_availabl
         _call_tool("get_job_results", arguments)
 
 
+def test_results_reject_excess_polls_until_cancelled_workers_finish(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from invokeai.mcp.server import create_mcp_server
+
+    batch_id, item_ids = _enqueue(job_env, runs=3)
+    arguments = [{"batch_id": batch_id, "item_ids": [item_id]} for item_id in item_ids]
+    started = threading.Barrier(3, timeout=10)
+    finish = threading.Event()
+    get_projected = job_env.queue.get_queue_item_for_api
+
+    def hold_first_two(item_id: int) -> Any:
+        if item_id in item_ids[:2]:
+            started.wait()
+            assert finish.wait(timeout=10)
+        return get_projected(item_id)
+
+    monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", hold_first_two)
+
+    async def poll() -> None:
+        server = create_mcp_server()
+        ctx = _ctx("job-owner")
+        polls = [asyncio.create_task(server.call_tool("get_job_results", arg, context=ctx)) for arg in arguments[:2]]
+        try:
+            await asyncio.to_thread(started.wait)
+            for task in polls:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            with pytest.raises(ToolError, match="busy.*retry"):
+                await asyncio.to_thread(_call_tool, "get_job_results", arguments[2])
+            status = await server.call_tool("get_job_status", arguments[2], context=ctx)
+            assert status.structured_content["status"] == "available"
+        finally:
+            finish.set()
+            await asyncio.gather(*polls, return_exceptions=True)
+
+    asyncio.run(asyncio.wait_for(poll(), timeout=10))
+    assert _call_tool("get_job_results", arguments[2]).structured_content["status"] == "available"
+
+
 def test_status_and_results_hide_foreign_mismatched_and_pruned_items(job_env: SimpleNamespace) -> None:
     owned_batch_id, owned_ids = _enqueue(job_env, runs=2)
     foreign_batch_id, foreign_ids = _enqueue(job_env, user_id="other-user")
@@ -747,7 +806,7 @@ def test_status_and_results_hide_foreign_mismatched_and_pruned_items(job_env: Si
             assert structured == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
             assert "items" not in structured
             if tool_name == "get_job_results":
-                assert result.content == []
+                _assert_result_content(result, image_count=0)
 
 
 @pytest.mark.parametrize("missing_storage_root", [None, "image_root", "thumbnail_root"])
@@ -791,7 +850,7 @@ def test_results_mark_deleted_and_unreadable_images_unavailable_but_keep_other_o
     assert "image_name" not in images[1]
     assert "image_url" not in images[1]
     assert "foreign.png" not in str(result.structured_content)
-    assert len(result.content) == 1
+    _assert_result_content(result, image_count=1)
 
 
 def test_results_recheck_image_path_after_mutation_lock(job_env: SimpleNamespace) -> None:
@@ -897,7 +956,8 @@ def test_results_embed_at_most_four_images_and_keep_urls_for_the_rest(job_env: S
     images = result.structured_content["items"][0]["images"]
 
     assert sum(image["embedded"] for image in images) == 4
-    assert len(result.content) == 4
+    _assert_result_content(result, image_count=4)
+    assert [image["content_block_index"] for image in images[:4]] == [0, 1, 2, 3]
     assert images[-1]["image_url"] == "/api/v1/images/i/image-4.png/full"
     assert images[-1]["embedded"] is False
     assert images[-1]["content_block_index"] is None
@@ -932,6 +992,7 @@ def test_results_enforce_raw_byte_limit_at_boundary_and_for_oversized_images(job
     result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
     first_images, second_images = [item["images"] for item in result.structured_content["items"]]
 
+    _assert_result_content(result, image_count=1)
     assert first_images[0]["embedded"] is True
     content_index = first_images[0]["content_block_index"]
     assert len(base64.b64decode(result.content[content_index].data)) == MAX_EMBEDDED_IMAGE_BYTES

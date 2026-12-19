@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from typing import Annotated, Any
 
 import pytest
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from pydantic import BaseModel, DirectoryPath, Field
 from typing_extensions import TypeAliasType
 
@@ -216,7 +216,41 @@ def test_describe_preserves_integral_float_as_integer_default(
     assert parameter["input_schema"]["default"] == 1.0
 
 
-def test_catalog_tools_are_registered_and_list_only_shared_metadata(catalog_records: Any) -> None:
+def test_registered_tools_advertise_catalog_pagination_limits() -> None:
+    from invokeai.mcp.server import create_mcp_server
+
+    tools = {tool.name: tool for tool in asyncio.run(create_mcp_server().list_tools())}
+    assert set(tools) == {
+        "list_shared_workflows",
+        "describe_workflow",
+        "submit_workflow",
+        "acknowledge_submission",
+        "get_job_status",
+        "get_job_results",
+    }
+    properties = tools["list_shared_workflows"].input_schema["properties"]
+    for field, minimum, maximum in (("page", 0, 1000), ("per_page", 1, 100)):
+        assert properties[field]["type"] == "integer"
+        assert properties[field]["minimum"] == minimum
+        assert properties[field]["maximum"] == maximum
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("page", -1), ("page", 1001), ("page", True), ("per_page", 0), ("per_page", 101), ("per_page", "2")],
+)
+def test_catalog_rejects_invalid_pagination_before_storage(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: Any
+) -> None:
+    from invokeai.mcp.server import create_mcp_server
+
+    monkeypatch.delattr(ApiDependencies, "invoker", raising=False)
+    with pytest.raises(ToolError, match=field) as error:
+        asyncio.run(create_mcp_server().call_tool("list_shared_workflows", {field: value}, context=_ctx()))
+    assert not isinstance(error.value, UnexpectedToolError)
+
+
+def test_catalog_lists_only_shared_metadata(catalog_records: Any) -> None:
     public = catalog_records.create(
         _workflow("Zebra public", notes="stored-private-note"), user_id="public-owner", is_public=True
     )
@@ -226,18 +260,6 @@ def test_catalog_tools_are_registered_and_list_only_shared_metadata(catalog_reco
         direction=SQLiteDirection.Ascending,
         categories=[WorkflowCategory.Default],
     ).items
-
-    from invokeai.mcp.server import create_mcp_server
-
-    tools = asyncio.run(create_mcp_server().list_tools())
-    assert {tool.name for tool in tools} == {
-        "list_shared_workflows",
-        "describe_workflow",
-        "submit_workflow",
-        "acknowledge_submission",
-        "get_job_status",
-        "get_job_results",
-    }
 
     _, list_shared_workflows = _catalog_tools()
     result = list_shared_workflows(ctx=_ctx(), page=0, per_page=1000)
