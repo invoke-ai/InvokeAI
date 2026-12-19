@@ -4,154 +4,90 @@ sidebar:
   order: 4
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
+import { Aside } from '@astrojs/starlight/components'
 
-InvokeAI can store generated images in any S3-compatible object store
-instead of the local filesystem. This is intended for **multi-user and
-hosted Invoke deployments** where the application server is ephemeral
-(containers, autoscaled instances, Kubernetes pods) and image artifacts
-need to live somewhere durable and shared across replicas.
+InvokeAI can store gallery images and their thumbnails in an S3-compatible object store instead of the local filesystem. Everything else InvokeAI writes stays on local disk (see [What stays on local disk](#what-stays-on-local-disk)).
 
-The implementation lives in
-`invokeai/app/services/image_files/image_files_s3.py` and works with
-AWS S3, [Backblaze B2](https://www.backblaze.com/cloud-storage), and
-any other provider that speaks the S3 API.
+## What goes to object storage
 
-<Aside type="note" title="Image files only — latents and presigned-URL delivery are follow-ups">
-This release covers image files (`ImageFileStorageBase`). Latents
-serialization (`ObjectSerializerBase`) and presigned-URL frontend
-delivery (`UrlServiceBase`) still use the disk backend; both are
-tracked as separate follow-up PRs.
+With `storage_backend: s3`, only two kinds of files go to the bucket:
+
+- gallery images (full-resolution PNGs)
+- their thumbnails (WEBP)
+
+The application server still proxies image bytes to the browser; browsers never fetch from the bucket directly.
+
+## What stays on local disk
+
+These are written to local disk whichever backend is selected:
+
+| Data                                     | Location                                       |
+| ---------------------------------------- | ---------------------------------------------- |
+| Videos and their thumbnails              | `outputs_dir/videos`                          |
+| Managed files                            | `outputs_dir/files`                           |
+| Tensors and conditioning passed between nodes | `outputs_dir/tensors`, `outputs_dir/conditioning` |
+| Workflow thumbnails                      | `workflow_thumbnails_dir`                      |
+| Style preset images                      | `style_presets_dir/images`                     |
+| Model images                             | `models_dir/model_images`                     |
+| Bulk-download zip files                  | a temporary directory on the server            |
+| The database (image records, boards, workflows) | `db_dir`                                |
+
+<Aside type="caution" title="Several replicas do not share one gallery">
+Because the database and the files above stay on each server's local disk, pointing several InvokeAI replicas at the same bucket does not give them a shared gallery. Each replica keeps its own records, so an image created on one replica is listed only on that replica, and its videos, managed files, tensors and conditioning exist only there.
 </Aside>
-
-## When to use object storage
-
-Use the S3 backend when **any** of these apply:
-
-- You're running InvokeAI behind a load balancer with more than one
-  replica — they need to share a single image gallery.
-- Your application servers are ephemeral and a local volume would not
-  persist across restarts.
-- You want to back up, version, or apply lifecycle rules to generated
-  images using your object-store provider's tooling.
-- You're hosting a multi-tenant Invoke instance and want to keep
-  artifacts off the application server entirely.
-
-For a single-user desktop install, **stay on the disk backend** — it's
-simpler, faster, and benefits from an in-process LRU cache.
 
 ## Selecting the backend
 
-The backend is selected by the `storage_backend` setting. Like all
-`InvokeAIAppConfig` fields (`s3_bucket`, `s3_endpoint_url`, `s3_region`, ...),
-it can be set in `invokeai.yaml` or via the equivalent `INVOKEAI_`-prefixed
-environment variable:
+The backend is selected by the `storage_backend` setting. Like all settings, it can be set in `invokeai.yaml` or with the matching `INVOKEAI_`-prefixed environment variable:
 
 ```sh
-# Default; uses local filesystem under the InvokeAI root
+# Default: the local filesystem under outputs_dir
 INVOKEAI_STORAGE_BACKEND=disk
 
-# Use any S3-compatible bucket
+# An S3-compatible bucket
 INVOKEAI_STORAGE_BACKEND=s3
 ```
 
-When `s3` is selected, the variables in the next section are required.
-
-<Aside type="caution" title="Pick one backend at deploy time — there is no migration">
-`storage_backend` is a deployment-level decision, not a setting you
-toggle on a live install. **There is no migration between `disk` and
-`s3`**: images written to one backend are invisible to the other, so
-switching an existing instance orphans its entire gallery (the database
-still lists the images, but their files live in the backend you left
-behind). Choose the backend before generating images, and keep it fixed
-for the life of the deployment.
-
-The S3 backend exists for **hosted and multi-replica deployments** that
-want their image output decoupled from any single server's local
-filesystem — ephemeral containers, autoscaled instances, shared storage
-across replicas. A single-user desktop install should stay on `disk`.
+<Aside type="caution" title="Pick one backend at deploy time: there is no migration">
+Images written to one backend are not visible to the other. Switching an existing install leaves its gallery records pointing at files in the backend it left. Choose the backend before generating images and keep it.
 </Aside>
 
 <Aside type="note" title="Install the s3 extra">
-  The S3 backend depends on `boto3`, which is an optional dependency. Install it with the `s3` extra: `pip install "invokeai[s3]"` (or `uv pip install "invokeai[s3]"`). Without it, selecting `storage_backend=s3` raises an `ImportError` at startup.
+The S3 backend needs `boto3` 1.35.2 or newer, an optional dependency. Install it with the `s3` extra: `pip install "invokeai[s3]"`. Without it, selecting `storage_backend: s3` fails at startup with an `ImportError`.
 </Aside>
 
-## Required configuration
+## Provider requirements
 
-| Variable                      | Required | Description                                                                                  |
-| ----------------------------- | :------: | -------------------------------------------------------------------------------------------- |
-| `INVOKEAI_S3_BUCKET`          |   yes    | Bucket / container name. Must already exist; InvokeAI does not create it.                    |
-| `INVOKEAI_S3_ENDPOINT_URL`    |  *see*   | Provider endpoint. Required for non-AWS providers (e.g. B2's `https://s3.us-west-004.backblazeb2.com`). Omit to talk to AWS S3.   |
-| `INVOKEAI_S3_REGION`          |    no    | Region name. If unset, boto3's normal resolution applies (`AWS_REGION` / `AWS_DEFAULT_REGION` / AWS config). Some S3-compatible providers require a specific region for signing (e.g. B2's `us-west-004`). |
+The provider must implement conditional writes: `PutObject` with `If-None-Match: *`, answering `412 Precondition Failed` when the object already exists. InvokeAI writes every image and thumbnail this way so a save can never replace an existing object. A provider that rejects the header fails every save.
+
+## Configuration
+
+| Setting           | Environment variable       | Required | Description |
+| ----------------- | -------------------------- | :------: | ----------- |
+| `s3_bucket`       | `INVOKEAI_S3_BUCKET`       |   yes    | Bucket name. The bucket must already exist; InvokeAI does not create it. |
+| `s3_endpoint_url` | `INVOKEAI_S3_ENDPOINT_URL` |    no    | Provider endpoint, for example `https://s3.example-region.example.com`. Omit it for Amazon S3. |
+| `s3_region`       | `INVOKEAI_S3_REGION`       |    no    | Region used for request signing. If unset, boto3's usual resolution applies (`AWS_REGION`, `AWS_DEFAULT_REGION`, AWS config). |
+
+```sh
+INVOKEAI_STORAGE_BACKEND=s3
+INVOKEAI_S3_BUCKET=my-invokeai-images
+INVOKEAI_S3_ENDPOINT_URL=https://s3.example-region.example.com
+INVOKEAI_S3_REGION=example-region
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+```
 
 ### Credentials
 
-Credentials follow boto3's standard chain: `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, instance profiles, IRSA, `~/.aws/credentials`,
-etc. For Backblaze deployments there's a convenience mapping — see
-below.
+Credentials follow boto3's standard chain: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, instance profiles, `~/.aws/credentials`, and so on. When none of `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `AWS_SESSION_TOKEN` is set, `B2_APPLICATION_KEY_ID` and `B2_APPLICATION_KEY` are used instead if both are present. The process environment is not changed.
 
-## Backblaze B2
+Use a key scoped to the one bucket InvokeAI uses.
 
-InvokeAI honors the standard B2 environment variable names so you can
-use the same credentials you'd give any other B2 tool. If
-`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` are unset and these are
-present, they are mapped onto the AWS names when the boto3 client is
-constructed (the process environment is **not** mutated).
+## Startup check
 
-```sh
-INVOKEAI_STORAGE_BACKEND=s3
-INVOKEAI_S3_BUCKET=my-invokeai-images
-INVOKEAI_S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
-INVOKEAI_S3_REGION=us-west-004
-
-B2_APPLICATION_KEY_ID=000xxxxxxxxxxxxxxxxxxxxx
-B2_APPLICATION_KEY=K000xxxxxxxxxxxxxxxxxxxxxxxxxxx
-```
-
-The endpoint shown above (`s3.us-west-004.backblazeb2.com`) is the
-default for B2 buckets in the `us-west-004` region — replace
-`us-west-004` with whichever region your bucket lives in. You can find
-the exact endpoint on the bucket's detail page in the B2 console.
-
-<Aside type="tip" title="Application keys, not master keys">
-Create a B2 **application key** scoped to just the bucket InvokeAI
-will use. This limits blast radius if the credentials leak.
-</Aside>
-
-## Other providers
-
-<Tabs syncKey="objectStorageProvider">
-  <TabItem label="AWS S3" icon="cloud-download">
-```sh
-INVOKEAI_STORAGE_BACKEND=s3
-INVOKEAI_S3_BUCKET=my-invokeai-images
-INVOKEAI_S3_REGION=us-east-1
-# Endpoint URL omitted: boto3 talks to AWS by default.
-# Credentials via instance profile, IRSA, or AWS_ACCESS_KEY_ID/SECRET.
-```
-  </TabItem>
-  <TabItem label="Backblaze B2" icon="cloud-download">
-```sh
-INVOKEAI_STORAGE_BACKEND=s3
-INVOKEAI_S3_BUCKET=my-invokeai-images
-INVOKEAI_S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com
-INVOKEAI_S3_REGION=us-west-004
-B2_APPLICATION_KEY_ID=...
-B2_APPLICATION_KEY=...
-```
-  </TabItem>
-</Tabs>
-
-Other S3-compatible providers work the same way: set
-`INVOKEAI_S3_ENDPOINT_URL` to their endpoint and supply the appropriate
-`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.
+At startup InvokeAI sends a `HEAD` request for the bucket. A missing bucket, an unreachable endpoint or missing credentials stop startup with an error that names the problem. If the provider refuses the `HEAD` (some keys may write objects without being allowed to read bucket information), InvokeAI logs a warning and starts.
 
 ## Object layout
-
-Inside the bucket, InvokeAI uses two prefixes that mirror the on-disk
-layout so the database's image-name references continue to resolve
-unambiguously:
 
 ```
 <bucket>/
@@ -159,61 +95,30 @@ unambiguously:
   thumbnails/<image-name>.webp
 ```
 
-Images are always stored **flat** under these two prefixes. The
-[`image_subfolder_strategy`](/configuration/invokeai-yaml/#image-subfolder-strategy)
-setting (`date`, `type`, `hash`) is a disk-only feature and has no effect
-on S3: object storage has no directory structure to organize, and the
-strategy cannot be changed after the fact because there is no in-place
-move/reorganize operation for object stores. Accordingly, the subfolder
-strategy selector and the Image Storage Maintenance panel are hidden in
-the app's Settings when the S3 backend is active.
+Images are always stored flat under these two prefixes. The [`image_subfolder_strategy`](/configuration/invokeai-yaml/#image-subfolder-strategy) setting has no effect on S3, and image moves, recovery and gallery maintenance are not available: they work on local folders. The Settings dialog hides them when the S3 backend is active.
 
-InvokeAI also writes per-object user-metadata (`invokeai-metadata`,
-`invokeai-workflow`, `invokeai-graph`) so workflow and graph lookups
-can be served by a cheap `HEAD` request without downloading the full
-PNG.
+Each image object carries user metadata (`invokeai-metadata`, `invokeai-workflow`, `invokeai-graph`, `invokeai-resolved-inputs`) so that workflow and graph lookups need only a `HEAD` request. Providers cap user metadata at about 2 KB, so values that do not fit are kept only in the PNG's text chunks and read from there; the `invokeai-png-only` entry lists them, so a field the image does not have costs no download.
 
-## Performance trade-offs
+## Serving and errors
 
-<Aside type="note" title="Known trade-off: first-byte latency">
-The disk backend keeps recently-accessed images in an in-process LRU
-cache, so re-reads are essentially free. The S3 backend is currently
-**stateless** — every read goes to the object store, which means
-first-byte latency is meaningfully higher than disk, especially for
-gallery scrolls that touch many thumbnails.
+Image and thumbnail routes answer:
 
-This is by design for the initial release: it keeps the implementation
-small and avoids cache-coherency bugs across replicas. A read-through
-local cache is a planned follow-up, gated on profiling.
-</Aside>
+- `410 Gone` when the image record exists but its object is missing
+- `503 Service Unavailable` when the provider cannot be reached or answers with an error other than "not found"
+- `404 Not Found` for an unknown image
 
-In practice this is not a problem for most multi-user deployments —
-the frontend already paginates the gallery and modern object stores
-are fast enough to keep the UI responsive. Single-user desktop
-installs should not switch to S3 just for the architectural symmetry;
-the disk backend is faster for that case.
+None of these answers is cached by the browser.
+
+## Custom nodes
+
+`context.images.get_path()` returns a local file path, which object storage does not have. With the S3 backend it raises `NotImplementedError`; nodes should load images with `context.images.get_pil()` instead.
+
+## Performance
+
+The disk backend keeps recently read images in an in-process cache. The S3 backend has no local cache: every read goes to the provider, so first-byte latency is higher than on disk, most visibly when scrolling a gallery of thumbnails. For a single-user desktop install, the disk backend is faster and simpler.
 
 ## Operational notes
 
-- **Bucket pre-creation.** The bucket must exist before InvokeAI
-  starts. The application does not create it and will fail loudly on
-  first write if the bucket is missing.
-- **No automatic migration.** Changing `storage_backend` changes where
-  new image reads and writes look; it does not copy existing images
-  between the local `outputs/images` directory and the bucket. Migrate
-  existing images separately before switching a production instance.
-- **Credential rotation.** Restart the Invoke process to pick up new
-  credentials — the boto3 client is built once at startup.
-- **Versioned buckets (B2).** B2 buckets retain prior object versions
-  by default. Use a lifecycle rule to age out hidden versions if you
-  don't want deleted images to linger.
-- **Server-side encryption / object lock.** Configure these on the
-  bucket itself; InvokeAI passes uploads through unchanged.
-
-## Follow-ups
-
-The current scaffold covers image files only. Latents serialization
-and presigned-URL frontend delivery (so browsers fetch directly from
-the bucket) are tracked as separate follow-ups; until those land,
-deployments using the S3 image backend will still have the application
-server proxy image bytes to the browser.
+- **Credential rotation.** Restart InvokeAI to pick up new credentials. The client is built once at startup.
+- **Versioned buckets.** If bucket versioning is on, deleted images leave earlier versions behind. Use a lifecycle rule to remove them.
+- **Encryption and object lock.** Configure these on the bucket. InvokeAI uploads objects unchanged.

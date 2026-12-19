@@ -25990,7 +25990,7 @@ export type components = {
             workflow_thumbnails_dir?: string;
             /**
              * Storage Backend
-             * @description Backend for storing generated images. "disk" uses the local filesystem; "s3" uses any S3-compatible object store (AWS S3, Backblaze B2, etc.). Choose this once at deploy time: there is no migration between backends, and images written to one are not visible to the other.
+             * @description Backend for storing gallery images and thumbnails. "disk" uses the local filesystem; "s3" uses an S3-compatible object store that supports conditional writes. Everything else stays on local disk. Choose this once at deploy time: there is no migration between backends, and images written to one are not visible to the other.
              * @default disk
              * @enum {string}
              */
@@ -26002,12 +26002,12 @@ export type components = {
             s3_bucket?: string | null;
             /**
              * S3 Endpoint Url
-             * @description Endpoint URL for the s3 storage backend. Leave unset to talk to AWS S3; set to a provider-specific URL (e.g. https://s3.us-west-004.backblazeb2.com for Backblaze B2) for any other S3-compatible store.
+             * @description Endpoint URL for the s3 storage backend, for example https://s3.example-region.example.com. Leave unset for Amazon S3.
              */
             s3_endpoint_url?: string | null;
             /**
              * S3 Region
-             * @description Region name for the s3 storage backend. Optional; if unset, the standard AWS region resolution applies (AWS_REGION / AWS_DEFAULT_REGION / AWS config). For Backblaze B2, set the region embedded in your endpoint, e.g. us-west-004.
+             * @description Region name for the s3 storage backend, used for request signing. Optional; if unset, the standard AWS region resolution applies (AWS_REGION / AWS_DEFAULT_REGION / AWS config).
              */
             s3_region?: string | null;
             /**
