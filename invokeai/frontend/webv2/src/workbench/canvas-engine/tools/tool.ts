@@ -30,9 +30,12 @@ export interface StrokeCommittedEvent {
   dirtyRect: Rect;
   beforeImageData: ImageData;
   afterImageData: ImageData;
-  /** `shape-cutout` is a shape whose footprint was erased. */
-  tool: 'brush' | 'eraser' | 'shape' | 'shape-cutout';
-  /** Lets stroke history remove and recreate both layer and pixels. */
+  /**
+   * Which tool produced the stroke; a `shape` is one drawn as pixels onto a paint layer or mask, a `shape-cutout` one
+   * whose footprint was erased from it. Lasso mask strokes add or erase closed-path coverage.
+   */
+  tool: 'brush' | 'eraser' | 'shape' | 'shape-cutout' | 'lasso-mask' | 'lasso-mask-cutout';
+  /** Optional auto-created layer and insertion placement let stroke history remove/recreate both layer and pixels. */
   createdLayer?: { layer: CanvasLayerContract; anchor: CanvasNodeInsertionAnchor };
 }
 

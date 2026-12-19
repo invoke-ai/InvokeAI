@@ -67,11 +67,15 @@ export const getCanvasShortcutHints = ({
       gesture('centerDuringDrag', ['alt']),
       CANCEL
     );
-  } else if (tool === 'lasso') {
+  } else if (tool === 'lasso' || tool === 'maskLasso') {
+    const lassoDrawToMask = tool === 'maskLasso';
     hints.push(
-      ...(lassoShape === 'polygon' ? POLYGON_HINTS : [gesture('select', [], 'drag'), CANCEL]),
-      gesture('addSelection', ['shift']),
-      gesture('subtractSelection', ['alt'])
+      ...(lassoShape === 'polygon'
+        ? POLYGON_HINTS
+        : [gesture(lassoDrawToMask ? 'drawMask' : 'select', [], 'drag'), CANCEL]),
+      ...(lassoDrawToMask
+        ? [gesture('eraseMask', ['ctrl'])]
+        : [gesture('addSelection', ['shift']), gesture('subtractSelection', ['alt'])])
     );
   } else if (tool === 'shape') {
     const isBox = shapeKind !== 'polygon' && shapeKind !== 'freehand';

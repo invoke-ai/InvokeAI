@@ -11,6 +11,7 @@ const TOOL_IDS = Object.keys({
   eraser: true,
   gradient: true,
   lasso: true,
+  maskLasso: true,
   marquee: true,
   move: true,
   sam: true,
