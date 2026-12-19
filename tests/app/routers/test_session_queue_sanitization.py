@@ -62,7 +62,7 @@ def sample_session_queue_item() -> SessionQueueItem:
         session_id="session_123",
         queue_id="default",
         user_id="user_123",
-        user_display_name="Test User",
+        user_username="Test User",
         user_email="test@example.com",
         field_values=[
             NodeFieldValue(node_path="test_node", field_name="test_field", value="sensitive prompt data"),
@@ -130,7 +130,7 @@ def test_sanitize_queue_item_for_different_user(sample_session_queue_item):
     assert result.user_id == "redacted"
     assert result.batch_id == "redacted"
     assert result.session_id == "redacted"
-    assert result.user_display_name is None
+    assert result.user_username is None
     assert result.user_email is None
     assert result.origin is None
     assert result.destination is None
@@ -157,7 +157,7 @@ def test_sanitize_preserves_non_sensitive_fields(sample_session_queue_item):
     assert result.batch_id == "redacted"
     assert result.session_id == "redacted"
     assert result.user_id == "redacted"
-    assert result.user_display_name is None
+    assert result.user_username is None
     assert result.user_email is None
 
 
@@ -416,7 +416,7 @@ def test_sanitize_queue_item_summary_for_different_user(sample_session_queue_ite
     assert result.destination is None
     assert result.batch_id == "redacted"
     assert result.user_id == "redacted"
-    assert result.user_display_name is None
+    assert result.user_username is None
     assert result.user_email is None
     assert result.field_values is None
     assert result.parent_item_id is None

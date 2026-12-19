@@ -36,12 +36,12 @@ def mcp_users(monkeypatch: pytest.MonkeyPatch, mock_invoker: Any) -> Any:
     mock_invoker.services.configuration.multiuser = True
     users = mock_invoker.services.users
     admin = users.create(
-        UserCreateRequest(email="admin@mcp.test", display_name="Admin", password="Secret123", is_admin=True)
+        UserCreateRequest(email="admin@mcp.test", username="Admin", password="Secret123", is_admin=True)
     )
-    first = users.create(UserCreateRequest(email="first@mcp.test", display_name="First", password="Secret123"))
-    second = users.create(UserCreateRequest(email="second@mcp.test", display_name="Second", password="Secret123"))
+    first = users.create(UserCreateRequest(username="first", password="Secret123"))
+    second = users.create(UserCreateRequest(email="second@mcp.test", username="Second", password="Secret123"))
 
-    def token(user_id: str, email: str, is_admin: bool = False, expires_delta: timedelta | None = None) -> str:
+    def token(user_id: str, email: str | None, is_admin: bool = False, expires_delta: timedelta | None = None) -> str:
         return create_access_token(
             TokenData(user_id=user_id, email=email, is_admin=is_admin), expires_delta=expires_delta
         )
@@ -623,7 +623,7 @@ def test_mcp_lifespan_cleans_up_initialized_services(
             events.append("admin_lookup")
             raise RuntimeError("administrator lookup failed")
 
-        monkeypatch.setattr(mock_invoker.services.users, "get_admin_email", fail_admin_lookup)
+        monkeypatch.setattr(mock_invoker.services.users, "get_first_admin", fail_admin_lookup)
     else:
         monkeypatch.setattr(api_app, "_admin_account_message", lambda *_args: [])
 

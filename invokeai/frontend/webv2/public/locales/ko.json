@@ -1,1 +1,557 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "뒤로 가기"
+    },
+    "groups": {
+      "queue": "Queue",
+      "settings": "설정",
+      "workflows": "Workflow Editor"
+    },
+    "providers": {
+      "uncategorized": "미분류",
+      "workflow": "작업의 흐름",
+      "workflows": "Workflow Editor"
+    },
+    "queueStatuses": {
+      "canceled": "취소된",
+      "completed": "완성된",
+      "failed": "실패한",
+      "in_progress": "진행 중"
+    },
+    "settings": {
+      "current": "최근",
+      "on": "켜기",
+      "sections": {
+        "hotkeys": "단축키 설정",
+        "queue": "Queue",
+        "workflow": "작업의 흐름"
+      },
+      "values": {
+        "language": "언어 설정"
+      }
+    }
+  },
+  "common": {
+    "auto": "자동",
+    "cancel": "취소",
+    "canceled": "취소된",
+    "clear": "제거하다",
+    "clearSearch": "검색 지우기",
+    "learnMore": "더 알아보기",
+    "searchOptions": "검색",
+    "copy": "복사",
+    "created": "생성됨",
+    "delete": "삭제",
+    "error": "에러",
+    "failed": "실패한",
+    "item": "항목",
+    "managerQueue": {
+      "name": "이름",
+      "status": "상태"
+    },
+    "name": "이름",
+    "none": "없음",
+    "reset": "리셋",
+    "save": "저장",
+    "seed": "시드",
+    "settings": "설정",
+    "somethingWentWrong": "뭔가 잘못됐어요",
+    "status": {
+      "canceled": "취소된",
+      "completed": "완성된",
+      "failed": "실패한"
+    },
+    "unknownError": "알려지지 않은 에러",
+    "loading": "불러오는 중",
+    "seedMode": {
+      "random": "랜덤"
+    },
+    "on": "켜기",
+    "videoPlayer": {
+      "pause": "중지"
+    }
+  },
+  "errorScreen": {
+    "title": "뭔가 잘못됐어요"
+  },
+  "notifications": {
+    "kind": {
+      "error": "에러"
+    }
+  },
+  "topbar": {
+    "invoke": {
+      "addToQueue": "Queue에 추가",
+      "unableToQueue": "Queue를 생성할 수 없음"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "작업의 흐름"
+      }
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "이름"
+    }
+  },
+  "fonts": {
+    "details": "세부사항"
+  },
+  "graphPreview": {
+    "cfgScale": "CFG scale",
+    "model": "모델",
+    "scheduler": "스케줄러",
+    "seed": "시드",
+    "seedRandomValue": "랜덤",
+    "steps": "단계"
+  },
+  "hotkeys": {
+    "categories": {
+      "queue": "Queue",
+      "workflows": "Workflow Editor"
+    },
+    "disable": "이용 불가능한",
+    "title": "단축키 설정"
+  },
+  "hints": {
+    "height": {
+      "heading": "Height"
+    },
+    "model": {
+      "heading": "모델"
+    },
+    "negativePrompt": {
+      "heading": "부정적인 프롬프트"
+    },
+    "positivePrompt": {
+      "heading": "긍정적 프롬프트"
+    },
+    "scheduler": {
+      "heading": "스케줄러"
+    },
+    "seed": {
+      "heading": "시드"
+    },
+    "steps": {
+      "heading": "단계"
+    },
+    "tileControlNet": {
+      "heading": "컨트롤넷"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "VAE 정밀도"
+    },
+    "width": {
+      "heading": "너비"
+    }
+  },
+  "models": {
+    "allModels": "모든 모델",
+    "convert": "변환",
+    "convertToDiffusers": "Diffusers로 변환",
+    "defaultFields": {
+      "height": "높이",
+      "scheduler": "스케줄러",
+      "steps": "단계",
+      "vae": "VAE",
+      "vaePrecision": "VAE 정밀도",
+      "width": "너비"
+    },
+    "deleteModel": "모델 삭제",
+    "description": "Description",
+    "format": "형식",
+    "installed": "설치됨",
+    "modelDeleted": "삭제된 모델",
+    "modelManager": "모델 매니저",
+    "modelType": "모델 유형",
+    "modelUpdated": "업데이트된 모델",
+    "predictionType": "예측 유형(안정 확산 2.x 모델 및 간혹 안정 확산 1.x 모델의 경우)",
+    "externalModes": {
+      "txt2img": "텍스트->이미지",
+      "img2img": "이미지->이미지"
+    },
+    "selectModel": "모델 선택",
+    "sort": {
+      "format": "형식",
+      "name": "이름"
+    },
+    "variant": "Variant"
+  },
+  "nodes": {
+    "useCache": "캐시 사용",
+    "input": "입력",
+    "installed": "설치됨",
+    "executionCompleted": "완료된",
+    "executionFailed": "실패한",
+    "recordListLoading": "불러오는 중...",
+    "generatorLoading": "불러오는 중...",
+    "generatorSeed": "시드",
+    "generatorInput": "입력",
+    "generatorSelectBoard": "Board 선택",
+    "sort": {
+      "name": "이름"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "연결 끊김"
+    },
+    "help": {
+      "community": "커뮤니티",
+      "discord": "Discord"
+    },
+    "home": {
+      "resumeAction": "재개"
+    },
+    "openProjects": {
+      "current": "최근"
+    }
+  },
+  "settings": {
+    "title": "설정",
+    "language": "언어 설정",
+    "tabs": {
+      "hotkeys": "단축키 설정",
+      "queue": "Queue",
+      "workflow": "작업의 흐름"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "완성된",
+        "error": "실패한"
+      }
+    },
+    "catalog": {
+      "language": {
+        "label": "언어 설정"
+      },
+      "options": {
+        "error": "에러"
+      },
+      "sections": {
+        "workflow": "작업의 흐름",
+        "queue": "Queue"
+      }
+    }
+  },
+  "shell": {
+    "queueRecovery": {
+      "next": "다음"
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "설정",
+        "input": "입력"
+      },
+      "rows": {
+        "mode": "모드"
+      }
+    },
+    "labels": {
+      "queue": "Queue",
+      "workflow": "작업의 흐름"
+    },
+    "generate": {
+      "activeStepsShort": "단계",
+      "advanced": "고급",
+      "conceptMenu": {
+        "disable": "이용 불가능한",
+        "enable": "이용 가능한"
+      },
+      "dynamicPrompts": {
+        "wildcardName": "이름",
+        "mode": "모드"
+      },
+      "height": "Height",
+      "ideogram4Steps": "단계",
+      "krea2RebalancePresetSaveAction": "저장",
+      "dypePresetManual": "매뉴얼",
+      "mode": "모드",
+      "model": "모델",
+      "negativePrompt": "부정적인 프롬프트",
+      "negativePromptAdd": "부정적인 프롬프트",
+      "positivePrompt": "긍정적 프롬프트",
+      "savePresetAction": "저장",
+      "systemPrompts": {
+        "name": "이름"
+      },
+      "promptTemplates": {
+        "clear": "제거하다",
+        "name": "이름"
+      },
+      "scheduler": "스케줄러",
+      "selectModel": "모델 선택",
+      "steps": "단계",
+      "upload": "업로드",
+      "vae": "VAE",
+      "vaePrecision": "VAE 정밀도",
+      "width": "너비",
+      "providerOptions": {
+        "openaiQualityOptions": {
+          "auto": "자동"
+        },
+        "openaiBackgroundOptions": {
+          "auto": "자동"
+        }
+      },
+      "refinerNone": "없음",
+      "issueFixes": {
+        "clear": "제거하다"
+      },
+      "switchSubjects": {
+        "vae": "VAE",
+        "vaePrecision": "VAE 정밀도"
+      }
+    },
+    "upscale": {
+      "advanced": "고급",
+      "cfgScale": "CFG scale",
+      "inputSize": "입력",
+      "negativePrompt": "부정적인 프롬프트",
+      "negativePromptAdd": "부정적인 프롬프트",
+      "positivePrompt": "긍정적 프롬프트",
+      "mode": "모드",
+      "scheduler": "스케줄러",
+      "seed": "시드",
+      "steps": "단계",
+      "vae": "VAE",
+      "vaePrecision": "VAE 정밀도"
+    },
+    "preview": {
+      "details": "세부사항",
+      "fields": {
+        "model": "모델",
+        "negativePrompt": "부정적인 프롬프트",
+        "scheduler": "스케줄러",
+        "seed": "시드",
+        "steps": "단계"
+      },
+      "metadata": "Metadata",
+      "workflow": "작업의 흐름",
+      "metadataLabels": {
+        "app_version": "~에 의해 생성된",
+        "image_size": "이미지 크기",
+        "vae": "VAE"
+      }
+    },
+    "queue": {
+      "batch": "Batch",
+      "cancelBatch": "Batch 취소",
+      "cache": {
+        "clear": "제거하다",
+        "disable": "이용 불가능한",
+        "enable": "이용 가능한",
+        "loading": "불러오는 중..."
+      },
+      "cancelCurrentItem": "현재 항목 취소",
+      "detailViews": {
+        "error": "에러",
+        "item": "항목",
+        "workflow": "작업의 흐름"
+      },
+      "invocationCache": {
+        "clearDone": "제거된 Invocation 캐시",
+        "disableDone": "이용 불가능한 Invocation 캐시",
+        "enableDone": "이용 가능한 Invocation 캐시"
+      },
+      "pauseProcessor": "프로세서 중지",
+      "processorPaused": "중지된 프로세서",
+      "processorResumed": "재개된 프로세서",
+      "queueCleared": "제거된 Queue",
+      "resumeProcessor": "프로세서 재개"
+    },
+    "autosaveStatus": {
+      "error": "실패한"
+    },
+    "canvas": {
+      "staging": {
+        "autoSwitchProgress": "진행 중"
+      },
+      "toolOptions": {
+        "gradientLinear": "선형"
+      },
+      "tools": {
+        "move": "이동"
+      }
+    },
+    "workflow": {
+      "addNode": "노드 추가",
+      "addNodeDialog": {
+        "currentImageTitle": "현재 이미지",
+        "loading": "노드 로딩중...",
+        "notesTitle": "메모",
+        "search": "노드 검색",
+        "searchPlaceholder": "노드 검색"
+      },
+      "description": "Description",
+      "details": "세부사항",
+      "detailsWithEllipsis": "세부사항",
+      "formBuilder": {
+        "controlNumberInput": "입력",
+        "controlTextInput": "입력"
+      },
+      "inspectorTabs": {
+        "data": "데이터",
+        "details": "세부사항",
+        "outputs": "결과물",
+        "template": "템플릿"
+      },
+      "nodeTemplate": "노드 템플릿",
+      "notes": "메모",
+      "runStatus": {
+        "completed": "완성된",
+        "failed": "실패한"
+      },
+      "status": "상태",
+      "toolbar": {
+        "nodeOpacity": "노드 불투명도"
+      }
+    },
+    "layers": {
+      "control": {
+        "cancel": "취소",
+        "kinds": {
+          "controlnet": "컨트롤넷",
+          "t2i_adapter": "T2I 어댑터"
+        },
+        "model": "모델",
+        "modelAction": {
+          "reset": "리셋"
+        },
+        "rows": {
+          "image": "이미지",
+          "steps": "단계"
+        },
+        "source": {
+          "upload": "업로드"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "취소",
+        "copy": "복사"
+      },
+      "selectObject": {
+        "model": "모델",
+        "saveAs": "다른 이름으로 저장"
+      },
+      "runWorkflow": {
+        "cancel": "취소"
+      },
+      "labels": {
+        "none": "없음"
+      },
+      "regionalGuidance": {
+        "model": "모델",
+        "negativePrompt": "부정적인 프롬프트",
+        "negativePromptAdd": "부정적인 프롬프트",
+        "positivePrompt": "긍정적 프롬프트",
+        "selectModel": "모델 선택"
+      },
+      "types": {
+        "image": "이미지"
+      },
+      "vector": {
+        "cancel": "취소",
+        "reset": "리셋",
+        "delete": "삭제"
+      },
+      "modifiers": {
+        "disable": "이용 불가능한",
+        "enable": "이용 가능한"
+      }
+    },
+    "gallery": {
+      "deleteBoard": "Board 삭제",
+      "deleteConfirmLabel": "삭제",
+      "deleteSelection": "선택 항목 삭제",
+      "downloadSelection": "선택 항목 다운로드",
+      "imageSize": "이미지 크기",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "Workflow 불러오기"
+        },
+        "recall": {
+          "fields": {
+            "model": "모델",
+            "seed": "시드",
+            "steps": "단계"
+          }
+        }
+      },
+      "picker": {
+        "upload": "업로드"
+      },
+      "settings": "갤러리 설정",
+      "uncategorized": "미분류",
+      "inProgress": "진행 중",
+      "itemMenu": {
+        "openInNewTab": "새 탭에서 열기"
+      }
+    },
+    "video": {
+      "mainModel": "모델",
+      "seed": "시드",
+      "steps": "단계",
+      "uploadImageReference": "이미지 업로드",
+      "clearStaleMedia": "제거하다"
+    },
+    "diagnostics": {
+      "details": "세부사항"
+    }
+  },
+  "workflowLibrary": {
+    "clearTags": "제거하다",
+    "delete": "삭제",
+    "preview": {
+      "downloadJson": "Workflow JSON 다운로드",
+      "kindTemplate": "템플릿",
+      "valueOn": "켜기"
+    },
+    "copyChoice": {
+      "copy": "복사"
+    },
+    "requirementInstalled": "설치됨",
+    "saveToLibraryConfirm": "저장",
+    "title": "Workflow Editor",
+    "sortName": "이름",
+    "factCreated": "생성됨",
+    "factUpdated": "업데이트 됨",
+    "projectCopiesNone": "없음",
+    "sortDirectionGroup": "방향"
+  },
+  "settingsDialog": {
+    "clearSearch": "검색 지우기",
+    "fields": {
+      "clusterStrengthAuto": "자동"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "삭제"
+    },
+    "operation": {
+      "failed": "실패한"
+    },
+    "list": {
+      "delete": "삭제"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "다음 이미지",
+        "addNode": "노드 추가"
+      }
+    }
+  }
+}

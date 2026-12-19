@@ -114,7 +114,7 @@ class MiniMaxH3AdaLNOverlay(torch.nn.Module):
         if quantized:
             raise ValueError(
                 f"{file_path.name} quantizes its AdaLN projections ({quantized[0]}, ...), which the hybrid "
-                "AdaLN overlay cannot apply. Every released H3 repack keeps them unquantized."
+                "AdaLN overlay cannot apply. Use an AdaLN-pruned pair, or bf16 files for both."
             )
         num_blocks = max(file_blocks) + 1
         selected_blocks = range(max(start_block, 0), min(end_block, num_blocks - 1) + 1)
@@ -241,7 +241,10 @@ def apply_minimax_h3_adaln_overlay(
             try:
                 param = transformer.get_parameter(path)
             except AttributeError as e:
-                raise ValueError(f"The loaded transformer has no parameter {path!r} to overlay.") from e
+                raise ValueError(
+                    f"The loaded transformer has no parameter {path!r} to overlay. A full int8 base keeps its AdaLN "
+                    "projections quantized; use an AdaLN-pruned pair, or bf16 files for both."
+                ) from e
             if param.shape != tensor.shape:
                 raise ValueError(
                     f"AdaLN overlay tensor {path!r} has shape {list(tensor.shape)}, but the loaded transformer's "

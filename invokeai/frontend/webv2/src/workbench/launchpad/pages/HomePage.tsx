@@ -71,7 +71,7 @@ export const HomePage = () => {
     });
   });
 
-  const displayName = session.user?.display_name?.trim();
+  const displayName = session.user?.username?.trim();
   const greeting = displayName
     ? t('launchpad.projectsGreetingWithName', { name: displayName })
     : t('launchpad.projectsGreeting');

@@ -157,6 +157,15 @@ def test_unknown_backing_is_staged_only_on_integrated_cuda(tmp_path: Path, monke
     assert [s.data_ptr() for s in copies.sources] == [weight.data_ptr()]
 
 
+def test_forward_cast_moves_between_explicit_device_indices() -> None:
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    with FakeTensorMode():
+        weight = torch.empty(8, device="cuda:0")
+        assert cast_to_device(weight, torch.device("cuda")) is weight
+        assert cast_to_device(weight, _DEVICE).device == _DEVICE
+
+
 def test_a_parameter_subclass_owns_its_device_conversion(tmp_path: Path) -> None:
     class PackedParameter(torch.nn.Parameter):
         def to(self, device: torch.device) -> torch.Tensor:

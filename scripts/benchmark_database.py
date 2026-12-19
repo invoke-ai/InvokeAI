@@ -304,7 +304,7 @@ def _seed(services: Services, images: int, boards: int, rng: random.Random) -> l
             q.users.insert(
                 user_id=f"user-{i}",
                 email=f"user{i}@example.com",
-                display_name=f"User {i}",
+                username=f"User {i}",
                 password_hash="-",
                 is_admin=False,
             )

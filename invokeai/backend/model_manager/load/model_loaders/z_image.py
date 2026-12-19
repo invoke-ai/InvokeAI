@@ -57,13 +57,17 @@ from invokeai.backend.quantization.fp8_scaled import (
     split_qkv_sidechannel,
     strip_layer_path_prefix,
 )
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_tensor
+from invokeai.backend.quantization.gguf.row_ops import chunk_rows as chunk_ggml_rows
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
     split_nvfp4_rows,
 )
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.loaders import raise_on_incomplete_sdnq_load, sdnq_sd_loader
+from invokeai.backend.quantization.sdnq.row_ops import chunk_rows as chunk_sdnq_rows
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.qwen3.qwen3_tokenizer import _TOKENIZER_DIR, load_bundled_qwen3_tokenizer
 from invokeai.backend.util.devices import TorchDevice
@@ -171,6 +175,33 @@ def _pad_token_row(key: str, value: torch.Tensor) -> torch.Tensor:
     return value.reshape(1, -1)
 
 
+def _split_qkv_rows(key: str, value: torch.Tensor) -> tuple[torch.Tensor, ...]:
+    """The q, k and v thirds of a fused ``qkv`` weight or bias along its leading (output) dimension.
+
+    A packed weight is cut on its packed bytes whenever unpacking would make it larger (a quantized type, or
+    F16/BF16 computed in float32). Slicing the wrapper instead would dequantize the whole weight for every
+    slice and leave each part holding its own dense copy, three times what the cache counts. Each packed part
+    owns its storage. Anything else is unpacked once and split as views of one storage.
+    """
+    if value.shape[0] % 3 != 0:
+        raise ValueError(
+            f"Cannot split QKV tensor '{key}': first dimension ({value.shape[0]}) "
+            "is not divisible by 3. The model file may be corrupted or incompatible."
+        )
+    try:
+        if isinstance(value, SDNQTensor):
+            return chunk_sdnq_rows(value, 3)
+        if isinstance(value, GGMLTensor):
+            unpacked_bytes = value.tensor_shape.numel() * value.compute_dtype.itemsize
+            # A 1-D bias has no rows to cut: BF16 stores it as raw bytes, two entries per value.
+            if len(value.tensor_shape) > 1 and unpacked_bytes > value.quantized_data.nbytes:
+                return chunk_ggml_rows(value, 3)
+            value = unpack_ggml_tensor(value)
+    except ValueError as error:
+        raise ValueError(f"Cannot split QKV tensor '{key}': {error}") from error
+    return value.chunk(3, dim=0)
+
+
 def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
     """Convert Z-Image GGUF state dict keys to diffusers format.
 
@@ -183,10 +214,14 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
     - final_layer.* -> all_final_layer.2-1.*
     - norm_final.* -> skipped (diffusers uses non-learnable LayerNorm)
     - x_pad_token, cap_pad_token -> a plain [1, dim] tensor (see _pad_token_row)
+
+    Quantized fused weights stay packed through the split (see `_split_qkv_rows`). The fused weights in
+    ``sd`` are consumed: each is removed once split, so callers must use the returned dict.
     """
     new_sd: dict[str, Any] = {}
 
-    for key, value in sd.items():
+    for key in list(sd):
+        value = sd[key]
         if not isinstance(key, str):
             new_sd[key] = value
             continue
@@ -235,22 +270,11 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
                 new_sd[key] = value
                 continue
 
-            # Split the fused QKV tensor into Q, K, V
-            tensor = value
-            if hasattr(tensor, "shape"):
-                if tensor.shape[0] % 3 != 0:
-                    raise ValueError(
-                        f"Cannot split QKV tensor '{key}': first dimension ({tensor.shape[0]}) "
-                        "is not divisible by 3. The model file may be corrupted or incompatible."
-                    )
-                dim = tensor.shape[0] // 3
-                q = tensor[:dim]
-                k = tensor[dim : 2 * dim]
-                v = tensor[2 * dim :]
-
-                new_sd[f"{prefix}.attention.to_q.{suffix}"] = q
-                new_sd[f"{prefix}.attention.to_k.{suffix}"] = k
-                new_sd[f"{prefix}.attention.to_v.{suffix}"] = v
+            # Split the fused QKV tensor into Q, K, V, and drop the fused weight from `sd` so only one
+            # layer's packed copy exists at a time.
+            for name, part in zip(("to_q", "to_k", "to_v"), _split_qkv_rows(key, value), strict=True):
+                new_sd[f"{prefix}.attention.{name}.{suffix}"] = part
+            del sd[key]
             continue
 
         # Handle attention key renaming
