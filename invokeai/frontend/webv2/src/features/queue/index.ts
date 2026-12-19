@@ -75,6 +75,7 @@ export { hasPendingWorkflowQueueItem } from './ui/queueViewModel';
 export {
   ensureRemoteWorkersSettings,
   getRemoteWorkerUrls,
+  remoteWorkersAvailabilityStore,
   remoteWorkersStore,
   setRemoteWorkerEnabled,
   setRemoteWorkerName,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import secrets
 import time
@@ -14,9 +15,62 @@ from typing import Any, Callable
 
 from PIL import Image
 
+from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, WorkerDestinationPolicy
+from invokeai.app.util.remote_worker_transport import ApprovedHTTPHandler, ApprovedHTTPSHandler, check_request_url
+
 
 class RemoteInvokeError(RuntimeError):
     """Raised when communication with the remote InvokeAI worker fails."""
+
+
+class RemoteModelUnavailableError(RemoteInvokeError):
+    """A required model could not be resolved on this worker."""
+
+
+# Keep ordinary API payloads small, while allowing large generated media.
+_JSON_RESPONSE_LIMIT = 32 * 1024**2
+_IMAGE_RESPONSE_LIMIT = 128 * 1024**2
+_VIDEO_RESPONSE_LIMIT = 512 * 1024**2
+_ERROR_RESPONSE_LIMIT = 2048
+_RESPONSE_CHUNK = 1024**2
+
+
+def _response_limit(path: str) -> int:
+    path = urllib.parse.urlsplit(path).path
+    if path.endswith("/full"):
+        if path.startswith("/api/v1/images/i/"):
+            return _IMAGE_RESPONSE_LIMIT
+        if path.startswith("/api/v1/videos/i/"):
+            return _VIDEO_RESPONSE_LIMIT
+    return _JSON_RESPONSE_LIMIT
+
+
+def _read_response(response: Any, limit: int) -> bytes:
+    # HTTPResponse.length is None for chunked and close-delimited bodies.
+    # Never trust a declared length as the sole size check.
+    length = getattr(response, "length", None)
+    if type(length) is int and length > limit:
+        raise RemoteInvokeError("Remote InvokeAI response exceeds the size limit.")
+    result = bytearray()
+    while True:
+        chunk = response.read(min(_RESPONSE_CHUNK, limit - len(result) + 1))
+        if not chunk:
+            break
+        if len(result) + len(chunk) > limit:
+            raise RemoteInvokeError("Remote InvokeAI response exceeds the size limit.")
+        result.extend(chunk)
+    if type(length) is int and len(result) != length:
+        raise RemoteInvokeError("Remote InvokeAI returned an incomplete response.")
+    return bytes(result)
+
+
+def _read_error_detail(error: urllib.error.HTTPError) -> str:
+    try:
+        return error.read(_ERROR_RESPONSE_LIMIT).decode("utf-8", errors="replace")
+    except Exception:
+        return str(error)
+    finally:
+        error.close()
 
 
 @dataclass(frozen=True)
@@ -64,7 +118,11 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise RemoteInvokeError(
                 "Remote InvokeAI redirected to a different or invalid origin; configure the final worker URL."
             )
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            # Skip the unused redirect body and let urllib close the response.
+            fp.read = BytesIO().read
+        return redirected
 
 
 class RemoteInvokeClient:
@@ -75,7 +133,6 @@ class RemoteInvokeClient:
         self._multiuser = False
         self._token = ""
         self._credentials: RemoteCredentials | None = None
-        self._opener = urllib.request.build_opener(_SameOriginRedirectHandler())
 
     def _load_credentials(self) -> RemoteCredentials:
         if self._credentials is not None:
@@ -117,7 +174,35 @@ class RemoteInvokeClient:
         content_type: str | None = None,
         content_length: int | None = None,
     ) -> bytes:
-        url = f"{self.config.base_url}{path}"
+        from invokeai.app.services.config.config_default import get_config
+        from invokeai.app.util.remote_worker_security import (
+            require_remote_model_transfer_enabled,
+            require_remote_workers_enabled,
+        )
+
+        config = get_config()
+        try:
+            require_remote_workers_enabled(config)
+            if method.upper() == "POST" and path in {
+                "/api/v1/remote_workers/models/transfer",
+                "/api/v1/remote_workers/diffusers/install",
+            }:
+                require_remote_model_transfer_enabled(config)
+            destination = WorkerDestinationPolicy(
+                config.remote_worker_allowed_urls,
+                config.remote_worker_hostname_addresses,
+                mode=config.remote_worker_security_mode,
+            ).authorize(self.config.base_url)
+            url = f"{destination.base_url}{path}"
+            check_request_url(destination, url)
+        except RemoteWorkerPolicyError as exc:
+            raise RemoteInvokeError(str(exc)) from exc
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            ApprovedHTTPHandler(destination),
+            ApprovedHTTPSHandler(destination),
+            _SameOriginRedirectHandler(),
+        )
         headers = self._headers(json_body=json_body, include_auth=include_auth)
         if content_type is not None:
             headers["Content-Type"] = content_type
@@ -130,15 +215,19 @@ class RemoteInvokeClient:
             method=method,
         )
         try:
-            with self._opener.open(
+            with opener.open(
                 request,
                 timeout=self.request_timeout_seconds,
             ) as response:
-                return response.read()
+                return _read_response(response, _response_limit(path))
+        except RemoteWorkerPolicyError as exc:
+            raise RemoteInvokeError(str(exc)) from exc
         except urllib.error.URLError as exc:
             if isinstance(exc, urllib.error.HTTPError):
                 raise
             raise RemoteInvokeError(f"Could not reach remote InvokeAI at {url}: {exc}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise RemoteInvokeError("Remote InvokeAI HTTP request failed.") from exc
 
     def _login(self) -> None:
         credentials = self._load_credentials()
@@ -159,10 +248,7 @@ class RemoteInvokeClient:
                 include_auth=False,
             )
         except urllib.error.HTTPError as exc:
-            try:
-                detail = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                detail = str(exc)
+            detail = _read_error_detail(exc)
             raise RemoteInvokeError(
                 f"Remote InvokeAI login failed with HTTP {exc.code} for {self.config.base_url}: {detail[:2000]}"
             ) from exc
@@ -188,14 +274,12 @@ class RemoteInvokeClient:
         except urllib.error.HTTPError as exc:
             # A missing status endpoint is treated as single-user mode.
             if exc.code in (404, 405):
+                exc.close()
                 self._multiuser = False
                 self._auth_checked = True
                 self._token = ""
                 return
-            try:
-                detail = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                detail = str(exc)
+            detail = _read_error_detail(exc)
             raise RemoteInvokeError(
                 f"Could not determine remote InvokeAI authentication mode: HTTP {exc.code} from "
                 f"/api/v1/auth/status: {detail[:2000]}"
@@ -241,6 +325,7 @@ class RemoteInvokeClient:
             # In multi-user mode, a 401 usually means the cached JWT expired. Re-login
             # once and replay the exact request. Do not loop indefinitely on bad credentials.
             if exc.code == 401 and self._multiuser:
+                exc.close()
                 self._token = ""
                 self._login()
                 try:
@@ -255,10 +340,28 @@ class RemoteInvokeClient:
                     )
                 except urllib.error.HTTPError as retry_exc:
                     exc = retry_exc
-            try:
-                detail = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                detail = str(exc)
+            detail = _read_error_detail(exc)
+            if exc.code == 403 and method.upper() == "POST" and path == "/api/v1/remote_workers/models/transfer":
+                # Only explicit receiver policy/role denials are terminal missing-model failures.
+                # Preserve generic HTTP errors for unknown responses and other endpoints.
+                try:
+                    response = json.loads(detail)
+                except json.JSONDecodeError:
+                    response = None
+                reason = response.get("detail") if isinstance(response, dict) else None
+                code = reason.get("code") if isinstance(reason, dict) else None
+                if code == "remote_worker_model_transfers_disabled":
+                    raise RemoteModelUnavailableError(
+                        "Model transfers are disabled on this worker. Ask its administrator to install the model."
+                    ) from exc
+                if code == "remote_workers_disabled":
+                    raise RemoteModelUnavailableError(
+                        "Remote Workers are disabled on this worker. Ask its administrator to enable the feature."
+                    ) from exc
+                if reason == "Admin privileges required":
+                    raise RemoteModelUnavailableError(
+                        "Installing models requires a worker administrator. Ask them to install the required model."
+                    ) from exc
             raise RemoteInvokeError(f"Remote InvokeAI returned HTTP {exc.code} for {path}: {detail[:2000]}") from exc
 
     def _request_json_value(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
@@ -309,24 +412,12 @@ class RemoteInvokeClient:
                 return None
             raise
 
-    def install_model_from_url(self, source_url: str, *, name: str = "") -> dict[str, Any]:
-        """Ask the remote InvokeAI model manager to download/probe/register one model URL."""
-        encoded = urllib.parse.quote(str(source_url), safe="")
-        config: dict[str, Any] = {}
-        if name.strip():
-            config["name"] = name.strip()
-        return self._request_json(
-            "POST",
-            f"/api/v2/models/install?source={encoded}&inplace=false",
-            payload=config,
-        )
-
-    def install_directory_from_manifest(self, manifest: dict[str, Any]) -> dict[str, Any]:
+    def install_model_transfer(self, manifest: dict[str, Any]) -> dict[str, Any]:
         """Wait briefly if the previous cancelled transfer is still cleaning up."""
         deadline = time.monotonic() + 20
         while True:
             try:
-                return self._request_json("POST", "/api/v1/remote_workers/diffusers/install", payload=manifest)
+                return self._request_json("POST", "/api/v1/remote_workers/models/transfer", payload=manifest)
             except RemoteInvokeError as exc:
                 if (
                     "HTTP 422" not in str(exc)
@@ -336,20 +427,12 @@ class RemoteInvokeClient:
                     raise
                 time.sleep(0.25)
 
-    def get_directory_install_job(self, job_id: int) -> dict[str, Any]:
+    def get_model_transfer_job(self, job_id: int) -> dict[str, Any]:
         return self._request_json("GET", f"/api/v1/remote_workers/diffusers/install/{int(job_id)}")
 
-    def cancel_model_install(self, job_id: int, *, directory: bool = False) -> None:
-        """Stop one install job; never delete a completed installed model."""
-        path = (
-            f"/api/v1/remote_workers/diffusers/install/{int(job_id)}"
-            if directory
-            else f"/api/v2/models/install/{int(job_id)}"
-        )
-        self._request("DELETE", path)
-
-    def get_model_install_job(self, job_id: int) -> dict[str, Any]:
-        return self._request_json("GET", f"/api/v2/models/install/{int(job_id)}")
+    def cancel_model_transfer(self, job_id: int) -> None:
+        """Stop one guarded transfer, preserving completed installed models."""
+        self._request("DELETE", f"/api/v1/remote_workers/diffusers/install/{int(job_id)}")
 
     @staticmethod
     def _model_payload(detail: dict[str, Any]) -> dict[str, Any]:
@@ -474,10 +557,10 @@ class RemoteInvokeClient:
 
                 if resolved is None:
                     if local_hash:
-                        raise RemoteInvokeError(
+                        raise RemoteModelUnavailableError(
                             f"Remote worker does not have required model '{local_name}' with hash {local_hash}"
                         )
-                    raise RemoteInvokeError(
+                    raise RemoteModelUnavailableError(
                         f"Remote worker does not have required model '{local_name}' "
                         f"(base={value.get('base')}, type={value.get('type')})"
                     )

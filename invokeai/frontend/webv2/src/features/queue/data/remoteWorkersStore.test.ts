@@ -1,3 +1,5 @@
+import type * as HttpModule from '@platform/transport/http';
+
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -5,9 +7,12 @@ const mocks = vi.hoisted(() => ({
   apiFetchJson: vi.fn(),
 }));
 
-vi.mock('@platform/transport/http', () => ({
+vi.mock('@platform/transport/http', async (importOriginal) => ({
+  ...(await importOriginal<typeof HttpModule>()),
   apiFetchJson: mocks.apiFetchJson,
 }));
+
+import { ApiError } from '@platform/transport/http';
 
 import {
   DEFAULT_REMOTE_WORKERS_SETTINGS,
@@ -15,9 +20,13 @@ import {
   getRemoteWorkerUrls,
   getRemoteWorkersSettings,
   loadRemoteWorkersSettings,
+  remoteWorkersAvailabilityStore,
   setRemoteWorkerName,
   setRemoteWorkersSettings,
 } from './remoteWorkersStore';
+
+const adminDisabled = () =>
+  new ApiError(JSON.stringify({ detail: { code: 'remote_workers_disabled', message: 'Disabled' } }), 403);
 
 let resetCounter = 0;
 
@@ -130,6 +139,111 @@ describe('remote worker server settings', () => {
     expect(await oldPreparation).toBe(false);
     expect(await ensureRemoteWorkersSettings(oldOwner)).toBe(false);
     expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
+  });
+
+  it('accepts explicit administrator disablement as local-only readiness without saving defaults', async () => {
+    vi.useFakeTimers();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockRejectedValue(adminDisabled());
+    accountLifecycle.activate('admin-disabled');
+    const owner = captureAccountScope();
+    setRemoteWorkersSettings({ enabled: true, dispatchMode: 'remote_only' });
+    expect(await ensureRemoteWorkersSettings(owner)).toBe(true);
+    expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('disabled');
+    expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    setRemoteWorkersSettings({ enabled: true });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(ensureRemoteWorkersSettings(owner)).toBe(true);
+    expect(getRemoteWorkersSettings().enabled).toBe(false);
+    expect(mocks.apiFetchJson.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('does not turn an unrelated forbidden response into local-only readiness', async () => {
+    mocks.apiFetchJson.mockRejectedValue(new ApiError(JSON.stringify({ detail: 'Forbidden' }), 403));
+    accountLifecycle.activate('other-forbidden');
+    expect(await ensureRemoteWorkersSettings(captureAccountScope())).toBe(false);
+    expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('unknown');
+  });
+
+  it('restores saved settings after the administrator enables the feature again', async () => {
+    mocks.apiFetchJson.mockRejectedValue(adminDisabled());
+    accountLifecycle.activate('reenabled');
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('disabled');
+    const saved = { ...DEFAULT_REMOTE_WORKERS_SETTINGS, enabled: true, dispatchMode: 'remote_only' };
+    mocks.apiFetchJson.mockResolvedValue(saved);
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('enabled');
+    expect(getRemoteWorkersSettings()).toEqual(saved);
+  });
+
+  it('cancels queued settings writes after the administrator refuses a save', async () => {
+    vi.useFakeTimers();
+    let rejectSave!: (error: Error) => void;
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockReturnValue(
+      new Promise((_, reject) => {
+        rejectSave = reject;
+      })
+    );
+    setRemoteWorkersSettings({ enabled: true });
+    await vi.advanceTimersByTimeAsync(250);
+    setRemoteWorkersSettings({ workerUrls: 'http://worker:9090' });
+    rejectSave(adminDisabled());
+    await vi.advanceTimersByTimeAsync(250);
+    expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('disabled');
+    expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores administrator denial from a previous account lifetime', async () => {
+    let rejectRead!: (error: Error) => void;
+    mocks.apiFetchJson
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectRead = reject;
+        })
+      )
+      .mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    accountLifecycle.activate('denied-old-owner');
+    const old = ensureRemoteWorkersSettings(captureAccountScope());
+    accountLifecycle.activate('allowed-new-owner');
+    await loadRemoteWorkersSettings();
+    rejectRead(adminDisabled());
+    expect(await old).toBe(false);
+    expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('enabled');
+  });
+
+  it('keeps administrator transfer permission separate from saved preferences and writes', async () => {
+    vi.useFakeTimers();
+    const saved = { ...DEFAULT_REMOTE_WORKERS_SETTINGS, enabled: true, autoTransferMissingModels: true };
+    mocks.apiFetchJson.mockResolvedValue({ ...saved, adminAutoTransferEnabled: false });
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot()).toEqual({ status: 'enabled', autoTransferEnabled: false });
+    expect(getRemoteWorkersSettings()).toEqual(saved);
+    setRemoteWorkersSettings({ keepRemoteCopies: true });
+    await vi.advanceTimersByTimeAsync(250);
+    const writes = mocks.apiFetchJson.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0]?.[1]?.body))).toEqual({ ...saved, keepRemoteCopies: true });
+    mocks.apiFetchJson.mockResolvedValue({ ...saved, keepRemoteCopies: true, adminAutoTransferEnabled: true });
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot().autoTransferEnabled).toBe(true);
+    expect(getRemoteWorkersSettings().autoTransferMissingModels).toBe(true);
+  });
+
+  it('fails closed for absent transfer permission and clears it on account change or master disablement', async () => {
+    mocks.apiFetchJson.mockResolvedValue({ ...DEFAULT_REMOTE_WORKERS_SETTINGS, adminAutoTransferEnabled: true });
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot().autoTransferEnabled).toBe(true);
+    mocks.apiFetchJson.mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    accountLifecycle.activate('transfer-permission-unknown');
+    expect(remoteWorkersAvailabilityStore.getSnapshot()).toEqual({ status: 'unknown', autoTransferEnabled: false });
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot()).toEqual({ status: 'enabled', autoTransferEnabled: false });
+    mocks.apiFetchJson.mockRejectedValue(adminDisabled());
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersAvailabilityStore.getSnapshot()).toEqual({ status: 'disabled', autoTransferEnabled: false });
   });
 
   it('does not establish a settings baseline without an active account', async () => {

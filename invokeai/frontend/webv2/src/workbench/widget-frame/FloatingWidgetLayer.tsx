@@ -1,6 +1,7 @@
 import type { FloatingWidgetState } from '@workbench/layoutContracts';
 import type { WidgetInstanceId } from '@workbench/widgetContracts';
 
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { shallowEqual, useActiveProjectId, useActiveProjectSelector } from '@workbench/WorkbenchContext';
 import { lazy, Suspense } from 'react';
 
@@ -19,7 +20,14 @@ export const FloatingWidgetLayer = () => {
     (project) => project.floatingWidgets ?? EMPTY_FLOATING,
     shallowEqual
   );
-  const instanceIds = Object.keys(floatingWidgets).sort();
+  const remoteWorkersAvailable = remoteWorkersAvailabilityStore.useSelector((state) => state.status === 'enabled');
+  const instanceIds = useActiveProjectSelector(
+    (project) =>
+      Object.keys(project.floatingWidgets ?? EMPTY_FLOATING)
+        .filter((id) => remoteWorkersAvailable || project.widgetInstances[id]?.typeId !== 'remote-workers')
+        .sort(),
+    shallowEqual
+  );
 
   if (instanceIds.length === 0) {
     return null;

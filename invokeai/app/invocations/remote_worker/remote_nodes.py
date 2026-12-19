@@ -8,6 +8,7 @@ from invokeai.app.invocations.remote_worker.early_dispatch import AUTOMATIC_REMO
 from invokeai.app.invocations.remote_worker.model_transfer import (
     ModelTransferError,
     TemporaryModelServer,
+    _require_transfer_server_enabled,
     model_layout_signature,
     redact_transfer_error,
     resolve_local_model_file,
@@ -156,6 +157,7 @@ def _transfer_missing_model_to_remote(
 ) -> None:
     """Transfer one missing model, observing native queue cancellation throughout preparation and installation."""
     try:
+        _require_transfer_server_enabled()
         model = resolve_local_model_file(context._services, identifier)
     except ModelTransferError as exc:
         raise RemoteInvokeError(str(exc)) from exc
@@ -237,17 +239,8 @@ def _transfer_missing_model_to_remote(
                 raise RemoteModelTransferCancelled("Remote model transfer cancelled during installation")
             return
         if not cancel_sent:
-            path = (
-                f"/api/v1/remote_workers/diffusers/install/{job_id}"
-                if is_directory
-                else f"/api/v2/models/install/{job_id}"
-            )
             try:
-                cancel_install = getattr(remote_client, "cancel_model_install", None)
-                if callable(cancel_install):
-                    cancel_install(job_id, directory=is_directory)
-                else:
-                    remote_client._request("DELETE", path)
+                remote_client.cancel_model_transfer(job_id)
             except Exception as exc:
                 if not cancel_error_logged:
                     context.logger.warning(
@@ -309,6 +302,10 @@ def _transfer_missing_model_to_remote(
             directory=is_directory,
             phase="preparing",
         )
+        from invokeai.app.services.config.config_default import get_config
+        from invokeai.app.util.remote_worker_security import resolve_model_transfer_host
+
+        transfer_host = resolve_model_transfer_host(transfer_host, get_config().remote_worker_model_transfer_host)
         server = (
             TemporaryDirectoryModelServer(
                 path=model.path,
@@ -336,11 +333,12 @@ def _transfer_missing_model_to_remote(
             context.logger.info(f"Remote #{remote_index}: temporary model transfer endpoint ready")
             if is_directory:
                 assert isinstance(server, TemporaryDirectoryModelServer)
-                job = remote_client.install_directory_from_manifest(
-                    server.manifest(name=model.name, model_hash=model.hash)
-                )
+                manifest = server.manifest(name=model.name, model_hash=model.hash)
+                manifest["kind"] = "directory"
             else:
-                job = remote_client.install_model_from_url(server.url, name=model.name)
+                manifest = server.manifest(should_cancel=preparation_should_cancel)
+            check_cancellation()
+            job = remote_client.install_model_transfer(manifest)
             try:
                 job_id = int(job.get("id"))
             except (TypeError, ValueError) as exc:
@@ -354,11 +352,7 @@ def _transfer_missing_model_to_remote(
             while True:
                 check_cancellation()
                 try:
-                    job = (
-                        remote_client.get_directory_install_job(job_id)
-                        if is_directory
-                        else remote_client.get_model_install_job(job_id)
-                    )
+                    job = remote_client.get_model_transfer_job(job_id)
                 except RemoteInvokeError as exc:
                     if cancelled() and cancel_sent and "HTTP 404" in str(exc):
                         raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc

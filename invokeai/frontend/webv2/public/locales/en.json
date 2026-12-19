@@ -3162,6 +3162,7 @@
         "online": "Online",
         "offline": "Offline",
         "loginRequired": "Login required",
+        "notAuthorized": "Not authorized",
         "checking": "Checking"
       },
       "worker": {
@@ -3198,7 +3199,7 @@
         "doneEditingAddresses": "Done editing addresses",
         "editorDescription": "One URL per line. Worker names can be changed in each worker's expanded settings.",
         "urlsLabel": "Remote worker URLs",
-        "statusHelp": "Paused means no availability checks while distributed rendering is off. When enabled: green = online, red = offline, orange = login required. These badges are display-only; the backend verifies reachability before a worker claims a job. The power icon excludes a worker from future submissions; already queued items retain their worker selection. Offline workers can accept eligible queued work after reconnecting. Passwords are encrypted on the primary instance; protect its runtime directory and use HTTPS across untrusted networks."
+        "statusHelp": "Paused means no availability checks while distributed rendering is off. When enabled: green = online, red = offline, orange = login required or not authorized by the administrator. These badges are display-only; the backend verifies reachability before a worker claims a job. The power icon excludes a worker from future submissions; already queued items retain their worker selection. Offline workers can accept eligible queued work after reconnecting. Passwords are encrypted on the primary instance; protect its runtime directory and use HTTPS across untrusted networks."
       },
       "media": {
         "title": "Remote media",

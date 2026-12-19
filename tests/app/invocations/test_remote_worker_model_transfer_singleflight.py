@@ -57,6 +57,9 @@ def test_simultaneous_invokes_install_missing_model_once(
         def __exit__(self, *args: Any) -> None:
             pass
 
+        def manifest(self, **kwargs: Any) -> dict[str, Any]:
+            return {"kind": "file", "name": model.name}
+
     monkeypatch.setattr(nodes, "TemporaryModelServer", ModelServer)
 
     class Worker:
@@ -72,13 +75,14 @@ def test_simultaneous_invokes_install_missing_model_once(
             assert model_hash == model.hash
             return {"model": {"key": "remote-model"}} if self.installed.is_set() else None
 
-        def install_model_from_url(self, url: str, *, name: str) -> dict[str, Any]:
-            assert name == model.name
+        def install_model_transfer(self, manifest: dict[str, Any]) -> dict[str, Any]:
+            assert manifest["name"] == model.name
+            assert manifest["kind"] == "file"
             self.install_count += 1
             self.install_started.set()
             return {"id": 15, "status": "waiting"}
 
-        def get_model_install_job(self, job_id: int) -> dict[str, Any]:
+        def get_model_transfer_job(self, job_id: int) -> dict[str, Any]:
             assert job_id == 15
             if not self.finish_install.wait(10):
                 raise TimeoutError("Test model install did not finish")
@@ -128,3 +132,13 @@ def test_simultaneous_invokes_install_missing_model_once(
 
     assert worker.install_count == 1
     assert transfer_state._TRANSFER_TASKS == {}
+
+
+@pytest.fixture(autouse=True)
+def _enable_automatic_transfer_for_existing_outbound_tests(monkeypatch):
+    from invokeai.app.services.config import config_default
+
+    config = config_default.DefaultInvokeAIAppConfig(
+        remote_workers_enabled=True, remote_worker_auto_transfer_enabled=True
+    )
+    monkeypatch.setattr(config_default, "get_config", lambda: config)

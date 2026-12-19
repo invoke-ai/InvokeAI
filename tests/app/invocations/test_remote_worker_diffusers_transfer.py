@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -128,35 +129,40 @@ def test_private_directory_transfer_is_rejected_by_default(monkeypatch):
     from unittest.mock import Mock
 
     from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
-    from invokeai.app.util.ssrf import UnsafeDownloadURLException
+    from invokeai.app.services.config.config_default import DefaultInvokeAIAppConfig
+    from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError
 
     manifest = {
-        "base_url": "http://127.0.0.1:9999/token",
+        "base_url": "http://127.0.0.1:49152/" + "A" * 43,
         "name": "Test",
         "model_hash": "model-hash",
         "files": [{"path": "model_index.json", "size": 2, "sha256": hashlib.sha256(b"{}").hexdigest()}],
     }
 
-    services = SimpleNamespace(configuration=SimpleNamespace(allow_private_download_urls=False))
+    services = SimpleNamespace(
+        configuration=DefaultInvokeAIAppConfig(
+            allow_private_download_urls=True, remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
+        )
+    )
     thread = Mock()
     monkeypatch.setattr(receiver.threading, "Thread", thread)
 
-    with pytest.raises(UnsafeDownloadURLException, match="non-public"):
+    with pytest.raises(RemoteWorkerPolicyError, match="not authorized"):
         receiver.start_directory_install(manifest, services)
 
     thread.assert_not_called()
 
 
-def test_directory_download_uses_native_socket_guard():
+def test_directory_download_uses_approved_socket_guard():
     from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
-    from invokeai.app.util.ssrf import SsrfGuardedAdapter
+    from invokeai.app.util.remote_worker_security import TransferSourcePolicy
+    from invokeai.app.util.remote_worker_transport import ApprovedHTTPHandler, ApprovedHTTPSHandler
 
-    with receiver._directory_download_session(False) as session:
-        assert isinstance(session.get_adapter("http://example.com"), SsrfGuardedAdapter)
-        assert isinstance(session.get_adapter("https://example.com"), SsrfGuardedAdapter)
-
-    with receiver._directory_download_session(True) as session:
-        assert not isinstance(session.get_adapter("http://example.com"), SsrfGuardedAdapter)
+    destination = TransferSourcePolicy(["127.0.0.1"], {}).authorize("http://127.0.0.1:49152/" + "A" * 43)
+    with closing(receiver._directory_download_session(destination)) as session:
+        assert any(isinstance(handler, ApprovedHTTPHandler) for handler in session.handlers)
+        assert any(isinstance(handler, ApprovedHTTPSHandler) for handler in session.handlers)
+        assert not session.addheaders or all(name.lower() != "authorization" for name, _ in session.addheaders)
 
 
 def test_allowed_lan_directory_download_resumes_partial_file(tmp_path, monkeypatch):
@@ -183,12 +189,12 @@ def test_allowed_lan_directory_download_resumes_partial_file(tmp_path, monkeypat
     monkeypatch.setattr(receiver, "_JOBS", {1: {"bytes": 0}})
     monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {1: threading.Event()})
 
-    with (
-        receiver.TemporaryDirectoryModelServer(source, "http://127.0.0.1:9090", advertise_host="127.0.0.1") as server,
-        receiver._directory_download_session(True) as session,
-    ):
-        session.trust_env = False
-        receiver._download_file(server.url, file, destination, 1, 0, session=session)
+    from invokeai.app.util.remote_worker_security import TransferSourcePolicy
+
+    with receiver.TemporaryDirectoryModelServer(source, "http://127.0.0.1:9090", advertise_host="127.0.0.1") as server:
+        approved = TransferSourcePolicy(["127.0.0.1"], {}).authorize(server.url)
+        with closing(receiver._directory_download_session(approved)) as session:
+            receiver._download_file(server.url, file, destination, 1, 0, session=session)
 
     assert destination.read_bytes() == payload
     assert not part.exists()
@@ -205,12 +211,12 @@ def test_directory_download_does_not_follow_redirects(tmp_path, monkeypatch):
     monkeypatch.setattr(receiver.time, "sleep", lambda *_args: None)
 
     response = MagicMock()
-    response.status_code = 302
+    response.status = 302
     response.headers = {"Location": "http://127.0.0.1/private"}
     response.__enter__.return_value = response
 
     session = Mock()
-    session.get.return_value = response
+    session.open.return_value = response
 
     file = DirectoryFile("model_index.json", 2, hashlib.sha256(b"{}").hexdigest())
     destination = tmp_path / file.path
@@ -225,7 +231,19 @@ def test_directory_download_does_not_follow_redirects(tmp_path, monkeypatch):
             session=session,
         )
 
-    assert session.get.call_count == 3
-    assert all(call.kwargs["allow_redirects"] is False for call in session.get.call_args_list)
-    response.iter_content.assert_not_called()
+    assert session.open.call_count == 3
+    assert all(
+        call.args[0].full_url == "https://example.com/token/model_index.json" for call in session.open.call_args_list
+    )
+    response.read.assert_not_called()
     assert not destination.exists()
+
+
+@pytest.fixture(autouse=True)
+def _enable_remote_worker_sender_for_existing_tests(monkeypatch):
+    from invokeai.app.services.config import config_default
+
+    config = config_default.DefaultInvokeAIAppConfig(
+        remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
+    )
+    monkeypatch.setattr(config_default, "get_config", lambda: config)

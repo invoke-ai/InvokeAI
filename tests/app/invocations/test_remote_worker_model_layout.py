@@ -1,8 +1,14 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from invokeai.app.invocations.remote_worker.model_transfer import LocalModelFile, model_layout_signature
-from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig, RemoteInvokeClient
+from invokeai.app.invocations.remote_worker.remote_client import (
+    RemoteConfig,
+    RemoteInvokeClient,
+    RemoteModelUnavailableError,
+)
 from invokeai.app.invocations.remote_worker.remote_nodes import _find_compatible_remote_model
 
 
@@ -82,3 +88,15 @@ def test_compatible_lookup_rejects_wrong_layout_but_accepts_good_duplicate(tmp_p
 
     assert found is not None
     assert found["key"] == "remote-bundled"
+
+
+@pytest.mark.parametrize("with_hash", [True, False])
+def test_remap_reports_missing_model_explicitly(with_hash: bool) -> None:
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker"))
+    client.list_models = lambda: []  # type: ignore[method-assign]
+    identifier = _identifier()
+    if not with_hash:
+        identifier.pop("hash")
+    graph = {"nodes": {"loader": {"id": "loader", "type": "test", "model": identifier}}}
+    with pytest.raises(RemoteModelUnavailableError, match="does not have required model"):
+        client.remap_model_identifiers(graph)

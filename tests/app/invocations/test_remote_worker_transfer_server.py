@@ -19,9 +19,19 @@ def test_transfer_host_resolution_failure_does_not_start_http_server(monkeypatch
         transfer = model_transfer.TemporaryModelServer(model, "http://worker:9090")
 
     http_server = Mock()
-    monkeypatch.setattr(module, "ThreadingHTTPServer", http_server)
+    monkeypatch.setattr(module, "_bind_transfer_server", http_server)
     monkeypatch.setattr(module, "_route_local_ip", Mock(side_effect=model_transfer.ModelTransferError("No LAN route")))
     with pytest.raises(model_transfer.ModelTransferError, match="No LAN route"), transfer:
         pytest.fail("Transfer entered despite failed host resolution")
 
     http_server.assert_not_called()
+
+
+@pytest.fixture(autouse=True)
+def _enable_remote_worker_sender_for_existing_tests(monkeypatch):
+    from invokeai.app.services.config import config_default
+
+    config = config_default.DefaultInvokeAIAppConfig(
+        remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
+    )
+    monkeypatch.setattr(config_default, "get_config", lambda: config)

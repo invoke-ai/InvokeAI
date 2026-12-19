@@ -5,7 +5,7 @@ import {
   type AccountScope,
 } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
-import { apiFetchJson } from '@platform/transport/http';
+import { apiFetchJson, getApiErrorCode } from '@platform/transport/http';
 
 export type RemoteDispatchMode = 'distributed' | 'remote_only';
 
@@ -87,6 +87,23 @@ const normalizeSettings = (value: unknown): RemoteWorkersSettings => {
 
 export const remoteWorkersStore = createExternalStore<RemoteWorkersSettings>(makeDefaultSettings());
 
+// Server capability is not a user preference and must never be persisted in a settings PUT.
+export const remoteWorkersAvailabilityStore = createExternalStore<{
+  status: 'unknown' | 'enabled' | 'disabled';
+  autoTransferEnabled: boolean;
+}>({
+  status: 'unknown',
+  autoTransferEnabled: false,
+});
+
+type RemoteWorkersSettingsResponse = RemoteWorkersSettings & { adminAutoTransferEnabled: boolean };
+
+const isAdminDisabled = (error: unknown): boolean =>
+  error instanceof Error &&
+  'status' in error &&
+  error.status === 403 &&
+  getApiErrorCode(error) === 'remote_workers_disabled';
+
 let loadedEpoch: number | null = null;
 let pendingBeforeLoad: Partial<RemoteWorkersSettings> = {};
 type SettingsSave = { owner: AccountScope; revision: number; settings: RemoteWorkersSettings };
@@ -102,6 +119,19 @@ const cancelPendingSave = (): void => {
   }
   saveTimer = undefined;
   pendingSave = undefined;
+};
+
+const acceptAdminDisabled = (owner: AccountScope): void => {
+  if (!isAccountScopeCurrent(owner)) {
+    return;
+  }
+  settingsRevision += 1;
+  pendingBeforeLoad = {};
+  cancelPendingSave();
+  remoteWorkersAvailabilityStore.setSnapshot({ status: 'disabled', autoTransferEnabled: false });
+  // This is an authoritative local-only baseline, not a transient read failure.
+  loadedEpoch = owner.epoch;
+  remoteWorkersStore.setSnapshot(makeDefaultSettings());
 };
 
 // Serialize full-object writes so an older request cannot finish after a newer one in this account lifetime.
@@ -122,8 +152,11 @@ const flushPendingSave = (): void => {
     body: JSON.stringify(pending.settings),
     signal: pending.owner.signal,
   })
-    .catch(() => {
+    .catch((error: unknown) => {
       failed = true;
+      if (saveInFlight === pending && isAccountScopeCurrent(pending.owner) && isAdminDisabled(error)) {
+        acceptAdminDisabled(pending.owner);
+      }
     })
     .finally(() => {
       if (saveInFlight !== pending || !isAccountScopeCurrent(pending.owner)) {
@@ -165,7 +198,7 @@ export const loadRemoteWorkersSettings = (): Promise<void> => {
   }
 
   const loadRevision = settingsRevision;
-  const request = apiFetchJson<RemoteWorkersSettings>('/api/v1/remote_workers/settings', {
+  const request = apiFetchJson<RemoteWorkersSettingsResponse>('/api/v1/remote_workers/settings', {
     signal: owner.signal,
   })
     .then((saved) => {
@@ -177,12 +210,19 @@ export const loadRemoteWorkersSettings = (): Promise<void> => {
       loadedEpoch = owner.epoch;
       const next = { ...normalizeSettings(saved), ...pending };
       remoteWorkersStore.setSnapshot(next);
+      remoteWorkersAvailabilityStore.setSnapshot({
+        status: 'enabled',
+        autoTransferEnabled: saved?.adminAutoTransferEnabled === true,
+      });
       if (Object.keys(pending).length > 0) {
         scheduleSave(next);
       }
     })
-    .catch(() => {
-      // A failed read cannot establish the baseline for a full settings replacement.
+    .catch((error: unknown) => {
+      if (isAccountScopeCurrent(owner) && loadRevision === settingsRevision && isAdminDisabled(error)) {
+        acceptAdminDisabled(owner);
+      }
+      // Other failures cannot establish a baseline for a full settings replacement.
     })
     .finally(() => {
       if (loadPromise === request) {
@@ -211,6 +251,7 @@ const resetForAccountChange = (): void => {
   cancelPendingSave();
   saveInFlight = undefined;
   loadPromise = undefined;
+  remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false });
   remoteWorkersStore.setSnapshot(makeDefaultSettings());
   if (captureAccountScope().accountId) {
     void loadRemoteWorkersSettings();
@@ -231,7 +272,7 @@ export const getRemoteWorkersSettings = (): RemoteWorkersSettings =>
 
 export const setRemoteWorkersSettings = (patch: Partial<RemoteWorkersSettings>): void => {
   const owner = captureAccountScope();
-  if (!owner.accountId) {
+  if (!owner.accountId || remoteWorkersAvailabilityStore.getSnapshot().status === 'disabled') {
     return;
   }
   const safePatch =

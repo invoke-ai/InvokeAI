@@ -1,0 +1,141 @@
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from invokeai.app.api.routers import remote_workers as api
+from invokeai.app.invocations.remote_worker import credential_vault
+from invokeai.app.services.config.config_default import DefaultInvokeAIAppConfig
+
+
+@pytest.fixture
+def worker_config(monkeypatch, tmp_path):
+    config = DefaultInvokeAIAppConfig(remote_worker_allowed_urls=["http://192.168.1.100:9090/Invoke"])
+    monkeypatch.setattr(api, "get_config", lambda: config)
+    monkeypatch.setattr(credential_vault, "_vault_path", lambda: tmp_path / "credentials.enc")
+    return config
+
+
+@pytest.mark.parametrize("separator", [",", ";", "\n", "\r\n"])
+def test_settings_reject_unapproved_destination_without_overwriting_saved_settings(worker_config, separator):
+    owner = SimpleNamespace(user_id="alice")
+    approved = "http://192.168.1.100:9090/Invoke"
+    original = api.RemoteWorkersSettings(enabled=True, workerUrls=approved)
+    assert api.put_remote_worker_settings(owner, original) == original
+
+    invalid = api.RemoteWorkersSettings(enabled=True, workerUrls=approved + separator + "http://192.168.1.101:9090")
+    with pytest.raises(HTTPException, match="not authorized") as error:
+        api.put_remote_worker_settings(owner, invalid)
+    assert error.value.status_code == 422
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == original.model_dump()
+    )
+
+
+def test_settings_can_remove_previously_approved_worker(worker_config):
+    owner = SimpleNamespace(user_id="alice")
+    original = api.RemoteWorkersSettings(enabled=True, workerUrls="http://192.168.1.100:9090/Invoke")
+    api.put_remote_worker_settings(owner, original)
+    worker_config.remote_worker_allowed_urls = []
+
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == original.model_dump()
+    )
+    cleared = api.RemoteWorkersSettings()
+    assert api.put_remote_worker_settings(owner, cleared) == cleared
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == cleared.model_dump()
+    )
+
+
+def test_status_rejects_unapproved_worker_before_creating_client(monkeypatch, worker_config):
+    def unexpected_client(*args, **kwargs):
+        pytest.fail("Unapproved worker must not create a network client")
+
+    monkeypatch.setattr(api, "RemoteInvokeClient", unexpected_client)
+    with pytest.raises(HTTPException, match="not authorized") as error:
+        api.get_remote_worker_status(SimpleNamespace(user_id="alice"), "http://192.168.1.101:9090")
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "remote_worker_not_authorized"
+
+
+def test_status_probes_approved_worker_as_current_user(monkeypatch, worker_config):
+    def client(config, request_timeout_seconds):
+        assert config.user_id == "alice"
+        assert config.base_url == "http://192.168.1.100:9090/Invoke"
+        assert request_timeout_seconds == 2.5
+        return SimpleNamespace(get_current_item=lambda: None)
+
+    monkeypatch.setattr(api, "RemoteInvokeClient", client)
+    status = api.get_remote_worker_status(SimpleNamespace(user_id="alice"), "http://192.168.1.100:9090/Invoke")
+    assert status.status == "online"
+
+
+def test_credentials_reject_unapproved_destination_without_writing_vault(monkeypatch, worker_config):
+    def unexpected_save(*args, **kwargs):
+        pytest.fail("Unapproved worker must not save credentials")
+
+    monkeypatch.setattr(api, "save_credentials", unexpected_save)
+    body = api.RemoteWorkerCredentialRequest(
+        url="http://192.168.1.101:9090", email="alice@example.com", password="test-password"
+    )
+    with pytest.raises(HTTPException, match="not authorized") as error:
+        api.put_remote_worker_credentials(SimpleNamespace(user_id="alice"), body)
+    assert error.value.status_code == 422
+
+
+def test_revoked_worker_credentials_remain_readable_and_deletable_by_owner(worker_config):
+    alice = SimpleNamespace(user_id="alice")
+    bob = SimpleNamespace(user_id="bob")
+    url = "http://192.168.1.100:9090/Invoke"
+    body = api.RemoteWorkerCredentialRequest(url=url, email="alice@example.com", password="test-password")
+    assert api.put_remote_worker_credentials(alice, body).model_dump() == {
+        "saved": True,
+        "email": "alice@example.com",
+    }
+    assert not api.get_remote_worker_credentials_status(bob, url).saved
+    worker_config.remote_worker_allowed_urls = []
+
+    with pytest.raises(HTTPException, match="not authorized"):
+        api.put_remote_worker_credentials(alice, body)
+    assert api.get_remote_worker_credentials_status(alice, url).saved
+    api.remove_remote_worker_credentials(bob, url)
+    assert api.get_remote_worker_credentials_status(alice, url).saved
+    assert not api.remove_remote_worker_credentials(alice, url).saved
+    assert not api.get_remote_worker_credentials_status(alice, url).saved
+
+
+def test_trusted_lan_settings_accept_private_worker_without_allowlist(worker_config):
+    worker_config.remote_worker_allowed_urls = []
+    worker_config.remote_worker_security_mode = "trusted_lan"
+    owner = SimpleNamespace(user_id="alice")
+    settings = api.RemoteWorkersSettings(enabled=True, workerUrls="http://192.168.1.101:9090")
+    assert api.put_remote_worker_settings(owner, settings) == settings
+    public = api.RemoteWorkersSettings(enabled=True, workerUrls="http://8.8.8.8:9090")
+    with pytest.raises(HTTPException):
+        api.put_remote_worker_settings(owner, public)
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == settings.model_dump()
+    )
+
+
+@pytest.mark.parametrize("mode", ["restricted", "trusted_lan"])
+def test_settings_reject_unapproved_transfer_host(worker_config, mode):
+    worker_config.remote_worker_security_mode = mode
+    owner = SimpleNamespace(user_id="alice")
+    original = api.RemoteWorkersSettings(enabled=True, workerUrls="http://192.168.1.100:9090/Invoke")
+    api.put_remote_worker_settings(owner, original)
+    override = original.model_copy(update={"model_transfer_host": "192.168.1.200"})
+    with pytest.raises(HTTPException) as error:
+        api.put_remote_worker_settings(owner, override)
+    assert error.value.status_code == 422
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == original.model_dump()
+    )
+    worker_config.remote_worker_model_transfer_host = "192.168.1.200"
+    assert api.put_remote_worker_settings(owner, override) == override

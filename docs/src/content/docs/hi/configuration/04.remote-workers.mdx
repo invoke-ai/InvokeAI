@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: अपने नेटवर्क पर अन्य InvokeAI instances कॉन्फ़िगर करें, ताकि वे मुख्य server के साथ या उसकी जगह render कर सकें।
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-20
 ---
 
 Remote Workers की मदद से एक InvokeAI instance (**मुख्य instance**) आपके नेटवर्क पर अन्य InvokeAI instances (**workers**) को generation के काम भेज सकता है। आप मुख्य instance के GPU के साथ remote GPU का उपयोग कर सकते हैं, या किसी queue item को केवल remote execution के लिए आरक्षित कर सकते हैं। Jobs मुख्य instance की सामान्य queue में बने रहते हैं और तैयार media वापस मुख्य instance में import किया जाता है।
@@ -16,6 +16,100 @@ Remote Workers वैकल्पिक हैं। यह सुविधा �
 - Worker services को किसी विश्वसनीय LAN में या उपयुक्त network access controls के पीछे रखें। बिना authentication वाले InvokeAI worker को सीधे सार्वजनिक इंटरनेट पर उपलब्ध न कराएँ।
 
 Worker एक पूरा InvokeAI instance है, कोई अलग node pack नहीं।
+
+**Administrator configuration**
+
+Remote Workers default रूप से बंद हैं (`remote_workers_enabled: false`)। केवल server administrator इसे `invokeai.yaml` में चालू कर सकता है। मुख्य instance और भाग लेने वाले workers पर इसे चालू करें और बदले गए हर instance को restart करें। इसके बाद मुख्य instance का browser refresh करें। मुख्य instance पर बंद करने से widget छिप जाता है, remote dispatch और उसके विशेष APIs अवरुद्ध हो जाते हैं और सहेजी गई user preferences बनी रहती हैं। सामान्य authenticated InvokeAI queue/API submissions इस switch से स्वतंत्र रूप से उपलब्ध रहते हैं; यह inbound firewall या authentication का विकल्प नहीं है।
+
+**Trusted LAN** — विश्वसनीय private network में यह उदाहरण मुख्य instance और workers दोनों पर इस्तेमाल किया जा सकता है। Automatic model transfers तब तक बंद रहते हैं जब तक administrator स्पष्ट रूप से अनुमति न दे।
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: trusted_lan
+remote_worker_auto_transfer_enabled: false
+```
+
+इस mode में खाली `remote_worker_allowed_urls` सूची पात्र private IPv4 (RFC 1918) और unique-local IPv6 destinations की अनुमति देती है। गैर-खाली सूची को प्राथमिकता मिलती है। इस mode को केवल विश्वसनीय users और network hosts के लिए इस्तेमाल करें; multi-user authentication चालू रखें।
+
+**Restricted mode** — default policy। मुख्य instance को हर worker के base URL को स्पष्ट रूप से मंज़ूरी देनी होती है। खाली सूची सभी outgoing worker destinations रोकती है। मुख्य instance का उदाहरण:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: false
+remote_worker_allowed_urls:
+  - "http://192.168.1.100:9090"
+  - "https://worker.example.lan"
+remote_worker_hostname_addresses:
+  worker.example.lan:
+    - "192.168.1.101"
+```
+
+उदाहरण के URLs और IP addresses अपने वास्तविक मानों से बदलें। Scheme, port और base path widget से मेल खाने चाहिए। Hostnames के लिए `remote_worker_hostname_addresses` में स्पष्ट address pins चाहिए; HTTPS reverse proxy होने पर उसका वास्तविक IP दें, backend container का IP नहीं। सभी स्वीकृत DNS addresses शामिल करें। DNS answers और connected peers की policy के अनुसार जाँच होती है; HTTPS certificate और hostname validation जारी रहती है। Windows पर `Resolve-DnsName worker.example.lan` और Linux पर `getent ahosts worker.example.lan` मदद करते हैं। Pins न होने पर startup पर configuration validation error आता है; बदले हुए DNS addresses को connection से पहले मंज़ूरी देनी होगी।
+
+Worker URL allowlist outgoing worker connections नियंत्रित करती है, worker पर authenticate कर सकने वाले clients नहीं। यदि प्राप्तकर्ता worker खुद jobs dispatch नहीं करता, तो उसकी worker URL सूची खाली रह सकती है। Administrator policy submission के समय दर्ज user settings से स्वतंत्र रूप से जाँची जाती है। मुख्य instance `remote_worker_max_concurrent_lanes` (default 16) से समानांतर remote execution lanes सीमित करता है।
+
+**Headless workers और पहले से स्थापित models**
+
+पहले से स्थापित models वाले प्राप्तकर्ता worker पर केवल Remote Workers चालू करना और सुलभ network interface पर listen करना आवश्यक है। उदाहरण:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+```
+
+Outgoing worker URL सूची खाली रह सकती है और security mode default रह सकता है। उसके अपने workbench में distributed rendering चालू करना आवश्यक नहीं है। विश्वसनीय private LAN में automatic model transfers के लिए दोनों instances पर `remote_worker_security_mode: trusted_lan` और `remote_worker_auto_transfer_enabled: true` सेट करें तथा दोनों allowlists खाली रखें। Authentication चालू रखें और network access विश्वसनीय hosts तक सीमित रखें। यदि `invokeai.yaml` में Remote Worker settings नहीं हैं तो सुविधा बंद रहती है और सामान्य स्थानीय generation प्रभावित नहीं होती।
+
+**VPN connections**
+
+अलग स्थानों के workers के लिए routed VPN बेहतर है। Private RFC 1918 addresses वाला WireGuard Trusted LAN mode इस्तेमाल कर सकता है; Tailscale की IPv4 range `100.64.0.0/10` इस mode में अपने आप स्वीकृत नहीं होती। Worker के सटीक VPN URL को स्पष्ट रूप से मंज़ूरी दें। मुख्य instance पर उदाहरण:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "http://100.64.0.20:9090"
+```
+
+Widget में वही URL जोड़ें और worker login सहेजें। वैकल्पिक automatic model transfers के लिए मुख्य instance पर ये settings जोड़ें:
+
+```yaml
+remote_worker_auto_transfer_enabled: true
+remote_worker_model_transfer_host: "100.64.0.10"
+```
+
+प्राप्तकर्ता worker को इस प्रकार configure करें:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "100.64.0.10"
+```
+
+दोनों addresses को अपने वास्तविक VPN addresses से बदलें। Worker को VPN के माध्यम से मुख्य instance के अस्थायी transfer ports तक पहुँचने दें। VPN routing और firewall rules को दोनों दिशाओं में आवश्यक connections की अनुमति देनी होगी।
+
+**Public HTTPS domains और hosted GPUs**
+
+सुरक्षित HTTPS reverse proxy से सुलभ worker को स्पष्ट रूप से मंज़ूरी दी जा सकती है। मुख्य instance पर उदाहरण:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "https://worker.example.com"
+remote_worker_hostname_addresses:
+  worker.example.com:
+    - "203.0.113.20"
+```
+
+केवल documentation के लिए दिए गए domain और address को वास्तविक DNS name और public endpoint के सभी स्वीकृत IP addresses से बदलें। Dynamic DNS बदलने पर दोबारा connect करने से पहले address pins अपडेट करें। Certificate validation और InvokeAI authentication चालू रखें; बिना authentication वाला worker सार्वजनिक इंटरनेट पर न खोलें। यदि hosted worker मुख्य instance तक वापस नहीं पहुँच सकता, तो models पहले से install करें। Model transfers के लिए VPN को प्राथमिकता दें और अस्थायी unencrypted HTTP transfer ports सीधे सार्वजनिक इंटरनेट पर न खोलें।
+
+**क्या worker के अपने workers हो सकते हैं?** Worker अपने यहाँ locally submit की गई generations को स्वतंत्र रूप से dispatch कर सकता है। मुख्य instance से प्राप्त jobs Remote Worker helper nodes के बिना submit होती हैं, इसलिए वे प्राप्तकर्ता instance पर चलती हैं और दूसरे workers को आगे नहीं भेजी जातीं। किसी सुलभ और स्वीकृत worker की capacity उपयोग करने के लिए उसे सीधे मुख्य instance पर जोड़ें।
+
+**क्या सामान्य users Remote Workers इस्तेमाल कर सकते हैं?** हाँ। Administrator की अनुमति के बाद authenticated users स्वीकृत workers configure कर सकते हैं, अपने worker logins सहेज सकते हैं और Distributed या Remote Only चुन सकते हैं। वे destination या transfer policies को bypass नहीं कर सकते। Worker का सामान्य account पहले से स्थापित models से generation कर सकता है; automatic installation के लिए प्राप्तकर्ता worker पर administrator privileges चाहिए। VPN और public HTTPS configurations इन्हीं policies के अनुसार चलती हैं और सही network routes आवश्यक हैं; शुरुआती LAN tests में इनका manual validation नहीं हुआ है।
 
 ### Worker तैयार करें
 
@@ -47,7 +141,7 @@ generation_devices: [cuda:0, cuda:1]
    ```
 
 4. **Done editing addresses** पर क्लिक करें। हर कॉन्फ़िगर किया गया worker अपने address और availability status के साथ दिखाई देता है।
-5. किसी worker की settings खोलकर उसे पहचानने में आसान नाम दें। यदि उस worker पर multi-user authentication आवश्यक है, तो **उस worker पर अपने account का email और password** दर्ज करें और **Save login** पर क्लिक करें।
+5. किसी worker की settings खोलकर उसे पहचानने में आसान नाम दें। यदि उस worker पर multi-user authentication आवश्यक है, तो **उस worker पर अपने account का username या email और password** दर्ज करें और **Save login** पर क्लिक करें।
 6. **Dispatch** mode चुनें और सामान्य रूप से generations submit करें।
 
 ![कॉन्फ़िगर किए गए workers की settings दिखाता Remote Workers panel](https://github.com/user-attachments/assets/2cb29e51-fab4-43e5-8337-d5b4d2f499d0)
@@ -64,6 +158,7 @@ Worker URLs में passwords न डालें। Panel हर user के 
 | --- | --- |
 | **Online** | मुख्य instance अभी worker तक पहुँच सकता है और उस पर authenticate कर सकता है। |
 | **Offline** | मुख्य instance अपनी availability check सफलतापूर्वक पूरी नहीं कर पाया। |
+| **Not authorized** | मुख्य instance के administrator ने इस worker destination को मंज़ूरी नहीं दी है। |
 | **Login required** | Worker तक पहुँचा जा सकता है, लेकिन उसे मान्य login credentials चाहिए। |
 | **Checking** | मुख्य instance उपलब्धता की जाँच कर रहा है। |
 | **Paused** | Distributed rendering बंद है, इसलिए workers की availability checks रुकी हुई हैं। |
@@ -90,22 +185,28 @@ Remote Only में job submit करते समय कम से कम ए
 
 ## Models और automatic transfer
 
-Workers पर आवश्यक models पहले से स्थापित हो सकते हैं। **Transfer missing models** चालू होने पर (यह default है), मुख्य instance समर्थित अनुपलब्ध single-file models और पूरे Diffusers model directories को job render होने से पहले worker पर अपने आप भेज सकता है।
+Workers पर आवश्यक models पहले से स्थापित हो सकते हैं। Server स्तर पर automatic model transfer default रूप से बंद है। **Transfer missing models** इस्तेमाल करने के लिए administrator को भेजने वाले मुख्य instance और प्राप्तकर्ता worker दोनों पर `remote_worker_auto_transfer_enabled: true` सेट करना होगा और Remote Workers चालू होना चाहिए। User की preference तभी लागू होती है जब administrator transfer की अनुमति देता है; बंद करने पर भी preference सहेजी रहती है।
 
 - Transfer LAN के ज़रिए मुख्य instance पर एक अस्थायी, token से सुरक्षित HTTP endpoint का उपयोग करता है; transfer के दौरान model data encrypted नहीं होता। प्राप्तकर्ता worker अपनी सामान्य model installation service से model स्थापित करता है।
 - Transfer की प्रगति और cancellation मुख्य instance की सामान्य job notifications में दिखाई जाती हैं।
 - एक ही मुख्य instance से एक साथ आने वाले jobs, जिन्हें एक ही worker पर एक ही model चाहिए, अनावश्यक दोहराए गए downloads से बचने के लिए transfer का समन्वय करते हैं।
 - Model transfer चलने के दौरान अन्य पात्र jobs उपलब्ध generation slots पर आगे बढ़ सकते हैं।
 
-Private network address से models download करने वाले **हर प्राप्तकर्ता worker** की `invokeai.yaml` में निम्न setting चालू करें:
+Restricted mode में **हर प्राप्तकर्ता worker** पर मुख्य instance के घोषित transfer host को मंज़ूरी दें। Transfer source allowlist, worker URL allowlist से अलग है। उदाहरण:
 
 ```yaml
-allow_private_download_urls: true
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "192.168.1.200"
 ```
 
-Private network से model downloads default रूप से अवरुद्ध रहते हैं। इस setting को केवल विश्वसनीय network environment में चालू करें: यह worker के model installer और directory model transfers को private-network URLs से data प्राप्त करने की अनुमति देती है। Directory transfers स्थापना से पहले हर file का आकार और SHA-256 hash सत्यापित करते हैं और HTTP redirects का अनुसरण नहीं करते। यदि मुख्य instance का network address सही ढंग से नहीं पहचाना जाता (उदाहरण के लिए Docker या कई network adapters होने पर), तो मुख्य instance पर **Advanced model transfer settings** खोलें और **Primary host address for model transfers** में ऐसा address सेट करें जिस तक workers पहुँच सकें।
+`192.168.1.200` को मुख्य instance के सुलभ घोषित transfer IP से बदलें। Entries केवल IP addresses या hostnames हैं, URLs या ports नहीं; hostnames को address pins भी चाहिए। Trusted LAN में खाली transfer source allowlist पात्र private sources की अनुमति देती है; गैर-खाली सूची को प्राथमिकता मिलती है। सुरक्षित Remote Workers transfer protocol के लिए `allow_private_download_urls: true` आवश्यक नहीं है; उस अलग सामान्य download setting को न बदलें।
 
-Automatic transfer custom nodes स्थापित नहीं करता और हर model format को transfer नहीं कर सकता। Multi-user mode में automatic model installation के लिए worker पर आवश्यक permissions चाहिए; directory installation के लिए administrator आवश्यक है। असमर्थित models को worker पर मैन्युअल रूप से स्थापित करें।
+Single-file और directory transfers सामान्य installation से पहले manifest के size और SHA-256 की जाँच करते हैं, फिर installed model की identity सत्यापित करते हैं। HTTP redirects का अनुसरण नहीं होता। Worker को मुख्य instance के अस्थायी HTTP transfer port (32768–65535) तक पहुँचने दें; API का HTTPS reverse proxy इस अलग transfer stream को encrypt नहीं करता। यदि automatic IPv4 selection गलत हो (जैसे Docker या कई adapters में), मुख्य administrator `remote_worker_model_transfer_host` में सुलभ IPv4 address या hostname सेट कर सकता है। User override administrator के सेट किए मान से मेल खाना चाहिए।
+
+Automatic transfer custom nodes स्थापित नहीं करता और सभी model formats का समर्थन नहीं करता। Multi-user mode में model installation शुरू करने के लिए सहेजा गया worker login प्राप्तकर्ता worker का administrator होना चाहिए; सामान्य generation user की मौजूदा permissions इस्तेमाल करती है। असमर्थित models को मैन्युअल रूप से स्थापित करें और केवल वे models transfer करें जिन्हें copy करने का अधिकार है। Remote Only में एक worker चुना गया हो और आवश्यक model न मिले, तो मुख्य instance पर user या administrator द्वारा transfer बंद होने, प्राप्तकर्ता पर transfer बंद होने या प्राप्तकर्ता account के पास administrator privileges न होने पर job विफल होता है। Notification प्रतिबंध का कारण बताती है। Worker administrator से आवश्यक model install करने या उपयुक्त permissions देने को कहें; administrator credentials साझा न करें।
 
 **Keep copies on remote workers** workers पर transfer किए गए inputs और वापस भेजे गए media की automatic cleanup को नियंत्रित करता है। यह default रूप से बंद है। वापस भेजे गए media की cleanup तभी हो सकती है जब मुख्य instance सफल completion दर्ज कर चुका हो और media की worker session identity पूरी हुई execution से मेल खाती हो। Output cleanup पहले से मौजूद media और ऐसे media को बनाए रखती है जिसका स्वामित्व सत्यापित नहीं हुआ है। Cleanup यथासंभव की जाती है।
 
@@ -130,6 +231,8 @@ Restart होने पर pending jobs और वे Remote Only jobs जो �
 
 जाँचें कि worker पर InvokeAI चल रहा है, कॉन्फ़िगर किया गया URL और port सही हैं, `host: 0.0.0.0` (या कोई अन्य सुलभ bind address) कॉन्फ़िगर किया गया है, और firewall या Docker port mapping access की अनुमति देती है। मुख्य instance का worker तक सीधे पहुँचना आवश्यक है।
 
+यदि worker **Not authorized** दिखाता है, तो मुख्य administrator से सटीक worker URL और hostname के address pins की मंज़ूरी माँगें। इसका मतलब यह नहीं कि worker offline है।
+
 ### Worker Login required दिखाता है
 
 उसकी settings खोलें और उस worker पर अपने account के मान्य credentials सहेजें। हर मुख्य instance user के credentials अलग-अलग सहेजे जाते हैं; किसी दूसरे user का सहेजा गया login दोबारा इस्तेमाल नहीं किया जाता।
@@ -142,7 +245,7 @@ Restart होने पर pending jobs और वे Remote Only jobs जो �
 
 ### Model transfer शुरू नहीं होता या पूरा नहीं होता
 
-जाँचें कि **Transfer missing models** चालू है, प्राप्तकर्ता worker आवश्यक private-network model download URLs की अनुमति देता है और worker मुख्य instance के घोषित transfer host तक पहुँच सकता है। Docker या कई नेटवर्क वाले hosts के लिए मुख्य host का address निर्धारित करने वाली advanced override setting आज़माएँ।
+दोनों administrator transfer switches, user की **Transfer missing models** preference, प्राप्तकर्ता के administrator credentials, उसकी transfer source policy और मुख्य instance के घोषित transfer address व अस्थायी port की connectivity जाँचें। Docker या कई adapters में administrator की `remote_worker_model_transfer_host` setting जाँचें।
 
 ### Remote Only job प्रतीक्षा में रहता है
 

@@ -4018,6 +4018,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remote_workers/models/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Remote Model Transfer
+         * @description Admin-only submission endpoint for the secured file/directory transfer protocol.
+         */
+        post: operations["install_remote_model_transfer_api_v1_remote_workers_models_transfer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote_workers/diffusers/install": {
         parameters: {
             query?: never;
@@ -25937,6 +25957,14 @@ export type components = {
          *     Typically, you won't need to interact with this class directly. Instead, use the `get_config` function from `invokeai.app.services.config` to get a singleton config object.
          *
          *     Attributes:
+         *         remote_workers_enabled: Enable Remote Workers on this instance (disabled by default).
+         *         remote_worker_auto_transfer_enabled: Permit automatic Remote Worker model transfers on this instance.
+         *         remote_worker_security_mode: Administrator-selected Remote Worker destination policy, independent of authentication.
+         *         remote_worker_allowed_transfer_hosts: Administrator-approved incoming model transfer source hosts.
+         *         remote_worker_model_transfer_host: Administrator-controlled advertised model transfer host.
+         *         remote_worker_allowed_urls: Exact administrator-approved Remote Worker base URLs.
+         *         remote_worker_hostname_addresses: Explicit IP address pins for approved Remote Worker hostnames.
+         *         remote_worker_max_concurrent_lanes: Maximum number of concurrent remote execution lanes on this primary server.
          *         host: IP address to bind to. Use `0.0.0.0` to serve to your local network.
          *         port: Port to bind to.
          *         allow_origins: Allowed CORS origins.
@@ -26611,6 +26639,54 @@ export type components = {
              * @default true
              */
             allow_unknown_models?: boolean;
+            /**
+             * Remote Workers Enabled
+             * @description Enable Remote Workers on this instance. Disabled by default; applies independently of authentication and destination policy.
+             * @default false
+             */
+            remote_workers_enabled?: boolean;
+            /**
+             * Remote Worker Auto Transfer Enabled
+             * @description Permit automatic Remote Worker model transfers to and from this instance. Requires remote_workers_enabled. Disabled by default.
+             * @default false
+             */
+            remote_worker_auto_transfer_enabled?: boolean;
+            /**
+             * Remote Worker Security Mode
+             * @description Restricted requires an explicit allowlist. Trusted LAN permits private LAN workers when the allowlist is empty; enable only on trusted installations.
+             * @default restricted
+             * @enum {string}
+             */
+            remote_worker_security_mode?: "restricted" | "trusted_lan";
+            /**
+             * Remote Worker Allowed Urls
+             * @description Exact administrator-approved Remote Worker base URLs. Empty denies all destinations in restricted mode and permits eligible LAN destinations in trusted_lan mode.
+             */
+            remote_worker_allowed_urls?: string[];
+            /**
+             * Remote Worker Hostname Addresses
+             * @description Explicit IP address pins for approved Remote Worker hostnames.
+             */
+            remote_worker_hostname_addresses?: {
+                [key: string]: string[];
+            };
+            /**
+             * Remote Worker Max Concurrent Lanes
+             * @description Maximum number of concurrent remote execution lanes on this primary server.
+             * @default 16
+             */
+            remote_worker_max_concurrent_lanes?: number;
+            /**
+             * Remote Worker Allowed Transfer Hosts
+             * @description Approved primary hosts for incoming temporary Remote Worker model transfers. Empty denies transfers in restricted mode; Trusted LAN permits eligible private hosts.
+             */
+            remote_worker_allowed_transfer_hosts?: string[];
+            /**
+             * Remote Worker Model Transfer Host
+             * @description Administrator-controlled advertised model transfer host; empty uses automatic IPv4 routing.
+             * @default
+             */
+            remote_worker_model_transfer_host?: string;
             /**
              * Multiuser
              * @description Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
@@ -50859,6 +50935,54 @@ export type components = {
              */
             modelTransferHost?: string;
         };
+        /**
+         * RemoteWorkersSettingsResponse
+         * @description User preferences plus read-only administrator capability for this server.
+         */
+        RemoteWorkersSettingsResponse: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled?: boolean;
+            /**
+             * Dispatchmode
+             * @default distributed
+             * @enum {string}
+             */
+            dispatchMode?: "distributed" | "remote_only";
+            /**
+             * Workerurls
+             * @default
+             */
+            workerUrls?: string;
+            /** Workernames */
+            workerNames?: {
+                [key: string]: string;
+            };
+            /** Disabledworkerurls */
+            disabledWorkerUrls?: string[];
+            /**
+             * Autotransfermissingmodels
+             * @default true
+             */
+            autoTransferMissingModels?: boolean;
+            /**
+             * Keepremotecopies
+             * @default false
+             */
+            keepRemoteCopies?: boolean;
+            /**
+             * Modeltransferhost
+             * @default
+             */
+            modelTransferHost?: string;
+            /**
+             * Adminautotransferenabled
+             * @description Whether the administrator permits automatic model transfers on this server.
+             */
+            adminAutoTransferEnabled: boolean;
+        };
         /** RemoveImagesFromBoardResult */
         RemoveImagesFromBoardResult: {
             /**
@@ -71595,8 +71719,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RemoteWorkersSettings"];
+                    "application/json": components["schemas"]["RemoteWorkersSettingsResponse"];
                 };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -71621,6 +71752,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RemoteWorkersSettings"];
                 };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -71653,6 +71791,13 @@ export interface operations {
                     "application/json": components["schemas"]["RemoteWorkerAvailability"];
                 };
             };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -71661,6 +71806,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description Remote Worker status probe budget exhausted */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -71681,6 +71833,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RemoteWorkerCapacity"];
                 };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -71703,6 +71862,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RemoteWorkerCredentialStatus"];
                 };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -71737,6 +71903,13 @@ export interface operations {
                     "application/json": components["schemas"]["RemoteWorkerCredentialStatus"];
                 };
             };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -71768,6 +71941,13 @@ export interface operations {
                     "application/json": components["schemas"]["RemoteWorkerCredentialStatus"];
                 };
             };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -71798,6 +71978,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RemoteModelLayout"];
                 };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_remote_model_transfer_api_v1_remote_workers_models_transfer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -71836,6 +72067,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -71869,6 +72107,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -71901,6 +72146,13 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Remote Workers disabled or access forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

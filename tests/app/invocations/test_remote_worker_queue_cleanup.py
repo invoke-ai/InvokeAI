@@ -7,7 +7,11 @@ from unittest.mock import Mock
 import pytest
 
 from invokeai.app.invocations.remote_worker import remote_nodes, worker_pool
-from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeClient, RemoteInvokeError
+from invokeai.app.invocations.remote_worker.remote_client import (
+    RemoteInvokeClient,
+    RemoteInvokeError,
+    RemoteModelUnavailableError,
+)
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 
@@ -939,15 +943,27 @@ def test_shutdown_cancels_a_running_remote_job(monkeypatch, pool_environment):
 
 
 @pytest.mark.parametrize(
-    ("mode", "requeued_status"),
-    [("Distributed", "pending"), ("Remote Only", "waiting")],
+    ("mode", "error_class", "alternative", "cancelled", "expected_status"),
+    [
+        ("Distributed", RemoteInvokeError, False, False, "pending"),
+        ("Remote Only", RemoteInvokeError, False, False, "waiting"),
+        ("Remote Only", RemoteModelUnavailableError, False, False, "failed"),
+        ("Remote Only", RemoteModelUnavailableError, True, False, "waiting"),
+        ("Distributed", RemoteModelUnavailableError, False, False, "pending"),
+        ("Remote Only", RemoteModelUnavailableError, False, True, "canceled"),
+    ],
 )
-def test_worker_lane_continues_after_job_failure(monkeypatch, pool_environment, mode, requeued_status):
+def test_worker_lane_continues_after_job_failure(
+    monkeypatch, pool_environment, mode, error_class, alternative, cancelled, expected_status
+):
     import threading
     from dataclasses import replace
 
     env = pool_environment
-    settings = replace(env.settings, mode=mode, workers=(env.worker,))
+    workers = (env.worker,)
+    if alternative:
+        workers += (worker_pool.WorkerSpec(url="http://other-worker.test", name="Remote 3", slot=3),)
+    settings = replace(env.settings, mode=mode, workers=workers)
     pool = worker_pool._RemoteWorkerPool(env.services, "default", "user-1")
 
     items = {
@@ -976,7 +992,9 @@ def test_worker_lane_continues_after_job_failure(monkeypatch, pool_environment, 
     def run_job(_services, item, *_args):
         attempted.append(item.item_id)
         if item.item_id == 321:
-            raise RemoteInvokeError("Simulated job failure")
+            if cancelled:
+                item.status = "canceled"
+            raise error_class("Simulated job failure")
         item.status = "completed"
         return "completed"
 
@@ -1006,17 +1024,75 @@ def test_worker_lane_continues_after_job_failure(monkeypatch, pool_environment, 
     pool._run_lane(env.worker)
 
     assert attempted == [321, 322, 323]
-    assert items[321].status == requeued_status
+    assert items[321].status == expected_status
+    if expected_status == "failed":
+        queue.transition_queue_item_if_status.assert_any_call(
+            321,
+            "failed",
+            ("in_progress",),
+            error_type="RemoteModelUnavailableError",
+            error_message=(
+                f"{env.worker.name}: Simulated job failure. "
+                "Install the required model on the worker or enable permitted model transfers."
+            ),
+            error_traceback="",
+        )
     assert items[322].status == "completed"
     assert items[323].status == "completed"
     assert not pool._active_item_ids
     assert lane_key not in pool._lanes
     assert lock.release.call_count == 3
 
-    # The failed item is excluded only from the lane that attempted it.
+    # Only retryable failures remain eligible for another lane.
     assert worker_pool._has_eligible_item(
         env.services,
         queue_id="default",
         user_id="user-1",
         worker=env.worker,
+    ) == (expected_status in {"pending", "waiting"})
+
+
+@pytest.mark.parametrize("admin_enabled", [False, True])
+def test_dispatch_missing_model_respects_admin_transfer_permission(monkeypatch, admin_enabled):
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig
+
+    identifier = {"key": "local-key", "name": "Missing model", "base": "sdxl", "type": "main", "hash": "blake3:test"}
+    graph = {"nodes": {"loader": {"model": identifier}}}
+    worker = worker_pool.WorkerSpec(url="http://worker.test", name="Remote 1", slot=1)
+    client = RemoteInvokeClient(RemoteConfig(base_url=worker.url))
+    monkeypatch.setattr(client, "get_current_item", Mock(return_value=None))
+    monkeypatch.setattr(client, "list_models", Mock(return_value=[]))
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(
+            remote_workers_enabled=True,
+            remote_worker_auto_transfer_enabled=admin_enabled,
+        )
     )
+    item = SimpleNamespace(item_id=1, user_id="user-1")
+    settings = worker_pool.PoolSettings(
+        mode="Remote Only",
+        workers=(worker,),
+        result_destination="gallery",
+        local_gallery_board_id="",
+        keep_remote_copies=False,
+        auto_transfer_missing_models=True,
+        model_transfer_host="",
+        model_transfer_timeout_seconds=7200,
+        poll_interval_seconds=0.25,
+        timeout_seconds=60,
+    )
+    monkeypatch.setattr(worker_pool, "_build_context", lambda *_: SimpleNamespace(_services=services))
+    monkeypatch.setattr(worker_pool, "_build_remote_graph", lambda *_: (graph, ""))
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_: client)
+    transfer = Mock(side_effect=RemoteInvokeError("transfer reached"))
+    monkeypatch.setattr(remote_nodes, "_transfer_missing_model_to_remote", transfer)
+
+    if admin_enabled:
+        with pytest.raises(RemoteInvokeError, match="transfer reached"):
+            worker_pool._dispatch_remote(services, item, object(), settings, worker)
+        transfer.assert_called_once()
+    else:
+        with pytest.raises(RemoteModelUnavailableError, match="disabled by the administrator") as error:
+            worker_pool._dispatch_remote(services, item, object(), settings, worker)
+        assert "Missing model" in str(error.value)
+        transfer.assert_not_called()

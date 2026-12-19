@@ -8,33 +8,42 @@ model installer to register the directory.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import mimetypes
+import os
 import secrets
+import shutil
 import tempfile
 import threading
 import time
 import urllib.parse
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
-
-import requests
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, OpenerDirector, ProxyHandler, Request, build_opener
 
 from invokeai.app.invocations.remote_worker.model_transfer import (
     ModelTransferError,
+    TransferFileIdentity,
+    _bind_transfer_server,
+    _identity,
+    _open_transfer_file,
+    _reject_link,
     _route_local_ip,
+    _snapshot_transfer_file,
     redact_transfer_error,
 )
-from invokeai.app.util.ssrf import (
-    UnsafeDownloadURLException,
-    build_guarded_session,
-    validate_download_url,
-)
+from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, TransferSourcePolicy, WorkerDestination
+from invokeai.app.util.remote_worker_transport import ApprovedHTTPHandler, ApprovedHTTPSHandler
 
 _MAX_FILES = 8192
 _MAX_BYTES = 2 * 1024**4
+# Keep some free space for filesystem overhead and unrelated server activity.
+_MIN_FREE_BYTES = 1024**3
 _CHUNK = 1024 * 1024
 _JOB_LOCK = threading.Lock()
 _JOBS: dict[int, dict[str, Any]] = {}
@@ -43,9 +52,14 @@ _ACTIVE_HASHES: dict[str, int] = {}
 _NEXT_JOB_ID = 0
 
 
-def _sha256_file(path: Path, should_cancel: Callable[[], bool] | None = None) -> str:
+def _sha256_file(
+    path: Path,
+    should_cancel: Callable[[], bool] | None = None,
+    *,
+    identity: TransferFileIdentity | None = None,
+) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
+    with _open_transfer_file(path, identity) if identity is not None else path.open("rb") as handle:
         while True:
             if should_cancel is not None and should_cancel():
                 raise ModelTransferError("Model directory preparation cancelled")
@@ -53,6 +67,8 @@ def _sha256_file(path: Path, should_cancel: Callable[[], bool] | None = None) ->
             if not chunk:
                 break
             digest.update(chunk)
+        if identity is not None and _identity(os.fstat(handle.fileno())) != identity:
+            raise ModelTransferError("Model transfer file changed during preparation")
     return digest.hexdigest()
 
 
@@ -61,6 +77,8 @@ def _safe_path(text: str) -> PurePosixPath:
         raise ValueError("Invalid model file path")
     if any(ord(char) < 32 for char in text):
         raise ValueError("Control character in model file path")
+    if any(char in text for char in '<>"|?*') or any(PureWindowsPath(part).is_reserved() for part in text.split("/")):
+        raise ValueError("Unsafe model file path")
     path = PurePosixPath(text)
     if (
         path.is_absolute()
@@ -76,6 +94,7 @@ class DirectoryFile:
     path: str
     size: int
     sha256: str
+    identity: TransferFileIdentity | None = field(default=None, repr=False, compare=False)
 
 
 def inventory_directory(
@@ -85,6 +104,7 @@ def inventory_directory(
     """Inventory only regular files, refusing symlinks and case-fold collisions."""
     if root.is_symlink() or not root.is_dir():
         raise ModelTransferError("Source must be a real model directory")
+    _reject_link(root.lstat())
     children: list[Path] = []
     for child in root.rglob("*"):
         if should_cancel is not None and should_cancel():
@@ -98,6 +118,7 @@ def inventory_directory(
     for child in children:
         if should_cancel is not None and should_cancel():
             raise ModelTransferError("Model directory preparation cancelled")
+        _reject_link(child.lstat())
         if child.is_symlink():
             raise ModelTransferError(f"Model contains a symlink: {child}")
         if child.is_dir():
@@ -113,11 +134,12 @@ def inventory_directory(
         if folded in names:
             raise ModelTransferError(f"Case-insensitive duplicate model file: {relative}")
         names.add(folded)
-        size = child.stat().st_size
+        identity = _snapshot_transfer_file(child)
+        size = identity.size
         total += size
         if len(files) >= _MAX_FILES or total > _MAX_BYTES:
             raise ModelTransferError("Model directory exceeds transfer limits")
-        files.append(DirectoryFile(relative, size, _sha256_file(child, should_cancel)))
+        files.append(DirectoryFile(relative, size, _sha256_file(child, should_cancel, identity=identity), identity))
     if not files:
         raise ModelTransferError("Model directory has no files")
     return files
@@ -169,10 +191,14 @@ class TemporaryDirectoryModelServer:
         self._thread: threading.Thread | None = None
 
     def __enter__(self) -> "TemporaryDirectoryModelServer":
+        from invokeai.app.invocations.remote_worker.model_transfer import _require_transfer_server_enabled
+
+        _require_transfer_server_enabled()
         self.files = inventory_directory(self.path, self.should_cancel)
         _validate_transferable_model_files(self.files)
         file_paths = {
-            f"/{self._token}/{urllib.parse.quote(item.path, safe='/')}": self.path / item.path for item in self.files
+            f"/{self._token}/{urllib.parse.quote(item.path, safe='/')}": (self.path / item.path, item.identity)
+            for item in self.files
         }
 
         class Handler(BaseHTTPRequestHandler):
@@ -181,12 +207,7 @@ class TemporaryDirectoryModelServer:
             def log_message(self, _format: str, *args: Any) -> None:
                 return
 
-            def _headers(self) -> tuple[Path, int, int] | None:
-                file_path = file_paths.get(urllib.parse.urlsplit(self.path).path)
-                if file_path is None or not file_path.is_file() or file_path.is_symlink():
-                    self.send_error(404)
-                    return None
-                size = file_path.stat().st_size
+            def _headers(self, file_path: Path, size: int) -> tuple[int, int] | None:
                 if size == 0:
                     if self.headers.get("Range"):
                         self.send_error(416)
@@ -218,17 +239,27 @@ class TemporaryDirectoryModelServer:
                 if code == 206:
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
                 self.end_headers()
-                return file_path, start, end
+                return start, end
 
-            def do_HEAD(self) -> None:  # noqa: N802
-                self._headers()
-
-            def do_GET(self) -> None:  # noqa: N802
-                selected = self._headers()
-                if selected is None:
+            def _serve(self, send_body: bool) -> None:
+                selected_file = file_paths.get(urllib.parse.urlsplit(self.path).path)
+                if selected_file is None:
+                    self.send_error(404)
                     return
-                file_path, start, end = selected
-                with file_path.open("rb") as source:
+                file_path, identity = selected_file
+                if identity is None:
+                    self.send_error(404)
+                    return
+                try:
+                    source = _open_transfer_file(file_path, identity)
+                except (OSError, ModelTransferError):
+                    self.send_error(404)
+                    return
+                with source:
+                    selected = self._headers(file_path, identity.size)
+                    if selected is None or not send_body:
+                        return
+                    start, end = selected
                     source.seek(start)
                     remaining = end - start + 1
                     while remaining:
@@ -237,19 +268,31 @@ class TemporaryDirectoryModelServer:
                             break
                         try:
                             self.wfile.write(chunk)
-                        except (BrokenPipeError, ConnectionResetError):
+                        except OSError:
                             break
                         remaining -= len(chunk)
+
+            def do_HEAD(self) -> None:  # noqa: N802
+                self._serve(False)
+
+            def do_GET(self) -> None:  # noqa: N802
+                self._serve(True)
 
         host = self.advertise_host or _route_local_ip(self.remote_url)
         if "://" in host:
             host = urllib.parse.urlsplit(host).hostname or host
         host = host.strip("[]")
-        server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+        server = _bind_transfer_server(Handler)
         server.daemon_threads = True
         self._server = server
         self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="invokeai-directory-transfer")
-        self._thread.start()
+        try:
+            self._thread.start()
+        except BaseException:
+            server.server_close()
+            self._server = None
+            self._thread = None
+            raise
         self.url = f"http://{host}:{server.server_port}/{self._token}"
         return self
 
@@ -308,6 +351,19 @@ def _validated_manifest(manifest: dict[str, Any]) -> tuple[str, str, str, list[D
         if total > _MAX_BYTES:
             raise ValueError("Model exceeds transfer size limit")
         files.append(DirectoryFile(path.as_posix(), size, digest))
+    # A download uses a sibling .part file until verification succeeds.
+    # Reject manifests where files, partial files, or parent directories
+    # would occupy the same path, regardless of download order or case.
+    partial_names = {path + ".part" for path in names}
+    if names & partial_names:
+        raise ValueError("Conflicting model staging paths")
+    occupied = names | partial_names
+    for path in occupied:
+        parent, sep, _ = path.rpartition("/")
+        while sep:
+            if parent in occupied:
+                raise ValueError("Conflicting model staging paths")
+            parent, sep, _ = parent.rpartition("/")
     return base_url.rstrip("/"), name.strip(), model_hash, files, total
 
 
@@ -346,11 +402,30 @@ def cancel_directory_install_job(job_id: int) -> dict[str, Any] | None:
         return dict(job)
 
 
-def _directory_download_session(allow_private_urls: bool) -> requests.Session:
-    """Use the native socket guard unless private downloads are explicitly enabled."""
-    if allow_private_urls:
-        return requests.Session()
-    return build_guarded_session()
+def _transfer_destination(base_url: str, config: Any) -> WorkerDestination:
+    from invokeai.app.util.remote_worker_security import require_remote_model_transfer_enabled
+
+    require_remote_model_transfer_enabled(config)
+    return TransferSourcePolicy(
+        config.remote_worker_allowed_transfer_hosts,
+        config.remote_worker_hostname_addresses,
+        mode=config.remote_worker_security_mode,
+    ).authorize(base_url)
+
+
+class _NoTransferRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _directory_download_session(destination: WorkerDestination) -> OpenerDirector:
+    """Stream only from the approved token path, with no proxies or redirects."""
+    return build_opener(
+        ProxyHandler({}),
+        ApprovedHTTPHandler(destination),
+        ApprovedHTTPSHandler(destination),
+        _NoTransferRedirect(),
+    )
 
 
 def _download_file(
@@ -360,7 +435,7 @@ def _download_file(
     job_id: int,
     completed_bytes: int,
     *,
-    session: requests.Session,
+    session: OpenerDirector,
 ) -> None:
     url = f"{base_url}/{urllib.parse.quote(file.path, safe='/')}"
     part = dest.with_name(dest.name + ".part")
@@ -375,54 +450,64 @@ def _download_file(
         if offset:
             headers["Range"] = f"bytes={offset}-"
         try:
-            with session.get(
-                url,
-                headers=headers,
-                stream=True,
-                timeout=(15, 60),
-                allow_redirects=False,
-            ) as response:
-                response.raise_for_status()
-                if response.status_code not in {200, 206}:
-                    raise ValueError(f"Unexpected HTTP status {response.status_code} for {file.path}")
-                if offset and response.status_code != 206:
+            try:
+                response = session.open(Request(url, headers=headers, method="GET"), timeout=60)
+            except HTTPError as exc:
+                # Close the error body and never follow a redirect.
+                exc.close()
+                raise ValueError(f"Unexpected HTTP status {exc.code} for {file.path}") from exc
+            with response:
+                if response.status not in {200, 206}:
+                    raise ValueError(f"Unexpected HTTP status {response.status} for {file.path}")
+                if offset and response.status != 206:
                     part.unlink(missing_ok=True)
                     offset = 0
                 if offset and response.headers.get("Content-Range", "").split("-", 1)[0] != f"bytes {offset}":
                     raise ValueError(f"Bad resumed response for {file.path}")
                 with part.open("ab" if offset else "wb") as target:
-                    for chunk in response.iter_content(chunk_size=_CHUNK):
-                        if not chunk:
-                            continue
+                    while True:
                         _check_cancel(job_id)
+                        chunk = response.read(_CHUNK)
+                        if not chunk:
+                            break
+                        _check_cancel(job_id)
+                        # Enforce the declared limit before consuming disk space.
+                        if target.tell() + len(chunk) > file.size:
+                            raise ValueError(f"Oversized model file: {file.path}")
                         target.write(chunk)
                         _set_job(job_id, bytes=completed_bytes + target.tell())
-                        if target.tell() > file.size:
-                            raise ValueError(f"Oversized model file: {file.path}")
             _check_cancel(job_id)
             if part.stat().st_size != file.size or _sha256_file(part) != file.sha256:
                 part.unlink(missing_ok=True)
                 raise ValueError(f"Hash/size verification failed: {file.path}")
             part.replace(dest)
             return
-        except UnsafeDownloadURLException:
+        except RemoteWorkerPolicyError:
             raise
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             if attempt == 2:
                 raise RuntimeError(f"Download failed for {file.path}: {exc}") from exc
             time.sleep(0.5 * (attempt + 1))
     raise RuntimeError(f"Download failed for {file.path}")
 
 
-def _run_install(job_id: int, manifest: tuple[str, str, str, list[DirectoryFile], int], services: Any) -> None:
+def _run_install(
+    job_id: int,
+    manifest: tuple[str, str, str, list[DirectoryFile], int],
+    services: Any,
+    *,
+    kind: str = "directory",
+) -> None:
     base_url, name, model_hash, files, _total = manifest
     was_cancelled = False
     try:
         _check_cancel(job_id)
         _set_job(job_id, status="downloading")
         models_path = Path(services.configuration.models_path)
+        destination = _transfer_destination(base_url, services.configuration)
+        base_url = destination.base_url
         with (
-            _directory_download_session(services.configuration.allow_private_download_urls) as session,
+            closing(_directory_download_session(destination)) as session,
             tempfile.TemporaryDirectory(prefix="tmpinstall_irw_", dir=models_path) as scratch,
         ):
             model_path = Path(scratch) / "model"
@@ -445,8 +530,9 @@ def _run_install(job_id: int, manifest: tuple[str, str, str, list[DirectoryFile]
             from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
 
             installer = services.model_manager.install
+            install_path = model_path / files[0].path if kind == "file" else model_path
             install_job = installer.heuristic_import(
-                str(model_path), config=ModelRecordChanges(name=name), inplace=False
+                str(install_path), config=ModelRecordChanges(name=name), inplace=False
             )
             # Do not interrupt the native installer mid-move: it must finish before
             # the temporary directory can be safely removed.
@@ -457,7 +543,9 @@ def _run_install(job_id: int, manifest: tuple[str, str, str, list[DirectoryFile]
             installed_hash = str(getattr(config, "hash", "") or "")
             if installed_hash != model_hash:
                 raise RuntimeError(
-                    f"Installed model hash differs from primary: expected {model_hash}, got {installed_hash or 'none'}"
+                    f"Installed model hash differs from primary: expected {model_hash}, got {installed_hash or 'none'}. "
+                    f"Check model key {getattr(config, 'key', '') or 'unknown'} in the worker's Model Manager. "
+                    "The installed model has not been automatically removed."
                 )
             _set_job(job_id, status="completed", model_key=str(getattr(config, "key", "")))
     except DirectoryTransferCancelled:
@@ -478,26 +566,64 @@ def _run_install(job_id: int, manifest: tuple[str, str, str, list[DirectoryFile]
             _CANCEL_EVENTS.pop(job_id, None)
 
 
+def _check_storage_budget(models_path: Path, incoming_bytes: int) -> None:
+    """Check admission under _JOB_LOCK, including jobs still cleaning up.
+
+    Charge the full declared payload twice (staging plus a potential native
+    installer copy). Do not subtract progress: retries, partial cleanup and
+    installer moves can change physical usage without updating progress.
+    This is intentionally conservative and does not reserve OS disk blocks.
+    """
+    active_bytes = sum(_JOBS[job_id]["total_bytes"] for job_id in _ACTIVE_HASHES.values())
+    payload_bytes = active_bytes + incoming_bytes
+    if payload_bytes > _MAX_BYTES:
+        raise ValueError("Aggregate model transfer size limit exceeded")
+    required = 2 * payload_bytes + _MIN_FREE_BYTES
+    try:
+        free_bytes = shutil.disk_usage(models_path).free
+    except OSError as exc:
+        raise ValueError("Could not determine available model transfer storage") from exc
+    if free_bytes < required:
+        raise ValueError("Insufficient free disk space for model transfer staging and installation")
+
+
 def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str, Any]:
     """Schedule the complete transfer; never block an API request on a large download."""
     global _NEXT_JOB_ID
+    kind = manifest.get("kind", "directory")
+    if kind not in ("file", "directory"):
+        raise ValueError("Invalid model transfer kind")
     validated = _validated_manifest(manifest)
-    validate_download_url(
-        validated[0],
-        allow_private_urls=services.configuration.allow_private_download_urls,
-    )
+    if kind == "file":
+        files = validated[3]
+        if len(files) != 1 or "/" in files[0].path or files[0].size <= 0:
+            raise ValueError("Single-file transfers require exactly one non-empty top-level file")
+    # Check the source before creating a job or starting a download thread.
+    _transfer_destination(validated[0], services.configuration)
     model_hash = validated[2]
     with _JOB_LOCK:
         active_id = _ACTIVE_HASHES.get(model_hash)
         if active_id is not None:
             if _CANCEL_EVENTS[active_id].is_set():
                 raise ValueError("Previous transfer cancellation is still being cleaned up; retry shortly")
+            if _JOBS[active_id].get("kind", "directory") != kind:
+                raise ValueError("An incompatible model transfer is already active")
             return dict(_JOBS[active_id])
         if len(_ACTIVE_HASHES) >= 8:
             raise ValueError("Too many simultaneous directory transfers")
+        # Serialize the free-space check and job registration. Existing shared
+        # transfers were returned above, so they consume no second reservation.
+        _check_storage_budget(Path(services.configuration.models_path), validated[4])
         _NEXT_JOB_ID += 1
         job_id = _NEXT_JOB_ID
-        _JOBS[job_id] = {"id": job_id, "status": "waiting", "bytes": 0, "total_bytes": validated[4], "error": None}
+        _JOBS[job_id] = {
+            "id": job_id,
+            "kind": kind,
+            "status": "waiting",
+            "bytes": 0,
+            "total_bytes": validated[4],
+            "error": None,
+        }
         _CANCEL_EVENTS[job_id] = threading.Event()
         _ACTIVE_HASHES[model_hash] = job_id
         if len(_JOBS) > 256:
@@ -506,7 +632,22 @@ def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str
                     _JOBS.pop(old_id)
                     if len(_JOBS) <= 128:
                         break
-    threading.Thread(
-        target=_run_install, args=(job_id, validated, services), daemon=True, name=f"irw-directory-{job_id}"
-    ).start()
+    try:
+        threading.Thread(
+            target=_run_install,
+            args=(job_id, validated, services),
+            kwargs={"kind": kind},
+            daemon=True,
+            name=f"irw-model-transfer-{job_id}",
+        ).start()
+    except Exception:
+        # A concurrent request may already have received this job ID. Keep
+        # its terminal record, but release the reservation so retries work.
+        # Do not put exception details (potentially including secrets) in it.
+        with _JOB_LOCK:
+            _JOBS[job_id].update(status="error", error="Could not start model transfer job")
+            if _ACTIVE_HASHES.get(model_hash) == job_id:
+                _ACTIVE_HASHES.pop(model_hash, None)
+            _CANCEL_EVENTS.pop(job_id, None)
+        services.logger.error(f"Remote model transfer job {job_id}: could not start transfer thread")
     return get_directory_install_job(job_id) or {"id": job_id, "status": "waiting"}

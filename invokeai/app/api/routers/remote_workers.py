@@ -5,10 +5,15 @@ Credential status responses expose only the saved indicator and email.
 
 from __future__ import annotations
 
+import re
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import HTTPException, Query
+from fastapi import Depends, HTTPException, Query
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,8 +34,45 @@ from invokeai.app.invocations.remote_worker.diffusers_transfer import (
 )
 from invokeai.app.invocations.remote_worker.model_transfer import model_layout_signature
 from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig, RemoteInvokeClient, RemoteInvokeError
+from invokeai.app.services.config.config_default import get_config
+from invokeai.app.util.remote_worker_security import (
+    RemoteModelTransfersDisabledError,
+    RemoteWorkerPolicyError,
+    RemoteWorkersDisabledError,
+    WorkerDestination,
+    WorkerDestinationPolicy,
+    require_remote_model_transfer_enabled,
+    require_remote_workers_enabled,
+)
 
-remote_workers_router = APIRouter(prefix="/v1/remote_workers", tags=["remote_workers"])
+
+def _require_remote_workers_api_enabled() -> None:
+    try:
+        require_remote_workers_enabled(get_config())
+    except RemoteWorkersDisabledError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "remote_workers_disabled", "message": str(exc)},
+        ) from exc
+
+
+def _require_model_transfer_api_enabled() -> None:
+    try:
+        require_remote_model_transfer_enabled(get_config())
+    except RemoteWorkersDisabledError as exc:
+        raise HTTPException(status_code=403, detail={"code": "remote_workers_disabled", "message": str(exc)}) from exc
+    except RemoteModelTransfersDisabledError as exc:
+        raise HTTPException(
+            status_code=403, detail={"code": "remote_worker_model_transfers_disabled", "message": str(exc)}
+        ) from exc
+
+
+remote_workers_router = APIRouter(
+    prefix="/v1/remote_workers",
+    tags=["remote_workers"],
+    dependencies=[Depends(_require_remote_workers_api_enabled)],
+    responses={403: {"description": "Remote Workers disabled or access forbidden"}},
+)
 
 
 class RemoteWorkerCredentialRequest(BaseModel):
@@ -70,10 +112,33 @@ class RemoteWorkersSettings(BaseModel):
     model_transfer_host: str = Field(default="", alias="modelTransferHost", max_length=2048)
 
 
-@remote_workers_router.get("/settings", response_model=RemoteWorkersSettings)
-def get_remote_worker_settings(current_user: CurrentUserOrDefault) -> RemoteWorkersSettings:
+class RemoteWorkersSettingsResponse(RemoteWorkersSettings):
+    """User preferences plus read-only administrator capability for this server."""
+
+    admin_auto_transfer_enabled: bool = Field(
+        alias="adminAutoTransferEnabled",
+        description="Whether the administrator permits automatic model transfers on this server.",
+    )
+
+
+def _destination_policy() -> WorkerDestinationPolicy:
+    config = get_config()
+    return WorkerDestinationPolicy(
+        config.remote_worker_allowed_urls,
+        config.remote_worker_hostname_addresses,
+        mode=config.remote_worker_security_mode,
+    )
+
+
+@remote_workers_router.get("/settings", response_model=RemoteWorkersSettingsResponse)
+def get_remote_worker_settings(current_user: CurrentUserOrDefault) -> RemoteWorkersSettingsResponse:
     saved = get_saved_settings(current_user.user_id)
-    return RemoteWorkersSettings.model_validate(saved) if saved is not None else RemoteWorkersSettings()
+    settings = RemoteWorkersSettings.model_validate(saved) if saved is not None else RemoteWorkersSettings()
+    config = get_config()
+    return RemoteWorkersSettingsResponse(
+        **settings.model_dump(),
+        admin_auto_transfer_enabled=config.remote_workers_enabled and config.remote_worker_auto_transfer_enabled,
+    )
 
 
 @remote_workers_router.put("/settings", response_model=RemoteWorkersSettings)
@@ -81,11 +146,90 @@ def put_remote_worker_settings(
     current_user: CurrentUserOrDefault,
     body: RemoteWorkersSettings,
 ) -> RemoteWorkersSettings:
+    try:
+        from invokeai.app.util.remote_worker_security import resolve_model_transfer_host
+
+        if body.model_transfer_host:
+            resolve_model_transfer_host(body.model_transfer_host, get_config().remote_worker_model_transfer_host)
+        policy = _destination_policy()
+        for url in re.split(r"[,;\n\r]+", body.worker_urls):
+            if url.strip():
+                policy.authorize(url.strip())
+    except RemoteWorkerPolicyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     save_settings(current_user.user_id, body.model_dump(by_alias=True))
     return body
 
 
-@remote_workers_router.get("/status", response_model=RemoteWorkerAvailability)
+# Status probes run outside generation lanes. Never wait for network capacity in an API thread.
+_STATUS_PROBE_LIMIT = 8
+_STATUS_PROBE_ACCOUNT_LIMIT = 4
+_STATUS_CACHE_LIMIT = 256
+_STATUS_CACHE_TTL = 2.0
+_StatusKey = tuple[str, str, WorkerDestination]
+
+
+class _StatusProbeBudget:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.active: dict[_StatusKey, bool] = {}
+        self.cache: OrderedDict[_StatusKey, tuple[float, RemoteWorkerAvailability]] = OrderedDict()
+
+    def invalidate(self, user_id: str) -> None:
+        """Forget this account's results after credential changes, including late results."""
+        with self.lock:
+            for key in list(self.cache):
+                if key[0] == user_id:
+                    del self.cache[key]
+            for key in self.active:
+                if key[0] == user_id:
+                    self.active[key] = False
+
+    def probe(self, key: _StatusKey, check: Callable[[], RemoteWorkerAvailability]) -> RemoteWorkerAvailability:
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached is not None:
+                expires, result = cached
+                if expires > time.monotonic():
+                    self.cache.move_to_end(key)
+                    return result
+                del self.cache[key]
+            if (
+                key in self.active
+                or len(self.active) >= _STATUS_PROBE_LIMIT
+                or sum(active_key[0] == key[0] for active_key in self.active) >= _STATUS_PROBE_ACCOUNT_LIMIT
+            ):
+                raise HTTPException(
+                    status_code=429,
+                    detail={
+                        "code": "remote_worker_probe_busy",
+                        "message": "Remote Worker status probe busy; retry shortly.",
+                    },
+                    headers={"Retry-After": "2"},
+                )
+            self.active[key] = True
+        result = None
+        try:
+            result = check()
+            return result
+        finally:
+            with self.lock:
+                cacheable = self.active.pop(key)
+                if cacheable and result is not None:
+                    self.cache[key] = (time.monotonic() + _STATUS_CACHE_TTL, result)
+                    self.cache.move_to_end(key)
+                    while len(self.cache) > _STATUS_CACHE_LIMIT:
+                        self.cache.popitem(last=False)
+
+
+_status_probes = _StatusProbeBudget()
+
+
+@remote_workers_router.get(
+    "/status",
+    response_model=RemoteWorkerAvailability,
+    responses={429: {"description": "Remote Worker status probe budget exhausted"}},
+)
 def get_remote_worker_status(
     current_user: CurrentUserOrDefault,
     url: str = Query(min_length=1, max_length=2048),
@@ -96,11 +240,24 @@ def get_remote_worker_status(
     Do not mistake a reachable worker with rejected credentials for an offline host.
     """
     try:
+        destination = _destination_policy().authorize(url)
         normalized = normalize_url(url)
+    except RemoteWorkerPolicyError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "remote_worker_not_authorized", "message": str(exc)},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Authorize before every cache hit. Retain the exact vault lookup URL until
+    # credential and transport canonicalization are unified.
+    user_id = str(current_user.user_id)
+    return _status_probes.probe((user_id, normalized, destination), lambda: _probe_remote_worker(user_id, normalized))
+
+
+def _probe_remote_worker(user_id: str, normalized: str) -> RemoteWorkerAvailability:
     client = RemoteInvokeClient(
-        RemoteConfig.from_url(base_url=normalized, user_id=current_user.user_id),
+        RemoteConfig.from_url(base_url=normalized, user_id=user_id),
         request_timeout_seconds=2.5,
     )
     try:
@@ -156,7 +313,9 @@ def put_remote_worker_credentials(
     body: RemoteWorkerCredentialRequest,
 ) -> RemoteWorkerCredentialStatus:
     try:
+        _destination_policy().authorize(body.url)
         save_credentials(current_user.user_id, body.url, body.email, body.password, body.remember_me)
+        _status_probes.invalidate(str(current_user.user_id))
         return _status(current_user.user_id, body.url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -169,6 +328,7 @@ def remove_remote_worker_credentials(
 ) -> RemoteWorkerCredentialStatus:
     try:
         delete_credentials(current_user.user_id, url)
+        _status_probes.invalidate(str(current_user.user_id))
         return RemoteWorkerCredentialStatus(saved=False)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -199,9 +359,22 @@ def get_remote_model_layout(current_user: CurrentUserOrDefault, key: str) -> Rem
     return RemoteModelLayout(kind=kind, signature=signature)
 
 
+@remote_workers_router.post("/models/transfer")
+def install_remote_model_transfer(current_admin: AdminUserOrDefault, body: dict[str, Any]) -> dict[str, Any]:
+    """Admin-only submission endpoint for the secured file/directory transfer protocol."""
+    _require_model_transfer_api_enabled()
+    if body.get("kind") not in ("file", "directory"):
+        raise HTTPException(status_code=422, detail="Explicit model transfer kind required")
+    try:
+        return start_directory_install(body, ApiDependencies.invoker.services)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @remote_workers_router.post("/diffusers/install")
 def install_remote_directory(current_admin: AdminUserOrDefault, body: dict[str, Any]) -> dict[str, Any]:
     """Admin-only receiver for short-lived, manifest-verified model transfers."""
+    _require_model_transfer_api_enabled()
     try:
         return start_directory_install(body, ApiDependencies.invoker.services)
     except ValueError as exc:

@@ -6,6 +6,7 @@ import {
   getRemoteWorkerUrls,
   invalidateRemoteWorkerHealth,
   refreshRemoteWorkerHealth,
+  remoteWorkersAvailabilityStore,
   remoteWorkersHealthStore,
   remoteWorkersStore,
   setRemoteWorkerEnabled,
@@ -72,7 +73,9 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
           ? t('widgets.remoteWorkers.status.offline')
           : availability === 'login_required'
             ? t('widgets.remoteWorkers.status.loginRequired')
-            : t('widgets.remoteWorkers.status.checking');
+            : availability === 'not_authorized'
+              ? t('widgets.remoteWorkers.status.notAuthorized')
+              : t('widgets.remoteWorkers.status.checking');
   const availabilityColor =
     !workerEnabled || !enabled
       ? 'gray'
@@ -80,7 +83,7 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
         ? 'green'
         : availability === 'offline'
           ? 'red'
-          : availability === 'login_required'
+          : availability === 'login_required' || availability === 'not_authorized'
             ? 'orange'
             : 'gray';
   const [email, setEmail] = useState('');
@@ -349,6 +352,9 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
 export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
   const { t } = useTranslation();
   const settings = remoteWorkersStore.useSnapshot();
+  const autoTransferAvailable = remoteWorkersAvailabilityStore.useSelector(
+    (state) => state.status === 'enabled' && state.autoTransferEnabled
+  );
   const urls = useMemo(() => getRemoteWorkerUrls(settings.workerUrls), [settings.workerUrls]);
   const accountEpoch = captureAccountScope().epoch;
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -466,45 +472,47 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
         </Stack>
       </Box>
 
-      <Box borderColor="border.subtle" borderTopWidth="1px" pt="4">
-        <Stack gap="3">
-          <Text fontSize="sm" fontWeight="semibold">
-            {t('widgets.remoteWorkers.modelTransfer.title')}
-          </Text>
-          <Switch.Root checked={settings.autoTransferMissingModels} onCheckedChange={handleAutoTransferChange}>
-            <Switch.HiddenInput />
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-            <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.transferMissing')}</Switch.Label>
-          </Switch.Root>
-          {settings.autoTransferMissingModels ? (
-            <>
-              <Switch.Root checked={showAdvanced} onCheckedChange={handleAdvancedChange}>
-                <Switch.HiddenInput />
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-                <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.advanced')}</Switch.Label>
-              </Switch.Root>
-              {showAdvanced ? (
-                <Stack gap="1">
-                  <Text fontSize="sm" fontWeight="medium">
-                    {t('widgets.remoteWorkers.modelTransfer.hostLabel')}
-                  </Text>
-                  <Input
-                    fontFamily="mono"
-                    onChange={handleTransferHostChange}
-                    placeholder={t('widgets.remoteWorkers.modelTransfer.hostPlaceholder')}
-                    size="sm"
-                    value={settings.modelTransferHost}
-                  />
-                </Stack>
-              ) : null}
-            </>
-          ) : null}
-        </Stack>
-      </Box>
+      {autoTransferAvailable ? (
+        <Box borderColor="border.subtle" borderTopWidth="1px" pt="4">
+          <Stack gap="3">
+            <Text fontSize="sm" fontWeight="semibold">
+              {t('widgets.remoteWorkers.modelTransfer.title')}
+            </Text>
+            <Switch.Root checked={settings.autoTransferMissingModels} onCheckedChange={handleAutoTransferChange}>
+              <Switch.HiddenInput />
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+              <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.transferMissing')}</Switch.Label>
+            </Switch.Root>
+            {settings.autoTransferMissingModels ? (
+              <>
+                <Switch.Root checked={showAdvanced} onCheckedChange={handleAdvancedChange}>
+                  <Switch.HiddenInput />
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.advanced')}</Switch.Label>
+                </Switch.Root>
+                {showAdvanced ? (
+                  <Stack gap="1">
+                    <Text fontSize="sm" fontWeight="medium">
+                      {t('widgets.remoteWorkers.modelTransfer.hostLabel')}
+                    </Text>
+                    <Input
+                      fontFamily="mono"
+                      onChange={handleTransferHostChange}
+                      placeholder={t('widgets.remoteWorkers.modelTransfer.hostPlaceholder')}
+                      size="sm"
+                      value={settings.modelTransferHost}
+                    />
+                  </Stack>
+                ) : null}
+              </>
+            ) : null}
+          </Stack>
+        </Box>
+      ) : null}
 
       <Box borderColor="border.subtle" borderTopWidth="1px" pt="4">
         <Text color="fg.muted" fontSize="xs">

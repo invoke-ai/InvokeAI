@@ -1080,6 +1080,11 @@ class SessionQueueQueries(QueryModule):
         status: str,
         expected_statuses: tuple[str, ...],
         device: Optional[str] = None,
+        *,
+        error_type: Optional[str] = None,
+        error_message: Optional[str] = None,
+        error_traceback: Optional[str] = None,
+        require_unstarted: bool = False,
     ) -> Optional[Row[Any]]:
         """Atomic status compare-and-swap; return changed columns only on success."""
         if not expected_statuses:
@@ -1088,13 +1093,16 @@ class SessionQueueQueries(QueryModule):
             "target_item_id": item_id,
             "expected_statuses": expected_statuses,
             "new_status": status,
-            "new_error_type": None,
-            "new_error_message": None,
-            "new_error_traceback": None,
+            "new_error_type": error_type,
+            "new_error_message": error_message,
+            "new_error_traceback": error_traceback,
             "new_device": device,
             "now": now_text(),
         }
-        if conn.execute(_guarded_transition(_stamp(status)), parameters).rowcount == 0:
+        statement = _guarded_transition(_stamp(status))
+        if require_unstarted:
+            statement = statement.where(_Q.started_at.is_(None))
+        if conn.execute(statement, parameters).rowcount == 0:
             return None
         return conn.execute(_STATUS_ROW, {"item_id": item_id}).first()
 

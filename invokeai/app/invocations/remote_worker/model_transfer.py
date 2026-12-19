@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import errno
 import hashlib
+import ipaddress
 import mimetypes
+import os
 import secrets
 import socket
+import stat
 import threading
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 
 class ModelTransferError(RuntimeError):
@@ -48,6 +53,15 @@ def model_layout_signature(path: Path) -> tuple[str, str]:
     return "directory", digest.hexdigest()
 
 
+def _check_submitted_model_hash(identifier: dict[str, Any], model_hash: str) -> None:
+    submitted = str(identifier.get("hash") or "").strip()
+    if submitted and submitted != model_hash:
+        raise ModelTransferError(
+            "Submitted model hash does not match the registered local model. "
+            "Refresh the model selection before invoking again."
+        )
+
+
 def resolve_local_model_file(services: Any, identifier: dict[str, Any]) -> LocalModelFile:
     """Resolve a graph model identifier to a file or directory on this InvokeAI install."""
     key = str(identifier.get("key") or "").strip()
@@ -75,13 +89,14 @@ def resolve_local_model_file(services: Any, identifier: dict[str, Any]) -> Local
     if not model_path.is_file() and not model_path.is_dir():
         raise ModelTransferError(f"Local model path is not a file or directory: {model_path}")
 
-    model_hash = str(identifier.get("hash") or getattr(config, "hash", "") or "").strip()
+    model_hash = str(getattr(config, "hash", "") or "").strip()
     if not model_hash:
         raise ModelTransferError(
             f"Local model '{getattr(config, 'name', model_path.name)}' has no recorded model hash; "
             "cannot verify a remote transfer safely"
         )
 
+    _check_submitted_model_hash(identifier, model_hash)
     return LocalModelFile(
         path=model_path,
         name=str(getattr(config, "name", None) or identifier.get("name") or model_path.stem),
@@ -90,7 +105,7 @@ def resolve_local_model_file(services: Any, identifier: dict[str, Any]) -> Local
 
 
 def enrich_model_identifier_hashes(graph: dict[str, Any], services: Any) -> int:
-    """Fill missing graph model hashes from this InvokeAI install's model records."""
+    """Fill missing hashes and reject conflicts with available local model records."""
     changed = 0
 
     def visit(value: Any) -> None:
@@ -104,15 +119,19 @@ def enrich_model_identifier_hashes(graph: dict[str, Any], services: Any) -> int:
 
         if all(field in value for field in ("key", "name", "base", "type")):
             key = str(value.get("key") or "")
-            if key and not value.get("hash"):
+            if key:
                 try:
                     config = services.model_manager.store.get_model(key)
-                    model_hash = str(getattr(config, "hash", "") or "").strip()
                 except Exception:
-                    model_hash = ""
-                if model_hash:
-                    value["hash"] = model_hash
-                    changed += 1
+                    # Preserve existing handling of unavailable local records.
+                    # The transfer resolver still requires a registered model.
+                    pass
+                else:
+                    model_hash = str(getattr(config, "hash", "") or "").strip()
+                    _check_submitted_model_hash(value, model_hash)
+                    if model_hash and not str(value.get("hash") or "").strip():
+                        value["hash"] = model_hash
+                        changed += 1
 
         for item in value.values():
             visit(item)
@@ -121,35 +140,195 @@ def enrich_model_identifier_hashes(graph: dict[str, Any], services: Any) -> int:
     return changed
 
 
+def _require_transfer_server_enabled() -> None:
+    """Reject disabled transfers before model exposure or network access."""
+    from invokeai.app.services.config.config_default import get_config
+    from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, require_remote_model_transfer_enabled
+
+    try:
+        require_remote_model_transfer_enabled(get_config())
+    except RemoteWorkerPolicyError as exc:
+        raise ModelTransferError(str(exc)) from exc
+
+
 def _route_local_ip(remote_url: str) -> str:
-    parsed = urllib.parse.urlsplit(remote_url)
-    host = parsed.hostname
-    if not host:
-        raise ModelTransferError(f"Cannot determine remote host from URL: {remote_url}")
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    """Resolve once and determine the IPv4 route only to an authorized worker."""
+    from invokeai.app.services.config.config_default import get_config
+    from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, WorkerDestinationPolicy
 
+    _require_transfer_server_enabled()
+    config = get_config()
     try:
-        addresses = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)
-    except OSError as exc:
-        raise ModelTransferError(f"Could not resolve remote host '{host}': {exc}") from exc
-    if not addresses:
-        raise ModelTransferError(f"Could not resolve an IPv4 route to remote host '{host}'")
+        destination = WorkerDestinationPolicy(
+            config.remote_worker_allowed_urls,
+            config.remote_worker_hostname_addresses,
+            mode=config.remote_worker_security_mode,
+        ).authorize(remote_url)
+        answers = socket.getaddrinfo(destination.host, destination.port, socket.AF_INET, socket.SOCK_DGRAM)
+        targets = []
+        for family, _, _, _, sockaddr in answers:
+            destination.check_peer(sockaddr[0], sockaddr[1])
+            if family != socket.AF_INET:
+                raise RemoteWorkerPolicyError("Invalid IPv4 model transfer route.")
+            targets.append((str(ipaddress.IPv4Address(sockaddr[0])), destination.port))
+        if not targets:
+            raise ModelTransferError("No authorized IPv4 route to Remote Worker.")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(targets[0])
+            local_ip = ipaddress.IPv4Address(sock.getsockname()[0])
+        if (
+            local_ip.is_loopback
+            or local_ip.is_unspecified
+            or local_ip.is_link_local
+            or local_ip.is_multicast
+            or local_ip.is_reserved
+        ):
+            raise ModelTransferError(
+                "Automatic LAN detection failed. Ask the administrator to configure Model Transfer Host."
+            )
+        return str(local_ip)
+    except (OSError, ValueError) as exc:
+        raise ModelTransferError("Could not determine an authorized IPv4 model transfer route.") from exc
 
-    target = addresses[0][4]
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+@dataclass(frozen=True)
+class TransferFileIdentity:
+    device: int
+    inode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+
+
+def _reject_link(info: os.stat_result) -> None:
+    # Windows junctions and other reparse points are not necessarily symlinks.
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        raise ModelTransferError("Model transfer path contains a symlink or reparse point")
+
+
+def _identity(info: os.stat_result) -> TransferFileIdentity:
+    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+        raise ModelTransferError("Model transfer requires a regular file with a stable identity")
+    # Windows path and descriptor stat calls can report different ctime
+    # values for the same unchanged file. Use its stable creation timestamp
+    # instead, while retaining metadata change detection on POSIX.
+    identity_time_ns = info.st_birthtime_ns if os.name == "nt" else info.st_ctime_ns
+    return TransferFileIdentity(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, identity_time_ns)
+
+
+def _snapshot_transfer_file(path: Path) -> TransferFileIdentity:
+    """Record an eligible file identity, including checks of its parent paths."""
+    path = path.absolute()
+    for parent in reversed(path.parents):
+        info = parent.lstat()
+        _reject_link(info)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ModelTransferError("Invalid model transfer parent directory")
+    info = path.lstat()
+    _reject_link(info)
+    return _identity(info)
+
+
+def _open_transfer_file(path: Path, expected: TransferFileIdentity) -> BinaryIO:
+    """Verify the opened descriptor, not merely the path used to open it."""
+    if _snapshot_transfer_file(path) != expected:
+        raise ModelTransferError("Model transfer file changed after inventory")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
     try:
-        sock.connect(target)
-        local_ip = str(sock.getsockname()[0])
-    except OSError as exc:
-        raise ModelTransferError(f"Could not determine local LAN address for {remote_url}: {exc}") from exc
-    finally:
-        sock.close()
+        if _identity(os.fstat(fd)) != expected or _snapshot_transfer_file(path) != expected:
+            raise ModelTransferError("Model transfer file changed while opening")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
-    if not local_ip or local_ip.startswith("127.") or local_ip == "0.0.0.0":
-        raise ModelTransferError(
-            f"Automatic LAN address detection returned '{local_ip}'. Set Model Transfer Host manually in Remote Workers."
-        )
-    return local_ip
+
+class _TransferHTTPServer(ThreadingHTTPServer):
+    """Bound handler threads and revoke accepted sockets when the context closes."""
+
+    daemon_threads = True
+    request_queue_size = 8
+    max_connections = 4
+    connection_timeout = 30.0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._connections: set[socket.socket] = set()
+        self._connections_lock = threading.Lock()
+        self._closing = False
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        request, address = super().get_request()
+        try:
+            request.settimeout(self.connection_timeout)
+        except BaseException:
+            request.close()
+            raise
+        return request, address
+
+    def process_request(self, request, client_address):
+        with self._connections_lock:
+            accepted = not self._closing and len(self._connections) < self.max_connections
+            if accepted:
+                self._connections.add(request)
+        if not accepted:
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            with self._connections_lock:
+                self._connections.discard(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._connections_lock:
+                self._connections.discard(request)
+
+    def _stop_connections(self) -> None:
+        with self._connections_lock:
+            self._closing = True
+            connections = tuple(self._connections)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def shutdown(self) -> None:
+        self._stop_connections()
+        super().shutdown()
+
+    def server_close(self) -> None:
+        self._stop_connections()
+        super().server_close()
+
+    def handle_error(self, request, client_address):
+        # Do not expose secret URLs, request content or filesystem paths in tracebacks.
+        return
+
+
+def _bind_transfer_server(handler: type[BaseHTTPRequestHandler]) -> ThreadingHTTPServer:
+    """Bind within the receiver's temporary transfer port range on every platform."""
+    from invokeai.app.util.remote_worker_security import TRANSFER_PORT_MAX, TRANSFER_PORT_MIN
+
+    last_error = None
+    for _ in range(32):
+        port = TRANSFER_PORT_MIN + secrets.randbelow(TRANSFER_PORT_MAX - TRANSFER_PORT_MIN + 1)
+        try:
+            return _TransferHTTPServer(("0.0.0.0", port), handler)
+        except OSError as exc:
+            if exc.errno not in {errno.EADDRINUSE, errno.EACCES} and getattr(exc, "winerror", None) not in {
+                10013,
+                10048,
+            }:
+                raise
+            last_error = exc
+    raise ModelTransferError("Could not bind a temporary model transfer port.") from last_error
 
 
 class TemporaryModelServer:
@@ -157,6 +336,7 @@ class TemporaryModelServer:
 
     def __init__(self, model: LocalModelFile, remote_url: str, advertise_host: str = "") -> None:
         self.model = model
+        self._identity: TransferFileIdentity | None = None
         self.remote_url = remote_url
         self.advertise_host = advertise_host.strip()
         self._server: ThreadingHTTPServer | None = None
@@ -166,7 +346,10 @@ class TemporaryModelServer:
         self.url = ""
 
     def __enter__(self) -> "TemporaryModelServer":
+        _require_transfer_server_enabled()
         file_path = self.model.path
+        identity = _snapshot_transfer_file(file_path)
+        self._identity = identity
         request_path = self._request_path
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
 
@@ -201,11 +384,7 @@ class TemporaryModelServer:
                     return None
                 return start, min(end, size - 1)
 
-            def _send_headers(self) -> tuple[int, int] | None:
-                if not self._match():
-                    self.send_error(404)
-                    return None
-                size = file_path.stat().st_size
+            def _send_headers(self, size: int) -> tuple[int, int] | None:
                 byte_range = self._range(size)
                 if self.headers.get("Range") and byte_range is None:
                     self.send_response(416)
@@ -223,20 +402,27 @@ class TemporaryModelServer:
                 self.send_header("Content-Length", str(max(0, end - start + 1)))
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
+                self.send_header(
+                    "Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(file_path.name, safe="")
+                )
                 self.end_headers()
                 return start, end
 
-            def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                self._send_headers()
-
-            def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                selected = self._send_headers()
-                if selected is None:
+            def _serve(self, send_body: bool) -> None:
+                if not self._match():
+                    self.send_error(404)
                     return
-                start, end = selected
-                remaining = end - start + 1
-                with file_path.open("rb") as stream:
+                try:
+                    stream = _open_transfer_file(file_path, identity)
+                except (OSError, ModelTransferError):
+                    self.send_error(404)
+                    return
+                with stream:
+                    selected = self._send_headers(identity.size)
+                    if selected is None or not send_body:
+                        return
+                    start, end = selected
+                    remaining = end - start + 1
                     stream.seek(start)
                     while remaining > 0:
                         chunk = stream.read(min(1024 * 1024, remaining))
@@ -244,15 +430,21 @@ class TemporaryModelServer:
                             break
                         try:
                             self.wfile.write(chunk)
-                        except (BrokenPipeError, ConnectionResetError):
+                        except OSError:
                             break
                         remaining -= len(chunk)
+
+            def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+                self._serve(False)
+
+            def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+                self._serve(True)
 
         host = self.advertise_host or _route_local_ip(self.remote_url)
         if "://" in host:
             host = urllib.parse.urlsplit(host).hostname or host
         host = host.strip("[]")
-        server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+        server = _bind_transfer_server(Handler)
         server.daemon_threads = True
         self._server = server
         self._thread = threading.Thread(
@@ -260,10 +452,41 @@ class TemporaryModelServer:
             name="invokeai-remote-worker-model-transfer",
             daemon=True,
         )
-        self._thread.start()
+        try:
+            self._thread.start()
+        except BaseException:
+            server.server_close()
+            self._server = None
+            self._thread = None
+            raise
 
         self.url = f"http://{host}:{server.server_port}{self._request_path}"
         return self
+
+    def manifest(self, *, should_cancel: Callable[[], bool] | None = None) -> dict[str, Any]:
+        """Describe exactly the file exposed by this token, with a streaming digest."""
+        if not self.url or self._server is None or self._identity is None:
+            raise ModelTransferError("Model transfer server is not running")
+        digest = hashlib.sha256()
+        size = 0
+        with _open_transfer_file(self.model.path, self._identity) as source:
+            while True:
+                if should_cancel is not None and should_cancel():
+                    raise ModelTransferError("Model file preparation cancelled")
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                digest.update(chunk)
+            if _identity(os.fstat(source.fileno())) != self._identity:
+                raise ModelTransferError("Model transfer file changed during preparation")
+        return {
+            "kind": "file",
+            "base_url": self.url.rsplit("/", 1)[0],
+            "name": self.model.name,
+            "model_hash": self.model.hash,
+            "files": [{"path": self.model.path.name, "size": size, "sha256": digest.hexdigest()}],
+        }
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         if self._server is not None:

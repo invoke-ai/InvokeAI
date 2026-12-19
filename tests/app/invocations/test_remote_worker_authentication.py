@@ -15,6 +15,19 @@ from invokeai.app.invocations.remote_worker.remote_client import (
 )
 
 
+@pytest.fixture
+def approved_worker(monkeypatch):
+    from invokeai.app.services.config import config_default
+    from invokeai.app.services.config.config_default import InvokeAIAppConfig
+
+    config = InvokeAIAppConfig(
+        remote_workers_enabled=True,
+        remote_worker_allowed_urls=["https://worker"],
+        remote_worker_hostname_addresses={"worker": ["192.168.1.100"]},
+    )
+    monkeypatch.setattr(config_default, "get_config", lambda: config)
+
+
 def test_single_user_worker_does_not_require_credentials(monkeypatch):
     def unexpected_credentials(*args):
         pytest.fail("Single-user worker should not load credentials")
@@ -97,7 +110,7 @@ def test_legacy_environment_token_is_ignored(monkeypatch):
     assert "Authorization" not in client._headers()
 
 
-def test_https_request_uses_default_certificate_verification(monkeypatch):
+def test_https_request_uses_default_certificate_verification(monkeypatch, approved_worker):
     def https_open(handler, request):
         assert request.full_url == "https://worker/api/v1/auth/status"
         context = handler._context
@@ -159,7 +172,7 @@ def test_auth_setup_required_is_rechecked_before_login(monkeypatch):
         ("http://worker/api/v1/target", False),
     ],
 )
-def test_authenticated_redirect_stays_on_worker_origin(monkeypatch, location, allowed):
+def test_authenticated_redirect_stays_on_worker_origin(monkeypatch, approved_worker, location, allowed):
     seen = []
 
     def https_open(handler, request):

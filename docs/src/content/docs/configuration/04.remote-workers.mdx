@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: Configure other InvokeAI instances on your network to render alongside, or instead of, the primary server.
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-20
 ---
 
 Remote Workers let one InvokeAI instance (the **primary**) dispatch generation work to other InvokeAI instances (the **workers**) on your network. You can use remote GPUs alongside the primary GPU(s), or reserve a queue item exclusively for remote execution. Jobs remain in the primary's normal queue, and completed media is imported back into the primary.
@@ -16,6 +16,100 @@ Remote Workers are optional. When disabled, new invocations use normal local exe
 - Keep the worker services on a trusted LAN or behind appropriate network access controls. Do not expose an unauthenticated InvokeAI worker directly to the public internet.
 
 A worker is a complete InvokeAI instance, not a separate node pack.
+
+**Administrator configuration**
+
+Remote Workers are disabled by default (`remote_workers_enabled: false`). Only the server administrator can enable the feature in `invokeai.yaml`. Enable it on the primary and participating workers, and restart each changed instance. Refresh the primary's browser after restart. Disabling the feature on the primary hides the widget, blocks remote dispatch and its dedicated APIs, and preserves saved user preferences. Ordinary authenticated InvokeAI queue/API submissions remain available independently of this switch; it is not an inbound firewall or a replacement for authentication.
+
+**Trusted LAN** — for a trusted private network, the following example can be used on both the primary and workers. Automatic model transfers remain off until explicitly enabled by the administrator.
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: trusted_lan
+remote_worker_auto_transfer_enabled: false
+```
+
+An empty `remote_worker_allowed_urls` list in this mode permits eligible private IPv4 (RFC 1918) and unique-local IPv6 destinations. A nonempty list takes precedence. Use this mode only where users and network hosts are trusted; keep multi-user authentication enabled.
+
+**Restricted mode** — the default policy. The primary must explicitly approve each worker's base URL. An empty list denies all outgoing worker destinations. For example, on the primary:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: false
+remote_worker_allowed_urls:
+  - "http://192.168.1.100:9090"
+  - "https://worker.example.lan"
+remote_worker_hostname_addresses:
+  worker.example.lan:
+    - "192.168.1.101"
+```
+
+Replace the example URLs and IP addresses with your own. Match the scheme, port and base path used in the widget. Hostname entries require explicit address pins under `remote_worker_hostname_addresses`; use the actual IP of the HTTPS reverse proxy if one is used, not the backend container IP. Include every approved DNS address. DNS answers and connected peers are checked against the policy, and HTTPS certificate and hostname validation still apply. On Windows, `Resolve-DnsName worker.example.lan` helps identify the addresses; on Linux, `getent ahosts worker.example.lan` is useful. Missing pins cause a configuration validation error at startup; changed DNS addresses must be approved before connections succeed.
+
+The worker URL allowlist controls outgoing worker connections, not which clients may authenticate to a worker. A receiving worker that does not itself dispatch jobs can leave its worker URL list empty. Administrator policy is checked independently of captured user dispatch settings. The primary also limits concurrent remote execution lanes with `remote_worker_max_concurrent_lanes` (default 16).
+
+**Headless workers and preinstalled models**
+
+A receiving worker with preinstalled models only needs to enable Remote Workers and listen on a reachable interface. For example:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+```
+
+It can leave its outgoing worker allowlist empty and its security mode at the default. It does not need to enable distributed rendering in its own workbench. For automatic transfers on a trusted private LAN, set `remote_worker_security_mode: trusted_lan` and `remote_worker_auto_transfer_enabled: true` on both instances, leaving the two allowlists empty. Keep authentication enabled and restrict network access to trusted hosts. If no Remote Worker settings are present in `invokeai.yaml`, the feature remains disabled and normal local generation is unaffected.
+
+**VPN connections**
+
+A routed VPN is preferable for workers at other locations. WireGuard using private RFC 1918 addresses can use Trusted LAN mode; the Tailscale IPv4 range `100.64.0.0/10` is not automatically allowed by that mode. Approve the exact VPN worker URL instead. For example, on the primary:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "http://100.64.0.20:9090"
+```
+
+Add the same URL in the widget and save your worker login. For optional automatic model transfers, add these settings on the primary:
+
+```yaml
+remote_worker_auto_transfer_enabled: true
+remote_worker_model_transfer_host: "100.64.0.10"
+```
+
+And configure the receiving worker as follows:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "100.64.0.10"
+```
+
+Replace both addresses with your actual VPN addresses. Permit the worker to reach the primary's temporary transfer ports over the VPN. VPN routing and firewall rules must permit the required connections in both directions.
+
+**Public HTTPS domains and hosted GPUs**
+
+A worker reachable through an authenticated HTTPS reverse proxy can be explicitly approved. For example, on the primary:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "https://worker.example.com"
+remote_worker_hostname_addresses:
+  worker.example.com:
+    - "203.0.113.20"
+```
+
+Replace the documentation-only domain and address with the real DNS name and all approved IP addresses of the public endpoint. Dynamic DNS changes require updating the address pins before connecting again. Keep certificate validation and InvokeAI authentication enabled; do not expose an unauthenticated worker. Preinstall models when a hosted worker cannot connect back to the primary. Prefer a VPN for model transfers and do not expose the temporary unencrypted HTTP transfer ports directly to the public internet.
+
+**Can a worker have its own workers?** A worker can independently dispatch its own locally submitted generations. Jobs received from the primary are submitted without Remote Worker helper nodes, so they execute on the receiving instance rather than cascading to secondary workers. Add each reachable and approved worker directly to the primary if you want to use its capacity.
+
+**Can ordinary users use Remote Workers?** Yes. Once the administrator enables the feature, authenticated users may configure approved workers, save their own worker logins and choose Distributed or Remote Only. They cannot bypass destination or transfer policies. A normal account on a worker can generate with preinstalled models; automatic installation requires administrator privileges on that receiving worker. VPN and public HTTPS configurations follow the same policies and require working network routes; they have not been manually validated in the initial LAN deployment tests.
 
 ### Prepare a worker
 
@@ -47,7 +141,7 @@ Alternatively, `generation_devices: auto` uses the available CUDA generation dev
    ```
 
 4. Click **Done editing addresses**. Each configured worker appears with its address and availability status.
-5. Expand a worker's settings to give it a recognizable name, and, if that worker requires multi-user authentication, enter **your account's email and password on that worker** and click **Save login**.
+5. Expand a worker's settings to give it a recognizable name, and, if that worker requires multi-user authentication, enter **your account's username or email and password on that worker** and click **Save login**.
 6. Choose a **Dispatch** mode and submit generations normally.
 
 ![Remote Workers panel showing configured worker settings](https://github.com/user-attachments/assets/2cb29e51-fab4-43e5-8337-d5b4d2f499d0)
@@ -64,6 +158,7 @@ Each worker row shows one of these states:
 | --- | --- |
 | **Online** | The primary can currently reach and authenticate with the worker. |
 | **Offline** | The primary could not successfully complete its availability check. |
+| **Not authorized** | The primary administrator has not authorized this worker destination. |
 | **Login required** | The worker is reachable but needs valid login credentials. |
 | **Checking** | The primary is checking availability. |
 | **Paused** | Distributed rendering is turned off, so worker availability checks are paused. |
@@ -90,22 +185,28 @@ Workers with multiple configured generation sessions can execute more than one r
 
 ## Models and automatic transfer
 
-Workers may already have the required models installed. When **Transfer missing models** is enabled (the default), the primary can automatically transfer supported missing single-file models and complete Diffusers model directories to a worker before that job renders.
+Workers may already have the required models installed. Automatic model transfer is disabled by default at the server level. To use **Transfer missing models**, the administrator must set `remote_worker_auto_transfer_enabled: true` on both the sending primary and receiving worker, with Remote Workers enabled. The user's transfer preference is applied only when the administrator allows transfers; it remains saved if the administrator disables them.
 
 - Transfers use a temporary, token-protected HTTP endpoint on the primary over the LAN; model data is not encrypted in transit. The receiving worker installs the model using its normal model installation service.
 - Transfer progress and cancellation are surfaced through the primary's normal job notifications.
 - Concurrent jobs from the same primary needing the same model on the same worker coordinate the transfer to avoid redundant downloads.
 - Other eligible work can proceed on available generation slots while a model transfer is in progress.
 
-On **each receiving worker** that needs to download models from a private-network address, enable the following setting in `invokeai.yaml`:
+In Restricted mode, approve the primary's advertised transfer host on **each receiving worker**. The transfer source allowlist is separate from the worker URL allowlist. For example:
 
 ```yaml
-allow_private_download_urls: true
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "192.168.1.200"
 ```
 
-Private-network model downloads are blocked by default. Only enable this setting in a trusted network environment: it permits the worker's model installer and directory model transfers to fetch private-network URLs. Directory transfers verify the size and SHA-256 hash of each file before installation and do not follow HTTP redirects. If the primary's network address is not detected correctly (for example, with Docker or multiple network adapters), open **Advanced model transfer settings** on the primary and set **Primary host address for model transfers** to an address workers can reach.
+Replace `192.168.1.200` with the primary's reachable advertised transfer IP. Entries are bare IP addresses or hostnames, not URLs or ports; hostname entries also need address pins. In Trusted LAN mode an empty transfer source allowlist permits eligible private sources; a nonempty list takes precedence. The secured Remote Workers transfer protocol does not require `allow_private_download_urls: true`; leave that unrelated general-download setting unchanged.
 
-Automatic transfer does not install custom nodes and cannot transfer every model format. In multi-user mode, automatic model installation requires the necessary permissions on the worker; directory installation requires an administrator. Install unsupported models manually on the worker.
+Both single-file and directory transfers use manifest size and SHA-256 checks before normal installation, followed by installed model identity verification. HTTP redirects are not followed. Allow the worker to reach the primary's temporary HTTP transfer port (32768–65535); the API's HTTPS reverse proxy does not encrypt the separate transfer stream. If automatic IPv4 address selection is wrong (for example with Docker or multiple adapters), the primary administrator can set `remote_worker_model_transfer_host` to a reachable bare IPv4 address or hostname. Any user-supplied override must match the administrator's configured value.
+
+Automatic transfer does not install custom nodes and cannot transfer every model format. In multi-user mode, the saved worker login must be an administrator on the receiving worker to initiate model installation; ordinary generation uses the user's existing worker permissions. Install unsupported models manually, and transfer only models you are authorized to copy. In Remote Only mode with one selected worker, a missing required model fails the job when transfers are disabled on the primary (by the user or administrator), disabled on the receiver, or rejected because the receiving account lacks administrator privileges. The notification explains the restriction. Ask the worker administrator to install the required model or enable the appropriate permissions; do not share administrator credentials.
 
 **Keep copies on remote workers** controls automatic cleanup of transferred inputs and returned media on the workers. It is off by default. Returned media is eligible for cleanup after the primary records successful completion, and only when its worker session identity matches the completed execution. Pre-existing media and media with unverified ownership are preserved by output cleanup. Cleanup is best effort.
 
@@ -130,6 +231,8 @@ On restart, pending jobs and Remote Only jobs that were waiting for capacity wit
 
 Check that InvokeAI is running on the worker, the configured URL and port are correct, `host: 0.0.0.0` (or another accessible bind address) is configured, and the firewall or Docker port mapping permits access. The primary must reach the worker directly.
 
+If the worker shows **Not authorized**, ask the primary administrator to approve the exact worker URL and, for hostnames, its address pins. This is not evidence that the worker is offline.
+
 ### A worker shows Login required
 
 Expand its settings and save valid credentials for your account on that worker. Credentials are saved separately for each primary user; another user's saved login is not reused.
@@ -142,7 +245,7 @@ An individual remote job failure does not prevent the worker from processing oth
 
 ### A model transfer does not start or finish
 
-Check that **Transfer missing models** is on, the receiving worker allows the required private-network model download URLs, and the worker can reach the primary's advertised transfer host. For Docker or multi-network hosts, try the advanced primary-host override.
+Check both administrator transfer switches, the user's **Transfer missing models** preference, receiver administrator credentials, the receiver's transfer source policy, and connectivity to the primary's advertised transfer address and temporary port. For Docker or multiple adapters, check the administrator's `remote_worker_model_transfer_host`.
 
 ### A Remote Only job stays waiting
 

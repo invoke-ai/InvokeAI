@@ -326,6 +326,11 @@ class SessionQueueBase(ABC):
         expected_statuses: tuple[QUEUE_ITEM_STATUS, ...],
         device: Optional[str] = None,
         queue_item: Optional[SessionQueueItem] = None,
+        *,
+        error_type: Optional[str] = None,
+        error_message: Optional[str] = None,
+        error_traceback: Optional[str] = None,
+        require_unstarted: bool = False,
     ) -> Optional[SessionQueueItem]:
         """Atomically transition from an allowed source status; None if another lane won."""
         pass

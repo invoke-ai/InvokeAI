@@ -1091,6 +1091,97 @@
       "validation": {}
     },
     {
+      "category": "REMOTE WORKERS",
+      "default": false,
+      "description": "Enable Remote Workers on this instance. Disabled by default; applies independently of authentication and destination policy.",
+      "env_var": "INVOKEAI_REMOTE_WORKERS_ENABLED",
+      "literal_values": [],
+      "name": "remote_workers_enabled",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": false,
+      "description": "Permit automatic Remote Worker model transfers to and from this instance. Requires remote_workers_enabled. Disabled by default.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_AUTO_TRANSFER_ENABLED",
+      "literal_values": [],
+      "name": "remote_worker_auto_transfer_enabled",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": "restricted",
+      "description": "Restricted requires an explicit allowlist. Trusted LAN permits private LAN workers when the allowlist is empty; enable only on trusted installations.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_SECURITY_MODE",
+      "literal_values": [
+        "restricted",
+        "trusted_lan"
+      ],
+      "name": "remote_worker_security_mode",
+      "required": false,
+      "type": "typing.Literal['restricted', 'trusted_lan']",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": [],
+      "description": "Exact administrator-approved Remote Worker base URLs. Empty denies all destinations in restricted mode and permits eligible LAN destinations in trusted_lan mode.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_ALLOWED_URLS",
+      "literal_values": [],
+      "name": "remote_worker_allowed_urls",
+      "required": false,
+      "type": "list[str]",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": {},
+      "description": "Explicit IP address pins for approved Remote Worker hostnames.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_HOSTNAME_ADDRESSES",
+      "literal_values": [],
+      "name": "remote_worker_hostname_addresses",
+      "required": false,
+      "type": "dict[str, list[str]]",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": 16,
+      "description": "Maximum number of concurrent remote execution lanes on this primary server.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_MAX_CONCURRENT_LANES",
+      "literal_values": [],
+      "name": "remote_worker_max_concurrent_lanes",
+      "required": false,
+      "type": "<class 'int'>",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": [],
+      "description": "Approved primary hosts for incoming temporary Remote Worker model transfers. Empty denies transfers in restricted mode; Trusted LAN permits eligible private hosts.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_ALLOWED_TRANSFER_HOSTS",
+      "literal_values": [],
+      "name": "remote_worker_allowed_transfer_hosts",
+      "required": false,
+      "type": "list[str]",
+      "validation": {}
+    },
+    {
+      "category": "REMOTE WORKERS",
+      "default": "",
+      "description": "Administrator-controlled advertised model transfer host; empty uses automatic IPv4 routing.",
+      "env_var": "INVOKEAI_REMOTE_WORKER_MODEL_TRANSFER_HOST",
+      "literal_values": [],
+      "name": "remote_worker_model_transfer_host",
+      "required": false,
+      "type": "<class 'str'>",
+      "validation": {}
+    },
+    {
       "category": "MULTIUSER",
       "default": true,
       "description": "Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.",

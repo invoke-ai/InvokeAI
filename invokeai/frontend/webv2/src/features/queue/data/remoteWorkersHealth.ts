@@ -4,7 +4,7 @@ import {
   registerAccountOwnedResource,
 } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
-import { apiFetchJson } from '@platform/transport/http';
+import { apiFetchJson, getApiErrorCode } from '@platform/transport/http';
 
 import {
   getRemoteWorkerUrls,
@@ -13,7 +13,7 @@ import {
   remoteWorkersStore,
 } from './remoteWorkersStore';
 
-export type RemoteWorkerStatus = 'checking' | 'online' | 'offline' | 'login_required';
+export type RemoteWorkerStatus = 'checking' | 'online' | 'offline' | 'login_required' | 'not_authorized';
 type RemoteWorkerHealth = { status: RemoteWorkerStatus; checkedAt: number };
 
 const HEALTH_STALE_MS = 15_000;
@@ -61,8 +61,11 @@ export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promis
   if (!owner.accountId || !getRemoteWorkersSettings().enabled) {
     return;
   }
+  // Give unchecked and older workers priority after a bounded server probe batch.
+  const { byUrl } = remoteWorkersHealthStore.getSnapshot();
+  const orderedUrls = [...new Set(urls)].sort((a, b) => (byUrl[a]?.checkedAt ?? 0) - (byUrl[b]?.checkedAt ?? 0));
   await Promise.all(
-    [...new Set(urls)].map(async (url) => {
+    orderedUrls.map(async (url) => {
       // Settings can change between starting the batch and reaching this URL.
       if (!isAccountScopeCurrent(owner) || !getEligibleWorkerUrls().includes(url)) {
         return;
@@ -93,8 +96,13 @@ export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promis
             { signal: owner.signal }
           );
           status = result.status === 'online' || result.status === 'login_required' ? result.status : 'offline';
-        } catch {
-          status = 'offline';
+        } catch (error) {
+          // Overload is not evidence that a worker is offline. Retain the prior
+          // result (or checking) and retry at the next ordinary poll.
+          if (error instanceof Error && 'status' in error && error.status === 429) {
+            return;
+          }
+          status = getApiErrorCode(error) === 'remote_worker_not_authorized' ? 'not_authorized' : 'offline';
         }
         // An already-running request may finish after the user switches the feature off.
         // Never mark such a worker online from a result received while disabled.

@@ -6,8 +6,9 @@ import threading
 import time
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
+from weakref import WeakSet, WeakValueDictionary
 
 from invokeai.app.invocations.primitives import ImageOutput, VideoOutput
 from invokeai.app.invocations.remote_worker.early_dispatch import (
@@ -16,8 +17,17 @@ from invokeai.app.invocations.remote_worker.early_dispatch import (
 from invokeai.app.invocations.remote_worker.early_dispatch import (
     AUTOMATIC_REMOTE_WORKER_NODE_TYPE as _AUTOMATIC_NODE_TYPE,
 )
-from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeError
+from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeError, RemoteModelUnavailableError
 from invokeai.app.services.shared.invocation_context import InvocationContextData, build_invocation_context
+from invokeai.app.util.remote_worker_security import (
+    RemoteModelTransfersDisabledError,
+    RemoteWorkerPolicyError,
+    RemoteWorkersDisabledError,
+    WorkerDestinationPolicy,
+    canonical_worker_url,
+    require_remote_model_transfer_enabled,
+    require_remote_workers_enabled,
+)
 
 # A local worker that looks idle but cannot claim must not strand remote work.
 _LOCAL_PREFERENCE_GRACE_SECONDS = 1.0
@@ -26,7 +36,9 @@ _POOL_LOCK = threading.Lock()
 _POOLS: dict[tuple[int, str, str], "_RemoteWorkerPool"] = {}
 _REMOTE_SHUTDOWN_TIMEOUT_SECONDS = 10.0
 _SLOT_LOCKS_GUARD = threading.Lock()
-_SLOT_LOCKS: dict[str, "_RemoteHostSlots"] = {}
+# Live pools and callers retain strong references. An unused destination must
+# not leave a permanent entry in the process-wide host registry.
+_SLOT_LOCKS: WeakValueDictionary[str, "_RemoteHostSlots"] = WeakValueDictionary()
 _MAX_REMOTE_LANES = 16
 _CAPACITY_CACHE_SECONDS = 30.0
 
@@ -86,6 +98,14 @@ def _helper_for_queue_item(queue_item: Any) -> Any | None:
     return None
 
 
+def _worker_key(url: str) -> str:
+    try:
+        return canonical_worker_url(url)
+    except RemoteWorkerPolicyError:
+        # Preserve invalid inputs for admission validation rather than silently discarding them.
+        return url
+
+
 def _split_urls(primary: str, additional: str) -> list[str]:
     raw: list[str] = []
     if primary.strip():
@@ -95,8 +115,11 @@ def _split_urls(primary: str, additional: str) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
     for value in raw:
-        normalized = value.rstrip("/")
-        key = normalized.casefold()
+        try:
+            key = canonical_worker_url(value)
+            normalized = value.removesuffix("/")
+        except RemoteWorkerPolicyError:
+            key = normalized = value
         if normalized and key not in seen:
             seen.add(key)
             result.append(normalized)
@@ -156,6 +179,18 @@ class RemoteWorkerConfigurationError(ValueError):
     """A submission has an invalid Remote Worker configuration."""
 
 
+def _destination_policy() -> WorkerDestinationPolicy:
+    from invokeai.app.services.config.config_default import get_config
+
+    config = get_config()
+    require_remote_workers_enabled(config)
+    return WorkerDestinationPolicy(
+        config.remote_worker_allowed_urls,
+        config.remote_worker_hostname_addresses,
+        mode=config.remote_worker_security_mode,
+    )
+
+
 def validate_remote_worker_batch(batch: Any) -> None:
     graph = batch.graph
 
@@ -168,34 +203,81 @@ def validate_remote_worker_batch(batch: Any) -> None:
                     "Batch parameters cannot modify the internal Remote Worker dispatch helper."
                 )
 
-    for helper in graph.nodes.values():
-        if _node_type(helper) != _AUTOMATIC_NODE_TYPE:
-            continue
-        if _node_value(helper, "dispatch_mode") != "Remote Only":
-            continue
+    validate_remote_worker_graph(graph)
 
-        settings = _settings_from_helper(helper)
-        if settings is None or not settings.workers:
-            raise RemoteWorkerConfigurationError("Remote Only requires at least one enabled remote worker.")
 
-        from invokeai.app.invocations.remote_worker.credential_vault import normalize_url
+def validate_remote_worker_graph(graph: Any) -> None:
+    """Validate fixed dispatch inputs and destinations for submissions and retries."""
+    helpers = {node_id: node for node_id, node in graph.nodes.items() if _node_type(node) == _AUTOMATIC_NODE_TYPE}
+    if not helpers:
+        return
+    # The administrator gate applies even to helpers with no worker URLs.
+    try:
+        policy = _destination_policy()
+    except RemoteWorkerPolicyError as exc:
+        raise RemoteWorkerConfigurationError(str(exc)) from exc
+    if len(helpers) != 1:
+        raise RemoteWorkerConfigurationError("Only one internal Remote Worker dispatch helper is allowed.")
+    for edge in getattr(graph, "edges", ()):
+        if edge.destination.node_id in helpers:
+            raise RemoteWorkerConfigurationError(
+                "Graph inputs cannot modify the internal Remote Worker dispatch helper."
+            )
 
-        for worker in settings.workers:
-            try:
-                normalize_url(worker.url)
-            except ValueError as exc:
-                raise RemoteWorkerConfigurationError("Remote Only requires valid HTTP or HTTPS worker URLs.") from exc
+    helper = next(iter(helpers.values()))
+    requested_host = str(_node_value(helper, "model_transfer_host", "") or "")
+    if requested_host:
+        from invokeai.app.services.config.config_default import get_config
+        from invokeai.app.util.remote_worker_security import resolve_model_transfer_host
+
+        try:
+            resolve_model_transfer_host(requested_host, get_config().remote_worker_model_transfer_host)
+        except RemoteWorkerPolicyError as exc:
+            raise RemoteWorkerConfigurationError(str(exc)) from exc
+    settings = _settings_from_helper(helper)
+    mode = _node_value(helper, "dispatch_mode", "Distributed")
+    if mode == "Remote Only" and (settings is None or not settings.workers):
+        raise RemoteWorkerConfigurationError("Remote Only requires at least one enabled remote worker.")
+    if settings is None:
+        return
+    for worker in settings.workers:
+        try:
+            canonical_worker_url(worker.url)
+        except RemoteWorkerPolicyError as exc:
+            raise RemoteWorkerConfigurationError(f"{mode} requires valid HTTP or HTTPS worker URLs.") from exc
+        try:
+            policy.authorize(worker.url)
+        except RemoteWorkerPolicyError as exc:
+            raise RemoteWorkerConfigurationError(str(exc)) from exc
 
 
 def _settings_for_queue_item(queue_item: Any) -> PoolSettings | None:
     helper = _helper_for_queue_item(queue_item)
-    return _settings_from_helper(helper) if helper is not None else None
+    settings = _settings_from_helper(helper) if helper is not None else None
+    if settings is None or not settings.workers:
+        return settings
+
+    # Persisted jobs may predate the policy or an administrator's latest configuration.
+    # Keep the dispatch mode even when all workers are removed; Remote Only must not run locally.
+    try:
+        policy = _destination_policy()
+    except RemoteWorkersDisabledError:
+        # Preserve Remote Only semantics; an empty authorized worker set prevents
+        # pool creation and uses the existing guarded queue failure path.
+        return replace(settings, workers=())
+    workers = []
+    for worker in settings.workers:
+        try:
+            policy.authorize(worker.url)
+        except RemoteWorkerPolicyError:
+            continue
+        workers.append(worker)
+    return replace(settings, workers=tuple(workers))
 
 
 def _matching_worker(settings: PoolSettings, worker: WorkerSpec) -> WorkerSpec | None:
-    return next(
-        (candidate for candidate in settings.workers if candidate.url.casefold() == worker.url.casefold()), None
-    )
+    key = _worker_key(worker.url)
+    return next((candidate for candidate in settings.workers if _worker_key(candidate.url) == key), None)
 
 
 class _RemoteHostSlots:
@@ -232,9 +314,87 @@ class _RemoteHostSlots:
             self._active -= 1
 
 
+class _RemoteExecutionSlots:
+    """Bound concurrent remote work across every worker and account in this process."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._active = 0
+
+    def acquire(self, limit: int) -> bool:
+        with self._guard:
+            if self._active >= limit:
+                return False
+            self._active += 1
+            return True
+
+    def release(self) -> None:
+        with self._guard:
+            if self._active < 1:
+                raise RuntimeError("Remote execution slot released without acquisition")
+            self._active -= 1
+
+
+_EXECUTION_SLOTS = _RemoteExecutionSlots()
+
+
+class _LaneThreadBudget:
+    """Count live lane threads, including lanes that have not claimed a job.
+
+    A thread stays counted until it actually exits. Do not release a permit
+    from its own finally block while it is still alive.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._threads: WeakSet[threading.Thread] = WeakSet()
+        self._pressure_until = 0.0
+
+    def _live_count(self) -> int:
+        return sum(thread.is_alive() for thread in tuple(self._threads))
+
+    def _available_locked(self, limit: int) -> bool:
+        if self._live_count() < limit:
+            return True
+        self._pressure_until = time.monotonic() + 1.0
+        return False
+
+    def available(self, limit: int) -> bool:
+        with self._guard:
+            return self._available_locked(limit)
+
+    def start(self, thread: threading.Thread, limit: int) -> bool:
+        with self._guard:
+            if not self._available_locked(limit):
+                return False
+            self._threads.add(thread)
+            try:
+                thread.start()
+            except Exception:
+                self._threads.discard(thread)
+                raise
+            return True
+
+    def should_yield(self, limit: int) -> bool:
+        with self._guard:
+            if threading.current_thread() not in self._threads:
+                return False
+            count = self._live_count()
+            return count > limit or (count >= limit and time.monotonic() < self._pressure_until)
+
+
+_LANE_THREAD_BUDGET = _LaneThreadBudget()
+
+
+def _configured_global_capacity() -> int:
+    from invokeai.app.services.config.config_default import get_config
+
+    return get_config().remote_worker_max_concurrent_lanes
+
+
 def _slot_lock(worker: WorkerSpec) -> _RemoteHostSlots:
     """Return the same host limiter for every lane and primary user."""
-    key = worker.url.rstrip("/").casefold()
+    key = _worker_key(worker.url)
     with _SLOT_LOCKS_GUARD:
         slots = _SLOT_LOCKS.get(key)
         if slots is None:
@@ -679,6 +839,14 @@ def _dispatch_remote(
     if settings.auto_transfer_missing_models:
 
         def missing_handler(identifier: dict[str, Any]) -> None:
+            # Preserve the saved user preference, but classify a missing model
+            # blocked by administrator policy just like a missing model with
+            # the user transfer toggle off. Existing models never reach here.
+            try:
+                require_remote_model_transfer_enabled(services.configuration)
+            except RemoteModelTransfersDisabledError as exc:
+                name = identifier.get("name") or identifier.get("key") or "model"
+                raise RemoteModelUnavailableError(f"Required model '{name}' is unavailable. {exc}") from exc
             _transfer_missing_model_to_remote(
                 context=context,
                 invocation=invocation,
@@ -1249,16 +1417,95 @@ class _RemoteWorkerPool:
         self._active_item_ids: set[int] = set()
         self._lanes: dict[tuple[str, int], threading.Thread] = {}
         self._capacity_cache: dict[str, tuple[int, float]] = {}
+        self._host_slots: dict[str, _RemoteHostSlots] = {}
+        # Protected by _POOL_LOCK, not by _guard (which may cover a network probe).
+        self._starting = 0
 
     def _is_stopping(self) -> bool:
         return self._stop_event.is_set() or _remote_shutdown_requested(self.services)
 
-    def ensure_workers(self, workers: tuple[WorkerSpec, ...]) -> None:
+    def _prune_lane_records_locked(self) -> None:
+        """Called with _guard held; never remove a running lane."""
+        for lane_key, thread in tuple(self._lanes.items()):
+            if not thread.is_alive():
+                del self._lanes[lane_key]
+        live_keys = {key for key, _ in self._lanes}
+        for key in tuple(self._host_slots):
+            if key not in live_keys:
+                del self._host_slots[key]
+        now = time.monotonic()
+        for key, (_, checked_at) in tuple(self._capacity_cache.items()):
+            if key not in live_keys or now - checked_at >= _CAPACITY_CACHE_SECONDS:
+                del self._capacity_cache[key]
+
+    def _forget_lane_locked(self, lane_key: tuple[str, int], thread: threading.Thread) -> None:
+        """Remove only the expected lane, never a concurrently started replacement."""
+        if self._lanes.get(lane_key) is not thread:
+            return
+        del self._lanes[lane_key]
+        if not any(key == lane_key[0] for key, _ in self._lanes):
+            self._capacity_cache.pop(lane_key[0], None)
+            self._host_slots.pop(lane_key[0], None)
+
+    def _run_registered_lane(self, worker: WorkerSpec, lane_key: tuple[str, int]) -> None:
+        try:
+            self._run_lane(worker)
+        finally:
+            with self._guard:
+                self._forget_lane_locked(lane_key, threading.current_thread())
+            _reclaim_idle_pool(self)
+
+    def _pending_worker_ids(self, worker: WorkerSpec, excluded: set[int] | None = None) -> list[int]:
+        # Use persisted roots, not just the submission which happened to wake
+        # this pool. That submission may be claimed or canceled before retry.
+        item_ids = []
+        for item_id in _queue_item_ids(
+            self.services, queue_id=self.queue_id, user_id=self.user_id, statuses=("pending", "waiting")
+        ):
+            if excluded is not None and item_id in excluded:
+                continue
+            try:
+                item = self.services.session_queue.get_queue_item(item_id)
+            except Exception:
+                continue
+            settings = _settings_for_queue_item(item)
+            if settings is None or _matching_worker(settings, worker) is None:
+                continue
+            if settings.mode == "Distributed" and item.status != "pending":
+                continue
+            item_ids.append(item_id)
+        return item_ids
+
+    def _defer_pending_worker(self, worker: WorkerSpec, excluded: set[int] | None = None) -> None:
+        _defer_worker_lanes(self._pending_worker_ids(worker, excluded), self.services, _worker_key(worker.url))
+
+    def _yield_registered_lane(self, worker: WorkerSpec, excluded: set[int]) -> None:
+        # Serialize the pending snapshot and removal with ensure_workers().
+        # Otherwise a concurrent submission can see this lane as live after
+        # the snapshot and skip starting its own lane, stranding that job.
+        current = threading.current_thread()
         with self._guard:
+            item_ids = self._pending_worker_ids(worker, excluded)
+            for lane_key, thread in tuple(self._lanes.items()):
+                if thread is current:
+                    self._forget_lane_locked(lane_key, current)
+                    break
+        _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url))
+
+    def ensure_workers(self, workers: tuple[WorkerSpec, ...]) -> None:
+        deferred = []
+        with self._guard:
+            self._prune_lane_records_locked()
             for worker in workers:
                 if self._is_stopping():
                     return
-                key = worker.url.rstrip("/").casefold()
+                key = _worker_key(worker.url)
+                limit = _configured_global_capacity()
+                # Do not probe new destinations repeatedly when no lane can
+                # be started. An existing lane can still refresh its capacity.
+                if not any(url == key for url, _ in self._lanes) and not _LANE_THREAD_BUDGET.available(limit):
+                    deferred.append(worker)
+                    continue
                 now = time.monotonic()
                 cached = self._capacity_cache.get(key)
                 if cached is None or now - cached[1] >= _CAPACITY_CACHE_SECONDS:
@@ -1271,8 +1518,9 @@ class _RemoteWorkerPool:
                     return
 
                 # Share capacity across local users of the same remote URL.
-                _slot_lock(worker).set_capacity(capacity)
-                for lane_number in range(capacity):
+                slots = _slot_lock(worker)
+                slots.set_capacity(capacity)
+                for lane_number in range(min(capacity, limit)):
                     if self._is_stopping():
                         return
                     lane_key = (key, lane_number)
@@ -1281,13 +1529,30 @@ class _RemoteWorkerPool:
                         continue
 
                     thread = threading.Thread(
-                        target=self._run_lane,
-                        args=(worker,),
+                        target=self._run_registered_lane,
+                        args=(worker, lane_key),
                         daemon=True,
                         name=f"invokeai-remote-pool-{worker.name}-{lane_number + 1}",
                     )
                     self._lanes[lane_key] = thread
-                    thread.start()
+                    # Keep the shared limiter alive across idle periods between
+                    # jobs, including while the new thread has not started yet.
+                    self._host_slots[key] = slots
+                    try:
+                        started = _LANE_THREAD_BUDGET.start(thread, _configured_global_capacity())
+                    except Exception:
+                        self._forget_lane_locked(lane_key, thread)
+                        raise
+                    if not started:
+                        self._forget_lane_locked(lane_key, thread)
+                        deferred.append(worker)
+                        break
+
+        # Avoid holding the pool's guard during database lookups or scheduler
+        # admission. A newly claimed item is harmless: retry rechecks status.
+        for worker in deferred:
+            if not self._is_stopping():
+                self._defer_pending_worker(worker)
 
     def _retire_idle_lane(self, worker: WorkerSpec, excluded: set[int] | None = None) -> bool:
         """Retire an idle lane without losing concurrent scheduling requests."""
@@ -1304,7 +1569,7 @@ class _RemoteWorkerPool:
                     excluded=excluded,
                 ):
                     return False
-                del self._lanes[lane_key]
+                self._forget_lane_locked(lane_key, current)
                 return True
         return True
 
@@ -1313,8 +1578,27 @@ class _RemoteWorkerPool:
         idle_checks = 0
         last_unavailable_log = 0.0
         local_preference_first_seen: float | None = None
+        attempted = False
+        blocked = False
 
         while not self._is_stopping():
+            # Let a deferred pool make progress at a safe job boundary. The
+            # first pass always gets a chance to claim. Preserve the local
+            # preference grace and per-lane failure exclusions during normal
+            # execution; an unavailable or paused lane can still retire.
+            if (
+                attempted
+                and (not excluded or blocked)
+                and (
+                    local_preference_first_seen is None
+                    or time.monotonic() - local_preference_first_seen >= _LOCAL_PREFERENCE_GRACE_SECONDS
+                )
+                and _LANE_THREAD_BUDGET.should_yield(_configured_global_capacity())
+            ):
+                self._yield_registered_lane(worker, excluded)
+                return
+            attempted = True
+            blocked = False
             _park_remote_only_items(self.services, self.queue_id, self.user_id)
 
             if not _has_eligible_item(
@@ -1335,16 +1619,26 @@ class _RemoteWorkerPool:
 
             idle_checks = 0
             if _queue_is_paused(self.services):
+                blocked = True
                 local_preference_first_seen = None
                 time.sleep(0.25)
                 continue
 
             lock = _slot_lock(worker)
             if not lock.acquire(blocking=False):
+                blocked = True
                 time.sleep(0.05)
                 continue
 
+            execution_acquired = False
+            retry_delay = 0.0
             try:
+                execution_acquired = _EXECUTION_SLOTS.acquire(_configured_global_capacity())
+                if not execution_acquired:
+                    blocked = True
+                    retry_delay = 0.05
+                    continue
+
                 # Do not claim the real local row until this remote is reachable.
                 try:
                     from invokeai.app.invocations.remote_worker.remote_nodes import _remote_client
@@ -1358,13 +1652,15 @@ class _RemoteWorkerPool:
                             f"will retry while eligible work remains: {exc}"
                         )
                         last_unavailable_log = now
-                    time.sleep(2.0)
+                    blocked = True
+                    retry_delay = 2.0
                     continue
 
                 # Availability may have been checked during Pause or shutdown.
                 if self._is_stopping():
                     return
                 if _queue_is_paused(self.services):
+                    blocked = True
                     local_preference_first_seen = None
                     continue
 
@@ -1385,7 +1681,8 @@ class _RemoteWorkerPool:
                     if claimed is not None:
                         self._active_item_ids.add(int(claimed[0].item_id))
                 if claimed is None:
-                    time.sleep(0.05)
+                    blocked = True
+                    retry_delay = 0.05
                     continue
 
                 local_preference_first_seen = None
@@ -1399,6 +1696,25 @@ class _RemoteWorkerPool:
                     )
                 except Exception as exc:
                     excluded.add(int(queue_item.item_id))
+                    # No other renderer can claim a Remote Only item with just
+                    # one selected worker. A confirmed missing model is terminal.
+                    if (
+                        isinstance(exc, RemoteModelUnavailableError)
+                        and settings.mode == "Remote Only"
+                        and len(settings.workers) == 1
+                    ):
+                        message = f"{job_worker.name}: {exc}"
+                        if not settings.auto_transfer_missing_models:
+                            message += ". Install the required model on the worker or enable permitted model transfers."
+                        self.services.session_queue.transition_queue_item_if_status(
+                            int(queue_item.item_id),
+                            "failed",
+                            ("in_progress",),
+                            error_type="RemoteModelUnavailableError",
+                            error_message=message,
+                            error_traceback="",
+                        )
+                        continue
                     _requeue(
                         self.services,
                         int(queue_item.item_id),
@@ -1415,10 +1731,42 @@ class _RemoteWorkerPool:
                 if outcome == "canceled":
                     continue
             finally:
-                lock.release()
+                try:
+                    if execution_acquired:
+                        _EXECUTION_SLOTS.release()
+                finally:
+                    lock.release()
+                if retry_delay:
+                    self._stop_event.wait(retry_delay)
 
 
-def ensure_remote_worker_pool(services: Any, item_id: int) -> bool:
+def _reclaim_idle_pool(pool: _RemoteWorkerPool) -> None:
+    """Remove only an empty, unreserved pool that is still registered.
+
+    Never wait for a capacity probe or queue claim while holding _POOL_LOCK.
+    A startup reservation bridges lookup and ensure_workers(), so a concurrent
+    submission cannot start work in an orphaned pool.
+    """
+    queue = getattr(pool.services, "session_queue", None)
+    if queue is None:
+        return
+    key = (id(queue), pool.queue_id, pool.user_id)
+    with _POOL_LOCK:
+        if _POOLS.get(key) is not pool or pool._starting:
+            return
+        if not pool._guard.acquire(blocking=False):
+            return
+        try:
+            pool._prune_lane_records_locked()
+            # Registered lanes own their active IDs until their job is settled.
+            # In particular, never reclaim a pool that still reports active work.
+            if not pool._lanes and not pool._active_item_ids:
+                del _POOLS[key]
+        finally:
+            pool._guard.release()
+
+
+def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | None = None) -> bool:
     if _remote_shutdown_requested(services):
         return False
     try:
@@ -1426,9 +1774,51 @@ def ensure_remote_worker_pool(services: Any, item_id: int) -> bool:
     except Exception:
         return False
 
+    # A delayed request must not resurrect a completed, canceled or already
+    # claimed job. The ordinary helper call still supports native dispatch.
+    if worker_key is not None and item.status not in {"pending", "waiting"}:
+        return False
     settings = _settings_for_queue_item(item)
     if settings is None:
         return False
+    if not settings.workers:
+        # Preserve legacy empty-worker behavior and Distributed local fallback.
+        # Only unstarted Remote Only roots with previously configured workers are rejected here.
+        if settings.mode == "Remote Only" and item.status in {"pending", "waiting"}:
+            helper = _helper_for_queue_item(item)
+            submitted = _settings_from_helper(helper) if helper is not None else None
+            disabled = False
+            try:
+                _destination_policy()
+            except RemoteWorkersDisabledError:
+                disabled = True
+            if (
+                submitted is not None
+                and (submitted.workers or disabled)
+                and getattr(item, "root_item_id", None) in (None, item.item_id)
+            ):
+                services.session_queue.transition_queue_item_if_status(
+                    item.item_id,
+                    "failed",
+                    ("pending", "waiting"),
+                    error_type="RemoteWorkerConfigurationError",
+                    error_message=(
+                        "Remote Workers are disabled by the administrator."
+                        if disabled
+                        else "All configured Remote Worker destinations are no longer authorized by the administrator."
+                    ),
+                    error_traceback="",
+                    require_unstarted=True,
+                )
+        return False
+
+    if worker_key is not None:
+        # Re-read and re-authorize the persisted graph. A delayed request is
+        # a scheduling hint, not authority to contact an old destination.
+        workers = tuple(worker for worker in settings.workers if _worker_key(worker.url) == worker_key)
+        if not workers:
+            return False
+        settings = replace(settings, workers=workers)
 
     key = (id(services.session_queue), str(item.queue_id), str(item.user_id))
     with _POOL_LOCK:
@@ -1438,33 +1828,174 @@ def ensure_remote_worker_pool(services: Any, item_id: int) -> bool:
         if pool is None:
             pool = _RemoteWorkerPool(services, key[1], key[2])
             _POOLS[key] = pool
+        pool._starting += 1
 
-    pool.ensure_workers(settings.workers)
-    return True
+    try:
+        pool.ensure_workers(settings.workers)
+        return True
+    finally:
+        with _POOL_LOCK:
+            pool._starting -= 1
+        _reclaim_idle_pool(pool)
+
+
+# The database remains the source of truth when submission bursts exceed the
+# bounded in-memory wakeup queue. One asynchronous scheduler per queue service.
+_MAX_PENDING_SCHEDULE_IDS = 1024
+_DEFERRED_LANE_RETRY_SECONDS = 0.25
+_ScheduleRequest = int | tuple[int, str]
+
+
+class _PoolScheduler:
+    def __init__(self) -> None:
+        # None is an immediate submission. A float is a monotonic deadline.
+        # Both forms share the existing bounded wakeup budget.
+        self.pending: dict[_ScheduleRequest, float | None] = {}
+        self.rescan = False
+        self.rescan_not_before = 0.0
+        self.wakeup = threading.Condition(_POOL_LOCK)
+        self.thread: threading.Thread | None = None
+
+
+_SCHEDULERS: dict[int, _PoolScheduler] = {}
+
+
+def _schedule_item(services: Any, request: _ScheduleRequest) -> None:
+    item_id = request if isinstance(request, int) else request[0]
+    try:
+        if isinstance(request, int):
+            ensure_remote_worker_pool(services, item_id)
+        else:
+            ensure_remote_worker_pool(services, item_id, worker_key=request[1])
+    except Exception as exc:
+        services.logger.warning(f"Remote Workers: could not schedule queue item {item_id}: {exc}")
+
+
+def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
+    key = id(services.session_queue)
+    try:
+        while True:
+            delay = 0.0
+            request = None
+            scan = False
+            with _POOL_LOCK:
+                if _remote_shutdown_requested(services):
+                    return
+                now = time.monotonic()
+                if state.rescan:
+                    if now < state.rescan_not_before:
+                        delay = min(_DEFERRED_LANE_RETRY_SECONDS, state.rescan_not_before - now)
+                    else:
+                        state.rescan = False
+                        state.rescan_not_before = 0.0
+                        state.pending.clear()
+                        scan = True
+                elif state.pending:
+                    # FIFO among ready requests. A delayed retry must not
+                    # block a new submission behind it.
+                    request = next(
+                        (key for key, due in state.pending.items() if due is None or due <= now),
+                        None,
+                    )
+                    if request is None:
+                        delay = min(
+                            _DEFERRED_LANE_RETRY_SECONDS,
+                            min(due for due in state.pending.values() if due is not None) - now,
+                        )
+                    else:
+                        del state.pending[request]
+                else:
+                    # Retire atomically with admission, so a concurrent wakeup
+                    # cannot be appended to a scheduler that is about to exit.
+                    if _SCHEDULERS.get(key) is state:
+                        del _SCHEDULERS[key]
+                    return
+
+                if delay > 0:
+                    # Wait using the same lock as request admission. A new
+                    # request or shutdown can wake us without a lost signal
+                    # between deciding to sleep and releasing the lock.
+                    state.wakeup.wait(timeout=delay)
+                    continue
+            if not scan:
+                assert request is not None
+                _schedule_item(services, request)
+                continue
+
+            try:
+                item_ids = services.session_queue.get_recoverable_remote_worker_item_ids()
+            except Exception as exc:
+                services.logger.warning(f"Remote Workers: could not rescan queued jobs: {exc}")
+                with _POOL_LOCK:
+                    state.rescan = True
+                    state.rescan_not_before = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS
+                continue
+            for recovered_id in item_ids:
+                if _remote_shutdown_requested(services):
+                    return
+                _schedule_item(services, int(recovered_id))
+    finally:
+        with _POOL_LOCK:
+            if _SCHEDULERS.get(key) is state:
+                del _SCHEDULERS[key]
 
 
 def schedule_remote_worker_pools(item_ids: list[int], services: Any) -> None:
-    """Start remote execution lanes without blocking queue admission."""
+    """Coalesce asynchronous pool startup without dropping admitted queue work."""
+    _enqueue_pool_requests(item_ids, services)
+
+
+def _defer_worker_lanes(item_ids: list[int], services: Any, worker_key: str) -> None:
+    """Retry an authorized worker later using persisted queue roots."""
+    _enqueue_pool_requests(item_ids, services, worker_key=worker_key)
+
+
+def _enqueue_pool_requests(item_ids: list[int], services: Any, *, worker_key: str | None = None) -> None:
     if not item_ids or _remote_shutdown_requested(services):
         return
 
-    def start_pools() -> None:
-        for item_id in item_ids:
-            if _remote_shutdown_requested(services):
-                return
-            try:
-                ensure_remote_worker_pool(services, int(item_id))
-            except Exception as exc:
-                services.logger.warning(f"Remote Workers: could not schedule queue item {item_id}: {exc}")
+    queue = getattr(services, "session_queue", None)
+    if queue is None:
+        services.logger.warning("Remote Workers: cannot schedule pools without an initialized queue service")
+        return
 
-    try:
-        threading.Thread(
-            target=start_pools,
+    key = id(queue)
+    with _POOL_LOCK:
+        if _remote_shutdown_requested(services):
+            return
+        state = _SCHEDULERS.get(key)
+        if state is None:
+            state = _PoolScheduler()
+            _SCHEDULERS[key] = state
+        if not state.rescan:
+            due = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS if worker_key is not None else None
+            for item_id in item_ids:
+                request = int(item_id) if worker_key is None else (int(item_id), worker_key)
+                # Duplicate retry hints do not postpone an already queued retry.
+                state.pending.setdefault(request, due)
+                if len(state.pending) > _MAX_PENDING_SCHEDULE_IDS:
+                    state.pending.clear()
+                    state.rescan = True
+                    # Recovery reads the full persisted graph and rechecks its
+                    # destinations. Throttle repeated overflow during contention.
+                    state.rescan_not_before = due if due is not None else 0.0
+                    break
+        if state.thread is not None:
+            state.wakeup.notify()
+            return
+        thread = threading.Thread(
+            target=_run_pool_scheduler,
+            args=(services, state),
             daemon=True,
             name="invokeai-remote-pool-start",
-        ).start()
-    except Exception as exc:
-        services.logger.warning(f"Remote Workers: could not start pool scheduler: {exc}")
+        )
+        state.thread = thread
+        try:
+            thread.start()
+        except Exception as exc:
+            # Preserve bounded pending work for the next scheduling wakeup.
+            state.thread = None
+            services.logger.warning(f"Remote Workers: could not start pool scheduler: {exc}")
 
 
 def active_remote_item_ids(services: Any, user_id: str) -> set[int]:
@@ -1486,13 +2017,18 @@ def stop_remote_worker_pools(services: Any) -> None:
         if getattr(queue, "_remote_worker_stopping", False) is True:
             return
         queue._remote_worker_stopping = True
+        scheduler = _SCHEDULERS.pop(id(queue), None)
+        if scheduler is not None:
+            scheduler.pending.clear()
+            scheduler.rescan = False
+            scheduler.wakeup.notify()
 
         keys = [key for key in _POOLS if key[0] == id(queue)]
         pools = [_POOLS.pop(key) for key in keys]
         for pool in pools:
             pool._stop_event.set()
 
-    if not pools:
+    if not pools and scheduler is None:
         return
 
     deadline = time.monotonic() + _REMOTE_SHUTDOWN_TIMEOUT_SECONDS
@@ -1524,3 +2060,10 @@ def stop_remote_worker_pools(services: Any) -> None:
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 services.logger.warning(f"Remote Workers: {thread.name} did not finish before shutdown")
+
+    if scheduler is not None and scheduler.thread is not None:
+        thread = scheduler.thread
+        if thread is not threading.current_thread():
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                services.logger.warning("Remote Workers: pool scheduler did not finish before shutdown")

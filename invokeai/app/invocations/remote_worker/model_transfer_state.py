@@ -3,6 +3,8 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
+from invokeai.app.util.remote_worker_security import canonical_worker_url
+
 
 @dataclass
 class ModelTransferTask:
@@ -20,6 +22,7 @@ _TRANSFER_SEQUENCE = 0
 def register_model_transfer(remote_url: str, model_hash: str) -> tuple[int, ModelTransferTask]:
     """Register one generation participating in a possibly shared worker-side model install."""
     global _TRANSFER_SEQUENCE
+    remote_url = canonical_worker_url(remote_url)
     task = ModelTransferTask(remote_url=remote_url, model_hash=model_hash)
 
     with _LOCK:

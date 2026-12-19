@@ -172,11 +172,15 @@ class SessionQueue(SessionQueueBase):
 
         stop_remote_worker_pools(self.__invoker.services)
 
+    def get_recoverable_remote_worker_item_ids(self) -> list[int]:
+        """Return persisted queue roots for asynchronous remote scheduler recovery."""
+        return self._queries.session_queue.recoverable_root_ids()
+
     def recover_remote_worker_pools(self) -> None:
         """Schedule persisted root items after the processor has started."""
         from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
 
-        item_ids = self._queries.session_queue.recoverable_root_ids()
+        item_ids = self.get_recoverable_remote_worker_item_ids()
         schedule_remote_worker_pools(item_ids, self.__invoker.services)
 
     def _restore_unstarted_remote_only_items(self) -> None:
@@ -576,6 +580,11 @@ class SessionQueue(SessionQueueBase):
         expected_statuses: tuple[QUEUE_ITEM_STATUS, ...],
         device: Optional[str] = None,
         queue_item: Optional[SessionQueueItem] = None,
+        *,
+        error_type: Optional[str] = None,
+        error_message: Optional[str] = None,
+        error_traceback: Optional[str] = None,
+        require_unstarted: bool = False,
     ) -> Optional[SessionQueueItem]:
         """Claim, park or requeue only if the actual database status is one we expect.
 
@@ -584,7 +593,16 @@ class SessionQueue(SessionQueueBase):
         """
         if queue_item is not None and queue_item.item_id != item_id:
             raise ValueError(f"Queue item {queue_item.item_id} does not match requested item {item_id}")
-        changed = self._queries.session_queue.guarded_transition(item_id, status, expected_statuses, device=device)
+        changed = self._queries.session_queue.guarded_transition(
+            item_id,
+            status,
+            expected_statuses,
+            device=device,
+            error_type=error_type,
+            error_message=error_message,
+            error_traceback=error_traceback,
+            require_unstarted=require_unstarted,
+        )
         if changed is None:
             return None
         if queue_item is None:
@@ -1296,6 +1314,11 @@ class SessionQueue(SessionQueueBase):
 
     def retry_items_by_id(self, queue_id: str, item_ids: list[int]) -> RetryItemsResult:
         """Retries the given queue items"""
+        from invokeai.app.invocations.remote_worker.worker_pool import (
+            RemoteWorkerConfigurationError,
+            validate_remote_worker_graph,
+        )
+
         max_queue_size = self.__invoker.services.configuration.max_queue_size
 
         def survey(q: Queries) -> list[tuple[int, str, ValueToInsertTuple]]:
@@ -1349,6 +1372,12 @@ class SessionQueue(SessionQueueBase):
                 root_graph = Graph.model_validate(
                     root_queue_item.session.graph.model_dump(mode="python", warnings=False), strict=False
                 )
+                try:
+                    validate_remote_worker_graph(root_graph)
+                except RemoteWorkerConfigurationError:
+                    # Do not clone a root whose dispatch configuration is no longer authorized.
+                    # Other eligible roots in the same bulk retry remain retryable.
+                    continue
                 cloned_session = GraphExecutionState(graph=root_graph)
                 retried_from_item_id = (
                     root_queue_item.retried_from_item_id

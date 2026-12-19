@@ -1,5 +1,6 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { system } from '@theme/system';
 import { createWorkbenchFocusController, FocusRegionProvider } from '@workbench/focusRegions';
 import { act, type ReactNode } from 'react';
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
 const shellMocks = vi.hoisted(() => ({
+  createRegion: vi.fn((_input: unknown) => ({ availableItems: [], placedItems: [] })),
   project: {
     floatingWidgets: {
       'image-map-instance': {
@@ -114,12 +116,12 @@ vi.mock('@workbench/widgetPlacementMeta', () => ({
   getWidgetPlacementProject: () => shellMocks.placementProject,
 }));
 vi.mock('@workbench/widgetRegionViewModel', () => ({
-  createWidgetRegionViewModelFromState: () => ({ availableItems: [], placedItems: [] }),
+  createWidgetRegionViewModelFromState: shellMocks.createRegion,
   getWidgetRegionItems: () => [],
 }));
 vi.mock('@workbench/widgetRegistry', () => ({
   getWidgetById: () => undefined,
-  getWidgetsForRegion: () => [],
+  getWidgetsForRegion: () => [{ manifest: { id: 'remote-workers' } }, { manifest: { id: 'gallery' } }],
   widgetRegistrationFailures: [],
 }));
 
@@ -142,6 +144,8 @@ let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
+  remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false });
+  shellMocks.createRegion.mockClear();
   for (const command of Object.values(shellMocks.widgets)) {
     command.mockClear();
   }
@@ -152,12 +156,47 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(() => root?.unmount());
+  remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false });
   host?.remove();
   host = null;
   root = null;
 });
 
 describe('WorkbenchShell rail focus', () => {
+  it('recomputes both rail projections when administrator availability changes', async () => {
+    const controller = createWorkbenchFocusController({
+      getProjectId: () => shellMocks.project.id,
+      isFloating: () => false,
+    });
+    const projectedIds = () =>
+      shellMocks.createRegion.mock.calls
+        .slice(-2)
+        .map(([input]) =>
+          (input as { widgets: { manifest: { id: string } }[] }).widgets.map((widget) => widget.manifest.id)
+        );
+    const before = JSON.stringify(shellMocks.placementProject);
+    await act(() => {
+      root?.render(
+        <ChakraProvider value={system}>
+          <FocusRegionProvider controller={controller}>
+            <WorkbenchShell />
+          </FocusRegionProvider>
+        </ChakraProvider>
+      );
+    });
+    expect(projectedIds()).toEqual([['gallery'], ['gallery']]);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'enabled', autoTransferEnabled: false }));
+    expect(projectedIds()).toEqual([
+      ['remote-workers', 'gallery'],
+      ['remote-workers', 'gallery'],
+    ]);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'disabled', autoTransferEnabled: false }));
+    expect(projectedIds()).toEqual([['gallery'], ['gallery']]);
+    expect(JSON.stringify(shellMocks.placementProject)).toBe(before);
+    expect(shellMocks.widgets.toggle).not.toHaveBeenCalled();
+    expect(shellMocks.widgets.closeFloating).not.toHaveBeenCalled();
+  });
+
   it('moves focus to a docked panel after selecting its rail tab while a floating window held focus', async () => {
     const controller = createWorkbenchFocusController({
       getProjectId: () => shellMocks.project.id,

@@ -84,6 +84,9 @@ def test_native_queue_cancellation_stops_worker_install(transfer_registry, monke
         def __exit__(self, *args):
             pass
 
+        def manifest(self, **kwargs):
+            return {"kind": "file", "name": "model"}
+
     class TempDirectoryServer(TempServer):
         def __init__(self, **kwargs):
             self.files = [SimpleNamespace(size=0)]
@@ -107,23 +110,18 @@ def test_native_queue_cancellation_stops_worker_install(transfer_registry, monke
         def list_models(self):
             return []
 
-        def install_model_from_url(self, *_args, **_kwargs):
+        def install_model_transfer(self, manifest):
+            assert manifest["kind"] == ("directory" if directory else "file")
             return {"id": 14, "status": "downloading"}
 
-        def install_directory_from_manifest(self, *_args, **_kwargs):
-            return {"id": 14, "status": "downloading"}
-
-        def get_directory_install_job(self, job_id):
-            return self.get_model_install_job(job_id)
-
-        def get_model_install_job(self, _):
+        def get_model_transfer_job(self, _):
             self.polls += 1
             if self.polls == 1:
                 queue_item.status = "canceled"
             return {"status": "cancelled" if self.deleted else "downloading"}
 
-        def _request(self, method, path):
-            self.deleted.append((method, path))
+        def cancel_model_transfer(self, job_id):
+            self.deleted.append(("DELETE", f"/api/v1/remote_workers/diffusers/install/{job_id}"))
 
     client = Client()
     with pytest.raises(nodes.RemoteModelTransferCancelled):
@@ -137,7 +135,7 @@ def test_native_queue_cancellation_stops_worker_install(transfer_registry, monke
             timeout_seconds=60,
         )
 
-    path = "/api/v1/remote_workers/diffusers/install/14" if directory else "/api/v2/models/install/14"
+    path = "/api/v1/remote_workers/diffusers/install/14"
     assert client.deleted == [("DELETE", path)]
     assert events.call_args.kwargs["phase"] == "cancelled"
     assert events.call_count >= 2
@@ -192,8 +190,8 @@ def test_transfer_failure_redacts_token(transfer_registry, monkeypatch, tmp_path
     monkeypatch.setattr(nodes, "TemporaryModelServer", Server)
     monkeypatch.setattr(nodes, "TemporaryDirectoryModelServer", DirectoryServer)
     client = Mock(config=SimpleNamespace(base_url="http://worker"))
-    install = client.install_directory_from_manifest if directory else client.install_model_from_url
-    poll = client.get_directory_install_job if directory else client.get_model_install_job
+    install = client.install_model_transfer
+    poll = client.get_model_transfer_job
     if stage == "enqueue":
         install.side_effect = nodes.RemoteInvokeError(detail)
     else:
@@ -227,8 +225,8 @@ def test_transfer_failure_redacts_token(transfer_registry, monkeypatch, tmp_path
 
 def test_receiver_install_error_redacts_token(monkeypatch, tmp_path):
     job_id = 12
-    token = "secret-transfer-token"
-    base_url = f"http://primary/{token}"
+    token = "A" * 43
+    base_url = f"http://primary:49152/{token}"
     monkeypatch.setattr(receiver, "_JOBS", {job_id: {"status": "waiting"}})
     monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {job_id: threading.Event()})
     monkeypatch.setattr(receiver, "_ACTIVE_HASHES", {"hash": job_id})
@@ -238,7 +236,16 @@ def test_receiver_install_error_redacts_token(monkeypatch, tmp_path):
         Mock(side_effect=RuntimeError(f"HTTP 403 for {base_url}/model_index.json")),
     )
     services = SimpleNamespace(
-        configuration=SimpleNamespace(models_path=tmp_path, allow_private_download_urls=True), logger=Mock()
+        configuration=SimpleNamespace(
+            models_path=tmp_path,
+            allow_private_download_urls=False,
+            remote_worker_auto_transfer_enabled=True,
+            remote_workers_enabled=True,
+            remote_worker_allowed_transfer_hosts=["primary"],
+            remote_worker_hostname_addresses={"primary": ["192.168.1.100"]},
+            remote_worker_security_mode="restricted",
+        ),
+        logger=Mock(),
     )
     files = [receiver.DirectoryFile("model_index.json", 1, "hash")]
 
@@ -301,9 +308,30 @@ def test_receiver_refuses_to_reuse_cancelling_install(monkeypatch):
     event = threading.Event()
     event.set()
     monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {12: event})
-    monkeypatch.setattr(receiver, "_validated_manifest", lambda _: ("http://worker/token", "model", "hash", [], 1))
+    monkeypatch.setattr(
+        receiver, "_validated_manifest", lambda _: ("http://worker:49152/" + "A" * 43, "model", "hash", [], 1)
+    )
     with pytest.raises(ValueError, match="cancellation is still being cleaned up"):
         receiver.start_directory_install(
             {},
-            SimpleNamespace(configuration=SimpleNamespace(allow_private_download_urls=True)),
+            SimpleNamespace(
+                configuration=SimpleNamespace(
+                    allow_private_download_urls=False,
+                    remote_worker_auto_transfer_enabled=True,
+                    remote_workers_enabled=True,
+                    remote_worker_allowed_transfer_hosts=["worker"],
+                    remote_worker_hostname_addresses={"worker": ["192.168.1.101"]},
+                    remote_worker_security_mode="restricted",
+                )
+            ),
         )
+
+
+@pytest.fixture(autouse=True)
+def _enable_automatic_transfer_for_existing_outbound_tests(monkeypatch):
+    from invokeai.app.services.config import config_default
+
+    config = config_default.DefaultInvokeAIAppConfig(
+        remote_workers_enabled=True, remote_worker_auto_transfer_enabled=True
+    )
+    monkeypatch.setattr(config_default, "get_config", lambda: config)
