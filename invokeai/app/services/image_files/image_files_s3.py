@@ -161,20 +161,16 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         pass
 
     @property
-    def image_root(self) -> Path:
-        """Synthetic ``s3://`` root for full-size images (identification only).
+    def supports_local_paths(self) -> bool:
+        return False
 
-        There is no local filesystem root for this backend; this mirrors the
-        prefix used by :meth:`get_path` so callers that reason about the root
-        (e.g. directory cleanup in the image-move service) get a consistent,
-        non-filesystem URI rather than a real path.
-        """
-        return Path(f"s3://{self._bucket}/{_IMAGES_PREFIX.rstrip('/')}")
+    @property
+    def image_root(self) -> Path:
+        raise NotImplementedError("Object storage has no local image folder; check `supports_local_paths` first.")
 
     @property
     def thumbnail_root(self) -> Path:
-        """Synthetic ``s3://`` root for thumbnails (identification only). See :meth:`image_root`."""
-        return Path(f"s3://{self._bucket}/{_THUMBNAILS_PREFIX.rstrip('/')}")
+        raise NotImplementedError("Object storage has no local thumbnail folder; check `supports_local_paths` first.")
 
     def is_storage_available(self) -> bool:
         """Always True: a bucket has no folders to unmount, so a missing object is reported as missing."""

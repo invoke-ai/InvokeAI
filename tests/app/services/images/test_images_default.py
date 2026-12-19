@@ -425,6 +425,21 @@ class TestCreateSubfolderForwarding:
         file_save.assert_called_once()
         assert file_save.call_args.kwargs["image_subfolder"] == expected_subfolder
 
+    def test_create_stays_flat_when_storage_cannot_move_files(self, image_service: ImageService):
+        invoker = image_service._ImageService__invoker  # type: ignore
+        invoker.services.configuration.image_subfolder_strategy = "hash"
+        invoker.services.image_files.supports_moves = False
+        invoker.services.image_records.get.return_value = _make_record(image_subfolder="")
+
+        image_service.create(
+            image=Image.new("RGB", (64, 64)),
+            image_origin=ResourceOrigin.INTERNAL,
+            image_category=ImageCategory.GENERAL,
+        )
+
+        assert invoker.services.image_records.save.call_args.kwargs["image_subfolder"] == ""
+        assert invoker.services.image_files.save.call_args.kwargs["image_subfolder"] == ""
+
     def test_create_date_strategy_produces_date_subfolder(self, image_service: ImageService):
         invoker = image_service._ImageService__invoker  # type: ignore
         invoker.services.configuration.image_subfolder_strategy = "date"

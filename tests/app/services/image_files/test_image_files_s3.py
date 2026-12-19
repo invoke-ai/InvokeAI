@@ -277,14 +277,17 @@ def test_get_content_length_missing_raises_image_file_not_found() -> None:
         storage.get_content_length("missing.png")
 
 
-def test_rebased_storage_interface_methods_are_supported() -> None:
+def test_capabilities_report_no_local_paths_or_moves() -> None:
     storage, _ = _make_storage()
 
-    assert "test-bucket" in str(storage.image_root)
-    assert "images" in str(storage.image_root)
-    assert "test-bucket" in str(storage.thumbnail_root)
-    assert "thumbnails" in str(storage.thumbnail_root)
-    storage.evict_cache_paths([storage.image_root])
+    assert storage.supports_local_paths is False
+    assert storage.supports_moves is False
+    assert storage.get_local_path("img.png") is None
+    with pytest.raises(NotImplementedError):
+        _ = storage.image_root
+    with pytest.raises(NotImplementedError):
+        _ = storage.thumbnail_root
+    storage.evict_cache_paths([])
 
 
 def test_pil_compress_level_is_passed_to_image_save() -> None:

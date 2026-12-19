@@ -52,6 +52,16 @@ class ImageFileStorageBase(ABC):
         """Evicts any cached image objects for the provided paths."""
         pass
 
+    @property
+    def supports_local_paths(self) -> bool:
+        """Whether `get_path()`, `image_root` and `thumbnail_root` name real local files and folders."""
+        return True
+
+    @property
+    def supports_moves(self) -> bool:
+        """Whether existing files can be reorganized between subfolders (image moves, subfolder strategies)."""
+        return self.supports_local_paths
+
     def is_storage_available(self) -> bool:
         """Whether the storage location itself is reachable, so a missing file reads as missing.
 

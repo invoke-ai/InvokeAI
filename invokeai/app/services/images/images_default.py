@@ -109,19 +109,15 @@ class ImageService(ImageServiceABC):
 
         image_name = self.__invoker.services.names.create_image_name()
 
-        # Compute subfolder based on configured strategy. The S3 backend has no
-        # real directory structure and cannot reorganize existing objects (the
-        # move service is filesystem-only and disabled for S3), so switching
-        # strategies would strand old images. Force flat storage there instead.
-        config = self.__invoker.services.configuration
+        # A backend that cannot move files keeps every image flat, so a later strategy change never strands old ones.
         stated_created_at = resolve_created_at(created_at, is_intermediate)
-        if config.storage_backend == "s3":
-            image_subfolder = ""
-        else:
-            strategy = create_subfolder_strategy(config.image_subfolder_strategy)
+        if self.__invoker.services.image_files.supports_moves:
+            strategy = create_subfolder_strategy(self.__invoker.services.configuration.image_subfolder_strategy)
             image_subfolder = strategy.get_subfolder(
                 image_name, image_category, is_intermediate or False, created_at=stated_created_at
             )
+        else:
+            image_subfolder = ""
 
         (width, height) = image.size
 

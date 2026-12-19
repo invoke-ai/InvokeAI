@@ -176,25 +176,19 @@ class ApiDependencies:
         events = FastAPIEventService(event_handler_id, loop=loop)
         bulk_download = BulkDownloadService()
         image_records = ImageRecordStorage(database)
-        # The image-move / subfolder-reorganize service is filesystem-only
-        # (os.replace, fsync, empty-dir cleanup) and has no meaning for object
-        # storage, so it is not created for the S3 backend. The image_moves API
-        # then reports unavailable (503) and subfoldering is forced flat at write
-        # time (see ImageService._create_and_store), so nothing ever needs moving.
-        image_moves: "ImageMoveService | None"
-        if config.storage_backend == "s3":
-            image_moves = None
-        else:
-            image_moves = ImageMoveService(database, image_files=image_files, config=configuration, logger=logger)
+        # Moves and gallery maintenance need a local filesystem; their routes answer 503 when they are not created.
+        image_moves: "ImageMoveService | None" = (
+            ImageMoveService(database, image_files=image_files, config=configuration, logger=logger)
+            if image_files.supports_moves
+            else None
+        )
         images = ImageService()
         video_records = VideoRecordStorage(database)
         videos = VideoService()
         board_video_records = BoardVideoRecordStorage(database)
         gallery = GalleryService(database)
-        # Gallery maintenance compares records against files with filesystem stat() calls, so on S3
-        # every image would look missing. Its API reports unavailable (503) when it is not created.
         gallery_maintenance: "GalleryMaintenanceService | None" = (
-            None if config.storage_backend == "s3" else GalleryMaintenanceService()
+            GalleryMaintenanceService() if image_files.supports_local_paths else None
         )
         invocation_cache = MemoryInvocationCache(max_cache_size=config.node_cache_size)
         tensors = ObjectSerializerForwardCache(

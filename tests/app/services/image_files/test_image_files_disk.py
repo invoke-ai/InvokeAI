@@ -93,6 +93,11 @@ def disk_storage(tmp_path: Path) -> DiskImageFileStorage:
     return storage
 
 
+def test_disk_storage_supports_local_paths_and_moves(disk_storage: DiskImageFileStorage):
+    assert disk_storage.supports_local_paths is True
+    assert disk_storage.supports_moves is True
+
+
 def test_saved_image_is_cached_independently_of_the_callers_object(disk_storage: DiskImageFileStorage):
     """A node that keeps drawing on its canvas after saving must not rewrite what the next read returns."""
     canvas = Image.new("RGB", (8, 8), (10, 20, 30))
