@@ -34,6 +34,14 @@ _META_INVOKEAI_METADATA = "invokeai-metadata"
 _META_INVOKEAI_WORKFLOW = "invokeai-workflow"
 _META_INVOKEAI_GRAPH = "invokeai-graph"
 _META_INVOKEAI_RESOLVED_INPUTS = "invokeai-resolved-inputs"
+# Lists the text fields held only in the PNG ("-" for none), so a field that is absent costs no download.
+_META_PNG_ONLY = "invokeai-png-only"
+_TEXT_FIELDS = (
+    ("invokeai_metadata", _META_INVOKEAI_METADATA),
+    ("invokeai_workflow", _META_INVOKEAI_WORKFLOW),
+    ("invokeai_graph", _META_INVOKEAI_GRAPH),
+    ("invokeai_resolved_inputs", _META_INVOKEAI_RESOLVED_INPUTS),
+)
 
 # S3 user-metadata is capped by providers (AWS: ~2 KB total across all keys and
 # values). Budget under 2048 so key names and per-header overhead still fit beneath
@@ -399,12 +407,10 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
             # back from the PNG by `_get_text_metadata`, so nothing is lost. We
             # deliberately do not mutate `image.info`, which would clobber
             # existing fields such as the ICC profile.
-            remaining = _MAX_S3_METADATA_BYTES
-            for png_key, s3_key, value in (
-                ("invokeai_metadata", _META_INVOKEAI_METADATA, metadata),
-                ("invokeai_workflow", _META_INVOKEAI_WORKFLOW, workflow),
-                ("invokeai_graph", _META_INVOKEAI_GRAPH, graph),
-                ("invokeai_resolved_inputs", _META_INVOKEAI_RESOLVED_INPUTS, resolved_inputs),
+            png_only: list[str] = []
+            remaining = _MAX_S3_METADATA_BYTES - len(_META_PNG_ONLY) - len(",".join(k for _, k in _TEXT_FIELDS))
+            for (png_key, s3_key), value in zip(
+                _TEXT_FIELDS, (metadata, workflow, graph, resolved_inputs), strict=True
             ):
                 if value is None:
                     continue
@@ -414,6 +420,9 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
                 if cost <= remaining:
                     obj_metadata[s3_key] = encoded
                     remaining -= cost
+                else:
+                    png_only.append(s3_key)
+            obj_metadata[_META_PNG_ONLY] = ",".join(png_only) or "-"
 
             # ``with`` closes the buffer even if save/upload raises.
             with io.BytesIO() as png_buffer:
@@ -425,10 +434,7 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
                 )
                 png_buffer.seek(0)
                 # Create-only, so rollback can never delete a pre-existing object after a same-name save.
-                put_kwargs: dict[str, Any] = {"ContentType": "image/png"}
-                if obj_metadata:
-                    put_kwargs["Metadata"] = obj_metadata
-                self._put_create_only(key, png_buffer, **put_kwargs)
+                self._put_create_only(key, png_buffer, ContentType="image/png", Metadata=obj_metadata)
                 uploaded_keys.append(key)
 
             thumbnail_image = make_thumbnail(image, thumbnail_size)
@@ -547,6 +553,9 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         value = meta.get(s3_meta_key)
         if isinstance(value, str) and value:
             return _decode_meta(value)
+        png_only = meta.get(_META_PNG_ONLY)
+        if isinstance(png_only, str) and s3_meta_key not in png_only.split(","):
+            return None
 
         image = self.get(image_name, image_subfolder=image_subfolder)
         png_value = image.info.get(png_info_key, None)

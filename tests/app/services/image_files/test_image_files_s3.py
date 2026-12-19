@@ -644,3 +644,25 @@ def test_metadata_value_larger_than_the_cap_is_kept_in_the_png_only() -> None:
 
     assert "invokeai-workflow" not in fake.store["images/huge.png"]["Metadata"]
     assert storage.get_workflow("huge.png") == workflow
+
+
+def test_absent_text_field_costs_no_download() -> None:
+    storage, fake = _make_storage()
+    storage.save(_solid_png(), "plain.png", metadata="{}")
+    fake.get_object = MagicMock(side_effect=AssertionError("absent fields must not download the image"))  # type: ignore[method-assign]
+
+    assert fake.store["images/plain.png"]["Metadata"]["invokeai-png-only"] == "-"
+    assert storage.get_workflow("plain.png") is None
+    assert storage.get_graph("plain.png") is None
+    assert storage.get_resolved_inputs("plain.png") is None
+
+
+def test_png_only_marker_lists_oversized_fields() -> None:
+    storage, fake = _make_storage()
+    storage.save(_solid_png(), "big.png", workflow="w" * 5000, graph="small")
+
+    assert fake.store["images/big.png"]["Metadata"]["invokeai-png-only"] == "invokeai-workflow"
+    assert storage.get_workflow("big.png") == "w" * 5000
+    assert storage.get_graph("big.png") == "small"
+    fake.get_object = MagicMock(side_effect=AssertionError("absent fields must not download the image"))  # type: ignore[method-assign]
+    assert storage.get_resolved_inputs("big.png") is None
