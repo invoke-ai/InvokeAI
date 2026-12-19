@@ -1,7 +1,7 @@
 ---
 title: Generate पैनल संदर्भ
 description: Generate पैनल का हर सेक्शन विस्तार से — size, render सेटिंग्स, negative prompts, advanced विकल्प, डिफ़ॉल्ट पर रीसेट करना, concepts, reference इमेज और prompt टूल्स।
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-13
 sidebar:
   order: 1
 ---
@@ -73,7 +73,7 @@ Models अपने इष्टतम size के आसपास सबसे 
 कुछ families, Render सेक्शन में अपने controls जोड़ती हैं:
 
 * **DyPE** (FLUX.1) — 1024px training resolution से बड़े sizes के लिए position extrapolation। **Auto** इसे 1536px से ऊपर चालू करता है, **Area** इमेज क्षेत्र के अनुसार, और **4K optimized** एक तय tuning है; **Manual**, **scale (λs)** और **exponent (λt)** दिखाता है।
-* **Shift** (Z-Image, Qwen Image) — sampling schedule के timestep shift के लिए override, 0.1 से 10 तक। Auto पर छोड़ने पर, model इसे इमेज size से निकालता है; Qwen Image के Lightning LoRAs को `3` के लिए train किया गया है।
+* **Shift** (Z-Image, Qwen Image) — sampling schedule के timestep shift के लिए override, 0.1 से 10 तक। Auto पर छोड़ने पर, model इसे इमेज size से निकालता है; Qwen Image के Lightning LoRAs को `3` के लिए train किया गया है। SenseNova में 0.1 से 10 तक संख्यात्मक Shift होता है, जिसका डिफ़ॉल्ट 3.0 है; स्वचालित विकल्प नहीं है।
 * **Seed variance** (Krea-2, Z-Image) — prompt conditioning में हल्का बदलाव करता है ताकि पास-पास के seeds ज़्यादा विविध इमेज दें; **Variance strength** और **Randomized channels** तय करते हैं कि कितना।
 * **Conditioning rebalance** (Krea-2) — देखें [Krea-2](/users-guide/models/local-models/krea-2/)।
 * **Prompt upsampler** (FLUX.3) — हर जनरेशन से पहले prompt को एक विस्तृत caption में दोबारा लिखता है, reference इमेज और Regional Guidance boxes को पढ़ते हुए; देखें [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation)।

@@ -1,0 +1,75 @@
+---
+title: SenseNova
+description: Generate images with the native SenseNova-U1.6-8B-MoT model.
+lastUpdated: 2026-12-13
+sidebar:
+  order: 9.5
+---
+
+SenseNova-U1.6-8B-MoT is a native multimodal model based on the
+NEO-unify architecture. It generates images directly in RGB without
+a separate VAE or text encoder.
+
+InvokeAI supports text-to-image generation with the original BF16 model.
+
+## Installation
+
+Install **SenseNova-U1.6-8B-MoT (BF16)** from Starter Models in the
+Model Manager, or install the original model repository:
+
+[SenseNova-U1.6-8B-MoT](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT)
+
+The model is self-contained. Keep its configuration, tokenizer,
+weight index and all eight safetensors shards together when
+installing a local folder.
+
+InvokeAI classifies the folder as Diffusers format, although it uses
+the original NEO-unify layout rather than a Diffusers pipeline.
+
+## Generation settings
+
+Select the model in Generate and enter a positive prompt.
+
+| Setting | Default |
+|---|---|
+| Width × height | 1024 × 1024 |
+| Steps | 50 |
+| CFG | 4.0 |
+| Shift | 3.0 |
+
+Shift adjusts the flow-matching timestep schedule, from 0.1 to 10.
+The default is 3.0; SenseNova does not offer automatic Shift.
+
+Image dimensions must be positive multiples of 32, with a maximum
+total area of 16,777,216 pixels. InvokeAI defaults to 1024 × 1024
+as a conservative starting size.
+
+Smaller resolutions can also be generated. Larger resolutions require
+more working memory; the pixel limit does not guarantee that a
+resolution will fit on your hardware.
+
+SenseNova generates its initial noise on the execution device. The same seed is not guaranteed to reproduce identical images across different devices or accelerator backends.
+
+## Hardware requirements
+
+The model authors recommend 24 GB of VRAM and 64 GB of system RAM
+for their balanced loading configuration. Allow approximately 35 GB
+of disk space for the original BF16 checkpoint.
+
+InvokeAI supports partial model loading, so the entire model does
+not need to fit in GPU memory. Generation has been tested on NVIDIA
+CUDA with 24 GB of VRAM. Lower-memory configurations and other
+accelerator backends have not been validated.
+
+## Limitations
+
+Only the original sharded BF16 model is supported. Single-file
+conversions, quantized checkpoints (including FP8, INT8-ConvRot
+and GGUF), and FP8 Storage are not supported.
+
+Negative prompts, image-to-image generation, image editing, inpainting,
+reference images, LoRAs and ControlNets are not supported.
+
+## License
+
+Apache 2.0. See the model repository for details.

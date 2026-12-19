@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "values": {
+        "k_single": 431156,
+        "b_single": 270532608,
+        "k_cfg": 693863,
+        "b_cfg": 190840832
+      },
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Separate upper-envelope fits for CFG 1 and serial CFG, including the standard shipped margin. Not yet measured on other GPUs or platforms."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 512,
+        "height": 512,
+        "positive_tokens": 261,
+        "unconditional_tokens": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 469762048,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 1.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 768,
+        "height": 768,
+        "positive_tokens": 261,
+        "unconditional_tokens": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 562036736,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 1.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 261,
+        "unconditional_tokens": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 746586112,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 1.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1376,
+        "height": 768,
+        "positive_tokens": 261,
+        "unconditional_tokens": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 744488960,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 1.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1536,
+        "height": 1536,
+        "positive_tokens": 261,
+        "unconditional_tokens": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1310720000,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 1.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 2048,
+        "height": 2048,
+        "positive_tokens": 261,
+        "unconditional_tokens": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2019557376,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 1.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 512,
+        "height": 512,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 528482304,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 4.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 768,
+        "height": 768,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 666894336,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 4.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1035993088,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 4.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1376,
+        "height": 768,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1033895936,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 4.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1536,
+        "height": 1536,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1753219072,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 4.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 2048,
+        "height": 2048,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 3001024512,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention policy, CFG 4.",
+      "in_fit": true
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 571,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1128267776,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Default attention, CFG 4, held-out long-prompt check.",
+      "in_fit": false
+    },
+    {
+      "estimator": "denoise.sensenova",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 261,
+        "unconditional_tokens": 9,
+        "score_matrix_bytes": 898266400
+      },
+      "measured_bytes": 1275068416,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2026-12-12, Windows, RTX 5090 Laptop GPU, PyTorch 2.13.0+cu130, SenseNova-U1.6-8B-MoT BF16, actual checkpoint with InvokeAI partial loading, approximately 4 GiB resident weights, 8 denoising steps, fresh process per point, maximum cold/warm demand using InvokeAI's measurement framework (windows-d3dkmt). Math attention preferred, CFG 4. Score-matrix feature derived from the shared SDPA conservative square-matrix allowance.",
+      "in_fit": false
+    }
+  ]
+}

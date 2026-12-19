@@ -348,6 +348,15 @@ describe('record rows of newer keys', () => {
     );
   });
 
+  it('shows the SenseNova timestep shift when recorded', () => {
+    const entries = parsePreviewMetadata({ sensenova_timestep_shift: 3 }, image);
+
+    expect(entries.find((entry) => entry.key === 'sensenova_timestep_shift')).toMatchObject({
+      label: 'SenseNova timestep shift',
+      value: '3',
+    });
+  });
+
   it('labels the VAE precision as the requested one, since the backend can decode in fp32 regardless', () => {
     const entries = parsePreviewMetadata({ vae_precision: 'fp16' }, image);
 

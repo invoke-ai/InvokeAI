@@ -563,6 +563,42 @@ describe('compileCanvasGraph', () => {
       );
     });
 
+    it('records the SenseNova bbox dimensions instead of its processing dimensions', () => {
+      const model: MainModelConfig = {
+        base: 'sensenova',
+        format: 'diffusers',
+        key: 'sensenova',
+        name: 'SenseNova',
+        type: 'main',
+      };
+      const { backendGraph } = compile(model, 'txt2img', {
+        bbox: { height: 512, width: 512, x: 0, y: 0 },
+        scaling: { height: 1024, method: 'manual', width: 1024 },
+      });
+
+      expect(backendGraph.nodes.denoise_latents).toMatchObject({
+        height: 1024,
+        width: 1024,
+      });
+      expect(backendGraph.nodes.canvas_output).toMatchObject({
+        height: 512,
+        type: 'img_resize',
+        width: 512,
+      });
+
+      const metadata = getNodeByType(backendGraph, 'core_metadata');
+
+      expect(metadata).toMatchObject({
+        height: 512,
+        width: 512,
+        generation_mode: 'sensenova_txt2img',
+      });
+      expect(getEdge(backendGraph, 'canvas_output', 'metadata')?.source).toEqual({
+        field: 'metadata',
+        node_id: metadata?.id,
+      });
+    });
+
     it('processes at the manual size and restores the bbox footprint', () => {
       const { backendGraph } = compile(flux2Model, 'img2img', {
         bbox: { height: 512, width: 512, x: 0, y: 0 },

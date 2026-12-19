@@ -309,6 +309,7 @@ DEFAULT_SETTINGS_MATRIX: list[tuple[str, BaseModelType, AnyVariant | None, str |
         "anima-turbo-v1.1-Q8_0",
         {"scheduler": "euler", "steps": 10, "cfg_scale": 1.0, **_SQUARE_1024},
     ),
+    ("sensenova", BaseModelType.SenseNova, None, None, {"steps": 50, "cfg_scale": 4.0, **_SQUARE_1024}),
     (
         "moss-image",
         BaseModelType.MossImage,

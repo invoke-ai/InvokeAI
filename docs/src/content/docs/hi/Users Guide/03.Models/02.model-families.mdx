@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट और Families
 description: InvokeAI द्वारा सपोर्ट किए जाने वाले models का परिचय — checkpoint, Diffusers और quantized फ़ॉर्मैट, model बनाने वाले components, और model families तथा उनके लाइसेंस।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-12
 sidebar:
   order: 2
 ---
@@ -128,6 +128,7 @@ families लंबे prompts का ज़्यादा सटीकता �
 | **Ideogram 4** | इमेज | Structured prompts जो बताए गए तत्वों को इमेज के हिस्सों में रखते हैं। | गैर-व्यावसायिक | [Ideogram 4](/users-guide/models/local-models/ideogram4/)  |
 | **MOSS-Image** | इमेज | OpenMOSS का 5B model, Base और SFT variants में, Qwen3.5 9B text encoder के साथ। चीनी और अंग्रेज़ी text render करता है, JSON layout prompts पढ़ता है, और LoRAs लेता है। | Apache 2.0 | [MOSS-Image](/users-guide/models/local-models/moss-image/)  |
 | **MiniMax-H3-Image** | इमेज | 16 तक reference इमेज से edit करता है और text से इमेज बनाता है। 33B model, जो 6 तय steps के लिए distill किया गया है, CFG और negative prompt के बिना। | Community, EU, UK, दक्षिण कोरिया और USA में लाइसेंस नहीं | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/)  |
+| **SenseNova** | छवियाँ | अलग VAE या टेक्स्ट एनकोडर के बिना सीधे RGB में मूल टेक्स्ट-से-छवि निर्माण। | Apache 2.0 | [SenseNova](/users-guide/models/local-models/sensenova/) |
 | **Anima** | इमेज | छोटा 2B एनीमे-केंद्रित model, inpainting और sketch guidance के लिए ControlNet-LLLite adapters के साथ। | गैर-व्यावसायिक | [Anima](/users-guide/models/local-models/anima/)  |
 | **Wan 2.2** | वीडियो, इमेज | Text-to-video और image-to-video, first/last-frame interpolation सहित। एकल इमेज भी जनरेट कर सकता है। | Apache 2.0 | [Wan 2.2](/users-guide/video-generation/wan-22/)  |
 | **LTX-2** | Audio के साथ वीडियो | सिंक्रोनाइज़्ड साउंडट्रैक के साथ वीडियो, audio-to-video और video-to-audio, keyframes और extension। | Community, $10M से कम राजस्व पर मुफ़्त | [LTX-2](/users-guide/video-generation/ltx-2/)  |

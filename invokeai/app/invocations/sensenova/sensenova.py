@@ -1,0 +1,379 @@
+"""Native SenseNova text-to-image workflow invocations."""
+
+import torch
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from invokeai.app.invocations.baseinvocation import (
+    BaseInvocation,
+    BaseInvocationOutput,
+    Classification,
+    invocation,
+    invocation_output,
+)
+from invokeai.app.invocations.fields import (
+    FieldDescriptions,
+    Input,
+    InputField,
+    LatentsField,
+    OutputField,
+    WithBoard,
+    WithMetadata,
+)
+from invokeai.app.invocations.metadata import (
+    LatentsMetaOutput,
+    build_denoise_metadata,
+)
+from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
+from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+from invokeai.backend.sensenova.sampling import (
+    MAX_TIMESTEP_SHIFT,
+    MIN_TIMESTEP_SHIFT,
+    denoise,
+    tokenize_prompt,
+    validate_image_size,
+    validate_vision_image_size,
+)
+from invokeai.backend.sensenova.working_memory import (
+    estimate_sensenova_working_memory,
+    estimate_working_memory_bytes,
+    supports_calibrated_working_memory,
+)
+from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
+    ConditioningFieldData,
+    SenseNovaConditioningInfo,
+)
+from invokeai.backend.stable_diffusion.extensions.preview import PipelineIntermediateState
+
+
+class SenseNovaConditioningField(BaseModel):
+    """Tokenized SenseNova prompt and the model it was prepared for."""
+
+    conditioning_name: str = Field(description="Saved prompt conditioning.")
+    model: ModelIdentifierField = Field(description="Model used for tokenization.")
+    prompt: str = Field(description="Original positive prompt.")
+
+
+@invocation_output("sensenova_model_loader_output")
+class SenseNovaModelLoaderOutput(BaseInvocationOutput):
+    """Unified SenseNova model identifier."""
+
+    model: ModelIdentifierField = OutputField(description="SenseNova main model.")
+
+
+@invocation(
+    "sensenova_model_loader",
+    title="Main Model - SenseNova",
+    tags=["model", "sensenova"],
+    category="model",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class SenseNovaModelLoaderInvocation(BaseInvocation):
+    """Select a native SenseNova model and its embedded tokenizer."""
+
+    model: ModelIdentifierField = InputField(
+        description="SenseNova main model.",
+        input=Input.Direct,
+        ui_model_base=BaseModelType.SenseNova,
+        ui_model_type=ModelType.Main,
+    )
+
+    def invoke(self, context: InvocationContext) -> SenseNovaModelLoaderOutput:
+        config = context.models.get_config(self.model)
+
+        if config.base != BaseModelType.SenseNova or config.type != ModelType.Main:
+            raise ValueError("Select a SenseNova main model.")
+
+        return SenseNovaModelLoaderOutput(
+            model=ModelIdentifierField.from_config(config),
+        )
+
+
+@invocation_output("sensenova_conditioning_output")
+class SenseNovaConditioningOutput(BaseInvocationOutput):
+    """SenseNova prompt conditioning output."""
+
+    conditioning: SenseNovaConditioningField = OutputField(description=FieldDescriptions.cond)
+
+
+@invocation(
+    "sensenova_prompt",
+    title="Prompt - SenseNova",
+    tags=["prompt", "conditioning", "sensenova"],
+    category="conditioning",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class SenseNovaPromptInvocation(BaseInvocation):
+    """Tokenize the positive and empty unconditional prompt prefixes."""
+
+    model: ModelIdentifierField = InputField(
+        description="SenseNova main model.",
+        input=Input.Connection,
+    )
+
+    prompt: str = InputField(
+        default="",
+        description="Positive image generation prompt.",
+    )
+
+    def invoke(self, context: InvocationContext) -> SenseNovaConditioningOutput:
+        config = context.models.get_config(self.model)
+
+        if config.base != BaseModelType.SenseNova or config.type != ModelType.Main:
+            raise ValueError("Select a SenseNova main model.")
+
+        identifier = ModelIdentifierField.from_config(config)
+
+        tokenizer_handle = context.models.load(identifier, SubModelType.Tokenizer)
+
+        with tokenizer_handle.model_in_ram() as tokenizer:
+            template = tokenizer.init_kwargs["sensenova_template"]
+            conditioning = tokenize_prompt(tokenizer, self.prompt, template)
+
+        name = context.conditioning.save(ConditioningFieldData(conditionings=[conditioning]))
+
+        return SenseNovaConditioningOutput(
+            conditioning=SenseNovaConditioningField(
+                conditioning_name=name,
+                model=identifier,
+                prompt=self.prompt,
+            )
+        )
+
+
+@invocation(
+    "sensenova_denoise",
+    title="Denoise - SenseNova",
+    tags=["image", "denoise", "sensenova"],
+    category="image",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
+    """Generate normalized RGB pixels with native Euler flow matching."""
+
+    model: ModelIdentifierField = InputField(
+        description="SenseNova main model.",
+        input=Input.Connection,
+    )
+
+    conditioning: SenseNovaConditioningField = InputField(
+        description=FieldDescriptions.positive_cond,
+        input=Input.Connection,
+    )
+
+    width: int = InputField(
+        default=1024,
+        gt=0,
+        multiple_of=32,
+        description="Image width in pixels.",
+    )
+
+    height: int = InputField(
+        default=1024,
+        gt=0,
+        multiple_of=32,
+        description="Image height in pixels.",
+    )
+
+    steps: int = InputField(
+        default=50,
+        gt=0,
+        description=FieldDescriptions.steps,
+    )
+
+    cfg_scale: float = InputField(
+        default=4.0,
+        ge=1.0,
+        allow_inf_nan=False,
+        description=FieldDescriptions.cfg_scale,
+    )
+
+    seed: int = InputField(
+        default=0,
+        ge=0,
+        le=4294967295,
+        description="Random seed.",
+    )
+
+    timestep_shift: float = InputField(
+        default=3.0,
+        ge=MIN_TIMESTEP_SHIFT,
+        le=MAX_TIMESTEP_SHIFT,
+        allow_inf_nan=False,
+        description="Shift applied to the native Euler time schedule.",
+    )
+
+    @torch.no_grad()
+    def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
+        validate_image_size(self.width, self.height)
+
+        config = context.models.get_config(self.model)
+
+        if config.base != BaseModelType.SenseNova or config.type != ModelType.Main:
+            raise ValueError("Select a SenseNova main model.")
+
+        identifier = ModelIdentifierField.from_config(config)
+
+        if self.conditioning.model.key != identifier.key or self.conditioning.model.hash != identifier.hash:
+            raise ValueError("SenseNova conditioning must be prepared with the same model.")
+
+        data = context.conditioning.load(self.conditioning.conditioning_name)
+
+        if len(data.conditionings) != 1 or not isinstance(data.conditionings[0], SenseNovaConditioningInfo):
+            raise ValueError("Expected SenseNova prompt conditioning.")
+
+        conditioning = data.conditionings[0]
+
+        def check_cancel() -> None:
+            if context.util.is_canceled():
+                raise CanceledException
+
+        def on_step(step: int, image: torch.Tensor) -> None:
+            context.util.sd_step_callback(
+                PipelineIntermediateState(
+                    step=step,
+                    total_steps=self.steps,
+                    order=1,
+                    timestep=self.steps - step,
+                    latents=image,
+                ),
+                BaseModelType.SenseNova,
+            )
+
+        check_cancel()
+
+        handle = context.models.load(identifier)
+        model = handle.model
+
+        if not isinstance(model, NEOChatModel):
+            raise ValueError("Expected a SenseNova NEO-unify model.")
+
+        validate_vision_image_size(model, self.width, self.height)
+
+        device = handle.compute_device
+        positive_tokens = conditioning.positive_input_ids.shape[1]
+        unconditional_tokens = conditioning.unconditional_input_ids.shape[1] if self.cfg_scale > 1 else 0
+
+        working_memory = None
+        working_mem_bytes = None
+
+        if supports_calibrated_working_memory(
+            model,
+            width=self.width,
+            height=self.height,
+            positive_tokens=positive_tokens,
+            unconditional_tokens=unconditional_tokens,
+            device=device,
+        ):
+            working_memory = estimate_sensenova_working_memory(
+                model,
+                width=self.width,
+                height=self.height,
+                positive_tokens=positive_tokens,
+                unconditional_tokens=unconditional_tokens,
+                device=device,
+            )
+        else:
+            working_mem_bytes = estimate_working_memory_bytes(
+                model,
+                width=self.width,
+                height=self.height,
+                positive_tokens=positive_tokens,
+                unconditional_tokens=unconditional_tokens,
+                device=device,
+            )
+
+        with handle.model_on_device(
+            working_mem_bytes=working_mem_bytes,
+            working_memory=working_memory,
+        ) as (_, model):
+            pixels = denoise(
+                model,
+                conditioning,
+                width=self.width,
+                height=self.height,
+                steps=self.steps,
+                cfg_scale=self.cfg_scale,
+                seed=self.seed,
+                device=handle.compute_device,
+                timestep_shift=self.timestep_shift,
+                step_callback=on_step,
+                check_cancel=check_cancel,
+            ).cpu()
+
+        check_cancel()
+
+        name = context.tensors.save(tensor=pixels)
+
+        metadata = build_denoise_metadata(
+            self.metadata,
+            {
+                "generation_mode": "sensenova_txt2img",
+                "model": identifier,
+                "positive_prompt": self.conditioning.prompt,
+                "width": self.width,
+                "height": self.height,
+                "steps": self.steps,
+                "cfg_scale": self.cfg_scale,
+                "seed": self.seed,
+                "sensenova_timestep_shift": self.timestep_shift,
+            },
+        )
+
+        return LatentsMetaOutput.build(
+            latents_name=name,
+            latents=pixels,
+            seed=self.seed,
+            metadata=metadata,
+            width=self.width,
+            height=self.height,
+        )
+
+
+def rgb_tensor_to_image(pixels: torch.Tensor) -> Image.Image:
+    """Convert normalized RGB pixels using the reference rounding rule."""
+    if pixels.ndim != 4 or pixels.shape[:2] != (1, 3):
+        raise ValueError("Expected a single RGB tensor with shape [1, 3, H, W].")
+
+    array = (
+        (pixels[0].float() * 0.5 + 0.5)
+        .clamp(0, 1)
+        .permute(1, 2, 0)
+        .mul(255)
+        .round()
+        .to(device="cpu", dtype=torch.uint8)
+        .numpy()
+    )
+
+    return Image.fromarray(array)
+
+
+@invocation(
+    "sensenova_rgb_to_image",
+    title="RGB to Image - SenseNova",
+    tags=["image", "sensenova"],
+    category="image",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class SenseNovaRGBToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
+    """Convert SenseNova RGB output to an image without a VAE."""
+
+    latents: LatentsField = InputField(
+        description="Normalized RGB pixels from SenseNova denoise.",
+        input=Input.Connection,
+    )
+
+    def invoke(self, context: InvocationContext) -> ImageOutput:
+        pixels = context.tensors.load(self.latents.latents_name)
+        image = rgb_tensor_to_image(pixels)
+        image_dto = context.images.save(image=image)
+
+        return ImageOutput.build(image_dto)
