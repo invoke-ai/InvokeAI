@@ -7691,7 +7691,7 @@
         "title": "Redesigned interface"
       },
       "models": {
-        "description": "New image models MOSS-Image, Qwen-Image-2.1, and FLUX.3 Klein; video models like Wan-2.2, MiniMax H3, and LTX-2.5; and larger Anima models.",
+        "description": "New image models MiniMax-H3-Image, MOSS-Image, Qwen-Image-2.1, and FLUX.3 Klein; video models like Wan-2.2, MiniMax H3, and LTX-2.5; and larger Anima models.",
         "title": "Expanded model support"
       },
       "projects": {
@@ -7718,6 +7718,7 @@
       "And much more!"
     ],
     "multiuserItems": [
+      "Email addresses are now optional for user accounts.",
       "Public boards are now Everyone can contribute: others can add media and remove only what they added."
     ],
     "readReleaseNotes": "Read release notes",
