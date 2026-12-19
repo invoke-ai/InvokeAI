@@ -1,7 +1,11 @@
 import type { GenerateLora, VaeModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 
-import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { setArchitectureCapabilities } from '@features/models/core/architectureCapabilities';
+import {
+  architectureCapabilitiesFixture,
+  seedArchitectureCapabilities,
+} from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
 import type { TileControlNetModelConfig, UpscaleWidgetValues } from './types';
@@ -740,6 +744,34 @@ describe('upscale metadata', () => {
 
     expect(nodes.neg_cond !== undefined).toBe(reads);
     expect(hasEdge(edges, 'negative_prompt', 'value', 'core_metadata', 'negative_prompt')).toBe(reads);
+  });
+
+  it('runs and records the stored CFG rescale only where the architecture shows it', () => {
+    const compile = () => {
+      const { nodes } = compileUpscaleGraph({ ...createValues('sdxl'), cfgRescaleMultiplier: 0.7 }, 'gallery', {
+        useCpuNoise: true,
+      }).backendGraph;
+
+      return {
+        denoise: Object.values(nodes).find((node) => node.type === 'tiled_multi_diffusion_denoise_latents'),
+        metadata: nodes.core_metadata,
+      };
+    };
+
+    const shown = compile();
+
+    expect(shown.denoise).toMatchObject({ cfg_rescale_multiplier: 0.7 });
+    expect(shown.metadata).toMatchObject({ cfg_rescale_multiplier: 0.7 });
+
+    setArchitectureCapabilities(
+      architectureCapabilitiesFixture.map((row) =>
+        row.base === 'sdxl' ? { ...row, features: { ...row.features, supports_cfg_rescale: false } } : row
+      )
+    );
+    const hidden = compile();
+
+    expect(hidden.denoise).toMatchObject({ cfg_rescale_multiplier: 0 });
+    expect(hidden.metadata).not.toHaveProperty('cfg_rescale_multiplier');
   });
 
   it('records the slider as guidance for a family that reads no negative prompt, and as CFG elsewhere', () => {

@@ -59,6 +59,8 @@ import {
   resolveUpscaleWidgetValues,
   selectUpscaleMainModel,
   upscaleArchitectureFor,
+  UPSCALE_CFG_RESCALE_MAX,
+  UPSCALE_CFG_RESCALE_MIN,
   UPSCALE_CREATIVITY_MAX,
   UPSCALE_CREATIVITY_MIN,
   UPSCALE_PRESETS,
@@ -74,6 +76,7 @@ import {
   upscaleMaxCfgScale,
   upscaleMinSteps,
   upscaleSchedulerOptions,
+  upscaleShowsCfgRescale,
 } from '@features/upscale/core/settings';
 import { SEED_MAX } from '@platform/core/seed';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -416,6 +419,14 @@ const resolveValues = (
 
 /** The table revision is an argument: the React Compiler does not see a table read through a function call. */
 const getFieldErrors = (t: (key: string) => string, values: UpscaleWidgetValues, _capabilitiesRevision: number) => ({
+  cfgRescale: upscaleShowsCfgRescale(values.model)
+    ? getRangeError(
+        t('widgets.upscale.cfgRescale'),
+        values.cfgRescaleMultiplier,
+        UPSCALE_CFG_RESCALE_MIN,
+        UPSCALE_CFG_RESCALE_MAX
+      )
+    : undefined,
   cfgScale: getRangeError(t('widgets.upscale.cfgScale'), values.cfgScale, 1, upscaleMaxCfgScale(values.model)),
   creativity: getRangeError(
     t('widgets.upscale.creativity'),
@@ -443,6 +454,7 @@ const getFieldErrors = (t: (key: string) => string, values: UpscaleWidgetValues,
 
 /** All read from the served table; the revision is an argument for the reason `getFieldErrors` gives. */
 const getServedSamplingFields = (model: MainModelConfig | null, scheduler: string, _capabilitiesRevision: number) => ({
+  cfgRescaleVisible: upscaleShowsCfgRescale(model),
   cfgScaleMax: upscaleMaxCfgScale(model),
   scheduler: coerceUpscaleScheduler(model, scheduler),
   schedulerOptions: upscaleSchedulerOptions(model),
@@ -600,6 +612,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
   // Create field setters per patch identity so inline handlers cannot defeat section memoization.
   const set = useMemo(
     () => ({
+      cfgRescaleMultiplier: (cfgRescaleMultiplier: number) => patch({ cfgRescaleMultiplier }),
       cfgScale: (cfgScale: number) => patch({ cfgScale }),
       clipSkip: (clipSkip: number) => patch({ clipSkip }),
       creativity: (creativity: number) => patch({ creativity }),
@@ -658,7 +671,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
 
   const vaePrecisionValue = useMemo(() => [values.vaePrecision], [values.vaePrecision]);
   // Schedulers that would ignore Creativity are dropped; with one left, the field goes.
-  const { cfgScaleMax, scheduler, schedulerOptions } = useMemo(
+  const { cfgRescaleVisible, cfgScaleMax, scheduler, schedulerOptions } = useMemo(
     () => getServedSamplingFields(values.model, values.scheduler, capabilitiesRevision),
     [capabilitiesRevision, values.model, values.scheduler]
   );
@@ -1055,6 +1068,18 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                 step={1}
                 value={values.clipSkip}
                 onChange={set.clipSkip}
+              />
+            ) : null}
+            {cfgRescaleVisible ? (
+              <ScrubberField
+                error={errors.cfgRescale}
+                hint="cfgRescale"
+                label={t('widgets.upscale.cfgRescale')}
+                max={UPSCALE_CFG_RESCALE_MAX}
+                min={UPSCALE_CFG_RESCALE_MIN}
+                step={0.05}
+                value={values.cfgRescaleMultiplier}
+                onChange={set.cfgRescaleMultiplier}
               />
             ) : null}
           </Stack>

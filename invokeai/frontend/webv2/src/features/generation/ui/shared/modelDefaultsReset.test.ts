@@ -94,7 +94,7 @@ describe('getApplyModelDefaultsPlan', () => {
     expect(plan.patch).toEqual({ cfgScale: 1, steps: 8 });
     expect(plan.changed).toEqual(['steps', 'cfgScale']);
     expect(plan.isVaeMissing).toBe(false);
-    expect(plan.unset).toEqual(['size', 'scheduler', 'vae', 'vaePrecision']);
+    expect(plan.unset).toEqual(['size', 'scheduler', 'vae', 'vaePrecision', 'cfgRescaleMultiplier']);
   });
 
   it('types a lone default width into the field: an unlocked height stays, a locked one follows the ratio', () => {
@@ -178,7 +178,7 @@ describe('getApplyModelDefaultsPlan', () => {
 
     expect(plan.patch).toEqual({ steps: 8 });
     expect(plan.isVaeMissing).toBe(true);
-    expect(describeUnset(plan.unset, model, t, 'en')).toBe('Size, CFG, Scheduler, and VAE precision');
+    expect(describeUnset(plan.unset, model, t, 'en')).toBe('Size, CFG, Scheduler, VAE precision, and CFG rescale');
     expect(after(userSettings(), getModelDefaultsPatch(userSettings(), model, [fixVae])).vae).toBe(customVae);
   });
 
@@ -207,10 +207,9 @@ describe('getApplyModelDefaultsPlan', () => {
 });
 
 describe('getModelDefaultsPatch (reset everything)', () => {
-  it('tells a ratio the reset locks, even when the size stays, and leaves out what the family hides', () => {
+  it('tells a ratio the reset locks, even when the size stays', () => {
     const model = sdxl();
     const settings = userSettings({
-      cfgRescaleMultiplier: 0.7,
       cfgScale: 7,
       height: 1024,
       scheduler: 'euler_a',
