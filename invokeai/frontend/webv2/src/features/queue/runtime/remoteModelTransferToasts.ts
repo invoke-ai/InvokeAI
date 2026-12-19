@@ -168,14 +168,11 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
             : 'loading';
     const duration = isTerminal ? 6000 : Infinity;
 
-    if (active.has(id)) {
-      toaster.update(id, { title, description, type, duration });
-    } else {
-      toaster.create({ id, title, description, type, duration });
-    }
-
     if (isTerminal) {
-      active.delete(id);
+      if (active.delete(id)) {
+        toaster.dismiss(id);
+      }
+      toaster.create({ id: `${id}:result`, title, description, type, duration });
       terminal.add(id);
       while (terminal.size > MAX_TERMINAL_IDS) {
         const oldest = terminal.values().next().value;
@@ -185,6 +182,11 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
         terminal.delete(oldest);
       }
     } else {
+      if (active.has(id)) {
+        toaster.update(id, { title, description, type, duration });
+      } else {
+        toaster.create({ id, title, description, type, duration });
+      }
       active.add(id);
     }
   };
@@ -199,7 +201,7 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
   const dispose = (): void => {
     dismissActive();
     for (const id of terminal) {
-      toaster.dismiss(id);
+      toaster.dismiss(`${id}:result`);
     }
     terminal.clear();
   };

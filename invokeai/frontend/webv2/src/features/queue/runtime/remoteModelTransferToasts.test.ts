@@ -93,9 +93,13 @@ describe('remote model transfer notifications', () => {
       expect.objectContaining({ description: 'Transferred 1.0 MiB' })
     );
     sink.receive({ ...progress, phase: 'failed', error: 'example failure' });
-    expect(toaster.update).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({ description: 'Model transfer failed: example failure' })
+    expect(toaster.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: expect.stringMatching(/:result$/),
+        description: 'Model transfer failed: example failure',
+        type: 'error',
+        duration: 6000,
+      })
     );
     sink.dispose();
   });
@@ -143,11 +147,20 @@ describe('remote model transfer notifications', () => {
       sink.receive(first);
       sink.receive({ ...first, phase });
       sink.receive({ ...second, phase: 'completed' });
-      expect(toaster.create).toHaveBeenCalledTimes(2);
-      expect(toaster.update).toHaveBeenCalledTimes(2);
-      expect(toaster.update).toHaveBeenLastCalledWith(
-        `irw-model-transfer:${second.backendItemId}:${second.remoteIndex}:${second.modelHash}:${second.transferAttemptId}`,
-        expect.objectContaining({ type: 'success' })
+      const firstId = `irw-model-transfer:${first.backendItemId}:${first.remoteIndex}:${first.modelHash}:${first.transferAttemptId}`;
+      const secondId = `irw-model-transfer:${second.backendItemId}:${second.remoteIndex}:${second.modelHash}:${second.transferAttemptId}`;
+      const resultType = phase === 'failed' ? 'error' : phase === 'cancelled' ? 'info' : 'success';
+
+      expect(toaster.create).toHaveBeenCalledTimes(4);
+      expect(toaster.update).not.toHaveBeenCalled();
+      expect(toaster.dismiss).toHaveBeenNthCalledWith(1, firstId);
+      expect(toaster.dismiss).toHaveBeenNthCalledWith(2, secondId);
+      expect(toaster.create).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ id: `${firstId}:result`, type: resultType, duration: 6000 })
+      );
+      expect(toaster.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: `${secondId}:result`, type: 'success', duration: 6000 })
       );
       sink.dispose();
     }
@@ -167,11 +180,21 @@ describe('remote model transfer notifications', () => {
     sink.receive({ ...progress, bytes: 60 });
     sink.receive(completed);
     sink.receive(progress);
-    expect(toaster.create).toHaveBeenCalledTimes(1);
-    expect(toaster.update).toHaveBeenCalledTimes(2);
-    expect(toaster.update).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ type: 'success' }));
+    const id = `irw-model-transfer:${progress.backendItemId}:${progress.remoteIndex}:${progress.modelHash}:${progress.transferAttemptId}`;
+
+    expect(toaster.create).toHaveBeenCalledTimes(2);
+    expect(toaster.update).toHaveBeenCalledTimes(1);
+    expect(toaster.update).toHaveBeenCalledWith(id, expect.objectContaining({ type: 'loading' }));
+    expect(toaster.dismiss).toHaveBeenCalledExactlyOnceWith(id);
+    expect(toaster.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: `${id}:result`, type: 'success', duration: 6000 })
+    );
+    expect(vi.mocked(toaster.dismiss).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(toaster.create).mock.invocationCallOrder[1]!
+    );
     sink.dispose();
-    expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+    expect(toaster.dismiss).toHaveBeenCalledTimes(2);
+    expect(toaster.dismiss).toHaveBeenLastCalledWith(`${id}:result`);
   });
 });
 
@@ -242,12 +265,20 @@ describe('remote model transfer socket subscription', () => {
       emit(envelope({ bytes: 60 }));
       expect(toaster.create).toHaveBeenCalledTimes(2);
       emit(envelope({ phase: 'completed', bytes: 100 }));
-      expect(toaster.update).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'success' }));
+      expect(toaster.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: expect.stringMatching(/:result$/),
+          type: 'success',
+          duration: 6000,
+        })
+      );
+      expect(toaster.update).not.toHaveBeenCalled();
+      expect(toaster.dismiss).toHaveBeenCalledTimes(2);
 
       connectionChange?.('disconnected');
-      expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+      expect(toaster.dismiss).toHaveBeenCalledTimes(2);
       emit(envelope());
-      expect(toaster.create).toHaveBeenCalledTimes(2);
+      expect(toaster.create).toHaveBeenCalledTimes(3);
     } finally {
       dispose();
       accountLifecycle.invalidate();
