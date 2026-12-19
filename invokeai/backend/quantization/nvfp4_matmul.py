@@ -24,11 +24,10 @@ validated build and hardware combination, and the gates reject on both axes:
   knows.
 
 So the launch body is real -- packer, scale-product precheck, the ``scaled_mm`` two-level recipe --
-but native compute runs only where every gate admits. Every machine this branch is validated on
-decodes today: the sm_86 GPUs are below Blackwell, the cpu lane's torch 2.13 is below the gate, macOS
-and linux-aarch64 ride 2.7.1, and Windows ARM64's pin is the unvalidated 2.14.0. Native execution is
-UNVERIFIED until phase (c) measures it on Blackwell hardware. The seam below owns the dispatch and
-failure contracts regardless (checklist lines 144, 174-184, 226): a recoverable launch failure
+but native compute runs only where every gate admits. Fused activation packing is separately enabled
+only for the measured Linux aarch64 GB10 profile with torch 2.14.1+cu130 and Triton 3.8.0; other
+profiles keep the eager packer. The seam below owns the dispatch and failure contracts regardless
+(checklist lines 144, 174-184, 226): a recoverable launch failure
 releases its partial output and activation, logs once per device, and falls back with the original
 input; out of memory, cancellation, corrupt input and fatal device faults propagate -- an OOM is
 inconclusive evidence of device support, and the fallback would not fit either.
@@ -44,18 +43,28 @@ components checklist line 220 lists -- and explained once per key. This module m
 :mod:`invokeai.backend.quantization.nvfp4`: the dependency runs one way (nvfp4 imports nvfp4_matmul).
 """
 
+import errno
 import functools
+import importlib
 import logging
+import platform
 import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import ModuleType
 
 import torch
 
 from invokeai.backend.quantization.block_scale_tiles import TILE_ROWS, block_scale_grid
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
+from invokeai.backend.util.triton_kernels import (
+    TRITON_REQUIREMENT,
+    FailureOutcome,
+    TritonKernelHealth,
+    is_missing_triton,
+)
 from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 logger = InvokeAILogger.get_logger(__name__)
@@ -288,7 +297,14 @@ def _probe_native_compute(key: _CapabilityKey) -> None:
     weight = synthetic(_PROBE_ROWS)
     activation = synthetic(_PROBE_ACT_ROWS).to(dtype)
     payload = quantize_dense_to_nvfp4(weight, "nvfp4-probe")
-    result = _launch_scaled_mm(activation, payload.weight, payload.weight_scale, payload.weight_scale_2, None)
+    result = _launch_scaled_mm(
+        activation,
+        payload.weight,
+        payload.weight_scale,
+        payload.weight_scale_2,
+        None,
+        use_fused_activation=False,
+    )
     decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, torch.float32)
     expected = activation.float() @ decoded.t()
     actual = result.float()
@@ -366,6 +382,18 @@ class _RecoverableLaunchFailure(Exception):
 # states the same fact for fp8); the activation's data rows pad to it, and the launch crops the
 # padding off the result.
 _GEMM_ROW_ALIGNMENT = 16
+_FUSED_KERNELS_MODULE = "invokeai.backend.quantization.nvfp4_matmul_kernels"
+_MAX_FUSED_VARIANTS = 128
+_FUSED_VALIDATION_ROWS = 256
+_LockType = type(threading.Lock())
+
+# Fused packing has independent health from scaled_mm. Production remains on the eager reference until a
+# benchmark has qualified the exact build and device. The variant registry is capped because exact M is
+# part of its validation key.
+_fused_pack_health = TritonKernelHealth()
+_fused_variant_locks: dict[tuple, _LockType] = {}
+_fused_variant_locks_guard = threading.Lock()
+_fused_missing_logged: set[torch.device] = set()
 
 
 def _check_global_scale_pair(activation_scale: torch.Tensor, weight_scale_2: torch.Tensor) -> None:
@@ -456,6 +484,286 @@ def _pack_activation(
     return packed, grid, g
 
 
+@functools.cache
+def _load_fused_activation_kernels() -> ModuleType | str:
+    """Load the optional Triton module without making it an import-time dependency."""
+    try:
+        kernels = importlib.import_module(_FUSED_KERNELS_MODULE)
+    except ModuleNotFoundError as exc:
+        if is_missing_triton(exc):
+            return f"it needs {TRITON_REQUIREMENT}"
+        raise
+    if not callable(getattr(kernels, "fused_activation", None)):
+        return "its Triton module does not provide fused_activation"
+    return kernels
+
+
+def _fused_activation_supported(x: torch.Tensor) -> bool:
+    """Static input contract implemented by the fused candidate."""
+    return (
+        x.device.type == "cuda"
+        and torch.version.hip is None
+        and x.dtype in _HALF_PRECISION
+        and x.dim() == 2
+        and x.is_contiguous()
+        and x.shape[0] > 0
+        and x.shape[1] > 0
+        and x.shape[1] % 64 == 0
+    )
+
+
+@functools.cache
+def _fused_device_qualified(device_index: int) -> bool:
+    if (
+        platform.system() != "Linux"
+        or platform.machine() != "aarch64"
+        or torch.__version__ != "2.14.1+cu130"
+        or torch.version.cuda != "13.0"
+        or torch.version.hip is not None
+    ):
+        return False
+    properties = torch.cuda.get_device_properties(device_index)
+    try:
+        triton = importlib.import_module("triton")
+    except ModuleNotFoundError as exc:
+        if is_missing_triton(exc):
+            return False
+        raise
+    return (
+        str(getattr(triton, "__version__", "")) == "3.8.0"
+        and properties.name == "NVIDIA GB10"
+        and (properties.major, properties.minor) == (12, 1)
+    )
+
+
+def _fused_activation_qualified(x: torch.Tensor) -> bool:
+    """Whether this exact fused packer/build/device has benchmark evidence to be enabled."""
+    if x.dtype is not torch.bfloat16 or x.device.type != "cuda" or torch.version.hip is not None:
+        return False
+    index = x.device.index if x.device.index is not None else torch.cuda.current_device()
+    return _fused_device_qualified(index)
+
+
+def _fused_variant_key(x: torch.Tensor, input_scale: torch.Tensor | None) -> tuple:
+    return (
+        torch.__version__,
+        torch.version.cuda,
+        x.device,
+        x.dtype,
+        x.shape[0],
+        x.shape[1],
+        x.stride(),
+        x.data_ptr() % 16,
+        None if input_scale is None else input_scale.data_ptr() % 16 == 0,
+    )
+
+
+def _fused_variant_lock(key: tuple) -> _LockType | None:
+    with _fused_variant_locks_guard:
+        lock = _fused_variant_locks.get(key)
+        if lock is None and len(_fused_variant_locks) < _MAX_FUSED_VARIANTS:
+            lock = _fused_variant_locks[key] = threading.Lock()
+        return lock
+
+
+def _fused_scale_rows(grid: torch.Tensor, logical_rows: torch.Tensor) -> torch.Tensor:
+    """Read selected logical rows from a swizzled block-scale grid without unblocking the whole grid."""
+    blocks = grid.shape[1]
+    block = torch.arange(blocks, device=grid.device)
+    stored_rows = (
+        (logical_rows[:, None] // TILE_ROWS) * (blocks // 4 * TILE_ROWS)
+        + (block[None, :] // 4) * TILE_ROWS
+        + (logical_rows[:, None] % 32) * 4
+        + (logical_rows[:, None] % TILE_ROWS) // 32
+    )
+    return grid.reshape(-1, 4)[stored_rows, block[None, :] % 4]
+
+
+class _FusedPackingMismatch(RuntimeError):
+    """A fused result failed its byte-exact eager comparison."""
+
+
+def _validate_fused_activation(
+    x: torch.Tensor,
+    packed: torch.Tensor,
+    grid: torch.Tensor,
+    g: torch.Tensor,
+    input_scale: torch.Tensor | None,
+) -> None:
+    """Compare selected real rows to bounded eager references using the complete-input global scale."""
+    from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
+    from invokeai.backend.quantization.nvfp4 import _e4m3_values_on, _nvfp4_global_scale
+
+    rows, cols = x.shape
+    scale_rows = -(-rows // TILE_ROWS) * TILE_ROWS
+    data_rows = -(-rows // _GEMM_ROW_ALIGNMENT) * _GEMM_ROW_ALIGNMENT
+    if packed.device != x.device or packed.dtype is not torch.uint8 or tuple(packed.shape) != (data_rows, cols // 2):
+        raise _FusedPackingMismatch("fused activation packer returned an invalid packed-data shape or dtype")
+    if grid.device != x.device or grid.dtype is not torch.uint8 or tuple(grid.shape) != (scale_rows, cols // 16):
+        raise _FusedPackingMismatch("fused activation packer returned an invalid scale-grid shape or dtype")
+    if g.dtype is not torch.float32 or g.numel() != 1 or g.device != x.device:
+        raise _FusedPackingMismatch("fused activation packer returned an invalid global scale")
+
+    with torch.no_grad(), torch.autocast(device_type=x.device.type, enabled=False):
+        maximum = x.amax().float()
+        minimum = x.amin().float()
+        if not (torch.isfinite(maximum) & torch.isfinite(minimum)).item():
+            message = (
+                "nvfp4 activation values must be finite when using a static input_scale"
+                if input_scale is not None
+                else "nvfp4 activation values must be finite"
+            )
+            raise ValueError(message)
+        if input_scale is None:
+            peak = torch.maximum(maximum.abs(), minimum.abs())
+            expected_g = _nvfp4_global_scale(peak, _e4m3_values_on(x.device).flatten()[:127])
+        else:
+            expected_g = input_scale.float().reshape(1)
+        if not torch.equal(g.float().reshape(1), expected_g.reshape(1)):
+            raise _FusedPackingMismatch("fused activation packer used a global scale different from the complete input")
+
+        selected_rows = sorted(
+            {0, *range(max(0, rows - _FUSED_VALIDATION_ROWS), rows), *(r for r in (127, 128, 255, 256) if r < rows)}
+        )
+        row_index = torch.tensor(selected_rows, dtype=torch.long, device=x.device)
+        sampled = x.index_select(0, row_index)
+        expected_packed, expected_grid, _ = _pack_activation(sampled, expected_g)
+        if not torch.equal(packed.index_select(0, row_index), expected_packed[: len(selected_rows)]):
+            raise _FusedPackingMismatch("fused activation packer produced incorrect E2M1 bytes on validated rows")
+
+        actual_scales = _fused_scale_rows(grid, row_index)
+        expected_scales = unblock_scale_grid(expected_grid)[: len(selected_rows)]
+        if not torch.equal(actual_scales, expected_scales):
+            raise _FusedPackingMismatch("fused activation packer produced incorrect E4M3 scales on validated rows")
+        if data_rows > rows and packed[rows:].any().item():
+            raise _FusedPackingMismatch("fused activation packer did not zero padded data rows")
+        if scale_rows > rows:
+            padding_rows = torch.arange(rows, scale_rows, dtype=torch.long, device=x.device)
+            if _fused_scale_rows(grid, padding_rows).any().item():
+                raise _FusedPackingMismatch("fused activation packer did not zero padded scale rows")
+
+
+def _is_triton_cache_error(error: OSError) -> bool:
+    """Recognize cache-write conflicts without treating unrelated filesystem failures as recoverable."""
+    if _is_fused_resource_or_cancel_error(error):
+        return False
+    message = str(error).lower()
+    if any(marker in message for marker in ("triton cache", "triton_cache", "/.triton/cache", "\\.triton\\cache")):
+        return True
+    traceback = error.__traceback__
+    while traceback is not None:
+        module = traceback.tb_frame.f_globals.get("__name__", "")
+        if module.startswith(("triton.runtime.cache", "triton.compiler.cache")):
+            return True
+        traceback = traceback.tb_next
+    return False
+
+
+def _is_fused_resource_or_cancel_error(error: OSError) -> bool:
+    errnos = {errno.ENOMEM, errno.EINTR}
+    if (cancelled := getattr(errno, "ECANCELED", None)) is not None:
+        errnos.add(cancelled)
+    return error.errno in errnos
+
+
+def _is_recoverable_fused_error(error: Exception) -> bool:
+    if isinstance(error, _FusedPackingMismatch):
+        return True
+    if isinstance(error, RuntimeError):
+        message = str(error).lower()
+        return "triton error [cuda]: invalid argument" in message
+    return False
+
+
+def _log_fused_unavailable_once(device: torch.device, reason: str) -> None:
+    with _lock:
+        if device in _fused_missing_logged:
+            return
+        _fused_missing_logged.add(device)
+    logger.info(f"nvfp4 fused activation packing is unavailable on {device}: {reason}. Using eager packing.")
+
+
+def _pack_activation_optional_fused(
+    x: torch.Tensor, input_scale: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Use the benchmark-qualified Triton candidate, validating each bounded variant on first use."""
+    if (
+        not _fused_activation_supported(x)
+        or x.is_neg()
+        or (input_scale is not None and input_scale.is_neg())
+        or not _fused_activation_qualified(x)
+        or _fused_pack_health.is_retired(x.device)
+    ):
+        return _pack_activation(x, input_scale)
+
+    kernels = _load_fused_activation_kernels()
+    if isinstance(kernels, str):
+        _log_fused_unavailable_once(x.device, kernels)
+        return _pack_activation(x, input_scale)
+
+    key = _fused_variant_key(x, input_scale)
+    if _fused_pack_health.is_validated(key) and not _fused_pack_health.is_retired(x.device):
+        return _run_fused_activation(kernels, x, input_scale, key, validate=False)
+    lock = _fused_variant_lock(key)
+    if lock is None:
+        return _pack_activation(x, input_scale)
+
+    with lock:
+        if _fused_pack_health.is_retired(x.device):
+            return _pack_activation(x, input_scale)
+        if _fused_pack_health.is_validated(key):
+            return _run_fused_activation(kernels, x, input_scale, key, validate=False)
+        return _run_fused_activation(kernels, x, input_scale, key, validate=True)
+
+
+def _run_fused_activation(
+    kernels: ModuleType,
+    x: torch.Tensor,
+    input_scale: torch.Tensor | None,
+    key: tuple,
+    *,
+    validate: bool,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Launch one packer call, classify only known failures, and release partials before eager retry."""
+    packed = grid = g = None
+    failure: str | None = None
+    outcome: FailureOutcome | None = None
+    try:
+        packed, grid, g = kernels.fused_activation(x, input_scale)
+        if validate:
+            _validate_fused_activation(x, packed, grid, g, input_scale)
+    except Exception as exc:
+        if _is_oom_exception(exc) or (isinstance(exc, OSError) and _is_fused_resource_or_cancel_error(exc)):
+            raise
+        if isinstance(exc, OSError) and _is_triton_cache_error(exc):
+            outcome = _fused_pack_health.record_failure(x.device, exc)
+        elif isinstance(exc, RuntimeError) and _is_recoverable_fused_error(exc):
+            outcome = _fused_pack_health.record_failure(x.device, exc)
+        else:
+            raise
+        failure = str(exc)
+        del exc
+    if failure is not None:
+        del packed, grid, g
+        if outcome is FailureOutcome.RETIRED:
+            logger.warning(
+                f"nvfp4 fused activation packing failed on {x.device} ({failure}); fused packing is disabled "
+                "for this device until restart. Using the eager packer."
+            )
+        return _pack_activation(x, input_scale)
+
+    assert packed is not None and grid is not None and g is not None
+    if _fused_pack_health.is_retired(x.device):
+        del packed, grid, g
+        return _pack_activation(x, input_scale)
+    _fused_pack_health.record_success(x.device)
+    if validate:
+        _fused_pack_health.mark_validated(key)
+    if _fused_pack_health.first_use(x.device):
+        logger.info(f"nvfp4 fused activation packing is active on {x.device}.")
+    return packed, grid, g
+
+
 def _launch_scaled_mm(
     x: torch.Tensor,
     weight: torch.Tensor,
@@ -464,6 +772,7 @@ def _launch_scaled_mm(
     bias: torch.Tensor | None,
     *,
     input_scale: torch.Tensor | None = None,
+    use_fused_activation: bool = True,
 ) -> torch.Tensor:
     """The native ``scaled_mm`` launch (checklist lines 223-225): pack, check, launch, crop.
 
@@ -501,7 +810,8 @@ def _launch_scaled_mm(
 
     if input_scale is not None:
         _check_global_scale_pair(input_scale, weight_scale_2)
-    packed, grid, g = _pack_activation(x, input_scale)
+    pack_activation = _pack_activation_optional_fused if use_fused_activation else _pack_activation
+    packed, grid, g = pack_activation(x, input_scale)
     if input_scale is None:
         _check_global_scale_pair(g, weight_scale_2)
 

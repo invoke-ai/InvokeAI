@@ -242,8 +242,9 @@ class NVFP4Linear(DequantizingLinear):
         :meth:`DequantizingLinear.forward`, which decodes to the compute dtype, multiplies and drops the
         temporary. The producer's ``full_precision_matmul`` hint is honored BEFORE any of that,
         silently: the layer decodes regardless of the compute setting. On every machine this branch is
-        validated on the gates reject today (no Blackwell GPU here); native execution is UNVERIFIED
-        until phase (c) measures it on Blackwell hardware.
+        validated on, the native path remains gated by build, hardware, dtype and per-forward safety.
+        Fused activation packing is enabled only on the measured Linux aarch64 GB10 profile with torch
+        2.14.1+cu130 and Triton 3.8.0; all other supported native profiles use the eager packer.
         """
         if self.full_precision_matmul or not can_use_nvfp4_matmul(x, self.in_features):
             return super().forward(x)
