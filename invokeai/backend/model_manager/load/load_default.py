@@ -14,6 +14,7 @@ import torch
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.base import Diffusers_Config_Base
+from invokeai.backend.model_manager.configs.default_settings import resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
@@ -38,6 +39,23 @@ from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, safetens
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
 from invokeai.backend.util.ram import model_load_oom_boundary
+
+
+def _clear_exception_tracebacks(error: BaseException) -> None:
+    """Release loader locals held by a failed cold load while retaining traceback locations."""
+    pending = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        traceback.clear_frames(current.__traceback__)
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+        if current.__context__ is not None:
+            pending.append(current.__context__)
+
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -280,6 +298,7 @@ class _LoadDecision:
     storage_supported: bool
     layerwise_storage: bool
     keep_checkpoint_fp8: bool
+    nvfp4_storage: bool
 
 
 # Construction patches process-global torch state, serialized by MODEL_LOAD_LOCK in _load_and_cache.
@@ -292,6 +311,8 @@ class ModelLoader(ModelLoaderBase):
     # Components whose checkpoint decoding can retain float8 even without FP8 Storage.
     # Other components retain their ordinary keys, including tokenizers and VAEs.
     _fp8_checkpoint_submodels: frozenset[SubModelType] = frozenset()
+    # Only these single-file transformer loaders admit dense NVFP4 conversion without the source-size preflight.
+    _nvfp4_storage_supported = False
     # Only loaders where None aliases one component declare this. Whole pipelines retain None.
     _default_submodel_type: Optional[SubModelType] = None
     _fixed_dtype: Optional[torch.dtype] = None
@@ -401,6 +422,9 @@ class ModelLoader(ModelLoaderBase):
         partitions by policy before reading the file, even if a particular file has no float8 weights.
         """
         decision = self._decision(config, submodel_type)
+        if decision.nvfp4_storage:
+            fp8_suffix = "-fp8" if decision.storage_supported else ""
+            return f"nvfp4-{str(decision.dtype).removeprefix('torch.')}{fp8_suffix}"
         use_storage = decision.layerwise_storage
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
         if checkpoint:
@@ -449,16 +473,20 @@ class ModelLoader(ModelLoaderBase):
             return decision
         device = self._get_execution_device(config, submodel_type) or self._torch_device
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
+        nvfp4_storage = (
+            submodel_type == SubModelType.Transformer
+            and getattr(self, "_nvfp4_storage_supported", False)
+            and resolve_weight_storage(getattr(config, "default_settings", None)) == "nvfp4"
+        )
         layerwise_requested = (
             self._fp8_storage_asked_for(config, submodel_type)
             and fp8_storage_verdict(config.base, config.type, config.format).supported
         )
-        compute = checkpoint and should_keep_fp8_weights(device)
+        compute = checkpoint and not nvfp4_storage and should_keep_fp8_weights(device)
         # Do not initialize accelerator runtimes for unrelated components. A failed probe gives this
         # load a conservative full-width key; a later load may retry and keep a separate copy until eviction.
-        storage = (layerwise_requested or (checkpoint and self._encoder_fp8_storage)) and _device_supports_fp8_storage(
-            device, self._logger
-        )
+        storage_requested = layerwise_requested or nvfp4_storage or (checkpoint and self._encoder_fp8_storage)
+        storage = storage_requested and _device_supports_fp8_storage(device, self._logger)
         decision = _LoadDecision(
             config=config,
             submodel_type=submodel_type,
@@ -468,6 +496,7 @@ class ModelLoader(ModelLoaderBase):
             storage_supported=storage,
             layerwise_storage=layerwise_requested and storage,
             keep_checkpoint_fp8=compute or storage,
+            nvfp4_storage=nvfp4_storage,
         )
         self._load_decision = decision
         return decision
@@ -540,6 +569,9 @@ class ModelLoader(ModelLoaderBase):
                 )
 
             config.path = str(self._get_model_path(config))
+            defer_nvfp4_admission = False
+            if submodel_type == SubModelType.Transformer and getattr(self, "_nvfp4_storage_supported", False):
+                defer_nvfp4_admission = self._decision(config, submodel_type).nvfp4_storage
             self._report_inert_fp8_request(config, submodel_type)
 
             # Fast path (multi-GPU): if another device already loaded this exact model, its canonical
@@ -572,14 +604,15 @@ class ModelLoader(ModelLoaderBase):
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
-                self._ram_cache.memory_manager.admit_load(
-                    lambda include_host: self._get_load_size_estimates(
-                        config, model_path, submodel_type, include_host=include_host
-                    )
-                )
+                if not defer_nvfp4_admission:
+                    self._admit_cold_load(config, model_path, submodel_type)
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
-                with skip_torch_weight_init():
-                    loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                try:
+                    with skip_torch_weight_init():
+                        loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                except BaseException as exc:
+                    _clear_exception_tracebacks(exc)
+                    raise
                 if log_mem:
                     ram_peak = MemorySnapshot.capture().process_ram
                     self._logger.info(
@@ -615,7 +648,7 @@ class ModelLoader(ModelLoaderBase):
             except BaseException as exc:
                 # Drop the lookup frames' references to the record before abandoning the claim
                 # triggers stale-entry cleanup. Keep the traceback locations for error reporting.
-                traceback.clear_frames(exc.__traceback__)
+                _clear_exception_tracebacks(exc)
                 admission_claim = None
                 raise
             if admission_claim is not None:
@@ -691,6 +724,15 @@ class ModelLoader(ModelLoaderBase):
             variant=config.repo_variant if isinstance(config, Diffusers_Config_Base) else None,
         )
 
+    def _admit_cold_load(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> None:
+        self._ram_cache.memory_manager.admit_load(
+            lambda include_host: self._get_load_size_estimates(
+                config, model_path, submodel_type, include_host=include_host
+            )
+        )
+
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
@@ -712,7 +754,7 @@ class ModelLoader(ModelLoaderBase):
         """
         if submodel_type in _FP8_EXCLUDED_SUBMODEL_TYPES:
             return False
-        return getattr(getattr(config, "default_settings", None), "fp8_storage", None) is True
+        return resolve_weight_storage(getattr(config, "default_settings", None)) == "fp8"
 
     def _should_use_fp8(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> bool:
         """Check if FP8 layerwise casting should be applied to a model."""

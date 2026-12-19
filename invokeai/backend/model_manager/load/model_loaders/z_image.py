@@ -510,6 +510,7 @@ class ZImageCheckpointModel(ModelLoader):
     """Class to load Z-Image transformer models from single-file checkpoints (safetensors, etc)."""
 
     _safetensors_readers = {SubModelType.Transformer: "auto"}
+    _nvfp4_storage_supported = True
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -542,37 +543,11 @@ class ZImageCheckpointModel(ModelLoader):
         model_path = Path(config.path)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
-        # Load the state dict from safetensors/checkpoint file
-        sd = load_safetensors_checkpoint(model_path)
-
-        # Some Z-Image checkpoint files have keys prefixed with "diffusion_model." or
-        # "model.diffusion_model." (ComfyUI-style format). Check if we need to strip this prefix.
-        sd = CheckpointPrefix.detect(sd).strip(sd)
-
         # Use the same dtype snapshot that selected the shared-weight cache key.
-        keep_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
+        decision = self._decision(config, SubModelType.Transformer)
+        keep_fp8, model_dtype = decision.keep_checkpoint_fp8, decision.dtype
 
-        # Per-layer hints from the safetensors header: `full_precision_matrix_mult` for scaled fp8, and for nvfp4
-        # the evidence that a layer follows ComfyUI's conventions. Named in the checkpoint's own scheme, prefix
-        # stripped like `sd` above.
-        header_hints = strip_layer_path_prefix(
-            parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
-        )
-        checkpoint = SingleFileCheckpoint.recover(
-            sd,
-            what="Z-Image",
-            header_layers=header_hints,
-            int8_in_header=False,
-            int8=True,
-            accept_int4=False,
-            nvfp4=True,
-            scaled_fp8=True,
-            convert=_z_image_conversion(),
-            reserve=self._ram_cache.memory_manager.admit_construction,
-        )
-
-        # Create an empty model with the default Z-Image config
-        # Z-Image-Turbo uses these default parameters from diffusers
+        # Create an empty model first so the reader can validate candidate weights against its modules.
         with accelerate.init_empty_weights():
             model = ZImageTransformer2DModel(
                 all_patch_size=(2,),
@@ -591,6 +566,65 @@ class ZImageCheckpointModel(ModelLoader):
                 axes_dims=[32, 48, 48],
                 axes_lens=[1024, 512, 512],
             )
+
+        def select_dense(names: dict[str, str]) -> dict[str, str]:
+            normalized = CheckpointPrefix.detect(names).strip(names)
+            # Native Z-Image x/final embeddings are renamed by the converter into the transformer key space.
+            return {
+                key: raw
+                for key, raw in normalized.items()
+                if key.startswith(_Z_IMAGE_PREFIXES)
+                or key in _Z_IMAGE_EXACT
+                or key.startswith(("x_embedder.", "final_layer."))
+            }
+
+        dense_payloads = {}
+        dense_read = None
+        if decision.nvfp4_storage:
+            from invokeai.backend.quantization.dense_nvfp4 import read_dense_nvfp4
+
+            dense_conversion = _z_image_conversion()
+            dense_read = read_dense_nvfp4(
+                model_path,
+                model,
+                model_dtype,
+                device=decision.device,
+                targets=frozenset({"attention", "feed_forward"}),
+                skip_patterns=_model_declared_skip_patterns(model),
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                select=select_dense,
+                convert=dense_conversion.state_dict,
+            )
+
+        if dense_read is None:
+            if decision.nvfp4_storage:
+                self._admit_cold_load(config, model_path, SubModelType.Transformer)
+            # The normal reader keeps its established full-file behavior for mixed or unsupported checkpoints.
+            sd = load_safetensors_checkpoint(model_path)
+            sd = CheckpointPrefix.detect(sd).strip(sd)
+            header_hints = strip_layer_path_prefix(
+                parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
+            )
+            conversion = _z_image_conversion()
+        else:
+            sd, dense_payloads = dense_read
+            header_hints = {}
+            conversion = None
+            source_tensors_mapped = False
+
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="Z-Image",
+            header_layers=header_hints,
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=True,
+            scaled_fp8=True,
+            convert=conversion,
+            reserve=self._ram_cache.memory_manager.admit_construction,
+        )
+        checkpoint.nvfp4_payloads.update(dense_payloads)
 
         # Honor the model's own precision-sensitive list on every path below. Z-Image declares
         # ["t_embedder", "cap_embedder"] because `ZImageTimestepEmbedder.forward` reads

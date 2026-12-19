@@ -400,23 +400,76 @@ def test_a_subnormal_scale_product_retries_the_same_layer_on_its_next_input(fuse
 
 
 @pytest.mark.parametrize(
-    ("system", "torch_build", "triton_version", "device_name", "capability", "expected"),
+    (
+        "system",
+        "torch_build",
+        "triton_version",
+        "triton_windows_version",
+        "device_name",
+        "capability",
+        "expected",
+    ),
     [
-        ("Linux", "2.14.1+cu130", "3.8.0", "NVIDIA GB10", (12, 1), True),
-        ("Windows", "2.14.1+cu130", "3.8.0", "NVIDIA GB10", (12, 1), False),
-        ("Linux", "2.14.0+cu130", "3.8.0", "NVIDIA GB10", (12, 1), False),
-        ("Linux", "2.14.1+cu130", "3.8.1", "NVIDIA GB10", (12, 1), False),
-        ("Linux", "2.14.1+cu130", "3.8.0", "NVIDIA GB10X", (12, 1), False),
-        ("Linux", "2.14.1+cu130", "3.8.0", "NVIDIA GB10", (12, 0), False),
+        ("Linux", "2.14.1+cu130", "3.8.0", None, "NVIDIA GB10", (12, 1), True),
+        ("Windows", "2.14.1+cu130", "3.8.0", None, "NVIDIA GB10", (12, 1), False),
+        (
+            "Windows",
+            "2.14.0+cu134",
+            "3.8.0",
+            "3.8.0.post29",
+            "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+            (12, 1),
+            True,
+        ),
+        (
+            "Windows",
+            "2.14.0+cu134",
+            "3.8.1",
+            "3.8.0.post29",
+            "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+            (12, 1),
+            False,
+        ),
+        (
+            "Windows",
+            "2.14.0+cu134",
+            "3.8.0",
+            "3.8.0",
+            "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+            (12, 1),
+            False,
+        ),
+        (
+            "Windows",
+            "2.14.0+cu134",
+            "3.8.0",
+            "missing",
+            "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+            (12, 1),
+            False,
+        ),
+        (
+            "Windows",
+            "2.14.0+cu134",
+            "3.8.0",
+            "3.8.0.post29",
+            "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+            (12, 0),
+            False,
+        ),
+        ("Linux", "2.14.0+cu130", "3.8.0", None, "NVIDIA GB10", (12, 1), False),
+        ("Linux", "2.14.1+cu130", "3.8.1", None, "NVIDIA GB10", (12, 1), False),
+        ("Linux", "2.14.1+cu130", "3.8.0", None, "NVIDIA GB10X", (12, 1), False),
+        ("Linux", "2.14.1+cu130", "3.8.0", None, "NVIDIA GB10", (12, 0), False),
     ],
 )
 def test_the_cached_profile_gate_admits_only_the_measured_combination(
-    monkeypatch, system, torch_build, triton_version, device_name, capability, expected
+    monkeypatch, system, torch_build, triton_version, triton_windows_version, device_name, capability, expected
 ):
     monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: system)
-    monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "ARM64" if system == "Windows" else "aarch64")
     monkeypatch.setattr(torch, "__version__", torch_build)
-    monkeypatch.setattr(torch.version, "cuda", "13.0")
+    monkeypatch.setattr(torch.version, "cuda", "13.4" if "cu134" in torch_build else "13.0")
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(
         torch.cuda,
@@ -428,6 +481,14 @@ def test_the_cached_profile_gate_admits_only_the_measured_combination(
         "import_module",
         lambda name: SimpleNamespace(__version__=triton_version),
     )
+
+    def distribution_version(name):
+        assert name == "triton-windows"
+        if triton_windows_version == "missing":
+            raise nvfp4_matmul.metadata.PackageNotFoundError(name)
+        return triton_windows_version
+
+    monkeypatch.setattr(nvfp4_matmul.metadata, "version", distribution_version)
     nvfp4_matmul._fused_device_qualified.cache_clear()
     try:
         assert nvfp4_matmul._fused_device_qualified(0) is expected

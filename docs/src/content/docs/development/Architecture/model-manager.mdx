@@ -41,6 +41,14 @@ model. These are the:
 
 The `ModelRecordService` manages the model's metadata. It supports a hierarchy of pydantic metadata "config" objects, which become increasingly specialized to support particular model types.
 
+### Opt-in NVFP4 weight storage
+
+For eligible dense single-file Krea-2 and Z-Image transformers, set the record with `PATCH /api/v2/models/i/{key}` and `{"default_settings":{"weight_storage":"nvfp4"}}`. This standalone nested update preserves other defaults. Set `weight_storage` to `default` to explicitly select normal storage. Setting it to `null` clears both `weight_storage` and `fp8_storage`; existing records without a selector still resolve `fp8_storage: true` as legacy FP8. This loader option has no web UI, adds no file-format support, and does not rewrite source files.
+
+On eligible dense checkpoints, loading inspects metadata first and reads one source tensor at a time for conversion. Existing quantized or mixed-precision weights, producer hints, precision-sensitive layers, and unsupported module types use ordinary loader handling or retain their normal precision. NVFP4 weights stay packed in storage. Default compute decodes them to BF16 or FP16 for each forward. The separate global `nvfp4_compute` option defaults to false. When enabled, native FP4 matmuls are used only on supported hardware and software, with decoded fallback otherwise. The broad validated floor is PyTorch 2.14.1 or newer on supported NVIDIA Blackwell-or-newer hardware. Windows ARM64 has one qualified profile with a single visible NVIDIA RTX Spark N1X (compute capability 12.1), PyTorch 2.14.0+cu134 with CUDA 13.4, and triton-windows 3.8.0.post29 for fused kernels.
+
+The first load builds and caches converted in-memory weights, so cold loading takes additional work. Changing a load-affecting record setting invalidates cached model instances and fences invocation outputs. Late results from the previous settings cannot be reused. Quantization and native arithmetic can change image results, so review outputs at the same seed.
+
 ### ModelConfigBase
 
 All model metadata classes inherit from this pydantic class. it provides the following fields:

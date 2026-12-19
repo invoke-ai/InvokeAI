@@ -597,6 +597,7 @@ class Krea2CheckpointModel(ModelLoader):
     """
 
     _safetensors_readers = {SubModelType.Transformer: "auto"}
+    _nvfp4_storage_supported = True
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -621,21 +622,54 @@ class Krea2CheckpointModel(ModelLoader):
         model_path = Path(config.path)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
-        keep_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
+        decision = self._decision(config, SubModelType.Transformer)
+        keep_fp8, model_dtype = decision.keep_checkpoint_fp8, decision.dtype
 
-        # Discard what the key conversion below would discard anyway, before anything is spent on
-        # it: not even read. One repack quantizes `last.up` with a blockwise scale grid this decode does not
-        # implement; refusing a tensor that is on its way to the bin would be an odd way to fail.
-        sd = load_safetensors_checkpoint(
-            model_path,
-            select=lambda names: _drop_discarded_native_final_layers(CheckpointPrefix.detect(names).strip(names)),
-        )
-        metadata = read_safetensors_metadata(model_path, self._logger)
-        sd = CheckpointPrefix.detect(sd).strip(sd)
+        with accelerate.init_empty_weights():
+            model = Krea2Transformer2DModel(**KREA2_TRANSFORMER_CONFIG)
 
-        # The header names its layers in the checkpoint's own scheme, prefix included: Comfy's nvfp4 build names every
-        # nvfp4 layer there, and the Starnodes converter writes its int4 and int8 builds with header entries alone.
-        header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
+        def select_dense(names: dict[str, str]) -> dict[str, str]:
+            # Discard what Krea's native conversion would drop, before anything is spent on it. One repack
+            # quantizes `last.up` with a scale layout this decoder does not implement.
+            return _drop_discarded_native_final_layers(CheckpointPrefix.detect(names).strip(names))
+
+        dense_payloads = {}
+        dense_read = None
+        if decision.nvfp4_storage:
+            from invokeai.backend.quantization.dense_nvfp4 import read_dense_nvfp4
+
+            def convert_dense(state_dict: dict[str, Any]) -> dict[str, Any]:
+                if _is_native_krea2_format(state_dict):
+                    return _native_conversion(self._logger).state_dict(state_dict)
+                return state_dict
+
+            dense_read = read_dense_nvfp4(
+                model_path,
+                model,
+                model_dtype,
+                device=decision.device,
+                targets=frozenset({"attn", "ff", "ff_context"}),
+                skip_patterns=_model_declared_skip_patterns(model),
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                select=select_dense,
+                convert=convert_dense,
+            )
+
+        if dense_read is None:
+            if decision.nvfp4_storage:
+                self._admit_cold_load(config, model_path, SubModelType.Transformer)
+            # The normal reader keeps its established backend and conversion behavior on every non-dense path.
+            sd = load_safetensors_checkpoint(model_path, select=select_dense)
+            metadata = read_safetensors_metadata(model_path, self._logger)
+            sd = CheckpointPrefix.detect(sd).strip(sd)
+            header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
+            conversion = _native_conversion(self._logger) if _is_native_krea2_format(sd) else None
+        else:
+            sd, dense_payloads = dense_read
+            header_layers = {}
+            conversion = None
+            source_tensors_mapped = False
+
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="Krea-2",
@@ -645,12 +679,10 @@ class Krea2CheckpointModel(ModelLoader):
             accept_int4=True,
             nvfp4=True,
             scaled_fp8=True,
-            convert=_native_conversion(self._logger) if _is_native_krea2_format(sd) else None,
+            convert=conversion,
             reserve=self._ram_cache.memory_manager.admit_construction,
         )
-
-        with accelerate.init_empty_weights():
-            model = Krea2Transformer2DModel(**KREA2_TRANSFORMER_CONFIG)
+        checkpoint.nvfp4_payloads.update(dense_payloads)
         # A merged file's bundled submodels are not this model's: their dense weights fall to `strict=False` below,
         # and their packed layers go the same way instead of naming no module.
         modules = {name for name, _ in model.named_children()}

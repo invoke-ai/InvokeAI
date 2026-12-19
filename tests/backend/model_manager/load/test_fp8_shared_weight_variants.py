@@ -8,17 +8,91 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
-from invokeai.backend.model_manager.configs.main import Main_Diffusers_FLUX_Config
+from invokeai.backend.model_manager.configs.main import (
+    Main_Checkpoint_Krea2_Config,
+    Main_Checkpoint_ZImage_Config,
+    Main_Diffusers_FLUX_Config,
+    Main_Diffusers_Krea2_Config,
+)
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
+from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
 from invokeai.backend.model_manager.taxonomy import Krea2VariantType, MistralVariantType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 
 FP8 = torch.float8_e4m3fn
+
+
+@pytest.mark.parametrize(
+    "loader_cls,config_cls",
+    [(Krea2CheckpointModel, Main_Checkpoint_Krea2_Config), (ZImageCheckpointModel, Main_Checkpoint_ZImage_Config)],
+)
+def test_nvfp4_selection_has_its_own_variant_and_overrides_legacy_fp8(monkeypatch, loader_cls, config_cls, tmp_path):
+    store = SharedCpuWeightsStore()
+    loader = _loader(loader_cls, store, RamBudget(10**9, store), "cpu", tmp_path)
+    config = config_cls.model_construct(
+        key="tiny",
+        name="tiny",
+        path="tiny",
+        default_settings=MainModelDefaultSettings(fp8_storage=True, weight_storage="nvfp4"),
+    )
+    try:
+        decision = loader._decision(config, SubModelType.Transformer)
+        assert decision.nvfp4_storage
+        assert not decision.layerwise_storage and not decision.fp8_compute
+        variant = loader._cache_key_variant(config, SubModelType.Transformer)
+        assert variant.startswith("nvfp4-")
+        assert not loader._fp8_storage_asked_for(config, SubModelType.Transformer)
+
+        from invokeai.backend.quantization import nvfp4_matmul
+
+        monkeypatch.setattr(nvfp4_matmul, "_nvfp4_compute_override", False)
+        assert loader._cache_key_variant(config, SubModelType.Transformer) == variant
+        monkeypatch.setattr(nvfp4_matmul, "_nvfp4_compute_override", True)
+        assert loader._cache_key_variant(config, SubModelType.Transformer) == variant
+    finally:
+        loader._ram_cache.shutdown()
+
+
+def test_nvfp4_opt_in_does_not_affect_the_diffusers_loader(monkeypatch, tmp_path):
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
+    store = SharedCpuWeightsStore()
+    loader = _loader(Krea2DiffusersModel, store, RamBudget(10**9, store), "cpu", tmp_path)
+    config = Main_Diffusers_Krea2_Config.model_construct(
+        key="tiny",
+        name="tiny",
+        path="tiny",
+        default_settings=MainModelDefaultSettings(weight_storage="nvfp4"),
+    )
+    try:
+        decision = loader._decision(config, SubModelType.Transformer)
+        assert not decision.nvfp4_storage
+        assert not loader._cache_key_variant(config, SubModelType.Transformer).startswith("nvfp4-")
+    finally:
+        loader._ram_cache.shutdown()
+
+
+def test_cpu_only_does_not_change_transformer_storage_device(monkeypatch, tmp_path):
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
+    store = SharedCpuWeightsStore()
+    loader = _loader(Krea2CheckpointModel, store, RamBudget(10**9, store), "cuda:1", tmp_path)
+    config = Main_Checkpoint_Krea2_Config.model_construct(
+        key="tiny",
+        name="tiny",
+        path="tiny",
+        default_settings=MainModelDefaultSettings(cpu_only=True, weight_storage="nvfp4"),
+    )
+    try:
+        decision = loader._decision(config, SubModelType.Transformer)
+        assert decision.device == torch.device("cuda:1")
+        assert decision.nvfp4_storage
+    finally:
+        loader._ram_cache.shutdown()
 
 
 class _TinyModel(torch.nn.Module):

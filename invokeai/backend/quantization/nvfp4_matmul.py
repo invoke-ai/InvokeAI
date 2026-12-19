@@ -14,9 +14,9 @@ validated build and hardware combination, and the gates reject on both axes:
   completion (checklist line 219). The hazard is a 2.13-line fact: line 219's own citation puts the
   per-call-pointer fix in v2.14.0, while line 195 frames the upgrade as 2.13 -> 2.14.1 and line 220
   requires validated combinations -- the checklist tensions on the exact release, so the build gate
-  (:func:`safe_nvfp4_execution_context`) takes the safe side and rejects everything below the
-  VALIDATED build 2.14.1, with distinct wording: the hazard for the 2.13 line, the
-  validated-combinations policy for 2.14.0.
+  (:func:`safe_nvfp4_execution_context`) rejects builds below the VALIDATED 2.14.1 default, with
+  distinct wording for the 2.13 hazard and the 2.14.0 validation gap. The exact measured Windows ARM64
+  RTX Spark N1X build has a narrow 2.14.0+cu134 exception below.
 * Native FP4 arithmetic needs Blackwell (compute capability 10.0+), one device at a time until
   concurrency is qualified, and bfloat16 in this phase -- and the static checks are only the
   beginning: the first eligible decision per key probes the device with one small real multiply,
@@ -25,8 +25,10 @@ validated build and hardware combination, and the gates reject on both axes:
 
 So the launch body is real -- packer, scale-product precheck, the ``scaled_mm`` two-level recipe --
 but native compute runs only where every gate admits. Fused activation packing is separately enabled
-only for the measured Linux aarch64 GB10 profile with torch 2.14.1+cu130 and Triton 3.8.0; other
-profiles keep the eager packer. The seam below owns the dispatch and failure contracts regardless
+for the measured Linux aarch64 GB10 profile (torch 2.14.1+cu130, Triton 3.8.0) and Windows ARM64 RTX
+Spark N1X profile (torch 2.14.0+cu134, Triton runtime 3.8.0, triton-windows distribution
+3.8.0.post29); other profiles keep the eager packer. The seam below owns the dispatch and failure
+contracts regardless
 (checklist lines 144, 174-184, 226): a recoverable launch failure
 releases its partial output and activation, logs once per device, and falls back with the original
 input; out of memory, cancellation, corrupt input and fatal device faults propagate -- an OOM is
@@ -52,6 +54,7 @@ import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from importlib import metadata
 from types import ModuleType
 
 import torch
@@ -131,6 +134,16 @@ def _torch_release(version: str) -> tuple[int, int, int] | None:
     return int(major), int(minor), int(patch or 0)
 
 
+def _is_windows_n1x_build() -> bool:
+    return (
+        torch.__version__ == "2.14.0+cu134"
+        and torch.version.cuda == "13.4"
+        and torch.version.hip is None
+        and platform.system() == "Windows"
+        and platform.machine() in {"ARM64", "aarch64"}
+    )
+
+
 def _build_gate_reason() -> str | None:
     """Why this process's torch build cannot launch native NVFP4 compute; None where it can.
 
@@ -147,6 +160,10 @@ def _build_gate_reason() -> str | None:
     The version is constant for the process's lifetime, so the parse behind it is cached.
     """
     release = _torch_release(torch.__version__)
+    # Separately measured RTX Spark N1X stack. This exception is intentionally exact and does not
+    # change the release floor for any other platform or build.
+    if _is_windows_n1x_build():
+        return None
     if release is None:
         return f"it cannot parse this torch build's version ({torch.__version__!r})"
     if release < _HAZARD_FREE_TORCH:
@@ -229,6 +246,17 @@ def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
     if (major, minor) < _MIN_CAPABILITY:
         required = ".".join(map(str, _MIN_CAPABILITY))
         return f"it needs compute capability {required} or newer, this GPU has {major}.{minor}", logging.INFO
+    if _is_windows_n1x_build():
+        if (major, minor) != (12, 1):
+            return "Windows native NVFP4 compute is qualified only for the RTX Spark N1X stack", logging.INFO
+        try:
+            name = torch.cuda.get_device_properties(key.device).name
+        except Exception as exc:
+            if _is_oom_exception(exc):
+                raise
+            return "the CUDA device name could not be read", logging.INFO
+        if name != "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)":
+            return f"Windows native NVFP4 compute is not qualified for {name}", logging.INFO
     try:
         devices = torch.cuda.device_count()
     except Exception as exc:
@@ -249,11 +277,11 @@ def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
     return None
 
 
-# The probe's problem: the weight encoder's minimum shape, and one 16-row data tile for the
-# activation -- small enough to run once per key mid-generation, large enough to exercise the real
+# The probe's problem: the weight encoder's minimum shape and a 129-row activation -- small enough
+# to run once per key mid-generation, large enough to exercise the real
 # packing, the kernel's operand views and the decode comparison.
 _PROBE_ROWS, _PROBE_COLS = 128, 64
-_PROBE_ACT_ROWS = 16
+_PROBE_ACT_ROWS = 129
 # The relative L2 the probe's result must stay within of the independently decoded product.
 _PROBE_TOLERANCE = 0.01
 
@@ -262,15 +290,15 @@ def _probe_native_compute(key: _CapabilityKey) -> None:
     """Qualify THIS build's native NVFP4 arithmetic on key.device with one small real multiply.
 
     A [128, 64] dense weight -- the encoder's minimum shape -- goes through the REAL weight encoder;
-    a [16, 64] activation packs and launches through the REAL packer and launch body; the result is
+    a [129, 64] activation packs and launches through the REAL packer and launch body, crossing both
+    the 16-row data and 128-row scale-grid boundaries; the result is
     checked against the product with the weight independently decoded (the lazy nvfp4 decoder):
     shape, finiteness, and relative L2 below :data:`_PROBE_TOLERANCE`.
 
-    The synthetic data is exactly representable -- E2M1 levels with one +-6 in every 16-block, so
-    each block's scale rounds to an exact E4M3FN value and the effective scale divides the grid --
-    which pins the launch machinery (operand views, nibble order, scales being read, accumulation)
-    rather than the quantizer's own rounding. Uniform block scales cannot expose a scale-placement
-    permutation. No bias and no static scale: the probe qualifies the
+    Synthetic E2M1 values and power-of-two block scaling exercise distinct scale bytes and globals
+    while keeping the inputs exactly representable. This pins operand views, nibble order, scale
+    placement and accumulation without depending on quantizer rounding. No bias and no static scale:
+    the probe qualifies the
     arithmetic; the surrounding contracts are pinned by the tests. Deterministic data: no RNG state
     is touched.
 
@@ -286,15 +314,13 @@ def _probe_native_compute(key: _CapabilityKey) -> None:
     device, dtype = key.device, key.dtype
     levels = _e2m1_positive_values_on(device)
 
-    def synthetic(rows: int) -> torch.Tensor:
-        """E2M1 levels with one +-6 per 16-block (the block's peak) and signs cycling every 8
-        columns: exactly representable, never flat."""
+    def synthetic(rows: int, factor: float = 1.0) -> torch.Tensor:
+        """Exactly representable E2M1 levels with power-of-two scale changes between blocks."""
         index = torch.arange(rows * _PROBE_COLS, device=device).reshape(rows, _PROBE_COLS)
-        values = levels[index % 7]  # 0 .. 4, cycling (never a block's peak)
-        values = torch.where(index % 16 == 0, levels[7], values)
-        return values * torch.where((index // 8) % 2 == 0, 1.0, -1.0)
+        block_scale = torch.tensor([0.25, 0.5, 1.0], device=device)[(index // 16) % 3]
+        return levels[index % 8] * block_scale * factor * torch.where((index // 8) % 2 == 0, 1.0, -1.0)
 
-    weight = synthetic(_PROBE_ROWS)
+    weight = synthetic(_PROBE_ROWS, factor=0.5)
     activation = synthetic(_PROBE_ACT_ROWS).to(dtype)
     payload = quantize_dense_to_nvfp4(weight, "nvfp4-probe")
     result = _launch_scaled_mm(
@@ -514,13 +540,12 @@ def _fused_activation_supported(x: torch.Tensor) -> bool:
 
 @functools.cache
 def _fused_device_qualified(device_index: int) -> bool:
-    if (
-        platform.system() != "Linux"
-        or platform.machine() != "aarch64"
-        or torch.__version__ != "2.14.1+cu130"
-        or torch.version.cuda != "13.0"
-        or torch.version.hip is not None
-    ):
+    linux_gb10 = torch.__version__ == "2.14.1+cu130" and torch.version.cuda == "13.0"
+    windows_n1x = _is_windows_n1x_build()
+    if not linux_gb10 and not windows_n1x:
+        return False
+    linux_gb10 = linux_gb10 and platform.system() == "Linux" and platform.machine() == "aarch64"
+    if not (linux_gb10 or windows_n1x) or torch.version.hip is not None:
         return False
     properties = torch.cuda.get_device_properties(device_index)
     try:
@@ -529,11 +554,19 @@ def _fused_device_qualified(device_index: int) -> bool:
         if is_missing_triton(exc):
             return False
         raise
-    return (
-        str(getattr(triton, "__version__", "")) == "3.8.0"
-        and properties.name == "NVIDIA GB10"
-        and (properties.major, properties.minor) == (12, 1)
-    )
+    triton_version = str(getattr(triton, "__version__", ""))
+    if windows_n1x:
+        try:
+            triton_windows_version = metadata.version("triton-windows")
+        except metadata.PackageNotFoundError:
+            return False
+        if triton_version != "3.8.0" or triton_windows_version != "3.8.0.post29":
+            return False
+    elif triton_version != "3.8.0":
+        return False
+    return properties.name == (
+        "NVIDIA GB10" if linux_gb10 else "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
+    ) and (properties.major, properties.minor) == (12, 1)
 
 
 def _fused_activation_qualified(x: torch.Tensor) -> bool:

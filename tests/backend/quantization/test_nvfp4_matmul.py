@@ -23,6 +23,7 @@ fakes above do not reach.
 import logging
 import weakref
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -432,8 +433,110 @@ class TestTheGates:
         ids=["branch-build", "2.14.0", "rc-below-the-gate", "2.14.1", "dev-of-the-fixed-release", "newer"],
     )
     def test_the_build_gate(self, monkeypatch, version, safe):
+        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Linux")
         monkeypatch.setattr(torch, "__version__", version)
         assert nvfp4_matmul.safe_nvfp4_execution_context() is safe
+
+    def test_only_the_measured_windows_arm64_build_bypasses_the_general_floor(self, monkeypatch):
+        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Windows")
+        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "ARM64")
+        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
+        monkeypatch.setattr(torch.version, "cuda", "13.4")
+        monkeypatch.setattr(torch.version, "hip", None)
+        assert nvfp4_matmul.safe_nvfp4_execution_context()
+
+        monkeypatch.setattr(torch, "__version__", "2.14.0rc2+cu134")
+        assert not nvfp4_matmul.safe_nvfp4_execution_context()
+        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
+        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "AMD64")
+        assert not nvfp4_matmul.safe_nvfp4_execution_context()
+
+    @pytest.mark.parametrize(
+        "system, machine, version, cuda, device_name, expected",
+        [
+            (
+                "Windows",
+                "ARM64",
+                "2.14.0+cu134",
+                "13.0",
+                "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+                "needs torch 2.14.1 or newer (the validated build gate)",
+            ),
+            (
+                "Windows",
+                "ARM64",
+                "2.14.0+cu134",
+                "13.4",
+                "NVIDIA RTX",
+                "needs the exact NVIDIA RTX Spark N1X device",
+            ),
+            (
+                "Windows",
+                "ARM64",
+                "2.14.0+cu134",
+                "13.4",
+                "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+                None,
+            ),
+            (
+                "Windows",
+                "AMD64",
+                "2.14.0+cu134",
+                "13.4",
+                "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",
+                "needs torch 2.14.1 or newer (the validated build gate)",
+            ),
+        ],
+    )
+    def test_gpu_test_gate_admits_only_the_validated_build_or_exact_n1x(
+        self, monkeypatch, system, machine, version, cuda, device_name, expected
+    ):
+        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: system)
+        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: machine)
+        monkeypatch.setattr(torch, "__version__", version)
+        monkeypatch.setattr(torch.version, "cuda", cuda)
+        monkeypatch.setattr(torch.version, "hip", None)
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (12, 1))
+        monkeypatch.setattr(
+            torch.cuda,
+            "get_device_properties",
+            lambda device: SimpleNamespace(name=device_name),
+        )
+        assert _nvidia_gpu_unavailable_reason() == expected
+
+    @pytest.mark.parametrize(
+        "device_name, device_count, expected",
+        [
+            ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", 1, None),
+            ("NVIDIA RTX", 1, "not qualified"),
+            ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", 2, "multi-device"),
+        ],
+    )
+    def test_windows_native_profile_keeps_device_and_process_gates(
+        self, monkeypatch, device_name, device_count, expected
+    ):
+        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Windows")
+        monkeypatch.setattr(nvfp4_matmul.platform, "machine", lambda: "ARM64")
+        monkeypatch.setattr(torch, "__version__", "2.14.0+cu134")
+        monkeypatch.setattr(torch.version, "cuda", "13.4")
+        monkeypatch.setattr(torch.version, "hip", None)
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (12, 1))
+        monkeypatch.setattr(torch.cuda, "device_count", lambda: device_count)
+        monkeypatch.setattr(
+            torch.cuda,
+            "get_device_properties",
+            lambda device: SimpleNamespace(name=device_name),
+        )
+        monkeypatch.setattr(nvfp4_matmul, "_probe_native_compute", lambda key: None)
+        key = nvfp4_matmul._CapabilityKey(
+            build=torch.__version__, device=torch.device("cuda"), dtype=torch.bfloat16, concurrency_mode="serial"
+        )
+        unavailable = nvfp4_matmul._unavailable_reason(key)
+        if expected is None:
+            assert unavailable is None
+        else:
+            assert unavailable is not None and expected in unavailable[0]
 
     @pytest.mark.parametrize("version", ["2.14.0", "2.14.0rc2", "2.14.0+cu134"], ids=["plain", "rc", "win-arm64-pin"])
     def test_the_2_14_0_line_is_rejected_as_unvalidated_not_by_the_hazard(self, monkeypatch, version):
@@ -442,6 +545,7 @@ class TestTheGates:
         validated-combinations policy (line 195 names 2.14.1 as the validated upgrade; line 220
         requires validated combinations). The reason must name the actual version and the 2.14.1
         requirement -- and must not claim a hazard the build does not have."""
+        monkeypatch.setattr(nvfp4_matmul.platform, "system", lambda: "Linux")
         monkeypatch.setattr(torch, "__version__", version)
         reason = nvfp4_matmul._build_gate_reason()
         assert reason is not None
@@ -1243,9 +1347,8 @@ def _nvidia_gpu_unavailable_reason() -> str | None:
 
     The hardware prerequisites (tests/AGENTS.md: state them; CPU or mocked passes do not prove
     CUDA behavior): an NVIDIA GPU -- not ROCm/HIP -- with FP4 tensor cores (compute capability
-    10.0 or newer, Blackwell and beyond), and the validated torch line (2.14.1 or newer, the build
-    gate's boundary): the real gate must ADMIT on the target machine, or the real probe and launch
-    would be decided by the gate instead of the hardware. Mirrors `test_int8_matmul`'s
+    10.0 or newer, Blackwell and beyond), and either the validated torch line (2.14.1 or newer) or
+    the exact Windows ARM64 RTX Spark N1X build and device. Mirrors `test_int8_matmul`'s
     `_cuda_unavailable_reason` shape.
     """
     if not torch.cuda.is_available() or torch.version.hip is not None:
@@ -1253,8 +1356,14 @@ def _nvidia_gpu_unavailable_reason() -> str | None:
     if torch.cuda.get_device_capability(0) < (10, 0):
         return "needs compute capability 10.0 or newer (Blackwell)"
     release = nvfp4_matmul._torch_release(torch.__version__)
-    if release is None or release < (2, 14, 1):
+    if release is None:
         return "needs torch 2.14.1 or newer (the validated build gate)"
+    if release < (2, 14, 1):
+        if not nvfp4_matmul._is_windows_n1x_build():
+            return "needs torch 2.14.1 or newer (the validated build gate)"
+        name = torch.cuda.get_device_properties(0).name
+        if name != "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)":
+            return "needs the exact NVIDIA RTX Spark N1X device"
     return None
 
 
