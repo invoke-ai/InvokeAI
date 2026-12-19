@@ -11,7 +11,7 @@ half-initialized module.
 """
 
 import re
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -99,6 +99,7 @@ def resolve_weight_storage(default_settings: MainModelDefaultSettings | None) ->
     """
     if default_settings is None:
         return "default"
-    if default_settings.weight_storage is not None:
-        return default_settings.weight_storage
-    return "fp8" if default_settings.fp8_storage is True else "default"
+    weight_storage = getattr(default_settings, "weight_storage", None)
+    if isinstance(weight_storage, str):
+        return cast(WEIGHT_STORAGE, weight_storage)
+    return "fp8" if getattr(default_settings, "fp8_storage", None) is True else "default"

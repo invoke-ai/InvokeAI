@@ -370,6 +370,11 @@ export const DefaultSettingsSection = ({
     }
 
     const submitted = settings;
+    const settingsToSave = { ...submitted };
+
+    if (draft?.fields.fp8_storage !== undefined) {
+      delete (settingsToSave as Record<string, unknown>).weight_storage;
+    }
 
     await run(
       async (owner) => {
@@ -377,7 +382,7 @@ export const DefaultSettingsSection = ({
           return;
         }
 
-        const updated = await updateModel(model.key, { default_settings: submitted }, owner.signal);
+        const updated = await updateModel(model.key, { default_settings: settingsToSave }, owner.signal);
 
         assertAccountScopeCurrent(owner);
         replaceModelInStore(updated);

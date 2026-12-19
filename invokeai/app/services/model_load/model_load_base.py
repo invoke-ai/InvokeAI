@@ -46,6 +46,10 @@ class ModelLoadServiceBase(ABC):
         The caller must not hold MODEL_LOAD_LOCK."""
 
     @abstractmethod
+    def apply_record_deletion(self, key: str, delete: Callable[[], None]) -> None:
+        """Fence a record deletion, evicting its cached models and publishing output invalidation."""
+
+    @abstractmethod
     def drop_cached_models(self, keys: Iterable[str]) -> int:
         """Drop every cached entry of the models `keys` from each device cache, so their next loads rebuild;
         return how many entries were dropped at once (in-use entries are marked stale and evicted on release).

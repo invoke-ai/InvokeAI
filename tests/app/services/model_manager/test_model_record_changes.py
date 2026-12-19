@@ -17,6 +17,7 @@ from safetensors.torch import save_file
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.download import DownloadQueueService
+from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.model_install import ModelInstallService
 from invokeai.app.services.model_load import ModelLoadService
 from invokeai.app.services.model_manager import ModelManagerService
@@ -135,9 +136,16 @@ class _Harness:
             app_config=app_config, record_store=self.store, download_queue=DownloadQueueService()
         )
         self.manager = ModelManagerService(store=self.store, install=install, load=load)
+        self.invocation_cache = MemoryInvocationCache(max_cache_size=0)
         # Only the load service is started: it reads the record through the invoker, and the installer's start
         # would scan the models directory.
-        load.start(SimpleNamespace(services=SimpleNamespace(model_manager=self.manager, events=_NoEvents())))  # type: ignore[arg-type]
+        load.start(
+            SimpleNamespace(
+                services=SimpleNamespace(
+                    model_manager=self.manager, events=_NoEvents(), invocation_cache=self.invocation_cache
+                )
+            )
+        )  # type: ignore[arg-type]
 
     def cache_model(self, key: str = KEY) -> None:
         """Put a model and one of its submodels into every device cache, beside an unrelated model."""
@@ -244,6 +252,11 @@ def test_hash_for_reidentify(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         pytest.param(
             ModelRecordChanges(default_settings=MainModelDefaultSettings(fp8_storage=True)), True, id="fp8_storage"
+        ),
+        pytest.param(
+            ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="nvfp4")),
+            True,
+            id="weight_storage",
         ),
         pytest.param(ModelRecordChanges(default_settings=MainModelDefaultSettings(cpu_only=True)), True, id="cpu_only"),
         pytest.param(ModelRecordChanges(variant=ModelVariantType.Inpaint), True, id="variant"),
@@ -950,3 +963,113 @@ def test_a_record_that_lost_the_role_meanwhile_fails_with_a_role_error_instead_o
         harness.manager.load.load_model(view)
 
     assert _RecordingLoader.built_from == []
+
+
+def test_selector_patch_preserves_omitted_settings_and_ignores_a_stale_fp8_switch(harness: _Harness) -> None:
+    components = {"t5_encoder": "t5-key"}
+    harness.store.add_model(
+        _sd1_record(
+            default_settings=MainModelDefaultSettings(
+                steps=24,
+                width=768,
+                components=components,
+                fp8_storage=True,
+                weight_storage="nvfp4",
+            )
+        )
+    )
+    harness.cache_model()
+
+    echoed = harness.manager.update_model_record(
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"steps": 30}})
+    )
+    assert echoed.default_settings is not None
+    assert echoed.default_settings.steps == 30
+    assert echoed.default_settings.weight_storage == "nvfp4"
+    assert echoed.default_settings.fp8_storage is True
+    assert harness.is_cached()
+
+    updated = harness.manager.update_model_record(
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "nvfp4"}})
+    )
+
+    assert updated.default_settings == MainModelDefaultSettings(
+        steps=30, width=768, components=components, weight_storage="nvfp4"
+    )
+    assert harness.is_cached()
+
+
+def test_legacy_true_switches_nvfp4_to_fp8_and_off_resets_it_to_default(harness: _Harness) -> None:
+    harness.store.add_model(_sd1_record(default_settings=MainModelDefaultSettings(weight_storage="nvfp4")))
+    harness.cache_model()
+
+    harness.manager.update_model_record(
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": True}})
+    )
+    selected_fp8 = harness.store.get_model(KEY).default_settings
+    assert selected_fp8 is not None
+    assert selected_fp8.weight_storage is None and selected_fp8.fp8_storage is True
+    assert not harness.is_cached()
+
+    harness.cache_model()
+    harness.manager.update_model_record(
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": False}})
+    )
+    preserved_nvfp4 = harness.store.get_model(KEY).default_settings
+    assert preserved_nvfp4 is not None and preserved_nvfp4.weight_storage == "default"
+    assert preserved_nvfp4.fp8_storage is None
+    # The legacy switch selected fp8, so false resets it to Default.
+    assert not harness.is_cached()
+
+
+def test_legacy_off_preserves_non_fp8_selector(harness: _Harness) -> None:
+    components = {"t5_encoder": "t5-key"}
+    harness.store.add_model(
+        _sd1_record(
+            default_settings=MainModelDefaultSettings(
+                steps=24, components=components, fp8_storage=True, weight_storage="nvfp4"
+            )
+        )
+    )
+
+    harness.manager.update_model_record(
+        KEY, ModelRecordChanges.model_validate({"default_settings": {"fp8_storage": False}})
+    )
+    kept = harness.store.get_model(KEY).default_settings
+    assert kept == MainModelDefaultSettings(steps=24, components=components, weight_storage="nvfp4")
+
+
+def test_explicit_selector_null_clears_both_storage_fields_and_keeps_other_defaults(harness: _Harness) -> None:
+    components = {"t5_encoder": "t5-key"}
+    harness.store.add_model(
+        _sd1_record(
+            default_settings=MainModelDefaultSettings(
+                steps=24, components=components, fp8_storage=True, weight_storage="nvfp4"
+            )
+        )
+    )
+
+    harness.store.update_model(KEY, ModelRecordChanges.model_validate({"default_settings": {"weight_storage": None}}))
+    cleared = harness.store.get_model(KEY).default_settings
+    assert cleared == MainModelDefaultSettings(steps=24, components=components)
+
+
+def test_reidentify_normalizes_a_stale_legacy_alias_without_invalidating_the_loaded_model(
+    harness: _Harness, test_hash_for_reidentify: None
+) -> None:
+    path = _write_sd_checkpoint(harness.models_path / MODEL_PATH, BaseModelType.StableDiffusion1)
+    harness.store.add_model(
+        _sd1_record(
+            hash="test-hash",
+            file_size=path.stat().st_size,
+            default_settings=MainModelDefaultSettings(fp8_storage=True, weight_storage="nvfp4"),
+        )
+    )
+    harness.cache_model()
+
+    updated = harness.manager.reidentify_model(KEY)
+
+    assert updated.default_settings is not None
+    assert updated.default_settings.weight_storage == "nvfp4"
+    assert updated.default_settings.fp8_storage is None
+    assert harness.is_cached()

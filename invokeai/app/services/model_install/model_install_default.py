@@ -57,6 +57,7 @@ from invokeai.app.services.model_install.model_install_common import (
     StringLikeSource,
     URLModelSource,
 )
+from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBase
 from invokeai.app.services.model_records import DuplicateModelException, ModelRecordServiceBase, UnknownModelException
 from invokeai.app.services.model_records.missing_models import find_missing_models
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
@@ -253,6 +254,8 @@ class ModelInstallService(ModelInstallServiceBase):
         self._app_config = app_config
         self._record_store = record_store
         self._event_bus = event_bus
+        self._invoker: Optional[Invoker] = None
+        self._model_load: Optional[ModelLoadServiceBase] = None
         self._logger = InvokeAILogger.get_logger(name=self.__class__.__name__)
         self._install_jobs: List[ModelInstallJob] = []
         self._install_queue: Queue[ModelInstallJob] = Queue()
@@ -733,14 +736,15 @@ class ModelInstallService(ModelInstallServiceBase):
     def event_bus(self) -> Optional["EventServiceBase"]:  # noqa D102
         return self._event_bus
 
-    # make the invoker optional here because we don't need it and it
-    # makes the installer harder to use outside the web app
+    # The installer remains usable on its own in scripts and tests.
     def start(self, invoker: Optional[Invoker] = None) -> None:
         """Start the installer thread."""
 
         with self._lock:
             if self._running:
                 raise Exception("Attempt to start the installer service twice")
+            self._invoker = invoker
+            self._model_load = invoker.services.model_manager.load if invoker is not None else None
             self._startup_error = None
             self._restore_completed_event.clear()
             try:
@@ -1507,7 +1511,10 @@ class ModelInstallService(ModelInstallServiceBase):
         self._app_config.legacy_models_yaml_path = None
 
     def unregister(self, key: str) -> None:  # noqa D102
-        self.record_store.del_model(key)
+        if self._model_load is None:
+            self.record_store.del_model(key)
+        else:
+            self._model_load.apply_record_deletion(key, lambda: self.record_store.del_model(key))
 
     def delete(self, key: str) -> None:  # noqa D102
         """Unregister the model. Delete its files only if they are within our models directory."""
@@ -1925,7 +1932,13 @@ class ModelInstallService(ModelInstallServiceBase):
         )
 
         if existing_external is not None:
-            self.record_store.replace_model(existing_external.key, config)
+            if self._model_load is None:
+                self.record_store.replace_model(existing_external.key, config)
+            else:
+                self._model_load.apply_record_change(
+                    existing_external.key,
+                    lambda: self.record_store.replace_model(existing_external.key, config),
+                )
         else:
             self.record_store.add_model(config)
 

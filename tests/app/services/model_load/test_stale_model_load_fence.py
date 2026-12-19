@@ -13,8 +13,9 @@ import pytest
 import torch
 
 from invokeai.app.services.config import InvokeAIAppConfig
+from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
-from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL
+from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL, UnknownModelException
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.roles import view_as
@@ -100,7 +101,15 @@ def harness(tmp_path: Path):
     )
     service = ModelLoadService(app_config=app_config, ram_cache=cache, registry=_Registry)  # type: ignore[arg-type]
     events = _LoadEvents()
-    service.start(SimpleNamespace(services=SimpleNamespace(events=events, model_manager=SimpleNamespace(store=store))))  # type: ignore[arg-type]
+    service.start(
+        SimpleNamespace(
+            services=SimpleNamespace(
+                events=events,
+                invocation_cache=MemoryInvocationCache(),
+                model_manager=SimpleNamespace(store=store),
+            )
+        )
+    )  # type: ignore[arg-type]
     return service, store, cache, events
 
 
@@ -329,6 +338,68 @@ def _warm(service: ModelLoadService, store: ModelRecordServiceSQL) -> None:
     with service.load_model(store.get_model(KEY)):
         pass
     assert _is_cached(service.ram_cache)
+
+
+def test_delete_and_readd_same_key_loads_replacement(harness, tmp_path: Path) -> None:
+    service, store, cache, _ = harness
+    old_config = store.get_model(KEY)
+    first = service.load_model(old_config)
+    with first:
+        pass
+    old_module = first.model
+
+    service.apply_record_deletion(KEY, lambda: store.del_model(KEY))
+    assert not _is_cached(cache)
+    with pytest.raises(UnknownModelException):
+        service.load_model(old_config)
+    assert not _is_cached(cache)
+
+    replacement_dir = tmp_path / "replacement"
+    replacement_dir.mkdir()
+    store.add_model(
+        SigLIP_Diffusers_Config(
+            key=KEY,
+            path="replacement",
+            name="replacement",
+            hash="different-content",
+            file_size=2,
+            source="test",
+            source_type="path",
+        )
+    )
+    second = service.load_model(store.get_model(KEY))
+    with second:
+        pass
+
+    assert second.model is not old_module
+    assert _RecordingLoader.built_from == [None, None]
+
+
+def test_deletion_rollback_preserves_cache_and_raise_after_commit_evicts(harness) -> None:
+    service, store, cache, _ = harness
+    _warm(service, store)
+    invocation_cache = service._invoker.services.invocation_cache
+    with invocation_cache.stable_revision() as revision:
+        starting_revision = revision
+
+    def rollback() -> None:
+        raise RuntimeError("delete rolled back")
+
+    with pytest.raises(RuntimeError, match="delete rolled back"):
+        service.apply_record_deletion(KEY, rollback)
+    assert _is_cached(cache)
+    with invocation_cache.stable_revision() as revision:
+        assert revision == starting_revision
+
+    def commit_then_raise() -> None:
+        store.del_model(KEY)
+        raise RuntimeError("delete response failed after commit")
+
+    with pytest.raises(RuntimeError, match="after commit"):
+        service.apply_record_deletion(KEY, commit_then_raise)
+    assert not _is_cached(cache)
+    with invocation_cache.stable_revision() as revision:
+        assert revision == starting_revision + 1
 
 
 def test_service_drop_waits_for_cross_cache_adoption(harness, monkeypatch):

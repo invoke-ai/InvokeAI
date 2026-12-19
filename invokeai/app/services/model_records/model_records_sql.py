@@ -49,7 +49,7 @@ from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH, MAX_PATH_LENGTH
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import (
     SINGLE_FILE_MODEL_SUFFIXES,
     AnyModelConfig,
@@ -105,19 +105,37 @@ def _check_path_length(path: str) -> None:
 def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyModelConfig) -> object:
     """The value `changes` sets for `field_name`.
 
-    Main-model default settings that do not mention `components` leave the stored ones alone: a client that predates
-    the field posts the whole settings object back and would otherwise erase them. An explicit `null` or empty map
-    still clears them.
+    Omitted nested fields leave the stored values alone. A legacy FP8 switch updates the selector only when its
+    effective storage choice changes, while an explicit selector always wins over a stale switch value.
     """
     value = getattr(changes, field_name)
     stored = getattr(record, field_name, None)
-    if (
-        field_name == "default_settings"
-        and isinstance(value, MainModelDefaultSettings)
-        and isinstance(stored, MainModelDefaultSettings)
-        and "components" not in value.model_fields_set
-    ):
-        return value.model_copy(update={"components": stored.components})
+    if field_name == "default_settings" and isinstance(value, MainModelDefaultSettings):
+        if not isinstance(stored, MainModelDefaultSettings):
+            stored = MainModelDefaultSettings()
+
+        fields = value.model_fields_set
+        updates = {
+            field: getattr(stored, field) for field in MainModelDefaultSettings.model_fields if field not in fields
+        }
+
+        if "weight_storage" in fields:
+            # Explicit null resets the selector and its legacy alias. An explicit token, including `default`, wins.
+            updates["fp8_storage"] = True if value.weight_storage == "fp8" else None
+        elif "fp8_storage" in fields:
+            current = resolve_weight_storage(stored)
+            if value.fp8_storage is True:
+                if current != "fp8":
+                    # Let the old switch express legacy FP8 when no selector was sent.
+                    updates.update(weight_storage=None, fp8_storage=True)
+                else:
+                    updates["fp8_storage"] = True
+            elif current == "fp8":
+                updates.update(weight_storage="default", fp8_storage=None)
+            else:
+                updates["fp8_storage"] = None
+
+        return value.model_copy(update=updates) if updates else value
     return value
 
 

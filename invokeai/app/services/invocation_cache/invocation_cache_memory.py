@@ -1,7 +1,8 @@
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from threading import Lock
-from typing import Optional, Union
+from threading import Condition, Lock, local
+from typing import Iterator, Optional, Union
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
 from invokeai.app.services.invocation_cache.invocation_cache_base import InvocationCacheBase
@@ -31,6 +32,48 @@ class MemoryInvocationCache(InvocationCacheBase):
         self._hits = 0
         self._misses = 0
         self._lock = Lock()
+        self._revision = 0
+        self._settings = Condition(Lock())
+        self._readers = 0
+        self._writers = 0
+        self._reader_state = local()
+
+    @contextmanager
+    def stable_revision(self) -> Iterator[int]:
+        depth = getattr(self._reader_state, "depth", 0)
+        if depth:
+            self._reader_state.depth = depth + 1
+            revision = self._reader_state.revision
+        else:
+            with self._settings:
+                self._settings.wait_for(lambda: self._writers == 0)
+                self._readers += 1
+                revision = self._revision
+                self._reader_state.depth = 1
+                self._reader_state.revision = revision
+        try:
+            yield revision
+        finally:
+            depth = self._reader_state.depth - 1
+            self._reader_state.depth = depth
+            if depth == 0:
+                del self._reader_state.revision
+                with self._settings:
+                    self._readers -= 1
+                    self._settings.notify_all()
+
+    def begin_update(self) -> None:
+        with self._settings:
+            self._writers += 1
+            self._settings.notify_all()
+            self._settings.wait_for(lambda: self._readers == 0)
+
+    def end_update(self, changed: bool) -> None:
+        with self._settings:
+            if changed:
+                self._revision += 1
+            self._writers -= 1
+            self._settings.notify_all()
 
     def start(self, invoker: Invoker) -> None:
         self._invoker = invoker

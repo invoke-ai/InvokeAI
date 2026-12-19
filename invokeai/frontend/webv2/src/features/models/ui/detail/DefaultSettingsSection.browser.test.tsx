@@ -194,6 +194,98 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     );
   });
 
+  it('keeps a saved weight selector when changing another default', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([]);
+    const settings = { steps: null, weight_storage: 'nvfp4' };
+    api.updateModel.mockResolvedValue({ ...settingsModel({}), default_settings: { ...settings, steps: 30 } });
+
+    await render(settingsModel({ default_settings: settings as DefaultSettingsModel['default_settings'] }));
+
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    );
+    await act(async () => {
+      stepsSwitch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toMatchObject({ steps: 30, weight_storage: 'nvfp4' });
+  });
+
+  it('does not retain the old selector as an edit made during an FP8 save', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
+    const original = { fp8_storage: null, steps: 20, weight_storage: 'nvfp4' };
+    const serverSettings = { fp8_storage: true, steps: 20, weight_storage: 'fp8' };
+    const pending = deferred<DefaultSettingsModel>();
+    api.updateModel.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+      ...settingsModel({}),
+      default_settings: serverSettings,
+    });
+
+    await render(settingsModel({ default_settings: original as DefaultSettingsModel['default_settings'] }));
+    const fp8Switch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes(FP8_LABEL)
+    );
+    await act(async () => {
+      fp8Switch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    const stepsSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.steps')
+    );
+    await act(async () => {
+      stepsSwitch!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      pending.resolve({
+        ...settingsModel({}),
+        default_settings: serverSettings,
+      });
+      await pending.promise;
+    });
+
+    const echoed = settingsModel({
+      default_settings: serverSettings,
+    });
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <DefaultSettingsSection model={echoed} onError={vi.fn()} onSaved={vi.fn()} />
+        </ChakraProvider>
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const saveAgain = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'models.saveDefaults'
+    );
+    await act(async () => {
+      saveAgain!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toMatchObject({ fp8_storage: true, steps: 20 });
+    expect(api.updateModel.mock.calls[0][1].default_settings).not.toHaveProperty('weight_storage');
+    expect(api.updateModel.mock.calls[1][1].default_settings).toMatchObject({
+      fp8_storage: true,
+      steps: null,
+      weight_storage: 'fp8',
+    });
+  });
+
   it('asks the backend once, not once per model the user opens', async () => {
     api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
 

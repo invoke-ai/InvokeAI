@@ -9,6 +9,7 @@ from PIL import Image
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalModelCapabilities,
@@ -495,6 +496,7 @@ def model_record_routes(monkeypatch: Any, mm2_model_manager: Any, mm2_app_config
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
     services.logger = logging.getLogger("test.model_manager_router")
+    services.invocation_cache = MemoryInvocationCache(max_cache_size=0)
     invoker = DummyInvoker(services)
     # The load service reads the record it compares a change against through the invoker.
     mm2_model_manager.load.start(invoker)
