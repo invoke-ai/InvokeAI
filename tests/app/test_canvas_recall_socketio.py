@@ -22,6 +22,7 @@ from invokeai.app.api.sockets import (
 from invokeai.app.services.events.events_common import (
     CanvasRecallControlLayer,
     CanvasRecallInpaintMask,
+    CanvasRecallLayerUpdate,
     CanvasRecallRasterLayer,
     CanvasRecallRequestedEvent,
 )
@@ -79,6 +80,17 @@ def _control_event(socket_io: SocketIO) -> CanvasRecallRequestedEvent:
         image_name="c.png", width=8, height=8, x=0, y=0, scale_x=1, scale_y=1, model_key="canny"
     )
     return _event(socket_io, raster_layers=[raster], control_layers=[control, control])
+
+
+def _update_event(socket_io: SocketIO) -> CanvasRecallRequestedEvent:
+    """A recall that only updates two existing layers."""
+    return _event(
+        socket_io,
+        update_layers=[
+            CanvasRecallLayerUpdate(id="region", is_hidden=True),
+            CanvasRecallLayerUpdate(id="control", is_enabled=False),
+        ],
+    )
 
 
 async def _send(
@@ -317,6 +329,16 @@ class TestEditorFeatures:
 
         assert outcome == CanvasRecallOutcome(status="failed", reason="editor_outdated")
 
+    @pytest.mark.anyio
+    async def test_a_layer_update_to_a_tab_without_the_feature_fails_unsent(self, socket_io: SocketIO) -> None:
+        _connect(socket_io, "outdated", "alice")
+        await _register(socket_io, "outdated", focused=True, features=["control_layers"])
+
+        outcome = await socket_io.deliver_canvas_recall(_update_event(socket_io), 5.0)
+
+        assert outcome == CanvasRecallOutcome(status="failed", reason="editor_outdated")
+        socket_io._sio.emit.assert_not_awaited()
+
 
 class TestReservations:
     @pytest.mark.anyio
@@ -505,3 +527,59 @@ class TestReports:
         )
 
         assert (await task).status == ("applied" if reported == 3 else "unconfirmed")
+
+
+class TestLayerUpdateReports:
+    @pytest.mark.anyio
+    async def test_an_applied_report_carries_the_updated_count_and_missing_ids(self, socket_io: SocketIO) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True, features=["update_layers"])
+        event = _update_event(socket_io)
+
+        task = await _send(socket_io, event)
+        await socket_io._handle_canvas_recall_result(
+            "tab",
+            {"request_id": event.request_id, "status": "applied", "layers_updated": 1, "layers_missing": ["control"]},
+        )
+
+        assert await task == CanvasRecallOutcome(status="applied", layers_updated=1, layers_missing=("control",))
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "claim",
+        [
+            {},
+            {"layers_updated": 1},
+            {"layers_updated": 3},
+            {"layers_updated": -1, "layers_missing": ["region", "control", "x"]},
+            {"layers_updated": True, "layers_missing": ["control"]},
+            {"layers_updated": 1, "layers_missing": ["elsewhere"]},
+            {"layers_updated": 0, "layers_missing": ["region", "region"]},
+            {"layers_updated": 1, "layers_missing": "control"},
+            {"layers_updated": 1, "layers_missing": [7]},
+        ],
+        ids=[
+            "unreported",
+            "one-unaccounted",
+            "more-than-asked",
+            "negative",
+            "bool",
+            "unrequested-missing-id",
+            "duplicate-missing-id",
+            "missing-not-a-list",
+            "missing-not-a-string",
+        ],
+    )
+    async def test_a_report_not_accounting_for_every_update_is_ignored(
+        self, socket_io: SocketIO, claim: dict[str, Any]
+    ) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True, features=["update_layers"])
+        event = _update_event(socket_io)
+
+        task = await _send(socket_io, event, timeout=0.05)
+        await socket_io._handle_canvas_recall_result(
+            "tab", {"request_id": event.request_id, "status": "applied", **claim}
+        )
+
+        assert (await task).status == "unconfirmed"

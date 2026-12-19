@@ -375,7 +375,9 @@ describe('createCanvasRecallRequestRuntime', () => {
       {
         layer_ids: expect.any(Array),
         layers_added: 4,
+        layers_missing: [],
         layers_removed: 0,
+        layers_updated: 0,
         reason: null,
         request_id: 'request-1',
         status: 'applied',
@@ -480,7 +482,9 @@ describe('createCanvasRecallRequestRuntime', () => {
     expect(results.at(-1)).toEqual({
       layer_ids: [added.id],
       layers_added: 1,
+      layers_missing: [],
       layers_removed: 2,
+      layers_updated: 0,
       reason: null,
       request_id: 'sync',
       status: 'applied',
@@ -520,7 +524,9 @@ describe('createCanvasRecallRequestRuntime', () => {
     expect(results.at(-1)).toEqual({
       layer_ids: [],
       layers_added: 0,
+      layers_missing: [],
       layers_removed: 2,
+      layers_updated: 0,
       reason: null,
       request_id: 'remove-group',
       status: 'applied',
@@ -557,6 +563,146 @@ describe('createCanvasRecallRequestRuntime', () => {
     runtime.dispose();
   });
 
+  describe('layer updates', () => {
+    const update = (id: string, fields: Record<string, unknown>) => ({
+      fill_color: null,
+      id,
+      is_enabled: null,
+      is_hidden: null,
+      negative_prompt: null,
+      positive_prompt: null,
+      ...fields,
+    });
+    /** A canvas holding a raster layer `Old`, a region `Sky` and an inpaint mask `Hole`; returns their ids. */
+    const seed = async ({ send, results }: Pick<ReturnType<typeof setup>, 'send' | 'results'>) => {
+      await send(
+        request({
+          inpaint_masks: [placement('mask.png', 0, 0, 'Hole')],
+          raster_layers: [rasterLayer('Old')],
+          regional_guidance: [
+            { ...placement('region.png', 4, 8, 'Sky'), negative_prompt: 'fog', positive_prompt: 'a blue sky' },
+          ],
+          request_id: 'seed',
+        })
+      );
+      const [old, sky, hole] = (results[0] as { layer_ids: string[] }).layer_ids;
+      return { hole: hole!, old: old!, sky: sky! };
+    };
+    const leaf = (project: ReturnType<typeof setup>['project'], id: string) =>
+      getDocumentLeaves(project().canvas.document).find((layer) => layer.id === id);
+
+    it('changes existing layers with the additions and removals in one undo step, skipping ids not on the canvas', async () => {
+      const { engine, layerNames, project, results, runtime, send } = setup({ withEngine: true });
+      const { hole, old, sky } = await seed({ results, send });
+      const before = project().canvas.document;
+
+      await send(
+        request({
+          raster_layers: [rasterLayer('New')],
+          remove_layer_ids: [old],
+          request_id: 'sync',
+          update_layers: [
+            update(sky, { fill_color: '#E6194B', is_hidden: true, negative_prompt: '', positive_prompt: 'a red sky' }),
+            update('gone', { is_enabled: false }),
+            update(hole, { is_hidden: true }),
+          ],
+        })
+      );
+
+      const added = getDocumentLeaves(project().canvas.document).find((layer) => layer.name === 'New')!;
+      expect(results.at(-1)).toEqual({
+        layer_ids: [added.id],
+        layers_added: 1,
+        layers_missing: ['gone'],
+        layers_removed: 1,
+        layers_updated: 2,
+        reason: null,
+        request_id: 'sync',
+        status: 'applied',
+      });
+      expect(layerNames('raster')).not.toContain('Old');
+      // Hidden, not disabled: the region still takes part in generation; its mask bitmap is kept as it was.
+      expect(leaf(project, sky)).toMatchObject({
+        isEnabled: true,
+        isHidden: true,
+        mask: { bitmap: { imageName: 'region.png' }, fill: { color: '#e6194b' }, offset: { x: 4, y: 8 } },
+        negativePrompt: null,
+        positivePrompt: 'a red sky',
+      });
+      expect(leaf(project, hole)).toMatchObject({ isEnabled: true, isHidden: true });
+      expect(engine!.history.getEntries().past).toEqual([
+        'widgets.canvas.externalRecall.layersStep',
+        'widgets.canvas.externalRecall.layersStep',
+      ]);
+
+      await engine!.history.undo();
+      expect(project().canvas.document.stacks).toEqual(before.stacks);
+      runtime.dispose();
+    });
+
+    it('applies a request that only updates layers, counting a layer already holding the values', async () => {
+      const { engine, project, results, runtime, send } = setup({ withEngine: true });
+      const { hole, sky } = await seed({ results, send });
+
+      await send(
+        request({
+          request_id: 'hide',
+          update_layers: [update(sky, { is_hidden: true }), update(hole, { is_enabled: true })],
+        })
+      );
+
+      expect(results.at(-1)).toEqual(
+        expect.objectContaining({ layers_added: 0, layers_missing: [], layers_updated: 2, status: 'applied' })
+      );
+      expect(leaf(project, sky)).toMatchObject({ isEnabled: true, isHidden: true });
+      expect(engine!.history.getEntries().past).toHaveLength(2);
+      runtime.dispose();
+    });
+
+    it.each([
+      ['a prompt on a raster layer', (ids: { old: string }) => update(ids.old, { positive_prompt: 'x' })],
+      ['a color on an inpaint mask', (ids: { hole: string }) => update(ids.hole, { fill_color: '#00ff00' })],
+      ['hiding a raster layer', (ids: { old: string }) => update(ids.old, { is_hidden: true })],
+    ])('refuses %s, changing nothing', async (_, change) => {
+      const { project, results, runtime, send } = setup({ withEngine: true });
+      const ids = await seed({ results, send });
+      const before = project().canvas.document;
+
+      await send(
+        request({
+          raster_layers: [rasterLayer('New')],
+          remove_layer_ids: [ids.sky],
+          request_id: 'mismatch',
+          update_layers: [change(ids)],
+        })
+      );
+
+      expect(results.at(-1)).toEqual({ reason: 'layer_type_mismatch', request_id: 'mismatch', status: 'failed' });
+      expect(project().canvas.document).toBe(before);
+      runtime.dispose();
+    });
+
+    it('refuses a prompt change on a locked region but still hides it', async () => {
+      const { project, projectId, results, runtime, send, store } = setup({ withEngine: true });
+      const { sky } = await seed({ results, send });
+      store.commands.canvas.apply(projectId, {
+        enabledUpdates: [],
+        lockedUpdates: [{ id: sky, isLocked: true }],
+        type: 'applyCanvasLayerStackMutation',
+      });
+      const before = project().canvas.document;
+
+      await send(request({ request_id: 'prompt', update_layers: [update(sky, { positive_prompt: 'x' })] }));
+      expect(results.at(-1)).toEqual({ reason: 'layers_locked', request_id: 'prompt', status: 'failed' });
+      expect(project().canvas.document).toBe(before);
+
+      await send(request({ request_id: 'hide', update_layers: [update(sky, { is_hidden: true })] }));
+      expect(results.at(-1)).toEqual(expect.objectContaining({ layers_updated: 1, status: 'applied' }));
+      expect(leaf(project, sky)).toMatchObject({ isHidden: true, isLocked: true, positivePrompt: 'a blue sky' });
+      runtime.dispose();
+    });
+  });
+
   it('replaces the canvas behind a restore point with the requested layers and frame', async () => {
     const { layerNames, project, results, runtime, send } = setup({ withEngine: true });
     await send(request({ raster_layers: [{ ...placement('old.png', 0, 0, 'Old'), scale_x: 1, scale_y: 1 }] }));
@@ -574,7 +720,9 @@ describe('createCanvasRecallRequestRuntime', () => {
     expect(results.at(-1)).toEqual({
       layer_ids: expect.any(Array),
       layers_added: 2,
+      layers_missing: [],
       layers_removed: 0,
+      layers_updated: 0,
       reason: null,
       request_id: 'request-2',
       status: 'applied',
@@ -761,7 +909,9 @@ describe('createCanvasRecallRequestRuntime', () => {
       {
         layer_ids: [expect.any(String)],
         layers_added: 1,
+        layers_missing: [],
         layers_removed: 0,
+        layers_updated: 0,
         reason: 'bbox_refused',
         request_id: 'request-1',
         status: 'applied',
@@ -806,7 +956,9 @@ describe('createCanvasRecallRequestRuntime', () => {
       {
         layer_ids: [expect.any(String)],
         layers_added: 1,
+        layers_missing: [],
         layers_removed: 0,
+        layers_updated: 0,
         reason: 'post_commit_error',
         request_id: 'request-1',
         status: 'applied',
@@ -814,7 +966,9 @@ describe('createCanvasRecallRequestRuntime', () => {
       {
         layer_ids: [expect.any(String)],
         layers_added: 1,
+        layers_missing: [],
         layers_removed: 0,
+        layers_updated: 0,
         reason: 'post_commit_error',
         request_id: 'request-2',
         status: 'applied',
@@ -830,7 +984,16 @@ describe('createCanvasRecallRequestRuntime', () => {
     await send(request({ board_id: 'board-7', layout_edit: true }));
 
     expect(results).toEqual([
-      { layer_ids: [], layers_added: 0, layers_removed: 0, reason: null, request_id: 'request-1', status: 'applied' },
+      {
+        layer_ids: [],
+        layers_added: 0,
+        layers_missing: [],
+        layers_removed: 0,
+        layers_updated: 0,
+        reason: null,
+        request_id: 'request-1',
+        status: 'applied',
+      },
     ]);
     expect(project().layout.presetId).toBe('edit');
     expect(getProjectWidgetValues(project(), 'gallery')).toMatchObject({
@@ -871,7 +1034,16 @@ describe('createCanvasRecallRequestRuntime', () => {
       });
 
       expect(results).toEqual([
-        { layer_ids: [], layers_added: 0, layers_removed: 0, reason: null, request_id: 'request-1', status: 'applied' },
+        {
+          layer_ids: [],
+          layers_added: 0,
+          layers_missing: [],
+          layers_removed: 0,
+          layers_updated: 0,
+          reason: null,
+          request_id: 'request-1',
+          status: 'applied',
+        },
       ]);
       expect(project().queue.items[0]?.snapshot).toMatchObject({ galleryBoardId: 'board-new' });
       runtime.dispose();
@@ -1140,7 +1312,9 @@ describe('createCanvasRecallRequestRuntime', () => {
         {
           layer_ids: expect.any(Array),
           layers_added: 4,
+          layers_missing: [],
           layers_removed: 0,
+          layers_updated: 0,
           reason: null,
           request_id: 'request-1',
           status: 'applied',

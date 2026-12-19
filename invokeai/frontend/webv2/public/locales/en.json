@@ -4683,7 +4683,8 @@
         "failedFilter": "A requested control filter or one of its settings isn’t valid. Nothing was changed.",
         "failedFilterRun": "A requested control filter failed to run. Nothing was changed.",
         "failedInvalid": "The request couldn’t be read.",
-        "failedLayersLocked": "A layer the request removes is locked, so nothing was changed. Unlock it, then send the request again.",
+        "failedLayersLocked": "A layer the request removes or edits is locked, so nothing was changed. Unlock it, then send the request again.",
+        "failedLayerTypeMismatch": "The request asks a layer for a change its type doesn’t have, such as a prompt on a raster layer. Nothing was changed.",
         "failedLayoutChanged": "The layout changed before the request was applied. Nothing was changed.",
         "failedProjectMismatch": "The request is for another project. Open that project, then send the request again.",
         "failedRefused": "The canvas couldn’t take these layers. Nothing was changed.",
@@ -4692,7 +4693,9 @@
         "layersStep": "Add recalled layers",
         "removedLayers_one": "Removed {{count}} layer.",
         "removedLayers_other": "Removed {{count}} layers.",
-        "replacedMessage": "History keeps a restore point of the previous canvas."
+        "replacedMessage": "History keeps a restore point of the previous canvas.",
+        "updatedLayers_one": "Updated {{count}} layer.",
+        "updatedLayers_other": "Updated {{count}} layers."
       },
       "controls": {
         "clearCanvas": "Clear canvas",

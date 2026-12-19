@@ -1,6 +1,7 @@
 import type { GalleryImage } from '@features/gallery';
 import type {
   CanvasDocumentContractV3,
+  CanvasLayerConfigPatch,
   CanvasNodeContract,
   CanvasNodeInsertion,
   CanvasLayerStackKind,
@@ -44,6 +45,8 @@ import {
   captureInsertionAnchor,
   createControlLayer,
   getDocumentLeaves,
+  isHideableLayer,
+  isNodeHidden,
   nextControlLayerName,
   nextMaskFillColor,
   withDetectedMap,
@@ -436,25 +439,45 @@ export interface CanvasLayerRecallRequest {
    * group goes with its children. Ignored by a replace, which clears everything.
    */
   readonly removeLayerIds: readonly string[];
+  /** Changes an append makes to layers already on the canvas, in the same undo step; absent ids are skipped. */
+  readonly updateLayers: readonly CanvasLayerRecallUpdate[];
+}
+
+/** Null fields stay as they are. */
+export interface CanvasLayerRecallUpdate {
+  readonly id: string;
+  /** Overlay layers and overlay groups only; raster layers and raster groups cannot be hidden. */
+  readonly isHidden: boolean | null;
+  readonly isEnabled: boolean | null;
+  /** Regional guidance only, as are the negative prompt and color; an empty prompt clears it. */
+  readonly positivePrompt: string | null;
+  readonly negativePrompt: string | null;
+  /** `#rrggbb`. */
+  readonly fillColor: string | null;
 }
 
 export type CanvasLayerRecallOutcome =
   /**
    * `restorePointId` keeps the replaced canvas (null when it was blank or for an append). `bboxRefused`: the layers
    * landed but the canvas refused the requested frame, which stays as it was. `layersRemoved` counts the distinct
-   * requested ids that were on the canvas.
+   * requested ids that were on the canvas. `layersUpdated` counts the updates whose layer was on the canvas and now
+   * holds the requested values; `layersMissing` lists the others' ids in request order.
    */
   | {
       status: 'applied';
       layerIds: string[];
       layersRemoved: number;
+      layersUpdated: number;
+      layersMissing: string[];
       restorePointId: string | null;
       bboxRefused: boolean;
     }
   /** An operation holds the document, so nothing changed. */
   | { status: 'editing-locked' }
-  /** A layer to remove is locked (or holds a locked layer), so nothing changed. */
+  /** A layer to remove, or a region whose prompt or color to change, is locked; nothing changed. */
   | { status: 'layers-locked' }
+  /** An update asks a layer for a change its type does not have (a prompt on a raster layer); nothing changed. */
+  | { status: 'layer-type-mismatch' }
   /** The canvas refused the layers or the frame (limits, contention); nothing changed. */
   | { status: 'refused' }
   /** The latest strokes could not be saved, so replacing would lose them; nothing changed. */
@@ -467,6 +490,8 @@ export type CanvasLayerRecallOutcome =
 export type CanvasLayerRecallCommitted = (committed: {
   layerIds: string[];
   layersRemoved: number;
+  layersUpdated: number;
+  layersMissing: string[];
   restorePointId: string | null;
 }) => void;
 
@@ -632,6 +657,101 @@ const prepareRecallRemoval = (request: CanvasLayerRecallRequest, engine: RecallE
   };
 };
 
+type RecallUpdates =
+  | { status: 'locked' }
+  | { status: 'mismatch' }
+  | { status: 'refused' }
+  | {
+      status: 'prepared';
+      updated: number;
+      missing: string[];
+      forward: RecallValueChanges;
+      inverse: RecallValueChanges;
+    };
+
+interface RecallValueChanges {
+  configUpdates: { id: string; config: CanvasLayerConfigPatch }[];
+  enabledUpdates: { id: string; isEnabled: boolean }[];
+  hiddenUpdates: { id: string; isHidden: boolean }[];
+}
+
+const hasValueChanges = (changes: RecallValueChanges): boolean =>
+  changes.configUpdates.length > 0 || changes.enabledUpdates.length > 0 || changes.hiddenUpdates.length > 0;
+
+/**
+ * The request's updates as value changes and their inverse. A layer gone from the canvas, or leaving it with a removed
+ * group, is missing. A change the layer's type lacks, or a prompt or color on a locked region, refuses the whole
+ * request; flags are organizational and change on locked layers too.
+ */
+const prepareRecallUpdates = (
+  request: CanvasLayerRecallRequest,
+  engine: RecallEngine,
+  removedIds: readonly string[]
+): RecallUpdates => {
+  const forward: RecallValueChanges = { configUpdates: [], enabledUpdates: [], hiddenUpdates: [] };
+  const inverse: RecallValueChanges = { configUpdates: [], enabledUpdates: [], hiddenUpdates: [] };
+  if (request.updateLayers.length === 0) {
+    return { forward, inverse, missing: [], status: 'prepared', updated: 0 };
+  }
+  const model = engine.document.model();
+  if (!model) {
+    return { status: 'refused' };
+  }
+  const removed = new Set(removedIds);
+  const missing: string[] = [];
+  for (const update of request.updateLayers) {
+    const entry = model.getEntry(update.id);
+    if (!entry || removed.has(update.id) || entry.path.some((ancestorId) => removed.has(ancestorId))) {
+      missing.push(update.id);
+      continue;
+    }
+    const { node } = entry;
+    const regionChange = update.positivePrompt !== null || update.negativePrompt !== null || update.fillColor !== null;
+    if (regionChange) {
+      if (node.type !== 'regional_guidance') {
+        return { status: 'mismatch' };
+      }
+      if (node.isLocked || entry.ancestorsLocked) {
+        return { status: 'locked' };
+      }
+    }
+    if (update.isHidden !== null && !(node.type === 'group' ? entry.stack !== 'raster' : isHideableLayer(node))) {
+      return { status: 'mismatch' };
+    }
+    if (node.type === 'regional_guidance') {
+      const config: Extract<CanvasLayerConfigPatch, { layerType: 'regional_guidance' }> = {
+        layerType: 'regional_guidance',
+      };
+      const before: typeof config = { layerType: 'regional_guidance' };
+      for (const key of ['positivePrompt', 'negativePrompt'] as const) {
+        const requested = update[key];
+        const next = requested === '' ? null : requested;
+        if (requested !== null && next !== node[key]) {
+          config[key] = next;
+          before[key] = node[key];
+        }
+      }
+      if (update.fillColor !== null && update.fillColor !== node.mask.fill.color) {
+        config.mask = { fill: { ...node.mask.fill, color: update.fillColor } };
+        before.mask = { fill: node.mask.fill };
+      }
+      if (Object.keys(config).length > 1) {
+        forward.configUpdates.push({ config, id: node.id });
+        inverse.configUpdates.push({ config: before, id: node.id });
+      }
+    }
+    if (update.isEnabled !== null && update.isEnabled !== node.isEnabled) {
+      forward.enabledUpdates.push({ id: node.id, isEnabled: update.isEnabled });
+      inverse.enabledUpdates.push({ id: node.id, isEnabled: node.isEnabled });
+    }
+    if (update.isHidden !== null && update.isHidden !== isNodeHidden(node)) {
+      forward.hiddenUpdates.push({ id: node.id, isHidden: update.isHidden });
+      inverse.hiddenUpdates.push({ id: node.id, isHidden: isNodeHidden(node) });
+    }
+  }
+  return { forward, inverse, missing, status: 'prepared', updated: request.updateLayers.length - missing.length };
+};
+
 const appendRecallLayers = (
   request: CanvasLayerRecallRequest,
   project: Project,
@@ -649,26 +769,39 @@ const appendRecallLayers = (
   }
   const removed = removal.status === 'prepared' ? removal : null;
   const layersRemoved = removed?.count ?? 0;
+  const updates = prepareRecallUpdates(request, engine, removed?.removeIds ?? []);
+  if (updates.status === 'locked') {
+    return { status: 'layers-locked' };
+  }
+  if (updates.status === 'mismatch') {
+    return { status: 'layer-type-mismatch' };
+  }
+  if (updates.status === 'refused') {
+    return { status: 'refused' };
+  }
+  const counts = { layersMissing: updates.missing, layersRemoved, layersUpdated: updates.updated };
   const layers = buildRecallLayers(request, document);
   const layerIds = layers.map((layer) => layer.id);
   const commit = (label: string, forward: CanvasProjectMutation, inverse: CanvasProjectMutation): boolean =>
     engine.layers.commitStructural(label, forward, inverse).status === 'committed';
-  if (layers.length > 0 || removed) {
-    // One undo step: the new layers land at their stacks' tops and the removed ones leave in the same mutation; undo
-    // restores the removed layers at their original places, then drops the new ones.
+  const changesLayers = layers.length > 0 || removed !== null || hasValueChanges(updates.forward);
+  if (changesLayers) {
+    // One undo step: the new layers land at their stacks' tops, the removed ones leave and the updated ones change in
+    // the same mutation; undo restores the removed layers at their original places, reverts the updated values, then
+    // drops the new ones.
     const forward: CanvasProjectMutation = {
       add: RECALL_STACKS.filter((stack) => layers.some((layer) => layer.type === stack)).map((stack) => ({
         anchor: engine.document.captureInsertionAnchor(stack, null),
         nodes: topFirst(layers, stack),
       })),
-      enabledUpdates: [],
+      ...updates.forward,
       ...(removed ? { removeIds: removed.removeIds } : {}),
       selectedLayerId: layers.at(-1)?.id ?? (removed ? removed.selectionAfter : document.selectedLayerId),
       type: 'applyCanvasLayerStackMutation',
     };
     const inverse: CanvasProjectMutation = {
       ...(removed ? { add: removed.restore } : {}),
-      enabledUpdates: [],
+      ...updates.inverse,
       removeIds: layerIds,
       selectedLayerId: document.selectedLayerId,
       type: 'applyCanvasLayerStackMutation',
@@ -676,7 +809,7 @@ const appendRecallLayers = (
     if (!commit(labels.layers, forward, inverse)) {
       return { status: 'refused' };
     }
-    onCommitted?.({ layerIds, layersRemoved, restorePointId: null });
+    onCommitted?.({ layerIds, ...counts, restorePointId: null });
     advanceRecalledMaskColors(request);
   }
   // A separate undo step: no mutation carries both a stack edit and the frame. It follows the layers so a refused
@@ -686,11 +819,11 @@ const appendRecallLayers = (
     !commit(labels.bbox, { bbox: request.bbox, type: 'setCanvasBbox' }, { bbox: document.bbox, type: 'setCanvasBbox' })
   ) {
     // Layer changes already on the canvas stay applied; only a request that changed nothing is refused.
-    return layers.length > 0 || removed
-      ? { bboxRefused: true, layerIds, layersRemoved, restorePointId: null, status: 'applied' }
+    return changesLayers
+      ? { bboxRefused: true, layerIds, ...counts, restorePointId: null, status: 'applied' }
       : { status: 'refused' };
   }
-  return { bboxRefused: false, layerIds, layersRemoved, restorePointId: null, status: 'applied' };
+  return { bboxRefused: false, layerIds, ...counts, restorePointId: null, status: 'applied' };
 };
 
 const roundBbox = (bbox: NonNullable<CanvasLayerRecallRequest['bbox']>): CanvasDocumentContractV3['bbox'] => ({
@@ -754,6 +887,10 @@ export const commitCanvasLayerRecall = async (options: {
       ? appendRecallLayers(request, project, engine, labels, onCommitted)
       : { status: 'canvas-unavailable' };
   }
+  if (request.updateLayers.length > 0) {
+    // A replace leaves no layer to update; the server refuses this combination before it reaches a tab.
+    return { status: 'refused' };
+  }
   if (holdsDocument(engine)) {
     return { status: 'editing-locked' };
   }
@@ -802,14 +939,18 @@ export const commitCanvasLayerRecall = async (options: {
     case 'cleared':
       onCommitted?.({
         layerIds: layers.map((layer) => layer.id),
+        layersMissing: [],
         layersRemoved: 0,
+        layersUpdated: 0,
         restorePointId: outcome.restorePointId,
       });
       advanceRecalledMaskColors(request);
       return {
         bboxRefused: false,
         layerIds: layers.map((layer) => layer.id),
+        layersMissing: [],
         layersRemoved: 0,
+        layersUpdated: 0,
         restorePointId: outcome.restorePointId,
         status: 'applied',
       };

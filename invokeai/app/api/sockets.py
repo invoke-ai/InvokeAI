@@ -127,7 +127,7 @@ MAX_PENDING_CANVAS_RECALLS_PER_USER = 8
 
 # Canvas recall request fields an editor tab may declare it applies when it registers. A tab that does not declare
 # one is refused recalls that use it, rather than silently ignoring the field.
-CANVAS_RECALL_EDITOR_FEATURES = frozenset({"control_layers"})
+CANVAS_RECALL_EDITOR_FEATURES = frozenset({"control_layers", "update_layers"})
 _MAX_REGISTERED_EDITOR_FEATURES = 16
 
 
@@ -138,10 +138,12 @@ class CanvasRecallOutcome:
     status: CanvasRecallStatus
     reason: str | None = None
     layers_added: int | None = None
-    # Only an `applied` report carries these: the canvas ids of the layers it created, in request order, and how many
-    # of the requested layers it removed.
+    # Only an `applied` report carries these: the canvas ids of the layers it created, in request order, how many
+    # of the requested layers it removed and updated, and the update ids it did not find.
     layer_ids: tuple[str, ...] = ()
     layers_removed: int = 0
+    layers_updated: int = 0
+    layers_missing: tuple[str, ...] = ()
 
 
 class TooManyPendingCanvasRecallsError(Exception):
@@ -157,6 +159,7 @@ class _PendingCanvasRecall:
     # What the sent recall asked for, bounding what its report may claim.
     layers_requested: int = 0
     removals_requested: int = 0
+    update_ids_requested: frozenset[str] = frozenset()
 
 
 def _is_epoch_ms(value: Any) -> bool:
@@ -1010,7 +1013,10 @@ class SocketIO:
         sid = self.editor_target_sid(event.user_id)
         if sid is None:
             return CanvasRecallOutcome(status="no_editor")
-        if event.control_layers and "control_layers" not in self._socket_users[sid].get("editor_features", ()):
+        features = self._socket_users[sid].get("editor_features", ())
+        if (event.control_layers and "control_layers" not in features) or (
+            event.update_layers and "update_layers" not in features
+        ):
             # Another tab may apply it, but the user is in this one: send nothing rather than edit elsewhere.
             return CanvasRecallOutcome(status="failed", reason="editor_outdated")
         pending.sid = sid
@@ -1021,6 +1027,7 @@ class SocketIO:
             + len(event.control_layers)
         )
         pending.removals_requested = len(event.remove_layer_ids)
+        pending.update_ids_requested = frozenset(update.id for update in event.update_layers)
         try:
             await self._sio.emit(event.__event_name__, data=event.model_dump(mode="json"), to=sid)
             return await asyncio.wait_for(pending.outcome, timeout)
@@ -1076,9 +1083,13 @@ class SocketIO:
             return
         layer_ids: tuple[str, ...] = ()
         layers_removed = 0
+        layers_updated = 0
+        layers_missing: tuple[str, ...] = ()
         if status == "applied":
             reported_ids = data.get("layer_ids", [])
             layers_removed = data.get("layers_removed", 0)
+            layers_updated = data.get("layers_updated", 0)
+            reported_missing = data.get("layers_missing", [])
             if (
                 not isinstance(reported_ids, list)
                 or len(reported_ids) > pending.layers_requested
@@ -1091,7 +1102,19 @@ class SocketIO:
                 return
             if type(layers_removed) is not int or not 0 <= layers_removed <= pending.removals_requested:
                 return
+            # Every requested update is either applied or missing, and only requested ids can be missing.
+            if (
+                type(layers_updated) is not int
+                or not isinstance(reported_missing, list)
+                or not all(isinstance(layer_id, str) for layer_id in reported_missing)
+                or len(set(reported_missing)) != len(reported_missing)
+                or not pending.update_ids_requested.issuperset(reported_missing)
+                or layers_updated < 0
+                or layers_updated + len(reported_missing) != len(pending.update_ids_requested)
+            ):
+                return
             layer_ids = tuple(reported_ids)
+            layers_missing = tuple(reported_missing)
         pending.outcome.set_result(
             CanvasRecallOutcome(
                 status=status,
@@ -1099,6 +1122,8 @@ class SocketIO:
                 layers_added=layers_added,
                 layer_ids=layer_ids,
                 layers_removed=layers_removed,
+                layers_updated=layers_updated,
+                layers_missing=layers_missing,
             )
         )
 

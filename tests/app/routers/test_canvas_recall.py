@@ -78,9 +78,13 @@ class Editor:
         monkeypatch.setattr(socket_io._sio, "emit", self._emit)
 
     def register(
-        self, sid: str, user_id: str = "system", focused: bool = True, features: tuple[str, ...] = ("control_layers",)
+        self,
+        sid: str,
+        user_id: str = "system",
+        focused: bool = True,
+        features: tuple[str, ...] = ("control_layers", "update_layers"),
     ) -> None:
-        """Register a tab; `features=()` stands for a tab loaded before control layers were supported."""
+        """Register a tab; fewer `features` stand for a tab loaded before those fields were supported."""
         self._order += 1
         self.socket_io._socket_users[sid] = {
             "user_id": user_id,
@@ -204,6 +208,7 @@ class TestOutcomes:
         assert response.json()["status"] == "failed"
         assert response.json()["reason"] == "project_mismatch"
         assert response.json()["layer_ids"] == [] and response.json()["layers_removed"] == 0
+        assert response.json()["layers_updated"] == 0 and response.json()["layers_missing"] == []
 
     def test_an_append_removes_layers_and_answers_with_the_ids_it_added(
         self, invoker: Invoker, client: TestClient, editor: Editor
@@ -221,6 +226,44 @@ class TestOutcomes:
         body = response.json()
         assert body["status"] == "applied"
         assert (body["layers_added"], body["layer_ids"], body["layers_removed"]) == (1, ["new-layer"], 1)
+
+    def test_an_update_only_append_is_forwarded_and_answers_with_what_was_updated(
+        self, invoker: Invoker, client: TestClient, editor: Editor
+    ) -> None:
+        editor.register("tab")
+        editor.replies(status="applied", layers_added=0, layers_updated=1, layers_missing=["gone"])
+
+        response = client.post(
+            RECALL,
+            json={
+                "update_layers": [
+                    {"id": "region", "is_hidden": True, "positive_prompt": "", "fill_color": "#E6194B"},
+                    {"id": "gone", "is_enabled": False},
+                ]
+            },
+        )
+
+        assert _sent_payload(editor)["update_layers"] == [
+            {
+                "id": "region",
+                "is_hidden": True,
+                "is_enabled": None,
+                "positive_prompt": "",
+                "negative_prompt": None,
+                "fill_color": "#e6194b",
+            },
+            {
+                "id": "gone",
+                "is_hidden": None,
+                "is_enabled": False,
+                "positive_prompt": None,
+                "negative_prompt": None,
+                "fill_color": None,
+            },
+        ]
+        body = response.json()
+        assert body["status"] == "applied"
+        assert (body["layers_updated"], body["layers_missing"]) == (1, ["gone"])
 
     def test_no_report_in_time_is_unconfirmed(self, invoker: Invoker, client: TestClient, editor: Editor) -> None:
         editor.register("tab")
@@ -498,6 +541,16 @@ class TestControlLayers:
         assert (response.json()["status"], response.json()["reason"]) == ("failed", "editor_outdated")
         assert editor.sent == []
         assert _image_count(mock_sqlite_database) == before
+
+    def test_a_tab_without_layer_update_support_is_sent_nothing(
+        self, invoker: Invoker, client: TestClient, editor: Editor
+    ) -> None:
+        editor.register("outdated", features=("control_layers",))
+
+        response = client.post(RECALL, json={"update_layers": [{"id": "region", "is_hidden": True}]})
+
+        assert (response.json()["status"], response.json()["reason"]) == ("failed", "editor_outdated")
+        assert editor.sent == []
 
 
 # --- Masks --------------------------------------------------------------------------------------
@@ -819,6 +872,15 @@ class TestValidation:
                 ]
             ),
             {"control_layers": [{"image_name": "a.png", "model_key": "k"}] * 33},
+            {"mode": "replace", "update_layers": [{"id": "layer", "is_hidden": True}]},
+            {"update_layers": [{"id": "layer"}]},
+            {"update_layers": [{"id": "", "is_hidden": True}]},
+            {"update_layers": [{"id": "layer", "is_hidden": True}, {"id": "layer", "is_enabled": True}]},
+            {"remove_layer_ids": ["layer"], "update_layers": [{"id": "layer", "is_hidden": True}]},
+            {"update_layers": [{"id": "layer", "fill_color": "red"}]},
+            {"update_layers": [{"id": "layer", "mask_image_name": "m.png"}]},
+            {"update_layers": [{"id": "layer", "is_hidden": "maybe"}]},
+            {"update_layers": [{"id": f"layer-{i}", "is_hidden": True} for i in range(257)]},
         ],
         ids=[
             "scale-and-width",
@@ -858,6 +920,15 @@ class TestValidation:
             "filter-too-large",
             "filter-not-an-object",
             "too-many-control-layers",
+            "update-on-replace",
+            "update-without-changes",
+            "update-empty-id",
+            "update-duplicate-id",
+            "update-of-a-removed-layer",
+            "update-fill-named",
+            "update-mask",
+            "update-hidden-not-a-boolean",
+            "too-many-updates",
         ],
     )
     def test_malformed_requests_are_refused(

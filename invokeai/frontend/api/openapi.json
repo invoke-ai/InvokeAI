@@ -27996,6 +27996,163 @@
         "required": ["mask_image_name"],
         "title": "CanvasRecallInpaintMaskParameter"
       },
+      "CanvasRecallLayerUpdate": {
+        "description": "Changes a canvas recall makes to a layer already on the canvas; null fields stay as they are.",
+        "properties": {
+          "id": {
+            "description": "The canvas layer id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hide or show the layer",
+            "title": "Is Hidden"
+          },
+          "is_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Enable or disable the layer",
+            "title": "Is Enabled"
+          },
+          "positive_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's new positive prompt; an empty string clears it",
+            "title": "Positive Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's new negative prompt; an empty string clears it",
+            "title": "Negative Prompt"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region's new mask color as lowercase `#rrggbb`",
+            "title": "Fill Color"
+          }
+        },
+        "required": ["id"],
+        "title": "CanvasRecallLayerUpdate",
+        "type": "object"
+      },
+      "CanvasRecallLayerUpdateParameter": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Id",
+            "description": "The canvas id of the layer to change, e.g. one of an earlier recall's `layer_ids`"
+          },
+          "is_hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Hidden",
+            "description": "Hide or show the layer. Display only: a hidden layer still takes part in generation. Raster layers cannot be hidden; use `is_enabled`"
+          },
+          "is_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Enabled",
+            "description": "Enable or disable the layer; a disabled layer takes no part in generation"
+          },
+          "positive_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Prompt",
+            "description": "Regional guidance only: the new positive prompt; an empty string clears it"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt",
+            "description": "Regional guidance only: the new negative prompt; an empty string clears it"
+          },
+          "fill_color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Color",
+            "description": "Regional guidance only: the new mask color as `#RRGGBB`",
+            "examples": ["#3cb44b"]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["id"],
+        "title": "CanvasRecallLayerUpdateParameter"
+      },
       "CanvasRecallMaskUploadResponse": {
         "properties": {
           "image_name": {
@@ -28442,6 +28599,15 @@
             "maxItems": 256,
             "title": "Remove Layer Ids",
             "description": "Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall"
+          },
+          "update_layers": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallLayerUpdateParameter"
+            },
+            "type": "array",
+            "maxItems": 256,
+            "title": "Update Layers",
+            "description": "Changes to layers already on the canvas; `append` only. Only the fields given change, in the same undo step as the added and removed layers. Ids not on the canvas are skipped and listed in `layers_missing`"
           }
         },
         "additionalProperties": false,
@@ -28564,6 +28730,14 @@
             },
             "title": "Remove Layer Ids",
             "type": "array"
+          },
+          "update_layers": {
+            "description": "Changes to layers already on the canvas, in the same undo step; absent ids are skipped. Only tabs registered with `update_layers` get any",
+            "items": {
+              "$ref": "#/components/schemas/CanvasRecallLayerUpdate"
+            },
+            "title": "Update Layers",
+            "type": "array"
           }
         },
         "required": [
@@ -28581,7 +28755,8 @@
           "regional_guidance",
           "inpaint_masks",
           "control_layers",
-          "remove_layer_ids"
+          "remove_layer_ids",
+          "update_layers"
         ],
         "title": "CanvasRecallRequestedEvent",
         "type": "object"
@@ -28641,6 +28816,20 @@
             "title": "Layers Removed",
             "description": "When `applied`: how many of `remove_layer_ids` were on the canvas and removed",
             "default": 0
+          },
+          "layers_updated": {
+            "type": "integer",
+            "title": "Layers Updated",
+            "description": "When `applied`: how many of `update_layers` were on the canvas and now hold their changes",
+            "default": 0
+          },
+          "layers_missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Layers Missing",
+            "description": "When `applied`: the `update_layers` ids that were not on the canvas, in request order. Empty otherwise"
           }
         },
         "type": "object",

@@ -280,7 +280,7 @@ interface EditorEnvironment {
 }
 
 /** Optional request fields this tab applies; the backend refuses, rather than sends, a request using one it lacks. */
-const CANVAS_RECALL_FEATURES = ['control_layers'];
+const CANVAS_RECALL_FEATURES = ['control_layers', 'update_layers'];
 
 /**
  * Registers this tab as an editor the backend can target with canvas recall requests: on every (re)connect and

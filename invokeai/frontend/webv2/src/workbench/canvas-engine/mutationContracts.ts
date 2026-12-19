@@ -135,16 +135,20 @@ export type CanvasProjectMutation =
   | { type: 'addCanvasLayer'; layer: CanvasLayerContract; anchor: CanvasNodeInsertionAnchor }
   | {
       /**
-       * One atomic restructuring, applied as `add`, then `move`, then `removeIds`, then the flag and selection updates,
-       * so an anchor may name a node a later step moves or removes. The whole mutation is refused when any step is
-       * invalid or the result exceeds the depth or node limits.
+       * One atomic restructuring, applied as `add`, then `move`, then `removeIds`, then `configUpdates`, then the flag
+       * and selection updates, so an anchor may name a node a later step moves or removes. The whole mutation is
+       * refused when any step is invalid or the result exceeds the depth or node limits.
        */
       type: 'applyCanvasLayerStackMutation';
       add?: readonly CanvasNodeInsertion[];
       move?: readonly CanvasNodeMove[];
       removeIds?: readonly string[];
+      /** Config patches on leaves of the patch's `layerType`, at most one per id. */
+      configUpdates?: readonly { id: string; config: CanvasLayerConfigPatch }[];
       enabledUpdates: readonly { id: string; isEnabled: boolean }[];
       lockedUpdates?: readonly { id: string; isLocked: boolean }[];
+      /** Only nodes that can be hidden: overlay leaves, and groups in overlay stacks. */
+      hiddenUpdates?: readonly { id: string; isHidden: boolean }[];
       /** Omit to preserve the current selection, repairing it if that node is removed. */
       selectedLayerId?: string | null;
     }

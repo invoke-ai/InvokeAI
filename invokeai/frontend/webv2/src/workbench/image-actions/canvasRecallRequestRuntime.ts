@@ -91,6 +91,18 @@ export interface CanvasRecallRequestedEvent {
   control_layers?: CanvasRecallEventControlLayer[];
   /** Layers an append removes in the same undo step; absent means none. */
   remove_layer_ids?: string[];
+  /** Changes an append makes to layers already on the canvas, in the same undo step; absent means none. */
+  update_layers?: CanvasRecallEventLayerUpdate[];
+}
+
+/** Null fields stay as they are; an empty prompt clears it. */
+interface CanvasRecallEventLayerUpdate {
+  id: string;
+  is_hidden: boolean | null;
+  is_enabled: boolean | null;
+  positive_prompt: string | null;
+  negative_prompt: string | null;
+  fill_color: string | null;
 }
 
 export type CanvasRecallFailureReason =
@@ -101,6 +113,7 @@ export type CanvasRecallFailureReason =
   | 'invalid_payload'
   | 'stale_document'
   | 'layers_locked'
+  | 'layer_type_mismatch'
   | 'editor_busy'
   | 'canvas_unavailable'
   | CanvasRecallControlRefusal
@@ -125,6 +138,10 @@ export type CanvasRecallResult =
       layer_ids: string[];
       /** The distinct requested removals that were on the canvas. */
       layers_removed: number;
+      /** The requested updates whose layer was on the canvas and now holds the requested values. */
+      layers_updated: number;
+      /** The requested updates' ids that were not on the canvas, in request order. */
+      layers_missing: string[];
       reason: CanvasRecallAppliedReason | null;
     }
   | { request_id: string; status: 'failed'; reason: CanvasRecallFailureReason };
@@ -179,6 +196,18 @@ const isControlLayer = (value: unknown): value is CanvasRecallEventControlLayer 
 
 const isLayerId = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
+const isNullableBoolean = (value: unknown): value is boolean | null => value === null || typeof value === 'boolean';
+
+const isLayerUpdate = (value: unknown): value is CanvasRecallEventLayerUpdate =>
+  isRecord(value) &&
+  isLayerId(value.id) &&
+  isNullableBoolean(value.is_hidden) &&
+  isNullableBoolean(value.is_enabled) &&
+  isNullableString(value.positive_prompt) &&
+  isNullableString(value.negative_prompt) &&
+  isFillColor(value.fill_color) &&
+  value.fill_color !== undefined;
+
 const isBbox = (value: unknown): value is NonNullable<CanvasRecallRequestedEvent['bbox']> =>
   isRecord(value) &&
   isFiniteNumber(value.x) &&
@@ -202,7 +231,8 @@ export const isCanvasRecallRequestedEvent = (payload: unknown): payload is Canva
   isListOf(payload.regional_guidance, isRegionalGuidance) &&
   isListOf(payload.inpaint_masks, isPlacement) &&
   (payload.control_layers === undefined || isListOf(payload.control_layers, isControlLayer)) &&
-  (payload.remove_layer_ids === undefined || isListOf(payload.remove_layer_ids, isLayerId));
+  (payload.remove_layer_ids === undefined || isListOf(payload.remove_layer_ids, isLayerId)) &&
+  (payload.update_layers === undefined || isListOf(payload.update_layers, isLayerUpdate));
 
 const placementOf = (entry: CanvasRecallEventPlacement) => ({
   image: { height: entry.height, imageName: entry.image_name, width: entry.width },
@@ -239,6 +269,14 @@ const toLayerRequest = (
     positivePrompt: entry.positive_prompt,
   })),
   removeLayerIds: event.mode === 'append' ? (event.remove_layer_ids ?? []) : [],
+  updateLayers: (event.update_layers ?? []).map((update) => ({
+    fillColor: update.fill_color?.toLowerCase() ?? null,
+    id: update.id,
+    isEnabled: update.is_enabled,
+    isHidden: update.is_hidden,
+    negativePrompt: update.negative_prompt,
+    positivePrompt: update.positive_prompt,
+  })),
 });
 
 const FAILURE_MESSAGES: Partial<Record<CanvasRecallFailureReason, string>> = {
@@ -251,6 +289,7 @@ const FAILURE_MESSAGES: Partial<Record<CanvasRecallFailureReason, string>> = {
   invalid_control_settings: 'widgets.canvas.externalRecall.failedControlSettings',
   invalid_filter: 'widgets.canvas.externalRecall.failedFilter',
   invalid_payload: 'widgets.canvas.externalRecall.failedInvalid',
+  layer_type_mismatch: 'widgets.canvas.externalRecall.failedLayerTypeMismatch',
   layers_locked: 'widgets.canvas.externalRecall.failedLayersLocked',
   project_mismatch: 'widgets.canvas.externalRecall.failedProjectMismatch',
   stale_document: 'widgets.canvas.externalRecall.failedStale',
@@ -263,6 +302,8 @@ type Failure = { failed: CanvasRecallFailureReason; message?: string };
 type Applied = {
   layerIds: string[];
   removed: number;
+  updated: number;
+  missing: string[];
   reason: CanvasRecallAppliedReason | null;
   /** A replace's restore point and the canvas as the replace left it; null when nothing was replaced. */
   restoreUndo: { isEditedSince: () => boolean; pointId: string } | null;
@@ -329,14 +370,18 @@ export const createCanvasRecallRequestRuntime = ({
       case 'applied':
         return {
           layerIds: outcome.layerIds,
+          missing: outcome.layersMissing,
           reason: outcome.bboxRefused ? 'bbox_refused' : null,
           removed: outcome.layersRemoved,
+          updated: outcome.layersUpdated,
           restoreUndo: fenceRestorePoint(projectId, outcome.restorePointId),
         };
       case 'editing-locked':
         return { failed: 'editing_locked' };
       case 'layers-locked':
         return { failed: 'layers_locked' };
+      case 'layer-type-mismatch':
+        return { failed: 'layer_type_mismatch' };
       case 'canvas-unavailable':
         return { failed: 'canvas_unavailable' };
       case 'gone':
@@ -482,7 +527,8 @@ export const createCanvasRecallRequestRuntime = ({
         request.regionalGuidance.length +
         request.inpaintMasks.length +
         request.control.length +
-        request.removeLayerIds.length >
+        request.removeLayerIds.length +
+        request.updateLayers.length >
         0;
     const result: Applied | Failure = changesCanvas
       ? fromOutcome(
@@ -498,19 +544,21 @@ export const createCanvasRecallRequestRuntime = ({
               layers: t('widgets.canvas.externalRecall.layersStep'),
               restorePoint: t('widgets.canvas.externalRecall.beforeReplace'),
             },
-            onCommitted: ({ layerIds, layersRemoved, restorePointId }) =>
+            onCommitted: ({ layerIds, layersMissing, layersRemoved, layersUpdated, restorePointId }) =>
               onCommitted({
                 layerIds,
+                missing: layersMissing,
                 reason: null,
                 removed: layersRemoved,
                 restoreUndo: fenceRestorePoint(projectId, restorePointId),
+                updated: layersUpdated,
               }),
             owner: liveEngines,
             projectId,
             request,
           })
         )
-      : { layerIds: [], reason: null, removed: 0, restoreUndo: null };
+      : { layerIds: [], missing: [], reason: null, removed: 0, restoreUndo: null, updated: 0 };
     if ('failed' in result) {
       return result;
     }
@@ -568,7 +616,9 @@ export const createCanvasRecallRequestRuntime = ({
           : ({
               layer_ids: outcome.layerIds,
               layers_added: outcome.layerIds.length,
+              layers_missing: outcome.missing,
               layers_removed: outcome.removed,
+              layers_updated: outcome.updated,
               reason: outcome.reason,
               request_id: requestId,
               status: 'applied',
@@ -630,6 +680,7 @@ export const createCanvasRecallRequestRuntime = ({
         const changes = [
           added > 0 ? t('widgets.canvas.externalRecall.appliedLayers', { count: added }) : null,
           outcome.removed > 0 ? t('widgets.canvas.externalRecall.removedLayers', { count: outcome.removed }) : null,
+          outcome.updated > 0 ? t('widgets.canvas.externalRecall.updatedLayers', { count: outcome.updated }) : null,
         ].filter((part): part is string => part !== null);
         const bboxRefused = outcome.reason === 'bbox_refused';
         const message = [

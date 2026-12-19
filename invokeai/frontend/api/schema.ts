@@ -9228,6 +9228,81 @@ export type components = {
              */
             name?: string | null;
         };
+        /**
+         * CanvasRecallLayerUpdate
+         * @description Changes a canvas recall makes to a layer already on the canvas; null fields stay as they are.
+         */
+        CanvasRecallLayerUpdate: {
+            /**
+             * Id
+             * @description The canvas layer id
+             */
+            id: string;
+            /**
+             * Is Hidden
+             * @description Hide or show the layer
+             * @default null
+             */
+            is_hidden?: boolean | null;
+            /**
+             * Is Enabled
+             * @description Enable or disable the layer
+             * @default null
+             */
+            is_enabled?: boolean | null;
+            /**
+             * Positive Prompt
+             * @description The region's new positive prompt; an empty string clears it
+             * @default null
+             */
+            positive_prompt?: string | null;
+            /**
+             * Negative Prompt
+             * @description The region's new negative prompt; an empty string clears it
+             * @default null
+             */
+            negative_prompt?: string | null;
+            /**
+             * Fill Color
+             * @description The region's new mask color as lowercase `#rrggbb`
+             * @default null
+             */
+            fill_color?: string | null;
+        };
+        /** CanvasRecallLayerUpdateParameter */
+        CanvasRecallLayerUpdateParameter: {
+            /**
+             * Id
+             * @description The canvas id of the layer to change, e.g. one of an earlier recall's `layer_ids`
+             */
+            id: string;
+            /**
+             * Is Hidden
+             * @description Hide or show the layer. Display only: a hidden layer still takes part in generation. Raster layers cannot be hidden; use `is_enabled`
+             */
+            is_hidden?: boolean | null;
+            /**
+             * Is Enabled
+             * @description Enable or disable the layer; a disabled layer takes no part in generation
+             */
+            is_enabled?: boolean | null;
+            /**
+             * Positive Prompt
+             * @description Regional guidance only: the new positive prompt; an empty string clears it
+             */
+            positive_prompt?: string | null;
+            /**
+             * Negative Prompt
+             * @description Regional guidance only: the new negative prompt; an empty string clears it
+             */
+            negative_prompt?: string | null;
+            /**
+             * Fill Color
+             * @description Regional guidance only: the new mask color as `#RRGGBB`
+             * @example #3cb44b
+             */
+            fill_color?: string | null;
+        };
         /** CanvasRecallMaskUploadResponse */
         CanvasRecallMaskUploadResponse: {
             /**
@@ -9494,6 +9569,11 @@ export type components = {
              * @description Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall
              */
             remove_layer_ids?: string[];
+            /**
+             * Update Layers
+             * @description Changes to layers already on the canvas; `append` only. Only the fields given change, in the same undo step as the added and removed layers. Ids not on the canvas are skipped and listed in `layers_missing`
+             */
+            update_layers?: components["schemas"]["CanvasRecallLayerUpdateParameter"][];
         };
         /**
          * CanvasRecallRequestedEvent
@@ -9580,6 +9660,11 @@ export type components = {
              * @description Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped
              */
             remove_layer_ids: string[];
+            /**
+             * Update Layers
+             * @description Changes to layers already on the canvas, in the same undo step; absent ids are skipped. Only tabs registered with `update_layers` get any
+             */
+            update_layers: components["schemas"]["CanvasRecallLayerUpdate"][];
         };
         /** CanvasRecallResponse */
         CanvasRecallResponse: {
@@ -9620,6 +9705,17 @@ export type components = {
              * @default 0
              */
             layers_removed?: number;
+            /**
+             * Layers Updated
+             * @description When `applied`: how many of `update_layers` were on the canvas and now hold their changes
+             * @default 0
+             */
+            layers_updated?: number;
+            /**
+             * Layers Missing
+             * @description When `applied`: the `update_layers` ids that were not on the canvas, in request order. Empty otherwise
+             */
+            layers_missing?: string[];
         };
         /**
          * Canvas V2 Mask and Crop

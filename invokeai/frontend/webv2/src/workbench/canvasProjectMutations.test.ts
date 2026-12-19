@@ -74,6 +74,50 @@ describe('canvas schema adoption', () => {
   });
 });
 
+describe('layer stack mutations with value changes', () => {
+  it.each([
+    ['hides a raster layer', { hiddenUpdates: [{ id: 'paint', isHidden: true }] }],
+    [
+      'patches a layer as another type',
+      { configUpdates: [{ config: { layerType: 'regional_guidance' as const, positivePrompt: 'x' }, id: 'paint' }] },
+    ],
+    [
+      'patches a layer twice',
+      {
+        configUpdates: [
+          { config: { adjustments: [noise], layerType: 'raster' as const }, id: 'paint' },
+          { config: { adjustments: [], layerType: 'raster' as const }, id: 'paint' },
+        ],
+      },
+    ],
+    [
+      'patches a layer it removes',
+      {
+        configUpdates: [{ config: { adjustments: [noise], layerType: 'raster' as const }, id: 'paint' }],
+        removeIds: ['paint'],
+      },
+    ],
+  ])('refuses the whole mutation, additions included, when it %s', (_, changes) => {
+    const project = createDraftProject([]);
+    const painted = applyCanvasProjectMutation(project, {
+      anchor: stackTopAnchor(project.id),
+      layer: createEmptyPaintLayer('Paint', 'paint'),
+      type: 'addCanvasLayer',
+    });
+
+    const addition = {
+      add: [{ anchor: stackTopAnchor(project.id), nodes: [createEmptyPaintLayer('New', 'new')] }],
+      enabledUpdates: [],
+      type: 'applyCanvasLayerStackMutation' as const,
+    };
+    expect(applyCanvasProjectMutation(painted, addition).canvas.document).not.toBe(painted.canvas.document);
+
+    const refused = applyCanvasProjectMutation(painted, { ...addition, ...changes });
+
+    expect(refused.canvas.document).toBe(painted.canvas.document);
+  });
+});
+
 describe('restore points across document sessions', () => {
   const result: CanvasStagingCandidateContract = {
     height: 64,

@@ -1118,6 +1118,21 @@ class CanvasRecallControlLayer(BaseModel):
     )
 
 
+class CanvasRecallLayerUpdate(BaseModel):
+    """Changes a canvas recall makes to a layer already on the canvas; null fields stay as they are."""
+
+    id: str = Field(description="The canvas layer id")
+    is_hidden: Optional[bool] = Field(default=None, description="Hide or show the layer")
+    is_enabled: Optional[bool] = Field(default=None, description="Enable or disable the layer")
+    positive_prompt: Optional[str] = Field(
+        default=None, description="The region's new positive prompt; an empty string clears it"
+    )
+    negative_prompt: Optional[str] = Field(
+        default=None, description="The region's new negative prompt; an empty string clears it"
+    )
+    fill_color: Optional[str] = Field(default=None, description="The region's new mask color as lowercase `#rrggbb`")
+
+
 @payload_schema.register
 class CanvasRecallRequestedEvent(QueueEventBase):
     """Event model for canvas_recall_requested.
@@ -1150,6 +1165,13 @@ class CanvasRecallRequestedEvent(QueueEventBase):
         default_factory=list,
         description="Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped",
     )
+    update_layers: list[CanvasRecallLayerUpdate] = Field(
+        default_factory=list,
+        description=(
+            "Changes to layers already on the canvas, in the same undo step; absent ids are skipped. Only tabs"
+            " registered with `update_layers` get any"
+        ),
+    )
 
     @classmethod
     def build(
@@ -1168,6 +1190,7 @@ class CanvasRecallRequestedEvent(QueueEventBase):
         inpaint_masks: Optional[list[CanvasRecallInpaintMask]] = None,
         control_layers: Optional[list[CanvasRecallControlLayer]] = None,
         remove_layer_ids: Optional[list[str]] = None,
+        update_layers: Optional[list[CanvasRecallLayerUpdate]] = None,
     ) -> "CanvasRecallRequestedEvent":
         return cls(
             queue_id=queue_id,
@@ -1184,6 +1207,7 @@ class CanvasRecallRequestedEvent(QueueEventBase):
             inpaint_masks=inpaint_masks or [],
             control_layers=control_layers or [],
             remove_layer_ids=remove_layer_ids or [],
+            update_layers=update_layers or [],
         )
 
 

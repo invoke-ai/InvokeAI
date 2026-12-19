@@ -33,6 +33,7 @@ from invokeai.app.services.events.events_common import (
     CanvasRecallBbox,
     CanvasRecallControlLayer,
     CanvasRecallInpaintMask,
+    CanvasRecallLayerUpdate,
     CanvasRecallMode,
     CanvasRecallRasterLayer,
     CanvasRecallRegionalGuidance,
@@ -51,6 +52,7 @@ canvas_recall_router = APIRouter(prefix="/v1/recall/canvas", tags=["recall"])
 
 MAX_LAYERS_PER_KIND = 32
 MAX_REMOVED_LAYERS = 256
+MAX_UPDATED_LAYERS = 256
 MAX_CANVAS_DIMENSION = 16384
 MAX_CANVAS_COORDINATE = 100_000
 MAX_LAYER_SCALE = 16.0
@@ -84,6 +86,7 @@ NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
         "invalid_control_settings",
         "invalid_filter",
         "filter_failed",
+        "layer_type_mismatch",
     }
 )
 
@@ -250,6 +253,48 @@ class CanvasRecallInpaintMaskParameter(BaseModel):
     name: Optional[LayerName] = Field(default=None, description="The layer's name")
 
 
+_UPDATE_FIELDS = ("is_hidden", "is_enabled", "positive_prompt", "negative_prompt", "fill_color")
+
+
+class CanvasRecallLayerUpdateParameter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: LayerId = Field(description="The canvas id of the layer to change, e.g. one of an earlier recall's `layer_ids`")
+    is_hidden: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Hide or show the layer. Display only: a hidden layer still takes part in generation. Raster layers"
+            " cannot be hidden; use `is_enabled`"
+        ),
+    )
+    is_enabled: Optional[bool] = Field(
+        default=None, description="Enable or disable the layer; a disabled layer takes no part in generation"
+    )
+    positive_prompt: Optional[Prompt] = Field(
+        default=None, description="Regional guidance only: the new positive prompt; an empty string clears it"
+    )
+    negative_prompt: Optional[Prompt] = Field(
+        default=None, description="Regional guidance only: the new negative prompt; an empty string clears it"
+    )
+    fill_color: Optional[str] = Field(
+        default=None,
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        description="Regional guidance only: the new mask color as `#RRGGBB`",
+        examples=["#3cb44b"],
+    )
+
+    @field_validator("fill_color")
+    @classmethod
+    def _lowercase_fill_color(cls, value: Optional[str]) -> Optional[str]:
+        return value.lower() if value is not None else None
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> Self:
+        if all(getattr(self, field) is None for field in _UPDATE_FIELDS):
+            raise ValueError("an update needs at least one field to change besides id")
+        return self
+
+
 class CanvasRecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -292,11 +337,26 @@ class CanvasRecallRequest(BaseModel):
             " undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall"
         ),
     )
+    update_layers: list[CanvasRecallLayerUpdateParameter] = Field(
+        default_factory=list,
+        max_length=MAX_UPDATED_LAYERS,
+        description=(
+            "Changes to layers already on the canvas; `append` only. Only the fields given change, in the same undo"
+            " step as the added and removed layers. Ids not on the canvas are skipped and listed in `layers_missing`"
+        ),
+    )
 
     @model_validator(mode="after")
     def _removal_needs_append(self) -> "CanvasRecallRequest":
         if self.remove_layer_ids and self.mode != "append":
             raise ValueError("remove_layer_ids needs mode `append`; `replace` already clears the canvas")
+        if self.update_layers and self.mode != "append":
+            raise ValueError("update_layers needs mode `append`; `replace` leaves no layer to update")
+        updated_ids = [update.id for update in self.update_layers]
+        if len(set(updated_ids)) != len(updated_ids):
+            raise ValueError("update_layers names a layer more than once; merge its changes into one entry")
+        if not set(updated_ids).isdisjoint(self.remove_layer_ids):
+            raise ValueError("a layer cannot be both in update_layers and in remove_layer_ids")
         return self
 
 
@@ -320,6 +380,14 @@ class CanvasRecallResponse(BaseModel):
     )
     layers_removed: int = Field(
         default=0, description="When `applied`: how many of `remove_layer_ids` were on the canvas and removed"
+    )
+    layers_updated: int = Field(
+        default=0,
+        description="When `applied`: how many of `update_layers` were on the canvas and now hold their changes",
+    )
+    layers_missing: list[str] = Field(
+        default_factory=list,
+        description="When `applied`: the `update_layers` ids that were not on the canvas, in request order. Empty otherwise",
     )
 
 
@@ -585,6 +653,7 @@ def _build_event(
                 filter=layer.filter,
             )
         )
+    update_layers = [CanvasRecallLayerUpdate(**update.model_dump()) for update in request.update_layers]
 
     return CanvasRecallRequestedEvent.build(
         queue_id=queue_id,
@@ -602,6 +671,7 @@ def _build_event(
         control_layers=control_layers,
         # Each id is removed once, so the tab's count stays within the deduplicated list.
         remove_layer_ids=list(dict.fromkeys(request.remove_layer_ids)),
+        update_layers=update_layers,
     )
 
 
@@ -681,6 +751,8 @@ async def recall_canvas(
         layers_added=outcome.layers_added,
         layer_ids=list(outcome.layer_ids),
         layers_removed=outcome.layers_removed,
+        layers_updated=outcome.layers_updated,
+        layers_missing=list(outcome.layers_missing),
     )
 
 
