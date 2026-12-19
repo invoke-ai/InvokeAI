@@ -115,6 +115,7 @@ def test_mcp_auth_rejects_missing_malformed_and_expired_credentials(mcp_users: A
     ):
         response = _get(app, headers)
         assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
 
 
 def test_mcp_auth_uses_current_user_record_and_rejects_revoked_or_inactive_tokens(mcp_users: Any) -> None:
@@ -303,7 +304,11 @@ def test_mcp_mount_preserves_api_and_supports_base_url_with_host_origin_checks(
     monkeypatch.setattr(
         api_app,
         "app_config",
-        InvokeAIAppConfig(host="127.0.0.1", port=9090, allow_origins=["https://studio.example:8443"]),
+        InvokeAIAppConfig(
+            host="0.0.0.0",
+            port=9097,
+            allow_origins=["https://studio.example:8443", "http://192.0.2.10:9097"],
+        ),
     )
     app = FastAPI()
 
@@ -360,12 +365,12 @@ def test_mcp_mount_preserves_api_and_supports_base_url_with_host_origin_checks(
             bad_host = await client.post(
                 "/invoke/api/mcp",
                 json=tool_call,
-                headers={**routing_headers, "Host": "untrusted.example", "Origin": "http://127.0.0.1:9090"},
+                headers={**routing_headers, "Host": "untrusted.example", "Origin": "http://127.0.0.1:9097"},
             )
             bad_origin = await client.post(
                 "/invoke/api/mcp",
                 json=tool_call,
-                headers={**routing_headers, "Host": "127.0.0.1:9090", "Origin": "https://untrusted.example"},
+                headers={**routing_headers, "Host": "127.0.0.1:9097", "Origin": "https://untrusted.example"},
             )
             assert tool_calls == []
             valid = await client.post(
@@ -377,18 +382,28 @@ def test_mcp_mount_preserves_api_and_supports_base_url_with_host_origin_checks(
                     "Origin": "https://studio.example:8443",
                 },
             )
+            valid_lan = await client.post(
+                "/invoke/api/mcp",
+                json=tool_call,
+                headers={
+                    **routing_headers,
+                    "Host": "192.0.2.10:9097",
+                    "Origin": "http://192.0.2.10:9097",
+                },
+            )
             unknown = await client.get("/invoke/api/mcp/unknown")
-            return [health, bad_host, bad_origin, valid, unknown], event_loop_thread_id
+            return [health, bad_host, bad_origin, valid, valid_lan, unknown], event_loop_thread_id
 
-    (health, bad_host, bad_origin, valid, unknown), event_loop_thread_id = asyncio.run(
+    (health, bad_host, bad_origin, valid, valid_lan, unknown), event_loop_thread_id = asyncio.run(
         asyncio.wait_for(requests(), timeout=10)
     )
     assert health.status_code == 200 and health.json() == {"ok": True}
     assert bad_host.status_code == 421
     assert bad_origin.status_code == 403
     assert valid.status_code == 200, valid.text
+    assert valid_lan.status_code == 200, valid_lan.text
     assert unknown.status_code == 404
-    assert tool_calls == [mcp_users.first.user_id]
+    assert tool_calls == [mcp_users.first.user_id, mcp_users.first.user_id]
     assert auth_thread_ids
     assert all(thread_id != event_loop_thread_id for thread_id in auth_thread_ids)
 

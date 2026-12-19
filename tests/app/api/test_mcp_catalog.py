@@ -192,6 +192,30 @@ def test_describe_preserves_saved_array_value_for_scalar_or_list_input(
     assert parameter["required"] is False
 
 
+def test_describe_preserves_integral_float_as_integer_default(
+    catalog_records: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jsonschema import Draft202012Validator
+
+    _register_catalog_invocation(monkeypatch)
+    workflow = catalog_records.create(
+        _workflow(
+            "Integral float integer",
+            nodes=[_node("node", {"zero": {"value": 1.0}})],
+            form=_form(["zero"]),
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+    result = describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+    parameter = result["parameters"][0]
+
+    assert Draft202012Validator(parameter["input_schema"]).is_valid(1.0)
+    assert parameter["input_schema"]["default"] == 1.0
+
+
 def test_catalog_tools_are_registered_and_list_only_shared_metadata(catalog_records: Any) -> None:
     public = catalog_records.create(
         _workflow("Zebra public", notes="stored-private-note"), user_id="public-owner", is_public=True

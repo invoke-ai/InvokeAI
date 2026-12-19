@@ -110,6 +110,14 @@ _COUNT = select(func.count()).where(_IN_QUEUE)
 _SUMMARIES = (
     select(*_SUMMARY).select_from(_ITEMS).where(_IN_QUEUE_UNINDEXED, InBoundSet(_Q.item_id, bindparam("item_ids")))
 )
+_ITEM_STATUSES = select(
+    _Q.item_id,
+    _Q.batch_id,
+    _Q.user_id,
+    _Q.status,
+    _Q.error_type,
+    _Q.error_message.is_not(None),
+).where(_IN_QUEUE_UNINDEXED, InBoundSet(_Q.item_id, bindparam("item_ids")))
 
 
 def _origin_matches(globs: int) -> ColumnElement[bool]:
@@ -938,6 +946,11 @@ class SessionQueueQueries(QueryModule):
     def summaries(self, conn: Connection, queue_id: str, item_ids: Sequence[int]) -> Sequence[Row[Any]]:
         """The summary columns of the named items of the queue that exist, in no order."""
         return conn.execute(_SUMMARIES, {"queue_id": queue_id, "item_ids": bound_set(item_ids)}).all()
+
+    @read
+    def item_statuses(self, conn: Connection, queue_id: str, item_ids: Sequence[int]) -> Sequence[Row[Any]]:
+        """The status, owner, batch and error-presence columns of the named queue items that exist."""
+        return conn.execute(_ITEM_STATUSES, {"queue_id": queue_id, "item_ids": bound_set(item_ids)}).all()
 
     @read
     def status_counts(

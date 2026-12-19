@@ -44,6 +44,11 @@ from invokeai.mcp.catalog import (
 )
 
 _ACCEPTED_SEED_MODES = frozenset({"fixed", "random"})
+_RECEIPT_LIMIT_TOOL_ERROR = (
+    "Submission receipt capacity is full. After recording an accepted response, call acknowledge_submission for its "
+    "key, then retry. If the limit persists, acknowledged receipts may count toward capacity until their seven-day "
+    "retention expires."
+)
 
 
 def _request_fingerprint(workflow_id: str, revision: int, parameters: Mapping[str, Any]) -> str:
@@ -257,7 +262,9 @@ async def submit_workflow(
         )
     except ToolError:
         raise
-    except (EnqueueIdempotencyConflictError, EnqueueReceiptLimitError, TooManySessionsError) as error:
+    except EnqueueReceiptLimitError as error:
+        raise ToolError(_RECEIPT_LIMIT_TOOL_ERROR) from error
+    except (EnqueueIdempotencyConflictError, TooManySessionsError) as error:
         raise ToolError("The queue cannot accept this submission right now; retry later") from error
 
     if isinstance(prepared, EnqueueBatchReceipt):
@@ -280,7 +287,9 @@ async def submit_workflow(
         )
     except EnqueueIdempotencyConflictError as error:
         raise ToolError("This idempotency key was already used for a different request") from error
-    except (EnqueueReceiptLimitError, TooManySessionsError) as error:
+    except EnqueueReceiptLimitError as error:
+        raise ToolError(_RECEIPT_LIMIT_TOOL_ERROR) from error
+    except TooManySessionsError as error:
         raise ToolError("The queue cannot accept this submission right now; retry later") from error
     if result.enqueued == 0:
         raise ToolError("The queue is full; retry this request later")

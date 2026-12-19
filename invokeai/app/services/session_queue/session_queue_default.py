@@ -36,6 +36,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
     QueueItemDeliveryResult,
     QueueItemLineage,
     QueueItemOwner,
+    QueueItemStatus,
     RetriedQueueItem,
     RetryItemsResult,
     SessionQueueCountsByDestination,
@@ -1143,6 +1144,14 @@ class SessionQueue(SessionQueueBase):
             for raw_summary in self._queries.session_queue.summaries(queue_id, item_ids)
         }
         return [summaries_by_id[item_id] for item_id in item_ids if item_id in summaries_by_id]
+
+    def get_queue_item_statuses_by_ids(self, queue_id: str, item_ids: list[int]) -> list[QueueItemStatus]:
+        if not item_ids:
+            return []
+        statuses_by_id = {
+            row[0]: QueueItemStatus(*row) for row in self._queries.session_queue.item_statuses(queue_id, item_ids)
+        }
+        return [statuses_by_id[item_id] for item_id in item_ids if item_id in statuses_by_id]
 
     def get_queue_status(
         self,

@@ -85,6 +85,18 @@ def _mount_mcp_server(app: FastAPI, enabled: bool) -> Any | None:
     transport = build_mcp_transport(server, app_config)
     session_manager = server.session_manager
     app.add_route("/api/mcp", transport, methods=["GET", "POST", "DELETE"], name="mcp")
+
+    async def unsupported_mcp_discovery(_request: Request) -> JSONResponse:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    for resource in ("oauth-protected-resource", "oauth-authorization-server"):
+        app.add_route(
+            f"/.well-known/{resource}",
+            unsupported_mcp_discovery,
+            methods=["GET"],
+            name=f"mcp-discovery-{resource}",
+        )
+
     app.state.mcp_session_manager_run = session_manager.run
     return session_manager
 

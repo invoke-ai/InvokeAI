@@ -607,6 +607,27 @@ def test_submit_workflow_replays_receipt_before_edited_or_unpublished_workflow_l
     assert len(harness.queue_calls) == 1
 
 
+def test_submit_remains_accepted_if_workflow_is_unpublished_after_authorized_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _configure_submission(monkeypatch)
+    queue = ApiDependencies.invoker.services.session_queue
+    enqueue_batch = queue.enqueue_batch
+
+    async def unpublish_then_enqueue(*args: Any, **kwargs: Any) -> EnqueueBatchResult:
+        harness.record.is_public = False
+        return await enqueue_batch(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "enqueue_batch", unpublish_then_enqueue)
+
+    result = _call_submit()
+
+    assert result["status"] == "accepted"
+    assert harness.workflow_reads == ["workflow-id"]
+    assert harness.events == ["receipt", "workflow", "enqueue"]
+    assert len(harness.queue_calls) == 1
+
+
 def test_submit_workflow_blocks_new_admission_during_image_move_maintenance(monkeypatch: pytest.MonkeyPatch) -> None:
     harness = _configure_submission(monkeypatch)
     harness.image_moves.is_maintenance_active = lambda: True
@@ -779,6 +800,33 @@ def test_submit_workflow_accepts_collection_invocations_through_registered_tool(
     assert batch.data is None
     assert set(batch.graph.nodes) == {f"{node_type}-1"}
     assert batch.graph.nodes[f"{node_type}-1"].get_type() == node_type
+
+
+def test_submit_keeps_saved_lora_collections_but_rejects_caller_model_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved_loras = [
+        {
+            "lora": {"key": "saved-lora", "hash": "hash", "name": "Saved LoRA", "base": "flux3", "type": "lora"},
+            "weight": 0.75,
+        }
+    ]
+    workflow = _submission_workflow(
+        nodes=[_workflow_node("lora-loader", "flux3_lora_collection_loader", {"loras": {"value": saved_loras}})],
+        exposed_fields=[{"nodeId": "lora-loader", "fieldName": "loras"}],
+    )
+    harness = _configure_submission(monkeypatch, workflow)
+
+    with pytest.raises(ToolError, match="Unknown workflow parameter: lora-loader::loras"):
+        _call_submit(parameters={"lora-loader::loras": [{"lora": {"key": "caller-lora"}, "weight": 1.0}]})
+
+    assert harness.queue_calls == []
+
+    _call_submit()
+
+    accepted_graph = harness.queue_calls[0]["batch"].graph
+    assert accepted_graph.nodes["lora-loader"].loras[0].lora.key == "saved-lora"
+    assert accepted_graph.nodes["lora-loader"].loras[0].weight == 0.75
 
 
 @pytest.mark.parametrize(
@@ -1129,16 +1177,33 @@ def test_submit_workflow_leaves_zero_item_queue_admission_retryable(monkeypatch:
     assert harness.receipts == {}
 
 
-@pytest.mark.parametrize("queue_error", [EnqueueReceiptLimitError("limit"), TooManySessionsError("too many")])
+@pytest.mark.parametrize(
+    ("queue_error", "message", "private_detail"),
+    [
+        pytest.param(
+            EnqueueReceiptLimitError("private receipt limit detail"),
+            "Submission receipt capacity is full",
+            "private receipt limit detail",
+            id="receipt-capacity-needs-acknowledgement",
+        ),
+        pytest.param(
+            TooManySessionsError("private queue limit detail"),
+            "queue cannot accept this submission",
+            "private queue limit detail",
+            id="queue-capacity-retry",
+        ),
+    ],
+)
 def test_submit_workflow_translates_queue_admission_errors_safely(
-    monkeypatch: pytest.MonkeyPatch, queue_error: Exception
+    monkeypatch: pytest.MonkeyPatch, queue_error: Exception, message: str, private_detail: str
 ) -> None:
     harness = _configure_submission(monkeypatch, queue_error=queue_error)
 
-    with pytest.raises(ToolError, match="queue cannot accept this submission") as exc_info:
+    with pytest.raises(ToolError, match=message) as exc_info:
         _call_submit()
 
     assert not isinstance(exc_info.value, UnexpectedToolError)
+    assert private_detail not in str(exc_info.value)
     assert harness.events == ["receipt", "workflow", "enqueue"]
     assert harness.receipts == {}
 
@@ -1184,6 +1249,59 @@ def test_submit_workflow_receipts_are_caller_scoped_with_real_sqlite(
     assert workflow_reads == ["workflow-id", "workflow-id"]
     assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "caller-scoped-key", "submission-owner") is not None
     assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "caller-scoped-key", "submission-other") is not None
+
+
+@pytest.mark.timeout(15)
+def test_system_receipt_quota_recovers_after_explicit_acknowledgement(
+    database: Database, mock_invoker: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.mcp.server import create_mcp_server
+
+    queue = SessionQueue(database)
+    queue.start(mock_invoker)
+    mock_invoker.services.session_queue = queue
+    record = SimpleNamespace(
+        workflow_id="workflow-id",
+        revision=4,
+        user_id="workflow-owner",
+        is_public=True,
+        workflow=_submission_workflow(),
+    )
+    mock_invoker.services.workflow_records = SimpleNamespace(get=lambda _workflow_id: record)
+    monkeypatch.setattr(ApiDependencies, "invoker", mock_invoker, raising=False)
+    monkeypatch.setattr(
+        "invokeai.app.services.session_queue.session_queue_default.MAX_UNACKNOWLEDGED_ENQUEUE_RECEIPTS_PER_OWNER", 1
+    )
+    ctx = _ctx("system", is_admin=True)
+    first = _call_submit(ctx=ctx, idempotency_key="system-first")
+
+    with pytest.raises(ToolError, match="acknowledge_submission") as exc_info:
+        _call_submit(ctx=ctx, idempotency_key="system-second")
+
+    assert "too many unacknowledged" not in str(exc_info.value)
+    assert "seven-day retention expires" in str(exc_info.value)
+    assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "system-first", "system") is not None
+    assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "system-second", "system") is None
+    assert len(queue.list_all_queue_items(DEFAULT_QUEUE_ID)) == 1
+    assert _call_submit(ctx=ctx, idempotency_key="system-first") == first
+
+    acknowledgement = asyncio.run(
+        create_mcp_server().call_tool(
+            "acknowledge_submission",
+            {"idempotency_key": "system-first"},
+            context=ctx,
+        )
+    )
+    assert acknowledgement.structured_content == {"status": "acknowledged"}
+    assert _call_submit(ctx=ctx, idempotency_key="system-first") == first
+    assert len(queue.list_all_queue_items(DEFAULT_QUEUE_ID)) == 1
+
+    second = _call_submit(ctx=ctx, idempotency_key="system-second")
+
+    assert second["status"] == "accepted"
+    assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "system-first", "system") is not None
+    assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "system-second", "system") is not None
+    assert len(queue.list_all_queue_items(DEFAULT_QUEUE_ID)) == 2
 
 
 def test_acknowledge_submission_schema_and_registered_tool_reject_invalid_keys(

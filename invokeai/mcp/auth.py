@@ -34,6 +34,8 @@ class MCPAuthMiddleware:
             token_data = await run_in_threadpool(get_current_user_or_default, credentials)
         except HTTPException as error:
             response = JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
+            if error.status_code == 401:
+                response.headers.setdefault("WWW-Authenticate", "Bearer")
             await response(scope, receive, send)
             return
 

@@ -13,7 +13,7 @@ from invokeai.app.api.routers import app_info, projects, session_queue
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 
 
-def _guarded_api(enabled: bool, after_snapshot: Any | None = None) -> tuple[Any, Any]:
+def _guarded_api(enabled: bool, after_snapshot: Any | None = None, frontend: Any | None = None) -> tuple[Any, Any]:
     from invokeai.app.api.trusted_routes import TrustedRouteGuard, snapshot_core_routes
     from invokeai.app.api_app import _mount_mcp_server
 
@@ -22,10 +22,64 @@ def _guarded_api(enabled: bool, after_snapshot: Any | None = None) -> tuple[Any,
     app.include_router(session_queue.session_queue_router, prefix="/api")
     app.include_router(projects.projects_router, prefix="/api")
     manager = _mount_mcp_server(app, enabled=enabled)
-    guarded = TrustedRouteGuard(app=app, routes=snapshot_core_routes(app), frontend=None)
+    guarded = TrustedRouteGuard(app=app, routes=snapshot_core_routes(app), frontend=frontend)
     if after_snapshot is not None:
         after_snapshot(app)
     return guarded, manager
+
+
+@pytest.mark.parametrize("prefix", ["", "/invoke"])
+def test_mcp_auth_and_unsupported_discovery_responses_with_spa(
+    prefix: str, monkeypatch: pytest.MonkeyPatch, mock_invoker: Any
+) -> None:
+    from invokeai.app.api.dependencies import ApiDependencies
+    from invokeai.app.api_app import SubPathASGIMiddleware
+
+    monkeypatch.setattr(ApiDependencies, "invoker", mock_invoker, raising=False)
+    mock_invoker.services.configuration.multiuser = True
+
+    async def spa(scope: Any, receive: Any, send: Any) -> None:
+        await JSONResponse("SPA", status_code=200, media_type="text/html")(scope, receive, send)
+
+    enabled_app, enabled_manager = _guarded_api(enabled=True, frontend=spa)
+    disabled_app, disabled_manager = _guarded_api(enabled=False, frontend=spa)
+    assert enabled_manager is not None
+    assert disabled_manager is None
+    enabled_routed = SubPathASGIMiddleware(enabled_app, prefix) if prefix else enabled_app
+    disabled_routed = SubPathASGIMiddleware(disabled_app, prefix) if prefix else disabled_app
+    discovery_paths = (
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-authorization-server",
+    )
+
+    async def send() -> None:
+        async with (
+            enabled_manager.run(),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=enabled_routed), base_url="http://localhost"
+            ) as enabled_client,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=disabled_routed), base_url="http://localhost"
+            ) as disabled_client,
+        ):
+            missing_token = await enabled_client.get(f"{prefix}/api/mcp")
+            enabled_discovery = [await enabled_client.get(f"{prefix}{path}") for path in discovery_paths]
+            unrelated_enabled = await enabled_client.get(f"{prefix}/.well-known/other")
+            disabled_discovery = [await disabled_client.get(f"{prefix}{path}") for path in discovery_paths]
+            for response in enabled_discovery:
+                assert response.status_code == 404
+                assert response.json() == {"detail": "Not Found"}
+                assert response.headers["content-type"].startswith("application/json")
+            assert unrelated_enabled.status_code == 200
+            assert unrelated_enabled.headers["content-type"].startswith("text/html")
+            for response in disabled_discovery:
+                assert response.status_code == 200
+                assert response.headers["content-type"].startswith("text/html")
+            assert missing_token.status_code == 401
+            assert missing_token.headers.get("www-authenticate") == "Bearer"
+            assert missing_token.headers["content-type"].startswith("application/json")
+
+    asyncio.run(asyncio.wait_for(send(), timeout=10))
 
 
 def _requests(app: Any, prefix: str) -> list[tuple[int, bytes, str | None, str | None, str | None]]:

@@ -407,7 +407,9 @@ def _schema_type_matches(schema_type: str, value: Any) -> bool:
     if schema_type == "boolean":
         return isinstance(value, bool)
     if schema_type == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
+        return not isinstance(value, bool) and (
+            isinstance(value, int) or (isinstance(value, float) and math.isfinite(value) and value.is_integer())
+        )
     if schema_type == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     if schema_type == "string":

@@ -24,6 +24,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
     QueueItemDeliveryResult,
     QueueItemLineage,
     QueueItemOwner,
+    QueueItemStatus,
     RetryItemsResult,
     SessionQueueCountsByDestination,
     SessionQueueItem,
@@ -355,6 +356,11 @@ class SessionQueueBase(ABC):
     @abstractmethod
     def get_queue_item_summaries_by_ids(self, queue_id: str, item_ids: list[int]) -> list[SessionQueueItemSummary]:
         """Gets lightweight queue item summaries in the requested item ID order."""
+        pass
+
+    @abstractmethod
+    def get_queue_item_statuses_by_ids(self, queue_id: str, item_ids: list[int]) -> list[QueueItemStatus]:
+        """Gets status, batch, owner and error-presence fields for existing queue items in requested ID order."""
         pass
 
     @abstractmethod

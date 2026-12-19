@@ -19,6 +19,7 @@ from starlette.requests import Request
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_image_read_access
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
+from invokeai.app.api.routers.session_queue import MAX_QUEUE_ITEM_IDS_PER_REQUEST
 from invokeai.app.invocations.baseinvocation import BaseInvocationOutput, InvocationRegistry
 from invokeai.app.invocations.fields import ImageField
 from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
@@ -29,6 +30,7 @@ from invokeai.app.services.image_files.image_files_common import (
 from invokeai.app.services.image_records.image_records_common import ImageRecordNotFoundException
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
+    QueueItemStatus,
     SessionQueueItem,
     SessionQueueItemNotFoundError,
 )
@@ -37,8 +39,8 @@ from invokeai.mcp.auth import require_mcp_user
 MAX_EMBEDDED_IMAGES = 4
 MAX_EMBEDDED_IMAGE_BYTES = 16 * 1024 * 1024
 
-JobItemId = Annotated[int, Field(strict=True, gt=0)]
-JobItemIds = Annotated[list[JobItemId], Field(min_length=1)]
+JobItemId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
+JobItemIds = Annotated[list[JobItemId], Field(min_length=1, max_length=MAX_QUEUE_ITEM_IDS_PER_REQUEST)]
 BatchId = Annotated[str, Field(min_length=1, max_length=255)]
 
 
@@ -46,49 +48,48 @@ def _unavailable(batch_id: str, item_ids: list[int]) -> dict[str, Any]:
     return {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
 
 
-def _get_job_items(batch_id: str, item_ids: list[int], user_id: str) -> list[SessionQueueItem] | None:
-    """Load only the exact items after checking queue and owner via the lightweight owner projection."""
+def _validate_job_item_ids(item_ids: list[int]) -> None:
+    """Reject duplicate IDs before making queue reads. The MCP schema bounds the typed list."""
+    if len(set(item_ids)) != len(item_ids):
+        raise ToolError("item_ids must not contain duplicates")
+
+
+def _get_job_statuses(batch_id: str, item_ids: list[int], user_id: str) -> list[QueueItemStatus] | None:
+    """Check ownership and status without hydrating queue items or their graphs."""
     queue = ApiDependencies.invoker.services.session_queue
-    seen: set[int] = set()
-    for item_id in item_ids:
-        if item_id in seen:
+    statuses = queue.get_queue_item_statuses_by_ids(DEFAULT_QUEUE_ID, item_ids)
+    if len(statuses) != len(item_ids):
+        return None
+    for item_id, status in zip(item_ids, statuses, strict=True):
+        if status.item_id != item_id or status.batch_id != batch_id or status.user_id != user_id:
             return None
-        seen.add(item_id)
-        try:
-            owner = queue.get_queue_item_owner(item_id)
-        except SessionQueueItemNotFoundError:
-            return None
-        if owner.queue_id != DEFAULT_QUEUE_ID or owner.user_id != user_id:
-            return None
-
-    items: list[SessionQueueItem] = []
-    for item_id in item_ids:
-        try:
-            item = queue.get_queue_item_for_api(item_id)
-        except SessionQueueItemNotFoundError:
-            return None
-        if item.queue_id != DEFAULT_QUEUE_ID or item.batch_id != batch_id or item.user_id != user_id:
-            return None
-        items.append(item)
-    return items
+    return statuses
 
 
-def _item_status(item: SessionQueueItem) -> dict[str, Any]:
+def _item_status(item_id: int, status: str, error_type: str | None, has_error_message: bool) -> dict[str, Any]:
     return {
-        "item_id": item.item_id,
-        "status": item.status,
-        "error_type": item.error_type,
-        "error_message": "Job failed; detailed error omitted." if item.error_message is not None else None,
+        "item_id": item_id,
+        "status": status,
+        "error_type": error_type,
+        "error_message": "Job failed; detailed error omitted." if has_error_message else None,
     }
 
 
 async def get_job_status(ctx: Context[Any, Request], batch_id: BatchId, item_ids: JobItemIds) -> dict[str, Any]:
     """Get queue status for the exact items returned when a workflow was submitted."""
     token = require_mcp_user(ctx)
-    items = await asyncio.to_thread(_get_job_items, batch_id, item_ids, token.user_id)
-    if items is None:
+    _validate_job_item_ids(item_ids)
+    statuses = await asyncio.to_thread(_get_job_statuses, batch_id, item_ids, token.user_id)
+    if statuses is None:
         return _unavailable(batch_id, item_ids)
-    return {"status": "available", "batch_id": batch_id, "items": [_item_status(item) for item in items]}
+    return {
+        "status": "available",
+        "batch_id": batch_id,
+        "items": [
+            _item_status(status.item_id, status.status, status.error_type, status.has_error_message)
+            for status in statuses
+        ],
+    }
 
 
 def _iter_declared_image_names(value: Any, annotation: Any) -> Iterator[str]:
@@ -155,6 +156,14 @@ def _iter_returned_image_names(value: Any) -> Iterator[str]:
 
 def _unavailable_image(node_id: str, image_index: int) -> dict[str, Any]:
     return {"node_id": node_id, "image_index": image_index, "status": "unavailable"}
+
+
+def _result_image_names(item: SessionQueueItem, exec_node_id: str, output: Any) -> Iterator[str]:
+    source_node_id = item.session.prepared_source_mapping.get(exec_node_id, exec_node_id)
+    source_node = item.session.graph.nodes.get(source_node_id)
+    if source_node is not None and source_node.get_type() in {"image", "image_collection"}:
+        return
+    yield from _iter_image_names(output)
 
 
 def _assert_image_read_maintenance_inactive() -> None:
@@ -253,23 +262,35 @@ def _append_image_result(
 def _build_job_results(
     batch_id: str,
     item_ids: list[int],
-    items: list[SessionQueueItem],
     user: Any,
     scope: Mapping[str, Any],
 ) -> CallToolResult:
+    queue = ApiDependencies.invoker.services.session_queue
+    if _get_job_statuses(batch_id, item_ids, user.user_id) is None:
+        return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+
     batch_started_at = monotonic()
     content: list[ImageContent] = []
     structured_items: list[dict[str, Any]] = []
     embedded_count = 0
     embedded_bytes = 0
 
-    for item in items:
-        entry = _item_status(item) | {"images": []}
+    for item_id in item_ids:
+        try:
+            item = queue.get_queue_item_for_api(item_id)
+        except SessionQueueItemNotFoundError:
+            return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+        if item.queue_id != DEFAULT_QUEUE_ID or item.batch_id != batch_id or item.user_id != user.user_id:
+            return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+
+        entry = _item_status(item.item_id, item.status, item.error_type, item.error_message is not None) | {
+            "images": []
+        }
         results = item.session.results
         for node_id, output in results.items():
             if not isinstance(node_id, str):
                 continue
-            for image_index, image_name in enumerate(_iter_image_names(output)):
+            for image_index, image_name in enumerate(_result_image_names(item, node_id, output)):
                 image_result, image_content, embedded_bytes = _append_image_result(
                     node_id=node_id,
                     image_index=image_index,
@@ -298,8 +319,6 @@ def _build_job_results(
 async def get_job_results(ctx: Context[Any, Request], batch_id: BatchId, item_ids: JobItemIds) -> CallToolResult:
     """Get final image outputs for the exact submitted items, embedding a bounded number of images."""
     token = require_mcp_user(ctx)
-    items = await asyncio.to_thread(_get_job_items, batch_id, item_ids, token.user_id)
-    if items is None:
-        return CallToolResult(content=[], structured_content=_unavailable(batch_id, item_ids))
+    _validate_job_item_ids(item_ids)
     scope = ctx.request_context.request.scope
-    return await asyncio.to_thread(_build_job_results, batch_id, item_ids, items, token, scope)
+    return await asyncio.to_thread(_build_job_results, batch_id, item_ids, token, scope)

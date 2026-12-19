@@ -344,7 +344,7 @@ def test_status_and_results_read_queue_items_through_the_api_projection(
     image_name = "projected-result.png"
     image_bytes = b"projected result"
     _save_image(job_env, image_name, image_bytes)
-    batch_id, item_ids = _enqueue(job_env)
+    batch_id, item_ids = _enqueue(job_env, runs=3)
     item_id = item_ids[0]
     _set_results(
         job_env,
@@ -352,6 +352,16 @@ def test_status_and_results_read_queue_items_through_the_api_projection(
         {"final-node": ImageOutput(image=ImageField(image_name=image_name), width=8, height=8)},
     )
     job_env.queue.complete_queue_item(item_id)
+
+    status_calls: list[tuple[str, list[int]]] = []
+    get_statuses = job_env.queue.get_queue_item_statuses_by_ids
+
+    def get_statuses_for_ids(queue_id: str, requested_ids: list[int]) -> Any:
+        status_calls.append((queue_id, requested_ids.copy()))
+        return get_statuses(queue_id, requested_ids)
+
+    monkeypatch.setattr(job_env.queue, "get_queue_item_statuses_by_ids", get_statuses_for_ids)
+    monkeypatch.setattr(job_env.queue, "get_queue_item_owner", lambda _item_id: pytest.fail("owner was read per item"))
 
     projected_calls: list[int] = []
     get_projected = job_env.queue.get_queue_item_for_api
@@ -363,14 +373,198 @@ def test_status_and_results_read_queue_items_through_the_api_projection(
     monkeypatch.setattr(job_env.queue, "get_queue_item", lambda _item_id: pytest.fail("runtime state was hydrated"))
     monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", get_projected_item)
 
-    status = _call_tool("get_job_status", {"batch_id": batch_id, "item_ids": item_ids}).structured_content
+    requested_ids = list(reversed(item_ids))
+    status = _call_tool("get_job_status", {"batch_id": batch_id, "item_ids": requested_ids}).structured_content
     result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
 
-    assert status["items"][0]["status"] == "completed"
+    assert [item["item_id"] for item in status["items"]] == requested_ids
+    assert status["items"][-1]["status"] == "completed"
     assert result.structured_content["items"][0]["status"] == "completed"
     assert result.structured_content["items"][0]["images"][0]["image_name"] == image_name
     assert base64.b64decode(result.content[0].data) == image_bytes
-    assert projected_calls == [item_id, item_id]
+    assert status_calls == [(DEFAULT_QUEUE_ID, requested_ids), (DEFAULT_QUEUE_ID, item_ids)]
+    assert projected_calls == item_ids
+
+
+def test_job_item_ids_are_bounded_and_rejected_before_queue_lookups(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    lookups: list[str] = []
+    monkeypatch.setattr(
+        job_env.queue,
+        "get_queue_item_statuses_by_ids",
+        lambda *_args: lookups.append("status"),
+    )
+    monkeypatch.setattr(job_env.queue, "get_queue_item_owner", lambda _item_id: lookups.append("owner"))
+    monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", lambda _item_id: lookups.append("api"))
+    invalid_ids = [[], [1, 1], list(range(1, 1_002)), [2**100]]
+
+    for item_ids in invalid_ids:
+        for tool_name in ("get_job_status", "get_job_results"):
+            with pytest.raises(ToolError):
+                _call_tool(tool_name, {"batch_id": "batch-id", "item_ids": item_ids})
+
+    assert lookups == []
+
+
+def test_results_preflight_all_ids_before_loading_any_api_item(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owned_batch_id, owned_ids = _enqueue(job_env)
+    _, foreign_ids = _enqueue(job_env, user_id="other-user")
+    status_calls: list[tuple[str, list[int]]] = []
+    get_statuses = job_env.queue.get_queue_item_statuses_by_ids
+
+    def get_statuses_for_ids(queue_id: str, requested_ids: list[int]) -> Any:
+        status_calls.append((queue_id, requested_ids.copy()))
+        return get_statuses(queue_id, requested_ids)
+
+    monkeypatch.setattr(job_env.queue, "get_queue_item_statuses_by_ids", get_statuses_for_ids)
+    monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", lambda _item_id: pytest.fail("item loaded"))
+    requested_ids = [owned_ids[0], foreign_ids[0]]
+
+    result = _call_tool("get_job_results", {"batch_id": owned_batch_id, "item_ids": requested_ids})
+
+    assert status_calls == [(DEFAULT_QUEUE_ID, requested_ids)]
+    assert result.structured_content == {
+        "status": "unavailable",
+        "batch_id": owned_batch_id,
+        "item_ids": requested_ids,
+    }
+    assert result.content == []
+
+
+def test_results_recheck_current_queue_item_owner_after_api_projection(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_id, item_ids = _enqueue(job_env)
+    get_projected = job_env.queue.get_queue_item_for_api
+    projected_calls: list[int] = []
+
+    def get_transferred_item(item_id: int) -> Any:
+        projected_calls.append(item_id)
+        return get_projected(item_id).model_copy(update={"user_id": "other-user"})
+
+    monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", get_transferred_item)
+
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
+
+    assert projected_calls == item_ids
+    assert result.structured_content == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
+    assert result.content == []
+
+
+def test_results_hide_item_pruned_after_preflight_before_api_load(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_id, item_ids = _enqueue(job_env)
+    get_projected = job_env.queue.get_queue_item_for_api
+    projected_calls: list[int] = []
+
+    def get_after_prune(item_id: int) -> Any:
+        projected_calls.append(item_id)
+        job_env.queue.delete_queue_item(item_id)
+        return get_projected(item_id)
+
+    monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", get_after_prune)
+
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
+
+    assert projected_calls == item_ids
+    assert result.structured_content == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
+    assert result.content == []
+
+
+def test_results_skip_image_primitive_pass_through_using_execution_source_mapping(job_env: SimpleNamespace) -> None:
+    from invokeai.app.invocations.external_image_generation import OpenAIImageGenerationInvocation
+    from invokeai.app.invocations.fields import LTX2AudioConditioningField, VideoField
+    from invokeai.app.invocations.image import ImageCropInvocation
+    from invokeai.app.invocations.ltx2.ltx2_audio_conditioning import LTX2AudioConditioningOutput
+    from invokeai.app.invocations.model import ModelIdentifierField
+    from invokeai.app.invocations.primitives import (
+        ImageCollectionInvocation,
+        ImageCollectionOutput,
+        ImageInvocation,
+        VideoOutput,
+    )
+    from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
+    from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+
+    _save_image(job_env, "gallery-input.png", b"input")
+    _save_image(job_env, "final-output.png", b"final")
+    _save_image(job_env, "iteration-output.png", b"iteration")
+    _save_image(job_env, "generated-collection-output.png", b"generated collection")
+    batch_id, item_ids = _enqueue(job_env)
+    item_id = item_ids[0]
+    item = job_env.queue.get_queue_item(item_id)
+    item.session.graph.add_node(
+        ImageInvocation(id="gallery-input-node", image=ImageField(image_name="gallery-input.png"))
+    )
+    item.session.graph.add_node(
+        ImageCollectionInvocation(id="gallery-collection-node", images=[ImageField(image_name="gallery-input.png")])
+    )
+    item.session.graph.add_node(ImageCropInvocation(id="crop-node", image=ImageField(image_name="gallery-input.png")))
+    item.session.graph.add_node(
+        OpenAIImageGenerationInvocation(
+            id="collection-producer-node",
+            model=ModelIdentifierField(
+                key="external-model",
+                hash="hash",
+                name="Test external image model",
+                base=BaseModelType.External,
+                type=ModelType.ExternalImageGenerator,
+            ),
+            prompt="test",
+        )
+    )
+    item.session.prepared_source_mapping["execution-gallery-input"] = "gallery-input-node"
+    item.session.prepared_source_mapping["execution-gallery-collection"] = "gallery-collection-node"
+    item.session.prepared_source_mapping["execution-crop-iteration"] = "crop-node"
+    item.session.prepared_iteration_paths["execution-crop-iteration"] = (0,)
+    item.session.prepared_source_mapping["execution-produced-collection"] = "collection-producer-node"
+    item.session.results = {
+        "execution-gallery-input": ImageOutput(image=ImageField(image_name="gallery-input.png"), width=8, height=8),
+        "execution-gallery-collection": ImageCollectionOutput(collection=[ImageField(image_name="gallery-input.png")]),
+        "execution-crop-iteration": ImageOutput(image=ImageField(image_name="iteration-output.png"), width=8, height=8),
+        "execution-produced-collection": ImageCollectionOutput(
+            collection=[ImageField(image_name="generated-collection-output.png")]
+        ),
+        "video-output": VideoOutput(
+            video=VideoField(video_name="output.mp4"),
+            width=8,
+            height=8,
+            num_frames=1,
+            fps=1,
+            duration=1,
+        ),
+        "audio-conditioning-output": LTX2AudioConditioningOutput(
+            audio_conditioning=LTX2AudioConditioningField(
+                latents_name="audio-latents",
+                num_audio_latents=1,
+                num_frames=1,
+                fps=1,
+                source_video_name="input.mp4",
+            ),
+            num_frames=1,
+            fps=1,
+        ),
+        "final-node": ImageOutput(image=ImageField(image_name="final-output.png"), width=8, height=8),
+        "return-node": WorkflowReturnOutput(values={"image": ImageField(image_name="gallery-input.png")}),
+    }
+    job_env.queue.set_queue_item_session(item_id, item.session)
+    job_env.queue.complete_queue_item(item_id)
+
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
+
+    images = result.structured_content["items"][0]["images"]
+    assert [(image["node_id"], image["image_name"]) for image in images] == [
+        ("execution-crop-iteration", "iteration-output.png"),
+        ("execution-produced-collection", "generated-collection-output.png"),
+        ("final-node", "final-output.png"),
+        ("return-node", "gallery-input.png"),
+    ]
 
 
 def test_status_and_results_replace_all_error_messages_with_safe_text(job_env: SimpleNamespace) -> None:
