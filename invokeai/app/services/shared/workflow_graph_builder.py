@@ -259,6 +259,28 @@ def _get_workflow_nodes(workflow_nodes_raw: Any) -> dict[str, Mapping[str, Any]]
     return workflow_nodes
 
 
+def get_saved_call_literals(nodes: Sequence[Mapping[str, Any]], node_id: str, workflow_id: str) -> dict[str, Any]:
+    """Match a root graph call to its saved field instances, never to the hidden packed input."""
+    matches = [node for node in nodes if _is_mapping(node) and node.get("id") == node_id]
+    if len(matches) != 1 or not _is_invocation_node(matches[0]):
+        return {}
+    data = matches[0]["data"]
+    if data.get("id") != node_id or data.get("type") != "call_saved_workflow":
+        return {}
+    inputs = data.get("inputs")
+    selector = inputs.get("workflow_id") if _is_mapping(inputs) else None
+    if not _is_mapping(selector) or selector.get("value") != workflow_id:
+        return {}
+    return {
+        name: field["value"]
+        for name, field in inputs.items()
+        if isinstance(name, str)
+        and name.startswith(CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX)
+        and _is_mapping(field)
+        and "value" in field
+    }
+
+
 def _index_connector_edges(
     workflow_edges: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, Mapping[str, Any]], dict[str, list[Mapping[str, Any]]], dict[str, list[Mapping[str, Any]]]]:

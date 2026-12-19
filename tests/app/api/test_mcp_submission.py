@@ -11,6 +11,10 @@ from sqlalchemy import insert, select
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.board_access.board_access_common import GeneralAccess
+from invokeai.app.services.board_access.board_access_default import BoardAccessService
+from invokeai.app.services.board_records.board_records_common import BoardChanges
+from invokeai.app.services.board_records.board_records_default import BoardRecordStorage
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
     Batch,
@@ -31,6 +35,7 @@ from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowWithoutID,
 )
 from invokeai.mcp.auth import MCP_USER_SCOPE_KEY
+from tests.fixtures.database import capture_statements
 
 
 def _ctx(user_id: str, *, is_admin: bool = False) -> Any:
@@ -391,14 +396,66 @@ def test_omitted_narrowed_random_seed_is_generated_once_and_replayed(monkeypatch
     assert len(harness.queue_calls) == 1
 
 
-def test_submit_preserves_saved_call_dynamic_literal_in_accepted_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_submit_resolves_public_workflow_output_boards_for_the_caller(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with database.begin(write=True) as conn:
+        conn.execute(
+            insert(users),
+            [{"user_id": user, "email": f"{user}@mcp.test", "password_hash": "test"} for user in ("alice", "bob")],
+        )
+    boards = BoardRecordStorage(database)
+    private = boards.save("Private", "alice").board_id
+    shared = boards.save("Shared", "alice").board_id
+    boards.update(shared, BoardChanges(general_access=GeneralAccess.Viewer))
+    own = boards.save("Own", "bob").board_id
+    destinations = {"private": private, "shared": shared, "repeat": shared, "own": own, "missing": "deleted"}
+    workflow = _submission_workflow(
+        nodes=[
+            _workflow_node(name, "blank_image", {"board": {"value": {"board_id": board_id}}})
+            for name, board_id in destinations.items()
+        ]
+    )
+    harness = _configure_submission(monkeypatch, workflow, user_id="alice")
+    ApiDependencies.invoker.services.board_access = BoardAccessService(database)
+
+    with capture_statements(database) as statements:
+        accepted = _call_submit(ctx=_ctx("bob"))
+    nodes = harness.queue_calls[0]["batch"].graph.nodes
+    assert nodes["private"].board is None
+    assert nodes["shared"].board is nodes["repeat"].board is None
+    assert nodes["own"].board.board_id == own
+    assert nodes["missing"].board is None
+    assert harness.record.workflow.nodes[0]["data"]["inputs"]["board"]["value"] == {"board_id": private}
+    assert sum(sql.startswith("SELECT") for sql, _ in statements) <= len(set(destinations.values()))
+
+    boards.update(shared, BoardChanges(general_access=GeneralAccess.Contributor))
+    with capture_statements(database) as replay_statements:
+        assert _call_submit(ctx=_ctx("bob")) == accepted
+    assert not replay_statements
+
+    _call_submit(ctx=_ctx("bob"), idempotency_key="new-submission")
+    assert harness.queue_calls[1]["batch"].graph.nodes["shared"].board.board_id == shared
+
+    _call_submit(ctx=_ctx("system", is_admin=True))
+    admin_nodes = harness.queue_calls[2]["batch"].graph.nodes
+    assert admin_nodes["private"].board.board_id == private
+    assert admin_nodes["missing"].board is None
+
+
+def test_submit_preserves_saved_call_dynamic_literals_in_accepted_graph(monkeypatch: pytest.MonkeyPatch) -> None:
     dynamic_input = "saved_workflow_input::child-prompt::value"
+    child_board = "saved_workflow_input::child-image::board"
     workflow = _submission_workflow(
         nodes=[
             _workflow_node(
                 "call-1",
                 "call_saved_workflow",
-                {"workflow_id": {"value": "child-workflow"}, dynamic_input: {"value": "the stored prompt"}},
+                {
+                    "workflow_id": {"value": "child-workflow"},
+                    dynamic_input: {"value": "the stored prompt"},
+                    child_board: {"value": {"board_id": "child-board"}},
+                },
             )
         ]
     )
@@ -407,7 +464,10 @@ def test_submit_preserves_saved_call_dynamic_literal_in_accepted_graph(monkeypat
     result = _call_submit()
 
     assert result["status"] == "accepted"
-    assert harness.queue_calls[0]["batch"].graph.nodes["call-1"].workflow_inputs == {dynamic_input: "the stored prompt"}
+    assert harness.queue_calls[0]["batch"].graph.nodes["call-1"].workflow_inputs == {
+        dynamic_input: "the stored prompt",
+        child_board: {"board_id": "child-board"},
+    }
 
 
 def test_submit_rejects_explicit_saved_workflow_selector_override(monkeypatch: pytest.MonkeyPatch) -> None:

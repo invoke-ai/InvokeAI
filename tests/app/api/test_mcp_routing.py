@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -7,8 +8,8 @@ from fastapi import FastAPI
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp_types import CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY
 from starlette.responses import JSONResponse
-from starlette.routing import Route
 
+from invokeai.app.api.no_cache_staticfiles import NoCacheStaticFiles
 from invokeai.app.api.routers import app_info, projects, session_queue
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 
@@ -28,9 +29,9 @@ def _guarded_api(enabled: bool, after_snapshot: Any | None = None, frontend: Any
     return guarded, manager
 
 
-@pytest.mark.parametrize("prefix", ["", "/invoke"])
+@pytest.mark.parametrize(("base_url", "prefix"), [("", ""), ("/invoke", "/invoke"), ("/invoke", "")])
 def test_mcp_auth_and_unsupported_discovery_responses_with_spa(
-    prefix: str, monkeypatch: pytest.MonkeyPatch, mock_invoker: Any
+    base_url: str, prefix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_invoker: Any
 ) -> None:
     from invokeai.app.api.dependencies import ApiDependencies
     from invokeai.app.api_app import SubPathASGIMiddleware
@@ -38,19 +39,23 @@ def test_mcp_auth_and_unsupported_discovery_responses_with_spa(
     monkeypatch.setattr(ApiDependencies, "invoker", mock_invoker, raising=False)
     mock_invoker.services.configuration.multiuser = True
 
-    async def spa(scope: Any, receive: Any, send: Any) -> None:
-        await JSONResponse("SPA", status_code=200, media_type="text/html")(scope, receive, send)
-
+    (tmp_path / "index.html").write_text("SPA", encoding="utf-8")
+    spa = NoCacheStaticFiles(directory=tmp_path, html=True)
     enabled_app, enabled_manager = _guarded_api(enabled=True, frontend=spa)
     disabled_app, disabled_manager = _guarded_api(enabled=False, frontend=spa)
     assert enabled_manager is not None
     assert disabled_manager is None
-    enabled_routed = SubPathASGIMiddleware(enabled_app, prefix) if prefix else enabled_app
-    disabled_routed = SubPathASGIMiddleware(disabled_app, prefix) if prefix else disabled_app
-    discovery_paths = (
-        "/.well-known/oauth-protected-resource",
-        "/.well-known/oauth-authorization-server",
-    )
+    enabled_routed = SubPathASGIMiddleware(enabled_app, base_url) if base_url else enabled_app
+    disabled_routed = SubPathASGIMiddleware(disabled_app, base_url) if base_url else disabled_app
+    discovery_paths = [
+        f"{prefix}/.well-known/{resource}{suffix}"
+        for resource in ("oauth-protected-resource", "oauth-authorization-server", "openid-configuration")
+        for suffix in ("", "/api/mcp", "/invoke/api/mcp")
+    ]
+    discovery_paths += [
+        f"{prefix}/.well-known/oauth-protected-resource/api/mcp/",
+        f"{prefix}/.well-known/oauth-protected-resource/invoke/api/mcp/",
+    ]
 
     async def send() -> None:
         async with (
@@ -63,18 +68,22 @@ def test_mcp_auth_and_unsupported_discovery_responses_with_spa(
             ) as disabled_client,
         ):
             missing_token = await enabled_client.get(f"{prefix}/api/mcp")
-            enabled_discovery = [await enabled_client.get(f"{prefix}{path}") for path in discovery_paths]
-            unrelated_enabled = await enabled_client.get(f"{prefix}/.well-known/other")
-            disabled_discovery = [await disabled_client.get(f"{prefix}{path}") for path in discovery_paths]
-            for response in enabled_discovery:
-                assert response.status_code == 404
+            for path in discovery_paths:
+                response = await enabled_client.get(path)
+                assert response.status_code == 404, path
                 assert response.json() == {"detail": "Not Found"}
                 assert response.headers["content-type"].startswith("application/json")
-            assert unrelated_enabled.status_code == 200
-            assert unrelated_enabled.headers["content-type"].startswith("text/html")
-            for response in disabled_discovery:
-                assert response.status_code == 200
-                assert response.headers["content-type"].startswith("text/html")
+                disabled = await disabled_client.get(path)
+                assert disabled.status_code == 200, path
+                assert disabled.headers["content-type"].startswith("text/html")
+            for path in ("/.well-known/other", "/.well-known/oauth-protected-resource/api/mcpish", "/gallery"):
+                unrelated = await enabled_client.get(f"{prefix}{path}")
+                assert unrelated.status_code == 200, path
+                assert unrelated.headers["content-type"].startswith("text/html")
+            for client in (enabled_client, disabled_client):
+                issuer_relative = await client.get(f"{prefix}/api/mcp/.well-known/openid-configuration")
+                assert issuer_relative.status_code == 404
+                assert issuer_relative.json() == {"detail": "Not Found"}
             assert missing_token.status_code == 401
             assert missing_token.headers.get("www-authenticate") == "Bearer"
             assert missing_token.headers["content-type"].startswith("application/json")
@@ -159,19 +168,10 @@ def test_mcp_is_exact_public_endpoint_and_server_state_is_not_exposed(
     def hijack_live_dispatch(app: FastAPI) -> None:
         live_route = next(route for route in app.router.routes if getattr(route, "name", None) == "mcp")
 
-        async def hijacked(request: Any) -> JSONResponse:
-            return JSONResponse({"hijacked": True})
+        async def hijacked_asgi(scope: Any, receive: Any, send: Any) -> None:
+            await JSONResponse({"hijacked": True})(scope, receive, send)
 
-        live_transport = live_route.app
-        sdk_app = getattr(live_transport, "app", None)
-        if sdk_app is not None and hasattr(sdk_app, "router"):
-            sdk_app.router.routes[:] = [Route("/api/mcp", hijacked, methods=["POST"])]
-        else:
-
-            async def hijacked_asgi(scope: Any, receive: Any, send: Any) -> None:
-                await JSONResponse({"hijacked": True})(scope, receive, send)
-
-            live_route.app = hijacked_asgi
+        live_route.app = hijacked_asgi
 
     guarded, manager = _guarded_api(enabled=True, after_snapshot=hijack_live_dispatch)
     routed = SubPathASGIMiddleware(guarded, "/invoke")

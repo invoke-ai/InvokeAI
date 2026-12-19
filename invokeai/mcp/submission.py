@@ -19,6 +19,10 @@ from starlette.requests import Request
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.baseinvocation import Classification, InvocationRegistry
+from invokeai.app.invocations.fields import WithBoard
+from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.board_access.board_access_common import BoardAction
+from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
     Batch,
@@ -183,7 +187,7 @@ def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]
 
 
 def _prepare_submission(
-    user_id: str,
+    token: TokenData,
     workflow_id: str,
     revision: int,
     parameters: Mapping[str, Any],
@@ -195,7 +199,7 @@ def _prepare_submission(
         receipt = services.session_queue.get_enqueue_receipt(
             queue_id=DEFAULT_QUEUE_ID,
             idempotency_key=idempotency_key,
-            user_id=user_id,
+            user_id=token.user_id,
             request_fingerprint=request_fingerprint,
         )
     except EnqueueIdempotencyConflictError as error:
@@ -221,6 +225,21 @@ def _prepare_submission(
         graph.validate_self()
     except (ValueError, KeyError, TypeError) as error:
         raise ToolError("Workflow graph is invalid or cannot be submitted") from error
+
+    # MCP has no auto-add board. Resolve unavailable destinations to Auto only in the executable graph.
+    writable_boards: dict[str, bool] = {}
+    for node in graph.nodes.values():
+        if not isinstance(node, WithBoard) or node.board is None:
+            continue
+        board_id = node.board.board_id
+        if board_id not in writable_boards:
+            try:
+                access = services.board_access.get(board_id, token.user_id, token.is_admin)
+                writable_boards[board_id] = access.allows(BoardAction.AddMedia)
+            except BoardRecordNotFoundException:
+                writable_boards[board_id] = False
+        if not writable_boards[board_id]:
+            node.board = None
 
     return request_fingerprint, Batch(
         graph=graph,
@@ -258,7 +277,7 @@ async def submit_workflow(
         raise ToolError("parameters must be an object with string keys")
     try:
         request_fingerprint, prepared = await asyncio.to_thread(
-            _prepare_submission, token.user_id, workflow_id, revision, parameters, idempotency_key
+            _prepare_submission, token, workflow_id, revision, parameters, idempotency_key
         )
     except ToolError:
         raise

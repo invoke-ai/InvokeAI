@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from invokeai.app.invocations.call_saved_workflow import (
     CallSavedWorkflowInvocation,
     is_call_saved_workflow_dynamic_input,
+    parse_call_saved_workflow_dynamic_input,
 )
 from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
 from invokeai.app.services.session_processor.workflow_call_batch import build_child_workflow_session_results
@@ -13,10 +15,31 @@ from invokeai.app.services.session_queue.session_queue_common import (
     SessionQueueItem,
     SessionQueueItemNotFoundError,
 )
-from invokeai.app.services.shared.graph import GraphExecutionState
+from invokeai.app.services.shared.graph import GraphExecutionState, WorkflowCallFrame
+from invokeai.app.services.shared.workflow_graph_builder import (
+    get_exposed_workflow_input_names,
+    get_saved_call_literals,
+)
 
 if TYPE_CHECKING:
     from invokeai.app.services.session_processor.session_processor_default import DefaultSessionRunner
+
+
+def _same_json_literal(saved: Any, supplied: Any) -> bool:
+    # Python container equality treats True and 1 as interchangeable at every nesting level.
+    if type(saved) is not type(supplied):
+        return False
+    if isinstance(saved, dict):
+        return saved.keys() == supplied.keys() and all(
+            isinstance(key, str) and _same_json_literal(value, supplied[key]) for key, value in saved.items()
+        )
+    if isinstance(saved, list):
+        return len(saved) == len(supplied) and all(
+            _same_json_literal(left, right) for left, right in zip(saved, supplied, strict=True)
+        )
+    if isinstance(saved, float):
+        return math.isfinite(saved) and saved == supplied
+    return (saved is None or isinstance(saved, (bool, int, str))) and saved == supplied
 
 
 class WorkflowCallCoordinator:
@@ -38,6 +61,44 @@ class WorkflowCallCoordinator:
                 queue_item.session.results[edge.source.node_id], edge.source.field
             )
         return workflow_inputs
+
+    @staticmethod
+    def _sync_saved_literals(
+        queue_item: SessionQueueItem,
+        call_frame: WorkflowCallFrame,
+        workflow: dict[str, Any],
+        workflow_inputs: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Drop obsolete authoring values only. Connections and explicit overrides must still validate."""
+        if not workflow_inputs:
+            return workflow_inputs
+        obsolete = workflow_inputs.keys() - get_exposed_workflow_input_names(workflow)
+        if not obsolete:
+            return workflow_inputs
+
+        edges = queue_item.session.execution_graph._get_input_edges(call_frame.prepared_call_node_id)
+        connected = {edge.destination.field for edge in edges}
+        if "workflow_inputs" in connected or "workflow_id" in connected:
+            return workflow_inputs
+
+        # Only child graphs are always built from saved workflow documents on the server.
+        if call_frame.depth > 1:
+            source = queue_item.session.graph.nodes[call_frame.source_call_node_id]
+            if not isinstance(source, CallSavedWorkflowInvocation):
+                return workflow_inputs
+            saved = source.workflow_inputs
+        else:
+            document = getattr(queue_item, "workflow", None)
+            if document is None:
+                return workflow_inputs
+            saved = get_saved_call_literals(document.nodes, call_frame.source_call_node_id, call_frame.workflow_id)
+
+        synced = workflow_inputs.copy()
+        for name in obsolete - connected:
+            if name in saved and _same_json_literal(saved[name], workflow_inputs[name]):
+                parse_call_saved_workflow_dynamic_input(name)
+                del synced[name]
+        return synced
 
     @staticmethod
     def build_child_queue_item(
@@ -86,6 +147,7 @@ class WorkflowCallCoordinator:
             workflow = workflow_record.workflow.model_dump()
         if workflow_inputs is None:
             workflow_inputs = self._collect_call_saved_workflow_inputs(invocation, queue_item)
+        workflow_inputs = self._sync_saved_literals(queue_item, call_frame, workflow, workflow_inputs)
         child_session_results = build_child_workflow_session_results(
             parent_session=queue_item.session,
             workflow=workflow,

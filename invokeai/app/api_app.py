@@ -89,13 +89,20 @@ def _mount_mcp_server(app: FastAPI, enabled: bool) -> Any | None:
     async def unsupported_mcp_discovery(_request: Request) -> JSONResponse:
         return JSONResponse({"detail": "Not Found"}, status_code=404)
 
-    for resource in ("oauth-protected-resource", "oauth-authorization-server"):
-        app.add_route(
-            f"/.well-known/{resource}",
-            unsupported_mcp_discovery,
-            methods=["GET"],
-            name=f"mcp-discovery-{resource}",
-        )
+    # Clients insert the public MCP path after the discovery name, even when a proxy strips the base path.
+    mcp_paths = ("/api/mcp", "/{base_path:path}/api/mcp")
+    for resource in ("oauth-protected-resource", "oauth-authorization-server", "openid-configuration"):
+        suffixes = ["", *mcp_paths]
+        if resource == "oauth-protected-resource":
+            # Only protected resource discovery preserves the endpoint's trailing slash.
+            suffixes.extend(f"{path}/" for path in mcp_paths)
+        for suffix in suffixes:
+            app.add_route(
+                f"/.well-known/{resource}{suffix}",
+                unsupported_mcp_discovery,
+                methods=["GET"],
+                name=f"mcp-discovery-{resource}{suffix}",
+            )
 
     app.state.mcp_session_manager_run = session_manager.run
     return session_manager
