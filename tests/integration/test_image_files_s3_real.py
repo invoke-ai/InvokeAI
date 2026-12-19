@@ -1,24 +1,17 @@
 """Real object-store integration tests for ``S3CompatibleImageFileStorage``.
 
-These run the full save -> read -> delete pipeline against an ACTUAL S3-compatible
-bucket (AWS S3 or Backblaze B2). They are disabled by default (marked ``slow``)
-and skipped unless the ``CI_TEST_S3_*`` env vars are set, so normal/CI test runs
-never touch a real bucket.
-
-Run against Backblaze B2::
+These run the full save -> read -> delete pipeline against an S3-compatible bucket. They are disabled by default
+(marked ``slow``) and skipped unless the ``CI_TEST_S3_*`` env vars are set, so normal test runs never touch a bucket.
 
     CI_TEST_S3_BUCKET=my-test-bucket \
-    CI_TEST_S3_ENDPOINT_URL=https://s3.us-west-004.backblazeb2.com \
-    CI_TEST_S3_REGION=us-west-004 \
-    CI_TEST_S3_ACCESS_KEY_ID=<B2 keyID> \
-    CI_TEST_S3_SECRET_ACCESS_KEY=<B2 applicationKey> \
+    CI_TEST_S3_ENDPOINT_URL=https://s3.example-region.example.com \
+    CI_TEST_S3_REGION=example-region \
+    CI_TEST_S3_ACCESS_KEY_ID=<access key id> \
+    CI_TEST_S3_SECRET_ACCESS_KEY=<secret access key> \
     pytest -m s3_integration tests/integration/test_image_files_s3_real.py -v
 
-Run against AWS S3: omit ``CI_TEST_S3_ENDPOINT_URL`` and set ``CI_TEST_S3_REGION``
-to the bucket's region. The credentials are the standard access key / secret.
-
-Each test uses a unique object key and deletes it in a ``finally`` so the bucket
-is left clean even if an assertion fails.
+For Amazon S3, omit ``CI_TEST_S3_ENDPOINT_URL``. The provider must support conditional writes (``If-None-Match: *``
+on ``PutObject``). Each test uses a unique object key and deletes it in a ``finally``.
 """
 
 import os
@@ -40,7 +33,7 @@ pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(
         not (_BUCKET and _ACCESS and _SECRET),
-        reason="Set CI_TEST_S3_BUCKET / CI_TEST_S3_ACCESS_KEY_ID / CI_TEST_S3_SECRET_ACCESS_KEY to run real S3/B2 tests",
+        reason="Set CI_TEST_S3_BUCKET / CI_TEST_S3_ACCESS_KEY_ID / CI_TEST_S3_SECRET_ACCESS_KEY to run real-bucket tests",
     ),
 ]
 
@@ -53,15 +46,9 @@ def _make_png() -> Image.Image:
 
 @pytest.fixture(params=["aws_env", "b2_env"])
 def storage(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> S3CompatibleImageFileStorage:
-    """Build a storage instance, supplying credentials via the AWS_* or B2_* env path.
-
-    Parametrizing over both proves the backend works whether credentials are
-    given as standard AWS vars or via the Backblaze B2 convenience names. The
-    B2-credential case is only meaningful against a B2 endpoint, so it is skipped
-    in an AWS-only setup (no CI_TEST_S3_ENDPOINT_URL).
-    """
+    """Build a storage instance with credentials from the AWS_* names or the B2_* fallback names."""
     if request.param == "b2_env" and not os.environ.get("CI_TEST_S3_ENDPOINT_URL"):
-        pytest.skip("b2_env targets a Backblaze B2 endpoint; set CI_TEST_S3_ENDPOINT_URL to run it")
+        pytest.skip("b2_env needs a custom endpoint; set CI_TEST_S3_ENDPOINT_URL to run it")
     for var in (
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",

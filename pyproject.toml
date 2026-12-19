@@ -651,7 +651,7 @@ addopts = "--strict-markers --dist loadfile -m \"not slow\""
 markers = [
   "slow: Marks tests as slow. Disabled by default. To run all tests, use -m \"\". To run only slow tests, use -m \"slow\".",
   "timeout: Marks the timeout override.",
-  "s3_integration: Real S3/B2 object-store integration tests. Disabled by default (also marked slow). Run with -m s3_integration and the CI_TEST_S3_* env vars set.",
+  "s3_integration: Real S3-compatible object-store integration tests. Disabled by default (also marked slow). Run with -m s3_integration and the CI_TEST_S3_* env vars set.",
   "uses_database: Runs on the `empty_database` fixture, which targets INVOKEAI_TEST_DB_URL when it is set and SQLite otherwise. Applied by the collection hook in tests/conftest.py.",
   "sqlite_only: Depends on SQLite internals (query plans, PRAGMAs, the single connection); skipped when INVOKEAI_TEST_DB_URL targets another backend.",
   "platform_independent: The outcome cannot depend on the operating system for the same dependency set: import-graph boundaries in a fresh interpreter, static source scans, deterministic counts and shapes. Windows CI, which installs the linux dependency set, deselects them.",
