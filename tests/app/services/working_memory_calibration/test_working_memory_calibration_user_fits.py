@@ -47,9 +47,10 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     SettingValue,
     WorkingMemoryCalibrationService,
 )
+from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import VaeDtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
-from invokeai.backend.util.vae_working_memory import VAE_SD_SPEC
+from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_STRIPS_SPEC
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.fingerprint import DeviceClass, Environment
 from invokeai.backend.working_memory.platform import platform_for
@@ -75,6 +76,7 @@ def _features(side: int, **extra: object) -> dict:
         "height": side,
         "width": side,
         "tile": None,
+        "batch_size": 1,
         "dtype": "fp16",
         "vae_class": "AutoencoderKL",
         "upcast_weight_bytes": 0,
@@ -84,7 +86,9 @@ def _features(side: int, **extra: object) -> dict:
 
 
 def _window(run_id: str, side: int, demand: int, **update: object) -> MeasuredWindow:
-    window = measured_window(run_id, model_key="model-a:vae", estimator="vae.sd", version=VAE_SD_SPEC.version)
+    window = measured_window(
+        run_id, model_key="model-a:vae", estimator=VAE_STRIPS_SPEC.id, version=VAE_STRIPS_SPEC.version
+    )
     return window.model_copy(update={"features": _features(side), "demand_bytes": demand, **update})
 
 
@@ -98,11 +102,11 @@ def _user_bytes(side: int) -> int:
 
 
 def _estimate(side: int = 1024) -> int:
-    return VAE_SD_SPEC.estimate(_features(side), GPU).reservation_bytes
+    return VAE_STRIPS_SPEC.estimate(_features(side), GPU).reservation_bytes
 
 
 def _shipped(side: int = 1024) -> int:
-    return VAE_SD_SPEC.evaluate(_features(side), shipped_coefficients(VAE_SD_SPEC, PLATFORM)).reservation_bytes
+    return VAE_STRIPS_SPEC.evaluate(_features(side), shipped_coefficients(VAE_STRIPS_SPEC, PLATFORM)).reservation_bytes
 
 
 MODELS = {
@@ -111,7 +115,7 @@ MODELS = {
     )
     for key in ("model-a", "model-b", "model-c")
 }
-"""Installed SDXL main models: their decode prices on vae.sd's fp16 and fp32 lines."""
+"""Installed SDXL main models: on this GPU their decode runs in strips, priced on vae.strips' fp16 and fp32 lines."""
 
 
 def _get_model(key: str) -> SimpleNamespace:
@@ -201,7 +205,7 @@ def test_estimates_read_a_calibration_from_the_next_session_start_on_and_drop_it
 
 def test_a_plan_is_priced_with_the_store_as_it_is_now(tmp_path: Path, started) -> None:
     def reservation(estimator: str, height: int, width: int, dtype: str, device) -> int:
-        return VAE_SD_SPEC.estimate(_features(height, dtype=dtype), device).reservation_bytes
+        return VAE_STRIPS_SPEC.estimate(_features(height, dtype=dtype), device).reservation_bytes
 
     def largest_fp16(service: WorkingMemoryCalibrationService) -> int:
         return max(case.width for case in service.get_plan("model-c").cases if case.line == "decode_fp16")
@@ -236,9 +240,9 @@ def test_a_fresh_servers_plan_sizes_for_the_outside_use_its_stored_windows_recor
     """A fresh server reads 300 MiB outside torch where the stored decode windows recorded 2755592192 bytes, so the
     cache can give 16304 MiB less those: 14340390912 bytes, below 0.9 of the card (15386384793). A calibration lock
     moves every other model out first, so only the VAE stays beside the decode: less 1 GiB for it, a reservation (1.5x
-    the estimate) may take 13266649088. fp16 at 2100 B/px: 2048px needs 13212057600, 2112px 14050713600. fp32 at 6000
-    B/px: 1152px needs 11943936000, 1216px 13307904000. The reading alone would have allowed 2112px and 1216px."""
-    per_pixel = {"fp16": 2100, "fp32": 6000}
+    the estimate) may take 13266649088. fp16 at 3000 B/px: 1664px needs 12460032000, 1728px 13436928000. fp32 at 6000
+    B/px: 1152px needs 11943936000, 1216px 13307904000. The reading alone would have allowed 1728px and 1216px."""
+    per_pixel = {"fp16": 3000, "fp32": 6000}
     idle = DeviceMemory(capacity_bytes=(16304 - 300) * MIB, outside_torch_bytes=300 * MIB)
     service = started(
         tmp_path,
@@ -247,7 +251,7 @@ def test_a_fresh_servers_plan_sizes_for_the_outside_use_its_stored_windows_recor
         device_memory=lambda device: idle,
     )
     run_id = _create(service)
-    decode = measured_window(run_id, estimator=VAE_SD_SPEC.id, version=VAE_SD_SPEC.version)
+    decode = measured_window(run_id, estimator=VAE_STRIPS_SPEC.id, version=VAE_STRIPS_SPEC.version)
     windows = [
         decode.model_copy(update={"driver": _baseline(driver), "reserved": _baseline(reserved)})
         for driver, reserved in RX9060XT_BASELINES
@@ -270,9 +274,9 @@ def test_a_fresh_servers_plan_sizes_for_the_outside_use_its_stored_windows_recor
     plan = service.get_plan("model-c")
 
     assert [(case.line, case.width) for case in plan.cases] == [
-        ("decode_fp16", 1024),
-        ("decode_fp16", 1408),
-        ("decode_fp16", 2048),
+        ("decode_fp16", 832),
+        ("decode_fp16", 1152),
+        ("decode_fp16", 1664),
         ("decode_fp32", 576),
         ("decode_fp32", 768),
         ("decode_fp32", 1152),
@@ -282,9 +286,8 @@ def test_a_fresh_servers_plan_sizes_for_the_outside_use_its_stored_windows_recor
 
 
 def test_a_first_calibration_sizes_for_the_reading_alone(tmp_path: Path, started) -> None:
-    """No stored window yet: 300 MiB outside, so 16004 MiB, above 0.9 of the card; the pretile share decides, as in
-    the sizes the RX 9060 XT ran partly resident."""
-    per_pixel = {"fp16": 2100, "fp32": 6000}
+    """No stored window yet: 300 MiB outside, so 16004 MiB, above 0.9 of the card; the pretile share decides."""
+    per_pixel = {"fp16": 3000, "fp32": 6000}
     idle = DeviceMemory(capacity_bytes=(16304 - 300) * MIB, outside_torch_bytes=300 * MIB)
     service = started(
         tmp_path,
@@ -295,7 +298,7 @@ def test_a_first_calibration_sizes_for_the_reading_alone(tmp_path: Path, started
 
     plan = service.get_plan("model-c")
 
-    assert [case.width for case in plan.cases] == [1024, 1472, 2112, 576, 832, 1216]
+    assert [case.width for case in plan.cases] == [832, 1216, 1728, 576, 832, 1216]
 
 
 def test_an_unchanged_store_is_not_read_again_and_estimates_touch_no_file(
@@ -363,7 +366,12 @@ def test_the_summary_shows_per_line_what_was_measured_and_what_estimates_make_of
     assert summary.excluded_windows == 2
     assert [(run.run_id, run.status, run.point_count) for run in summary.runs] == [(run_id, "completed", 6)]
     [line] = summary.lines
-    assert (line.estimator, line.line, line.carrier, line.state) == ("vae.sd", "decode_fp16", "vae.sd3", "in_use")
+    assert (line.estimator, line.line, line.carrier, line.state) == (
+        "vae.strips",
+        "decode_fp16",
+        "vae.strips",
+        "in_use",
+    )
     # The line is fitted on every model's windows of it, and shows them: model-b's 256px window widens the range.
     assert (line.measured_range.min_pixels, line.measured_range.max_pixels) == (256**2, 1024**2)  # type: ignore[union-attr]
     assert [(size.width, size.windows, size.measured_bytes) for size in line.sizes] == [
@@ -2512,7 +2520,7 @@ def test_denoise_windows_are_kept_but_feed_no_user_line_and_count_as_fitting_non
 
     summary = service.get_model_summary("model-a")
 
-    assert [(line.estimator, line.line) for line in summary.lines] == [("vae.sd", "decode_fp16")]
+    assert [(line.estimator, line.line) for line in summary.lines] == [("vae.strips", "decode_fp16")]
     assert summary.excluded_windows == len(forwards)
     assert [run.point_count for run in summary.runs] == [6]
     service.refresh_user_fits()
@@ -2520,3 +2528,120 @@ def test_denoise_windows_are_kept_but_feed_no_user_line_and_count_as_fitting_non
     features = forwards[1].features
     shipped = shipped_coefficients(Z_IMAGE_DENOISE_SPEC, PLATFORM)
     assert Z_IMAGE_DENOISE_SPEC.estimate(features, GPU) == Z_IMAGE_DENOISE_SPEC.evaluate(features, shipped)
+
+
+def _install_flux2(monkeypatch: pytest.MonkeyPatch, key: str = "flux2") -> None:
+    model = SimpleNamespace(
+        key=key, name=key.upper(), hash=None, base=BaseModelType.Flux2, type=ModelType.Main, format="checkpoint"
+    )
+    monkeypatch.setitem(MODELS, key, model)
+
+
+def _flux2_window(run_id: str, spec, side: int, demand: int, model_key: str = "flux2:vae"):
+    features = {"operation": "decode", "height": side, "width": side, "tile": None, "batch_size": 1, "dtype": "bf16",
+                "score_matrix_bytes": 0}  # fmt: skip
+    window = measured_window(run_id, model_key=model_key, estimator=spec.id, version=spec.version)
+    return window.model_copy(update={"features": features, "demand_bytes": demand})
+
+
+def test_windows_of_the_whole_pass_price_no_line_of_a_flux2_decode_that_runs_in_strips(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FLUX.2 model calibrated before its decode ran in strips has windows on vae.flux2. They measure an estimator
+    its decode no longer prices with: the line shows them, but with no range and no estimates, and calibrating again
+    adds the line the decode uses."""
+    _install_flux2(monkeypatch)
+    service = started(tmp_path)
+    whole_pass = _create(service, "flux2")
+    service.record_windows(
+        whole_pass,
+        [_flux2_window(whole_pass, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
+    )
+
+    [old] = service.get_model_summary("flux2").lines
+
+    assert (old.estimator, old.line, old.state) == ("vae.flux2", "decode_bf16", "unusable")
+    assert old.problem is not None and "vae.flux2" in old.problem
+    assert old.changed_facts == [] and old.measured_range is None and old.slope_bytes_per_pixel is None
+    assert [(size.measured_bytes, size.shipped_bytes, size.user_bytes) for size in old.sizes] == [
+        (4100 * side**2 + 300 * MIB, None, None) for side in (512, 768, 1024)
+    ]
+
+    strips = _create(service, "flux2")
+    service.record_windows(
+        strips, [_flux2_window(strips, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)]
+    )
+
+    lines = {line.estimator: line for line in service.get_model_summary("flux2").lines}
+
+    assert lines["vae.flux2"].state == "unusable"
+    assert lines["vae.strips"].state == "in_use" and lines["vae.strips"].measured_range is not None
+    assert all(size.user_bytes is not None for size in lines["vae.strips"].sizes)
+
+
+def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the VAE now in fp32, no line the decode prices on shares the old bf16 line's dtype. It is still one of an
+    estimator the decode no longer reads."""
+    _install_flux2(monkeypatch)
+    service = started(tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32"))
+    run_id = _create(service, "flux2")
+    service.record_windows(
+        run_id,
+        [_flux2_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
+    )
+
+    [line] = service.get_model_summary("flux2").lines
+
+    assert (line.estimator, line.line, line.state) == ("vae.flux2", "decode_bf16", "unusable")
+    assert line.measured_range is None and [size.user_bytes for size in line.sizes] == [None] * 3
+
+
+@pytest.mark.parametrize("spec", [VAE_FLUX2_SPEC, VAE_STRIPS_SPEC], ids=["whole pass", "strips"])
+def test_the_lines_of_a_gpu_that_is_not_here_keep_their_range_and_estimates(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch, spec
+) -> None:
+    """What a decode prices with on a GPU that is not in the machine is not known. Its stored lines are shown as
+    measured, whichever estimator they are of, and say that no such GPU is present."""
+    _install_flux2(monkeypatch)
+    facts = {"os": "windows", "cuda": "13.0", "torch": "2.13", "allocator_backend": "native"}
+    service = started(tmp_path, environment_for=_environment(facts))
+    run_id = _create(service, "flux2")
+    service.record_windows(
+        run_id, [_flux2_window(run_id, spec, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)]
+    )
+
+    with_another_gpu = started(tmp_path, device_class=OTHER_CLASS)
+    [line] = with_another_gpu.get_model_summary("flux2", GPU_CLASS.id).lines
+
+    assert (line.estimator, line.state, line.problem) == (
+        spec.id,
+        "unusable",
+        "No generation device of this class is present.",
+    )
+    assert line.measured_range is not None and line.slope_bytes_per_pixel is not None
+    assert all(size.shipped_bytes is not None and size.user_bytes is not None for size in line.sizes)
+
+
+def test_a_flux2_model_never_calibrated_sees_the_strips_line_another_flux2_model_measured(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lines a model's decode prices on follow the platform of the GPU present: on CUDA a FLUX.2 decode prices on
+    vae.strips, so the line another FLUX.2 model measured there is its own to show."""
+    for key in ("flux2", "flux2-b"):
+        _install_flux2(monkeypatch, key)
+    service = started(tmp_path)
+    run_id = _create(service, "flux2-b")
+    service.record_windows(
+        run_id,
+        [
+            _flux2_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "flux2-b:vae")
+            for side in (1024, 1408, 2048)
+        ],
+    )
+
+    [line] = service.get_model_summary("flux2").lines
+
+    assert (line.estimator, line.line, line.state, line.own_windows) == ("vae.strips", "decode_bf16", "in_use", 0)
+    assert _measured_by(line) == [("flux2-b", "FLUX2-B", 3)]

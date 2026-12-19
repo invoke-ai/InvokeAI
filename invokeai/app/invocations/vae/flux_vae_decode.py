@@ -18,7 +18,8 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
-from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
+from invokeai.backend.util.vae_strips import decode_latents
+from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux,
     should_pretile_vae_decode,
@@ -111,14 +112,8 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
             if shift_factor is not None:
                 latents = latents + shift_factor
 
-            def decode() -> torch.Tensor:
-                return vae.decode(latents, return_dict=False)[0]
-
-            # The tiling state is set explicitly for this decode rather than inherited from whatever
-            # the last node to touch this shared, cached VAE left behind, and restored afterwards.
             try:
-                with scoped_vae_tiling(vae, tile_size):
-                    img = decode()
+                img = decode_latents(vae, latents, tile_size)
             except RuntimeError as e:
                 if use_tiling or not is_oom_error(e):
                     raise
@@ -139,8 +134,7 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # `ModelConfigFactory._detach_traceback`.
                 e.__traceback__ = None
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
-                with scoped_vae_tiling(vae, 0):
-                    img = decode()
+                img = decode_latents(vae, latents, 0)
 
         img = img.clamp(-1, 1)
         img = rearrange(img[0], "c h w -> h w c")  # noqa: F821

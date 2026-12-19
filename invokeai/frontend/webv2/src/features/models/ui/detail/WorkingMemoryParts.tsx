@@ -129,7 +129,7 @@ const useFactLabel = () => {
 };
 
 /** The state help of a line: why it applies or not, naming the facts that changed or differ. */
-const LineStateHelp = ({ line }: { line: WorkingMemoryLine }) => {
+const LineStateHelp = ({ currentEnvId, line }: { currentEnvId: string | null; line: WorkingMemoryLine }) => {
   const { t } = useTranslation();
   const factLabel = useFactLabel();
   const facts = line.changed_facts.map(factLabel).join(', ');
@@ -144,7 +144,9 @@ const LineStateHelp = ({ line }: { line: WorkingMemoryLine }) => {
           : line.state === 'unusable'
             ? facts
               ? t('models.workingMemory.helpUnusable', { facts })
-              : t('models.workingMemory.helpUnusableNoFacts')
+              : line.env_id === currentEnvId
+                ? t('models.workingMemory.helpUnusableEstimator')
+                : t('models.workingMemory.helpUnusableNoFacts')
             : (line.problem ?? t('models.workingMemory.helpInsufficient'));
 
   return (
@@ -233,7 +235,15 @@ const useNotCountedLabel = () => {
  * One estimator line: its state, the models whose measurements it pools (named when another model is among them, this
  * model first), the range the user line was fitted on, and every measured size.
  */
-export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; modelKey: string }) => {
+export const LineMeasurements = ({
+  currentEnvId,
+  line,
+  modelKey,
+}: {
+  currentEnvId: string | null;
+  line: WorkingMemoryLine;
+  modelKey: string;
+}) => {
   const { t } = useTranslation();
   const lineLabel = useLineLabel()(line.line);
   const notCountedLabel = useNotCountedLabel();
@@ -250,7 +260,7 @@ export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; 
         </Text>
         <LineStateBadge state={lineDisplayState(line)} />
       </HStack>
-      <LineStateHelp line={line} />
+      <LineStateHelp currentEnvId={currentEnvId} line={line} />
       {isShared ? (
         <Text color="fg.muted" fontSize="xs" overflowWrap="anywhere">
           {t('models.workingMemory.measuredBy', { models: contributors })}

@@ -1,5 +1,3 @@
-from contextlib import nullcontext
-
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from einops import rearrange
@@ -19,6 +17,7 @@ from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
+from invokeai.backend.util.vae_strips import decode_latents
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_sd3
 
 
@@ -47,8 +46,13 @@ class SD3LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         vae_info = context.models.load(self.vae.vae)
         assert isinstance(vae_info.model, (AutoencoderKL))
+        seamless = bool(self.vae.seamless_axes)
         estimated_working_memory = estimate_vae_working_memory_sd3(
-            operation="decode", image_tensor=latents, vae=vae_info.model, device=vae_info.compute_device
+            operation="decode",
+            image_tensor=latents,
+            vae=vae_info.model,
+            device=vae_info.compute_device,
+            seamless=seamless,
         )
         with (
             SeamlessExt.static_patch_model(vae_info.model, self.vae.seamless_axes),
@@ -61,17 +65,13 @@ class SD3LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             latents = latents.to(vae_info.compute_device)
 
-            vae.disable_tiling()
-
-            tiling_context = nullcontext()
-
             # clear memory as vae decode can request a lot
             MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
-            with torch.inference_mode(), tiling_context:
+            with torch.inference_mode():
                 # copied from diffusers pipeline
                 latents = latents / vae.config.scaling_factor
-                img = vae.decode(latents, return_dict=False)[0]
+                img = decode_latents(vae, latents, seamless=seamless)
 
             img = img.clamp(-1, 1)
             img = rearrange(img[0], "c h w -> h w c")  # noqa: F821

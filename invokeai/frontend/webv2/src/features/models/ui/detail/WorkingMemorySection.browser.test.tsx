@@ -616,6 +616,18 @@ describe('WorkingMemorySection', () => {
     await expect.poll(() => document.activeElement?.textContent).toBe('models.workingMemory.calibrate');
   });
 
+  it.each([
+    ['another environment', 'old-env', ['torch'], 'models.workingMemory.helpUnusable(facts=PyTorch)'],
+    ['a GPU that is not here', 'old-env', [], 'models.workingMemory.helpUnusableNoFacts'],
+    ['an estimator the decode no longer reads', 'env', [], 'models.workingMemory.helpUnusableEstimator'],
+  ])('says why a line measured with %s is unusable', async (_, envId, facts, help) => {
+    serveSummary(summary({ lines: [line('unusable', facts, { env_id: envId })] }));
+
+    await renderSection();
+
+    await vi.waitFor(() => expect(sectionText()).toContain(help));
+  });
+
   it('disables Calibrate for an unsupported model, naming the reason', async () => {
     api.getWorkingMemoryPlan.mockImplementation(() =>
       Promise.resolve({

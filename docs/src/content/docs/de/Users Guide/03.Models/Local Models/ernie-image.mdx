@@ -31,10 +31,11 @@ Siehe die Tabelle der [Systemanforderungen](/start-here/system-requirements/). Z
 - **Prompt-Kodierung** benötigt den Encoder.
 - **Denoising** benötigt den Transformer. Der Encoder muss nicht daneben passen: Der Model-Cache verschiebt
   ihn aus dem VRAM, wenn der Transformer den Platz braucht.
-- **Dekodierung** benötigt den FLUX.2 VAE (einige hundert MB) und, weit mehr, VRAM als Arbeitsspeicher für die Dekodierung:
-  etwa 4,3 GB bei 1024×1024 und 9,6 GB bei 1536×1536 auf Nvidia, mehr auf AMD (etwa 6,6 GB bei
-  1024×1024). InvokeAI reserviert ihn vor der Dekodierung und verschiebt den Transformer aus dem VRAM, wenn
-  beide nicht zusammen hineinpassen.
+- **Dekodierung** benötigt den FLUX.2 VAE (einige hundert MB) und darüber hinaus VRAM als Arbeitsspeicher. Auf
+  Nvidia- und AMD-GPUs läuft sie in Streifen und braucht etwa 1,1 GB bei 1024×1024 und 2,1 GB bei 1536×1536
+  auf Nvidia sowie 1,4 GB und 2,4 GB auf AMD unter Windows. Auf AMD unter Linux reserviert InvokeAI dafür 2,0 GB
+  und 3,6 GB. Der Speicher wird vor der Dekodierung reserviert, und der Transformer wird aus dem VRAM verschoben,
+  wenn beide nicht zusammen hineinpassen.
 
 Auf kleineren Karten ermöglicht der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) InvokeAI, Modelle zu streamen,
 die nicht vollständig in den VRAM passen.

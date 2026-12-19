@@ -16,7 +16,8 @@ from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
-from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
+from invokeai.backend.util.vae_strips import encode_image
+from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux, vae_compute_dtype
 
 
@@ -84,11 +85,8 @@ class ZImageImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoard):
             # is not the session device, and encoding there would fail or run on the wrong card (#9373).
             image_tensor = image_tensor.to(device=vae_info.compute_device, dtype=vae_dtype)
 
-            # The VAE belongs to the model cache and is shared with the decode node and with every
-            # other node that reaches this class. Tiling is a property of this one encode, so the
-            # state is scoped and restored rather than switched off by hand and left behind.
-            with torch.inference_mode(), scoped_vae_tiling(vae, effective_tile_size):
-                latent_dist = vae.encode(image_tensor).latent_dist
+            with torch.inference_mode():
+                latent_dist = encode_image(vae, image_tensor, effective_tile_size)
                 latents: torch.Tensor = latent_dist.mode().to(dtype=vae_dtype)
 
             # Apply scaling_factor and shift_factor from VAE config.

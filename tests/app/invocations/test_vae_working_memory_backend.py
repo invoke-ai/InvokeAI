@@ -1,7 +1,8 @@
 """Which convolution line the diffusers-AutoencoderKL estimators price, and what the SD estimator adds up.
 
 SD1/SDXL, SD3, FLUX.1 and FLUX.2 share measured lines per operation, dtype and platform (convolution backend,
-allocator, and on MIOpen's native allocator the OS); CogView4 carries its own. The selection is invisible on whichever
+allocator, and on MIOpen's native allocator the OS), one set for a pass over the whole image and one for a pass over row
+strips; CogView4 carries its own. The selection is invisible on whichever
 machine runs the suite -- on the RX 9060 XT an fp16 SDXL decode costs a third of a bf16 one, and the SD nodes run fp16
 whatever dtype the cached VAE holds -- so it is pinned here rather than left to the card.
 """
@@ -29,6 +30,7 @@ from invokeai.backend.util.vae_working_memory import (
     VAE_FLUX_SPEC,
     VAE_SD3_SPEC,
     VAE_SD_SPEC,
+    VAE_STRIPS_SPEC,
     estimate_untiled_vae_decode,
     estimate_vae_working_memory_cogview4,
     estimate_vae_working_memory_flux,
@@ -79,6 +81,10 @@ def _vae(cls=AutoencoderKL, dtype: torch.dtype = torch.float16, numel: int = 1, 
     # overlap the VAE carries.
     vae.config.block_out_channels = (128, 256, 512, 512)
     vae.tile_overlap_factor = 0.25
+    # The stock layers, which a GPU runs in strips.
+    vae.config.act_fn = "silu"
+    vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
+    vae.config.up_block_types = ("UpDecoderBlock2D",) * 4
     return vae
 
 
@@ -108,6 +114,13 @@ def on(monkeypatch):
         yield pin
 
 
+def _whole_pass(estimate, *args, **kwargs):
+    """`estimate`, with an untiled pass priced as the whole pass it runs where no strips do: on a device of type `cuda`
+    every VAE but CogView4's and the tiny one runs it in strips, priced on `vae.strips`."""
+    with patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=False):
+        return estimate(*args, **kwargs)
+
+
 def _line(spec, platform: Platform, operation: str, dtype: str, pixels: float) -> float:
     values = shipped_coefficients(spec, platform).values
     return values[f"k_{operation}_{dtype}"] * pixels + values[f"b_{operation}_{dtype}"]
@@ -115,67 +128,118 @@ def _line(spec, platform: Platform, operation: str, dtype: str, pixels: float) -
 
 LATENTS_1024 = torch.zeros(1, 16, 128, 128)
 
+UNTILED_DECODES = [
+    # The SD nodes cast the VAE to fp16 for every GPU run that does not ask for fp32: bf16 never runs.
+    pytest.param(
+        VAE_SD_SPEC,
+        lambda device, vae: estimate_vae_working_memory_sd15_sdxl("decode", LATENTS_1024, vae, None, False, device),
+        AutoencoderKL,
+        torch.bfloat16,
+        "fp16",
+        id="sd",
+    ),
+    pytest.param(
+        VAE_SD3_SPEC,
+        lambda device, vae: estimate_vae_working_memory_sd3("decode", LATENTS_1024, vae, device),
+        AutoencoderKL,
+        torch.float32,
+        "fp32",
+        id="sd3",
+    ),
+    pytest.param(
+        VAE_COGVIEW4_SPEC,
+        lambda device, vae: estimate_vae_working_memory_cogview4("decode", LATENTS_1024, vae, device),
+        AutoencoderKL,
+        torch.bfloat16,
+        "bf16",
+        id="cogview4",
+    ),
+    pytest.param(
+        VAE_FLUX_SPEC,
+        lambda device, vae: estimate_vae_working_memory_flux("decode", LATENTS_1024, vae, device=device),
+        AutoencoderKL,
+        torch.bfloat16,
+        "bf16",
+        id="flux",
+    ),
+    pytest.param(
+        VAE_FLUX2_SPEC,
+        lambda device, vae: estimate_vae_working_memory_flux2(
+            "decode", torch.zeros(1, 32, 128, 128), vae, device=device
+        ),
+        AutoencoderKLFlux2,
+        torch.float32,
+        "fp32",
+        id="flux2",
+    ),
+]
+
 
 @pytest.mark.parametrize("platform", MEASURED, ids=str)
-@pytest.mark.parametrize(
-    "spec, estimate, vae_dtype, run_dtype",
-    [
-        # The SD nodes cast the VAE to fp16 for every GPU run that does not ask for fp32: bf16 never runs.
-        pytest.param(
-            VAE_SD_SPEC,
-            lambda device, vae: estimate_vae_working_memory_sd15_sdxl("decode", LATENTS_1024, vae, None, False, device),
-            torch.bfloat16,
-            "fp16",
-            id="sd",
-        ),
-        pytest.param(
-            VAE_SD3_SPEC,
-            lambda device, vae: estimate_vae_working_memory_sd3("decode", LATENTS_1024, vae, device),
-            torch.float32,
-            "fp32",
-            id="sd3",
-        ),
-        pytest.param(
-            VAE_COGVIEW4_SPEC,
-            lambda device, vae: estimate_vae_working_memory_cogview4("decode", LATENTS_1024, vae, device),
-            torch.bfloat16,
-            "bf16",
-            id="cogview4",
-        ),
-        pytest.param(
-            VAE_FLUX_SPEC,
-            lambda device, vae: estimate_vae_working_memory_flux("decode", LATENTS_1024, vae, device=device),
-            torch.bfloat16,
-            "bf16",
-            id="flux",
-        ),
-        pytest.param(
-            VAE_FLUX2_SPEC,
-            lambda device, vae: estimate_vae_working_memory_flux2(
-                "decode", torch.zeros(1, 32, 128, 128), vae, device=device
-            ),
-            torch.float32,
-            "fp32",
-            id="flux2",
-        ),
-    ],
-)
+@pytest.mark.parametrize("spec, estimate, cls, vae_dtype, run_dtype", UNTILED_DECODES)
 def test_a_decode_reserves_the_line_of_its_run_dtype_on_its_platform(
-    on, platform, spec, estimate, vae_dtype, run_dtype
+    on, platform, spec, estimate, cls, vae_dtype, run_dtype
 ) -> None:
-    cls = AutoencoderKLFlux2 if spec is VAE_FLUX2_SPEC else AutoencoderKL
-    result = estimate(on(platform), _vae(cls, vae_dtype))
+    result = _whole_pass(estimate, on(platform), _vae(cls, vae_dtype))
 
+    assert result.estimator == spec.id
     assert result.features["dtype"] == run_dtype
     assert result.reservation_bytes == int(_line(spec, platform, "decode", run_dtype, 1024 * 1024))
 
 
+@pytest.mark.parametrize("platform", MEASURED, ids=str)
+@pytest.mark.parametrize("spec, estimate, cls, vae_dtype, run_dtype", UNTILED_DECODES)
+def test_a_decode_over_strips_reserves_the_line_they_share(
+    on, platform, spec, estimate, cls, vae_dtype, run_dtype
+) -> None:
+    """The four VAEs are built of the same blocks, so one line prices their passes over strips; CogView4's, wider and
+    deeper, runs whole."""
+    result = estimate(on(platform), _vae(cls, vae_dtype))
+
+    shared = spec if spec is VAE_COGVIEW4_SPEC else VAE_STRIPS_SPEC
+    assert result.estimator == shared.id
+    assert result.features["dtype"] == run_dtype
+    assert result.reservation_bytes == int(_line(shared, platform, "decode", run_dtype, 1024 * 1024))
+
+
+@pytest.mark.parametrize("seamless", [False, True])
+@pytest.mark.parametrize(
+    "spec, estimate",
+    [
+        (
+            VAE_SD_SPEC,
+            lambda device, vae, seamless: estimate_vae_working_memory_sd15_sdxl(
+                "decode", LATENTS_1024, vae, None, False, device, seamless=seamless
+            ),
+        ),
+        (
+            VAE_SD3_SPEC,
+            lambda device, vae, seamless: estimate_vae_working_memory_sd3(
+                "decode", LATENTS_1024, vae, device, seamless=seamless
+            ),
+        ),
+        (
+            VAE_FLUX_SPEC,
+            lambda device, vae, seamless: estimate_vae_working_memory_flux(
+                "decode", LATENTS_1024, vae, device=device, seamless=seamless
+            ),
+        ),
+    ],
+    ids=["sd", "sd3", "flux"],
+)
+def test_a_decode_with_seamless_axes_is_priced_as_the_whole_pass_it_runs(on, spec, estimate, seamless) -> None:
+    """Its convolutions wrap around the image, which a strip cannot, so it needs several times a pass over strips."""
+    result = estimate(on(Platform("cudnn", "native", "windows")), _vae(), seamless)
+
+    assert result.estimator == (spec.id if seamless else VAE_STRIPS_SPEC.id)
+
+
 def test_the_platforms_differ_where_the_measurements_do(on) -> None:
-    """The point of keying on the allocator and, for MIOpen's native allocator, the OS: one SDXL fp16 decode, five
-    prices."""
+    """The point of keying on the allocator and, for MIOpen's native allocator, the OS: one SDXL fp16 decode over the
+    whole image, five prices."""
     decodes = {
-        platform: estimate_vae_working_memory_sd15_sdxl(
-            "decode", LATENTS_1024, _vae(), None, False, on(platform)
+        platform: _whole_pass(
+            estimate_vae_working_memory_sd15_sdxl, "decode", LATENTS_1024, _vae(), None, False, on(platform)
         ).reservation_bytes
         for platform in MEASURED
     }
@@ -185,10 +249,13 @@ def test_the_platforms_differ_where_the_measurements_do(on) -> None:
 
 
 def test_the_cogview4_vae_is_priced_on_its_own_lines_without_a_score_matrix(on) -> None:
-    """Its VAE is wider than the family's and has no mid-block attention: an FLUX.1-sized decode costs ~1.9x."""
+    """Its VAE is wider than the family's and has no mid-block attention: an FLUX.1-sized decode costs ~1.9x a whole
+    pass of the FLUX.1 VAE."""
     device = on(Platform("cudnn", "native", "linux"))
     cogview4 = estimate_vae_working_memory_cogview4("decode", LATENTS_1024, _vae(dtype=torch.bfloat16), device)
-    flux = estimate_vae_working_memory_flux("decode", LATENTS_1024, _vae(dtype=torch.bfloat16), device=device)
+    flux = _whole_pass(
+        estimate_vae_working_memory_flux, "decode", LATENTS_1024, _vae(dtype=torch.bfloat16), device=device
+    )
     assert "score_matrix_bytes" not in cogview4.features
     assert cogview4.reservation_bytes > 1.8 * flux.reservation_bytes
 
@@ -334,14 +401,18 @@ def test_a_failed_encode_leaves_the_vae_in_the_dtype_it_was_loaded_in(cached_vae
     ],
 )
 def test_an_sd_upcast_reserves_what_the_cast_adds_to_the_weights(on, vae_dtype, fp32, growth) -> None:
-    """The node casts the VAE in place once the cache has placed it, so the growth comes out of the reservation."""
+    """The node casts the VAE in place once the cache has placed it, so the growth comes out of the reservation, of a
+    whole pass as of one over strips."""
     platform = Platform("cudnn", "native", "linux")
     device = on(platform)
-    result = estimate_vae_working_memory_sd15_sdxl(
-        "decode", LATENTS_1024[:, :4], _vae(dtype=vae_dtype, numel=1000), None, fp32, device
-    )
-    run_dtype = "fp32" if fp32 else "fp16"
-    assert result.reservation_bytes == int(_line(VAE_SD_SPEC, platform, "decode", run_dtype, 1024 * 1024) + growth)
+    vae, run_dtype = _vae(dtype=vae_dtype, numel=1000), "fp32" if fp32 else "fp16"
+    args = ("decode", LATENTS_1024[:, :4], vae, None, fp32, device)
+
+    strips = estimate_vae_working_memory_sd15_sdxl(*args)
+    whole = _whole_pass(estimate_vae_working_memory_sd15_sdxl, *args)
+
+    for spec, result in ((VAE_STRIPS_SPEC, strips), (VAE_SD_SPEC, whole)):
+        assert result.reservation_bytes == int(_line(spec, platform, "decode", run_dtype, 1024 * 1024) + growth)
 
 
 def _tiled_line(spec, platform: Platform, operation: str, dtype: str, pixels: int) -> float:
@@ -467,13 +538,33 @@ def test_an_elongated_image_prices_the_tile_clamped_per_axis(on, spec, estimate,
 def test_a_tile_covering_the_image_is_priced_as_the_single_pass_it_runs(
     on, tile, spec, estimate, cls, channels, dtype, growth
 ) -> None:
-    """`AutoencoderKL` tiles only when a side is strictly larger than the tile."""
+    """`AutoencoderKL` tiles only when a side is strictly larger than the tile. A single pass on a GPU runs over
+    strips, which have lines of their own."""
     platform = Platform("miopen", "native", "windows")
     vae = _vae(cls, torch.float16 if spec is VAE_SD_SPEC else torch.bfloat16, numel=1000)
     result = estimate("decode", _image("decode", 1024, 1024, channels), vae, tile, on(platform))
 
     assert result.features["tile"] is None
-    assert result.reservation_bytes == int(_line(spec, platform, "decode", dtype, 1024 * 1024) + growth)
+    assert result.estimator == VAE_STRIPS_SPEC.id
+    assert result.reservation_bytes == int(_line(VAE_STRIPS_SPEC, platform, "decode", dtype, 1024 * 1024) + growth)
+
+
+@pytest.mark.parametrize("platform", MEASURED, ids=str)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32], ids=str)
+@pytest.mark.parametrize("operation, values_per_pixel", [("decode", 387), ("encode", 259)])
+def test_a_pass_over_strips_past_the_measured_sizes_reserves_what_it_holds(
+    on, platform, dtype, operation, values_per_pixel
+) -> None:
+    """A line fitted up to 4096 px need not grow as fast as the pass does. The values per pixel are the full-size
+    tensors the pass keeps at its peak: 256 + 128 channels and the image to decode, the image and 128 + 128 to
+    encode."""
+    side, batch = 16384, 2
+    vae = _vae(AutoencoderKLFlux2, dtype)
+    image = _image(operation, side, side, 32).expand(batch, -1, -1, -1)
+    result = estimate_vae_working_memory_flux2(operation, image, vae, None, on(platform))
+
+    assert result.estimator == VAE_STRIPS_SPEC.id
+    assert result.reservation_bytes >= int(1.05 * values_per_pixel * dtype.itemsize * batch * side * side)
 
 
 @pytest.mark.parametrize("field", [0, -8])
@@ -1132,10 +1223,10 @@ def test_the_tiny_autoencoder_is_priced_whatever_overlap_it_tiles_at(on, operati
 def test_a_dtype_the_estimator_has_no_line_for_is_refused_by_name(on) -> None:
     """The FLUX.2 loaders never run fp16; a VAE that does anyway must not fail mid-generation on a bare KeyError."""
     device = on(Platform("cudnn", "native", "linux"))
+    vae = _vae(AutoencoderKLFlux2, torch.float16)
+    latents = torch.zeros(1, 32, 128, 128)
     with pytest.raises(ValueError, match=r"'vae\.flux2' has no fp16 decode line on Platform\(conv_backend='cudnn'"):
-        estimate_vae_working_memory_flux2(
-            "decode", torch.zeros(1, 32, 64, 64), _vae(AutoencoderKLFlux2, torch.float16), device=device
-        )
+        estimate_vae_working_memory_flux2("decode", latents, vae, 512, device)
 
 
 @pytest.mark.parametrize(
@@ -1173,6 +1264,10 @@ def test_every_stand_in_slope_is_at_least_the_pre_dtype_figure() -> None:
     stand_ins = [entry for data in shipped_data().values() for entry in data.coefficients if entry.stand_ins]
     assert stand_ins, "the shipped data declares no stand-ins -- the check is broken"
     for entry in stand_ins:
+        if entry.estimator == VAE_STRIPS_SPEC.id:
+            # The strips hold about a quarter of the whole pass, which the pre-dtype figures are: their slopes are
+            # lower by design.
+            continue
         for name in entry.stand_ins:
             if "_tiled_" in name or "_assembled_" in name:
                 # A tiled line sits on the untiled one and pairs with its assembly line; the floor below is the
@@ -1270,71 +1365,41 @@ def test_a_dtype_no_tiled_point_measures_takes_the_larger_of_the_sdxl_line_and_i
 def test_expandable_segments_off_windows_are_priced_as_the_native_allocator_there(on) -> None:
     """Measured on Windows only, where they are Invoke's ROCm default. On Linux they are a user override nobody
     measured: an SDXL fp16 decode there must not take the Windows 2.5 GiB at 1024px, nor go under the pre-dtype 7200 MiB."""
-    linux = estimate_vae_working_memory_sd15_sdxl(
-        "decode", LATENTS_1024[:, :4], _vae(), None, False, on(Platform("miopen", "expandable", "linux"))
-    )
-    native = estimate_vae_working_memory_sd15_sdxl(
-        "decode", LATENTS_1024[:, :4], _vae(), None, False, on(Platform("miopen", "native", "linux"))
+    linux, native = (
+        _whole_pass(
+            estimate_vae_working_memory_sd15_sdxl,
+            "decode",
+            LATENTS_1024[:, :4],
+            _vae(),
+            None,
+            False,
+            on(Platform("miopen", allocator, "linux")),
+        )
+        for allocator in ("expandable", "native")
     )
     assert linux.reservation_bytes == native.reservation_bytes >= 3600 * 2 * 1024 * 1024
     assert "priced as conv_backend=miopen,allocator=native" in linux.source
 
 
-@pytest.mark.parametrize(
-    "spec, estimate, vae_dtype, dtype",
-    [
-        pytest.param(
-            VAE_SD_SPEC,
-            lambda device, vae: estimate_vae_working_memory_sd15_sdxl("decode", LATENTS_1024, vae, None, False, device),
-            torch.float16,
-            "fp16",
-            id="sd",
-        ),
-        pytest.param(
-            VAE_SD3_SPEC,
-            lambda device, vae: estimate_vae_working_memory_sd3("decode", LATENTS_1024, vae, device),
-            torch.bfloat16,
-            "bf16",
-            id="sd3",
-        ),
-        pytest.param(
-            VAE_COGVIEW4_SPEC,
-            lambda device, vae: estimate_vae_working_memory_cogview4("decode", LATENTS_1024, vae, device),
-            torch.bfloat16,
-            "bf16",
-            id="cogview4",
-        ),
-        pytest.param(
-            VAE_FLUX_SPEC,
-            lambda device, vae: estimate_vae_working_memory_flux("decode", LATENTS_1024, vae, device=device),
-            torch.bfloat16,
-            "bf16",
-            id="flux",
-        ),
-        pytest.param(
-            VAE_FLUX2_SPEC,
-            lambda device, vae: estimate_vae_working_memory_flux2(
-                "decode", torch.zeros(1, 32, 128, 128), vae, device=device
-            ),
-            torch.bfloat16,
-            "bf16",
-            id="flux2",
-        ),
-    ],
-)
-def test_a_planned_untiled_decode_is_priced_as_its_decode_node_prices_it(spec, estimate, vae_dtype, dtype) -> None:
+@pytest.mark.parametrize("in_strips", [False, True], ids=["whole", "strips"])
+@pytest.mark.parametrize("spec, estimate, cls, vae_dtype, run_dtype", UNTILED_DECODES)
+def test_a_planned_untiled_decode_is_priced_as_its_decode_node_prices_it(
+    spec, estimate, cls, vae_dtype, run_dtype, in_strips
+) -> None:
     """The calibration plan sizes its cases without a VAE; its features must stay the decode nodes' own, the score
-    matrix included (held to a stand-in that depends on its shape)."""
-    device = torch.device("cuda", 0)
+    matrix included (held to a stand-in that depends on its shape). Over strips the SD node records two more, what it
+    runs and what its cast adds, which a planned decode has none of."""
+    device, vae = torch.device("cuda", 0), _vae(cls, vae_dtype)
     with patch(
         "invokeai.backend.util.vae_working_memory.sdpa_score_matrix_bytes",
         side_effect=lambda **kwargs: kwargs["num_heads"] * kwargs["seq_len"] ** 2 * 3,
     ):
-        cls = AutoencoderKLFlux2 if spec is VAE_FLUX2_SPEC else AutoencoderKL
-        node = estimate(device, _vae(cls, vae_dtype))
-        planned = estimate_untiled_vae_decode(spec.id, 1024, 1024, dtype, device)
+        node = estimate(device, vae) if in_strips else _whole_pass(estimate, device, vae)
+        planned = estimate_untiled_vae_decode(node.estimator, 1024, 1024, run_dtype, device)
 
-    assert dict(planned.features) == dict(node.features)
+    own = {"vae_class", "upcast_weight_bytes"} if spec is VAE_SD_SPEC and in_strips else set()
+    assert planned.estimator == node.estimator
+    assert dict(planned.features) == {name: value for name, value in node.features.items() if name not in own}
     assert planned.reservation_bytes == node.reservation_bytes
 
 
@@ -1353,6 +1418,8 @@ def test_a_batch_reserves_its_samples_on_the_shipped_lines_and_a_single_sample_i
     line's base taken once where it is negative (``k * P + max(b, n * b)``), neither below the floor of every sample."""
     platform, side, samples = Platform("cudnn", "native", "linux"), 2048, 2
     vae = _vae(cls, torch.float16 if spec is VAE_SD_SPEC else torch.bfloat16, numel=1000)
+    if tile is None:
+        spec = VAE_STRIPS_SPEC  # An untiled pass on a GPU runs in strips.
     values = shipped_coefficients(spec, platform).values
     pixels = side * side
 
@@ -1408,6 +1475,21 @@ def test_the_score_matrix_of_a_batch_is_that_many_single_samples(estimate, cls, 
         )
 
     assert batch.features["score_matrix_bytes"] == 2 * single.features["score_matrix_bytes"]
+
+
+@pytest.mark.parametrize("bytes_per_score", [0, 100], ids=["convolutions", "scores"])
+def test_an_sd3_decode_over_strips_reserves_every_sample_of_its_batch(bytes_per_score) -> None:
+    """Its node decodes the whole batch: that many samples' convolutions, or score matrices where those are larger."""
+    vae, device = _vae(), torch.device("cuda", 0)
+    with patch(
+        "invokeai.backend.util.vae_working_memory.sdpa_score_matrix_bytes",
+        side_effect=lambda **kwargs: kwargs["num_heads"] * kwargs["seq_len"] ** 2 * bytes_per_score,
+    ):
+        single, batch = (
+            estimate_vae_working_memory_sd3("decode", _batch("decode", 1024, 16, n), vae, device) for n in (1, 2)
+        )
+
+    assert batch.reservation_bytes == pytest.approx(2 * single.reservation_bytes, abs=2)
 
 
 def test_the_sd_decode_node_decodes_and_prices_only_the_first_sample_of_a_batch(cached_vae) -> None:

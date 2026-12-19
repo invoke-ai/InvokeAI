@@ -1,6 +1,6 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
@@ -12,6 +12,7 @@ from invokeai.app.invocations.vae.ernie_image_vae_decode import ErnieImageVaeDec
 from invokeai.app.invocations.vae.qwen_image_image_to_latents import QwenImageImageToLatentsInvocation
 from invokeai.app.invocations.vae.sd3_image_to_latents import SD3ImageToLatentsInvocation
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_strips import decode_in_strips
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
 
 
@@ -174,3 +175,34 @@ def test_ernie_decode_reserves_working_memory_for_the_unpatchified_latent(cpu_va
         operation="decode", image_tensor=torch.zeros(2, 32, 4, 6), vae=vae, device=torch.device("cpu")
     )
     on_device.assert_called_once_with(working_memory=expected)
+
+
+def test_ernie_decode_runs_in_strips_where_they_run_and_reserves_their_line(cpu_vae_with_accelerator_session):
+    """The dispatch of `decode_latents`, and the estimator the reservation is priced on, follow `runs_in_strips`
+    together. A CPU stands in for the GPU; the strips' arithmetic is the same on it."""
+    vae_info = cpu_vae_with_accelerator_session(_ernie_vae(), "decode")
+    on_device = Mock(wraps=vae_info.model_on_device)
+    vae_info.model_on_device = on_device
+    packed = torch.zeros(1, 128, 2, 2)
+
+    with (
+        patch("invokeai.backend.util.vae_strips.runs_in_strips", return_value=True),
+        patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=True),
+        patch("invokeai.backend.util.vae_strips.decode_in_strips", wraps=decode_in_strips) as strips,
+    ):
+        _decode_ernie(vae_info, packed)
+
+    strips.assert_called_once()
+    assert on_device.call_args.kwargs["working_memory"].estimator == "vae.strips"
+
+
+def test_ernie_decode_runs_the_whole_pass_where_strips_do_not_run(cpu_vae_with_accelerator_session):
+    vae_info = cpu_vae_with_accelerator_session(_ernie_vae(), "decode")
+    on_device = Mock(wraps=vae_info.model_on_device)
+    vae_info.model_on_device = on_device
+
+    with patch("invokeai.backend.util.vae_strips.decode_in_strips") as strips:
+        _decode_ernie(vae_info, torch.zeros(1, 128, 2, 2))
+
+    strips.assert_not_called()
+    assert on_device.call_args.kwargs["working_memory"].estimator == "vae.flux2"

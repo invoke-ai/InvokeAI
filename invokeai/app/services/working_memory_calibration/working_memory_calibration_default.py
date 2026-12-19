@@ -1950,6 +1950,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 self._services.configuration.precision,
                 self._vae_dtypes_on(self._present_device(class_id)),
                 self._available_models(),
+                present[1] if present is not None else None,
             ),
             name_of=name_of,
             held_back=held_back,

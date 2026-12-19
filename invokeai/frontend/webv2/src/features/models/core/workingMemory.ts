@@ -377,17 +377,10 @@ export const describeCoverage = (
   const current = lines.filter((line) => line.env_id === summary?.current_env_id);
   const hasOwnWindows = lines.some((line) => line.own_windows > 0);
   const applies = (line: (typeof lines)[number]) => line.state === 'in_use' || line.state === 'stale';
-  // An estimator update leaves the old line unusable; once the new version's line applies, the old one is superseded.
+  // An estimator or version update leaves the old line unusable; once another line of the same operation and dtype
+  // applies, the old one is superseded.
   const headline = current.filter(
-    (line) =>
-      line.state !== 'unusable' ||
-      !current.some(
-        (other) =>
-          other.estimator === line.estimator &&
-          other.line === line.line &&
-          other.version !== line.version &&
-          applies(other)
-      )
+    (line) => line.state !== 'unusable' || !current.some((other) => other.line === line.line && applies(other))
   );
 
   return {

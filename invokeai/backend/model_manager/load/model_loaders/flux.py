@@ -176,8 +176,8 @@ class FluxVAELoader(ModelLoader):
     This is the same network either way: loaded into InvokeAI's own port of the BFL reference and
     into `AutoencoderKL`, the two agree in fp32 to `maxdiff 1.6e-06` on a latent and `1.5e-05` on an
     image, which is float accumulation noise. The diffusers class is used because it brings a tiled
-    *encode*, which the port never had -- an untiled 3072px encode reserves 18.8 GiB on a 4090
-    against 0.81 GiB tiled, and does not complete at all on a 16 GiB card.
+    *encode*, which the port never had -- an untiled 3072px encode takes 4.8 GiB on a 4090 in strips
+    and 18.8 GiB as a whole pass, against 0.81 GiB tiled.
 
     **Only the BFL `ae.safetensors` layout is accepted, and that is deliberate.**
 

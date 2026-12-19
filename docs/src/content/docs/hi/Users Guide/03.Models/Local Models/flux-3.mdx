@@ -144,9 +144,9 @@ Workflow editor में, हर इमेज को एक **Kontext Condition
 **Denoise - FLUX.3** के **Reference Images** input से जोड़ें।
 
 Nvidia GPUs पर reference इमेज पूरी की पूरी encode होती हैं, जैसे reference pipelines में, जब तक card किसी
-बड़े reference के लिए बहुत छोटा न हो (4 MP reference को पूरा encode करने के लिए लगभग 8.5 GB चाहिए, इसलिए 24 GB से कम वाले cards इसे tile करते हैं)। AMD GPUs और
-Apple Silicon पर, जहाँ encoder के attention को ऐसी memory चाहिए होती जो इमेज size के वर्ग के साथ बढ़ती है, वे
-हमेशा 512 px tiles में encode होती हैं। Tiling से memory सीमित रहती है, लेकिन एडिट थोड़ा बदल जाता है।
+बड़े reference के लिए बहुत छोटा न हो (4 MP reference को strips में पूरा encode करने के लिए लगभग 2.5 GB चाहिए, इसलिए केवल 6 GB से कम वाले cards इसे tile करते हैं)। AMD GPUs और
+Apple Silicon पर वे हमेशा 512 px tiles में encode होती हैं, क्योंकि वहाँ encoder के attention को ज़्यादा memory
+चाहिए। Tiling से memory सीमित रहती है, लेकिन एडिट थोड़ा बदल जाता है।
 
 ## LoRAs
 
