@@ -20,7 +20,7 @@ import { getFp8StorageSupport, type Fp8StorageSupportRow } from './api';
 
 export interface Fp8StorageSupportSnapshot {
   /** Null until fetched. Keyed `base\u0000type\u0000format`. */
-  byKey: ReadonlyMap<string, boolean> | null;
+  byKey: ReadonlyMap<string, Fp8StorageSupportRow> | null;
   status: 'idle' | 'loading' | 'loaded' | 'error';
 }
 
@@ -48,7 +48,7 @@ const refresh = (): Promise<void> =>
       .then((rows: Fp8StorageSupportRow[]) => {
         if (isAccountScopeCurrent(owner)) {
           store.setSnapshot({
-            byKey: new Map(rows.map((row) => [rowKey(row.base, row.type, row.format), row.supported])),
+            byKey: new Map(rows.map((row) => [rowKey(row.base, row.type, row.format), row])),
             status: 'loaded',
           });
         }
@@ -83,13 +83,53 @@ export const ensureFp8StorageSupportLoaded = (): Promise<void> => {
  * backend registry resolves a loader. T2I adapters are served entirely that way, so without the fallback they would all
  * lose the control.
  */
+const getSupportRow = (
+  snapshot: Fp8StorageSupportSnapshot,
+  model: Pick<ModelConfig, 'base' | 'format' | 'type'>
+): Fp8StorageSupportRow | undefined =>
+  snapshot.byKey?.get(rowKey(model.base, model.type, model.format)) ??
+  snapshot.byKey?.get(rowKey('any', model.type, model.format));
+
 export const isFp8StorageSupported = (
   snapshot: Fp8StorageSupportSnapshot,
   model: Pick<ModelConfig, 'base' | 'format' | 'type'>
-): boolean =>
-  snapshot.byKey?.get(rowKey(model.base, model.type, model.format)) ??
-  snapshot.byKey?.get(rowKey('any', model.type, model.format)) ??
-  false;
+): boolean => getSupportRow(snapshot, model)?.supported ?? false;
+
+/** Null means this backend has not negotiated the Phase 2 capability field. */
+export const getWeightStorageOptions = (
+  snapshot: Fp8StorageSupportSnapshot,
+  model: Pick<ModelConfig, 'base' | 'format' | 'type'>
+): readonly string[] | null => getSupportRow(snapshot, model)?.weight_storage ?? null;
+
+/** Modern options for source-based installs whose model identity is not known until the server identifies it. */
+export const getInstallWeightStorageOptions = (snapshot: Fp8StorageSupportSnapshot): readonly string[] | null => {
+  if (!snapshot.byKey) {
+    return null;
+  }
+  const options = new Set<string>();
+  let hasNegotiatedRows = false;
+
+  for (const row of snapshot.byKey.values()) {
+    if (row.weight_storage) {
+      hasNegotiatedRows = true;
+      for (const option of row.weight_storage) {
+        if (
+          option === 'default' ||
+          option === 'dense' ||
+          option === 'fp8_scaled' ||
+          option === 'int8' ||
+          option === 'nvfp4'
+        ) {
+          options.add(option);
+        }
+      }
+    }
+  }
+
+  return hasNegotiatedRows && options.size > 1
+    ? ['default', ...[...options].filter((option) => option !== 'default')]
+    : null;
+};
 
 export const getFp8StorageSupportSnapshot = (): Fp8StorageSupportSnapshot => store.getSnapshot();
 

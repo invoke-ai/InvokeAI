@@ -273,7 +273,7 @@ class QwenImageCheckpointModel(ModelLoader):
     (e.g. ComfyUI fp8_scaled, nvfp4 or int8_tensorwise, plain bf16/fp16). nvfp4 layers stay packed and
     int8_tensorwise(+convrot) layers stay int8 (`Int8ConvrotLinear`), both dequantized per forward. Scaled
     fp8 layers keep their fp8 weight and scale when fp8 compute is available or the model's
-    `default_settings.fp8_storage` is on (which then also casts the dense remainder to fp8);
+    FP8 storage choice is active (which then also casts the eligible dense remainder to fp8);
     otherwise they are dequantized to bf16 at load time. A file carries int8 or scaled fp8, not both."""
 
     _safetensors_readers = {SubModelType.Transformer: "auto"}
@@ -374,14 +374,20 @@ class QwenImageCheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
+            decoded = installed.int8_marked - len(installed.int8_layers)
             logger.info(
                 f"Qwen Image: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                f"(int8_tensorwise checkpoint; retained layers dequantize per forward); decoded {decoded} to {model_dtype} "
+                "on protected module paths."
             )
         if folded:
             logger.info(f"Qwen Image: folded {folded} scaled fp8 layer(s) into {model_dtype}.")
         if installed.nvfp4_marked:
-            logger.info(f"Qwen Image: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed.")
+            decoded = installed.nvfp4_marked - installed.nvfp4_packed
+            logger.info(
+                f"Qwen Image: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed; "
+                f"decoded {decoded} to {model_dtype} on protected module paths."
+            )
 
         if installed.fp8_layers:
             attached = installed.fp8_attached
@@ -576,15 +582,19 @@ class QwenVLEncoderCheckpointLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
         )
 
         if installed.int8_marked:
+            decoded = installed.int8_marked - len(installed.int8_layers)
             logger.info(
                 f"Qwen VL encoder: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                f"(int8_tensorwise checkpoint; retained layers dequantize per forward); decoded {decoded} to {model_dtype} "
+                "on protected module paths."
             )
         if folded:
             logger.info(f"Qwen VL encoder: folded {folded} scaled fp8 layer(s) into {model_dtype}.")
         if installed.nvfp4_marked:
+            decoded = installed.nvfp4_marked - installed.nvfp4_packed
             logger.info(
-                f"Qwen VL encoder: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed."
+                f"Qwen VL encoder: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed; "
+                f"decoded {decoded} to {model_dtype} on protected module paths."
             )
         # Storage only, as for T5: the fp8 matmul quantizes the activations too, and one encoder pass per prompt gains
         # nothing from it while outliers in the activations cost conditioning accuracy. Raw fp8 weights included.

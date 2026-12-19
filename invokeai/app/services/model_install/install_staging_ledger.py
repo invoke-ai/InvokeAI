@@ -467,11 +467,16 @@ class InstallStaging:
         files = [part_resume_metadata(part) for part in download_parts]
         if not files and resume_files:
             files.extend(dict(metadata) for metadata in resume_files.values())
+        serialized_config = config_in.model_dump()
+        if config_in.default_settings is not None and "weight_storage" in config_in.default_settings.model_fields_set:
+            serialized_config.setdefault("default_settings", {})["weight_storage"] = (
+                config_in.default_settings.weight_storage
+            )
         marker: dict[str, Any] = {
             "version": INSTALL_MARKER_VERSION,
             "source": str(source),
             "access_token": source.access_token if isinstance(source, (HFModelSource, URLModelSource)) else None,
-            "config_in": config_in.model_dump(),
+            "config_in": serialized_config,
             "status": status.value,
             "updated_at": get_iso_timestamp(),
             "files": files,

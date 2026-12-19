@@ -47,7 +47,7 @@ describe('installModel', () => {
 
     const [url, init] = mocks.apiFetchJson.mock.calls[0] as [string, RequestInit];
 
-    expect(url).toBe('/api/v2/models/install?source=https%3A%2F%2Fexample.test%2Fmodel');
+    expect(url).toBe('/api/v2/models/install?source=https%3A%2F%2Fexample.test%2Fmodel&weight_storage_api=2');
     expect(url).not.toContain('secret-token');
     expect(init.headers).toEqual({ 'X-Model-Source-Access-Token': 'secret-token' });
     expect(JSON.parse(init.body as string)).toEqual({ name: 'Model' });
@@ -65,11 +65,13 @@ describe('cancelModelInstall', () => {
 
     await expect(cancelModelInstall(4, controller.signal)).resolves.toEqual(completed);
 
-    expect(mocks.request).toHaveBeenCalledWith('/api/v2/models/install/4', {
+    expect(mocks.request).toHaveBeenCalledWith('/api/v2/models/install/4?weight_storage_api=2', {
       method: 'DELETE',
       signal: controller.signal,
     });
-    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v2/models/install/4', { signal: controller.signal });
+    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v2/models/install/4?weight_storage_api=2', {
+      signal: controller.signal,
+    });
   });
 
   it('treats a post-delete 404 as a successfully pruned job', async () => {
@@ -78,6 +80,96 @@ describe('cancelModelInstall', () => {
     const { cancelModelInstall } = await import('./api');
 
     await expect(cancelModelInstall(4)).resolves.toBeNull();
+  });
+});
+
+describe('weight storage API negotiation', () => {
+  beforeEach(() => {
+    mocks.request.mockReset().mockResolvedValue(new Response());
+    mocks.apiFetchJson.mockReset().mockResolvedValue({ models: [] });
+  });
+
+  it('uses API 2 for model reads, capability reads, updates, installs, and job responses', async () => {
+    const {
+      convertModelToDiffusers,
+      getFp8StorageSupport,
+      listMissingModels,
+      listModelInstalls,
+      listModelKeysByDateAdded,
+      listModels,
+      pauseModelInstall,
+      resumeModelInstall,
+      restartFailedModelInstall,
+      restartModelInstallFile,
+      reidentifyModel,
+      updateModel,
+    } = await import('./api');
+
+    await listModels();
+    await listModelKeysByDateAdded();
+    await listMissingModels();
+    await getFp8StorageSupport();
+    await updateModel('model-a', { default_settings: { weight_storage: 'nvfp4' } });
+    await reidentifyModel('model-a');
+    await convertModelToDiffusers('model-a');
+    await listModelInstalls();
+    await pauseModelInstall(3);
+    await resumeModelInstall(3);
+    await restartFailedModelInstall(3);
+    await restartModelInstallFile(3, 'https://example.test/model.safetensors');
+
+    expect(mocks.apiFetchJson.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v2/models/?weight_storage_api=2',
+      '/api/v2/models/?order_by=created_at&weight_storage_api=2',
+      '/api/v2/models/missing?weight_storage_api=2',
+      '/api/v2/models/fp8_storage_support?weight_storage_api=2',
+      '/api/v2/models/i/model-a?weight_storage_api=2',
+      '/api/v2/models/i/model-a/reidentify?weight_storage_api=2',
+      '/api/v2/models/convert/model-a?weight_storage_api=2',
+      '/api/v2/models/install?weight_storage_api=2',
+      '/api/v2/models/install/3/pause?weight_storage_api=2',
+      '/api/v2/models/install/3/resume?weight_storage_api=2',
+      '/api/v2/models/install/3/restart_failed?weight_storage_api=2',
+      '/api/v2/models/install/3/restart_file?weight_storage_api=2',
+    ]);
+  });
+});
+
+describe('quantized-copy API', () => {
+  beforeEach(() => {
+    mocks.request.mockReset().mockResolvedValue(new Response());
+    mocks.apiFetchJson.mockReset().mockResolvedValue({ id: 0, source: 'model-a', status: 'waiting' });
+  });
+
+  it('loads source-backed options without a preference API projection', async () => {
+    const { getQuantizedCopyOptions } = await import('./api');
+    const controller = new AbortController();
+
+    await getQuantizedCopyOptions('model/a', controller.signal);
+
+    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v2/models/i/model%2Fa/quantized-copy/options', {
+      signal: controller.signal,
+    });
+  });
+
+  it('queues the selected storage through API 2 and reads job ID zero', async () => {
+    const { getModelInstallJob, saveQuantizedCopy } = await import('./api');
+    const controller = new AbortController();
+
+    await saveQuantizedCopy('model/a', { name: 'Dense copy', weight_storage: 'nvfp4' }, controller.signal);
+    await getModelInstallJob(0, controller.signal);
+
+    expect(mocks.apiFetchJson.mock.calls[0]).toEqual([
+      '/api/v2/models/i/model%2Fa/quantized-copy?weight_storage_api=2',
+      {
+        body: JSON.stringify({ name: 'Dense copy', weight_storage: 'nvfp4' }),
+        method: 'POST',
+        signal: controller.signal,
+      },
+    ]);
+    expect(mocks.apiFetchJson).toHaveBeenLastCalledWith('/api/v2/models/install/0?weight_storage_api=2', {
+      signal: controller.signal,
+    });
   });
 });
 

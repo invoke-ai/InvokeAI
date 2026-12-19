@@ -19,7 +19,8 @@ from invokeai.backend.stable_diffusion.schedulers.schedulers import SCHEDULER_NA
 
 DEFAULTS_PRECISION = Literal["fp16", "fp32"]
 
-WEIGHT_STORAGE = Literal["default", "fp8", "int8", "nvfp4"]
+WEIGHT_STORAGE = Literal["default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4"]
+WEIGHT_STORAGE_VALUES = ("default", "dense", "fp8", "fp8_scaled", "int8", "nvfp4")
 
 _COMPONENT_SLOT_PATTERN = re.compile(r"^[a-z0-9_]+$")
 MAX_DEFAULT_COMPONENTS = 16
@@ -48,8 +49,9 @@ class MainModelDefaultSettings(BaseModel):
         # carries the key even as null would be skipped by it.
         exclude_if=lambda value: value is None,
         description=(
-            "How this model's weights should be stored: `default` keeps the precision they are stored in, `fp8`, "
-            "`int8` and `nvfp4` request the matching quantized build. An explicit choice - `default` included - "
+            "How this model's weights should be stored: `default` keeps the loader's default representation, `dense` "
+            "requests dense weights, `fp8_scaled`, `int8` and `nvfp4` request their matching representation, and "
+            "`fp8` preserves the legacy FP8 cast. An explicit choice - `default` included - "
             "overrides the legacy `fp8_storage` switch; when unset, that switch decides: True -> `fp8`, otherwise "
             "`default`."
         ),
@@ -100,6 +102,25 @@ def resolve_weight_storage(default_settings: MainModelDefaultSettings | None) ->
     if default_settings is None:
         return "default"
     weight_storage = getattr(default_settings, "weight_storage", None)
-    if isinstance(weight_storage, str):
+    if weight_storage is not None:
+        if not isinstance(weight_storage, str) or weight_storage not in WEIGHT_STORAGE_VALUES:
+            raise ValueError(f"Unknown weight storage choice: {weight_storage!r}")
         return cast(WEIGHT_STORAGE, weight_storage)
     return "fp8" if getattr(default_settings, "fp8_storage", None) is True else "default"
+
+
+def project_weight_storage(default_settings: MainModelDefaultSettings | None, api: int) -> WEIGHT_STORAGE | None:
+    """Return the selector visible to one record API dialect."""
+    resolved = resolve_weight_storage(default_settings)
+    if api == 0:
+        return None
+    if api == 1:
+        return cast(WEIGHT_STORAGE, {"dense": "default", "fp8_scaled": "fp8"}.get(resolved, resolved))
+    if api == 2:
+        return getattr(default_settings, "weight_storage", None)
+    raise ValueError(f"Unknown weight storage API version: {api}")
+
+
+def project_fp8_storage(default_settings: MainModelDefaultSettings | None) -> bool | None:
+    """Return the compatibility switch shown to clients that still read it."""
+    return True if resolve_weight_storage(default_settings) in ("fp8", "fp8_scaled") else None

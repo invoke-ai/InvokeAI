@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
-from invokeai.backend.model_manager.taxonomy import Krea2VariantType, MistralVariantType, SubModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType, MistralVariantType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 
@@ -46,7 +46,7 @@ def test_nvfp4_selection_has_its_own_variant_and_overrides_legacy_fp8(monkeypatc
         assert decision.nvfp4_storage
         assert not decision.layerwise_storage and not decision.fp8_compute
         variant = loader._cache_key_variant(config, SubModelType.Transformer)
-        assert variant.startswith("nvfp4-")
+        assert variant.startswith("weights-nvfp4-")
         assert not loader._fp8_storage_asked_for(config, SubModelType.Transformer)
 
         from invokeai.backend.quantization import nvfp4_matmul
@@ -272,7 +272,11 @@ def _checkpoint_case(family, monkeypatch, tmp_path):
     for host in (mistral_encoder, qwen_image):
         if hasattr(host, "should_keep_fp8_weights"):
             monkeypatch.setattr(host, "should_keep_fp8_weights", lambda device: device.index == 0)
-    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_a: False)
+    monkeypatch.setattr(
+        load_default,
+        "_device_supports_fp8_storage",
+        lambda device, _logger: family == "krea" and device.index == 0,
+    )
     if hasattr(mistral_encoder, "_device_supports_fp8_storage"):
         monkeypatch.setattr(mistral_encoder, "_device_supports_fp8_storage", lambda *_a: False)
 
@@ -336,10 +340,14 @@ def test_checkpoint_caches_do_not_adopt_a_different_folded_dtype(checkpoint_case
     full = _loader(cls, store, budget, "cuda:1", tmp_path)
     try:
         loaders = [full, half] if reverse else [half, full]
-        first = _load(loaders[0], config(), subtype)
+        settings = MainModelDefaultSettings(weight_storage="dense") if config().base is BaseModelType.Krea2 else None
+        first = _load(loaders[0], config(default_settings=settings), subtype)
         assert first.proj.weight.dtype == (torch.float32 if reverse else torch.float16)
         assert len(reads) == 1
-        models = {loaders[0]: first, loaders[1]: _load(loaders[1], config(), subtype)}
+        models = {
+            loaders[0]: first,
+            loaders[1]: _load(loaders[1], config(default_settings=settings), subtype),
+        }
         assert models[half].proj.weight.dtype == torch.float16
         assert models[full].proj.weight.dtype == torch.float32
         assert models[half].proj.weight.data_ptr() != models[full].proj.weight.data_ptr()
@@ -371,8 +379,13 @@ def test_checkpoint_key_freezes_the_build_capability_and_dtype(checkpoint_case, 
         loader._cache_key_variant(config, subtype)
         state.update(keep=True, dtype=torch.float16)
         model = _load(loader, config, subtype)
-        assert model.proj.weight.dtype == torch.float32
-        assert len(calls) == 1
+        if config.base is BaseModelType.Krea2:
+            assert model.proj.weight.dtype == FP8
+            assert loader._decision(config, subtype).dtype == torch.float32
+            assert len(calls) == 0
+        else:
+            assert model.proj.weight.dtype == torch.float32
+            assert len(calls) == 1
     finally:
         loader._ram_cache.shutdown()
 

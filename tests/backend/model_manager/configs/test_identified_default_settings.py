@@ -17,9 +17,10 @@ from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory, _identified_default_settings
+from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_FLUX_Config, LoraModelDefaultSettings
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_QwenImage_Config, Main_Checkpoint_Wan_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
-from invokeai.backend.model_manager.taxonomy import ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     mxfp8_marker,
@@ -251,6 +252,30 @@ def test_an_install_setting_wins_over_detection_in_both_directions(tmp_path: Pat
     assert turned_on.default_settings is not None and turned_on.default_settings.fp8_storage is True
 
 
+def test_migrated_loader_leaves_automatic_fp8_unset_and_honors_explicit_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.backend.model_manager.load import fp8_capability
+
+    monkeypatch.setattr(
+        fp8_capability,
+        "weight_storage_options",
+        lambda *_args: ("default", "dense", "nvfp4"),
+    )
+    path = _qwen_image_checkpoint(tmp_path / "qwen_image.safetensors", torch.float8_e4m3fn)
+
+    identified = _identify(path)
+    assert identified.default_settings is None or identified.default_settings.fp8_storage is None
+
+    dense = _identify(path, {"default_settings": {"weight_storage": "dense"}})
+    assert dense.default_settings is not None
+    assert dense.default_settings.weight_storage == "dense"
+    assert dense.default_settings.fp8_storage is None
+
+    with pytest.raises(ValueError, match="Supported choices are: default, dense, nvfp4"):
+        _identify(path, {"default_settings": {"weight_storage": "fp8_scaled"}})
+
+
 def test_an_install_setting_keeps_the_architectures_other_defaults(tmp_path: Path) -> None:
     path = _qwen_image_checkpoint(tmp_path / "bf16.safetensors", torch.bfloat16)
     probed = _identify(path).default_settings
@@ -259,6 +284,58 @@ def test_an_install_setting_keeps_the_architectures_other_defaults(tmp_path: Pat
 
     assert probed is not None and overridden is not None
     assert overridden.model_dump(exclude={"fp8_storage"}) == probed.model_dump(exclude={"fp8_storage"})
+
+
+def test_default_storage_is_neutral_for_a_lora_without_a_selector(tmp_path: Path) -> None:
+    config = LoRA_LyCORIS_FLUX_Config.model_construct(
+        name="flux-lora",
+        base=BaseModelType.Flux,
+        type=ModelType.LoRA,
+        format=ModelFormat.Checkpoint,
+    )
+
+    settings = _identified_default_settings(
+        LoraModelDefaultSettings(),
+        LoraModelDefaultSettings,
+        ModelOnDisk(tmp_path / "lora.safetensors"),
+        {"default_settings": {"weight_storage": "default"}},
+        config=config,
+    )
+
+    assert isinstance(settings, LoraModelDefaultSettings)
+    assert not hasattr(settings, "weight_storage")
+
+
+def test_neutral_default_is_accepted_for_controlnet_without_a_selector(tmp_path: Path) -> None:
+    result = ModelConfigFactory.from_model_on_disk(
+        _anima_lllite_adapter(tmp_path / "lllite.safetensors", torch.bfloat16),
+        {"default_settings": {"weight_storage": "default", "fp8_storage": True}},
+        allow_unknown=False,
+    )
+
+    assert result.config is not None and result.config.type is ModelType.ControlNet, result.details
+    assert result.config.default_settings is None or result.config.default_settings.fp8_storage is None
+    assert not hasattr(result.config.default_settings, "weight_storage")
+
+
+def test_non_default_storage_is_rejected_for_an_embedding_after_identification(tmp_path: Path) -> None:
+    embedding = Path(__file__).parents[1] / "data" / "test_files" / "test_embedding.safetensors"
+    path = tmp_path / embedding.name
+    shutil.copyfile(embedding, path)
+
+    with pytest.raises(ValueError, match="Weight storage choice 'dense' is unavailable"):
+        ModelConfigFactory.from_model_on_disk(
+            path,
+            {"default_settings": {"weight_storage": "dense"}},
+            allow_unknown=False,
+        )
+
+    result = ModelConfigFactory.from_model_on_disk(
+        path,
+        {"default_settings": {"weight_storage": "default"}},
+        allow_unknown=False,
+    )
+    assert result.config is not None and result.config.type is ModelType.TextualInversion, result.details
 
 
 def _anima_lllite_adapter(path: Path, weight_dtype: torch.dtype) -> Path:

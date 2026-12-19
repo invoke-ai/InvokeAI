@@ -30,6 +30,7 @@ from invokeai.backend.model_manager.load.fp8_capability import (
     declared_fp8_storage,
     fp8_storage_support,
     fp8_storage_verdict,
+    weight_storage_options,
 )
 from invokeai.backend.model_manager.load.load_base import ModelLoaderBase
 from invokeai.backend.model_manager.load.load_default import ModelLoader
@@ -371,6 +372,38 @@ class TestTheServedTable:
         rows = {(row.base, row.type, row.format): row.supported for row in fp8_storage_support()}
         assert rows[(BaseModelType.Wan, ModelType.Main, ModelFormat.Checkpoint)] is True
         assert rows[(BaseModelType.Wan, ModelType.Main, ModelFormat.GGUFQuantized)] is False
+
+    def test_weight_storage_options_keep_legacy_and_modern_choices_separate(self) -> None:
+        krea = (BaseModelType.Krea2, ModelType.Main, ModelFormat.Checkpoint)
+        z_image = (BaseModelType.ZImage, ModelType.Main, ModelFormat.Checkpoint)
+        assert weight_storage_options(*krea) == ("default", "dense", "fp8_scaled", "int8", "nvfp4")
+        assert weight_storage_options(*z_image) == ("default", "dense", "fp8_scaled", "int8", "nvfp4")
+        assert weight_storage_options(BaseModelType.Flux, ModelType.Main, ModelFormat.Checkpoint) == (
+            "default",
+            "fp8",
+        )
+
+    def test_selector_capabilities_are_projected_by_api_version(self) -> None:
+        krea_key = (BaseModelType.Krea2, ModelType.Main, ModelFormat.Checkpoint)
+        legacy = {(row.base, row.type, row.format): row for row in fp8_storage_support()}
+        phase1 = {(row.base, row.type, row.format): row for row in fp8_storage_support(weight_storage_api=1)}
+        phase2 = {(row.base, row.type, row.format): row for row in fp8_storage_support(weight_storage_api=2)}
+
+        assert "weight_storage" not in legacy[krea_key].model_dump(mode="json")
+        assert phase1[krea_key].weight_storage == ("default", "fp8", "int8", "nvfp4")
+        assert phase2[krea_key].weight_storage == ("default", "dense", "fp8_scaled", "int8", "nvfp4")
+        assert phase2[(BaseModelType.Flux, ModelType.Main, ModelFormat.Checkpoint)].weight_storage == (
+            "default",
+            "fp8",
+        )
+        for api_rows in (phase1, phase2):
+            for key in (
+                (BaseModelType.Flux, ModelType.ControlNet, ModelFormat.Checkpoint),
+                (BaseModelType.Any, ModelType.T2IAdapter, ModelFormat.Diffusers),
+            ):
+                assert api_rows[key].weight_storage is None
+                assert "weight_storage" not in api_rows[key].model_dump(mode="json")
+        assert phase2[(BaseModelType.Any, ModelType.T2IAdapter, ModelFormat.Diffusers)].supported is True
 
     def test_every_loader_of_those_types_gets_exactly_one_row(self) -> None:
         """Counted against the registry rather than rebuilt from the table's own comprehension, which

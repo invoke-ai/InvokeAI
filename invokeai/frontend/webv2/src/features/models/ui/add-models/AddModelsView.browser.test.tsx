@@ -2,10 +2,11 @@ import type { FoundModel } from '@features/models/core/types';
 import type { ReactNode } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { scanFolderForModels } from '@features/models/data/api';
+import { getFp8StorageSupport, scanFolderForModels } from '@features/models/data/api';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
 import { getModelsUiSnapshotForTests, setAddModelsQuery, updateModelsUi } from '@features/models/ui/uiStore';
+import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
 import { ApiError } from '@platform/transport/http';
 import { system } from '@theme/system';
@@ -61,6 +62,7 @@ vi.mock('@features/models/data/externalProvidersStore', async (importOriginal) =
 
 vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  getFp8StorageSupport: vi.fn(),
   getHuggingFaceModels: vi.fn(),
   getModelsDir: vi.fn(),
   listMissingModels: vi.fn(),
@@ -140,6 +142,8 @@ describe('AddModelsView search box', () => {
   beforeEach(() => {
     host = document.createElement('div');
     document.body.append(host);
+    accountLifecycle.activate('add-models-search-test', ':user:add-models-search-test');
+    vi.mocked(getFp8StorageSupport).mockReset().mockResolvedValue([]);
 
     resetSessionAndPreferences();
   });
@@ -147,6 +151,7 @@ describe('AddModelsView search box', () => {
   afterEach(() => {
     host.remove();
     resetSessionAndPreferences();
+    accountLifecycle.invalidate();
   });
 
   it('keeps the typed text and the Install in place choice when the view is reopened', async () => {
@@ -167,6 +172,51 @@ describe('AddModelsView search box', () => {
 
     expect(searchBox()?.value).toBe(outside);
     expect(inplaceInput()?.checked).toBe(false);
+
+    await unmount();
+  });
+
+  it('offers API-advertised storage choices for unknown sources and lets the server verify the selection', async () => {
+    vi.mocked(getFp8StorageSupport).mockResolvedValue([
+      {
+        base: 'krea-2',
+        format: 'checkpoint',
+        supported: false,
+        type: 'main',
+        weight_storage: ['default', 'dense', 'fp8', 'fp8_scaled', 'nvfp4'],
+      },
+    ]);
+    installActions.install.mockReset();
+    await mount();
+
+    const source = 'https://example.test/model.safetensors';
+    await act(() => userEvent.fill(searchBox()!, source));
+    const selectors = [...document.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"]')];
+    expect(selectors).toHaveLength(1);
+    await act(() => selectors[0]!.focus());
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toBe('models.installWeightStorageTooltip');
+    await act(() => userEvent.click(selectors[0]!));
+    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toContain(
+      'models.weightStorageOption.fp8_scaled'
+    );
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).not.toContain(
+      'models.weightStorageOption.legacyFp8'
+    );
+    await act(async () => {
+      await userEvent.keyboard('{End}{Enter}');
+    });
+    const pull = [...document.querySelectorAll('button')].find((button) => button.textContent === 'models.pull');
+    await act(() => userEvent.click(pull!));
+
+    expect(installActions.install).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        config: { default_settings: { weight_storage: 'nvfp4' } },
+        source,
+      })
+    );
 
     await unmount();
   });
@@ -405,14 +455,93 @@ describe('AddModelsView bundle preview decoder', () => {
   beforeEach(() => {
     host = document.createElement('div');
     document.body.append(host);
+    accountLifecycle.activate('add-models-starters-test', ':user:add-models-starters-test');
+    vi.mocked(getFp8StorageSupport)
+      .mockReset()
+      .mockResolvedValue([
+        {
+          base: 'z-image',
+          format: 'checkpoint',
+          supported: false,
+          type: 'main',
+          weight_storage: ['default', 'dense', 'fp8', 'nvfp4'],
+        },
+      ]);
+    installActions.installMany.mockReset();
   });
 
   afterEach(async () => {
     await act(() => root.unmount());
     host.remove();
+    accountLifecycle.invalidate();
     starterResponse = DEFAULT_STARTER_RESPONSE;
     updateModelsUi({ selectedBundleName: null });
     resetSessionAndPreferences();
+  });
+
+  it('passes a capability-supported selection with a known starter model install', async () => {
+    const zImage = { ...Z_IMAGE, format: 'checkpoint' };
+    starterResponse = { starter_bundles: {}, starter_models: [zImage] };
+    await mount();
+
+    const trigger = [...document.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"]')][0];
+    expect(trigger).toBeDefined();
+    await act(() => userEvent.click(trigger!));
+    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    await act(async () => {
+      await userEvent.keyboard('{End}{Enter}');
+    });
+    const row = [...document.querySelectorAll<HTMLElement>('[data-list-row]')].find(
+      (candidate) => candidate.getAttribute('data-list-row') === zImage.source
+    );
+    const install = row?.querySelector<HTMLButtonElement>('button[aria-label="models.installNamed"]');
+    await act(() => userEvent.click(install!));
+
+    expect(installActions.installMany).toHaveBeenCalledWith([
+      expect.objectContaining({
+        config: expect.objectContaining({ default_settings: { weight_storage: 'nvfp4' } }),
+        source: zImage.source,
+      }),
+    ]);
+  });
+
+  it('applies a starter-row choice only to supported main models in the selected bundle', async () => {
+    useCatalog(false);
+    await mount();
+    await selectBundle();
+
+    const mainRow = [...document.querySelectorAll<HTMLElement>('[data-list-row]')].find(
+      (candidate) => candidate.getAttribute('data-list-row') === Z_IMAGE.source
+    );
+    const storageSelect = mainRow?.querySelector<HTMLElement>('[aria-haspopup="listbox"]');
+    expect(storageSelect).toBeDefined();
+    await act(() => userEvent.click(storageSelect!));
+    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).not.toContain(
+      'models.weightStorageOption.legacyFp8'
+    );
+    await act(async () => {
+      await userEvent.keyboard('{End}{Enter}');
+    });
+
+    const installBundle = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'models.installNamedBundle'
+    );
+    await act(async () => {
+      await userEvent.click(installBundle!);
+    });
+
+    const sources = installActions.installMany.mock.calls[0]?.[0] as
+      | { source: string; config: { default_settings?: Record<string, unknown> } }[]
+      | undefined;
+    expect(sources).toContainEqual(
+      expect.objectContaining({
+        config: expect.objectContaining({ default_settings: { weight_storage: 'nvfp4' } }),
+        source: Z_IMAGE.source,
+      })
+    );
+    expect(sources).toContainEqual(expect.objectContaining({ source: Z_IMAGE_ENCODER.source }));
+    expect(sources?.find((entry) => entry.source === Z_IMAGE_ENCODER.source)?.config.default_settings).toBeUndefined();
   });
 
   it('points a bundle at its missing decoder, and reveals it in the starters filtered to the family', async () => {

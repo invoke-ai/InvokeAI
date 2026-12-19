@@ -6,14 +6,9 @@ sidebar:
   order: 7
 ---
 
-[FP8 Storage](/configuration/optimization/fp8-storage/) बदलता है कि weights कैसे **सहेजे** जाते हैं, जबकि गणना अभी भी
-BF16 में चलती है। `fp8_compute` एक अलग, global सेटिंग है जो उन GPUs पर, जिनमें इसके लिए hardware है, **गणना** भी FP8 में करती है।
-इससे जनरेशन सिर्फ़ छोटा नहीं, तेज़ भी होता है।
+Per-model [Weight Storage](/configuration/optimization/fp8-storage/) चयन तय करता है कि कौन-सी representation install होगी। `fp8_compute` अलग global setting है, जिसका default `false` है। यह loader द्वारा पहले से रखे गए योग्य FP8 weights के लिए FP8 matmul माँगती है। यह dense weights convert नहीं करती और loader का चयन नहीं बदलती।
 
-यह उन models के लिए है जिन्हें प्रकाशित करने वाले ने **पहले से FP8 में सहेजा** है, जिन पर अक्सर फ़ाइल के नाम में "fp8" या "fp8_scaled"
-लिखा होता है। `fp8_compute` चालू होने पर, उनकी FP8 layers जैसी हैं वैसी रहती हैं और सीधे GPU के FP8 tensor cores पर चलती हैं।
-सिर्फ़ FP8 Storage चालू होने पर (जो ऐसा checkpoint इंस्टॉल करने पर आपके लिए हो जाता है), वे भी FP8 में रहती हैं, लेकिन हर layer
-चलने से पहले BF16 में unpack होती है। ComfyUI के int8 builds का अपना एक समकक्ष है,
+यह समर्थित प्रकाशित FP8 layers और scaled-FP8 रूप में रखे योग्य weights पर लागू होती है। बंद होने पर retained FP8 weights decoded path लेते हैं। चालू होने पर qualified layers FP8 tensor cores पर चल सकती हैं। ComfyUI के int8 builds का अपना समकक्ष है,
 [int8 Compute](/configuration/optimization/int8-compute/)।
 
 ## ज़रूरतें
@@ -58,6 +53,11 @@ FP8 गणना सिर्फ़ model के उन हिस्सों �
 
 इमेज उसी seed पर `fp8_compute` के बिना बनी इमेज से भी अलग होती हैं, क्योंकि हर layer के inputs भी
 FP8 में quantize किए जाते हैं।
+
+FP8 matmul activation normalization अब scaling और clamping के दौरान FP16 और BF16 inputs को FP32 में रखता है। इसलिए plain और scaled-FP8 checkpoints के
+परिणाम पुराने InvokeAI versions की तुलना में उसी seed पर बदल सकते हैं, खासकर बहुत छोटे activations के लिए।
+
+इस पृष्ठ के performance और reproducibility आँकड़े केवल बताए गए hardware और model मामलों के लिए हैं। वे अन्य GPUs, drivers, PyTorch builds, models या batch sizes की गारंटी नहीं देते।
 
 ## जब model full precision माँगता है
 

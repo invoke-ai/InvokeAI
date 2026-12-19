@@ -42,6 +42,7 @@ import {
   getUnauthorizedPresentation,
   isActiveRowStatus,
   isSettledRowStatus,
+  isQuantizedCopyJob,
   resolveInstallProgress,
   STATUS_PRESENTATION,
 } from './queueModel';
@@ -78,7 +79,16 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
   const unauthorized = status === 'unauthorized' ? getUnauthorizedPresentation(job) : null;
   const problemParts = getProblemDownloadParts(job);
   const typeLabel = job.config_out?.type ? getModelTypeLabel(job.config_out.type) : null;
-  const caption = useInstallProgressCaption({ progress, queuePosition, status, typeLabel });
+  const caption = useInstallProgressCaption({ job, progress, queuePosition, status, typeLabel });
+  const cancelLabel = t(isQuantizedCopyJob(job) ? 'models.cancelQuantizedCopy' : 'models.cancelInstall');
+  const isCopyStatus = isQuantizedCopyJob(job) && (status === 'queued' || isActiveRowStatus(status));
+  const statusLabel = isCopyStatus
+    ? job.quantized_copy_weight_storage
+      ? t('models.quantizedCopyStatus', {
+          format: t(`models.weightStorageOption.${job.quantized_copy_weight_storage}`),
+        })
+      : t('models.quantizedCopyQueued')
+    : t(presentation.labelKey);
   const showDisconnected = connectionStatus !== 'connected' && isActiveRowStatus(status);
   const tone = status === 'failed' ? 'error' : status === 'unauthorized' ? 'warning' : undefined;
 
@@ -91,10 +101,18 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
       nameMuted={status === 'installed'}
       progressBar={
         hasInstallProgressBar(status) ? (
-          <InstallProgressBar label={t('models.downloadProgress')} progress={progress} status={status} />
+          <InstallProgressBar
+            job={job}
+            label={t(isQuantizedCopyJob(job) ? 'models.quantizedCopyProgressLabel' : 'models.downloadProgress')}
+            progress={progress}
+            status={status}
+          />
         ) : null
       }
-      status={{ label: t(presentation.labelKey), palette: presentation.palette }}
+      status={{
+        label: statusLabel,
+        palette: presentation.palette,
+      }}
       statusAdornment={
         showDisconnected ? (
           <Tooltip content={t('models.backendDisconnectedProgressStale')}>
@@ -177,7 +195,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
       }
       actions={
         <>
-          {status === 'downloading' ? (
+          {status === 'downloading' && !isQuantizedCopyJob(job) ? (
             <ManagerQueueRowAction
               disabled={actions.isBusy}
               icon={PauseIcon}
@@ -201,7 +219,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
               onClick={actions.retry}
             />
           ) : null}
-          {isSettledRowStatus(status) && status !== 'installed' ? (
+          {isSettledRowStatus(status) && status !== 'installed' && !isQuantizedCopyJob(job) ? (
             <ManagerQueueRowAction
               disabled={actions.isBusy}
               icon={RotateCcwIcon}
@@ -229,7 +247,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
             <ManagerQueueRowAction
               disabled={actions.isBusy}
               icon={CircleStopIcon}
-              label={t('models.cancelInstall')}
+              label={cancelLabel}
               tone="danger"
               onClick={cancel.requestCancel}
             />

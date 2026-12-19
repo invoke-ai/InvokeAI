@@ -284,7 +284,7 @@ def _recover(sd: dict[str, Any], *, header: dict[str, Any] | None = None, **kwar
     return SingleFileCheckpoint.recover(sd, what="Tiny", header_layers=header, **options)
 
 
-def _install(checkpoint: SingleFileCheckpoint, *, keep: bool) -> Run:
+def _install(checkpoint: SingleFileCheckpoint, *, keep: bool, dense: bool = False) -> Run:
     with torch.device("meta"):
         model = _Tiny()
     sd = checkpoint.state_dict
@@ -312,7 +312,14 @@ def _install(checkpoint: SingleFileCheckpoint, *, keep: bool) -> Run:
 
     before = _dtypes(sd)
     installed = checkpoint.install(
-        model, DTYPE, keep_fp8=keep, reserve=reserve, load=load, logger=logging.getLogger(__name__), skip_patterns=SKIP
+        model,
+        DTYPE,
+        keep_fp8=keep,
+        reserve=reserve,
+        load=load,
+        logger=logging.getLogger(__name__),
+        skip_patterns=SKIP,
+        dense=dense,
     )
     channels.append(held())
     return Run(model, installed, checkpoint, reserved, before, at_reserve, seen["bytes"], seen["dtypes"], channels)
@@ -399,6 +406,335 @@ def test_install_is_single_use_and_leaves_nothing_behind() -> None:
         SingleFileCheckpoint()
 
 
+@pytest.mark.parametrize(
+    "fmt",
+    [
+        "raw_fp8",
+        "scaled_fp8_per_tensor",
+        "scaled_fp8_block_grid",
+        "int8_tensorwise_convrot",
+        "nvfp4",
+        "int8_and_nvfp4",
+    ],
+)
+def test_dense_decodes_published_payloads_once_and_reserves_dense_weights(fmt: str) -> None:
+    built = FORMATS[fmt](True)
+    run = _install(_recover(built.sd, header=built.header), keep=True, dense=True)
+
+    for name, expect in built.expect.items():
+        module = run.model.get_submodule(name)
+        assert isinstance(module, torch.nn.Linear) if name in LINEARS else type(module) is expect.module
+        assert not isinstance(module, DequantizingLinear), name
+        torch.testing.assert_close(_decoded(module), _bf16(expect.weight), rtol=1.6e-2, atol=1e-5, msg=name)
+    assert not run.installed.fp8_layers
+    assert run.installed.fp8_attached == run.installed.fp8_kept == run.installed.nvfp4_packed == 0
+    assert not run.installed.int8_layers
+    assert run.reserved == [run.load_bytes + (built.scale_bytes if fmt.startswith("scaled_fp8") else 0)]
+    assert run.load_dtypes == {key: tensor.dtype for key, tensor in run.model.state_dict().items()}
+    assert run.checkpoint.state_dict == {}
+
+
+def test_dense_decodes_a_fused_fp8_weight_after_splitting_its_scale() -> None:
+    sd = _dense()
+    payload = quantize_per_row_fp8(_fused(sd))
+    sd["fused.weight"], sd["fused.weight_scale"] = payload.codes, payload.scale
+    checkpoint = _recover(sd, convert=_SplitFused().conversion())
+
+    run = _install(checkpoint, keep=True, dense=True)
+
+    for name, rows in (("proj", slice(0, OUT)), ("aux", slice(OUT, None))):
+        assert type(run.model.get_submodule(name)) is torch.nn.Linear
+        torch.testing.assert_close(run.model.get_submodule(name).weight, payload.dequantized[rows].to(DTYPE))
+    assert not run.installed.fp8_layers
+    assert run.installed.fp8_kept == run.installed.fp8_attached == 0
+
+
+def test_dense_folds_scaled_fp8_before_casting_plain_fp8_in_admitted_order(monkeypatch) -> None:
+    import invokeai.backend.quantization.single_file_checkpoint as checkpoint_module
+
+    width = 1024
+    sd: dict[str, torch.Tensor] = {
+        f"{name}.weight": torch.ones(width, width, dtype=torch.float8_e4m3fn) for name in ("a", "b", "c", "z")
+    }
+    sd["z.weight_scale"] = torch.tensor(2.0, dtype=torch.float32)
+    checkpoint = SingleFileCheckpoint.recover(
+        sd,
+        what="Dense order test",
+        header_layers={},
+        int8_in_header=False,
+        int8=False,
+        accept_int4=False,
+        nvfp4=False,
+        scaled_fp8=True,
+    )
+    model = torch.nn.Module()
+    with torch.device("meta"):
+        for name in ("a", "b", "c", "z"):
+            model.add_module(name, torch.nn.Linear(width, width, bias=False))
+
+    original_cast = checkpoint_module.cast_dense_aliases
+    observed: list[tuple[torch.dtype, ...]] = []
+
+    def check_order(state_dict, dtype, aliases, **kwargs):
+        observed.append(tuple(state_dict[f"{name}.weight"].dtype for name in ("a", "b", "c", "z")))
+        original_cast(state_dict, dtype, aliases, **kwargs)
+
+    monkeypatch.setattr(checkpoint_module, "cast_dense_aliases", check_order)
+    asked: list[tuple[int, dict[str, int]]] = []
+
+    def reserve(bytes_needed: int, **kwargs: int) -> None:
+        asked.append((bytes_needed, kwargs))
+
+    checkpoint.install(
+        model,
+        torch.bfloat16,
+        keep_fp8=True,
+        reserve=reserve,
+        load=lambda state_dict: load_state_dict_ignoring_extras(model, state_dict, source="Dense order", assign=True),
+        logger=logging.getLogger(__name__),
+        skip_patterns=(),
+        dense=True,
+    )
+
+    elements = width * width
+    fold_output_bytes = elements * torch.bfloat16.itemsize
+    fold_transient_bytes = elements * torch.float32.itemsize * 2
+    assert observed == [
+        (
+            torch.float8_e4m3fn,
+            torch.float8_e4m3fn,
+            torch.float8_e4m3fn,
+            torch.bfloat16,
+        )
+    ]
+    assert asked[0][1]["host_bytes_needed"] >= fold_output_bytes + fold_transient_bytes
+    assert all(module.weight.dtype is torch.bfloat16 for module in model.children())
+
+
+def test_dense_scaled_fp8_alias_representative_can_follow_state_dict_order(monkeypatch) -> None:
+    import invokeai.backend.quantization.single_file_checkpoint as checkpoint_module
+
+    sd = _dense()
+    payload = quantize_scaled_fp8(sd["proj.weight"])
+    sd["proj.weight"], sd["aux.weight"] = payload.codes, payload.codes
+    sd["proj.weight_scale"], sd["aux.weight_scale"] = payload.scale, payload.scale
+    # Weight paths stay in model order while recovered scale entries pick `aux` as the decode representative.
+    ordered = {
+        key: value
+        for key, value in sd.items()
+        if key not in {"proj.weight", "aux.weight", "proj.weight_scale", "aux.weight_scale"}
+    }
+    ordered = {
+        **{"proj.weight": sd["proj.weight"], "aux.weight": sd["aux.weight"]},
+        **ordered,
+        "aux.weight_scale": sd["aux.weight_scale"],
+        "proj.weight_scale": sd["proj.weight_scale"],
+    }
+    calls = 0
+    original_decoder = checkpoint_module.dequantize_fp8_scaled
+
+    def decode(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_decoder(*args, **kwargs)
+
+    monkeypatch.setattr(checkpoint_module, "dequantize_fp8_scaled", decode)
+    run = _install(_recover(ordered), keep=True, dense=True)
+
+    assert calls == 1
+    assert run.model.proj.weight.untyped_storage().data_ptr() == run.model.aux.weight.untyped_storage().data_ptr()
+
+
+def test_dense_alias_cast_propagates_allocation_failures() -> None:
+    from invokeai.backend.quantization.dense_decode import cast_dense_aliases
+
+    class CastFailure:
+        def is_floating_point(self) -> bool:
+            return True
+
+        def to(self, _dtype: torch.dtype) -> torch.Tensor:
+            raise RuntimeError("out of memory")
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        cast_dense_aliases({"plain.weight": CastFailure()}, torch.bfloat16, {})
+
+
+@pytest.mark.parametrize("scheme", ["fp8", "int8", "nvfp4"])
+def test_dense_decodes_shared_quantized_weight_views_once_and_preserves_ties(scheme: str, monkeypatch) -> None:
+    import invokeai.backend.quantization.int8_convrot as int8_module
+    import invokeai.backend.quantization.nvfp4 as nvfp4_module
+    import invokeai.backend.quantization.single_file_checkpoint as checkpoint_module
+
+    sd = _dense()
+    decoder_calls = 0
+
+    if scheme == "fp8":
+        payload = quantize_scaled_fp8(sd["proj.weight"])
+        for path in ("proj", "aux"):
+            sd[f"{path}.weight"], sd[f"{path}.weight_scale"] = payload.codes, payload.scale
+        original_decoder = checkpoint_module.dequantize_fp8_scaled
+
+        def decode_fp8(*args, **kwargs):
+            nonlocal decoder_calls
+            decoder_calls += 1
+            return original_decoder(*args, **kwargs)
+
+        monkeypatch.setattr(checkpoint_module, "dequantize_fp8_scaled", decode_fp8)
+    elif scheme == "int8":
+        codes, scale, _decoded = quantize_convrot(sd["proj.weight"])
+        for path in ("proj", "aux"):
+            sd[f"{path}.weight"], sd[f"{path}.weight_scale"] = codes, scale
+            sd[f"{path}.comfy_quant"] = comfy_quant_marker(CONVROT)
+        original_decoder = int8_module.dequantize_convrot_weight
+
+        def decode_int8(*args, **kwargs):
+            nonlocal decoder_calls
+            decoder_calls += 1
+            return original_decoder(*args, **kwargs)
+
+        monkeypatch.setattr(int8_module, "dequantize_convrot_weight", decode_int8)
+    else:
+        tensors, _decoded = nvfp4_signed_tensors("proj", _signs(42))
+        sd.update(tensors)
+        for suffix in ("weight", "weight_scale", "weight_scale_2"):
+            sd[f"aux.{suffix}"] = sd[f"proj.{suffix}"]
+        for path in ("proj", "aux"):
+            sd[f"{path}.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
+        original_decoder = nvfp4_module.dequantize_nvfp4_weight
+
+        def decode_nvfp4(*args, **kwargs):
+            nonlocal decoder_calls
+            decoder_calls += 1
+            return original_decoder(*args, **kwargs)
+
+        monkeypatch.setattr(nvfp4_module, "dequantize_nvfp4_weight", decode_nvfp4)
+
+    run = _install(_recover(sd), keep=True, dense=True)
+
+    assert decoder_calls == 1
+    assert run.model.proj.weight.untyped_storage().data_ptr() == run.model.aux.weight.untyped_storage().data_ptr()
+
+
+def test_dense_rejects_nonfinite_fp8_cast_before_loading() -> None:
+    sd = _dense()
+    sd["proj.weight"] = sd["proj.weight"].to(torch.float8_e4m3fn)
+    sd["proj.weight"][0, 0] = float("nan")
+    loaded = False
+    checkpoint = _recover(sd)
+    with torch.device("meta"):
+        model = _Tiny()
+
+    def load(_state_dict: dict[str, Any]) -> None:
+        nonlocal loaded
+        loaded = True
+
+    with pytest.raises(ValueError, match="fp8 layer 'proj'.*finite dense values"):
+        checkpoint.install(
+            model,
+            DTYPE,
+            keep_fp8=True,
+            reserve=lambda _amount, *, host_bytes_needed: None,
+            load=load,
+            logger=logging.getLogger(__name__),
+            skip_patterns=SKIP,
+            dense=True,
+        )
+    assert not loaded
+
+
+def test_dense_rejects_unsupported_int8_before_reserving() -> None:
+    sd = _int8(convrot=True)(False).sd
+    sd["proj.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 2})
+    checkpoint = _recover(sd)
+    with torch.device("meta"):
+        model = _Tiny()
+    reserved: list[int] = []
+
+    with pytest.raises(ValueError, match="power of 4"):
+        checkpoint.install(
+            model,
+            DTYPE,
+            keep_fp8=True,
+            reserve=lambda amount, *, host_bytes_needed: reserved.append(amount),
+            load=lambda _state_dict: None,
+            logger=logging.getLogger(__name__),
+            skip_patterns=SKIP,
+            dense=True,
+        )
+    assert reserved == []
+
+
+def test_generated_fp8_scale_is_attached_as_a_nonpersistent_buffer_and_marked() -> None:
+    # Exercise the explicit generated contract on an ordinary scaled payload from the reader.
+    checkpoint = _recover(_scaled_fp8(True).sd)
+    run = _install_generated(checkpoint, {"proj"})
+    layer = run.model.proj
+
+    assert layer._fp8_generated is True
+    assert layer.weight_scale.dtype is torch.float32 and layer.weight_scale.numel() == 1
+    assert "weight_scale" not in layer.state_dict()
+    assert not hasattr(layer, "input_scale")
+    assert run.reserved[0] >= run.load_bytes + layer.weight_scale.nelement() * layer.weight_scale.element_size()
+
+
+def _install_generated(checkpoint: SingleFileCheckpoint, paths: set[str]) -> Run:
+    with torch.device("meta"):
+        model = _Tiny()
+    reserved: list[int] = []
+    seen: dict[str, Any] = {}
+
+    def load(state_dict: dict[str, Any]) -> None:
+        seen["bytes"] = sum(tensor.nelement() * tensor.element_size() for tensor in state_dict.values())
+        seen["dtypes"] = _dtypes(state_dict)
+        load_state_dict_ignoring_extras(model, state_dict, source="tiny", assign=True)
+
+    installed = checkpoint.install(
+        model,
+        DTYPE,
+        keep_fp8=True,
+        reserve=lambda amount, *, host_bytes_needed: reserved.append(amount),
+        load=load,
+        logger=logging.getLogger(__name__),
+        skip_patterns=SKIP,
+        generated_fp8=frozenset(paths),
+    )
+    return Run(model, installed, checkpoint, reserved, {}, [], seen["bytes"], seen["dtypes"], [])
+
+
+@pytest.mark.parametrize("invalid", ["missing", "protected", "zero_scale", "not_kept", "dense"])
+def test_generated_fp8_rejects_paths_or_metadata_that_cannot_be_retained(invalid: str) -> None:
+    sd = _scaled_fp8(True).sd
+    options: dict[str, Any] = {"generated_fp8": frozenset({"proj"})}
+    if invalid == "missing":
+        sd = _dense()
+    elif invalid == "protected":
+        options["skip_patterns"] = ("proj",)
+    elif invalid == "zero_scale":
+        sd["proj.weight_scale"] = torch.zeros(())
+    elif invalid == "not_kept":
+        options["keep_fp8"] = False
+    elif invalid == "dense":
+        options["dense"] = True
+    checkpoint = _recover(sd)
+    with torch.device("meta"):
+        model = _Tiny()
+    reserved: list[int] = []
+
+    with pytest.raises(ValueError):
+        checkpoint.install(
+            model,
+            DTYPE,
+            keep_fp8=options.pop("keep_fp8", True),
+            reserve=lambda amount, *, host_bytes_needed: reserved.append(amount),
+            load=lambda _state_dict: None,
+            logger=logging.getLogger(__name__),
+            skip_patterns=options.pop("skip_patterns", SKIP),
+            dense=options.pop("dense", False),
+            **options,
+        )
+    assert reserved == []
+
+
 class _SplitFused:
     """A carrying conversion like a fused-qkv split: `fused` becomes `proj` (top rows) and `aux` (bottom rows), its
     per-row scales split with it and its markers and per-tensor scales copied to both."""
@@ -461,6 +797,71 @@ def test_a_carrying_conversion_splits_scales_and_hints_onto_the_model_layers(mon
         assert torch.equal(_decoded(layer), payload.dequantized[rows]), name
         assert layer._fp8_full_precision_matmul is True, name
         assert torch.equal(layer.input_scale, torch.tensor(2.0)), name
+
+
+@pytest.mark.parametrize(
+    ("hint_source", "header_override", "declared_hint"),
+    [
+        ("header", None, True),
+        ("per_tensor_marker", None, True),
+        ("per_tensor_marker", {"format": "float8_e4m3fn"}, True),
+        (
+            "per_tensor_marker",
+            {"format": "float8_e4m3fn", "full_precision_matrix_mult": False},
+            False,
+        ),
+    ],
+    ids=["header", "marker", "marker-plus-format-header", "header-false-overrides-marker-true"],
+)
+@pytest.mark.parametrize("respect_hint", [False, True], ids=["hints-off", "hints-on"])
+def test_plain_fp8_precision_hint_survives_mixed_int8_recovery(
+    monkeypatch, hint_source: str, header_override: dict[str, Any] | None, declared_hint: bool, respect_hint: bool
+) -> None:
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+        apply_custom_layers_to_model,
+    )
+
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", respect_hint)
+    monkeypatch.setattr(custom_linear, "is_fp8_matmul_enabled", lambda: True)
+    monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+    sd: dict[str, Any] = {
+        "k.weight": quantize_convrot(torch.randn(OUT, IN)).codes,
+        "k.weight_scale": torch.ones(OUT, 1, dtype=torch.float32),
+        "k.comfy_quant": comfy_quant_marker(CONVROT),
+        "q.weight": torch.ones(OUT, IN, dtype=torch.float8_e4m3fn),
+    }
+    header = {}
+    hint = {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}
+    if hint_source == "header":
+        header["q"] = hint
+    else:
+        sd["q.comfy_quant"] = comfy_quant_marker(hint)
+    if header_override is not None:
+        header["q"] = header_override
+
+    with torch.device("meta"):
+        model = torch.nn.Module()
+        model.k = torch.nn.Linear(IN, OUT, bias=False)
+        model.q = torch.nn.Linear(IN, OUT, bias=False)
+    apply_custom_layers_to_model(model)
+    checkpoint = _recover(sd, header=header)
+
+    checkpoint.install(
+        model,
+        DTYPE,
+        keep_fp8=True,
+        reserve=lambda _amount, *, host_bytes_needed: None,
+        load=lambda state_dict: load_state_dict_ignoring_extras(model, state_dict, source="mixed", assign=True),
+        logger=logging.getLogger(__name__),
+        skip_patterns=(),
+    )
+
+    assert isinstance(model.k, Int8ConvrotLinear)
+    assert model.q.weight.dtype is torch.float8_e4m3fn
+    expected_hint = declared_hint and respect_hint
+    assert model.q._fp8_full_precision_matmul is expected_hint
+    assert model.q._can_use_fp8_matmul(torch.ones(2, IN, dtype=DTYPE)) is (not expected_hint)
 
 
 @pytest.mark.parametrize("declared", ["per_tensor_marker", "header"])
@@ -573,6 +974,18 @@ def test_the_header_wins_over_a_per_layer_fp8_hint(monkeypatch) -> None:
     header = {"proj": {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}}
 
     run = _install(_recover(sd, header=header), keep=True)
+
+    assert run.model.proj._fp8_full_precision_matmul is True
+
+
+def test_format_only_header_preserves_a_scaled_fp8_marker_hint(monkeypatch) -> None:
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    sd = _dense()
+    payload = quantize_scaled_fp8(sd["proj.weight"])
+    sd["proj.weight"], sd["proj.weight_scale"] = payload.codes, payload.scale
+    sd["proj.comfy_quant"] = comfy_quant_marker({"format": "float8_e4m3fn", "full_precision_matrix_mult": True})
+
+    run = _install(_recover(sd, header={"proj": {"format": "float8_e4m3fn"}}), keep=True)
 
     assert run.model.proj._fp8_full_precision_matmul is True
 

@@ -18,6 +18,8 @@ de precisión completa.
 **cuantizadas con convrot**: el marcador `comfy_quant` de cada capa indica `"convrot": true`, como en las versiones publicadas. Cada
 capa rota entonces su entrada y la cuantiza a int8 por token, y multiplica int8 por int8.
 
+Este ajuste está desactivado de forma predeterminada y no cambia la elección de [Weight Storage](/configuration/optimization/fp8-storage/) del modelo. Los casos indicados con RTX 4090 son los únicos con mediciones de rendimiento y calidad. No se han medido de forma exhaustiva otros dispositivos, compilaciones ni familias int8. Las LoRA conservan la precisión de cómputo. La escala de activación por token es independiente de otras muestras del lote.
+
 <BenchmarkChart title="Tiempo de eliminación de ruido en una RTX 4090, BF16, versiones int8 convrot enteras en VRAM" setting="int8_compute">
   <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1024²" before={5.04} after={2.93} />
   <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1536²" before={12.78} after={8.95} />

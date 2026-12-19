@@ -219,6 +219,66 @@ describe('InstallQueueBar', () => {
     expect(await auditAccessibility(host!)).toEqual([]);
   });
 
+  it('shows copy stage progress in both queue layouts, keeps its name, and only offers cancellation', async () => {
+    const copy: ModelInstallJob = {
+      config_in: { name: 'Krea dense FP8' },
+      config_out: { name: 'Krea source', type: 'main' } as ModelInstallJob['config_out'],
+      id: 0,
+      operation: 'quantized_copy',
+      progress: 0.37,
+      quantized_copy_weight_storage: 'nvfp4',
+      source: { path: '/models/krea.safetensors', type: 'local' },
+      source_model_key: 'krea-source',
+      stage: 'encoding',
+      status: 'running',
+    };
+    const copyError: ModelInstallJob = {
+      config_in: { name: 'Broken copy' },
+      error: 'Verification failed: checkpoint header did not match the expected layout.',
+      error_reason: 'InvalidModelConfigException',
+      id: 8,
+      operation: 'quantized_copy',
+      progress: 0.82,
+      source: { path: '/models/krea.safetensors', type: 'local' },
+      stage: 'verifying',
+      status: 'error',
+    };
+    api.listModelInstalls.mockResolvedValue([copy, copyError]);
+    api.cancelModelInstall.mockResolvedValue({ ...copy, status: 'cancelled' });
+    updateModelsUi({ queueExpanded: true, queueMaximized: false });
+    await render();
+
+    const copyRow = rowByStatus('installing');
+    expect(copyRow?.textContent).toContain('Krea dense FP8');
+    expect(copyRow?.textContent).not.toContain('Krea source');
+    expect(copyRow?.textContent).toContain('Encoding · 37%');
+    expect(copyRow?.textContent).toContain('Creating NVFP4 copy');
+    expect(copyRow?.querySelector('[aria-label="Quantized copy progress"]')).not.toBeNull();
+    expect(copyRow?.querySelector('button[aria-label="Pause download"]')).toBeNull();
+    expect(copyRow?.querySelector('button[aria-label="Retry install"]')).toBeNull();
+    expect(copyRow?.querySelector('button[aria-label="Resume download"]')).toBeNull();
+    expect(copyRow?.querySelector('button[aria-label="Restart this file"]')).toBeNull();
+    expect(copyRow?.querySelector('button[aria-label="Retry failed download"]')).toBeNull();
+    expect(host?.textContent).not.toContain('Pause all');
+
+    const errorRow = rowByStatus('failed');
+    expect(errorRow?.textContent).toContain(copyError.error);
+    expect(errorRow?.querySelector('button[aria-label="Retry install"]')).toBeNull();
+
+    updateModelsUi({ queueExpanded: false });
+    await settle();
+    expect(host?.textContent).toContain('Encoding · 37%');
+    expect(host?.textContent).toContain('Krea dense FP8');
+
+    updateModelsUi({ queueExpanded: true });
+    await settle();
+    await click('Cancel copy', rowByStatus('installing'));
+    expect(api.cancelModelInstall).toHaveBeenCalledWith(0, expect.any(AbortSignal));
+    expect(api.installModel).not.toHaveBeenCalled();
+    expect(api.restartFailedModelInstall).not.toHaveBeenCalled();
+    expect(await auditAccessibility(host!)).toEqual([]);
+  });
+
   it('refetches an auto-paused download to show the failed file and its cause, and resumes it', async () => {
     updateModelsUi({ queueExpanded: true, queueMaximized: false });
     const healthyPart = { bytes: 4, source: 'https://example.com/weights.safetensors', total_bytes: 100 };

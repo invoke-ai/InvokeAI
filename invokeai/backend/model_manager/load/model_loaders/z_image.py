@@ -8,7 +8,7 @@ import torch
 from transformers import AutoTokenizer, Qwen3ForCausalLM
 
 from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
-from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
+from invokeai.backend.model_manager.checkpoint_prefix import COMFYUI_KEY_PREFIXES
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.main import (
@@ -60,6 +60,7 @@ from invokeai.backend.quantization.fp8_scaled import (
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_tensor
 from invokeai.backend.quantization.gguf.row_ops import chunk_rows as chunk_ggml_rows
+from invokeai.backend.quantization.int8_matmul import is_int8_compute_enabled
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
     split_nvfp4_rows,
@@ -77,31 +78,48 @@ from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_ex
 def _remap_z_image_layer_paths(layer_names: Any) -> dict[str, list[str]]:
     """Map native Z-Image layer paths to their diffusers equivalents.
 
-    A probe, where FLUX.2's equivalent was replaced by the conversion's own record. The difference is
-    that this converter *raises* on a fused ``qkv`` whose rows are not divisible by three rather than
-    leaving the key alone, so a probe and the conversion cannot disagree about it -- and the second
-    caller below works on payloads popped out *before* the conversion, which no record of that
-    conversion could cover.
-
     ``_quantization_metadata`` names its layers in the checkpoint's own scheme, but the scales are
-    extracted after the state dict has been renamed. Rather than restating the rename rules — which
-    would drift — each name is pushed through the real converter as a lone ``<name>.weight`` entry
-    and the resulting keys are read back. A fused ``qkv`` maps to *three* diffusers layers, so the
-    mapping is one-to-many.
+    extracted after the state dict has been renamed. The converter and this metadata mapper share
+    :func:`_z_image_source_targets`, so a fused ``qkv`` maps to the same three diffusers layers in
+    both places.
     """
     mapping: dict[str, list[str]] = {}
     for name in layer_names:
         if not isinstance(name, str):
             continue
-        try:
-            # 3 rows so the qkv split is well-defined; the values themselves are never read.
-            converted = _convert_z_image_gguf_to_diffusers({f"{name}.weight": torch.empty(3, 1)})
-        except Exception:
-            continue
-        targets = [k[: -len(".weight")] for k in converted if isinstance(k, str) and k.endswith(".weight")]
+        targets = [key[: -len(".weight")] for key in _z_image_source_targets(f"{name}.weight")]
         if targets:
             mapping[name] = targets
     return mapping
+
+
+def _is_z_image_transformer_key(key: Any) -> bool:
+    """Whether a checkpoint key belongs to Z-Image's transformer before or after native conversion."""
+    return isinstance(key, str) and (
+        key.startswith(_Z_IMAGE_PREFIXES) or key in _Z_IMAGE_EXACT or key.startswith(("x_embedder.", "final_layer."))
+    )
+
+
+def _z_image_source_targets(key: str) -> tuple[str, ...]:
+    """Map one source tensor name to its Z-Image tensor names without reading its payload."""
+    if key.startswith("x_embedder."):
+        return (f"all_x_embedder.2-1.{key[len('x_embedder.') :]}",)
+    if key.startswith("final_layer."):
+        return (f"all_final_layer.2-1.{key[len('final_layer.') :]}",)
+    if key.startswith("norm_final."):
+        return ()
+    if ".attention.qkv." in key:
+        prefix, suffix = key.rsplit(".attention.qkv.", 1)
+        if suffix in ("weight", "bias", *QKV_SPLIT_SIDECHANNEL_SUFFIXES):
+            return tuple(f"{prefix}.attention.{name}.{suffix}" for name in ("to_q", "to_k", "to_v"))
+        return (key,)
+    if ".attention." in key:
+        return (
+            key.replace(".q_norm.", ".norm_q.")
+            .replace(".k_norm.", ".norm_k.")
+            .replace(".attention.out.", ".attention.to_out.0."),
+        )
+    return (key,)
 
 
 def _remap_nvfp4_payloads(payloads: dict[str, NVFP4Payload]) -> dict[str, NVFP4Payload]:
@@ -111,7 +129,13 @@ def _remap_nvfp4_payloads(payloads: dict[str, NVFP4Payload]) -> dict[str, NVFP4P
     remapped: dict[str, NVFP4Payload] = {}
     for name, payload in payloads.items():
         targets = path_map.get(name, [name])
-        remapped.update(zip(targets, split_nvfp4_rows(name, payload, len(targets)), strict=True))
+        for target, split_payload in zip(targets, split_nvfp4_rows(name, payload, len(targets)), strict=True):
+            if target in remapped:
+                raise ValueError(
+                    f"Z-Image transformer quantization paths {target!r} collide after native key conversion; "
+                    "refusing to overwrite an NVFP4 payload."
+                )
+            remapped[target] = split_payload
     return remapped
 
 
@@ -129,6 +153,7 @@ _Z_IMAGE_PREFIXES = (
     "rope_embedder.",
 )
 _Z_IMAGE_EXACT = frozenset({"x_pad_token", "cap_pad_token"})
+Z_IMAGE_DENSE_TARGETS = frozenset({"attention", "feed_forward"})
 
 
 def _z_image_conversion() -> KeyConversion:
@@ -142,15 +167,27 @@ def _z_image_conversion() -> KeyConversion:
 
     def state_dict(sd: dict[str, Any]) -> dict[str, Any]:
         nonlocal native
-        native = any(k.startswith("x_embedder.") for k in sd.keys() if isinstance(k, str))
-        converted = _convert_z_image_gguf_to_diffusers(sd) if native else sd
-        return {k: v for k, v in converted.items() if k.startswith(_Z_IMAGE_PREFIXES) or k in _Z_IMAGE_EXACT}
+        selected = _select_z_image_transformer_weights({key: key for key in sd})
+        selected_sd = {source: sd[source] for source in selected.values()}
+        native = any(k.startswith("x_embedder.") for k in selected_sd if isinstance(k, str))
+        return _convert_z_image_gguf_to_diffusers(selected_sd) if native else selected_sd
 
     def layers(entries: Any) -> dict[str, Any]:
         if not native:
             return dict(entries)
         path_map = _remap_z_image_layer_paths(entries.keys())
-        return {target: hints for name, hints in entries.items() for target in path_map.get(name, [name])}
+        remapped: dict[str, Any] = {}
+        sources: dict[str, str] = {}
+        for name, hints in entries.items():
+            for target in path_map.get(name, [name]):
+                if target in remapped:
+                    raise ValueError(
+                        f"Z-Image transformer quantization hints {sources[target]!r} and {name!r} both map to "
+                        f"{target!r}; refusing to overwrite a layer hint."
+                    )
+                remapped[target] = hints
+                sources[target] = name
+        return remapped
 
     def payloads(popped: dict[str, NVFP4Payload]) -> dict[str, NVFP4Payload]:
         remapped = _remap_nvfp4_payloads(popped) if native else popped
@@ -219,29 +256,38 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
     ``sd`` are consumed: each is removed once split, so callers must use the returned dict.
     """
     new_sd: dict[str, Any] = {}
+    sources: dict[str, str] = {}
+
+    def emit(target: Any, value: Any, source: str) -> None:
+        if _is_z_image_transformer_key(target):
+            if target in sources:
+                raise ValueError(
+                    f"Z-Image transformer source keys {sources[target]!r} and {source!r} both map to "
+                    f"{target!r} during native key conversion; refusing to overwrite a weight or side channel."
+                )
+            sources[target] = source
+        new_sd[target] = value
 
     for key in list(sd):
         value = sd[key]
         if not isinstance(key, str):
-            new_sd[key] = value
+            emit(key, value, repr(key))
             continue
 
         if key in ("x_pad_token", "cap_pad_token"):
-            new_sd[key] = _pad_token_row(key, value)
+            emit(key, _pad_token_row(key, value), key)
             continue
 
         # Handle x_embedder -> all_x_embedder.2-1
         if key.startswith("x_embedder."):
-            suffix = key[len("x_embedder.") :]
-            new_key = f"all_x_embedder.2-1.{suffix}"
-            new_sd[new_key] = value
+            (new_key,) = _z_image_source_targets(key)
+            emit(new_key, value, key)
             continue
 
         # Handle final_layer -> all_final_layer.2-1
         if key.startswith("final_layer."):
-            suffix = key[len("final_layer.") :]
-            new_key = f"all_final_layer.2-1.{suffix}"
-            new_sd[new_key] = value
+            (new_key,) = _z_image_source_targets(key)
+            emit(new_key, value, key)
             continue
 
         # Skip norm_final keys - the diffusers model uses LayerNorm with elementwise_affine=False
@@ -251,9 +297,8 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
 
         # Handle fused QKV weights - need to split
         if ".attention.qkv." in key:
-            # Get the layer prefix and suffix
-            prefix = key.rsplit(".attention.qkv.", 1)[0]
-            suffix = key.rsplit(".attention.qkv.", 1)[1]  # "weight" or "bias"
+            # Get the side-channel or data suffix to decide whether it follows the split.
+            suffix = key.rsplit(".attention.qkv.", 1)[1]
 
             if suffix not in ("weight", "bias"):
                 # Quantization side-channel for the fused weight. It has to travel with the split,
@@ -264,31 +309,117 @@ def _convert_z_image_gguf_to_diffusers(sd: dict[str, Any]) -> dict[str, Any]:
                 # without it `extract_int8_convrot_markers` would find no marker for the split
                 # weights and reject the checkpoint as having orphaned int8 tensors.
                 if suffix in QKV_SPLIT_SIDECHANNEL_SUFFIXES:
-                    for name, part in zip(("to_q", "to_k", "to_v"), split_qkv_sidechannel(key, value), strict=True):
-                        new_sd[f"{prefix}.attention.{name}.{suffix}"] = part
+                    for target, part in zip(
+                        _z_image_source_targets(key), split_qkv_sidechannel(key, value), strict=True
+                    ):
+                        emit(target, part, key)
                     continue
-                new_sd[key] = value
+                emit(key, value, key)
                 continue
 
             # Split the fused QKV tensor into Q, K, V, and drop the fused weight from `sd` so only one
             # layer's packed copy exists at a time.
-            for name, part in zip(("to_q", "to_k", "to_v"), _split_qkv_rows(key, value), strict=True):
-                new_sd[f"{prefix}.attention.{name}.{suffix}"] = part
+            for target, part in zip(_z_image_source_targets(key), _split_qkv_rows(key, value), strict=True):
+                emit(target, part, key)
             del sd[key]
             continue
 
         # Handle attention key renaming
         if ".attention." in key:
-            new_key = key.replace(".q_norm.", ".norm_q.")
-            new_key = new_key.replace(".k_norm.", ".norm_k.")
-            new_key = new_key.replace(".attention.out.", ".attention.to_out.0.")
-            new_sd[new_key] = value
+            (new_key,) = _z_image_source_targets(key)
+            emit(new_key, value, key)
             continue
 
         # For all other keys, just copy as-is
-        new_sd[key] = value
+        emit(key, value, key)
 
     return new_sd
+
+
+def _select_z_image_transformer_weights(names: dict[str, str]) -> dict[str, str]:
+    """Select transformer tensors after removing supported wrappers from each source key."""
+    selected: dict[str, str] = {}
+
+    for source_key, raw_key in names.items():
+        if not isinstance(source_key, str):
+            continue
+        _normalize_z_image_source_key(source_key, raw_key, selected)
+
+    return selected
+
+
+def _normalize_z_image_source_key(source_key: str, raw_key: str, seen_transformer_keys: dict[str, str]) -> str:
+    """Normalize one source key and reject nested wrappers or duplicate transformer tensor names."""
+    depth = 0
+    offset = 0
+    while True:
+        prefix = next(
+            (candidate for candidate in COMFYUI_KEY_PREFIXES if source_key.startswith(candidate, offset)),
+            None,
+        )
+        if prefix is None:
+            break
+        depth += 1
+        offset += len(prefix)
+    unwrapped_key = source_key[offset:]
+    if depth > 1 and _is_z_image_transformer_key(unwrapped_key):
+        raise ValueError(
+            f"Z-Image transformer tensor {raw_key!r} has {depth} nested ComfyUI wrappers before "
+            f"{unwrapped_key!r}; only one wrapper is supported."
+        )
+    normalized_key = unwrapped_key if depth <= 1 else source_key
+    if _is_z_image_transformer_key(normalized_key):
+        previous_source = seen_transformer_keys.get(normalized_key)
+        if previous_source is not None:
+            raise ValueError(
+                f"Z-Image transformer source keys {previous_source!r} and {raw_key!r} both normalize to "
+                f"{normalized_key!r}; refusing to overwrite a selected tensor."
+            )
+        seen_transformer_keys[normalized_key] = raw_key
+    return normalized_key
+
+
+def _strip_z_image_checkpoint_prefix(sd: dict[str, Any]) -> dict[str, Any]:
+    """Strip per-key source wrappers after rejecting selected transformer aliases that would collapse together."""
+    normalized: dict[Any, Any] = {}
+    seen_transformer_keys: dict[str, str] = {}
+    changed = False
+    for source_key, value in sd.items():
+        if isinstance(source_key, str):
+            normalized_key = _normalize_z_image_source_key(source_key, source_key, seen_transformer_keys)
+            changed = changed or normalized_key != source_key
+        else:
+            normalized_key = source_key
+        normalized[normalized_key] = value
+    if not changed:
+        return sd
+    sd.clear()
+    sd.update(normalized)
+    return sd
+
+
+def _build_z_image_transformer() -> torch.nn.Module:
+    """Build the checkpoint loader's architecture on meta tensors."""
+    from diffusers import ZImageTransformer2DModel
+
+    with accelerate.init_empty_weights():
+        return ZImageTransformer2DModel(
+            all_patch_size=(2,),
+            all_f_patch_size=(1,),
+            in_channels=16,
+            dim=3840,
+            n_layers=30,
+            n_refiner_layers=2,
+            n_heads=30,
+            n_kv_heads=30,
+            norm_eps=1e-05,
+            qk_norm=True,
+            cap_feat_dim=2560,
+            rope_theta=256.0,
+            t_scale=1000.0,
+            axes_dims=[32, 48, 48],
+            axes_lens=[1024, 512, 512],
+        )
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.ZImage, type=ModelType.Main, format=ModelFormat.Diffusers)
@@ -465,8 +596,6 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
 
     def _load_sdnq_transformer(self, transformer_path: Path, compute_dtype: torch.dtype) -> AnyModel:
         """Load SDNQ-quantized transformer from folder."""
-        from diffusers import ZImageTransformer2DModel
-
         from invokeai.backend.quantization.sdnq.loaders import sdnq_sd_loader
         from invokeai.backend.util.logging import InvokeAILogger
 
@@ -481,25 +610,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
         if needs_conversion:
             sd = _convert_z_image_gguf_to_diffusers(sd)
 
-        # Create an empty model with the default Z-Image config
-        with accelerate.init_empty_weights():
-            model = ZImageTransformer2DModel(
-                all_patch_size=(2,),
-                all_f_patch_size=(1,),
-                in_channels=16,
-                dim=3840,
-                n_layers=30,
-                n_refiner_layers=2,
-                n_heads=30,
-                n_kv_heads=30,
-                norm_eps=1e-05,
-                qk_norm=True,
-                cap_feat_dim=2560,
-                rope_theta=256.0,
-                t_scale=1000.0,
-                axes_dims=[32, 48, 48],
-                axes_lens=[1024, 512, 512],
-            )
+        model = _build_z_image_transformer()
 
         load_state_dict_ignoring_extras(model, sd, source="Z-Image transformer", assign=True)
         return model
@@ -533,8 +644,6 @@ class ZImageCheckpointModel(ModelLoader):
         self,
         config: AnyModelConfig,
     ) -> AnyModel:
-        from diffusers import ZImageTransformer2DModel
-
         if not isinstance(config, Main_Checkpoint_ZImage_Config):
             raise TypeError(
                 f"Expected Main_Checkpoint_ZImage_Config, got {type(config).__name__}. "
@@ -548,66 +657,44 @@ class ZImageCheckpointModel(ModelLoader):
         keep_fp8, model_dtype = decision.keep_checkpoint_fp8, decision.dtype
 
         # Create an empty model first so the reader can validate candidate weights against its modules.
-        with accelerate.init_empty_weights():
-            model = ZImageTransformer2DModel(
-                all_patch_size=(2,),
-                all_f_patch_size=(1,),
-                in_channels=16,
-                dim=3840,
-                n_layers=30,
-                n_refiner_layers=2,
-                n_heads=30,
-                n_kv_heads=30,
-                norm_eps=1e-05,
-                qk_norm=True,
-                cap_feat_dim=2560,
-                rope_theta=256.0,
-                t_scale=1000.0,
-                axes_dims=[32, 48, 48],
-                axes_lens=[1024, 512, 512],
-            )
-
-        def select_dense(names: dict[str, str]) -> dict[str, str]:
-            normalized = CheckpointPrefix.detect(names).strip(names)
-            # Native Z-Image x/final embeddings are renamed by the converter into the transformer key space.
-            return {
-                key: raw
-                for key, raw in normalized.items()
-                if key.startswith(_Z_IMAGE_PREFIXES)
-                or key in _Z_IMAGE_EXACT
-                or key.startswith(("x_embedder.", "final_layer."))
-            }
+        model = _build_z_image_transformer()
 
         dense_payloads = {}
+        generated_fp8 = frozenset()
+        generated_int8 = 0
         dense_read = None
-        if decision.nvfp4_storage:
-            from invokeai.backend.quantization.dense_nvfp4 import read_dense_nvfp4
+        if decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage:
+            from invokeai.backend.quantization.dense_weights import read_dense_weights
 
             dense_conversion = _z_image_conversion()
-            dense_read = read_dense_nvfp4(
+            dense_read = read_dense_weights(
                 model_path,
                 model,
                 model_dtype,
+                storage=decision.weight_storage,
                 device=decision.device,
-                targets=frozenset({"attention", "feed_forward"}),
+                targets=Z_IMAGE_DENSE_TARGETS,
                 skip_patterns=_model_declared_skip_patterns(model),
                 reserve=self._ram_cache.memory_manager.admit_construction,
-                select=select_dense,
+                select=_select_z_image_transformer_weights,
                 convert=dense_conversion.state_dict,
             )
 
         if dense_read is None:
-            if decision.nvfp4_storage:
+            if decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage:
                 self._admit_cold_load(config, model_path, SubModelType.Transformer)
-            # The normal reader keeps its established full-file behavior for mixed or unsupported checkpoints.
+            # Preserve the shared reader's in-place dict lifecycle for single-file recovery.
             sd = load_safetensors_checkpoint(model_path)
-            sd = CheckpointPrefix.detect(sd).strip(sd)
+            sd = _strip_z_image_checkpoint_prefix(sd)
             header_hints = strip_layer_path_prefix(
                 parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
             )
             conversion = _z_image_conversion()
         else:
-            sd, dense_payloads = dense_read
+            sd = dense_read.state_dict
+            dense_payloads = dense_read.nvfp4_payloads
+            generated_fp8 = dense_read.generated_fp8
+            generated_int8 = sum(key.endswith(".comfy_quant") for key in dense_read.state_dict)
             header_hints = {}
             conversion = None
             source_tensors_mapped = False
@@ -624,6 +711,11 @@ class ZImageCheckpointModel(ModelLoader):
             convert=conversion,
             reserve=self._ram_cache.memory_manager.admit_construction,
         )
+        # Keep the source schemes before install consumes its side channels. The legacy cast is a
+        # remainder policy, so protected-only or force-folded INT8/FP8 still governs its dense layers.
+        legacy_fp8_remainder_blockers = (
+            checkpoint.legacy_fp8_remainder_blockers(consumed_by=model) if decision.layerwise_storage else ()
+        )
         checkpoint.nvfp4_payloads.update(dense_payloads)
 
         # Honor the model's own precision-sensitive list on every path below. Z-Image declares
@@ -637,6 +729,8 @@ class ZImageCheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
+            dense=decision.weight_storage == "dense",
+            generated_fp8=generated_fp8,
             reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=lambda state_dict: load_state_dict_ignoring_extras(
@@ -647,18 +741,32 @@ class ZImageCheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
+            decoded = installed.int8_marked - len(installed.int8_layers)
+            source_description = (
+                f"generated {generated_int8} dense layer(s) as rotated int8_tensorwise"
+                if generated_int8
+                else "int8_tensorwise checkpoint"
+            )
+            compute_description = (
+                "int8_compute enabled; eligible retained int8 layers can use native kernels, with unsupported calls "
+                "dequantizing per forward"
+                if is_int8_compute_enabled()
+                else "int8_compute disabled; retained int8 layers dequantize per forward"
+            )
             # What did not stay int8 was widened to the compute dtype, which explains a resident size twice what
             # the file suggests.
             self._logger.info(
                 f"Z-Image: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                f"({source_description}; {compute_description}); decoded {decoded} to {model_dtype} "
+                f"({'Dense storage' if decision.weight_storage == 'dense' else 'protected module paths'})."
             )
         if installed.nvfp4_marked:
             decoded = installed.nvfp4_marked - installed.nvfp4_packed
             self._logger.info(
                 f"Z-Image: kept {installed.nvfp4_packed} nvfp4 layer(s) packed"
                 + (
-                    f" and decoded {decoded} to {model_dtype} (precision-sensitive or not a Linear)."
+                    f" and decoded {decoded} to {model_dtype} "
+                    f"({'Dense storage' if decision.weight_storage == 'dense' else 'precision-sensitive or not a Linear'})."
                     if decoded
                     else "."
                 )
@@ -666,9 +774,16 @@ class ZImageCheckpointModel(ModelLoader):
 
         fp8_layers = installed.fp8_layers
         if fp8_layers:
+            generated_count = len(generated_fp8)
+            published_count = installed.fp8_attached - generated_count
+            retained_descriptions = []
+            if generated_count:
+                retained_descriptions.append(f"{generated_count} generated from dense weights")
+            if published_count:
+                retained_descriptions.append(f"{published_count} published from checkpoint")
             self._logger.info(
-                f"Z-Image: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
-                f"{self._fp8_kept_reason()})"
+                f"Z-Image: retained scaled FP8 weights ({', '.join(retained_descriptions)}); "
+                f"storage policy: {self._fp8_kept_reason()}."
             )
             marked = sum(1 for layer in fp8_layers.values() if layer.full_precision_matmul)
             if marked and full_precision_hints_respected():
@@ -689,7 +804,21 @@ class ZImageCheckpointModel(ModelLoader):
         # own (and says so in the log). For fp8 its hooks would restore the compute dtype before every forward,
         # which disables the fp8 matmul where there is one and drops the `weight_scale` where there is not -- and
         # saves no VRAM either way. An nvfp4 build is cast: its dense layers go to fp8, its nvfp4 buffers stay.
-        model = self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
+        if (
+            legacy_fp8_remainder_blockers
+            and decision.layerwise_storage
+            and not generated_fp8
+            and not installed.int8_layers
+            and not installed.fp8_layers
+            and not installed.fp8_kept
+        ):
+            schemes = ", ".join(legacy_fp8_remainder_blockers)
+            self._logger.info(
+                f"Z-Image: FP8 storage skipped for the dense remainder of a {schemes} checkpoint; "
+                "the checkpoint's remaining weights stay at their shipped precision."
+            )
+        elif not generated_fp8:
+            model = self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
         return model
 
 
@@ -734,7 +863,7 @@ class ZImageGGUFCheckpointModel(ModelLoader):
 
         # Some Z-Image GGUF models have keys prefixed with "diffusion_model." or
         # "model.diffusion_model." (ComfyUI-style format). Check if we need to strip this prefix.
-        sd = CheckpointPrefix.detect(sd).strip(sd)
+        sd = _strip_z_image_checkpoint_prefix(sd)
 
         # Convert GGUF format keys to diffusers format
         sd = _convert_z_image_gguf_to_diffusers(sd)
@@ -857,7 +986,7 @@ class ZImageSDNQCheckpointModel(ModelLoader):
 
         # Some Z-Image SDNQ models may have keys prefixed with "diffusion_model." or
         # "model.diffusion_model." (ComfyUI-style format). Check if we need to strip this prefix.
-        sd = CheckpointPrefix.detect(sd).strip(sd)
+        sd = _strip_z_image_checkpoint_prefix(sd)
 
         # Check if conversion is needed (original format vs diffusers format)
         needs_conversion = any(k.startswith("x_embedder.") for k in sd.keys() if isinstance(k, str))
@@ -1277,11 +1406,17 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
             skip_patterns=_model_declared_skip_patterns(model),
         )
         if installed.int8_marked:
+            decoded = installed.int8_marked - len(installed.int8_layers)
             logger.info(
-                f"Kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (dequantized per forward)"
+                f"Kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
+                f"(retained layers dequantize per forward); decoded {decoded} to {model_dtype} on protected module paths."
             )
         if installed.nvfp4_marked:
-            logger.info(f"Kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed.")
+            decoded = installed.nvfp4_marked - installed.nvfp4_packed
+            logger.info(
+                f"Kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed; "
+                f"decoded {decoded} to {model_dtype} on protected module paths."
+            )
 
         # Storage only, as for T5: the fp8 matmul quantizes the activations too, and one encoder pass per prompt gains
         # nothing from it while outliers in the activations cost conditioning accuracy. Raw fp8 weights included.

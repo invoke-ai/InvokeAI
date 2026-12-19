@@ -31,6 +31,7 @@ from invokeai.app.services.model_install.model_install_common import (
 )
 from invokeai.app.services.model_records import ModelRecordChanges
 from invokeai.app.util import no_replace
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE_VALUES, MainModelDefaultSettings
 from invokeai.backend.util.logging import InvokeAILogger
 
 SOURCE = "https://example.com/weights.safetensors"
@@ -217,6 +218,41 @@ def test_persisted_state_round_trips_through_startup_recovery(ledger: InstallSta
     assert entry.access_token == "token"
     assert entry.config_in["name"] == "my model"
     assert entry.files == list(resume_files.values())
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        pytest.param("omitted", id="omitted"),
+        pytest.param(None, id="explicit-null"),
+        *(pytest.param(value) for value in WEIGHT_STORAGE_VALUES),
+    ],
+)
+def test_weight_storage_presence_round_trips_through_startup_recovery(
+    ledger: InstallStagingLedger, selector: str | None
+) -> None:
+    staging = ledger.create_staging(SOURCE)
+    settings = MainModelDefaultSettings(
+        fp8_storage=True,
+        **({} if selector == "omitted" else {"weight_storage": selector}),
+    )
+    _persist(staging, InstallStatus.PAUSED, config_in=ModelRecordChanges(default_settings=settings))
+
+    marker = _read_marker(staging.tmpdir)
+    assert marker is not None
+    serialized_settings = marker["config_in"]["default_settings"]
+    if selector == "omitted":
+        assert "weight_storage" not in serialized_settings
+    else:
+        assert serialized_settings["weight_storage"] == selector
+
+    [entry] = ledger.recoverable_installs()
+    recovered = ModelRecordChanges(**(entry.config_in or {}))
+    assert isinstance(recovered.default_settings, MainModelDefaultSettings)
+    assert ("weight_storage" in recovered.default_settings.model_fields_set) is (selector != "omitted")
+    if selector != "omitted":
+        assert recovered.default_settings.weight_storage == selector
+    assert recovered.default_settings.fp8_storage is True
 
 
 def test_a_failed_marker_write_keeps_the_previous_marker(

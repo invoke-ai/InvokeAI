@@ -8,6 +8,7 @@ reaches the module.
 
 import dataclasses
 import json
+from unittest.mock import MagicMock
 
 import diffusers
 import pytest
@@ -19,10 +20,12 @@ from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_C
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
+from invokeai.backend.model_manager.taxonomy import ZImageVariantType
 from invokeai.backend.quantization import fp8_scaled
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
-from tests.fixtures.loader_seams import Seam, assert_fp8_storage_declined, logged_info, prepare
+from invokeai.backend.util.devices import TorchDevice
+from tests.fixtures.loader_seams import Seam, admission_cache, assert_fp8_storage_declined, logged_info, prepare
 from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     nvfp4_codes,
@@ -72,7 +75,8 @@ def _driver(monkeypatch, tmp_path, state_dict: dict, model_class=None, seam: Sea
     return prepare(seam, monkeypatch, state_dict=state_dict, geometry=geometry), config
 
 
-def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("int8_compute_enabled", [False, True])
+def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_path, int8_compute_enabled) -> None:
     torch.manual_seed(0)
     original = torch.randn(4, CONVROT_GROUP_SIZE)
     quantized, scale, _restored = quantize_convrot(original)
@@ -82,12 +86,25 @@ def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_
         "layers.0.proj.comfy_quant": comfy_quant_marker(MARKER),
     }
     run, config = _driver(monkeypatch, tmp_path, state_dict)
+    monkeypatch.setattr(z_image, "is_int8_compute_enabled", lambda: int8_compute_enabled)
 
     model = run.load(config)
 
     # Resident, not decoded: that is what keeps a 5.8 GB checkpoint at 5.8 GB.
     assert isinstance(model.layers[0].proj, Int8ConvrotLinear)
     assert model.layers[0].proj.weight.dtype is torch.int8
+    logs = logged_info(run.loader._logger)
+    compute_message = (
+        "int8_compute enabled; eligible retained int8 layers can use native kernels"
+        if int8_compute_enabled
+        else "int8_compute disabled; retained int8 layers dequantize per forward"
+    )
+    assert any(
+        "Z-Image: kept 1 of 1 layer(s) in int8 (int8_tensorwise checkpoint; " in line
+        and compute_message in line
+        and "decoded 0 to torch.float32" in line
+        for line in logs
+    )
 
     dequantized = model.layers[0].proj._dequantized_weight(torch.device("cpu"), torch.float32).flatten()
     assert torch.corrcoef(torch.stack([dequantized, original.flatten()]))[0, 1] > 0.999
@@ -361,7 +378,11 @@ def test_a_scaled_fp8_checkpoint_stays_packed_when_storage_is_on(monkeypatch, tm
     torch.manual_seed(3)
     original = torch.randn(4, CONVROT_GROUP_SIZE)
     fp8 = quantize_scaled_fp8(original)
-    state_dict = {"layers.0.proj.weight": fp8.codes, "layers.0.proj.weight_scale": fp8.scale}
+    # A distinct scale from another supported wrapper is valid beside the wrapped weight.
+    state_dict = {
+        "model.diffusion_model.layers.0.proj.weight": fp8.codes,
+        "diffusion_model.layers.0.proj.weight_scale": fp8.scale,
+    }
 
     run, driver_config = _driver(monkeypatch, tmp_path, state_dict)
     config = Main_Checkpoint_ZImage_Config.model_construct(
@@ -432,6 +453,9 @@ def test_a_bundled_encoder_s_unmarked_int8_weight_does_not_refuse_the_transforme
     state_dict = {
         "layers.0.proj.weight": weight,
         "text_encoders.qwen3.layers.0.mlp.up_proj.weight": torch.ones(8, 8, dtype=torch.int8),
+        "diffusion_model.model.diffusion_model.text_encoders.qwen3.layers.0.mlp.up_proj.weight": torch.ones(
+            8, 8, dtype=torch.int8
+        ),
     }
     run, config = _driver(monkeypatch, tmp_path, state_dict)
 
@@ -458,6 +482,112 @@ def test_a_comfyui_prefixed_checkpoint_loads_the_same_as_a_bare_one(monkeypatch,
     assert set(from_prefixed) == set(from_bare)
     for key, value in from_bare.items():
         assert torch.equal(from_prefixed[key], value), key
+
+
+@pytest.mark.parametrize("wrapped_dtype", [torch.float16, torch.float8_e4m3fn], ids=["fp16", "mixed-fp8"])
+@pytest.mark.parametrize("alias_prefix", ["", "diffusion_model."], ids=["bare-alias", "alternate-wrapper"])
+@pytest.mark.parametrize("wrapped_first", [False, True], ids=["bare-first", "wrapped-first"])
+def test_wrapped_and_bare_transformer_aliases_are_refused_before_read(
+    monkeypatch, tmp_path, wrapped_dtype, alias_prefix, wrapped_first
+) -> None:
+    bare_key = "layers.0.attention.to_q.weight"
+    wrapped_key = f"model.diffusion_model.{bare_key}"
+    alias_key = f"{alias_prefix}{bare_key}"
+    wrapped_weight = torch.ones((4, CONVROT_GROUP_SIZE), dtype=torch.bfloat16)
+    alias_weight = torch.full((4, CONVROT_GROUP_SIZE), 3, dtype=wrapped_dtype)
+    entries = [(wrapped_key, wrapped_weight), (alias_key, alias_weight)]
+    if wrapped_dtype is torch.float8_e4m3fn:
+        entries.append((f"{alias_prefix}{bare_key.removesuffix('.weight')}.weight_scale", torch.tensor(0.5)))
+    if not wrapped_first:
+        entries.reverse()
+
+    run, config = _driver(monkeypatch, tmp_path, dict(entries))
+
+    with pytest.raises(ValueError, match="both normalize to") as error:
+        run.load(config)
+
+    assert wrapped_key in str(error.value)
+    assert alias_key in str(error.value)
+
+
+@pytest.mark.parametrize("collision_suffix", ["weight", "weight_scale"], ids=["weight", "fp8-sidechannel"])
+@pytest.mark.parametrize(
+    "nested_prefix",
+    [
+        "diffusion_model.model.diffusion_model.",
+        "model.diffusion_model.diffusion_model.model.diffusion_model.",
+    ],
+    ids=["two-wrappers", "three-wrappers"],
+)
+def test_nested_transformer_wrappers_are_refused_from_real_safetensors(
+    monkeypatch, tmp_path, collision_suffix: str, nested_prefix: str
+) -> None:
+    checkpoint = tmp_path / "z_image_nested_wrapper_collision.safetensors"
+    layer = "layers.0.proj"
+    nested_layer = f"{nested_prefix}{layer}"
+    if collision_suffix == "weight":
+        state_dict = {
+            f"{layer}.weight": torch.ones((4, CONVROT_GROUP_SIZE), dtype=torch.bfloat16),
+            f"{nested_layer}.weight": torch.full((4, CONVROT_GROUP_SIZE), 3, dtype=torch.float16),
+        }
+    else:
+        state_dict = {
+            f"{layer}.weight": torch.ones((4, CONVROT_GROUP_SIZE), dtype=torch.float8_e4m3fn),
+            f"{layer}.weight_scale": torch.tensor(0.5),
+            f"{nested_layer}.weight_scale": torch.tensor(0.75),
+        }
+    save_file(state_dict, checkpoint)
+
+    monkeypatch.setattr(diffusers, "ZImageTransformer2DModel", _TinyZImage, raising=False)
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", staticmethod(lambda: torch.device("cpu")))
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
+
+    loader = object.__new__(ZImageCheckpointModel)
+    loader._ram_cache = admission_cache()
+    loader._logger = MagicMock()
+    loader._torch_device = torch.device("cpu")
+    loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
+    config = Main_Checkpoint_ZImage_Config.model_construct(
+        path=str(checkpoint), name="z-image", variant=ZImageVariantType.Turbo
+    )
+
+    with pytest.raises(ValueError, match="nested ComfyUI wrappers") as error:
+        loader._load_from_singlefile(config)
+
+    assert f"{nested_layer}.{collision_suffix}" in str(error.value)
+
+
+@pytest.mark.parametrize("collision", ["attention-out", "x-embedder", "fused-qkv", "fused-qkv-scale"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["first-order", "reverse-order"])
+def test_native_and_diffusers_key_aliases_are_refused_before_conversion_overwrites(collision, reverse) -> None:
+    match collision:
+        case "attention-out":
+            entries = [
+                ("layers.0.attention.out.weight", torch.ones((2, 2))),
+                ("layers.0.attention.to_out.0.weight", torch.ones((2, 2))),
+            ]
+        case "x-embedder":
+            entries = [
+                ("x_embedder.weight", torch.ones((4, 4))),
+                ("all_x_embedder.2-1.weight", torch.ones((4, 4))),
+            ]
+        case "fused-qkv":
+            entries = [
+                ("layers.0.attention.qkv.weight", torch.ones((3, 4))),
+                ("layers.0.attention.to_q.weight", torch.ones((1, 4))),
+            ]
+        case "fused-qkv-scale":
+            entries = [
+                ("layers.0.attention.qkv.weight_scale", torch.ones((3, 1))),
+                ("layers.0.attention.to_q.weight_scale", torch.ones((1, 1))),
+            ]
+        case _:
+            raise AssertionError(collision)
+    if reverse:
+        entries.reverse()
+
+    with pytest.raises(ValueError, match="both map to"):
+        z_image._convert_z_image_gguf_to_diffusers(dict(entries))
 
 
 def test_an_nvfp4_layer_missing_its_global_scale_is_refused_before_the_cache_is_evicted(monkeypatch, tmp_path) -> None:

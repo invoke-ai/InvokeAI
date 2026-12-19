@@ -18,6 +18,11 @@ full-precision one.
 **quantized with convrot**: each layer's `comfy_quant` marker says `"convrot": true`, as in the published builds. Each
 layer then rotates and quantizes its input to int8 per token and multiplies int8 by int8.
 
+This switch defaults to `false` and does not change the model's [Weight Storage](/configuration/optimization/fp8-storage/)
+choice. Only the listed RTX 4090 cases have timing and quality measurements here. Other devices, builds and int8 model
+families are not comprehensively measured. LoRAs remain in the compute dtype, and per-token activation scaling keeps
+one token's scale independent of other batch items.
+
 <BenchmarkChart title="Denoising time on an RTX 4090, BF16, int8 convrot builds fully in VRAM" setting="int8_compute">
   <BenchmarkRow label="Z-Image Turbo, 8 steps, 1024²" before={5.04} after={2.93} />
   <BenchmarkRow label="Z-Image Turbo, 8 steps, 1536²" before={12.78} after={8.95} />

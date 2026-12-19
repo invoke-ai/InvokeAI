@@ -6,6 +6,8 @@ from unittest import mock
 
 import pytest
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
+from torch.utils._pytree import tree_flatten
 
 from invokeai.backend.quantization import fp8_scaled
 from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
@@ -18,6 +20,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     count_fp8_weights,
     decode_mx_block_scales,
     dequantize_fp8_scaled,
+    dequantize_generated_fp8_weight,
     dequantize_weight,
     detach_layer_sidechannel,
     device_supports_fp8_matmul,
@@ -55,6 +58,25 @@ cuda_fp8 = pytest.mark.skipif(
 )
 
 
+class _NoFullSizedInputCopy(TorchDispatchMode):
+    def __init__(self, input: torch.Tensor):
+        self.input = input
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        output = func(*args, **(kwargs or {}))
+        for tensor in tree_flatten(output)[0]:
+            if (
+                isinstance(tensor, torch.Tensor)
+                and tensor is not self.input
+                and tensor.data_ptr() != self.input.data_ptr()
+                and tensor.dtype in (self.input.dtype, torch.float32)
+                and tensor.numel() == self.input.numel()
+                and tensor.is_contiguous()
+            ):
+                raise AssertionError(f"{func} materialized the full strided input")
+        return output
+
+
 def _fp8_weight(out_f: int, in_f: int, per_channel: bool = False):
     w = torch.randn(out_f, in_f, dtype=torch.bfloat16) * 0.02
     if per_channel:
@@ -64,6 +86,20 @@ def _fp8_weight(out_f: int, in_f: int, per_channel: bool = False):
         scale = (w.abs().amax() / torch.finfo(FP8_DTYPE).max).float().clamp(min=1e-12)
         q = (w / scale).to(FP8_DTYPE)
     return q, scale
+
+
+def _generated_fp8_model(weight: torch.Tensor, scale: torch.Tensor, *, device_autocasting: bool = False):
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+        apply_custom_layers_to_model,
+    )
+
+    linear = torch.nn.Linear(weight.shape[1], weight.shape[0], bias=False)
+    linear.weight = torch.nn.Parameter(weight.clone(), requires_grad=False)
+    linear.register_buffer("weight_scale", scale.clone(), persistent=False)
+    linear._fp8_generated = True
+    model = torch.nn.Sequential(linear)
+    apply_custom_layers_to_model(model, device_autocasting_enabled=device_autocasting)
+    return model
 
 
 class TestExtract:
@@ -331,6 +367,146 @@ class TestInputScale:
         dynamic = scaled_mm_linear(x, q, scale, None, input_scale=None)
         unscaled = scaled_mm_linear(x, q, scale, None, input_scale=torch.tensor(1.0, device="cuda"))
         assert err(dynamic) < err(unscaled) / 2, f"dynamic={err(dynamic):.4f} unscaled={err(unscaled):.4f}"
+
+
+class TestFp8ActivationNormalization:
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["fp16", "bf16"])
+    @pytest.mark.parametrize("magnitude", [0.0, 1e-6, 1e-5, 1.4e-5, 1e-3, 0.027, 1.0, 65504.0])
+    def test_dynamic_codes_and_scale_match_independent_reference(self, dtype: torch.dtype, magnitude: float):
+        x = torch.tensor([[-magnitude, magnitude]], dtype=dtype)
+        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+            codes, scale = fp8_scaled._fp8_activation_codes(x, None)
+
+        values = [float(value) for value in x.flatten()]
+        peak = max(abs(value) for value in values)
+        expected_scale_value = max(peak, 1e-12) / float(torch.finfo(FP8_DTYPE).max)
+        expected_scale = torch.tensor([[expected_scale_value]], dtype=torch.float32)
+        expected_codes = (
+            torch.tensor(values, dtype=torch.float32)
+            .div(expected_scale_value)
+            .clamp(-448, 448)
+            .to(FP8_DTYPE)
+            .reshape_as(x)
+        )
+
+        torch.testing.assert_close(scale, expected_scale, rtol=1e-7, atol=0)
+        assert torch.equal(codes.view(torch.uint8), expected_codes.view(torch.uint8))
+        assert torch.isfinite(codes.float()).all()
+
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["fp16", "bf16"])
+    def test_calibrated_division_stays_fp32_for_tiny_positive_scale(self, dtype: torch.dtype):
+        x = torch.tensor([[-1e-6, 1e-6, -1.4e-5, 1.4e-5]], dtype=dtype)
+        calibrated_scale = torch.tensor(1e-8, dtype=torch.float32)  # Underflows if cast to fp16 first.
+        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+            codes, scale = fp8_scaled._fp8_activation_codes(x, calibrated_scale)
+
+        expected_codes = (x.float() / calibrated_scale).clamp(-448, 448).to(FP8_DTYPE)
+        torch.testing.assert_close(scale, calibrated_scale.reshape(1, 1), rtol=0, atol=0)
+        assert torch.equal(codes.view(torch.uint8), expected_codes.view(torch.uint8))
+        assert torch.isfinite(codes.float()).all()
+        assert codes[0, 0] != 0
+
+    @pytest.mark.parametrize("calibrated", [False, True], ids=["dynamic", "calibrated"])
+    def test_strided_activations_are_chunked_without_full_sized_copy(self, calibrated: bool, monkeypatch):
+        monkeypatch.setattr(fp8_scaled, "_FP8_ACTIVATION_CHUNK_ELEMENTS", 1 << 18)
+        storage = torch.full((4096, 1040), 0.125, dtype=torch.float16)
+        x = storage[:, :1024]
+        x[-1, -1] = -2.0  # Put the global peak in the final row chunk.
+        input_scale = torch.tensor(0.25) if calibrated else None
+
+        with _NoFullSizedInputCopy(x):
+            codes, scale = fp8_scaled._fp8_activation_codes(x, input_scale)
+
+        expected_scale_value = 0.25 if calibrated else 2.0 / float(torch.finfo(FP8_DTYPE).max)
+        expected_scale = torch.tensor([[expected_scale_value]], dtype=torch.float32)
+        sample_input = torch.stack((x[0, 0], x[-1, -1])).float()
+        expected_samples = (sample_input / expected_scale_value).clamp(-448, 448).to(FP8_DTYPE)
+        actual_samples = torch.stack((codes[0, 0], codes[-1, -1]))
+        torch.testing.assert_close(scale, expected_scale, rtol=1e-7, atol=0)
+        assert torch.equal(actual_samples.view(torch.uint8), expected_samples.view(torch.uint8))
+
+    def test_direct_calibrated_scale_one_is_still_applied(self, monkeypatch):
+        observed = {}
+
+        def scaled_mm_spy(activations, weights, activation_scale, weight_scale, out_dtype):
+            observed["activations"] = activations
+            observed["scale"] = activation_scale
+            return torch.zeros((activations.shape[0], weights.shape[1]), dtype=out_dtype)
+
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", scaled_mm_spy)
+        scaled_mm_linear(
+            torch.full((1, 16), 500, dtype=torch.float16),
+            torch.ones((16, 16), dtype=FP8_DTYPE),
+            torch.ones(()),
+            input_scale=torch.tensor(1.0),
+        )
+        assert torch.equal(
+            observed["activations"][0].view(torch.uint8),
+            torch.full((16,), 448, dtype=torch.float32).to(FP8_DTYPE).view(torch.uint8),
+        )
+        torch.testing.assert_close(observed["scale"], torch.ones((1, 1)), rtol=0, atol=0)
+
+    @pytest.mark.parametrize("value", [0.0, -0.5, float("nan"), float("inf")], ids=["zero", "negative", "nan", "inf"])
+    def test_scaled_mm_rejects_invalid_calibrated_scales(self, monkeypatch, value: float):
+        monkeypatch.setattr(
+            fp8_scaled.torch, "_scaled_mm", lambda *args, **kwargs: pytest.fail("invalid scale reached matmul")
+        )
+        with pytest.raises(ValueError, match="positive and finite"):
+            scaled_mm_linear(
+                torch.ones(16, 16, dtype=torch.float16),
+                torch.ones(16, 16, dtype=FP8_DTYPE),
+                torch.tensor(1.0),
+                input_scale=torch.tensor(value),
+            )
+
+    def test_zero_padded_input_adds_bias_once(self, monkeypatch):
+        calls = []
+
+        def scaled_mm_spy(activations, weights, activation_scale, weight_scale, out_dtype):
+            calls.append((activations, activation_scale))
+            return torch.zeros((activations.shape[0], weights.shape[1]), dtype=out_dtype, device=activations.device)
+
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", scaled_mm_spy)
+        x = torch.zeros((3, 16), dtype=torch.float16)
+        bias = torch.arange(16, dtype=torch.float16)
+        output = scaled_mm_linear(x, torch.ones((16, 16), dtype=FP8_DTYPE), torch.ones(()), bias)
+
+        assert len(calls) == 1
+        activations, scale = calls[0]
+        assert activations.shape == (16, 16)
+        assert torch.equal(activations.view(torch.uint8), torch.zeros_like(activations).view(torch.uint8))
+        assert scale.dtype is torch.float32 and torch.isfinite(scale).all()
+        torch.testing.assert_close(output, bias.expand(3, 16), rtol=0, atol=0)
+
+    def test_dynamic_peak_and_code_generation_cross_chunk_boundaries(self, monkeypatch):
+        monkeypatch.setattr(fp8_scaled, "_FP8_ACTIVATION_CHUNK_ELEMENTS", 2)
+        original_float = torch.Tensor.float
+        converted_sizes = []
+
+        def record_chunked_float(tensor, *args, **kwargs):
+            converted_sizes.append(tensor.numel())
+            assert tensor.numel() <= 2
+            return original_float(tensor, *args, **kwargs)
+
+        x = torch.tensor([[1e-3, -0.25, 1.0, -2.0]], dtype=torch.float16)
+        with monkeypatch.context() as patch:
+            patch.setattr(torch.Tensor, "float", record_chunked_float)
+            codes, scale = fp8_scaled._fp8_activation_codes(x, None)
+
+        values = [float(value) for value in x.flatten()]
+        expected_scale_value = max(abs(value) for value in values) / float(torch.finfo(FP8_DTYPE).max)
+        expected_codes = (
+            torch.tensor(values, dtype=torch.float32)
+            .div(expected_scale_value)
+            .clamp(-448, 448)
+            .to(FP8_DTYPE)
+            .reshape_as(x)
+        )
+        torch.testing.assert_close(
+            scale, torch.tensor([[expected_scale_value]], dtype=torch.float32), rtol=1e-7, atol=0
+        )
+        assert torch.equal(codes.view(torch.uint8), expected_codes.view(torch.uint8))
+        assert converted_sizes and max(converted_sizes) <= 2
 
 
 class TestComfyQuantHints:
@@ -661,6 +837,26 @@ class TestScaledMm:
         expected = torch.nn.functional.linear(x, dequantize_weight(q, scale, torch.bfloat16))
         assert ((got.float() - expected.float()).norm() / expected.float().norm()).item() < 0.08
 
+    def test_fp16_tiny_calibrated_scale_with_autocast_padding_and_bias(self):
+        dev = torch.device("cuda")
+        q = torch.ones((16, 16), device=dev, dtype=FP8_DTYPE)
+        weight_scale = torch.ones((), device=dev, dtype=torch.float32)
+        x = torch.full((3, 16), 1e-6, device=dev, dtype=torch.float16)
+        input_scale = torch.tensor(1e-8, device=dev, dtype=torch.float32)
+        bias = torch.full((16,), 0.01, device=dev, dtype=torch.float16)
+
+        with torch.autocast(device_type="cuda", dtype=torch.float16):
+            without_bias = scaled_mm_linear(x, q, weight_scale, input_scale=input_scale)
+            with_bias = scaled_mm_linear(x, q, weight_scale, bias, input_scale=input_scale)
+            zero_with_bias = scaled_mm_linear(torch.zeros_like(x), q, weight_scale, bias)
+
+        expected = torch.nn.functional.linear(x, dequantize_weight(q, weight_scale, torch.float16))
+        assert without_bias.shape == (3, 16)  # Three rows force the matmul's padding path.
+        assert torch.isfinite(without_bias).all()
+        assert ((without_bias.float() - expected.float()).norm() / expected.float().norm()).item() < 0.08
+        torch.testing.assert_close(with_bias - without_bias, bias.expand_as(with_bias), rtol=0.02, atol=2e-6)
+        torch.testing.assert_close(zero_with_bias, bias.expand_as(zero_with_bias), rtol=0, atol=0)
+
 
 class TestCustomLinearIntegration:
     """The fp8 matmul must be opt-in and must degrade to the dequantized path, never raise."""
@@ -688,6 +884,39 @@ class TestCustomLinearIntegration:
         model = torch.nn.Sequential(lin).to(device)
         apply_custom_layers_to_model(model, device_autocasting_enabled=device_autocasting)
         return model
+
+    @pytest.mark.parametrize("value", [0.0, -0.5, float("nan"), float("inf")], ids=["zero", "negative", "nan", "inf"])
+    def test_invalid_manually_built_scale_uses_dynamic_custom_linear_path(self, monkeypatch, value: float):
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import torch_module_autocast
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        linear = torch.nn.Linear(16, 16, bias=False)
+        linear.weight = torch.nn.Parameter(torch.ones((16, 16), dtype=FP8_DTYPE), requires_grad=False)
+        model = torch.nn.Sequential(linear)
+        layer = Fp8ScaledLayer(weight_scale=torch.ones(()), input_scale=torch.tensor(value))
+        assert layer.input_scale is None
+        assert attach_fp8_scales(model, {"0": layer}) == 1
+        torch_module_autocast.apply_custom_layers_to_model(model)
+
+        observed = {}
+
+        def scaled_mm_spy(activations, weights, activation_scale, weight_scale, out_dtype):
+            observed["activations"] = activations
+            observed["scale"] = activation_scale
+            return torch.zeros((activations.shape[0], weights.shape[1]), dtype=out_dtype)
+
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda device: True)
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", scaled_mm_spy)
+        set_fp8_matmul_enabled(True)
+        x = torch.full((3, 16), 1e-6, dtype=torch.float16)
+        output = model(x)
+
+        expected_scale = torch.tensor([[float(x[0, 0]) / float(torch.finfo(FP8_DTYPE).max)]], dtype=torch.float32)
+        expected_codes = torch.full((3, 16), 448, dtype=torch.float32).to(FP8_DTYPE)
+        assert output.shape == (3, 16)
+        assert not hasattr(model[0], "input_scale")
+        torch.testing.assert_close(observed["scale"], expected_scale, rtol=1e-6, atol=0)
+        assert torch.equal(observed["activations"][:3].view(torch.uint8), expected_codes.view(torch.uint8))
 
     @cuda_fp8
     @pytest.mark.parametrize("device_autocasting", [False, True])
@@ -819,6 +1048,353 @@ class TestCustomLinearIntegration:
 
         rel = ((fp8.float() - baseline.float()).norm() / baseline.float().norm()).item()
         assert rel < 0.1, f"fp8 matmul diverges from the dequantized path by {rel:.4f}"
+
+
+class TestGeneratedScaledFp8:
+    @pytest.fixture(autouse=True)
+    def _restore_fp8_overrides(self):
+        yield
+        set_fp8_matmul_enabled(None)
+        set_full_precision_hints_respected(None)
+
+    @staticmethod
+    def _fake_scaled_mm(calls: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.dtype]]):
+        def scaled_mm(activations, weights, activation_scale, weight_scale, out_dtype):
+            calls.append((activations, weights, activation_scale, weight_scale, out_dtype))
+            product = activations.float() @ weights.float()
+            product = product * activation_scale * weight_scale
+            return product.to(out_dtype)
+
+        return scaled_mm
+
+    @pytest.mark.parametrize("device_autocasting", [False, True], ids=["resident", "autocast"])
+    def test_disabled_compute_decodes_generated_weight_in_bounded_fp32_slabs(
+        self, monkeypatch, device_autocasting: bool
+    ):
+        monkeypatch.setattr(fp8_scaled, "_GENERATED_FP8_DECODE_SLAB_ELEMENTS", 64)
+        q = torch.full((16, 16), 448.0).to(FP8_DTYPE)
+        q[0, 1] = -448
+        q[1, 0] = 0
+        scale = torch.tensor(1e-8, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale, device_autocasting=device_autocasting)
+        custom = model[0]
+
+        original_float = torch.Tensor.float
+        converted_sizes: list[int] = []
+
+        def record_float(tensor, *args, **kwargs):
+            converted_sizes.append(tensor.numel())
+            assert tensor.numel() <= 64
+            return original_float(tensor, *args, **kwargs)
+
+        fp16_input = torch.full((1, 16), 1e-6, dtype=torch.float16)
+        with monkeypatch.context() as patch:
+            patch.setattr(torch.Tensor, "float", record_float)
+            decoded_fp16, _ = custom._cast_weight_bias_for_input(fp16_input)
+        expected_fp16 = (q.float() * scale).to(torch.float16)
+        assert torch.equal(decoded_fp16, expected_fp16)
+        assert decoded_fp16[0, 0] != 0  # Casting the scale to fp16 first would underflow it to zero.
+        assert converted_sizes and max(converted_sizes) <= 64
+
+        set_fp8_matmul_enabled(False)
+        x = torch.randn((3, 16), dtype=torch.float32)
+        expected_weight = q.float() * scale
+        expected = torch.nn.functional.linear(x, expected_weight)
+        torch.testing.assert_close(model(x), expected, rtol=0, atol=0)
+        assert custom.weight.dtype is FP8_DTYPE
+        assert custom.weight_scale.dtype is torch.float32
+        assert "0.weight_scale" not in model.state_dict()
+
+    def test_device_only_apply_does_not_recopied_generated_weight_or_scale(self):
+        q = torch.arange(16 * 16, dtype=torch.float32).reshape(16, 16).remainder(448).to(FP8_DTYPE)
+        scale = torch.tensor(0.125, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale)
+
+        class CountToCopy(TorchDispatchMode):
+            def __init__(self):
+                self.count = 0
+
+            def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                if func is torch.ops.aten._to_copy.default:
+                    self.count += 1
+                return func(*args, **(kwargs or {}))
+
+        mode = CountToCopy()
+        with mode:
+            model.to("meta")
+
+        assert mode.count == 2  # One move each for the FP8 parameter and FP32 buffer.
+        assert model[0].weight.device.type == "meta"
+        assert model[0].weight.dtype is FP8_DTYPE
+        assert model[0].weight_scale.device.type == "meta"
+        assert model[0].weight_scale.dtype is torch.float32
+
+    def test_generated_forward_uses_dynamic_fp8_activation_scale(self, monkeypatch):
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        q = torch.full((16, 16), 0.5).to(FP8_DTYPE)
+        q[0, 0] = 448
+        q[1, 1] = -448
+        q[2, 2] = 0
+        weight_scale = torch.tensor(0.002, dtype=torch.float32)
+        model = _generated_fp8_model(q, weight_scale)
+        custom = model[0]
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+        calls = []
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", self._fake_scaled_mm(calls))
+        set_fp8_matmul_enabled(True)
+
+        x = torch.zeros((2, 16), dtype=torch.float16)
+        x[0, :5] = torch.tensor([1e-6, -1e-6, 32.0, -64.0, 1000.0], dtype=torch.float16)
+        x[1, :5] = torch.tensor([0.0, 0.0, 1.0, -1.0, 0.0], dtype=torch.float16)
+        output = model(x)
+
+        activation_scale = x.float().abs().amax().clamp(min=1e-12).div(448).reshape(1, 1)
+        padded_x = torch.nn.functional.pad(x.reshape(-1, x.shape[-1]), (0, 0, 0, 14))
+        expected_codes = (padded_x.float() / activation_scale).clamp(-448, 448).to(FP8_DTYPE)
+        expected = (expected_codes.float() @ q.t().float() * activation_scale * weight_scale.reshape(1, 1))[
+            : x.shape[0]
+        ].to(x.dtype)
+        assert len(calls) == 1
+        activations, weights, seen_activation_scale, seen_weight_scale, out_dtype = calls[0]
+        assert torch.equal(activations.view(torch.uint8), expected_codes.view(torch.uint8))
+        assert torch.equal(weights, q.t())
+        torch.testing.assert_close(seen_activation_scale, activation_scale, rtol=0, atol=0)
+        torch.testing.assert_close(seen_weight_scale, weight_scale.reshape(1, 1), rtol=0, atol=0)
+        assert out_dtype is torch.float16
+        assert not hasattr(custom, "input_scale")
+        torch.testing.assert_close(output, expected, rtol=0, atol=0)
+
+    def test_legacy_layerwise_cast_never_dispatches_native_fp8(self, monkeypatch):
+        from invokeai.backend.model_manager.load.load_default import ModelLoader
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import torch_module_autocast
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        q = torch.full((16, 16), 0.5).to(FP8_DTYPE)
+        linear = torch.nn.Linear(16, 16, bias=False)
+        linear.weight = torch.nn.Parameter(q.clone(), requires_grad=False)
+        ModelLoader._wrap_forward_with_fp8_cast(linear, torch.float32)
+        model = torch.nn.Sequential(linear)
+        torch_module_autocast.apply_custom_layers_to_model(model)
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", lambda *args, **kwargs: pytest.fail("native FP8 used"))
+        set_fp8_matmul_enabled(True)
+
+        x = torch.randn((2, 16), dtype=torch.float32)
+        output = model(x)
+
+        torch.testing.assert_close(output, torch.nn.functional.linear(x, q.float()), rtol=0, atol=0)
+        assert model[0].weight.dtype is FP8_DTYPE
+        assert not hasattr(model[0], "weight_scale")
+
+    def test_unaligned_generated_linear_uses_dense_fallback(self, monkeypatch):
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        q = torch.ones((15, 16)).to(FP8_DTYPE)
+        scale = torch.tensor(0.125, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale)
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", lambda *args, **kwargs: pytest.fail("native FP8 used"))
+        set_fp8_matmul_enabled(True)
+        x = torch.ones((2, 16), dtype=torch.float32)
+
+        assert not model[0]._can_use_fp8_matmul(x)
+        torch.testing.assert_close(model(x), torch.nn.functional.linear(x, q.float() * scale), rtol=0, atol=0)
+        assert not model[0]._can_use_fp8_matmul(x.to(torch.int64))
+
+    @pytest.mark.parametrize("respected", [False, True], ids=["hints-disabled", "hints-enabled"])
+    def test_published_full_precision_hint_obeys_both_config_values(self, monkeypatch, respected: bool):
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import torch_module_autocast
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        q = torch.full((16, 16), 0.5).to(FP8_DTYPE)
+        scale = torch.tensor(0.125, dtype=torch.float32)
+        linear = torch.nn.Linear(16, 16, bias=False)
+        linear.weight = torch.nn.Parameter(q, requires_grad=False)
+        model = torch.nn.Sequential(linear)
+        set_full_precision_hints_respected(respected)
+        assert attach_fp8_scales(model, {"0": Fp8ScaledLayer(weight_scale=scale, full_precision_matmul=True)}) == 1
+        torch_module_autocast.apply_custom_layers_to_model(model)
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+        calls = []
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", self._fake_scaled_mm(calls))
+        set_fp8_matmul_enabled(True)
+        x = torch.randn((2, 16), dtype=torch.float32)
+
+        output = model(x)
+        if calls:
+            activations, weights, activation_scale, weight_scale, out_dtype = calls[0]
+            expected = (activations.float() @ weights.float() * activation_scale * weight_scale)[: x.shape[0]].to(
+                out_dtype
+            )
+        else:
+            expected = torch.nn.functional.linear(x, q.float() * scale)
+        torch.testing.assert_close(output, expected, rtol=0, atol=0)
+        assert bool(calls) is (not respected)
+
+    @pytest.mark.parametrize("invalid", ["missing", "narrowed"], ids=["missing-scale", "narrowed-scale"])
+    @pytest.mark.parametrize("compute_enabled", [False, True], ids=["fallback", "native-eligible"])
+    def test_generated_storage_contract_rejects_lost_or_narrowed_scale(
+        self, monkeypatch, invalid: str, compute_enabled: bool
+    ):
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        q = torch.ones((16, 16)).to(FP8_DTYPE)
+        model = _generated_fp8_model(q, torch.tensor(0.125, dtype=torch.float32))
+        custom = model[0]
+        if invalid == "missing":
+            custom._buffers.pop("weight_scale")
+            custom._non_persistent_buffers_set.discard("weight_scale")
+        else:
+            custom._buffers["weight_scale"] = custom.weight_scale.to(torch.float16)
+        set_fp8_matmul_enabled(compute_enabled)
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+
+        with pytest.raises(RuntimeError, match="FP32 scalar scale"):
+            model(torch.ones((2, 16), dtype=torch.float32))
+
+    def test_module_dtype_cast_preserves_generated_codes_and_fp32_buffer(self):
+        q = torch.full((16, 16), 448.0).to(FP8_DTYPE)
+        scale = torch.tensor(1e-8, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale)
+
+        model.to(dtype=torch.float16)
+
+        assert model[0].weight.dtype is FP8_DTYPE
+        assert torch.equal(model[0].weight.view(torch.uint8), q.view(torch.uint8))
+        assert model[0].weight_scale.dtype is torch.float32
+        assert model[0].weight_scale.item() == scale.item()
+        assert "0.weight_scale" not in model.state_dict()
+
+    def test_generated_weights_survive_meta_shell_adoption(self):
+        from invokeai.backend.model_manager.load.load_default import ModelLoader
+
+        q = torch.full((16, 16), 448.0).to(FP8_DTYPE)
+        scale = torch.tensor(1e-8, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale)
+        shell = ModelLoader._build_meta_shell(model)
+        assert shell is not None
+        assert shell[0]._fp8_generated is True
+        assert shell[0].weight.is_meta
+        assert shell[0].weight_scale.dtype is torch.float32
+        assert not shell[0].weight_scale.is_meta
+
+        shell.load_state_dict(model.state_dict(), assign=True)
+        assert shell[0].weight.dtype is FP8_DTYPE
+        assert torch.equal(shell[0].weight.view(torch.uint8), q.view(torch.uint8))
+        assert shell[0].weight_scale.dtype is torch.float32
+        torch.testing.assert_close(
+            dequantize_generated_fp8_weight(shell[0].weight, shell[0].weight_scale, torch.float32), q.float() * scale
+        )
+
+    @pytest.mark.parametrize("kind", ["lora", "dora"])
+    def test_generated_fallback_decodes_weights_for_lora_and_dora(self, kind: str):
+        from invokeai.backend.patches.layers.dora_layer import DoRALayer
+        from invokeai.backend.patches.layers.lora_layer import LoRALayer
+
+        q = torch.randn((16, 16)).clamp(-1, 1).to(FP8_DTYPE)
+        scale = torch.tensor(0.01, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale)
+        custom = model[0]
+        x = torch.randn((3, 16), dtype=torch.float32)
+        dense_weight = q.float() * scale
+
+        if kind == "lora":
+            rank = 4
+            patch = LoRALayer(
+                up=torch.randn(16, rank) * 0.1,
+                mid=None,
+                down=torch.randn(rank, 16) * 0.1,
+                alpha=float(rank),
+                bias=None,
+            )
+            expected = torch.nn.functional.linear(x, dense_weight) + torch.nn.functional.linear(
+                x, patch.get_weight(dense_weight) * patch.scale()
+            )
+        else:
+            rank = 4
+            up = torch.randn(16, rank) * 0.1
+            down = torch.randn(rank, 16) * 0.1
+            delta = up @ down
+            magnitude = (dense_weight + delta).norm(dim=1) * 1.1
+            patch = DoRALayer(
+                up=up,
+                down=down,
+                dora_scale=magnitude,
+                alpha=float(rank),
+                bias=None,
+                magnitude_is_out_dim=True,
+            )
+            expected = torch.nn.functional.linear(x, dense_weight) + torch.nn.functional.linear(
+                x, patch.get_weight(dense_weight)
+            )
+
+        custom.add_patch(patch, 1.0)
+        set_fp8_matmul_enabled(False)
+        torch.testing.assert_close(model(x), expected, rtol=1e-5, atol=1e-5)
+
+    @pytest.mark.parametrize("device_autocasting", [False, True], ids=["resident", "autocast"])
+    def test_fp8_compute_gate_and_eligibility_select_fallback(self, monkeypatch, device_autocasting: bool):
+        from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
+
+        q = torch.ones((16, 16)).to(FP8_DTYPE)
+        scale = torch.tensor(0.125, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale, device_autocasting=device_autocasting)
+        custom = model[0]
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+        monkeypatch.setattr(fp8_scaled.torch, "_scaled_mm", lambda *args, **kwargs: pytest.fail("native FP8 used"))
+        set_fp8_matmul_enabled(False)
+        x = torch.ones((2, 16), dtype=torch.float32)
+        expected = torch.nn.functional.linear(x, q.float() * scale)
+        torch.testing.assert_close(model(x), expected, rtol=0, atol=0)
+
+        set_fp8_matmul_enabled(True)
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: False)
+        torch.testing.assert_close(model(x), expected, rtol=0, atol=0)
+
+        monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+        off_device_input = torch.empty((2, 16), device="meta", dtype=torch.float32)
+        assert not custom._can_use_fp8_matmul(off_device_input)
+
+    @cuda_fp8
+    def test_generated_scaled_fp8_dispatches_cuda_and_matches_independent_quantized_operands(self, monkeypatch):
+        device = torch.device("cuda")
+        q = torch.randn((64, 64)).clamp(-1, 1).to(FP8_DTYPE)
+        scale = torch.tensor(0.002, dtype=torch.float32)
+        model = _generated_fp8_model(q, scale).to(device)
+        x = torch.randn((32, 64), device=device, dtype=torch.bfloat16)
+        scaled_mm = torch._scaled_mm
+        calls = []
+
+        def observe_scaled_mm(*args, **kwargs):
+            calls.append((args, kwargs))
+            return scaled_mm(*args, **kwargs)
+
+        monkeypatch.setattr(torch, "_scaled_mm", observe_scaled_mm)
+        set_fp8_matmul_enabled(True)
+        try:
+            got = model(x)
+        finally:
+            set_fp8_matmul_enabled(False)
+
+        activation_scale = x.float().abs().amax().clamp(min=1e-12).div(448).reshape(1, 1)
+        activation_codes = (x.float() / activation_scale).clamp(-448, 448).to(FP8_DTYPE)
+        decoded_activations = activation_codes.float() * activation_scale
+        decoded_weight = model[0].weight.float() * model[0].weight_scale
+        expected = torch.nn.functional.linear(decoded_activations, decoded_weight)
+
+        assert len(calls) == 1, "generated scaled FP8 should dispatch exactly one torch._scaled_mm call"
+        args, kwargs = calls[0]
+        seen_codes, _seen_weight_t, seen_activation_scale, seen_weight_scale = args[:4]
+        seen_dtype = kwargs.get("out_dtype", args[4] if len(args) > 4 else None)
+        assert torch.equal(seen_codes.view(torch.uint8), activation_codes.view(torch.uint8))
+        torch.testing.assert_close(seen_activation_scale, activation_scale, rtol=1e-6, atol=0)
+        torch.testing.assert_close(seen_weight_scale, model[0].weight_scale.reshape(1, 1), rtol=0, atol=0)
+        assert seen_dtype is x.dtype
+        relative_l2 = (got.float() - expected.float()).norm() / expected.float().norm()
+        assert relative_l2.item() < 0.01, (
+            f"native result differs from decoded quantized operands by {relative_l2.item():.4%}"
+        )
 
 
 class TestScaleSpellingHelpers:

@@ -21,7 +21,12 @@ import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';
 import { useTranslation } from 'react-i18next';
 
-import { canRestartFailedParts, getInstallJobAccessToken, getInstallJobSourceString } from './queueModel';
+import {
+  canRestartFailedParts,
+  getInstallJobAccessToken,
+  getInstallJobSourceString,
+  isQuantizedCopyJob,
+} from './queueModel';
 
 const isInstallJob = (value: unknown): value is ModelInstallJob =>
   typeof value === 'object' && value !== null && 'id' in value;
@@ -95,15 +100,32 @@ export const useInstallJobActions = (job: ModelInstallJob) => {
       ),
     dismiss: () => dismissInstallJob(job.id),
     isBusy,
-    pause: () => void runAction((owner) => pauseModelInstall(job.id, owner.signal), t('models.pauseFailed')),
-    restartFile: (fileUrl: string) =>
-      void runAction((owner) => restartModelInstallFile(job.id, fileUrl, owner.signal), t('models.restartFileFailed')),
-    resume: () => void runAction((owner) => resumeModelInstall(job.id, owner.signal), t('models.resumeFailed')),
+    pause: () => {
+      if (!isQuantizedCopyJob(job)) {
+        void runAction((owner) => pauseModelInstall(job.id, owner.signal), t('models.pauseFailed'));
+      }
+    },
+    restartFile: (fileUrl: string) => {
+      if (!isQuantizedCopyJob(job)) {
+        void runAction(
+          (owner) => restartModelInstallFile(job.id, fileUrl, owner.signal),
+          t('models.restartFileFailed')
+        );
+      }
+    },
+    resume: () => {
+      if (!isQuantizedCopyJob(job)) {
+        void runAction((owner) => resumeModelInstall(job.id, owner.signal), t('models.resumeFailed'));
+      }
+    },
     // The backend restarts only failed parts of a live job; anything else is queued again from its source.
-    retry: () =>
-      void runAction(
-        (owner) => (canRestartFailedParts(job) ? restartFailedModelInstall(job.id, owner.signal) : resubmit(owner)),
-        t('models.retryFailed')
-      ),
+    retry: () => {
+      if (!isQuantizedCopyJob(job)) {
+        void runAction(
+          (owner) => (canRestartFailedParts(job) ? restartFailedModelInstall(job.id, owner.signal) : resubmit(owner)),
+          t('models.retryFailed')
+        );
+      }
+    },
   };
 };

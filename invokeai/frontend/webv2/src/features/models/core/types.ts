@@ -98,6 +98,10 @@ export type ModelFileFormat =
 
 export type PredictionType = 'epsilon' | 'v_prediction' | 'sample';
 
+export type WeightStorage =
+  | NonNullable<components['schemas']['MainModelDefaultSettings']['weight_storage']>
+  | (string & {});
+
 /** Per-model defaults that Generate can apply explicitly. */
 export interface MainModelDefaultSettings {
   vae?: string | null;
@@ -110,6 +114,7 @@ export interface MainModelDefaultSettings {
   height?: number | null;
   guidance?: number | null;
   fp8_storage?: boolean | null;
+  weight_storage?: WeightStorage | null;
   /** Default component models by slot name (`generation/core/componentSlots`), each a model key; null when none. */
   components?: Record<string, string> | null;
 }
@@ -253,6 +258,10 @@ export type ModelInstallStatus =
   | 'error'
   | 'cancelled';
 
+export type ModelInstallOperation = NonNullable<components['schemas']['ModelInstallJob']['operation']>;
+
+export type ModelInstallStage = NonNullable<components['schemas']['ModelInstallJob']['stage']>;
+
 export interface ModelInstallDownloadPart {
   source?: string;
   local_path?: string;
@@ -275,6 +284,11 @@ export interface ModelInstallDownloadPart {
 export interface ModelInstallJob {
   id: number;
   status: ModelInstallStatus;
+  operation?: ModelInstallOperation;
+  stage?: components['schemas']['ModelInstallJob']['stage'];
+  progress?: components['schemas']['ModelInstallJob']['progress'];
+  source_model_key?: components['schemas']['ModelInstallJob']['source_model_key'];
+  quantized_copy_weight_storage?: components['schemas']['ModelInstallJob']['quantized_copy_weight_storage'];
   /** Local path, URL, or HF repo id — may be a string or a structured source. */
   source:
     | string

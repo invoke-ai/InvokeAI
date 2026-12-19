@@ -10,6 +10,7 @@ from typing_extensions import Annotated
 
 from invokeai.app.services.download import DownloadJob, MultiFileDownloadJob
 from invokeai.app.services.model_records import ModelRecordChanges
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.metadata import AnyModelRepoMetadata
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, ModelSourceType
@@ -177,11 +178,44 @@ MODEL_SOURCE_TO_TYPE_MAP = {
     ExternalModelSource: ModelSourceType.External,
 }
 
+QuantizedCopyWeightStorage = Literal["fp8_scaled", "int8", "nvfp4"]
+
+
+def normalize_legacy_fp8_selector(config: ModelRecordChanges) -> None:
+    """Translate a pre-v2 install's explicit FP8 selector to the legacy compatibility switch."""
+    settings = config.default_settings
+    if (
+        not isinstance(settings, MainModelDefaultSettings)
+        or "weight_storage" not in settings.model_fields_set
+        or settings.weight_storage != "fp8"
+    ):
+        return
+
+    legacy_settings = settings.model_dump(exclude_unset=True, exclude={"weight_storage"})
+    legacy_settings["fp8_storage"] = True
+    config.default_settings = MainModelDefaultSettings.model_validate(legacy_settings)
+
 
 class ModelInstallJob(BaseModel):
     """Object that tracks the current status of an install request."""
 
     id: int = Field(description="Unique ID for this job")
+    operation: Literal["install", "quantized_copy"] = Field(
+        default="install", description="The kind of model operation represented by this job."
+    )
+    stage: Literal["waiting", "encoding", "probing", "verifying", "registering"] | None = Field(
+        default=None, description="Current stage of a quantized-copy job."
+    )
+    progress: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="Progress within the current quantized-copy stage, when measurable.",
+    )
+    source_model_key: str | None = Field(default=None, description="Source model key for a quantized-copy job.")
+    quantized_copy_weight_storage: QuantizedCopyWeightStorage | None = Field(
+        default=None, description="Requested storage format for a quantized-copy job."
+    )
     status: InstallStatus = Field(default=InstallStatus.WAITING, description="Current status of install process")
     error_reason: Optional[str] = Field(default=None, description="Information about why the job failed")
     config_in: ModelRecordChanges = Field(
@@ -216,7 +250,7 @@ class ModelInstallJob(BaseModel):
     # The install's staging directory, local source claim and recovery marks; the installer owns its lifecycle.
     _staging: Optional["InstallStaging"] = PrivateAttr(default=None)
     _multifile_job: Optional[MultiFileDownloadJob] = PrivateAttr(default=None)
-    _exception: Optional[Exception] = PrivateAttr(default=None)
+    _error_type: Optional[str] = PrivateAttr(default=None)
     _resume_metadata: Optional[dict] = PrivateAttr(default=None)
     # Repository revision the download is pinned to, so a resume or retry cannot mix files from a newer commit.
     _source_revision: Optional[str] = PrivateAttr(default=None)
@@ -227,14 +261,15 @@ class ModelInstallJob(BaseModel):
     _recovery_required: bool = PrivateAttr(default=False)
     _cancel_requested: bool = PrivateAttr(default=False)
     _install_phase: Optional[str] = PrivateAttr(default=None)
+    _quantized_copy_source_identity: Optional[tuple[object, ...]] = PrivateAttr(default=None)
 
     def set_error(self, e: Exception) -> None:
         """Record the error and traceback from an exception."""
-        self._exception = e
+        self._error_type = type(e).__name__
         self.error = str(e)
         self.error_traceback = self._format_error(e)
         self.status = InstallStatus.ERROR
-        self.error_reason = self._exception.__class__.__name__ if self._exception else None
+        self.error_reason = self._error_type
 
     def cancel(self) -> None:
         """Call to cancel the job."""
@@ -243,7 +278,7 @@ class ModelInstallJob(BaseModel):
     @property
     def error_type(self) -> Optional[str]:
         """Class name of the exception that led to status==ERROR."""
-        return self._exception.__class__.__name__ if self._exception else None
+        return self._error_type
 
     def _format_error(self, exception: Exception) -> str:
         """Error traceback."""

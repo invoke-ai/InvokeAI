@@ -49,7 +49,12 @@ from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH, MAX_PATH_LENGTH
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
+from invokeai.backend.model_manager.configs.default_settings import (
+    WEIGHT_STORAGE_VALUES,
+    MainModelDefaultSettings,
+    project_weight_storage,
+    resolve_weight_storage,
+)
 from invokeai.backend.model_manager.configs.factory import (
     SINGLE_FILE_MODEL_SUFFIXES,
     AnyModelConfig,
@@ -106,7 +111,8 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
     """The value `changes` sets for `field_name`.
 
     Omitted nested fields leave the stored values alone. A legacy FP8 switch updates the selector only when its
-    effective storage choice changes, while an explicit selector always wins over a stale switch value.
+    effective storage choice changes, while a selector-aware client keeps hidden Phase 2 choices when it echoes its
+    projected Phase 1 value.
     """
     value = getattr(changes, field_name)
     stored = getattr(record, field_name, None)
@@ -120,23 +126,74 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
         }
 
         if "weight_storage" in fields:
-            # Explicit null resets the selector and its legacy alias. An explicit token, including `default`, wins.
-            updates["fp8_storage"] = True if value.weight_storage == "fp8" else None
+            api = changes._weight_storage_api
+            choice = value.weight_storage
+            if api in (0, 1):
+                if choice is not None and choice == project_weight_storage(stored, 1):
+                    # Preserve both stored values when a Phase 1 form echoes its lossy projection.
+                    updates["weight_storage"] = stored.weight_storage
+                    updates["fp8_storage"] = stored.fp8_storage
+                else:
+                    if choice is not None and choice not in ("default", "fp8", "int8", "nvfp4"):
+                        raise ValueError(f"Weight storage choice {choice!r} is not supported by API version 1")
+                    updates["weight_storage"] = choice
+                    updates["fp8_storage"] = True if choice == "fp8" else None
+            else:
+                if api != 2:
+                    raise ValueError(f"Unknown weight storage API version: {api}")
+                if choice is not None and choice not in WEIGHT_STORAGE_VALUES:
+                    raise ValueError(f"Unknown weight storage choice: {choice!r}")
+                updates["weight_storage"] = choice
+                updates["fp8_storage"] = True if choice == "fp8" else None
         elif "fp8_storage" in fields:
             current = resolve_weight_storage(stored)
             if value.fp8_storage is True:
-                if current != "fp8":
+                if current not in ("fp8", "fp8_scaled"):
                     # Let the old switch express legacy FP8 when no selector was sent.
                     updates.update(weight_storage=None, fp8_storage=True)
                 else:
-                    updates["fp8_storage"] = True
-            elif current == "fp8":
+                    updates["fp8_storage"] = True if current == "fp8" else None
+            elif current in ("fp8", "fp8_scaled"):
                 updates.update(weight_storage="default", fp8_storage=None)
             else:
                 updates["fp8_storage"] = None
 
         return value.model_copy(update=updates) if updates else value
     return value
+
+
+def _validate_new_weight_storage(record: AnyModelConfig, previous_choice: str, changes: ModelRecordChanges) -> None:
+    default_settings = getattr(record, "default_settings", None)
+    choice = resolve_weight_storage(default_settings)
+    if choice == previous_choice:
+        return
+
+    from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict, weight_storage_options_for_api
+
+    settings_changes = changes.default_settings
+    legacy_switch_selects_fp8 = (
+        settings_changes is not None
+        and "fp8_storage" in settings_changes.model_fields_set
+        and "weight_storage" not in settings_changes.model_fields_set
+        and settings_changes.fp8_storage is True
+    )
+    if legacy_switch_selects_fp8:
+        verdict = fp8_storage_verdict(record.base, record.type, record.format)
+        if not verdict.supported:
+            raise ValueError(
+                f"FP8 Storage is unavailable for {record.base.value}/{record.type.value}/{record.format.value}. "
+                f"{verdict.reason}"
+            )
+        return
+
+    api = changes._weight_storage_api or 1
+    options = weight_storage_options_for_api(record.base, record.type, record.format, api)
+    if choice not in options:
+        available = ", ".join(options)
+        raise ValueError(
+            f"Weight storage choice {choice!r} is unavailable for "
+            f"{record.base.value}/{record.type.value}/{record.format.value}. Supported choices are: {available}."
+        )
 
 
 def _stored_json(config: AnyModelConfig) -> str:
@@ -157,11 +214,17 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
         self._queries = database.queries
         self._logger = logger
 
-    def add_model(self, config: AnyModelConfig) -> AnyModelConfig:
+    def assert_unique_name_for_registration(self, name: str) -> None:
+        """Raise DuplicateModelException when another model already uses this normalized name."""
+        if self._queries.models.has_conflicting_name(name):
+            raise DuplicateModelException(f"A model with name '{name}' is already installed")
+
+    def add_model(self, config: AnyModelConfig, *, require_unique_name: bool = False) -> AnyModelConfig:
         """
         Add a model to the database.
 
         :param config: Model configuration record; its key becomes the record's key.
+        :param require_unique_name: Reject another model with the same trimmed, case-insensitive name.
 
         Raises DuplicateModelException when a model with the same path or key is installed, and ValueError when
         its key or path is longer than a record holds.
@@ -171,7 +234,17 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
         _check_path_length(config.path)
         stored = _stored_json(config)
         try:
-            self._queries.models.insert(config.key, stored)
+            if require_unique_name:
+
+                def insert_and_check_name(q: Queries) -> None:
+                    # The insert makes competing same-name registrations contend in the locking current read below.
+                    q.models.insert(config.key, stored)
+                    if q.models.has_conflicting_name_for_registration(config.key, config.name):
+                        raise DuplicateModelException(f"A model with name '{config.name}' is already installed")
+
+                self._queries.run(insert_and_check_name)
+            else:
+                self._queries.models.insert(config.key, stored)
         except UniqueViolation as error:
             if self._queries.models.at_path(str(config.path)):
                 raise DuplicateModelException(f"A model with path '{config.path}' is already installed") from error
@@ -201,6 +274,7 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
             if stored is None:
                 raise UnknownModelException("model not found")
             record = _parse(stored)
+            previous_storage = resolve_weight_storage(getattr(record, "default_settings", None))
 
             if allow_class_change:
                 # The changes may cause the model config class to change. To handle this, we need to construct the new
@@ -259,6 +333,8 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
                 # place. If the changes are invalid for the existing class, an exception will be raised by pydantic.
                 for field_name in changes.model_fields_set:
                     setattr(record, field_name, _changed_value(changes, field_name, record))
+
+            _validate_new_weight_storage(record, previous_storage, changes)
 
             # If we get this far, the updated model config is valid, so we can save it to the database.
             if "path" in changes.model_fields_set:

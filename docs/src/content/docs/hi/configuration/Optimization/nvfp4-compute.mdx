@@ -1,0 +1,39 @@
+---
+title: NVFP4 गणना
+description: योग्य हार्डवेयर पर समर्थित NVFP4 layers को native FP4 matrix multiplication से चलाएँ।
+lastUpdated: 2026-12-18
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` पहले से install किए गए NVFP4 weights के execution को नियंत्रित करता है। इसका default `false` है,
+जिससे weights को BF16 या FP16 में decode करके चलाया जाता है। योग्य runtime जाँच पास करने वाले device पर native NVFP4
+matrix multiplication माँगने के लिए [`invokeai.yaml`](/configuration/invokeai-yaml/) में इसे `true` करें। यह setting
+dense weights को convert नहीं करती और Weight Storage चयन को नहीं बदलती।
+
+```yaml
+nvfp4_compute: true
+```
+
+Native path उपलब्ध न हो या कोई layer योग्य न हो, तो InvokeAI सामान्य compute path के लिए packed weights decode करता
+है। Packed representation installed रहती है। Software या device जाँच पास होना बेहतर performance की गारंटी नहीं है।
+Native NVFP4 गणना समान seed पर decoded execution से अलग परिणाम दे सकती है।
+
+## Native execution की पात्रता
+
+अभी native execution केवल BF16 inputs, compute capability 10.0 या नए NVIDIA CUDA device, PyTorch 2.14.1 या नए version, और ठीक एक visible CUDA device वाले process में उपलब्ध है। Windows RTX Spark N1X profile सीमित exception है, जिसे PyTorch 2.14.0+cu134 और CUDA 13.4 के साथ qualify किया गया है। अन्य CUDA dtypes, ROCm, CPU, Apple और Intel devices, पुराने builds तथा multi-GPU processes decoded execution लेते हैं। Native calls से पहले InvokeAI हर eligible build, device और dtype के लिए एक छोटा वास्तविक matmul probe भी चलाता है।
+
+Native path partial loading का समर्थन करता है। System RAM में मौजूद packed weight के packed data और scales को host पर widen किए बिना उस call के लिए input के CUDA device पर copy किया जाता है। Eligibility check विफल हो या recoverable native launch failure आए, तो केवल उस forward के लिए layer weight decode होता है और original input से execution जारी रहता है। Packed weight installed रहती है। Out-of-memory, cancellation, corrupt input और fatal device errors propagate होते हैं, operation को दोबारा decode path पर नहीं चलाया जाता।
+
+Activation packing के लिए eager implementation correctness reference है। Fused Triton packer केवल qualified Linux GB10 और Windows N1X software profiles पर enabled है; अन्य profiles eager packer इस्तेमाल करते हैं। Native matmul qualification और fused-packer qualification अलग हैं, और इनमें से कोई अकेले end-to-end speedup की गारंटी नहीं है।
+
+## Scales, adapters और batches
+
+Usable calibrated activation scale न होने पर InvokeAI पूरी logical input, batch के हर sample सहित, का maximum लेकर scale निकालता है। इसलिए पास का batch sample बदलने से अपरिवर्तित sample का quantization भी बदल सकता है। Checkpoint में valid calibrated scalar हो तो native execution current input से scale निकालने के बजाय उसी fixed scale का उपयोग करता है। Scale missing, placeholder, non-scalar या invalid हो तो dynamic scaling अपनाई जाती है।
+
+Calibrated scale producer के calibration inputs पर आधारित होती है। Model में पहले लागू LoRA या अन्य adapter activations बदल सकता है जबकि scale fixed रहती है। इससे clipping बढ़ सकती है और image quality बदल सकती है। Scale adapter के अनुसार खुद को नहीं बदलती। हर adapter के साथ और बिना उसी prompt और seed की तुलना करें, और activation clipping तथा image quality जाँचें। Adapters compute precision में लागू होते हैं और packed weights में शामिल नहीं होते।
+
+दस्तावेज़ित native qualification में Linux GB10 पर PyTorch 2.14.1 और CUDA 13.0, और Windows N1X पर PyTorch 2.14.0 तथा
+CUDA 13.4 के साथ सीमित qualification शामिल है। ये सीमित जाँचें हैं, व्यापक throughput माप नहीं। अन्य devices और
+configurations सत्यापित नहीं हैं। Storage विकल्प और loader coverage के लिए [Weight Storage](/configuration/optimization/fp8-storage/)
+देखें।

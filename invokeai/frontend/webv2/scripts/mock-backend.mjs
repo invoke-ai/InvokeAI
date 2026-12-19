@@ -82,6 +82,34 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
   )
 );
 
+const FP8_STORAGE_SUPPORT_ROWS = [
+  {
+    base: 'krea-2',
+    type: 'main',
+    format: 'checkpoint',
+    supported: true,
+    weight_storage: ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4'],
+  },
+  {
+    base: 'z-image',
+    type: 'main',
+    format: 'checkpoint',
+    supported: true,
+    weight_storage: ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4'],
+  },
+];
+
+const mergeModelUpdate = (model, changes) => {
+  const updated = { ...model, ...changes, key: model.key };
+  const incoming = changes.default_settings;
+
+  if (incoming !== null && incoming !== undefined && typeof incoming === 'object' && !Array.isArray(incoming)) {
+    updated.default_settings = { ...model.default_settings, ...incoming };
+  }
+
+  return updated;
+};
+
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
  * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant), `missingImageFiles` (image names whose records stay
@@ -2428,6 +2456,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
         return json(200, faults.capabilities === 'empty' ? [] : ARCHITECTURE_CAPABILITIES);
       }
+      if (method === 'GET' && path === '/api/v2/models/fp8_storage_support') {
+        return json(200, FP8_STORAGE_SUPPORT_ROWS);
+      }
       if (method === 'GET' && path === '/api/v2/models/starter_models') {
         return json(200, getStarterModelsResponse(state));
       }
@@ -2459,12 +2490,12 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(404, { detail: 'Model not found' });
         }
         if (method === 'PATCH') {
-          // Fields replace stored ones wholesale, as in update_model, but without the backend's validation or 409s.
-          const updated = { ...model, ...(await readJsonBody(request)), key };
+          // Default settings are field updates, so API2's changed-only writes preserve unrelated defaults.
+          const updated = mergeModelUpdate(model, await readJsonBody(request));
           state.models.set(key, updated);
           return json(200, clone(updated));
         }
-        return json(200, model);
+        return json(200, clone(model));
       }
 
       if (method === 'GET' && (path === '/api/v2/models' || path === '/api/v2/models/')) {

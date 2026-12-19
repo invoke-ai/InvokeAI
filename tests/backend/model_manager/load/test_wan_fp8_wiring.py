@@ -26,6 +26,7 @@ from unittest.mock import MagicMock, patch
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders.wan import WanCheckpointModel, WanDiffusersModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType, WanVariantType
@@ -85,7 +86,7 @@ def _load(loader: WanCheckpointModel, path: Path):
     config.path = str(path)
     config.variant = WanVariantType.T2V_A14B
     config.base, config.type, config.format = BaseModelType.Wan, ModelType.Main, ModelFormat.Checkpoint
-    config.default_settings.fp8_storage = getattr(loader, "_test_fp8_storage", False)
+    config.default_settings = MainModelDefaultSettings(fp8_storage=getattr(loader, "_test_fp8_storage", False))
 
     with (
         patch("invokeai.backend.model_manager.load.model_loaders.wan.TorchDevice.choose_torch_device"),
@@ -168,7 +169,7 @@ def test_checkpoint_cache_key_and_scaled_weights_share_one_device_decision(monke
     config = MagicMock()
     config.path, config.key, config.variant = str(path), "wan", WanVariantType.T2V_A14B
     config.base, config.type, config.format = BaseModelType.Wan, ModelType.Main, ModelFormat.Checkpoint
-    config.default_settings.fp8_storage = False
+    config.default_settings = MainModelDefaultSettings(fp8_storage=False)
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda device: device.index == 0)
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: False)
     monkeypatch.setattr(load_default.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)

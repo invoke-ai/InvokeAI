@@ -40,6 +40,7 @@ from typing import TypeAlias
 
 from pydantic import BaseModel, Field
 
+from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE
 from invokeai.backend.model_manager.taxonomy import (
     QUANTIZED_MODEL_FORMATS,
     BaseModelType,
@@ -115,6 +116,11 @@ class Fp8StorageSupport(BaseModel):
     type: ModelType
     format: ModelFormat
     supported: bool = Field(description="Whether FP8 Storage changes anything for a model of this kind.")
+    weight_storage: tuple[WEIGHT_STORAGE, ...] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Storage actions selectable by a versioned client.",
+    )
 
 
 _declared: dict[tuple[BaseModelType, ModelType, ModelFormat], Fp8StorageDeclaration] = {}
@@ -210,7 +216,48 @@ def fp8_storage_verdict(base: BaseModelType, type: ModelType, format: ModelForma
     )
 
 
-def fp8_storage_support() -> list[Fp8StorageSupport]:
+_MIGRATED_WEIGHT_STORAGE_KEYS = frozenset(
+    {
+        (BaseModelType.Krea2, ModelType.Main, ModelFormat.Checkpoint),
+        (BaseModelType.ZImage, ModelType.Main, ModelFormat.Checkpoint),
+    }
+)
+
+
+def weight_storage_options(base: BaseModelType, type: ModelType, format: ModelFormat) -> tuple[WEIGHT_STORAGE, ...]:
+    """Normal storage choices for a loader key, preserving the legacy FP8 path where it exists.
+
+    Krea-2 and Z-Image single-file transformers have a versioned storage selector. Their old FP8
+    setting remains readable through the compatibility capability, but is not a modern choice.
+    Other loaders keep the existing Default/FP8 contract until they are migrated.
+    """
+    key = (base, type, format)
+    if key in _MIGRATED_WEIGHT_STORAGE_KEYS:
+        return ("default", "dense", "fp8_scaled", "int8", "nvfp4")
+    if fp8_storage_verdict(base, type, format).supported:
+        return ("default", "fp8")
+    return ("default",)
+
+
+def _phase1_weight_storage_options(
+    base: BaseModelType, type: ModelType, format: ModelFormat
+) -> tuple[WEIGHT_STORAGE, ...]:
+    """The Phase 1 projection for keys that have a selector-aware client."""
+    if (base, type, format) in _MIGRATED_WEIGHT_STORAGE_KEYS:
+        return ("default", "fp8", "int8", "nvfp4")
+    return weight_storage_options(base, type, format)
+
+
+def weight_storage_options_for_api(
+    base: BaseModelType, type: ModelType, format: ModelFormat, weight_storage_api: int
+) -> tuple[WEIGHT_STORAGE, ...]:
+    """Project the selectable actions for a selector-aware client version."""
+    if weight_storage_api == 1:
+        return _phase1_weight_storage_options(base, type, format)
+    return weight_storage_options(base, type, format)
+
+
+def fp8_storage_support(*, weight_storage_api: int = 0) -> list[Fp8StorageSupport]:
     """The table a client joins against its model records, sorted so the response is diffable.
 
     Only the three types that can carry the setting get a row; for anything else the answer is no
@@ -229,6 +276,11 @@ def fp8_storage_support() -> list[Fp8StorageSupport]:
             type=type,
             format=format,
             supported=fp8_storage_verdict(base, type, format).supported,
+            weight_storage=(
+                weight_storage_options_for_api(base, type, format, weight_storage_api)
+                if weight_storage_api >= 1 and type is ModelType.Main
+                else None
+            ),
         )
         for (base, type, format) in _declared
         if type in FP8_STORAGE_MODEL_TYPES

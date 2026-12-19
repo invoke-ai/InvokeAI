@@ -43,7 +43,7 @@ plain decode would produce wrong weights.
 
 import functools
 import math
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,6 +56,11 @@ from invokeai.backend.quantization.block_scale_tiles import (
     block_scale_grid,
     check_tile_layout,
     unblock_scale_grid,
+)
+from invokeai.backend.quantization.dense_decode import (
+    finite_check_scratch_bytes,
+    require_finite_dense_weight,
+    tensor_view_key,
 )
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import (
@@ -339,7 +344,14 @@ def _nvfp4_global_scale(peak: torch.Tensor, e4: torch.Tensor) -> torch.Tensor:
     return torch.clamp(peak / (6.0 * e4[-1]), min=torch.finfo(torch.float32).tiny)
 
 
-def quantize_dense_to_nvfp4(weight: torch.Tensor, name: str, *, row_chunk: int = TILE_ROWS) -> NVFP4Payload:
+def quantize_dense_to_nvfp4(
+    weight: torch.Tensor,
+    name: str,
+    *,
+    row_chunk: int = TILE_ROWS,
+    check_cancelled: Callable[[], None] | None = None,
+    report_progress: Callable[[float], None] | None = None,
+) -> NVFP4Payload:
     """Encode one eligible dense linear weight ``W[N, K]`` into the packed payload this module stores.
 
     The result is ComfyUI's layout -- the upper nibble first, the block-scale grid in cuBLAS tiles
@@ -374,15 +386,19 @@ def quantize_dense_to_nvfp4(weight: torch.Tensor, name: str, *, row_chunk: int =
         e4 = _e4m3_values_on(device).flatten()[:127]  # The positive finite E4M3FN values by byte; byte 127 is NaN.
         e2 = _e2m1_positive_values_on(device)
         amax = torch.zeros((), dtype=torch.float32, device=device)
-        for start in range(0, rows, row_chunk):
+        chunks = math.ceil(rows / row_chunk)
+        for index, start in enumerate(range(0, rows, row_chunk)):
+            check_cancelled and check_cancelled()
             amax = torch.maximum(amax, weight[start : start + row_chunk].float().abs().amax())
+            report_progress and report_progress(0.5 * (index + 1) / chunks)
         # A NaN or an infinite source weight reaches here as a non-finite maximum; refuse it by name.
         if not torch.isfinite(amax):
             raise ValueError(f"nvfp4 layer '{name}': has non-finite weights; refusing to quantize them.")
         g = _nvfp4_global_scale(amax, e4)
         codes = torch.empty(rows, cols, dtype=torch.uint8, device=device)
         scale_bytes = torch.empty(rows, cols // NVFP4_BLOCK_SIZE, dtype=torch.uint8, device=device)
-        for start in range(0, rows, row_chunk):
+        for index, start in enumerate(range(0, rows, row_chunk)):
+            check_cancelled and check_cancelled()
             part = weight[start : start + row_chunk].float()
             part = part.reshape(part.shape[0], -1, NVFP4_BLOCK_SIZE)
             peak = part.abs().amax(-1)
@@ -392,6 +408,7 @@ def quantize_dense_to_nvfp4(weight: torch.Tensor, name: str, *, row_chunk: int =
             code = _nearest_level_index(norm.abs(), e2) | (torch.signbit(norm).to(torch.uint8) << 3)
             codes[start : start + part.shape[0]] = code.reshape(part.shape[0], -1)
             scale_bytes[start : start + part.shape[0]] = scale_code
+            report_progress and report_progress(0.5 + 0.5 * (index + 1) / chunks)
         packed = (codes[:, ::2] << 4) | codes[:, 1::2]
     return NVFP4Payload(
         weight=packed,
@@ -724,6 +741,8 @@ def predict_nvfp4_install_size(
     payloads: Mapping[str, NVFP4Payload],
     dtype: torch.dtype,
     skip_patterns: Iterable[str] = (),
+    *,
+    dense: bool = False,
 ) -> int:
     """Bytes the payloads occupy once :func:`install_nvfp4_layers` has run over them with the same arguments.
 
@@ -731,9 +750,11 @@ def predict_nvfp4_install_size(
     this to the reservation they make for the rest of the state dict, which no longer holds these layers.
     """
     patterns = tuple(skip_patterns)
+    if dense:
+        _validate_nvfp4_payload_layouts(model, payloads, patterns)
     return sum(
         payload.nbytes()
-        if _stays_packed(model, path, payload, patterns)
+        if _stays_packed(model, path, payload, patterns) and not dense
         else payload.out_features * payload.in_features * dtype.itemsize
         for path, payload in payloads.items()
     )
@@ -744,9 +765,13 @@ def predict_nvfp4_install_host_size(
     payloads: Mapping[str, NVFP4Payload],
     dtype: torch.dtype,
     skip_patterns: Iterable[str] = (),
+    *,
+    dense: bool = False,
 ) -> int:
     """Peak extra host bytes for per-layer relayouts and decodes during install."""
     patterns = tuple(skip_patterns)
+    if dense:
+        _validate_nvfp4_payload_layouts(model, payloads, patterns)
     completed_outputs = 0
     peak = 0
     for path, payload in payloads.items():
@@ -755,7 +780,7 @@ def predict_nvfp4_install_host_size(
             weight_bytes = payload.weight.nbytes
             relayout_bytes = weight_bytes + payload.weight_scale.nbytes
             peak = max(peak, completed_outputs + max(3 * weight_bytes, relayout_bytes))
-        if _stays_packed(model, path, payload, patterns):
+        if _stays_packed(model, path, payload, patterns) and not dense:
             completed_outputs += relayout_bytes
             continue
         output_bytes = payload.out_features * payload.in_features * dtype.itemsize
@@ -763,6 +788,14 @@ def predict_nvfp4_install_host_size(
             payload.weight, payload.weight_scale, payload.weight_scale_2
         ).dequant_transient_bytes(dtype)
         peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
+        if dense:
+            peak = max(
+                peak,
+                completed_outputs
+                + relayout_bytes
+                + output_bytes
+                + finite_check_scratch_bytes((payload.out_features, payload.in_features)),
+            )
         completed_outputs += output_bytes
     return peak
 
@@ -773,6 +806,9 @@ def install_nvfp4_layers(
     payloads: Mapping[str, NVFP4Payload],
     dtype: torch.dtype,
     skip_patterns: Iterable[str] = (),
+    *,
+    dense: bool = False,
+    architecture: str = "checkpoint",
 ) -> int:
     """Put the nvfp4 layers into the built model and ``sd``; return how many stay packed.
 
@@ -786,16 +822,26 @@ def install_nvfp4_layers(
     still in ModelOpt's layout is re-laid out here, as its layer is installed (:func:`in_comfyui_layout`).
     """
     patterns = tuple(skip_patterns)
+    dense_aliases: dict[str, str] = {}
+    if dense:
+        dense_aliases = validate_dense_nvfp4_layers(model, sd, payloads, patterns, architecture=architecture)
     packed = 0
-    for path, stored in payloads.items():
+    paths = payloads
+    for path in paths:
+        stored = payloads[path]
+        if dense and dense_aliases[path] != path:
+            sd[f"{path}.weight"] = sd[f"{dense_aliases[path]}.weight"]
+            continue
         payload = in_comfyui_layout(stored)
-        if not _stays_packed(model, path, payload, patterns):
+        stays_packed = _stays_packed(model, path, payload, patterns)
+        if dense or not stays_packed:
             # The decoded layer is an ordinary Linear: no fp4 compute to scale activations for and no packed
             # compute to skip, so the captured activation scale and full-precision flag go with the dropped
             # payload. Nothing is refused -- the data simply has no consumer here.
-            sd[f"{path}.weight"] = dequantize_nvfp4_weight(
-                payload.weight, payload.weight_scale, payload.weight_scale_2, dtype
-            )
+            decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, dtype)
+            if dense:
+                require_finite_dense_weight(decoded, architecture=architecture, path=path, source="nvfp4", dtype=dtype)
+            sd[f"{path}.weight"] = decoded
             del payload
             continue
         module = NVFP4Linear(
@@ -819,6 +865,69 @@ def install_nvfp4_layers(
         sd.update(module.state_dict(prefix=f"{path}."))
         packed += 1
     return packed
+
+
+def validate_dense_nvfp4_layers(
+    model: torch.nn.Module,
+    sd: Mapping[str, Any],
+    payloads: Mapping[str, NVFP4Payload],
+    skip_patterns: Iterable[str] = (),
+    *,
+    architecture: str = "checkpoint",
+) -> dict[str, str]:
+    """Validate every explicit dense decode against its payload and destination before allocation."""
+    patterns = tuple(skip_patterns)
+    try:
+        _validate_nvfp4_payload_layouts(model, payloads, patterns)
+    except ValueError as e:
+        raise ValueError(f"{architecture}: {e}") from None
+    groups: dict[tuple[Any, ...], list[str]] = {}
+    for path, payload in payloads.items():
+        groups.setdefault(tensor_view_key(payload.weight), []).append(path)
+    aliases = {path: path for paths in groups.values() for path in paths}
+    for paths in groups.values():
+        if len(paths) < 2:
+            continue
+        first = payloads[paths[0]]
+        scale_key = tensor_view_key(first.weight_scale)
+        global_scale_key = tensor_view_key(first.weight_scale_2)
+        if any(
+            payloads[path].modelopt_layout != first.modelopt_layout
+            or tensor_view_key(payloads[path].weight_scale) != scale_key
+            or tensor_view_key(payloads[path].weight_scale_2) != global_scale_key
+            for path in paths[1:]
+        ):
+            raise ValueError(
+                f"{architecture} Dense cannot preserve aliased nvfp4 weight '{paths[0]}' because its aliases have "
+                "different layouts or scale storage."
+            )
+        for path in paths[1:]:
+            aliases[path] = paths[0]
+    for path in payloads:
+        target = model.get_submodule(path)
+        target_bias = getattr(target, "bias", None)
+        if hasattr(target, "bias") and (target_bias is None) != (sd.get(f"{path}.bias") is None):
+            raise ValueError(
+                f"{architecture} nvfp4 layer '{path}' has {'no' if sd.get(f'{path}.bias') is None else 'a'} bias, but the "
+                f"built module has {'one' if target_bias is None else 'none'}. The checkpoint "
+                "is misidentified."
+            )
+    return aliases
+
+
+def _validate_nvfp4_payload_layouts(
+    model: torch.nn.Module, payloads: Mapping[str, NVFP4Payload], patterns: tuple[str, ...]
+) -> None:
+    for path, payload in payloads.items():
+        _stays_packed(model, path, payload, patterns)
+        _check_layout(payload.weight, payload.weight_scale, payload.weight_scale_2)
+        _validate_weight_scale_2(payload.weight_scale_2)
+        target_weight = getattr(model.get_submodule(path), "weight", None)
+        if target_weight is not None and tuple(target_weight.shape) != (payload.out_features, payload.in_features):
+            raise ValueError(
+                f"nvfp4 layer '{path}' decodes to {(payload.out_features, payload.in_features)}, but the built "
+                f"module expects {tuple(target_weight.shape)}. The checkpoint is misidentified."
+            )
 
 
 def _stays_packed(model: torch.nn.Module, path: str, payload: NVFP4Payload, skip_patterns: tuple[str, ...]) -> bool:

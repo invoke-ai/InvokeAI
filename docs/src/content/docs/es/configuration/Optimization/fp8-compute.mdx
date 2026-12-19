@@ -6,15 +6,10 @@ sidebar:
   order: 7
 ---
 
-[FP8 Storage](/configuration/optimization/fp8-storage/) cambia cómo se **almacenan** los pesos, mientras que los cálculos siguen
-haciéndose en BF16. `fp8_compute` es un ajuste global aparte que también hace los **cálculos** en FP8, en las GPU que tienen
-hardware para ello. Eso hace que la generación sea más rápida, no solo más pequeña.
+La elección por modelo de [Weight Storage](/configuration/optimization/fp8-storage/) controla la representación instalada. `fp8_compute` es un ajuste global independiente, desactivado de forma predeterminada, que solicita multiplicación matricial FP8 para pesos FP8 aptos que el cargador ya conserva. No convierte pesos densos ni decide qué conserva un cargador.
 
-Está pensado para modelos que quien los publicó **ya guardó en FP8**, a menudo con "fp8" o "fp8_scaled" en el
-nombre del archivo. Con `fp8_compute` activado, sus capas FP8 se quedan como están y se ejecutan directamente en los núcleos
-tensoriales FP8 de la GPU. Con solo FP8 Storage activado (algo que instalar un checkpoint así hace por ti), también se
-quedan en FP8, pero cada capa se desempaqueta a BF16 antes de ejecutarse. Las compilaciones int8 de ComfyUI tienen su
-propio equivalente, [int8 Compute](/configuration/optimization/int8-compute/).
+Se aplica a capas FP8 publicadas compatibles y a pesos aptos almacenados como FP8 escalado. Desactivado, los pesos FP8 conservados usan la ruta decodificada. Activado, las capas cualificadas pueden usar núcleos tensoriales FP8. Las compilaciones int8 de ComfyUI tienen su propio equivalente,
+[int8 Compute](/configuration/optimization/int8-compute/).
 
 ## Requisitos
 
@@ -59,6 +54,12 @@ modelo por PCIe costó un **47% más de tiempo por paso** (1.03 → 1.51 s/it a 
 
 Las imágenes también difieren de las generadas sin `fp8_compute` con la misma semilla, porque las entradas de cada capa
 también se cuantizan a FP8.
+
+La normalización de activaciones para la multiplicación matricial FP8 ahora mantiene las entradas FP16 y BF16 en FP32 durante el escalado y el recorte.
+Por eso, los resultados de checkpoints FP8 simples y escalados pueden cambiar con la misma semilla respecto a versiones anteriores de InvokeAI,
+sobre todo con activaciones muy pequeñas.
+
+Las cifras de rendimiento y reproducibilidad de esta página corresponden a los casos concretos de hardware y modelos indicados. No garantizan resultados en otras GPU, controladores, compilaciones de PyTorch, modelos o tamaños de lote.
 
 ## Cuando el modelo pide precisión completa
 

@@ -3,7 +3,9 @@ Test the refactored model config classes.
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from threading import Barrier
 from typing import Any, Optional
 
 import pytest
@@ -27,6 +29,7 @@ from invokeai.backend.model_manager.configs.controlnet import ControlAdapterDefa
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SDXL_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_SD1_Config,
+    Main_Checkpoint_ZImage_Config,
     Main_Diffusers_SD1_Config,
     Main_Diffusers_SD2_Config,
     Main_Diffusers_SDXL_Config,
@@ -49,6 +52,7 @@ from invokeai.backend.model_manager.taxonomy import (
     Qwen3VariantType,
     Qwen35VariantType,
     SchedulerPredictionType,
+    ZImageVariantType,
 )
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.fixtures.races import when_called
@@ -134,6 +138,75 @@ def test_raises_on_violating_uniqueness(store: ModelRecordServiceBase):
         store.add_model(config1)
     with pytest.raises(DuplicateModelException):
         store.add_model(config2)
+
+
+def test_add_model_can_require_a_trimmed_case_insensitive_unique_name(store: ModelRecordServiceSQL) -> None:
+    existing = example_ti_config("key1").model_copy(update={"name": "  Shared Name  "})
+    duplicate = example_ti_config("key2").model_copy(update={"path": "/tmp/other.bin", "name": "shared name"})
+    store.add_model(existing)
+
+    with pytest.raises(DuplicateModelException, match="name"):
+        store.add_model(duplicate, require_unique_name=True)
+
+    assert not store.exists(duplicate.key)
+    assert store.search_by_path(duplicate.path) == []
+
+
+def test_name_preflight_rejects_trimmed_case_insensitive_conflicts(store: ModelRecordServiceSQL) -> None:
+    store.add_model(example_ti_config("key1").model_copy(update={"name": "  Shared Name  "}))
+
+    with pytest.raises(DuplicateModelException, match="name"):
+        store.assert_unique_name_for_registration("shared name ")
+
+    store.assert_unique_name_for_registration("A different name")
+    assert len(store.all_models()) == 1
+
+
+def test_add_model_keeps_name_duplicates_allowed_by_default(store: ModelRecordServiceSQL) -> None:
+    first = example_ti_config("key1")
+    second = example_ti_config("key2").model_copy(update={"path": "/tmp/other.bin", "name": first.name.upper()})
+
+    store.add_model(first)
+    store.add_model(second)
+
+    assert store.exists(first.key)
+    assert store.exists(second.key)
+
+
+def test_unique_name_registration_preserves_key_and_path_conflicts(store: ModelRecordServiceSQL) -> None:
+    existing = example_ti_config("key1")
+    store.add_model(existing)
+
+    with pytest.raises(DuplicateModelException, match="path"):
+        store.add_model(existing.model_copy(update={"key": "key2"}), require_unique_name=True)
+    with pytest.raises(DuplicateModelException, match="key"):
+        store.add_model(existing.model_copy(update={"path": "/tmp/other.bin"}), require_unique_name=True)
+
+    assert [config.key for config in store.all_models()] == [existing.key]
+
+
+def test_concurrent_unique_name_registrations_only_commit_one(store: ModelRecordServiceSQL) -> None:
+    start = Barrier(2)
+
+    def add_model(key: str, path: str) -> bool:
+        config = example_ti_config(key).model_copy(update={"path": path, "name": "Shared Name"})
+        start.wait()
+        try:
+            store.add_model(config, require_unique_name=True)
+        except DuplicateModelException:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(
+                lambda args: add_model(*args),
+                (("key1", "/tmp/first.bin"), ("key2", "/tmp/second.bin")),
+            )
+        )
+
+    assert sorted(results) == [False, True]
+    assert len(store.search_by_attr(model_name="Shared Name")) == 1
 
 
 def test_model_records_updates_model(store: ModelRecordServiceBase):
@@ -1023,3 +1096,94 @@ def test_resending_the_same_type_with_base_and_format_keeps_the_roles(store: Mod
 
     assert [role.type for role in updated.roles] == [ModelType.Qwen35Encoder]
     assert [role.type for role in store.get_model("key1").roles] == [ModelType.Qwen35Encoder]
+
+
+@pytest.mark.parametrize(
+    ("settings_patch", "expected_selector", "expected_switch"),
+    [
+        ({"fp8_storage": True}, None, True),
+        ({"weight_storage": "default", "fp8_storage": True}, "default", None),
+        ({"weight_storage": None, "fp8_storage": True}, None, None),
+    ],
+)
+def test_api2_legacy_fp8_switch_uses_loader_capability_and_selector_precedence_in_sql(
+    store: ModelRecordServiceSQL,
+    settings_patch: dict[str, object],
+    expected_selector: str | None,
+    expected_switch: bool | None,
+) -> None:
+    store.add_model(
+        Main_Checkpoint_ZImage_Config(
+            key="zimage",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/z-image.safetensors",
+            file_size=1,
+            name="Z-Image",
+            hash="zimage-hash",
+            variant=ZImageVariantType.Turbo,
+            default_settings=MainModelDefaultSettings(),
+        )
+    )
+    changes = ModelRecordChanges.model_validate({"default_settings": settings_patch})
+    changes._weight_storage_api = 2
+
+    updated = store.update_model("zimage", changes)
+
+    expected = MainModelDefaultSettings(weight_storage=expected_selector, fp8_storage=expected_switch)
+    assert updated.default_settings == expected
+    assert store.get_model("zimage").default_settings == expected
+
+
+def test_api2_legacy_fp8_switch_validates_the_final_loader_in_sql(store: ModelRecordServiceSQL) -> None:
+    store.add_model(
+        Main_Checkpoint_ZImage_Config(
+            key="zimage",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/z-image.safetensors",
+            file_size=1,
+            name="Z-Image",
+            hash="zimage-hash",
+            variant=ZImageVariantType.Turbo,
+            default_settings=MainModelDefaultSettings(),
+        )
+    )
+    changes = ModelRecordChanges.model_validate(
+        {
+            "format": ModelFormat.GGUFQuantized,
+            "default_settings": {"fp8_storage": True},
+        }
+    )
+    changes._weight_storage_api = 2
+
+    with pytest.raises(ValueError, match="FP8 Storage is unavailable.*gguf_quantized"):
+        store.update_model("zimage", changes, allow_class_change=True)
+
+    unchanged = store.get_model("zimage")
+    assert unchanged.format is ModelFormat.Checkpoint
+    assert unchanged.default_settings == MainModelDefaultSettings()
+
+
+def test_api2_rejects_modern_storage_for_a_loader_without_that_choice_in_sql(store: ModelRecordServiceSQL) -> None:
+    store.add_model(
+        Main_Checkpoint_SD1_Config(
+            key="sd1",
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            path="/tmp/sd1.safetensors",
+            file_size=1,
+            name="SD-1",
+            hash="sd1-hash",
+            prediction_type=SchedulerPredictionType.VPrediction,
+            variant=ModelVariantType.Normal,
+            default_settings=MainModelDefaultSettings(),
+        )
+    )
+    changes = ModelRecordChanges.model_validate({"default_settings": {"weight_storage": "dense"}})
+    changes._weight_storage_api = 2
+
+    with pytest.raises(ValueError, match="Weight storage choice 'dense' is unavailable"):
+        store.update_model("sd1", changes)
+
+    assert store.get_model("sd1").default_settings == MainModelDefaultSettings()

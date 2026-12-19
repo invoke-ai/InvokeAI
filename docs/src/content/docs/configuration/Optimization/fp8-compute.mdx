@@ -6,28 +6,25 @@ sidebar:
   order: 7
 ---
 
-[FP8 Storage](/configuration/optimization/fp8-storage/) changes how weights are **stored**, while the math still runs in
-BF16. `fp8_compute` is a separate, global setting that also does the **math** in FP8, on GPUs that have hardware for it.
-That makes generation faster, not just smaller.
+The per-model [Weight Storage](/configuration/optimization/fp8-storage/) choice controls which representation is
+installed. `fp8_compute` is a separate global setting, defaulting to `false`, that requests FP8 matmul for eligible FP8
+weights already retained by the loader. It does not convert dense weights or choose what a loader retains.
 
-It is for models that were **already saved in FP8** by whoever published them, often labelled "fp8" or "fp8_scaled" in
-the filename. With `fp8_compute` on, their FP8 layers stay as they are and run directly on the GPU's FP8 tensor cores.
-With only FP8 Storage on (which installing such a checkpoint does for you), they also stay in FP8, but each layer is
-unpacked to BF16 before it runs. ComfyUI's int8 builds have a counterpart of their own,
+It applies to supported published FP8 layers and eligible weights stored as scaled FP8. With the switch off, retained
+FP8 weights use the decoded path. With it on, qualified layers can run on FP8 tensor cores. ComfyUI's int8 builds have
+a counterpart of their own,
 [int8 Compute](/configuration/optimization/int8-compute/).
 
 ## Requirements
 
-- **An NVIDIA GPU with compute capability 8.9 or newer**: RTX 40-series, RTX 50-series, and the datacenter cards of
-  those generations and later (such as the H100), **or an AMD GPU whose ROCm build supports FP8 matrix multiplication**
-  (such as the MI300).
+- **A device and build that pass the FP8 matrix-multiplication check.** The supported hardware and runtime combination
+  is verified at use time; unsupported devices take the decoded path.
 - **A model whose weights are stored in fp8**: plain fp8 or scaled fp8. MXFP8 checkpoints are unpacked at load and
   never run on the FP8 tensor cores.
 
-InvokeAI checks the card the first time it needs to, by running a small FP8 matrix multiplication rather than going by
-the card's name, so a card that can't do it quietly takes the normal path instead of failing partway through a
-generation. Intel GPUs, Apple silicon and the CPU always take the normal path. Layers whose input or output size is not
-divisible by 16 take it too.
+InvokeAI checks the device by running a small FP8 matrix multiplication rather than relying only on its name. A failed
+check or ineligible layer uses the decoded path. Hardware coverage beyond tested configurations is not implied by a
+passing software check.
 
 ## Turning it on
 
@@ -58,6 +55,13 @@ model over PCIe cost **47% more time per step** (1.03 → 1.51 s/it at 1024², 8
 
 Images also differ from those made without `fp8_compute` at the same seed, because the inputs of each layer are
 quantized to FP8 too.
+
+FP8 matmul activation normalization now keeps FP16 and BF16 inputs in FP32 through scaling and clamping. Results from
+plain and scaled FP8 checkpoints may therefore change at the same seed compared with earlier InvokeAI versions,
+especially for very small activations.
+
+Performance and reproducibility figures on this page describe the specific hardware and model cases stated beside
+them. They are not guarantees for other GPUs, drivers, PyTorch builds, models or batch sizes.
 
 ## When the model asks for full precision
 

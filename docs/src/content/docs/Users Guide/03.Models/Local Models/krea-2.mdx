@@ -46,7 +46,7 @@ LoRA). For lower VRAM, use a smaller transformer build:
 | int4 (`convrot_w4a4`, `int4_tensorwise`) | ≈ 6.4–9.6 GiB    | stays packed on every device; most builds keep some layers int8, which sets the size |
 | GGUF Q8_CR (ComfyUI-GGUF)                | ≈ 12.8 GiB       | the same int8 inside a `.gguf`, stays int8 on every device                           |
 | GGUF Q4_CR (ComfyUI-GGUF)                | ≈ 7.0 GiB        | the same int4 inside a `.gguf`                                                       |
-| fp8 / `fp8_scaled` (starter model)       | ≈ 12.2 GiB       | with FP8 Storage (switched on at install) or `fp8_compute`                           |
+| fp8 / `fp8_scaled` (starter model)       | ≈ 12.2 GiB       | retained by Default storage, or with explicit FP8 storage / `fp8_compute`            |
 | MXFP8                                    | ≈ 24 GB          | unpacked to BF16 at load; prefer the fp8, NVFP4 or GGUF build                        |
 
 The Qwen3-VL encoder and the small VAE come on top of these sizes. The encoder takes about 8.5 GB as bf16

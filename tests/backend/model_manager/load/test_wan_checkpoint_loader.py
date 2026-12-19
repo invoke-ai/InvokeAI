@@ -123,7 +123,7 @@ def _load(
         config.path = str(path)
         config.variant = variant
         config.base, config.type, config.format = BaseModelType.Wan, ModelType.Main, ModelFormat.Checkpoint
-        config.default_settings.fp8_storage = getattr(loader, "_test_fp8_storage", False)
+        config.default_settings = MainModelDefaultSettings(fp8_storage=getattr(loader, "_test_fp8_storage", False))
 
     with (
         patch("invokeai.backend.model_manager.load.model_loaders.wan.TorchDevice.choose_torch_device"),

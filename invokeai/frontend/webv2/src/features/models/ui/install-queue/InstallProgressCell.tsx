@@ -1,10 +1,12 @@
+import type { ModelInstallJob } from '@features/models/core/types';
+
 import { formatBytes } from '@platform/i18n/languages';
 import { ManagerQueueProgressBar } from '@platform/ui/ManagerQueue';
 import { useTranslation } from 'react-i18next';
 
 import type { InstallByteProgress, InstallRowStatus } from './queueModel';
 
-import { describeEta } from './queueModel';
+import { describeEta, isQuantizedCopyJob, STATUS_PRESENTATION } from './queueModel';
 
 const BAR_STATUSES: ReadonlySet<InstallRowStatus> = new Set(['downloading', 'installing', 'queued', 'paused']);
 
@@ -15,28 +17,41 @@ const formatEta = (t: (key: string, options?: Record<string, unknown>) => string
 };
 
 /** Installing has no byte budget: sweep until the backend reports completion. */
-export const getInstallProgressValue = (progress: InstallByteProgress, status: InstallRowStatus): number | null =>
-  status === 'installing' ? null : status === 'queued' ? 0 : (progress.ratio ?? 0);
+export const getInstallProgressValue = (
+  progress: InstallByteProgress,
+  status: InstallRowStatus,
+  job: ModelInstallJob
+): number | null =>
+  isQuantizedCopyJob(job)
+    ? (job.progress ?? (status === 'queued' ? 0 : null))
+    : status === 'installing'
+      ? null
+      : status === 'queued'
+        ? 0
+        : (progress.ratio ?? 0);
 
 export const InstallProgressBar = ({
   label,
   progress,
+  job,
   status,
 }: {
   label: string;
   progress: InstallByteProgress;
+  job: ModelInstallJob;
   status: InstallRowStatus;
 }) => (
   <ManagerQueueProgressBar
     label={label}
     muted={status === 'paused'}
-    value={getInstallProgressValue(progress, status)}
+    value={getInstallProgressValue(progress, status, job)}
   />
 );
 
 /** One caption per row status, joined with middle dots so the column reads as a single line. */
 export const useInstallProgressCaption = ({
   compact = false,
+  job,
   progress,
   queuePosition,
   status,
@@ -44,12 +59,36 @@ export const useInstallProgressCaption = ({
 }: {
   /** Drop the transfer rate so the caption fits a one-line summary bar. */
   compact?: boolean;
+  job: ModelInstallJob;
   progress: InstallByteProgress;
   queuePosition: number | null;
   status: InstallRowStatus;
   typeLabel: string | null;
 }): string => {
   const { t } = useTranslation();
+
+  if (isQuantizedCopyJob(job)) {
+    const copyStage = job.stage
+      ? t(`models.quantizedCopyStage.${job.stage}`, { defaultValue: job.stage })
+      : t(STATUS_PRESENTATION[status].labelKey);
+    const copyPercent = job.progress === null || job.progress === undefined ? null : Math.round(job.progress * 100);
+    const copyParts: (string | null)[] = [];
+
+    if (status === 'queued' && queuePosition !== null) {
+      copyParts.push(t('models.queuePosition', { position: queuePosition }));
+    }
+
+    if (copyPercent !== null) {
+      copyParts.push(t('models.quantizedCopyProgress', { percent: copyPercent, stage: copyStage }));
+    } else {
+      copyParts.push(copyStage);
+    }
+
+    if (copyParts.length > 0) {
+      return copyParts.join(' · ');
+    }
+  }
+
   const hasTotal = progress.totalBytes > 0;
   const doneOfTotal = `${formatBytes(progress.bytes)} / ${formatBytes(progress.totalBytes)}`;
   const parts: (string | null)[] = [];

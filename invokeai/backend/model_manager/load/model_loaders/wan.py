@@ -723,9 +723,11 @@ class WanCheckpointModel(ModelLoader):
                 # install, whose foreign-scale check has to see (and refuse) a scale that sits on an fp8 weight.
                 for key in [k for k in sd if is_scale_metadata_key(k) and k.rsplit(".", 1)[0] not in quantized]:
                     del sd[key]
+                decoded = len(int8_markers) - len(quantized)
                 logger.info(
                     f"Wan 2.2: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
-                    "(int8_tensorwise checkpoint, dequantized per forward)"
+                    f"(int8_tensorwise checkpoint; retained layers dequantize per forward); decoded {decoded} to {model_dtype} "
+                    "on protected module paths."
                 )
                 fp8_layers: dict[str, Fp8ScaledLayer] = {}
                 scaled_paths: set[str] = set()

@@ -7,12 +7,11 @@ import pathlib
 import shutil
 import threading
 import traceback
-import unicodedata
 from collections.abc import Generator
 from copy import deepcopy
 from enum import Enum
 from tempfile import mkdtemp
-from typing import Any, List, Optional, Type
+from typing import Any, List, Literal, Optional, Type
 
 import huggingface_hub
 from fastapi import Body, Header, Path, Query, Request, Response, UploadFile
@@ -33,10 +32,22 @@ from invokeai.app.services.model_install.model_install_common import (
     InstallCancellationConflictError,
     InstallDownloadConflictError,
     InstallRecoveryRequiredError,
+    InvalidModelConfigException,
     ModelInstallJob,
+    normalize_legacy_fp8_selector,
 )
 from invokeai.app.services.model_load.model_load_common import distinct_caches
+from invokeai.app.services.model_operations import (
+    CLAIMED_MODEL_KEYS,
+    MODEL_CONVERSION_LOCK,
+    MODEL_KEY_CLAIM_LOCK,
+    ModelOperationConflictError,
+    claim_model_key,
+    install_and_claim_model,
+    model_conversion_lock,
+)
 from invokeai.app.services.model_records import (
+    DuplicateModelException,
     InvalidModelException,
     ModelRecordChanges,
     ModelRecordOrderBy,
@@ -48,6 +59,11 @@ from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.app.util.suppress_output import SuppressOutput
 from invokeai.backend.architectures import ArchitectureCapabilities, architecture_capabilities
+from invokeai.backend.model_manager.configs.default_settings import (
+    MainModelDefaultSettings,
+    project_fp8_storage,
+    project_weight_storage,
+)
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.main import (
@@ -57,7 +73,11 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_SDXLRefiner_Config,
 )
 from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
-from invokeai.backend.model_manager.load.fp8_capability import Fp8StorageSupport, fp8_storage_support
+from invokeai.backend.model_manager.load.fp8_capability import (
+    Fp8StorageSupport,
+    fp8_storage_support,
+    weight_storage_options_for_api,
+)
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
 from invokeai.backend.model_manager.metadata.metadata_base import (
@@ -77,83 +97,32 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, 
 
 model_manager_router = APIRouter(prefix="/v2/models", tags=["model_manager"])
 
-# Conversion loads a model, writes a diffusers copy, then swaps the record. As an `async def`
-# body with no `await` it could not overlap with another request; running in the threadpool it
-# can, and two conversions in flight means two models resident at once with nothing bounding the
-# RAM/VRAM that takes. Held non-blocking: an admin gets a 409 telling them to wait rather than
-# an HTTP request that hangs for the minutes a conversion takes.
-_MODEL_CONVERSION_LOCK = threading.Lock()
-
-# Bounding conversions against each other is not enough: deletion runs in the threadpool too, and
-# conversion is a read-modify-replace spanning many service calls. Interleaved on one key, a
-# delete removes the source a conversion is still reading, the conversion's own final
-# `installer.delete` then fails, and the converted copy it already installed survives - so the
-# admin is told 204 and the model reappears under a new key. Claiming the key makes operations on
-# one model serialize while leaving different models free to run in parallel.
-_MODEL_KEY_CLAIM_LOCK = threading.Lock()
-_CLAIMED_MODEL_KEYS: set[str] = set()
-
-
-def _claim_token(key: str) -> str:
-    """The form of a key recorded in `_CLAIMED_MODEL_KEYS`.
-
-    A model's cover image is stored as `<key>.webp`, and some filesystems map different strings to one file: the
-    macOS and Windows defaults are case-insensitive, and APFS also ignores Unicode normalization, so `\u00e9` and
-    `e\u0301` name the same entry. Claims use Unicode canonical caseless matching (NFD, casefold, NFD) so that such a
-    variant of a key cannot slip past a claim held on the key itself and touch that file. Two keys that are
-    distinct on disk but equal under this form would at worst serialize against each other.
-    """
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", key).casefold())
+# Keep these aliases for the router's existing tests and callers. The shared service owns the locks.
+_MODEL_CONVERSION_LOCK = MODEL_CONVERSION_LOCK
+_MODEL_KEY_CLAIM_LOCK = MODEL_KEY_CLAIM_LOCK
+_CLAIMED_MODEL_KEYS = CLAIMED_MODEL_KEYS
 
 
 @contextlib.contextmanager
 def _claim_model_key(key: str) -> Generator[None, None, None]:
-    """Hold the exclusive claim on one model key, or raise 409 if another request holds it."""
-    # The lock also guards the short install-and-register transition used by conversion. Do not
-    # block a worker thread behind that transition: reject the request and let the caller retry.
-    if not _MODEL_KEY_CLAIM_LOCK.acquire(blocking=False):
-        raise HTTPException(
-            status_code=409,
-            detail="Another model operation is already in progress. Wait for it to finish and try again.",
-        )
-    token = _claim_token(key)
+    """Hold a shared key claim and translate its service conflict into an HTTP 409."""
     try:
-        if token in _CLAIMED_MODEL_KEYS:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Another operation on model {key} is already in progress. Wait for it to finish and try again.",
-            )
-        _CLAIMED_MODEL_KEYS.add(token)
-    finally:
-        _MODEL_KEY_CLAIM_LOCK.release()
-    try:
-        yield
-    finally:
-        with _MODEL_KEY_CLAIM_LOCK:
-            _CLAIMED_MODEL_KEYS.discard(token)
+        with claim_model_key(key):
+            yield
+    except ModelOperationConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
 
 
 @contextlib.contextmanager
 def _install_and_claim_model(
     installer: Any, model_path: pathlib.Path, config: ModelRecordChanges
 ) -> Generator[str, None, None]:
-    """Install a model and claim its key before another request can observe it."""
-    # install_path computes and registers the key internally. Serialize that registration with
-    # request claims so a delete cannot observe the new record before its key is claimed.
-    with _MODEL_KEY_CLAIM_LOCK:
-        new_key = installer.install_path(model_path, config=config)
-        token = _claim_token(new_key)
-        if token in _CLAIMED_MODEL_KEYS:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Another operation on model {new_key} is already in progress. Wait for it to finish and try again.",
-            )
-        _CLAIMED_MODEL_KEYS.add(token)
+    """Keep the existing router helper behavior while sharing claim state with workers."""
     try:
-        yield new_key
-    finally:
-        with _MODEL_KEY_CLAIM_LOCK:
-            _CLAIMED_MODEL_KEYS.discard(token)
+        with install_and_claim_model(installer, model_path, config) as key:
+            yield key
+    except ModelOperationConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
 
 
 # The HF token is process-global state backed by a file in the HF cache. Concurrent writers would
@@ -219,9 +188,86 @@ def apply_external_starter_model_overrides(config: AnyModelConfig) -> AnyModelCo
     return config.model_copy(update=model_updates)
 
 
-def prepare_model_config_for_response(config: AnyModelConfig, dependencies: Type[ApiDependencies]) -> AnyModelConfig:
-    """Apply API-only model config overlays before returning a response."""
+WeightStorageApi = Annotated[int | None, Query(ge=1, le=2, description="Weight storage client API version")]
+
+
+def _weight_storage_api_version(weight_storage_api: int | None) -> int:
+    """Map the omitted selector to the original, pre-selector API dialect."""
+    return 0 if weight_storage_api is None else weight_storage_api
+
+
+def _project_default_settings(default_settings: Any, weight_storage_api: int) -> Any:
+    if not isinstance(default_settings, MainModelDefaultSettings):
+        return default_settings
+    return default_settings.model_copy(
+        update={
+            "weight_storage": project_weight_storage(default_settings, weight_storage_api),
+            "fp8_storage": project_fp8_storage(default_settings),
+        }
+    )
+
+
+def _project_model_config(config: AnyModelConfig, weight_storage_api: int) -> AnyModelConfig:
+    settings = getattr(config, "default_settings", None)
+    if isinstance(settings, MainModelDefaultSettings):
+        config = config.model_copy(update={"default_settings": _project_default_settings(settings, weight_storage_api)})
+    return config
+
+
+def _project_model_record_changes(changes: ModelRecordChanges, weight_storage_api: int) -> ModelRecordChanges:
+    settings = changes.default_settings
+    if isinstance(settings, MainModelDefaultSettings):
+        changes = changes.model_copy(
+            update={"default_settings": _project_default_settings(settings, weight_storage_api)}
+        )
+    return changes
+
+
+def _project_install_job(job: ModelInstallJob, weight_storage_api: int) -> ModelInstallJob:
+    return job.model_copy(
+        update={
+            "config_in": _project_model_record_changes(job.config_in, weight_storage_api),
+            "config_out": (
+                _project_model_config(job.config_out, weight_storage_api) if job.config_out is not None else None
+            ),
+        }
+    )
+
+
+def _validate_install_storage_choice(config: ModelRecordChanges) -> None:
+    settings = config.default_settings
+    if (
+        not isinstance(settings, MainModelDefaultSettings)
+        or "weight_storage" not in settings.model_fields_set
+        or settings.weight_storage is None
+    ):
+        return
+
+    if config._weight_storage_api < 2:
+        if settings.weight_storage in ("dense", "fp8_scaled"):
+            raise ValueError(f"Weight storage choice {settings.weight_storage!r} requires weight_storage_api=2")
+        normalize_legacy_fp8_selector(config)
+        return
+
+    if config.base is None or config.type is None or config.format is None:
+        return
+
+    format = ModelFormat(config.format)
+    choices = weight_storage_options_for_api(config.base, config.type, format, config._weight_storage_api)
+    if settings.weight_storage not in choices:
+        available = ", ".join(choices)
+        raise ValueError(
+            f"Weight storage choice {settings.weight_storage!r} is unavailable for "
+            f"{config.base.value}/{config.type.value}/{format.value}. Supported choices are: {available}."
+        )
+
+
+def prepare_model_config_for_response(
+    config: AnyModelConfig, dependencies: Type[ApiDependencies], weight_storage_api: int = 0
+) -> AnyModelConfig:
+    """Apply API-only model config overlays and storage dialect before returning a response."""
     config = apply_external_starter_model_overrides(config)
+    config = _project_model_config(config, weight_storage_api)
     return add_cover_image_to_model_config(config, dependencies)
 
 
@@ -293,7 +339,10 @@ def list_architecture_capabilities(current_user: CurrentUserOrDefault) -> list[A
     operation_id="list_fp8_storage_support",
     responses={200: {"description": "Whether FP8 Storage does anything, per loader key"}},
 )
-def list_fp8_storage_support(current_user: CurrentUserOrDefault) -> list[Fp8StorageSupport]:
+def list_fp8_storage_support(
+    current_user: CurrentUserOrDefault,
+    weight_storage_api: WeightStorageApi = None,
+) -> list[Fp8StorageSupport]:
     """Which kinds of model FP8 Storage actually reaches, so a client stops offering it for the rest.
 
     Keyed `(base, type, format)` -- the key model loaders are registered under, because the answer
@@ -308,7 +357,7 @@ def list_fp8_storage_support(current_user: CurrentUserOrDefault) -> list[Fp8Stor
     Declared `def`, not `async def`: it awaits nothing, so FastAPI runs it in a threadpool instead of
     on the event loop. See docs/contributing/blocking-work-in-api-routes.
     """
-    return fp8_storage_support()
+    return fp8_storage_support(weight_storage_api=_weight_storage_api_version(weight_storage_api))
 
 
 @model_manager_router.get(
@@ -325,6 +374,7 @@ def list_model_records(
     ),
     order_by: ModelRecordOrderBy = Query(default=ModelRecordOrderBy.Name, description="The field to order by"),
     direction: SQLiteDirection = Query(default=SQLiteDirection.Ascending, description="The direction to order by"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelsList:
     """Get a list of models."""
     record_store = ApiDependencies.invoker.services.model_manager.store
@@ -352,7 +402,9 @@ def list_model_records(
             )
         )
     for index, model in enumerate(found_models):
-        found_models[index] = prepare_model_config_for_response(model, ApiDependencies)
+        found_models[index] = prepare_model_config_for_response(
+            model, ApiDependencies, _weight_storage_api_version(weight_storage_api)
+        )
     return ModelsList(models=found_models)
 
 
@@ -361,7 +413,10 @@ def list_model_records(
     operation_id="list_missing_models",
     responses={200: {"description": "List of models with missing files"}},
 )
-def list_missing_models(current_user: CurrentUserOrDefault) -> ModelsList:
+def list_missing_models(
+    current_user: CurrentUserOrDefault,
+    weight_storage_api: WeightStorageApi = None,
+) -> ModelsList:
     """Get models whose files are missing from disk.
 
     These are models that have database entries but their corresponding
@@ -373,7 +428,9 @@ def list_missing_models(current_user: CurrentUserOrDefault) -> ModelsList:
     record_store = ApiDependencies.invoker.services.model_manager.store
     models_path = ApiDependencies.invoker.services.configuration.models_path
 
-    return ModelsList(models=find_missing_models(record_store.all_models(), models_path))
+    models = find_missing_models(record_store.all_models(), models_path)
+    api_version = _weight_storage_api_version(weight_storage_api)
+    return ModelsList(models=[_project_model_config(model, api_version) for model in models])
 
 
 @model_manager_router.get(
@@ -400,6 +457,7 @@ def get_model_records_by_attrs(
     name: str = Query(description="The name of the model"),
     type: ModelType = Query(description="The type of the model"),
     base: BaseModelType = Query(description="The base model of the model"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
     """Gets a model by its attributes. The main use of this route is to provide backwards compatibility with the old
     model manager, which identified models by a combination of name, base and type."""
@@ -409,7 +467,9 @@ def get_model_records_by_attrs(
     if not configs:
         raise HTTPException(status_code=404, detail="No model found with these attributes")
 
-    return prepare_model_config_for_response(configs[0], ApiDependencies)
+    return prepare_model_config_for_response(
+        configs[0], ApiDependencies, _weight_storage_api_version(weight_storage_api)
+    )
 
 
 @model_manager_router.get(
@@ -420,6 +480,7 @@ def get_model_records_by_attrs(
 def get_model_records_by_hash(
     current_user: CurrentUserOrDefault,
     hash: str = Query(description="The hash of the model"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
     """Gets a model by its hash. This is useful for recalling models that were deleted and reinstalled,
     as the hash remains stable across reinstallations while the key (UUID) changes."""
@@ -427,7 +488,9 @@ def get_model_records_by_hash(
     if not configs:
         raise HTTPException(status_code=404, detail="No model found with this hash")
 
-    return prepare_model_config_for_response(configs[0], ApiDependencies)
+    return prepare_model_config_for_response(
+        configs[0], ApiDependencies, _weight_storage_api_version(weight_storage_api)
+    )
 
 
 @model_manager_router.get(
@@ -445,11 +508,14 @@ def get_model_records_by_hash(
 def get_model_record(
     current_user: CurrentUserOrDefault,
     key: str = Path(description="Key of the model record to fetch."),
+    weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
     """Get a model record"""
     try:
         config = ApiDependencies.invoker.services.model_manager.store.get_model(key)
-        return prepare_model_config_for_response(config, ApiDependencies)
+        return prepare_model_config_for_response(
+            config, ApiDependencies, _weight_storage_api_version(weight_storage_api)
+        )
     except UnknownModelException as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -470,11 +536,14 @@ def get_model_record(
 def reidentify_model(
     key: Annotated[str, Path(description="Key of the model to reidentify.")],
     current_admin: AdminUserOrDefault,
+    weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
     """Attempt to reidentify a model by re-probing its weights file."""
     try:
         with _claim_model_key(key):
-            return ApiDependencies.invoker.services.model_manager.reidentify_model(key)
+            config = ApiDependencies.invoker.services.model_manager.reidentify_model(key)
+            api_version = _weight_storage_api_version(weight_storage_api)
+            return _project_model_config(config, api_version)
     except UnknownModelException as e:
         raise HTTPException(status_code=404, detail=str(e))
     except InvalidModelException as e:
@@ -614,7 +683,7 @@ def _update_model_record(key: str, changes: ModelRecordChanges) -> AnyModelConfi
     with _claim_model_key(key):
         try:
             config = ApiDependencies.invoker.services.model_manager.update_model_record(key, changes)
-            config = prepare_model_config_for_response(config, ApiDependencies)
+            config = prepare_model_config_for_response(config, ApiDependencies, changes._weight_storage_api)
             logger.info(f"Updated model: {key}")
         except UnknownModelException as e:
             raise HTTPException(status_code=404, detail=str(e))
@@ -642,6 +711,7 @@ async def update_model_record(
     key: Annotated[str, Path(description="Unique key of model")],
     changes: Annotated[ModelRecordChanges, Body(description="Model config", examples=[example_model_input])],
     current_admin: AdminUserOrDefault,
+    weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
     """Update a model's config."""
     # The key identifies the row; it is not an editable field, and there is no UI to change one. The edit form
@@ -652,6 +722,7 @@ async def update_model_record(
     # refuses such a change too; checked here first so it is a 422 before any claim or record lookup can answer.
     if "key" in changes.model_fields_set and changes.key != key:
         raise HTTPException(status_code=422, detail="A model's key cannot be changed")
+    changes._weight_storage_api = _weight_storage_api_version(weight_storage_api)
     return await asyncio.to_thread(_update_model_record, key, changes)
 
 
@@ -957,6 +1028,7 @@ def install_model(
         description="Object containing fields that override auto-probed values in the model config record, such as name, description and prediction_type ",
         examples=[{"name": "string", "description": "string"}],
     ),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelInstallJob:
     """Install a model using a string identifier.
 
@@ -986,6 +1058,7 @@ def install_model(
     interpreting the job information returned by this route.
     """
     logger = ApiDependencies.invoker.services.logger
+    config._weight_storage_api = _weight_storage_api_version(weight_storage_api)
 
     # A caller may name the key it wants, and the key names the directory the model is moved into and the file its
     # cover image is written to. Reject an unusable one here, where it is being chosen, rather than letting the
@@ -994,6 +1067,7 @@ def install_model(
         raise HTTPException(status_code=422, detail=f"Invalid model key {config.key!r}: it must be a plain filename")
 
     try:
+        _validate_install_storage_choice(config)
         installer = ApiDependencies.invoker.services.model_manager.install
         result: ModelInstallJob = installer.heuristic_import(
             source=source,
@@ -1011,7 +1085,91 @@ def install_model(
     except ValueError as e:
         logger.error(str(e))
         raise HTTPException(status_code=409, detail=str(e))
-    return result
+    return _project_install_job(result, config._weight_storage_api)
+
+
+QuantizedCopyStorage = Literal["fp8_scaled", "int8", "nvfp4"]
+
+
+class QuantizedCopyChoice(BaseModel):
+    weight_storage: QuantizedCopyStorage
+    available: bool
+    reason: str | None
+
+
+class QuantizedCopyOptions(BaseModel):
+    choices: list[QuantizedCopyChoice]
+
+
+class QuantizedCopyRequest(BaseModel):
+    name: str = Field(min_length=1)
+    weight_storage: QuantizedCopyStorage
+
+
+@model_manager_router.get(
+    "/i/{key}/quantized-copy/options",
+    operation_id="get_quantized_copy_options",
+    responses={
+        200: {"description": "Available quantized-copy formats for this model"},
+        404: {"description": "Model not found"},
+    },
+)
+def get_quantized_copy_options(
+    current_admin: AdminUserOrDefault,
+    key: Annotated[str, Path(description="Key of the installed model to copy.")],
+) -> QuantizedCopyOptions:
+    """Return per-format export support without reading model weights on the API event loop."""
+    installer = ApiDependencies.invoker.services.model_manager.install
+    try:
+        reasons = installer.quantized_copy_options(key)
+    except UnknownModelException as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except InvalidModelConfigException as e:
+        reasons = {storage: str(e) for storage in ("fp8_scaled", "int8", "nvfp4")}
+
+    choices = [
+        QuantizedCopyChoice(
+            weight_storage=storage,
+            available=(reason := reasons.get(storage, "This storage format is not supported.")) is None,
+            reason=reason,
+        )
+        for storage in ("fp8_scaled", "int8", "nvfp4")
+    ]
+    return QuantizedCopyOptions(choices=choices)
+
+
+@model_manager_router.post(
+    "/i/{key}/quantized-copy",
+    operation_id="save_quantized_copy",
+    status_code=201,
+    responses={
+        201: {"description": "The quantized copy job was created"},
+        400: {"description": "The requested copy is invalid or unsupported"},
+        404: {"description": "Model not found"},
+        409: {"description": "A model operation or name/path collision prevents this copy"},
+    },
+)
+def save_quantized_copy(
+    current_admin: AdminUserOrDefault,
+    key: Annotated[str, Path(description="Key of the installed model to copy.")],
+    request: Annotated[QuantizedCopyRequest, Body(description="Name and storage format for the copy")],
+) -> ModelInstallJob:
+    """Queue a copy of the source checkpoint without changing its settings or installed files."""
+    installer = ApiDependencies.invoker.services.model_manager.install
+    try:
+        job = installer.save_quantized_copy(key, request.name, request.weight_storage)
+    except UnknownModelException as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except (
+        DuplicateModelException,
+        FileExistsError,
+        InstallDownloadConflictError,
+        ModelOperationConflictError,
+    ) as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except (InvalidModelConfigException, InvalidModelException, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return _project_install_job(job, 2)
 
 
 @model_manager_router.get(
@@ -1146,7 +1304,10 @@ def install_hugging_face_model(
     "/install",
     operation_id="list_model_installs",
 )
-def list_model_installs(current_admin: AdminUserOrDefault) -> List[ModelInstallJob]:
+def list_model_installs(
+    current_admin: AdminUserOrDefault,
+    weight_storage_api: WeightStorageApi = None,
+) -> List[ModelInstallJob]:
     """Return the list of model install jobs.
 
     Install jobs have a numeric `id`, a `status`, and other fields that provide information on
@@ -1167,7 +1328,8 @@ def list_model_installs(current_admin: AdminUserOrDefault) -> List[ModelInstallJ
     See the example and schema below for more information.
     """
     jobs: List[ModelInstallJob] = ApiDependencies.invoker.services.model_manager.install.list_jobs()
-    return jobs
+    api_version = _weight_storage_api_version(weight_storage_api)
+    return [_project_install_job(job, api_version) for job in jobs]
 
 
 @model_manager_router.get(
@@ -1179,7 +1341,9 @@ def list_model_installs(current_admin: AdminUserOrDefault) -> List[ModelInstallJ
     },
 )
 def get_model_install_job(
-    current_admin: AdminUserOrDefault, id: int = Path(description="Model install id")
+    current_admin: AdminUserOrDefault,
+    id: int = Path(description="Model install id"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelInstallJob:
     """
     Return model install job corresponding to the given source. See the documentation for 'List Model Install Jobs'
@@ -1187,7 +1351,7 @@ def get_model_install_job(
     """
     try:
         result: ModelInstallJob = ApiDependencies.invoker.services.model_manager.install.get_job_by_id(id)
-        return result
+        return _project_install_job(result, _weight_storage_api_version(weight_storage_api))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -1229,7 +1393,9 @@ def cancel_model_install_job(
     status_code=201,
 )
 def pause_model_install_job(
-    current_admin: AdminUserOrDefault, id: int = Path(description="Model install job ID")
+    current_admin: AdminUserOrDefault,
+    id: int = Path(description="Model install job ID"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelInstallJob:
     """Pause the model install job corresponding to the given job ID."""
     installer = ApiDependencies.invoker.services.model_manager.install
@@ -1241,7 +1407,7 @@ def pause_model_install_job(
         installer.pause_job(job)
     except (InstallCancellationConflictError, InstallDownloadConflictError) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    return job
+    return _project_install_job(job, _weight_storage_api_version(weight_storage_api))
 
 
 @model_manager_router.post(
@@ -1255,7 +1421,9 @@ def pause_model_install_job(
     status_code=201,
 )
 def resume_model_install_job(
-    current_admin: AdminUserOrDefault, id: int = Path(description="Model install job ID")
+    current_admin: AdminUserOrDefault,
+    id: int = Path(description="Model install job ID"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelInstallJob:
     """Resume a paused model install job corresponding to the given job ID."""
     installer = ApiDependencies.invoker.services.model_manager.install
@@ -1267,7 +1435,7 @@ def resume_model_install_job(
         installer.resume_job(job)
     except (InstallCancellationConflictError, InstallDownloadConflictError, ModelRevisionUnavailableError) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    return job
+    return _project_install_job(job, _weight_storage_api_version(weight_storage_api))
 
 
 @model_manager_router.post(
@@ -1281,7 +1449,9 @@ def resume_model_install_job(
     status_code=201,
 )
 def restart_failed_model_install_job(
-    current_admin: AdminUserOrDefault, id: int = Path(description="Model install job ID")
+    current_admin: AdminUserOrDefault,
+    id: int = Path(description="Model install job ID"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelInstallJob:
     """Restart failed or non-resumable file downloads for the given job."""
     installer = ApiDependencies.invoker.services.model_manager.install
@@ -1293,7 +1463,7 @@ def restart_failed_model_install_job(
         installer.restart_failed(job)
     except (InstallCancellationConflictError, InstallDownloadConflictError, ModelRevisionUnavailableError) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    return job
+    return _project_install_job(job, _weight_storage_api_version(weight_storage_api))
 
 
 @model_manager_router.post(
@@ -1310,6 +1480,7 @@ def restart_model_install_file(
     current_admin: AdminUserOrDefault,
     id: int = Path(description="Model install job ID"),
     file_source: AnyHttpUrl = Body(description="File download URL to restart"),
+    weight_storage_api: WeightStorageApi = None,
 ) -> ModelInstallJob:
     """Restart a specific file download for the given job."""
     installer = ApiDependencies.invoker.services.model_manager.install
@@ -1321,7 +1492,7 @@ def restart_model_install_file(
         installer.restart_file(job, str(file_source))
     except (InstallCancellationConflictError, InstallDownloadConflictError, ModelRevisionUnavailableError) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    return job
+    return _project_install_job(job, _weight_storage_api_version(weight_storage_api))
 
 
 @model_manager_router.delete(
@@ -1355,28 +1526,24 @@ def prune_model_install_jobs(current_admin: AdminUserOrDefault) -> list[int]:
 def convert_model(
     current_admin: AdminUserOrDefault,
     key: str = Path(description="Unique key of the safetensors main model to convert to diffusers format."),
+    weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
     """
     Permanently convert a model into diffusers format, replacing the safetensors version.
     Note that during the conversion process the key and model hash will change.
     The return value is the model configuration for the converted model.
     """
-    if not _MODEL_CONVERSION_LOCK.acquire(blocking=False):
-        raise HTTPException(
-            status_code=409,
-            detail="Another model conversion is already in progress. Wait for it to finish and try again.",
-        )
     try:
-        # Claimed for the whole conversion, so a delete arriving mid-way is refused rather than
-        # pulling the source out from under it. Deletion never takes the conversion lock, so the
-        # two are ordered consistently and cannot deadlock.
-        with _claim_model_key(key):
-            return _convert_model(key, user_id=current_admin.user_id)
-    finally:
-        _MODEL_CONVERSION_LOCK.release()
+        # Shared lock order is conversion admission, then the source-key claim.
+        with model_conversion_lock():
+            with _claim_model_key(key):
+                api_version = _weight_storage_api_version(weight_storage_api)
+                return _convert_model(key, user_id=current_admin.user_id, weight_storage_api=api_version)
+    except ModelOperationConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
 
 
-def _convert_model(key: str, user_id: str) -> AnyModelConfig:
+def _convert_model(key: str, user_id: str, weight_storage_api: int = 0) -> AnyModelConfig:
     """Converts one model. Callers must hold `_MODEL_CONVERSION_LOCK`."""
     model_manager = ApiDependencies.invoker.services.model_manager
     loader = model_manager.load
@@ -1469,7 +1636,7 @@ def _convert_model(key: str, user_id: str) -> AnyModelConfig:
 
             # Return the config record for the new diffusers directory.
             new_config = store.get_model(new_key)
-            new_config = prepare_model_config_for_response(new_config, ApiDependencies)
+            new_config = prepare_model_config_for_response(new_config, ApiDependencies, weight_storage_api)
             return new_config
     finally:
         if not preserve_scratch:

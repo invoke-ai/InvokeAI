@@ -159,6 +159,14 @@ Click a model in the library to open it. Its **⋯** menu, and right-clicking it
 | Delete | **Delete model** in the menu, then confirm | Removes the model from Invoke. Its files are deleted only if they are inside Invoke's models folder, where everything the Model Manager downloads or moves goes; a model installed in place elsewhere keeps its files. |
 | Act on several models | Tick their rows or **Select all**, then **Re-identify** or **Delete** | Asks once for all of them. Models that fail stay selected, and a notice gives the counts and the first error. |
 
+### Save a quantized copy
+
+Administrators can choose **Save quantized copy** from the details menu of an eligible Krea-2 or Z-Image single-file safetensors checkpoint. Choose **FP8**, **INT8** or **NVFP4**, then enter a name for the new model. The available formats depend on the checkpoint's supported dense weights. Mixed or already-quantized checkpoints are not converted.
+
+Invoke reads the original checkpoint and writes a separate safetensors copy. The source file, model record, model defaults and load preferences are unchanged. The copy stores its selected weight format, so loading it does not repeat the conversion. The format is independent of global compute switches and does not change the model's load-time storage choice.
+
+The operation is administrator-only. Progress appears in the model operation queue, where the job can be cancelled. Invoke verifies the staged copy before adding it to the library. If conversion, verification or registration fails, the error is shown and incomplete output is cleaned up. The copy needs additional disk space while it is written, so ensure the model folder has room for another checkpoint.
+
 **Source URL** records where a model came from, such as its Civitai or HuggingFace page, and shows as a link in the model's details. It doesn't affect loading or updates.
 
 :::caution[Re-identify resets settings]

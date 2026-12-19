@@ -195,19 +195,21 @@ def flux3_transformer_from_single_file(
         source_tensors_mapped=source_tensors_mapped,
     )
     if installed.int8_marked:
+        decoded = installed.int8_marked - len(installed.int8_layers)
         how = (
-            "multiplied in int8 where int8 Compute's kernels cover them, dequantized per forward elsewhere"
+            "retained layers use int8 Compute's kernels where covered and dequantize per forward elsewhere"
             if is_int8_compute_enabled()
-            else "dequantized per forward"
+            else "retained layers dequantize per forward"
         )
         log.info(
             f"FLUX.3: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-            f"(int8_tensorwise, {how})."
+            f"(int8_tensorwise, {how}); decoded {decoded} to {dtype} on protected module paths."
         )
     if installed.nvfp4_marked:
+        decoded = installed.nvfp4_marked - installed.nvfp4_packed
         log.info(
             f"FLUX.3: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed "
-            "(dequantized per forward)."
+            f"(dequantized per forward); decoded {decoded} to {dtype} on protected module paths."
         )
     _keep_qk_norms_in_fp32(model)
     return model

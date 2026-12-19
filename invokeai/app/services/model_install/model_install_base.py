@@ -9,7 +9,11 @@ from pydantic.networks import AnyHttpUrl
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.download import DownloadQueueServiceBase
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.model_install.model_install_common import ModelInstallJob, ModelSource
+from invokeai.app.services.model_install.model_install_common import (
+    ModelInstallJob,
+    ModelSource,
+    QuantizedCopyWeightStorage,
+)
 from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceBase
 
 if TYPE_CHECKING:
@@ -142,6 +146,14 @@ class ModelInstallServiceBase(ABC):
         has been removed.
         """
         pass
+
+    @abstractmethod
+    def quantized_copy_options(self, key: str) -> dict[str, str | None]:
+        """Return each supported quantized-copy target mapped to its refusal reason, or None when available."""
+
+    @abstractmethod
+    def save_quantized_copy(self, key: str, name: str, weight_storage: QuantizedCopyWeightStorage) -> ModelInstallJob:
+        """Queue a quantized copy of an installed checkpoint without changing its source record or files."""
 
     @abstractmethod
     def import_model(

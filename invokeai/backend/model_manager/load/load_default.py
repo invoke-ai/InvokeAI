@@ -16,7 +16,7 @@ from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.base import Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.default_settings import resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
+from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict, weight_storage_options
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
 from invokeai.backend.model_manager.load.memory_snapshot import GB, MemorySnapshot
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
@@ -295,10 +295,17 @@ class _LoadDecision:
     device: torch.device
     dtype: torch.dtype
     fp8_compute: bool
+    weight_storage: str
     storage_supported: bool
     layerwise_storage: bool
     keep_checkpoint_fp8: bool
     nvfp4_storage: bool
+    int8_storage: bool
+
+    @property
+    def scaled_fp8_storage(self) -> bool:
+        """Whether this migrated load may encode dense weights into scaled FP8."""
+        return self.weight_storage == "fp8_scaled" and self.storage_supported
 
 
 # Construction patches process-global torch state, serialized by MODEL_LOAD_LOCK in _load_and_cache.
@@ -308,7 +315,7 @@ class ModelLoader(ModelLoaderBase):
     # Opt in only for one mapped file with separately admitted conversions. "mmap" sizes the
     # whole file in get_size_fs. "auto" uses safetensors_backend on the model path.
     _safetensors_readers: Mapping[SubModelType | None, Literal["mmap", "auto"]] = {}
-    # Components whose checkpoint decoding can retain float8 even without FP8 Storage.
+    # Components whose checkpoint loaders inspect or retain published FP8 weights.
     # Other components retain their ordinary keys, including tokenizers and VAEs.
     _fp8_checkpoint_submodels: frozenset[SubModelType] = frozenset()
     # Only these single-file transformer loaders admit dense NVFP4 conversion without the source-size preflight.
@@ -417,11 +424,18 @@ class ModelLoader(ModelLoaderBase):
         """A suffix for the cache key when the weights this loader builds depend on its device.
 
         Device caches share one canonical CPU copy per key, which a second device adopts instead of rerunning the
-        loader. A loader whose stored format depends on the device (float8 where supported, the dtype it computes in)
-        returns the format here, so only devices that build the same weights share a copy. This deliberately
-        partitions by policy before reading the file, even if a particular file has no float8 weights.
+        loader. Include the selected storage token, any device capability that can change retained source weights,
+        and compute dtype before reading the file, so only devices that build the same weights share a copy.
         """
         decision = self._decision(config, submodel_type)
+        migrated_checkpoint = submodel_type == SubModelType.Transformer and "dense" in weight_storage_options(
+            config.base, config.type, config.format
+        )
+        if migrated_checkpoint:
+            capability = (
+                "unused" if decision.weight_storage == "dense" else "fp8" if decision.storage_supported else "no-fp8"
+            )
+            return f"weights-{decision.weight_storage}-{capability}-{str(decision.dtype).removeprefix('torch.')}"
         if decision.nvfp4_storage:
             fp8_suffix = "-fp8" if decision.storage_supported else ""
             return f"nvfp4-{str(decision.dtype).removeprefix('torch.')}{fp8_suffix}"
@@ -473,30 +487,49 @@ class ModelLoader(ModelLoaderBase):
             return decision
         device = self._get_execution_device(config, submodel_type) or self._torch_device
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
+        weight_storage = resolve_weight_storage(getattr(config, "default_settings", None))
+        migrated_checkpoint = False
+        if checkpoint and submodel_type == SubModelType.Transformer:
+            available_storage = weight_storage_options(config.base, config.type, config.format)
+            migrated_checkpoint = "dense" in available_storage
+            if weight_storage == "dense" and not migrated_checkpoint:
+                choices = ", ".join(available_storage)
+                raise ValueError(
+                    f"Model '{config.name}' does not support dense weight storage. Available choices: {choices}."
+                )
         nvfp4_storage = (
-            submodel_type == SubModelType.Transformer
-            and getattr(self, "_nvfp4_storage_supported", False)
-            and resolve_weight_storage(getattr(config, "default_settings", None)) == "nvfp4"
+            migrated_checkpoint and getattr(self, "_nvfp4_storage_supported", False) and weight_storage == "nvfp4"
         )
+        int8_storage = migrated_checkpoint and weight_storage == "int8"
         layerwise_requested = (
             self._fp8_storage_asked_for(config, submodel_type)
             and fp8_storage_verdict(config.base, config.type, config.format).supported
         )
-        compute = checkpoint and not nvfp4_storage and should_keep_fp8_weights(device)
+        # Migrated checkpoint retention follows device storage support, independently of the
+        # optional native FP8 matmul. Dense explicitly decodes and needs neither FP8 probe.
+        compute = checkpoint and not nvfp4_storage and not migrated_checkpoint and should_keep_fp8_weights(device)
         # Do not initialize accelerator runtimes for unrelated components. A failed probe gives this
         # load a conservative full-width key; a later load may retry and keep a separate copy until eviction.
-        storage_requested = layerwise_requested or nvfp4_storage or (checkpoint and self._encoder_fp8_storage)
+        storage_requested = (
+            layerwise_requested
+            or nvfp4_storage
+            or (checkpoint and self._encoder_fp8_storage)
+            or (migrated_checkpoint and weight_storage != "dense")
+        )
         storage = storage_requested and _device_supports_fp8_storage(device, self._logger)
+        keep_checkpoint_fp8 = (storage if migrated_checkpoint else compute or storage) and weight_storage != "dense"
         decision = _LoadDecision(
             config=config,
             submodel_type=submodel_type,
             device=device,
             dtype=self._select_model_dtype(config, submodel_type, device),
             fp8_compute=compute,
+            weight_storage=weight_storage,
             storage_supported=storage,
             layerwise_storage=layerwise_requested and storage,
-            keep_checkpoint_fp8=compute or storage,
+            keep_checkpoint_fp8=keep_checkpoint_fp8,
             nvfp4_storage=nvfp4_storage,
+            int8_storage=int8_storage,
         )
         self._load_decision = decision
         return decision
@@ -569,9 +602,12 @@ class ModelLoader(ModelLoaderBase):
                 )
 
             config.path = str(self._get_model_path(config))
-            defer_nvfp4_admission = False
-            if submodel_type == SubModelType.Transformer and getattr(self, "_nvfp4_storage_supported", False):
-                defer_nvfp4_admission = self._decision(config, submodel_type).nvfp4_storage
+            defer_conversion_admission = False
+            if submodel_type == SubModelType.Transformer:
+                decision = self._decision(config, submodel_type)
+                defer_conversion_admission = (
+                    decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage
+                )
             self._report_inert_fp8_request(config, submodel_type)
 
             # Fast path (multi-GPU): if another device already loaded this exact model, its canonical
@@ -604,7 +640,7 @@ class ModelLoader(ModelLoaderBase):
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
-                if not defer_nvfp4_admission:
+                if not defer_conversion_admission:
                     self._admit_cold_load(config, model_path, submodel_type)
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
                 try:
@@ -804,13 +840,22 @@ class ModelLoader(ModelLoaderBase):
         return self._load_decision.device == device and self._load_decision.fp8_compute
 
     def _fp8_kept_reason(self) -> str:
-        """Which consumer kept a checkpoint's fp8 weights packed, for the line that reports it.
+        """Why checkpoint FP8 weights remain packed, for the load diagnostic.
 
-        Worth naming rather than assuming: the log used to say "fp8_compute enabled" for both, and
-        that is now false exactly when FP8 Storage is the reason -- the matmul is off there, which
-        is the case a reader would most want to tell apart. The storage path also dequantizes on
-        each forward instead of running on the tensor cores, so the line says so.
+        Legacy paths distinguish native compute from storage-only retention. Migrated transformers
+        retain published FP8 by storage policy and device support, while compute selection remains
+        independent. Do not imply retained weights always dequantize because native dispatch may be on.
         """
+        decision = self._load_decision
+        if (
+            decision is not None
+            and "dense" in weight_storage_options(decision.config.base, decision.config.type, decision.config.format)
+            and decision.submodel_type == SubModelType.Transformer
+        ):
+            return (
+                f"{decision.weight_storage} selection preserved published FP8 storage; "
+                "fp8_compute selects execution independently"
+            )
         if self._uses_fp8_compute(self._torch_device):
             return "fp8_compute, on the fp8 tensor cores"
         return "FP8 Storage, dequantized per forward"

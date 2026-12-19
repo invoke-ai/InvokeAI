@@ -6,14 +6,9 @@ sidebar:
   order: 7
 ---
 
-[FP8 Storage](/configuration/optimization/fp8-storage/) ändert, wie Gewichte **gespeichert** werden, während die Berechnung weiterhin in
-BF16 läuft. `fp8_compute` ist eine separate, globale Einstellung, die auch die **Berechnung** in FP8 ausführt, auf GPUs, die Hardware dafür haben.
-Dadurch wird die Generierung schneller, nicht nur kleiner.
+Die per Modell gewählte [Weight Storage](/configuration/optimization/fp8-storage/) bestimmt die installierte Darstellung. `fp8_compute` ist eine separate globale Einstellung, standardmäßig `false`, die FP8-Matmul für geeignete FP8-Gewichte anfordert, die der Loader bereits beibehält. Sie konvertiert keine dichten Gewichte und bestimmt nicht, was ein Loader beibehält.
 
-Sie ist für Modelle gedacht, die **bereits in FP8 gespeichert** wurden, von wem auch immer sie veröffentlicht wurden, oft mit „fp8“ oder „fp8_scaled“ im
-Dateinamen gekennzeichnet. Mit eingeschaltetem `fp8_compute` bleiben ihre FP8-Schichten, wie sie sind, und laufen direkt auf den FP8-Tensor-Cores der GPU.
-Ist nur FP8 Storage eingeschaltet (was die Installation eines solchen Checkpoints für Sie erledigt), bleiben sie ebenfalls in FP8, aber jede Schicht wird
-vor der Ausführung nach BF16 entpackt. Die int8-Builds von ComfyUI haben ein eigenes Gegenstück,
+Sie gilt für unterstützte veröffentlichte FP8-Schichten und geeignete Gewichte in skalierter FP8-Darstellung. Ist die Einstellung aus, werden beibehaltene FP8-Gewichte dekodiert ausgeführt. Ist sie an, können qualifizierte Schichten auf FP8-Tensor-Cores laufen. Die int8-Builds von ComfyUI haben ein eigenes Gegenstück,
 [int8 Compute](/configuration/optimization/int8-compute/).
 
 ## Voraussetzungen
@@ -58,6 +53,11 @@ Modells über PCIe **47 % mehr Zeit pro Schritt** (1,03 → 1,51 s/it bei 1024²
 
 Bilder unterscheiden sich außerdem beim selben Seed von denen, die ohne `fp8_compute` erzeugt wurden, weil auch die Eingaben jeder Schicht
 in FP8 quantisiert werden.
+
+Die Aktivierungsnormalisierung für FP8-Matmul verarbeitet FP16- und BF16-Eingaben jetzt bis zur Skalierung und Begrenzung in FP32. Ergebnisse mit
+plain und skaliertem FP8 können sich daher bei gleichem Seed im Vergleich zu früheren InvokeAI-Versionen ändern, besonders bei sehr kleinen Aktivierungen.
+
+Leistungs- und Reproduzierbarkeitswerte auf dieser Seite beziehen sich auf die jeweils genannten Hardware- und Modellfälle. Sie sind keine Garantie für andere GPUs, Treiber, PyTorch-Builds, Modelle oder Batch-Größen.
 
 ## Wenn das Modell volle Präzision verlangt
 

@@ -47,6 +47,42 @@ describe('getFieldsForModel', () => {
     ]);
   });
 
+  it('offers only advertised storage choices and keeps Default distinct from inheritance', () => {
+    const field = getFieldsForModel(model('z-image', 'main'), false, ANIMA_POLICY, ['default', 'dense']).find(
+      (candidate) => candidate.key === 'weight_storage'
+    );
+
+    expect(field).toMatchObject({
+      control: { kind: 'select', options: ['default', 'dense'] },
+      defaultValue: 'default',
+      key: 'weight_storage',
+    });
+  });
+
+  it('keeps the legacy FP8 switch on untouched main loaders with legacy-shaped choices', () => {
+    const fields = getFieldsForModel(model('flux', 'main'), true, ANIMA_POLICY, ['default', 'fp8']);
+
+    expect(fields.map((field) => field.key)).toContain('fp8_storage');
+    expect(fields.map((field) => field.key)).not.toContain('weight_storage');
+  });
+
+  it('preserves an active legacy FP8 selection on migrated rows and explains a removed saved option', () => {
+    const activeLegacy = getFieldsForModel(model('z-image', 'main', { fp8_storage: true }), false, ANIMA_POLICY, [
+      'default',
+      'dense',
+    ]).find((candidate) => candidate.key === 'weight_storage');
+    const removed = getFieldsForModel(model('z-image', 'main', { weight_storage: 'nvfp4' }), false, ANIMA_POLICY, [
+      'default',
+      'dense',
+    ]).find((candidate) => candidate.key === 'weight_storage');
+
+    expect(activeLegacy?.control).toMatchObject({ kind: 'select', options: ['default', 'dense', 'fp8'] });
+    expect(removed).toMatchObject({
+      unsupportedSelection: true,
+      control: { kind: 'select', options: ['default', 'dense', 'nvfp4'] },
+    });
+  });
+
   it('gives LoRAs the weight and its slider bounds', () => {
     expect(fieldKeys(model('sdxl', 'lora'))).toEqual(['weight', 'weight_min', 'weight_max']);
   });
@@ -54,6 +90,15 @@ describe('getFieldsForModel', () => {
   it('adds fp8_storage alongside the preprocessor for a ControlNet', () => {
     expect(fieldKeys(model('sdxl', 'controlnet'))).toEqual(['preprocessor', 'fp8_storage']);
   });
+
+  it.each(['controlnet', 't2i_adapter'] as const)(
+    'keeps the legacy FP8 switch for %s when a selector-shaped capability row is present',
+    (type) => {
+      const fields = getFieldsForModel(model('flux', type), true, ANIMA_POLICY, ['default', 'dense']);
+
+      expect(fields.map((field) => field.key)).toEqual(['preprocessor', 'fp8_storage']);
+    }
+  );
 
   it('gives a ControlLoRA the preprocessor only', () => {
     expect(fieldKeys(model('sdxl', 'control_lora'), false)).toEqual(['preprocessor']);

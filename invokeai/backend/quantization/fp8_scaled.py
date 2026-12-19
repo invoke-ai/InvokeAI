@@ -43,6 +43,10 @@ INPUT_SCALE_SUFFIXES = (".input_scale", ".scale_input")
 
 QUANT_METADATA_KEY = "_quantization_metadata"
 
+# InvokeAI's saved copies mark generated scaled-fp8 layers in the existing per-layer metadata. The marker is separate
+# from producer precision hints because generated weights always use dynamic activation scaling and the FP32 decoder.
+INVOKEAI_GENERATED_FP8_HINT = "invokeai_generated"
+
 # Per-layer marker tensor written by ComfyUI exports that do not use the header entry above.
 COMFY_QUANT_SUFFIX = ".comfy_quant"
 
@@ -74,6 +78,9 @@ class Fp8ScaledLayer:
 
     full_precision_matmul: bool = False
     """The producer marked this layer as unsafe for an fp8 matmul; only dequantized use is allowed."""
+
+    def __post_init__(self) -> None:
+        self.input_scale = _usable_input_scale(self.input_scale)
 
     def is_per_tensor(self) -> bool:
         return self.weight_scale.numel() == 1
@@ -899,7 +906,7 @@ def extract_fp8_scaled_layers(
             scale = decode_mx_block_scales(path, weight, scale, hints)
         layers[path] = Fp8ScaledLayer(
             weight_scale=_normalize_weight_scale(scale),
-            input_scale=_usable_input_scale(input_scales.get(path)),
+            input_scale=input_scales.get(path),
             full_precision_matmul=bool(hints.get("full_precision_matrix_mult", False)),
         )
     return layers
@@ -929,9 +936,17 @@ def dequantize_fp8_scaled(
 # on, so folding a tensor whole peaks at 10 bytes per element in RAM: 5.8 GiB for the 151936x4096 token
 # table of Comfy's nvfp4 Qwen3-VL 8B, against a 1.2 GiB result and a reservation sized for that result.
 _FOLD_SLAB_ELEMENTS = 1 << 24
+_GENERATED_FP8_DECODE_SLAB_ELEMENTS = 1 << 17
 
 
-def _fold_scale(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, path: str) -> torch.Tensor:
+def _fold_scale(
+    weight: torch.Tensor,
+    scale: torch.Tensor,
+    dtype: torch.dtype,
+    path: str,
+    *,
+    slab_elements: int | None = None,
+) -> torch.Tensor:
     """``(weight.float() * expand_weight_scale(weight, scale)).to(dtype)``, element for element, a slab of rows
     at a time.
 
@@ -949,9 +964,10 @@ def _fold_scale(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, p
             f"{path}: a {tuple(scale.shape)} block-wise weight_scale does not tile the {rows} rows of its "
             f"{tuple(weight.shape)} weight; the checkpoint's quantization metadata appears to be malformed."
         )
-    if weight.numel() <= _FOLD_SLAB_ELEMENTS:
+    slab_elements = _FOLD_SLAB_ELEMENTS if slab_elements is None else slab_elements
+    if weight.numel() <= slab_elements:
         return (weight.float() * expand_weight_scale(weight, scale, path)).to(dtype)
-    step = max(1, _FOLD_SLAB_ELEMENTS // (weight.numel() // rows))
+    step = max(1, slab_elements // (weight.numel() // rows))
     # A scalar or one entry per row: expanding it is a view, sliced per slab below.
     expanded = None if block_wise else expand_weight_scale(weight, scale, path)
     rows_per_scale_row = rows // scale.shape[0] if block_wise else 1
@@ -968,7 +984,7 @@ def _fold_scale(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, p
     return out
 
 
-def fold_transient_bytes(weight: Any, scale: Any) -> int:
+def fold_transient_bytes(weight: Any, scale: Any, *, slab_elements: int | None = None) -> int:
     """The most :func:`dequantize_fp8_scaled` holds beside its result while folding ``scale`` into ``weight``.
 
     That is the float32 copy of the weight and the product, each over the whole weight or one slab of rows
@@ -982,9 +998,10 @@ def fold_transient_bytes(weight: Any, scale: Any) -> int:
     rows = weight.shape[0] if weight.dim() else 1
     block_wise = scale.numel() > 1 and scale.dim() > 1
     index_bytes = 0
-    if numel > _FOLD_SLAB_ELEMENTS:
+    max_slab_elements = _FOLD_SLAB_ELEMENTS if slab_elements is None else slab_elements
+    if numel > max_slab_elements:
         columns = numel // rows
-        slab_rows = min(rows, max(1, _FOLD_SLAB_ELEMENTS // columns))
+        slab_rows = min(rows, max(1, max_slab_elements // columns))
         numel = slab_rows * columns
         if block_wise:
             index_bytes = slab_rows * torch.int64.itemsize
@@ -1024,7 +1041,10 @@ def attach_fp8_scales(
             continue
         module.register_buffer("weight_scale", layer.weight_scale.to(weight.device), persistent=False)
         if layer.input_scale is not None:
-            module.register_buffer("input_scale", layer.input_scale.to(weight.device), persistent=False)
+            module.register_buffer(
+                "input_scale", layer.input_scale.to(device=weight.device, dtype=torch.float32), persistent=False
+            )
+            module._fp8_input_scale_validated = True
         module._fp8_full_precision_matmul = layer.full_precision_matmul and respect_hints
         count += 1
     return count
@@ -1051,6 +1071,7 @@ def warn_on_unattached_scales(logger: Logger, what: str, attached: int, layers: 
 # ----------------------------------------------------------------------------------- runtime path
 
 FP8_MAX = torch.finfo(FP8_DTYPE).max
+_FP8_ACTIVATION_CHUNK_ELEMENTS = 1 << 20
 
 # torch._scaled_mm requires every GEMM dimension to be a multiple of 16.
 _MM_ALIGNMENT = 16
@@ -1488,12 +1509,68 @@ def dequantize_weight(weight: torch.Tensor, weight_scale: torch.Tensor | None, d
     return out * expand_weight_scale(out, scale)
 
 
+def dequantize_generated_fp8_weight(
+    weight: torch.Tensor, weight_scale: torch.Tensor | None, dtype: torch.dtype
+) -> torch.Tensor:
+    """Decode loader-generated tensorwise FP8 in bounded FP32 slabs with one final cast."""
+    if weight.dtype is not FP8_DTYPE:
+        raise ValueError("A generated scaled fp8 weight must remain in float8_e4m3fn storage.")
+    if weight_scale is None or weight_scale.dtype is not torch.float32 or weight_scale.numel() != 1:
+        raise ValueError("A generated scaled fp8 weight requires its FP32 scalar weight_scale buffer.")
+    return _fold_scale(
+        weight,
+        weight_scale.to(device=weight.device),
+        dtype,
+        "<generated fp8>",
+        slab_elements=_GENERATED_FP8_DECODE_SLAB_ELEMENTS,
+    )
+
+
+def _fp8_activation_codes(
+    input: torch.Tensor, input_scale: torch.Tensor | None, *, input_scale_validated: bool = False
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Normalize activations in float32 using bounded chunks, then convert only clamped values to fp8."""
+    with torch.autocast(device_type=input.device.type, enabled=False):
+        rows, columns = input.shape
+        chunk_columns = min(columns, _FP8_ACTIVATION_CHUNK_ELEMENTS)
+        chunk_rows = max(1, _FP8_ACTIVATION_CHUNK_ELEMENTS // chunk_columns)
+
+        def slices():
+            for row_start in range(0, rows, chunk_rows):
+                row_end = min(row_start + chunk_rows, rows)
+                for column_start in range(0, columns, chunk_columns):
+                    column_end = min(column_start + chunk_columns, columns)
+                    yield slice(row_start, row_end), slice(column_start, column_end)
+
+        codes = torch.empty(input.shape, device=input.device, dtype=FP8_DTYPE)
+        if input_scale is None:
+            peak = torch.zeros((), device=input.device, dtype=torch.float32)
+            for row_slice, column_slice in slices():
+                chunk = input[row_slice, column_slice].float()
+                peak = torch.maximum(peak, chunk.abs().amax())
+            scale = peak.clamp(min=1e-12).div(FP8_MAX).reshape(1, 1)
+        else:
+            if input_scale.numel() != 1:
+                raise ValueError("A calibrated fp8 activation scale must be a scalar.")
+            if not input_scale_validated:
+                cpu_scale = input_scale.detach().float().cpu()
+                if not torch.isfinite(cpu_scale).all() or cpu_scale.item() <= 0:
+                    raise ValueError("A calibrated fp8 activation scale must be positive and finite.")
+            scale = input_scale.to(device=input.device, dtype=torch.float32).reshape(1, 1)
+        for row_slice, column_slice in slices():
+            chunk = input[row_slice, column_slice].float()
+            codes[row_slice, column_slice] = (chunk / scale).clamp(-FP8_MAX, FP8_MAX).to(FP8_DTYPE)
+    return codes, scale
+
+
 def scaled_mm_linear(
     input: torch.Tensor,
     weight: torch.Tensor,
     weight_scale: torch.Tensor | None,
     bias: torch.Tensor | None = None,
     input_scale: torch.Tensor | None = None,
+    *,
+    input_scale_validated: bool = False,
 ) -> torch.Tensor:
     """``F.linear`` executed on the fp8 tensor cores via ``torch._scaled_mm``.
 
@@ -1520,13 +1597,7 @@ def scaled_mm_linear(
     if pad:
         x = torch.nn.functional.pad(x, (0, 0, 0, pad))
 
-    if input_scale is not None:
-        x_scale = input_scale.to(device=x.device, dtype=torch.float32).reshape(1, 1)
-        x_fp8 = (x / x_scale.to(x.dtype)).clamp(-FP8_MAX, FP8_MAX).to(FP8_DTYPE)
-    else:
-        amax = x.abs().amax().clamp(min=1e-12)
-        x_scale = (amax / FP8_MAX).float().reshape(1, 1)
-        x_fp8 = (x / x_scale.to(x.dtype)).to(FP8_DTYPE)
+    x_fp8, x_scale = _fp8_activation_codes(x, input_scale, input_scale_validated=input_scale_validated)
 
     per_tensor = weight_scale is not None and weight_scale.numel() == 1
     if per_tensor:

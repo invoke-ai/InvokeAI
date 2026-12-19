@@ -18,6 +18,7 @@ import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
 import type { DefaultSettingsModel } from './defaultSettingsFields';
 
@@ -59,7 +60,13 @@ const settingsModel = (overrides: Partial<DefaultSettingsModel>): DefaultSetting
     ...overrides,
   }) as DefaultSettingsModel;
 
-const row = (base: string, type: string, format: string, supported: boolean) => ({ base, format, supported, type });
+const row = (base: string, type: string, format: string, supported: boolean, weight_storage?: string[]) => ({
+  base,
+  format,
+  supported,
+  type,
+  ...(weight_storage ? { weight_storage } : {}),
+});
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -74,6 +81,28 @@ const labels = (host: HTMLElement): string[] =>
   [...host.querySelectorAll('p, span, div')].map((node) => node.textContent ?? '');
 
 const showsFp8Row = (host: HTMLElement): boolean => labels(host).includes(FP8_LABEL);
+const storagePicker = (host: HTMLElement): HTMLElement => {
+  let node: HTMLElement | null =
+    [...host.querySelectorAll<HTMLElement>('label, span, p')].find(
+      (candidate) => candidate.textContent === 'models.defaultFields.weightStorage'
+    ) ?? null;
+
+  while (node && !node.querySelector('[aria-haspopup="listbox"]')) {
+    node = node.parentElement;
+  }
+
+  return node!.querySelector<HTMLElement>('[aria-haspopup="listbox"]')!;
+};
+
+const chooseStorage = async (host: HTMLElement, label: string) => {
+  await act(() => storagePicker(host).click());
+  await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+  await act(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((option) => option.textContent === label)!
+      .click()
+  );
+};
 
 describe('DefaultSettingsSection FP8 Storage row', () => {
   let host: HTMLDivElement;
@@ -194,6 +223,62 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     );
   });
 
+  it('saves all LoRA defaults when one bound changes', async () => {
+    const defaults = { weight: 3, weight_max: 6, weight_min: -4 };
+    api.getFp8StorageSupport.mockResolvedValue([]);
+    api.updateModel.mockResolvedValue({ ...settingsModel({ type: 'lora' }), default_settings: defaults });
+
+    await render(settingsModel({ type: 'lora', default_settings: defaults }));
+    const minInput = host.querySelector<HTMLInputElement>('input[aria-label="models.defaultFields.weightMin"]');
+    expect(minInput?.value).toBe('-4');
+    await act(async () => {
+      await userEvent.fill(minInput!, '-3');
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight: 3, weight_min: -3, weight_max: 6 });
+  });
+
+  it('saves the full ControlNet settings when its preprocessor changes with selector-shaped capabilities', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'controlnet', 'checkpoint', true, ['default', 'dense'])]);
+    api.updateModel.mockResolvedValue({
+      ...settingsModel({ type: 'controlnet' }),
+      default_settings: { fp8_storage: true, preprocessor: 'canny_edge_detection' },
+    });
+
+    await render(
+      settingsModel({
+        type: 'controlnet',
+        default_settings: { fp8_storage: true, preprocessor: 'depth_anything_depth_estimation' },
+      })
+    );
+    expect(showsFp8Row(host)).toBe(true);
+    expect(host.querySelector('[aria-label="models.defaultFields.weightStorage"]')).toBeNull();
+
+    const preprocessor = host.querySelector<HTMLElement>('[data-scope="select"][data-part="trigger"]');
+    await act(() => preprocessor!.click());
+    await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    await act(() =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((option) => option.textContent === 'canny_edge_detection')!
+        .click()
+    );
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({
+      fp8_storage: true,
+      preprocessor: 'canny_edge_detection',
+    });
+  });
+
   it('keeps a saved weight selector when changing another default', async () => {
     api.getFp8StorageSupport.mockResolvedValue([]);
     const settings = { steps: null, weight_storage: 'nvfp4' };
@@ -214,27 +299,25 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
       await Promise.resolve();
     });
 
-    expect(api.updateModel.mock.calls[0][1].default_settings).toMatchObject({ steps: 30, weight_storage: 'nvfp4' });
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ steps: 30 });
   });
 
-  it('does not retain the old selector as an edit made during an FP8 save', async () => {
-    api.getFp8StorageSupport.mockResolvedValue([row('flux', 'main', 'checkpoint', true)]);
-    const original = { fp8_storage: null, steps: 20, weight_storage: 'nvfp4' };
-    const serverSettings = { fp8_storage: true, steps: 20, weight_storage: 'fp8' };
+  it('sends only the changed selector and keeps a pending edit without echoing saved settings', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([
+      row('z-image', 'main', 'checkpoint', false, ['default', 'dense', 'fp8_scaled']),
+    ]);
+    const original = { fp8_storage: true, steps: 20 };
+    const serverSettings = { fp8_storage: null, steps: 20, weight_storage: 'fp8_scaled' };
     const pending = deferred<DefaultSettingsModel>();
     api.updateModel.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
-      ...settingsModel({}),
+      ...settingsModel({ base: 'z-image' }),
       default_settings: serverSettings,
     });
 
-    await render(settingsModel({ default_settings: original as DefaultSettingsModel['default_settings'] }));
-    const fp8Switch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
-      input.closest('div')?.textContent?.includes(FP8_LABEL)
+    await render(
+      settingsModel({ base: 'z-image', default_settings: original as DefaultSettingsModel['default_settings'] })
     );
-    await act(async () => {
-      fp8Switch!.click();
-      await Promise.resolve();
-    });
+    await chooseStorage(host, 'models.weightStorageOption.fp8_scaled');
     const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
     await act(async () => {
       save!.click();
@@ -250,24 +333,22 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
     });
     await act(async () => {
       pending.resolve({
-        ...settingsModel({}),
+        ...settingsModel({ base: 'z-image' }),
         default_settings: serverSettings,
       });
       await pending.promise;
     });
 
-    const echoed = settingsModel({
-      default_settings: serverSettings,
-    });
     await act(() => {
       root.render(
         <ChakraProvider value={system}>
-          <DefaultSettingsSection model={echoed} onError={vi.fn()} onSaved={vi.fn()} />
+          <DefaultSettingsSection
+            model={settingsModel({ base: 'z-image', default_settings: serverSettings })}
+            onError={vi.fn()}
+            onSaved={vi.fn()}
+          />
         </ChakraProvider>
       );
-    });
-    await act(async () => {
-      await Promise.resolve();
     });
     const saveAgain = [...host.querySelectorAll('button')].find(
       (button) => button.textContent === 'models.saveDefaults'
@@ -277,13 +358,81 @@ describe('DefaultSettingsSection FP8 Storage row', () => {
       await Promise.resolve();
     });
 
-    expect(api.updateModel.mock.calls[0][1].default_settings).toMatchObject({ fp8_storage: true, steps: 20 });
-    expect(api.updateModel.mock.calls[0][1].default_settings).not.toHaveProperty('weight_storage');
-    expect(api.updateModel.mock.calls[1][1].default_settings).toMatchObject({
-      fp8_storage: true,
-      steps: null,
-      weight_storage: 'fp8',
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: 'fp8_scaled' });
+    expect(api.updateModel.mock.calls[1][1].default_settings).toEqual({ steps: null });
+  });
+
+  it('persists explicit Default separately from reset', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([
+      row('z-image', 'main', 'checkpoint', false, ['default', 'dense', 'nvfp4']),
+    ]);
+    api.updateModel.mockResolvedValue({
+      ...settingsModel({ base: 'z-image' }),
+      default_settings: { weight_storage: 'default' },
     });
+
+    await render(settingsModel({ base: 'z-image' }));
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    );
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: 'default' });
+  });
+
+  it('resets a legacy selection explicitly when the migrated selector is disabled', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([
+      row('z-image', 'main', 'checkpoint', false, ['default', 'dense', 'nvfp4']),
+    ]);
+    api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'z-image' }), default_settings: {} });
+
+    await render(settingsModel({ base: 'z-image', default_settings: { fp8_storage: true } }));
+    const storageSwitch = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.closest('div')?.textContent?.includes('models.defaultFields.weightStorage')
+    );
+    await act(async () => {
+      storageSwitch!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: null, fp8_storage: null });
+  });
+
+  it('keeps and explains an unsupported saved selection until the user resets it', async () => {
+    api.getFp8StorageSupport.mockResolvedValue([
+      row('krea-2', 'main', 'checkpoint', false, ['default', 'dense', 'nvfp4']),
+    ]);
+    api.updateModel.mockResolvedValue({ ...settingsModel({ base: 'krea-2' }), default_settings: {} });
+
+    await render(settingsModel({ base: 'krea-2', default_settings: { weight_storage: 'fp8_scaled' } }));
+    expect(labels(host)).toContain('models.weightStorageUnavailable');
+    const reset = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'models.resetWeightStorage'
+    );
+    await act(async () => {
+      reset!.click();
+      await Promise.resolve();
+    });
+    const save = [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.saveDefaults');
+    await act(async () => {
+      save!.click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel.mock.calls[0][1].default_settings).toEqual({ weight_storage: null });
   });
 
   it('asks the backend once, not once per model the user opens', async () => {
@@ -637,7 +786,7 @@ describe('DefaultSettingsSection default components', () => {
     });
     await save();
 
-    expect(savedDefaults()).toMatchObject({ components: { t5_encoder: 't5-a' }, steps: 30 });
+    expect(savedDefaults()).toEqual({ steps: 30 });
   });
 
   it('shows the pickers once the rules arrive', async () => {

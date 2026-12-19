@@ -273,6 +273,49 @@ const getJson = async (backend, path, init) => {
   return body;
 };
 
+test('model API2 capability and partial default-settings routes accept negotiated query strings', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const rows = await getJson(backend, '/api/v2/models/fp8_storage_support?weight_storage_api=2');
+    const krea2 = rows.find((row) => row.base === 'krea-2' && row.type === 'main' && row.format === 'checkpoint');
+    const zImage = rows.find((row) => row.base === 'z-image' && row.type === 'main' && row.format === 'checkpoint');
+
+    assert.deepEqual(krea2.weight_storage, ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4']);
+    assert.deepEqual(zImage.weight_storage, ['default', 'dense', 'fp8_scaled', 'int8', 'nvfp4']);
+
+    await getJson(backend, '/__models', {
+      body: JSON.stringify({
+        models: [
+          {
+            base: 'krea-2',
+            default_settings: { cfg_scale: 7, height: 1024, steps: 30, width: 1024 },
+            format: 'checkpoint',
+            key: 'fixture-krea2-main',
+            name: 'Fixture Krea-2 Main',
+            type: 'main',
+          },
+        ],
+      }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+
+    const path = '/api/v2/models/i/fixture-krea2-main?weight_storage_api=2';
+    const before = await getJson(backend, path);
+    assert.equal(before.type, 'main');
+    assert.equal(before.default_settings.steps, 30);
+
+    const updated = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { weight_storage: 'dense' } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+
+    assert.equal(updated.default_settings.steps, 30);
+    assert.equal(updated.default_settings.cfg_scale, 7);
+    assert.equal(updated.default_settings.weight_storage, 'dense');
+  });
+});
+
 test('merged gallery list and names share qualified ordering, filters, ownership, totals, and pagination', async () => {
   await withRepresentativeBackend(async (backend) => {
     const defaultPage = await getJson(

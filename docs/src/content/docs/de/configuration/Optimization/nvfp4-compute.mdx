@@ -1,0 +1,40 @@
+---
+title: NVFP4-Berechnung
+description: Unterstützte NVFP4-Schichten mit nativer FP4-Matrixmultiplikation ausführen, wenn qualifizierte Hardware verfügbar ist.
+lastUpdated: 2026-12-18
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` bestimmt, wie bereits installierte NVFP4-Gewichte ausgeführt werden. Standardmäßig ist die Einstellung
+`false`; die Gewichte werden als BF16 oder FP16 dekodiert. Setze sie in [`invokeai.yaml`](/configuration/invokeai-yaml/)
+auf `true`, um native NVFP4-Matrixmultiplikation auf Geräten anzufordern, die die Laufzeitqualifizierung bestehen.
+Die Einstellung konvertiert keine dichten Gewichte und ändert nicht die Auswahl unter Weight Storage.
+
+```yaml
+nvfp4_compute: true
+```
+
+Ist der native Pfad nicht verfügbar oder eine Schicht nicht geeignet, dekodiert InvokeAI die gepackten Gewichte für
+den normalen Berechnungspfad. Die gepackte Darstellung bleibt installiert. Eine erfolgreiche Software- oder
+Geräteprüfung garantiert keine höhere Leistung. Native NVFP4-Arithmetik kann Ergebnisse gegenüber der dekodierten
+Ausführung bei gleichem Seed ändern.
+
+## Voraussetzungen für native Ausführung
+
+Native Ausführung ist derzeit auf BF16-Eingaben auf einem NVIDIA-CUDA-Gerät mit Compute Capability 10.0 oder höher, PyTorch 2.14.1 oder neuer und einen Prozess mit genau einem sichtbaren CUDA-Gerät beschränkt. Das Windows-Profil RTX Spark N1X ist eine eng begrenzte Ausnahme, qualifiziert mit PyTorch 2.14.0+cu134 und CUDA 13.4. Andere CUDA-Datentypen, ROCm, CPU, Apple- und Intel-Geräte, ältere Builds sowie Multi-GPU-Prozesse verwenden dekodierte Ausführung. Zusätzlich führt InvokeAI vor nativen Aufrufen eine kleine echte Matmul-Probe für jeden geeigneten Build, jedes Gerät und jeden Datentyp aus.
+
+Der native Pfad unterstützt partielles Laden. Befindet sich ein gepacktes Gewicht noch im Systemspeicher, werden dessen gepackte Daten und Skalen für den Aufruf auf das CUDA-Gerät der Eingabe kopiert, ohne sie zuvor auf dem Host zu erweitern. Eine Schicht, die eine Eignungsprüfung nicht besteht oder einen behebbaren nativen Startfehler hat, dekodiert ihr Gewicht für diesen Forward und fährt mit der ursprünglichen Eingabe fort. Das gepackte Gewicht bleibt installiert. Speicherfehler, Abbruch, beschädigte Eingaben und fatale Gerätefehler werden weitergegeben, statt dieselbe Operation erneut über den Dekodierpfad auszuführen.
+
+Das Packen der Aktivierungen nutzt die eager Implementierung als Korrektheitsreferenz. Ein fusionierter Triton-Packer ist nur für die qualifizierten Softwareprofile Linux GB10 und Windows N1X aktiviert; andere Profile verwenden eager Packing. Native Matmul- und Fused-Packer-Qualifizierung sind getrennt und garantieren für sich keinen End-to-End-Leistungsgewinn.
+
+## Skalen, Adapter und Batches
+
+Fehlt eine verwendbare kalibrierte Aktivierungsskala, leitet InvokeAI sie aus dem Maximum der gesamten logischen Eingabe einschließlich aller Batch-Beispiele ab. Eine Änderung benachbarter Beispiele kann dadurch die Quantisierung eines anderen Beispiels verändern. Liefert ein Checkpoint einen gültigen kalibrierten Skalar, verwendet native Ausführung diese feste Skala statt sie aus der aktuellen Eingabe abzuleiten. Fehlende, Platzhalter-, nicht skalare oder ungültige Kalibrierwerte führen zu dynamischer Skalierung.
+
+Eine kalibrierte Skala entspricht den Kalibrierungseingaben des Produzenten. Eine LoRA oder ein anderer früher im Modell angewendeter Adapter kann die Aktivierungen verändern, während die Skala fest bleibt. Das kann Clipping erhöhen und die Bildqualität ändern. Die Skala passt sich nicht an den Adapter an. Vergleiche Prompt und Seed mit und ohne jeden Adapter und prüfe Clipping sowie Bildqualität. Adapter bleiben in der Compute-Präzision und sind nicht Teil der gepackten Gewichte.
+
+Die dokumentierte native Qualifizierung umfasst Linux GB10 mit PyTorch 2.14.1 und CUDA 13.0 sowie eine begrenzte
+Qualifizierung auf Windows N1X mit PyTorch 2.14.0 und CUDA 13.4. Dies sind begrenzte Prüfungen und keine umfassenden
+Durchsatzmessungen. Andere Geräte und Konfigurationen sind nicht verifiziert. Speicheroptionen und Loader-Abdeckung
+stehen unter [Weight Storage](/configuration/optimization/fp8-storage/).

@@ -1,19 +1,72 @@
 /* eslint-disable react-perf/jsx-no-new-function-as-prop */
-import { Checkbox, HStack, VisuallyHidden } from '@chakra-ui/react';
-import { Tooltip } from '@platform/ui';
-import { useId } from 'react';
+import type { SelectTriggerProps } from '@chakra-ui/react';
+import type { WeightStorage } from '@features/models/core/types';
+
+import { Checkbox, createListCollection, HStack, VisuallyHidden } from '@chakra-ui/react';
+import { Select, Tooltip } from '@platform/ui';
+import { useId, useMemo, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /**
- * Choices applied to the next install from a source. FP8 storage is an opt-in only: identification already turns it on
- * for checkpoints whose weights are stored in FP8, so leaving the box unticked never turns that off.
+ * The legacy FP8 switch remains for loaders that still use the original storage behavior. Modern choices are offered
+ * only when the backend advertises them and are checked against the identified model during install.
  */
+export const WeightStorageSelect = ({
+  label,
+  onChange,
+  options,
+  size = 'sm',
+  value,
+  ...triggerProps
+}: {
+  label: string;
+  onChange: (value: WeightStorage | undefined) => void;
+  options: readonly string[];
+  size?: 'sm' | 'lg';
+  value: WeightStorage | undefined;
+} & Omit<SelectTriggerProps, 'children' | 'onChange' | 'size'> & { ref?: Ref<HTMLButtonElement> }) => {
+  const { t } = useTranslation();
+  const collection = useMemo(
+    () =>
+      createListCollection({
+        items: [
+          { label: t('models.weightStorageNoOverride'), value: '__inherit__' },
+          ...options.map((option) => ({
+            label: t(`models.weightStorageOption.${option === 'fp8' ? 'legacyFp8' : option}`, {
+              defaultValue: option,
+            }),
+            value: option,
+          })),
+        ],
+      }),
+    [options, t]
+  );
+  const selectValue = useMemo(() => [value ?? '__inherit__'], [value]);
+
+  return (
+    <Select
+      aria-label={label}
+      collection={collection}
+      size={size}
+      triggerProps={triggerProps}
+      value={selectValue}
+      onValueChange={({ value: selected }) => {
+        const next = selected[0];
+        onChange(next && next !== '__inherit__' ? (next as WeightStorage) : undefined);
+      }}
+    />
+  );
+};
+
 export const InstallOptions = ({
   fp8Storage,
   inplace,
   inplaceLocked = false,
   onSetFp8Storage,
   onSetInplace,
+  onSetWeightStorage,
+  weightStorage,
+  weightStorageOptions,
 }: {
   fp8Storage: boolean;
   /** Omitted, with its setter, for sources that cannot be installed in place (URLs, repos). */
@@ -22,6 +75,9 @@ export const InstallOptions = ({
   inplaceLocked?: boolean;
   onSetFp8Storage: (fp8Storage: boolean) => void;
   onSetInplace?: (inplace: boolean) => void;
+  onSetWeightStorage?: (weightStorage: WeightStorage | undefined) => void;
+  weightStorage?: WeightStorage;
+  weightStorageOptions?: readonly string[] | null;
 }) => {
   const { t } = useTranslation();
   // A tooltip describes its trigger, the label; the focusable input needs the same text to be announced.
@@ -63,6 +119,16 @@ export const InstallOptions = ({
         </Checkbox.Root>
       </Tooltip>
       <VisuallyHidden id={fp8StorageDescriptionId}>{t('models.installFp8StorageTooltip')}</VisuallyHidden>
+      {weightStorageOptions && onSetWeightStorage ? (
+        <Tooltip content={t('models.installWeightStorageTooltip')}>
+          <WeightStorageSelect
+            label={t('models.installWeightStorage')}
+            options={weightStorageOptions}
+            value={weightStorage}
+            onChange={onSetWeightStorage}
+          />
+        </Tooltip>
+      ) : null}
     </HStack>
   );
 };

@@ -213,6 +213,138 @@ def test_registration_keeps_the_default_settings_sent_with_the_install(
     assert getattr(record.default_settings, setting) == value
 
 
+def test_registration_explicit_default_overrides_detected_fp8_and_legacy_alias(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    checkpoint = tmp_path / "qwen_image_fp8.safetensors"
+    save_file(
+        {
+            "img_in.weight": torch.zeros(8, 4, dtype=torch.float8_e4m3fn),
+            "txt_in.weight": torch.zeros(8, 4, dtype=torch.float8_e4m3fn),
+            "txt_norm.weight": torch.ones(4),
+        },
+        str(checkpoint),
+    )
+
+    key = mm2_installer.register_path(
+        checkpoint,
+        ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="default", fp8_storage=True)),
+    )
+
+    settings = mm2_installer.record_store.get_model(key).default_settings
+    assert settings is not None
+    assert settings.weight_storage == "default"
+    assert settings.fp8_storage is None
+
+
+@pytest.mark.parametrize(
+    ("selector", "expected_storage"),
+    [
+        pytest.param("omitted", "fp8", id="legacy-omitted"),
+        pytest.param(None, "default", id="explicit-null-reset"),
+        pytest.param("default", "default", id="explicit-default"),
+        pytest.param("dense", "dense", id="dense"),
+        pytest.param("fp8_scaled", "fp8_scaled", id="fp8-scaled"),
+        pytest.param("int8", "int8", id="int8"),
+        pytest.param("nvfp4", "nvfp4", id="nvfp4"),
+    ],
+)
+def test_z_image_probe_recovers_weight_storage_and_legacy_switch(
+    mm2_installer: ModelInstallServiceBase,
+    tmp_path: Path,
+    selector: str | None,
+    expected_storage: str,
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
+
+    checkpoint = tmp_path / "z_image.safetensors"
+    save_file({"cap_embedder.0.weight": torch.ones(1, dtype=torch.float8_e4m3fn)}, str(checkpoint))
+    settings = MainModelDefaultSettings(
+        fp8_storage=True,
+        **({} if selector == "omitted" else {"weight_storage": selector}),
+    )
+    source = URLModelSource(url=Url(f"https://example.com/{expected_storage}.safetensors"))
+    staging = mm2_installer._ledger.create_staging(str(source))
+    staging.persist(
+        source=source,
+        config_in=ModelRecordChanges(default_settings=settings),
+        status=InstallStatus.PAUSED,
+        download_parts=[],
+        resume_files=None,
+        recovery_required=False,
+    )
+
+    [entry] = [entry for entry in mm2_installer._ledger.recoverable_installs() if entry.source == str(source)]
+    recovered_changes = ModelRecordChanges(**(entry.config_in or {}))
+    config = mm2_installer._probe(checkpoint, recovered_changes)
+
+    assert config.base == BaseModelType.ZImage
+    assert resolve_weight_storage(config.default_settings) == expected_storage
+
+
+def test_startup_translates_a_phase1_fp8_marker_before_z_image_probe(
+    mm2_installer: ModelInstallServiceBase,
+    mm2_app_config: InvokeAIAppConfig,
+    tmp_path: Path,
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
+
+    assert isinstance(mm2_installer, ModelInstallService)
+    assert mm2_installer._wait_for_restore_complete(timeout=10)
+
+    source = URLModelSource(url=Url(f"https://example.com/phase1-{uuid.uuid4().hex}.safetensors"))
+    tmpdir = mm2_app_config.models_path / f"{TMPDIR_PREFIX}phase1-{uuid.uuid4().hex}"
+    tmpdir.mkdir()
+    (tmpdir / "weights.safetensors.downloading").write_bytes(b"partial download")
+    marker_job = ModelInstallJob(
+        id=98765,
+        source=source,
+        config_in=ModelRecordChanges(
+            default_settings=MainModelDefaultSettings(weight_storage="fp8", steps=24, fp8_storage=False)
+        ),
+        local_path=tmpdir,
+        status=InstallStatus.PAUSED,
+    )
+    _stage(marker_job, tmpdir)
+    _write_v1_marker(marker_job, InstallStatus.PAUSED)
+
+    restored: ModelInstallJob | None = None
+    try:
+        mm2_installer._restore_incomplete_installs()
+        [restored] = mm2_installer.get_job_by_source(source)
+        assert restored.paused
+        assert isinstance(restored.config_in.default_settings, MainModelDefaultSettings)
+        assert restored.config_in.default_settings.steps == 24
+        assert "weight_storage" not in restored.config_in.default_settings.model_fields_set
+        assert restored.config_in.default_settings.fp8_storage is True
+
+        checkpoint = tmp_path / "z_image.safetensors"
+        save_file({"cap_embedder.0.weight": torch.ones(1, dtype=torch.float8_e4m3fn)}, str(checkpoint))
+        config = mm2_installer._probe(checkpoint, restored.config_in)
+
+        assert config.base == BaseModelType.ZImage
+        assert isinstance(config.default_settings, MainModelDefaultSettings)
+        assert config.default_settings.steps == 24
+        assert config.default_settings.weight_storage is None
+        assert config.default_settings.fp8_storage is True
+        assert resolve_weight_storage(config.default_settings) == "fp8"
+    finally:
+        if restored is not None and restored._staging is not None:
+            restored._staging.release_claim()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def test_install(
     mm2_installer: ModelInstallServiceBase, embedding_file: Path, mm2_app_config: InvokeAIAppConfig
 ) -> None:
