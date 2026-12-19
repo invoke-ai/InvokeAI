@@ -136,12 +136,15 @@ class ImageServiceABC(ABC):
         pass
 
     @abstractmethod
-    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+    def get_served_path(
+        self, image_name: str, thumbnail: bool = False, *, batch_started_at: float | None = None
+    ) -> str:
         """Gets the path of an image or thumbnail to serve.
 
         Raises `ImageRecordNotFoundException` when there is no record and `ImageFileNotFoundException` when the
         record exists but its original file does not (the thumbnail alone cannot stand in for it), and
-        `ImageStorageUnavailableException` when the storage folder itself is missing.
+        `ImageStorageUnavailableException` when the storage folder itself is missing. `batch_started_at`, when
+        provided, is a `time.monotonic()` timestamp used to bound lock waits across a batch response.
         """
         pass
 

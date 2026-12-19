@@ -4,7 +4,7 @@ import logging
 import re
 import sys
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Optional
 
@@ -72,6 +72,40 @@ app_config = get_config()
 logger = InvokeAILogger.get_logger(config=app_config)
 
 loop = asyncio.new_event_loop()
+
+
+def _mount_mcp_server(app: FastAPI, enabled: bool) -> Any | None:
+    if not enabled:
+        return None
+
+    from invokeai.mcp.server import create_mcp_server
+    from invokeai.mcp.transport import build_mcp_transport
+
+    server = create_mcp_server()
+    transport = build_mcp_transport(server, app_config)
+    session_manager = server.session_manager
+    app.add_route("/api/mcp", transport, methods=["GET", "POST", "DELETE"], name="mcp")
+
+    async def unsupported_mcp_discovery(_request: Request) -> JSONResponse:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    # Clients insert the public MCP path after the discovery name, even when a proxy strips the base path.
+    mcp_paths = ("/api/mcp", "/{base_path:path}/api/mcp")
+    for resource in ("oauth-protected-resource", "oauth-authorization-server", "openid-configuration"):
+        suffixes = ["", *mcp_paths]
+        if resource == "oauth-protected-resource":
+            # Only protected resource discovery preserves the endpoint's trailing slash.
+            suffixes.extend(f"{path}/" for path in mcp_paths)
+        for suffix in suffixes:
+            app.add_route(
+                f"/.well-known/{resource}{suffix}",
+                unsupported_mcp_discovery,
+                methods=["GET"],
+                name=f"mcp-discovery-{resource}{suffix}",
+            )
+
+    app.state.mcp_session_manager_run = session_manager.run
+    return session_manager
 
 
 def _log_always(msg: str) -> None:
@@ -157,38 +191,40 @@ def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) ->
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Add startup event to load dependencies
-    ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
-
-    # Log the server address when it starts - in case the network log level is not high enough to see the startup log
-    proto = "https" if app_config.ssl_certfile else "http"
-    msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
-
-    _log_always(msg)
-
-    # Only a hint: a failed lookup must not abort startup, which would skip the shutdown in the `finally` below.
+    initialized = False
+    socket_started = False
     try:
-        admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
-    except Exception as e:
-        logger.warning(f"Could not look up the administrator account: {e}")
-    else:
-        for line in admin_lines:
-            _log_always(line)
+        ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
+        initialized = True
 
-    # Re-derive open sockets' authorization from the database on a timer. This is what
-    # catches user changes made by another process — the `invoke-usermod` / `invoke-userdel`
-    # CLIs — which cannot raise an in-process event. `socket_io` is created further down
-    # this module and is bound by the time the app is served.
-    socket_io.start()
+        # Log the address even when the network log level is higher than info.
+        proto = "https" if app_config.ssl_certfile else "http"
+        msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
+        _log_always(msg)
 
-    try:
-        yield
+        # Only a hint: a failed lookup must not abort startup and skip resource cleanup.
+        try:
+            admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
+        except Exception as e:
+            logger.warning(f"Could not look up the administrator account: {e}")
+        else:
+            for line in admin_lines:
+                _log_always(line)
+
+        mcp_session_manager_run = getattr(app.state, "mcp_session_manager_run", None)
+        mcp_lifespan = mcp_session_manager_run() if mcp_session_manager_run is not None else nullcontext()
+        async with mcp_lifespan:
+            socket_started = True
+            # Re-derive open sockets' authorization after changes made by another process.
+            socket_io.start()
+            yield
     finally:
-        # In a `finally` so an exception propagating into the generator cannot leave the
-        # sweep running against a half-torn-down process, or skip the thread shutdown.
-        socket_io.stop()
-        # Shut down threads
-        ApiDependencies.shutdown()
+        try:
+            if socket_started:
+                socket_io.stop()
+        finally:
+            if initialized:
+                ApiDependencies.shutdown()
 
 
 # Create the app
@@ -935,6 +971,8 @@ app.include_router(projects.projects_router, prefix="/api")
 app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
+
+_mount_mcp_server(app, getattr(InvokeAIArgs.args, "enable_mcp_server", False))
 
 app.openapi = get_openapi_func(app)
 

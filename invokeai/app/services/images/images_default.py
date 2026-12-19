@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from time import monotonic
 from typing import Optional
 
 from PIL.Image import Image as PILImageType
@@ -497,7 +498,9 @@ class ImageService(ImageServiceABC):
             self.__invoker.services.logger.error("Problem getting image path")
             raise e
 
-    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+    def get_served_path(
+        self, image_name: str, thumbnail: bool = False, *, batch_started_at: float | None = None
+    ) -> str:
         record = self.__invoker.services.image_records.get(image_name)
         files = self.__invoker.services.image_files
         original = files.get_path(image_name, image_subfolder=record.image_subfolder)
@@ -507,7 +510,10 @@ class ImageService(ImageServiceABC):
             # raise `is_maintenance_active()` before they take the lock, so the routes answer 409 first; the
             # timeout is reached behind a long delete or create, or in a narrow race. A busy answer is a retry,
             # not a missing file.
-            with self._image_mutation_lock_within(MISS_LOCK_TIMEOUT_SECONDS) as acquired:
+            wait_timeout = MISS_LOCK_TIMEOUT_SECONDS
+            if batch_started_at is not None:
+                wait_timeout = max(0.0, wait_timeout - (monotonic() - batch_started_at))
+            with self._image_mutation_lock_within(wait_timeout) as acquired:
                 if not acquired:
                     raise ImageStorageUnavailableException("Image storage is busy")
                 record = self.__invoker.services.image_records.get(image_name)

@@ -10,7 +10,7 @@ from invokeai.app.services.session_processor.workflow_call_batch import (
 )
 from invokeai.app.services.session_queue.session_queue_common import TooManySessionsError
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState, WorkflowCallFrame
-from invokeai.app.services.shared.workflow_graph_builder import UnsupportedWorkflowNodeError
+from invokeai.app.services.shared.workflow_graph_builder import UnsupportedWorkflowNodeError, build_graph_from_workflow
 
 
 def _invocation_node(node_id: str, invocation_type: str, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -679,6 +679,56 @@ def test_build_child_workflow_sessions_applies_parent_inputs_before_batch_expans
     )
 
     assert [child_session.graph.nodes["target"].value for child_session in child_sessions] == [9, 10]
+
+
+def test_build_child_workflow_sessions_receives_repacked_nested_call_inputs() -> None:
+    stale_input = "saved_workflow_input::removed::value"
+    saved_input = "saved_workflow_input::child-value::value"
+    root_workflow = _workflow_dump(
+        nodes=[
+            _invocation_node("source", "integer", {"value": {"value": 31}}),
+            _invocation_node(
+                "call",
+                "call_saved_workflow",
+                {
+                    "workflow_id": {"value": "selected-workflow"},
+                    "workflow_inputs": {"value": {stale_input: "stale"}},
+                    saved_input: {"value": 17},
+                    "saved_workflow_input::connected::value": {"value": "stale connected value"},
+                },
+            ),
+        ],
+        edges=[
+            {
+                "id": "edge-connected-call-input",
+                "type": "default",
+                "source": "source",
+                "sourceHandle": "value",
+                "target": "call",
+                "targetHandle": "saved_workflow_input::connected::value",
+            }
+        ],
+    )
+    root_graph = build_graph_from_workflow(root_workflow, workflow_mode="root")
+    called_workflow = _workflow_dump(
+        nodes=[
+            _invocation_node("child-value", "integer", {"value": {"value": 0}}),
+            _invocation_node("return", "workflow_return", {"values": {"value": []}}),
+        ],
+        edges=[],
+        exposed_fields=[{"nodeId": "child-value", "fieldName": "value"}],
+    )
+
+    child_sessions = build_child_workflow_sessions(
+        parent_session=GraphExecutionState(graph=Graph()),
+        workflow=called_workflow,
+        workflow_inputs=root_graph.nodes["call"].workflow_inputs,
+        call_frame=_call_frame(),
+        maximum_children=10,
+    )
+
+    assert len(child_sessions) == 1
+    assert child_sessions[0].graph.nodes["child-value"].value == 17
 
 
 def test_build_child_workflow_sessions_rejects_non_generator_connected_batch_nodes() -> None:

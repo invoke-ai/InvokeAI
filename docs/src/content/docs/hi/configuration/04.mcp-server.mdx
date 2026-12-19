@@ -1,0 +1,77 @@
+---
+title: MCP सर्वर
+sidebar:
+  order: 4
+---
+
+InvokeAI साझा किए गए वर्कफ़्लो सूचीबद्ध करने, किसी एक वर्कफ़्लो रन को सबमिट करने, और उस रन की स्थिति तथा छवि परिणाम देखने के लिए Model Context Protocol (MCP) सर्वर उपलब्ध करा सकता है। यह सर्वर वैकल्पिक है और InvokeAI के मौजूदा API listener का उपयोग करता है।
+
+## सर्वर चालू करें
+
+मैन्युअल या बिना ग्राफ़िकल इंटरफ़ेस वाले सर्वर के लिए, MCP सर्वर चालू करके InvokeAI शुरू करें:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+Streamable HTTP endpoint `/api/mcp` है। यह API listener के मौजूदा host और port का उपयोग करता है; कोई दूसरा port नहीं खोलता। यदि InvokeAI को `base_url: /invoke` के अंतर्गत सेवा दी जाती है, तो endpoint `/invoke/api/mcp` होगा। फ़्लैग चालू करने के बाद InvokeAI को पुनः शुरू करें।
+
+इस सर्वर को चालू करने की सेटिंग केवल CLI में उपलब्ध है।
+
+## प्रमाणीकरण
+
+मल्टी-यूज़र मोड में, हर अनुरोध में अनुरोध करने वाले उपयोगकर्ता का InvokeAI bearer token होना चाहिए। वैध token न होने पर HTTP `401` मिलता है। Token पाने के लिए [API से साइन इन करें](/configuration/multi-user-mode/api-guide/#login-endpoint)। Token डिफ़ॉल्ट रूप से 24 घंटे तक और `remember_me: true` के साथ 7 दिन तक वैध रहता है।
+
+MCP OAuth साइन-इन या token नवीनीकरण की प्रक्रिया नहीं देता। InvokeAI का API सफलतापूर्वक प्रमाणित `POST`, `PUT`, `PATCH` और `DELETE` प्रतिक्रियाओं में `X-Refreshed-Token` header जोड़ता है; इसमें MCP HTTP `POST` की सफल प्रतिक्रियाएँ भी शामिल हैं। इस नए token को अपनाने वाला client अपना session सक्रिय रख सकता है। `bearer_token_env_var` सेट करके Codex CLI 0.166.0 के साथ किए गए स्थानीय परीक्षण में, `X-Refreshed-Token` मिलने के बाद Codex ने पुराना bearer token फिर इस्तेमाल किया। इस सेटअप में token की अवधि समाप्त होने पर फिर से कनेक्ट करें या Codex को दोबारा कॉन्फ़िगर करें। अन्य MCP clients का सत्यापन नहीं हुआ है।
+
+सिंगल-यूज़र मोड में, InvokeAI अपनी सिस्टम पहचान देता है और token की आवश्यकता नहीं होती। MCP endpoint तक पहुँचने वाला कोई भी client यह पहचान प्राप्त कर सकता है, इसलिए नेटवर्क पहुँच की सुरक्षा API जैसी ही सावधानी से करें; इसमें TLS और reverse proxy के access control भी शामिल हैं।
+
+## दूरस्थ पहुँच और reverse proxy
+
+DNS rebinding अनुरोधों को सीमित करने के लिए MCP transport अनुरोध के `Host` और, मौजूद होने पर, `Origin` header की जाँच करता है। स्थानीय hosts और InvokeAI का कॉन्फ़िगर किया हुआ bind host डिफ़ॉल्ट रूप से अनुमत हैं। किसी सार्वजनिक hostname को अनुमति देने के लिए, उसका सटीक origin `invokeai.yaml` में `allow_origins` के अंतर्गत जोड़ें:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+यदि public port मानक नहीं है, तो public scheme, hostname और port का उपयोग करें; `Origin` मान में path नहीं होता। इससे CORS भी कॉन्फ़िगर होता है। MCP hostname के लिए wildcard का उपयोग न करें।
+
+`0.0.0.0` पर bind करने से wildcard listener सभी `Host` मानों को अनुमति नहीं देता। LAN hostname और port का सटीक origin अनुमति सूची में जोड़ें। यदि clients `https://invoke.lan:9443` का उपयोग करते हैं, तो यही origin सेट करें।
+
+```yaml
+allow_origins:
+  - "https://invoke.lan:9443"
+```
+
+यदि reverse proxy से InvokeAI का पता `/invoke` है, तो `base_url: /invoke` सेट करें, भले ही proxy अनुरोध आगे भेजने से पहले prefix हटा देता हो। वरना `get_job_results` से मिले छवि और thumbnail के URL में public prefix नहीं होगा। `forwarded_allow_ips` में proxy का IP सेट करें ताकि InvokeAI उसके `X-Forwarded-*` headers पर भरोसा करे।
+
+MCP tools अनुरोधकर्ता की InvokeAI अनुमतियों का उपयोग करते हैं। वर्कफ़्लो कैटलॉग में Default श्रेणी के वर्कफ़्लो और public वर्कफ़्लो शामिल हैं। केवल system का मालिक होना किसी private वर्कफ़्लो को देखने की अनुमति नहीं देता।
+
+## वर्कफ़्लो देखें और सबमिट करें
+
+`list_shared_workflows` अनुरोधकर्ता के लिए उपलब्ध वर्कफ़्लो सूचीबद्ध करता है। `page` के लिए 0 से 1000 तक (डिफ़ॉल्ट 0) और `per_page` के लिए 1 से 100 तक (डिफ़ॉल्ट 20) का मान दें।
+
+`describe_workflow` मौजूदा revision और समर्थित exposed inputs बताता है, जिनमें हर input का schema, उसकी अनिवार्यता और default शामिल हैं। कोई सहेजा गया मान तभी default के रूप में दिखाया जाता है जब वह उस schema के लिए वैध हो; अन्यथा schema का default उपयोग होता है। Seed inputs अपने सहेजे गए seed mode की जानकारी भी देते हैं; mode न होने पर `fixed` माना जाता है।
+
+वर्कफ़्लो की ID, revision और exposed parameters के मानों के साथ `submit_workflow` कॉल करें। सबमिशन पुरानी revision, अज्ञात parameters, और input schema से मेल न खाने वाले मानों को अस्वीकार करता है। यह एक run को queue में रखता है। लौटाई गई receipt IDs केवल root run की स्वीकृति बताती हैं; बनाए गए child workflow calls, InvokeAI की सामान्य अनुमतियों और queue सीमाओं के अंतर्गत child work को queue में रख सकते हैं। Queue batch-expansion nodes और generator nodes समर्थित नहीं हैं, भले ही वे जुड़े न हों; `range` जैसे सामान्य collection nodes अनुमत रहते हैं। `fixed` और `random` seed modes समर्थित हैं। Increment और decrement seed modes अस्वीकार किए जाते हैं। Seed न देने पर एक बार random seed चुना जाता है; seed का स्पष्ट मान fixed override की तरह काम करता है।
+
+अगर मूल वर्कफ़्लो में तय किया गया आउटपुट बोर्ड मौजूद नहीं है या आपको उस पर लिखने की अनुमति नहीं है, तो InvokeAI इस रन में उस आउटपुट के लिए **Auto** इस्तेमाल करता है। सहेजा गया वर्कफ़्लो नहीं बदलता।
+
+हर तार्किक सबमिशन को idempotency key दें। उसी key और उन्हीं अनुरोध मानों के साथ स्वीकार किया गया अनुरोध दोहराने पर, नया run compile या queue करने के बजाय वही batch और item IDs मिलते हैं। JSON object में keys का क्रम अनुरोध की पहचान नहीं बदलता, लेकिन `30` और `30.0` अलग मान हैं। Retry में मूल `enqueued` गिनती लौटती है। उसी key के साथ कोई अलग अनुरोध conflict होता है।
+
+बिना acknowledge की गई receipts संग्रहीत रहती हैं और प्रति खाते की उस quota में गिनी जाती हैं जो web queue के साथ साझा है। Quota भरने पर receipts हटाने के बजाय नए submissions अस्वीकार होते हैं। स्वीकार की गई batch और item IDs सहेजकर तुरंत `acknowledge_submission` कॉल करें। Generation या results की प्रतीक्षा न करें। Acknowledged receipts सात दिनों तक दोबारा मिल सकती हैं, और उन पर सामान्य retention सीमाएँ भी लागू रहती हैं। Image storage के रखरखाव के दौरान भी पहले से स्वीकार किया गया अनुरोध दोहराने पर उसकी receipt मिलती है। नए सबमिशन तुरंत विफल हो जाते हैं और queue में कोई जॉब नहीं जुड़ता। रखरखाव पूरा होने के बाद उन्हें फिर से सबमिट करें।
+
+## जॉब और छवि परिणाम देखें
+
+`get_job_status` और `get_job_results` में सबमिशन से मिली batch ID और सटीक item IDs दें। हर call में 1 से 1000 तक अलग-अलग item IDs दें। ये केवल default queue के उन items की जानकारी देते हैं जो प्रमाणित अनुरोधकर्ता और उस batch से संबंधित हैं। अगर माँगा गया एक भी item मौजूद नहीं है, आपकी पहुँच से बाहर है या किसी दूसरे batch का है, तो दोनों tools पूरे जॉब के लिए `unavailable` लौटाते हैं और किसी भी item का विवरण नहीं देते।
+
+सिंगल-यूज़र काम का transfer होने के बाद, नया queue owner सटीक IDs से उस job को पढ़ सकता है, बशर्ते उसे छवियों की अनुमति हो; retry और acknowledgement सबमिट करने वाले खाते के पास ही रहते हैं।
+
+परिणाम उन्हीं queue items से आते हैं, गैलरी की सबसे नई छवियों से नहीं। इनमें केवल पहुँच योग्य अंतिम image outputs शामिल होते हैं; intermediate images और `image` input से दिए गए gallery images शामिल नहीं होते। इसलिए केवल audio या video बनाने वाले पूर्ण jobs की image सूची खाली हो सकती है। अगर आपको किसी छवि की अनुमति नहीं है या उसका रिकॉर्ड या फ़ाइल मौजूद नहीं है, तो केवल उस छवि को `unavailable` दिखाया जाता है। उसके मेटाडेटा, URL और छवि डेटा नहीं लौटाए जाते। आंशिक रूप से सफल job में उपलब्ध छवियाँ और विफल item स्थितियाँ, दोनों हो सकती हैं। Job status और error type बनाए रखे जाते हैं, लेकिन कच्चे error messages नहीं लौटाए जाते।
+
+केवल टेक्स्ट पढ़ने वाले clients के लिए `get_job_results` संरचित मेटाडेटा को JSON टेक्स्ट के रूप में भी लौटाता है। छवि के बाइट केवल image content blocks में होते हैं।
+
+हर results call में अधिकतम चार छवियाँ और कुल 16 MiB तक raw image data embed होता है। इन सीमाओं में न समाने वाले पहुँच योग्य outputs में भी image और thumbnail URLs रहते हैं, लेकिन embedded image data नहीं होता। मल्टी-यूज़र मोड में इन URLs को पाने के लिए वही वैध bearer token चाहिए। अगर image storage का रखरखाव चल रहा है या सर्वर की यह प्रक्रिया पहले से दो अनुरोधों के परिणाम तैयार कर रही है, तो `get_job_results` बाद में फिर कॉल करें।
+
+वर्कफ़्लो कैटलॉग अभी model, LoRA या ControlNet compatibility नहीं बताता। इसलिए किसी वर्कफ़्लो को सूचीबद्ध और queue में स्वीकार किया जा सकता है, भले ही उसके resources execution के समय उपलब्ध न हों या संगत न हों।
