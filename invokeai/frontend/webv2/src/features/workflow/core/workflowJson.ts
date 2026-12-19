@@ -79,7 +79,7 @@ const zConnectorNode = z.object({
   type: z.literal('connector'),
 });
 
-const zAnyNode = z.union([zInvocationNode, zNotesNode, zCurrentImageNode, zConnectorNode]);
+const zAnyNode = z.discriminatedUnion('type', [zInvocationNode, zNotesNode, zCurrentImageNode, zConnectorNode]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -434,13 +434,13 @@ export const summarizeWorkflowLoadWarnings = (warnings: readonly string[]): stri
     : [...counts].map(([warning, count]) => (count > 1 ? `${warning} (×${count})` : warning)).join(' ');
 };
 
-const serializeInvocationNode = (node: Extract<WorkflowNode, { type: 'invocation' }>) => {
+const serializeInvocationNode = (node: Extract<WorkflowNode, { type: 'invocation' }>, clone: boolean) => {
   // Editor reconciliation state stays with the project; a portable document starts from its current selection.
   const {
     callSavedWorkflowFieldsFrom: _callSavedWorkflowFieldsFrom,
     callSavedWorkflowStatus: _callSavedWorkflowStatus,
     ...data
-  } = structuredClone(node.data);
+  } = clone ? structuredClone(node.data) : node.data;
 
   return {
     data: { ...data, id: node.id },
@@ -463,10 +463,9 @@ const toPortableDocument = (document: ProjectGraphState): ProjectGraphState =>
     document
   );
 
-/** Legacy WorkflowV3 JSON; carries a library record id only when the caller names one. */
-export const serializeWorkflowJson = (
+const buildSerializedWorkflowJson = (
   source: ProjectGraphState,
-  options: { libraryWorkflowId?: string } = {}
+  options: { clone: boolean; libraryWorkflowId?: string }
 ): Record<string, unknown> => {
   const document = toPortableDocument(source);
 
@@ -477,7 +476,7 @@ export const serializeWorkflowJson = (
     edges: document.edges.map((edge) => ({ ...edge })),
     exposedFields: [],
     form: {
-      elements: structuredClone(document.form.elements),
+      elements: options.clone ? structuredClone(document.form.elements) : document.form.elements,
       rootElementId: document.form.rootElementId,
     },
     ...(options.libraryWorkflowId ? { id: options.libraryWorkflowId } : {}),
@@ -498,13 +497,30 @@ export const serializeWorkflowJson = (
               position: { ...node.position },
               type: node.type,
             }
-          : serializeInvocationNode(node)
+          : serializeInvocationNode(node, options.clone)
     ),
     notes: document.notes,
     tags: document.tags,
     version: document.workflowVersion,
   };
 };
+
+/** Legacy WorkflowV3 JSON; carries a library record id only when the caller names one. */
+export const serializeWorkflowJson = (
+  source: ProjectGraphState,
+  options: { libraryWorkflowId?: string } = {}
+): Record<string, unknown> => buildSerializedWorkflowJson(source, { clone: true, ...options });
+
+/** Stringifies legacy WorkflowV3 JSON directly without deep-cloning immutable source data first. */
+export const stringifyWorkflowJson = (
+  source: ProjectGraphState,
+  options: { libraryWorkflowId?: string; space?: number } = {}
+): string =>
+  JSON.stringify(
+    buildSerializedWorkflowJson(source, { clone: false, libraryWorkflowId: options.libraryWorkflowId }),
+    null,
+    options.space ?? 2
+  );
 
 /** True when the workflow has more than one return node, which the legacy WorkflowWithoutID schema cannot accept. */
 export const hasMultipleWorkflowReturnNodes = (document: ProjectGraphState): boolean =>

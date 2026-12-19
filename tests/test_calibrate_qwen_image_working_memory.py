@@ -135,9 +135,17 @@ def _tiny_file(tmp_path: Path, name: str) -> Path:
 
 
 @pytest.mark.parametrize("suffix", [".safetensors", ".gguf"])
-@pytest.mark.parametrize(("name", "variant"), [("qwen_edit", "edit"), ("qwen_image", "generate")])
-def test_a_real_file_is_built_by_the_nodes_loader_with_the_variants_zero_cond_t(
-    tmp_path, suffix, name, variant
+@pytest.mark.parametrize(
+    ("name", "variant", "zero_cond_t"),
+    [
+        # Only Edit 2511 has zero_cond_t; these files carry no marker, so its name says 2511.
+        ("qwen_edit_2511", "edit", True),
+        ("qwen_edit", "edit", False),
+        ("qwen_image", "generate", False),
+    ],
+)
+def test_a_real_file_is_built_by_the_nodes_loader_with_its_zero_cond_t(
+    tmp_path, suffix, name, variant, zero_cond_t
 ) -> None:
     path = _tiny_file(tmp_path, name + suffix)
 
@@ -146,7 +154,7 @@ def test_a_real_file_is_built_by_the_nodes_loader_with_the_variants_zero_cond_t(
     script.place_on_device(model, CPU)
 
     assert isinstance(model, QwenImageTransformer2DModel)
-    assert model.zero_cond_t is (variant == "edit")
+    assert model.zero_cond_t is zero_cond_t
     assert model.config.num_attention_heads == 1 and model.config.joint_attention_dim == 16
     # Placed as the model cache places it: the block linears are its custom layers, which dequantize a GGML weight on
     # the fly, and a quantized weight stays a GGMLTensor on the device.

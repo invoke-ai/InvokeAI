@@ -107,7 +107,7 @@ interface NodeDimensions {
 const resolveCurrentImageActiveSession = (
   sessions: readonly QueueActiveSession[]
 ): { liveSession: QueueActiveSession | null; trackedSession: QueueActiveSession | null } => {
-  const liveSession = getAutoSwitchFollowedLive('progress', sessions, null);
+  const liveSession = getAutoSwitchFollowedLive('progress', false, sessions, null);
   const trackedSession = liveSession
     ? liveSession.state === 'running'
       ? liveSession

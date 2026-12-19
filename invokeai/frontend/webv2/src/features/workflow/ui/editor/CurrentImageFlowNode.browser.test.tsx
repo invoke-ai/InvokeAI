@@ -976,9 +976,14 @@ describe('CurrentImageFlowNode', () => {
 
     await renderNode(adapter, { onRender });
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+    // React Flow renders the node again once its initial measurement is available.
+    await expect.element(document.querySelector<HTMLElement>('.react-flow__node')!).toBeVisible();
     const settled = onRender.mock.calls.length;
 
     await act(() => setGalleryValues({ galleryPage: 3, recentImages: [recent], selectedBoardId: 'b' }));
     expect(onRender.mock.calls.length).toBe(settled);
+
+    await act(() => setGalleryValues({ recentImages: [makeGalleryImage('chosen.png')] }));
+    expect(onRender.mock.calls.length).toBeGreaterThan(settled);
   });
 });

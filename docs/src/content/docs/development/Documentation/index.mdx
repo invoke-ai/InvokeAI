@@ -155,6 +155,12 @@ Any leading run of digits followed by a dot counts as a prefix, so avoid names l
 If you renumber a file while `pnpm dev` is running, its page can disappear until you restart the dev server or touch the file. Builds are not affected.
 :::
 
+### Moving or Removing Pages
+
+A published URL lives on in search results, bookmarks, forum posts and the app. When you move, rename or remove a page, add a redirect from its old path to the page that now covers it in `src/config/redirects.ts`, pointing at a section (`#anchor`) when only part of a page applies.
+
+`scripts/legacy-urls.txt` lists every path the docs have published at invoke.ai since the MkDocs site. `pnpm check-deploy-output`, run after `pnpm build`, fails when one of them is neither a page nor a redirect, or when a redirect leads to a missing page or section. Add the old paths of pages you move to that list too.
+
 ### Page Metadata
 
 Before your page becomes available, you will need to add frontmatter to define the page's metadata such as its title, description, last update date, sidebar position, and etc.
@@ -221,7 +227,7 @@ Just like with the dev environment, you can build the docs one of two ways:
     And that's it.
 
     :::tip[Deploy Target]
-      The make command here sets the `DEPLOY_TARGET` environment variable to `custom`, so that the final output matches what you'd expect from the final deployment to https://v7.invoke.ai.
+      The make command here sets the `DEPLOY_TARGET` environment variable to `custom`, so that the final output matches what you'd expect from the final deployment to https://invoke.ai.
 
       If you'd rather set a different deploy target, use the manual method.
     :::
@@ -282,7 +288,7 @@ The docs contain tests for the following:
 | Test | Description | Runs on... |
 | -- | -- | -- |
 | Link Checker | Checks for invalid, malformed or misdirected internal link URLs | Dev Server, Build, Deploy |
-| Verify Deployment Output | Check to ensure the asset and page paths have the expected base paths dependent on deploy targets | Build, Deploy |
+| Verify Deployment Output | Check to ensure the asset and page paths have the expected base paths dependent on deploy targets, that every legacy URL still resolves, and that every redirect leads to a built page and section | Build, Deploy |
 | Check Docs Data | Checks to ensure the generated files are accurate | Deploy |
 | Check App Search Index | Checks that the app's copy of the docs search index matches the build | Deploy |
 | Translation Checks | Checks that translated pages and interface strings add no code, markup or links and keep their placeholders (`src/lib/translation-checks.mjs`, part of `pnpm test`) | Deploy |
@@ -291,7 +297,7 @@ The docs contain tests for the following:
 
 Once you've submitted your updated docs, either via pull request or a main push to your own fork, the `deploy-docs` action will run.
 
-The `deploy-docs` action will install the necessary dependencies, run a build and test it. Pushes to `main` then publish the site to https://v7.invoke.ai, served by GitHub Pages from the `invoke-ai/docs-v7` repository. The v6 documentation at https://invoke.ai is built and deployed from the `v6-bugfixes` branch. Any failing deployments will require fixing before deploying.
+The `deploy-docs` action will install the necessary dependencies, run a build and test it. Pushes to `main` then publish the site to https://invoke.ai, served by GitHub Pages from the `invoke-ai/docs-v7` repository. The v6 documentation at https://v6.invoke.ai is built and deployed from the `v6-bugfixes` branch. The old v7.invoke.ai address redirects to the same path on https://invoke.ai. Any failing deployments will require fixing before deploying.
 
 ## Troubleshooting
 
@@ -299,6 +305,6 @@ The `deploy-docs` action will install the necessary dependencies, run a build an
 
 This commonly happens when the base path and the deploy target are mismatched, check those first and then run your build again.
 
-#### Redirects aren't working on the production deployment, but they work locally, why?
+#### Why does a redirect answer with `200` instead of `301`?
 
-Because GitHub Pages' SSR environment is lackluster, and thus doesn't handle backend redirects. We included a redirects configuration just in case GitHub ever grows a conscience, or if the docs ever get deployed someplace else.
+GitHub Pages has no way to configure redirects. For each redirect in `src/config/redirects.ts`, the build writes a small page at the old path that forwards at once (`<meta http-equiv="refresh" content="0;url=…">`) and names the new page as canonical. Browsers follow it immediately, and Google's guidance treats an instant meta refresh like a permanent redirect.

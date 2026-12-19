@@ -35,7 +35,12 @@ interface SwapFrame {
 }
 
 const snapshotsByTarget = createKeyedTransientStore<string, ProgressImageSnapshot>();
-const progressByTarget = createKeyedTransientStore<string, SlotProgressSnapshot>();
+const isSameSlotProgress = (left: SlotProgressSnapshot | undefined, right: SlotProgressSnapshot | undefined): boolean =>
+  left === right ||
+  (left !== undefined && right !== undefined && left.message === right.message && left.percentage === right.percentage);
+
+/** Steps often repeat message and percentage; skip those so slot labels do not rerender. */
+const progressByTarget = createKeyedTransientStore<string, SlotProgressSnapshot>(isSameSlotProgress);
 const swapFrames = createKeyedTransientStore<string, SwapFrame>();
 const swapExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 

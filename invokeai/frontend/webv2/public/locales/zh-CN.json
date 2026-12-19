@@ -1,1 +1,1659 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "返回",
+      "close": "关闭"
+    },
+    "date": {
+      "date": "日期"
+    },
+    "groups": {
+      "app": "应用程序",
+      "boards": "面板",
+      "canvas": "画布",
+      "date": "日期",
+      "gallery": "画廊",
+      "generation": "生成",
+      "images": "图片",
+      "layout": "布局",
+      "models": "模型",
+      "promptHistory": "提示词历史",
+      "queue": "队列",
+      "settings": "设置",
+      "viewer": "查看器",
+      "workflows": "工作流"
+    },
+    "providers": {
+      "images": "图片",
+      "models": "模型",
+      "promptHistory": "提示词历史",
+      "uncategorized": "未分类",
+      "workflow": "工作流",
+      "workflows": "工作流"
+    },
+    "queueStatuses": {
+      "canceled": "已取消",
+      "completed": "已完成",
+      "failed": "已失败",
+      "in_progress": "处理中",
+      "pending": "待定"
+    },
+    "settings": {
+      "current": "当前",
+      "off": "关闭",
+      "on": "开启",
+      "sections": {
+        "behavior": "行为",
+        "developer": "开发者",
+        "hotkeys": "快捷键",
+        "project": "项目",
+        "queue": "队列",
+        "workflow": "工作流"
+      },
+      "values": {
+        "language": "语言"
+      }
+    }
+  },
+  "common": {
+    "actions": "操作",
+    "active": "激活",
+    "add": "添加",
+    "apply": "应用",
+    "archived": "已归档",
+    "auto": "自动",
+    "cancel": "取消",
+    "canceled": "已取消",
+    "clear": "清除",
+    "clearSearch": "清除检索",
+    "dontShowMeThese": "请勿显示这些内容",
+    "learnMore": "了解更多",
+    "noOptionsFound": "无匹配结果",
+    "searchOptions": "搜索...",
+    "undo": "撤消",
+    "close": "关闭",
+    "colorPicker": {
+      "hue": "色相"
+    },
+    "copy": "复制",
+    "crop": "裁剪",
+    "created": "已创建",
+    "delete": "删除",
+    "discard": "丢弃",
+    "discardAll": "全部丢弃",
+    "duplicate": "复制",
+    "edit": "编辑",
+    "error": "错误",
+    "failed": "已失败",
+    "generating": "生成中",
+    "graph": "图表",
+    "item": "项目",
+    "json": "JSON",
+    "managerQueue": {
+      "actions": "操作",
+      "maximize": "展开",
+      "name": "名称",
+      "status": "状态"
+    },
+    "name": "名称",
+    "none": "无",
+    "previousPage": "上一页",
+    "prompt": "提示词",
+    "project": "项目",
+    "reload": "重新加载",
+    "reset": "重设",
+    "save": "保存",
+    "seed": "种子",
+    "settings": "设置",
+    "nextPage": "下一页",
+    "somethingWentWrong": "出了点问题",
+    "status": {
+      "canceled": "已取消",
+      "completed": "已完成",
+      "failed": "已失败",
+      "pending": "待定"
+    },
+    "unknownError": "未知错误",
+    "view": "视图",
+    "loading": "加载中",
+    "seedMode": {
+      "random": "随机"
+    },
+    "shuffle": "随机化",
+    "on": "开",
+    "off": "关",
+    "videoPlayer": {
+      "pause": "暂停"
+    }
+  },
+  "app": {
+    "name": "调用"
+  },
+  "errorScreen": {
+    "title": "出了点问题"
+  },
+  "auth": {
+    "administrator": "管理员",
+    "changePassword": "更改密码",
+    "confirmNewPassword": "确认新密码",
+    "confirmPassword": "确认密码",
+    "createAdminAccount": "创建管理员帐户",
+    "currentPassword": "当前密码",
+    "hidePassword": "隐藏密码",
+    "password": "密码",
+    "showPassword": "显示密码",
+    "signIn": "登录"
+  },
+  "notifications": {
+    "kind": {
+      "error": "错误",
+      "info": "信息"
+    },
+    "run": {
+      "completedImagesUnlabeled_other": "{{count}}张图片"
+    }
+  },
+  "topbar": {
+    "appMenu": {
+      "launchpad": "启动台"
+    },
+    "invoke": {
+      "actions": {
+        "openModelManager": "打开模型管理器",
+        "sendToGallery": "发送到画廊"
+      },
+      "addToQueue": "添加到队列",
+      "invoke": "调用",
+      "unableToQueue": "无法排队"
+    },
+    "iterations": {
+      "label": "迭代数"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "工作流",
+        "edit": "编辑"
+      },
+      "saveChanges": "保存更改"
+    },
+    "routing": {
+      "source": "来源"
+    }
+  },
+  "projects": {
+    "importFailed": "导入失败",
+    "renameProjectNameLabel": "项目名称",
+    "sort": {
+      "name": "名称"
+    },
+    "unpin": "取消固定"
+  },
+  "users": {
+    "admin": "管理员",
+    "administrator": "管理员",
+    "cannotDeactivateSelf": "您无法停用自己的帐户",
+    "cannotDeleteSelf": "您无法删除自己的帐户",
+    "createUser": "创建用户",
+    "deleteUser": "删除用户",
+    "displayName": "显示名称",
+    "editUser": "编辑用户",
+    "email": "邮箱",
+    "generate": "生成",
+    "management": "用户管理",
+    "newPassword": "新密码",
+    "password": "密码",
+    "role": "角色",
+    "saveChanges": "保存更改",
+    "user": "用户",
+    "you": "您"
+  },
+  "fonts": {
+    "filters": {
+      "shared": "共享"
+    },
+    "scope": {
+      "shared": "共享"
+    },
+    "uploadFailed": "上传失败",
+    "details": "详情"
+  },
+  "graphPreview": {
+    "cfgScale": "CFG 等级",
+    "editInEditor": "在工作流编辑器中编辑",
+    "loras": "LoRA",
+    "model": "模型",
+    "scheduler": "调度器",
+    "seed": "种子",
+    "seedRandomValue": "随机",
+    "size": "大小",
+    "steps": "步数"
+  },
+  "hotkeys": {
+    "addHotkey": "添加快捷键",
+    "categories": {
+      "app": "应用程序",
+      "canvas": "画布",
+      "gallery": "画廊",
+      "queue": "队列",
+      "viewer": "查看器",
+      "workflows": "工作流"
+    },
+    "disable": "禁用",
+    "disabled": "已禁用",
+    "pressKeys": "按下按键...",
+    "searchPlaceholder": "检索快捷键",
+    "title": "快捷键"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "CFG 重缩放倍数"
+    },
+    "cfgScale": {
+      "heading": "CFG比例"
+    },
+    "clipSkip": {
+      "heading": "CLIP 跳过层"
+    },
+    "colorCompensation": {
+      "heading": "颜色补偿"
+    },
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "conditioningRebalance": {
+      "heading": "条件重平衡"
+    },
+    "creativity": {
+      "heading": "创造力"
+    },
+    "denoisingStrength": {
+      "heading": "去噪强度"
+    },
+    "guidance": {
+      "heading": "引导"
+    },
+    "height": {
+      "heading": "高"
+    },
+    "dypePreset": {
+      "heading": "DyPE（高分辨率）"
+    },
+    "encoderQuantization": {
+      "heading": "编码器量化"
+    },
+    "imageInfluence": {
+      "heading": "图像影响"
+    },
+    "seedVarianceStrength": {
+      "heading": "方差强度"
+    },
+    "layerStackControl": {
+      "heading": "控制图层"
+    },
+    "layerStackInpaintMask": {
+      "heading": "修复遮罩"
+    },
+    "layerStackRaster": {
+      "heading": "栅格图层"
+    },
+    "layerStackRegionalGuidance": {
+      "heading": "区域引导"
+    },
+    "model": {
+      "heading": "模型"
+    },
+    "negativePrompt": {
+      "heading": "负向提示词"
+    },
+    "pidMode": {
+      "heading": "PiD 解码（超分辨率解码器）"
+    },
+    "positivePrompt": {
+      "heading": "正向提示词"
+    },
+    "qwen3Encoder": {
+      "heading": "Qwen3 编码器"
+    },
+    "qwen3VlEncoder": {
+      "heading": "Qwen3-VL 编码器"
+    },
+    "referenceImage": {
+      "heading": "全局参考图像"
+    },
+    "scheduler": {
+      "heading": "调度器"
+    },
+    "seed": {
+      "heading": "种子"
+    },
+    "stepRange": {
+      "heading": "开始 / 结束步数百分比"
+    },
+    "steps": {
+      "heading": "步数"
+    },
+    "structure": {
+      "heading": "结构"
+    },
+    "clipEmbed": {
+      "heading": "CLIP 嵌入"
+    },
+    "t5Encoder": {
+      "heading": "T5 编码器"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileOverlap": {
+      "heading": "平铺重叠"
+    },
+    "tileSize": {
+      "heading": "分块大小"
+    },
+    "upscaleModel": {
+      "heading": "放大模型"
+    },
+    "upscaleScale": {
+      "heading": "缩放"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "VAE 精度"
+    },
+    "width": {
+      "heading": "宽度"
+    },
+    "refinerModel": {
+      "heading": "精炼模型"
+    },
+    "refinerSteps": {
+      "heading": "精炼步数"
+    },
+    "refinerStart": {
+      "heading": "精炼开始"
+    }
+  },
+  "models": {
+    "addModels": "添加模型",
+    "allModels": "全部模型",
+    "apiKey": "API 密钥",
+    "apiKeyConfigured": "API 密钥已配置",
+    "base": "基础",
+    "currentPath": "当前路径",
+    "cancelAllWithEllipsis": "全部取消",
+    "clearSelection": "清除选择",
+    "convert": "转换",
+    "convertToDiffusers": "转换为 Diffusers",
+    "starterModelsList": "初始模型",
+    "countToInstall": "{{count}} 个待安装",
+    "defaultFields": {
+      "cfgScale": "CFG 等级",
+      "fp8Storage": "FP8 存储",
+      "guidance": "引导",
+      "height": "高度",
+      "scheduler": "调度器",
+      "steps": "步数",
+      "vae": "VAE",
+      "vaePrecision": "VAE 精度",
+      "weight": "权重",
+      "width": "宽度"
+    },
+    "defaultSettings": "默认设置",
+    "defaultVae": "默认 VAE",
+    "defaultSettingsSaved": "默认设置已保存",
+    "deleteModel": "删除模型",
+    "description": "描述",
+    "exportSettings": "导出设置",
+    "fileCount_other": "{{count}} 个文件",
+    "fileSize": "文件大小",
+    "format": "格式",
+    "hash": "哈希",
+    "install": "安装",
+    "installFp8Storage": "FP8 存储",
+    "installQueue": "安装队列",
+    "installed": "已安装",
+    "installing": "安装中",
+    "importSettings": "导入设置",
+    "keyStatus": {
+      "configured": "已配置"
+    },
+    "launchpad": {
+      "openQueue": "打开队列",
+      "starterBundles": "启动器包"
+    },
+    "manageModels": "管理模型",
+    "modelCount_other": "{{count}} 个模型",
+    "modelDeleted": "模型已删除",
+    "modelImageUpdated": "模型图像已更新",
+    "modelManager": "模型管理器",
+    "modelType": "模型类别",
+    "modelUpdated": "模型已更新",
+    "newPath": "新路径",
+    "noneInstalled": "未安装模型",
+    "overrideBaseUrl": "覆盖基础 URL",
+    "path": "路径",
+    "pauseAll": "全部暂停",
+    "predictionType": "预测类型",
+    "providerModelId": "提供商模型 ID",
+    "externalProvider": "外部提供商",
+    "externalModes": {
+      "txt2img": "文生图",
+      "img2img": "图生图",
+      "inpaint": "内补重绘"
+    },
+    "externalFields": {
+      "supportedModes": "支持的模式",
+      "maxReferenceImages": "最大参考图像数"
+    },
+    "repoVariant": "代码库版本",
+    "relatedModels": "相关模型",
+    "resumeAll": "全部恢复",
+    "scopeConcepts": "概念",
+    "scopeModels": "模型",
+    "selectAll": "全选",
+    "selectModel": "选择一个模型",
+    "someCouldNotBeDeleted": "某些模型无法删除",
+    "sort": {
+      "added": "按添加日期",
+      "base": "基础",
+      "default": "默认",
+      "format": "格式",
+      "name": "名称",
+      "path": "路径",
+      "size": "大小",
+      "type": "类型"
+    },
+    "source": "来源",
+    "sourceUrl": "来源 URL",
+    "statusPaused": "已暂停",
+    "title": "模型",
+    "triggerPhrases": "触发词",
+    "type": "类型",
+    "updatePath": "更新路径",
+    "variant": "变体",
+    "workingMemory": {
+      "columnSize": "大小"
+    }
+  },
+  "nodes": {
+    "resetToDefault": "重置为默认值",
+    "useCache": "使用缓存",
+    "saveToGallery": "保存到图库",
+    "batch": "批处理",
+    "input": "输入",
+    "install": "安装",
+    "installComplete": "节点包已安装",
+    "installQueue": "安装队列",
+    "installed": "已安装",
+    "installing": "安装中",
+    "nodeCount_other": "{{count}} 个节点",
+    "nodePack": "节点包",
+    "savedWorkflowUnsupported": "不支持",
+    "savedWorkflowDefaultBadge": "默认",
+    "savedWorkflowShared": "共享",
+    "executionCompleted": "已完成",
+    "executionFailed": "已失败",
+    "imageCollectionCount_other": "{{count}}张图片",
+    "addItem": "添加项目",
+    "recordListLoading": "加载中...",
+    "updateNode": "更新节点",
+    "contextPaste": "粘贴",
+    "contextCollapse": "折叠",
+    "contextExpand": "展开",
+    "contextAddConnector": "添加连接器",
+    "arithmeticSequence": "算术序列",
+    "linearDistribution": "线性分布",
+    "uniformRandomDistribution": "均匀随机分布",
+    "parseString": "解析字符串",
+    "splitOn": "分割条件",
+    "dynamicPromptsRandom": "动态提示词（随机）",
+    "dynamicPromptsCombinatorial": "动态提示词（组合）",
+    "generatorImagesFromBoard": "来自画板的图像",
+    "generatorImagesCategory": "类别",
+    "generatorCategoryImages": "图片",
+    "generatorImages_other": "{{count}} 张图片",
+    "generatorNRandomValues_other": "{{count}} 个随机值",
+    "generatorNoValues": "空",
+    "generatorLoading": "加载中",
+    "generatorLoadFromFile": "上传工作流",
+    "generatorStart": "起始",
+    "generatorStep": "步长",
+    "generatorEnd": "结束",
+    "generatorCount": "数量",
+    "generatorMin": "最小",
+    "generatorMax": "最大",
+    "generatorSeed": "种子",
+    "generatorMaxPrompts": "最大提示词数",
+    "generatorInput": "输入",
+    "generatorBoard": "看板",
+    "generatorSelectBoard": "选择一个面板",
+    "noBatchGroup": "无分组",
+    "nodesDirectory": "节点目录",
+    "reloading": "重新加载中",
+    "sort": {
+      "name": "名称",
+      "path": "路径"
+    },
+    "uninstall": "卸载",
+    "uninstalled": "已卸载"
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "未连接"
+    },
+    "help": {
+      "community": "社区",
+      "discord": "Discord",
+      "github": "GitHub"
+    },
+    "home": {
+      "intents": {
+        "generate": "从文本生成"
+      },
+      "resumeAction": "继续"
+    },
+    "openProjects": {
+      "current": "当前"
+    },
+    "sections": {
+      "models": "模型",
+      "nodes": "节点"
+    }
+  },
+  "settings": {
+    "informationalPopoversDisabled": "信息提示框已禁用",
+    "title": "设置",
+    "language": "语言",
+    "tabs": {
+      "about": "关于",
+      "behavior": "行为",
+      "developer": "开发者",
+      "hotkeys": "快捷键",
+      "project": "项目",
+      "queue": "队列",
+      "workflow": "工作流"
+    },
+    "about": {
+      "github": "GitHub",
+      "discord": "Discord",
+      "systemInformation": "系统信息"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "planned": "计划",
+        "moving": "移动中",
+        "moved": "移动",
+        "committed": "已完成",
+        "error": "已失败"
+      },
+      "startMove": "开始移动",
+      "recover": "恢复"
+    },
+    "catalog": {
+      "showFocusRegionHighlight": {
+        "label": "高亮聚焦区域"
+      },
+      "enableInformationalPopovers": {
+        "label": "启用信息弹窗"
+      },
+      "preferNumericAttentionStyle": {
+        "label": "优先使用数字注意力样式"
+      },
+      "useCpuNoise": {
+        "label": "使用 CPU 噪声"
+      },
+      "antialiasProgressImages": {
+        "label": "对过程图像应用抗锯齿"
+      },
+      "workflowShowMinimap": {
+        "label": "显示缩略图"
+      },
+      "developerLogNamespaces": {
+        "label": "日志命名空间"
+      },
+      "generationDevices": {
+        "label": "生成设备"
+      },
+      "language": {
+        "label": "语言"
+      },
+      "options": {
+        "small": "小型",
+        "default": "默认",
+        "large": "大型",
+        "launchpad": "启动台",
+        "trace": "追踪",
+        "debug": "调试",
+        "info": "信息",
+        "warn": "警告",
+        "error": "错误",
+        "fatal": "致命错误"
+      },
+      "developerLogLevel": {
+        "label": "日志级别"
+      },
+      "sections": {
+        "behavior": "行为",
+        "gallery": "画廊",
+        "preview": "预览",
+        "workflow": "工作流",
+        "queue": "队列",
+        "developer": "开发者",
+        "about": "关于"
+      },
+      "resetLoggingDefaults": "恢复默认"
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "添加"
+    },
+    "queueRecovery": {
+      "next": "下一个",
+      "previous": "上一步"
+    },
+    "pasteMedia": {
+      "reference": "用作参考图像"
+    }
+  },
+  "widgets": {
+    "floating": {
+      "shade": "折叠",
+      "unshade": "展开"
+    },
+    "properties": {
+      "groups": {
+        "settings": "设置",
+        "input": "输入",
+        "gradient": "渐变",
+        "font": "字体"
+      },
+      "rows": {
+        "color": "颜色",
+        "size": "大小",
+        "weight": "权重",
+        "aspect": "纵横",
+        "mode": "模式"
+      }
+    },
+    "transform": {
+      "smoothing": "平滑",
+      "resampleMode": "重采样模式",
+      "fitMode": "适应模式",
+      "contain": "包含",
+      "cover": "覆盖",
+      "fill": "填充",
+      "anchors": {
+        "topLeft": "左上",
+        "topRight": "右上",
+        "right": "右",
+        "bottomLeft": "左下",
+        "bottomRight": "右下"
+      },
+      "title": "变换"
+    },
+    "labels": {
+      "canvas": "画布",
+      "gallery": "画廊",
+      "generate": "生成",
+      "layers": "图层",
+      "transform": "变换",
+      "notifications": "通知",
+      "preview": "预览",
+      "queue": "队列",
+      "upscale": "放大",
+      "workflow": "工作流",
+      "color": "颜色"
+    },
+    "generate": {
+      "activeStepsShort": "步数",
+      "addPromptTrigger": "添加提示词触发器",
+      "advanced": "高级",
+      "aspectRatio": "宽高比",
+      "aspectRatioFree": "自由",
+      "clipSkip": "CLIP 跳过层",
+      "colorCompensation": "颜色补偿",
+      "compatibleEmbeddings": "兼容的嵌入",
+      "compositing": "合成",
+      "compositingOptions": {
+        "infillMethod": "填充方法",
+        "coherenceModes": {
+          "Gaussian Blur": "高斯模糊",
+          "Box Blur": "方框模糊",
+          "Staged": "已暂存"
+        },
+        "maskBlur": "遮罩模糊"
+      },
+      "conceptMenu": {
+        "disable": "禁用",
+        "enable": "启用"
+      },
+      "concepts": "概念",
+      "cropAspectRatioFree": "自由",
+      "cropZoomIn": "放大",
+      "cropZoomOut": "缩小",
+      "denoisingStrength": "去噪强度",
+      "dynamicPrompts": {
+        "clearWildcardSelection": "清除选择",
+        "selectAllWildcards": "全选",
+        "title": "动态提示词",
+        "showPrompts": "显示动态提示词",
+        "maxPrompts": "最大提示词数",
+        "promptsPreview": "提示词预览",
+        "preview": "预览",
+        "wildcardName": "名称",
+        "wildcardValues": "值",
+        "mode": "模式",
+        "importReplace": "替换",
+        "off": "关闭"
+      },
+      "enabled": "已启用",
+      "expand": "展开",
+      "expandPrompt": "扩展提示词",
+      "generatePrompt": "生成提示词",
+      "guidance": "引导",
+      "height": "高度",
+      "ideogram4ColorPalette": "调色板",
+      "ideogram4GuidanceScale": "引导",
+      "ideogram4SamplerPreset": "采样器预设",
+      "ideogram4Steps": "步数",
+      "imageInfluence": "图像影响",
+      "imageToPrompt": "图片转提示词",
+      "krea2Rebalance": "条件重平衡",
+      "krea2RebalancePresetSaveAction": "保存",
+      "dypePreset": "DyPE",
+      "dypePresetOff": "关闭",
+      "dypePresetManual": "手动",
+      "dypeScale": "DyPE 缩放（μs）",
+      "dypeExponent": "DyPE 指数 (λt)",
+      "encoderQuantization": "编码器量化",
+      "encoderQuantizationNone": "无（bf16）",
+      "encoderQuantizationInt8": "8 位（int8）",
+      "encoderQuantizationNf4": "4 位（nf4）",
+      "timestepShift": "Shift",
+      "seedVarianceStrength": "方差强度",
+      "llmTaskGenerating": "生成中",
+      "llmTaskLoadingModel": "加载模型",
+      "lockAspectRatio": "锁定纵横比",
+      "mode": "模式",
+      "modeBoth": "两者",
+      "modeEdit": "编辑",
+      "model": "模型",
+      "negativePrompt": "负向提示词",
+      "negativePromptAdd": "负向提示词",
+      "noMatchingTriggers": "没有匹配的触发器",
+      "openModelManager": "打开模型管理器",
+      "positivePrompt": "正向提示词",
+      "promptHistory": "提示词历史",
+      "resetToDefault": "重置为默认",
+      "savePresetAction": "保存",
+      "sectionMenu": {
+        "expandAll": "全部展开"
+      },
+      "systemPrompts": {
+        "title": "系统提示词",
+        "manage": "管理系统提示词",
+        "new": "新建",
+        "edit": "编辑系统提示词",
+        "name": "名称",
+        "shared": "共享",
+        "duplicate": "复制",
+        "deleteTitle": "删除系统提示词"
+      },
+      "promptTemplates": {
+        "editTemplate": "编辑模版",
+        "sharedTemplates": "已分享的模版",
+        "noMatches": "无匹配的模版",
+        "clear": "清除",
+        "name": "名称",
+        "deleteTitle": "删除模版",
+        "preview": "预览"
+      },
+      "referenceImageMenu": {
+        "crop": "裁剪"
+      },
+      "scheduler": "调度器",
+      "selectModel": "选择一个模型",
+      "selectTextLlm": "选择文本 LLM...",
+      "selectVisionModel": "选择视觉模型...",
+      "size": "大小",
+      "steps": "步数",
+      "strength": "强度",
+      "styleVariantPreciseDesc": "应用精确的视觉风格，消除主体影响。",
+      "styleVariantStandardDesc": "应用视觉风格（颜色、纹理），不考虑布局。之前称为纯风格。",
+      "styleVariantStrongDesc": "应用较强的视觉风格，构图影响略有降低。",
+      "upload": "上传",
+      "usePrompt": "使用提示",
+      "useSize": "使用尺寸",
+      "vae": "VAE",
+      "vaePrecision": "VAE 精度",
+      "weight": "权重",
+      "width": "宽度",
+      "pid": "PiD 解码",
+      "pidOff": "关闭",
+      "pidSteps": "PiD 步数",
+      "providerOptions": {
+        "openaiQuality": "质量",
+        "openaiQualityOptions": {
+          "auto": "自动",
+          "high": "高",
+          "medium": "中",
+          "low": "低"
+        },
+        "openaiBackground": "背景",
+        "openaiBackgroundOptions": {
+          "auto": "自动",
+          "transparent": "透明",
+          "opaque": "不透明"
+        },
+        "openaiInputFidelity": "输入保真度",
+        "openaiInputFidelityOptions": {
+          "low": "低",
+          "high": "高"
+        },
+        "geminiTemperature": "温度",
+        "geminiThinkingLevel": "思考级别",
+        "geminiThinkingLevelOptions": {
+          "minimal": "最小",
+          "high": "高"
+        },
+        "seedreamWatermark": "水印",
+        "seedreamOptimizePrompt": "优化提示词"
+      },
+      "refiner": "Refiner",
+      "refinerModel": "精炼模型",
+      "refinerNone": "无",
+      "refinerSteps": "精炼步数",
+      "refinerStart": "Refiner 起始",
+      "refinerPositiveAestheticScore": "正面美学评分",
+      "refinerNegativeAestheticScore": "负面美学评分",
+      "issueFixes": {
+        "clear": "清除"
+      },
+      "switchSubjects": {
+        "animaInpaintAdapterModel": "内补适配器",
+        "clipEmbedModel": "CLIP 嵌入",
+        "clipSkip": "CLIP 跳过层",
+        "colorCompensation": "颜色补偿",
+        "gemma2EncoderModel": "Gemma-2 编码器",
+        "guidance": "引导",
+        "pidDecoderModel": "PiD 解码器",
+        "qwen3EncoderModel": "Qwen3 编码器",
+        "qwen3VLEncoderModel": "Qwen3-VL 编码器",
+        "t5EncoderModel": "T5 编码器",
+        "vae": "VAE",
+        "vaePrecision": "VAE 精度"
+      }
+    },
+    "upscale": {
+      "concepts": "概念",
+      "advanced": "高级",
+      "cfgScale": "CFG 等级",
+      "clipSkip": "CLIP 跳过层",
+      "creativity": "创造力",
+      "generation": "生成",
+      "inputSize": "输入",
+      "negativePrompt": "负向提示词",
+      "negativePromptAdd": "负向提示词",
+      "positivePrompt": "正向提示词",
+      "presets": {
+        "artistic": "艺术",
+        "balanced": "平衡（推荐）",
+        "conservative": "保守",
+        "creative": "创造性"
+      },
+      "prompts": "提示词",
+      "scale": "缩放",
+      "mode": "模式",
+      "scheduler": "调度器",
+      "seed": "种子",
+      "shared": "共享",
+      "steps": "步数",
+      "structure": "结构",
+      "clipEmbed": "CLIP 嵌入",
+      "t5Encoder": "T5 编码器",
+      "qwen3Encoder": "Qwen3 编码器",
+      "qwen3VlEncoder": "Qwen3-VL 编码器",
+      "tileOverlap": "平铺重叠",
+      "tileSize": "分块大小",
+      "upscale": "放大",
+      "vae": "VAE",
+      "vaePrecision": "VAE 精度"
+    },
+    "preview": {
+      "commands": {
+        "nextComparisonMode": "下一个比较模式",
+        "swapComparisonImages": "交换比较图像"
+      },
+      "details": "详情",
+      "fields": {
+        "cfgScale": "CFG 等级",
+        "clipSkip": "CLIP 跳过层",
+        "guidance": "引导",
+        "model": "模型",
+        "negativePrompt": "负向提示词",
+        "prompt": "提示词",
+        "scheduler": "调度器",
+        "seed": "种子",
+        "size": "大小",
+        "steps": "步数"
+      },
+      "graph": "图表",
+      "exitCompare": "退出对比",
+      "imageCount_other": "{{count}}张图片",
+      "loadingMetadata": "加载元数据中...",
+      "metadata": "元数据",
+      "slider": "滑块",
+      "hover": "悬停",
+      "workflow": "工作流",
+      "selectForCompare": "选择以比较",
+      "imageActions": "图像操作",
+      "metadataLabels": {
+        "app_version": "创建者是",
+        "generation_mode": "生成模式",
+        "cfg_rescale_multiplier": "CFG 重缩放倍数",
+        "color_compensation": "颜色补偿",
+        "pid_steps": "PiD 步数",
+        "strength": "去噪强度",
+        "refiner_steps": "精炼步数",
+        "refiner_start": "Refiner 起始",
+        "image_size": "图像大小",
+        "gemini_temperature": "Gemini 温度",
+        "gemini_thinking_level": "Gemini 思考级别",
+        "openai_quality": "OpenAI 质量",
+        "openai_background": "OpenAI 背景",
+        "openai_input_fidelity": "OpenAI 输入保真度",
+        "seedream_watermark": "Seedream 水印",
+        "seedream_optimize_prompt": "Seedream 优化提示词",
+        "duration": "持续时间",
+        "resolution": "分辨率",
+        "aspect_ratio": "宽高比",
+        "vae": "VAE",
+        "refiner_model": "精炼模型",
+        "t5_encoder": "T5 编码器",
+        "qwen3_encoder": "Qwen3 编码器",
+        "qwen3_source": "Qwen3 来源",
+        "pid_decoder": "PiD 解码器",
+        "loras": "LoRA",
+        "canvas_layers": "画布"
+      }
+    },
+    "queue": {
+      "batch": "批处理",
+      "cancelAllExceptCurrent": "取消当前项外的所有项",
+      "cancelBatch": "取消批处理",
+      "cache": {
+        "clear": "清除",
+        "clearModels": "清除模型缓存",
+        "disable": "禁用",
+        "enable": "启用",
+        "loading": "加载中...",
+        "models": "模型"
+      },
+      "cancelCurrentItem": "取消当前项目",
+      "detailViews": {
+        "error": "错误",
+        "graph": "图表",
+        "item": "项目",
+        "workflow": "工作流"
+      },
+      "invocationCache": {
+        "clearDone": "调用缓存已清除",
+        "disableDone": "调用缓存已禁用",
+        "enableDone": "调用缓存已启用",
+        "off": "关闭"
+      },
+      "modelCache": {
+        "cleared": "模型缓存已清除"
+      },
+      "openQueue": "打开队列",
+      "pauseProcessor": "暂停处理器",
+      "processorPaused": "处理器已暂停",
+      "processorResumed": "处理器已恢复",
+      "queueCleared": "队列已清除",
+      "resumeProcessor": "恢复处理器"
+    },
+    "autosaveStatus": {
+      "error": "已失败"
+    },
+    "canvas": {
+      "commands": {
+        "newRasterLayer": "新建栅格层",
+        "invertSelection": "反选",
+        "mergeDown": "向下合并图层",
+        "selectAll": "全选",
+        "zoomTo100": "缩放到100%",
+        "zoomTo200": "缩放到200%",
+        "zoomTo400": "缩放到400%",
+        "zoomTo800": "缩放到800%"
+      },
+      "contextMenu": {
+        "newControlLayer": "新建控制层",
+        "newGlobalReferenceImage": "新建全局参考图",
+        "newRasterLayer": "新建栅格层",
+        "newRegionalReferenceImage": "新建区域参考图",
+        "saveCanvasToGallery": "将画布保存到图库",
+        "saveToGallery": "保存到图库",
+        "saved": "已保存到图库"
+      },
+      "controls": {
+        "redo": "重做",
+        "undo": "撤消"
+      },
+      "import": {
+        "control": "控制层",
+        "inpaintMask": "修复遮罩",
+        "raster": "栅格层",
+        "regionalGuidance": "区域引导",
+        "regionalReference": "局部参考图像"
+      },
+      "settings": {
+        "clearCaches": "清除缓存",
+        "invertBrushScroll": "反转画笔大小滚动方向",
+        "logDebugInfo": "记录调试信息",
+        "outputOnlyMaskedRegions": "仅输出生成的区域",
+        "sections": {
+          "behavior": "行为",
+          "debug": "调试",
+          "display": "显示",
+          "grid": "网格"
+        },
+        "showProgressOnCanvas": "在画布上显示进度",
+        "snapToGrid": "吸附到网格"
+      },
+      "staging": {
+        "autoSwitchOff": "关闭",
+        "autoSwitchProgress": "处理中",
+        "generating": "生成中…",
+        "saveToGallery": "保存到图库",
+        "saved": "已保存到图库"
+      },
+      "toolOptions": {
+        "eraseSelection": "擦除",
+        "gradientLinear": "线性",
+        "gradientRadial": "径向",
+        "lassoFreehand": "自由绘制",
+        "lassoPolygon": "多边形",
+        "opacity": "透明度",
+        "selectAll": "全选",
+        "selectionActions": "操作",
+        "selectionAdd": "添加",
+        "selectionIntersect": "相交",
+        "selectionReplace": "替换",
+        "shapeFreehand": "自由绘制",
+        "shapePolygon": "多边形",
+        "shapeRect": "矩形",
+        "textAlignCenter": "居中对齐",
+        "textAlignLeft": "左对齐",
+        "textAlignRight": "右对齐",
+        "textFontDefaultPreset": "默认",
+        "textFontStyleItalic": "斜体",
+        "textWeight": "权重"
+      },
+      "tools": {
+        "brush": "画笔",
+        "colorPicker": "取色器",
+        "eraser": "橡皮擦",
+        "gradient": "渐变",
+        "move": "移动",
+        "sam": "选择对象",
+        "text": "文本",
+        "transform": "变换",
+        "view": "平移"
+      },
+      "controlView": {
+        "overlay": "叠加"
+      }
+    },
+    "workflow": {
+      "about": "关于",
+      "addNode": "添加节点",
+      "addNodeDialog": {
+        "collapseAll": "全部折叠",
+        "currentImageTitle": "当前图像",
+        "expandAll": "全部展开",
+        "loading": "加载节点中...",
+        "notesTitle": "注释",
+        "search": "检索节点",
+        "searchPlaceholder": "检索节点"
+      },
+      "author": "作者",
+      "contact": "联系",
+      "description": "描述",
+      "details": "详情",
+      "detailsWithEllipsis": "详情",
+      "formBuilder": {
+        "addOption": "添加选项",
+        "control": "Control",
+        "controlDropdown": "下拉菜单",
+        "controlNumberInput": "输入",
+        "controlSlider": "滑块",
+        "controlTextInput": "输入",
+        "maximum": "最大值",
+        "minimum": "最小值",
+        "optionLabelPlaceholder": "标签",
+        "optionValuePlaceholder": "值",
+        "step": "步长",
+        "elements": {
+          "divider": "分隔线",
+          "heading": "标题",
+          "nodeField": "节点字段",
+          "text": "文本"
+        },
+        "headingPlaceholder": "标题",
+        "remove": "从表单中移除",
+        "textPlaceholder": "文本"
+      },
+      "generating": "生成中…",
+      "inspectorTabs": {
+        "data": "数据",
+        "details": "详情",
+        "outputs": "输出",
+        "template": "模板"
+      },
+      "library": "工作流库",
+      "libraryWithEllipsis": "工作流库",
+      "newWorkflow": "新建工作流",
+      "nodeData": "节点数据",
+      "nodeTemplate": "节点模板",
+      "notes": "注释",
+      "runStatus": {
+        "completed": "已完成",
+        "failed": "已失败"
+      },
+      "status": "状态",
+      "tags": "标签",
+      "toolbar": {
+        "fitView": "适合视图",
+        "nodeOpacity": "节点不透明度",
+        "redo": "重做",
+        "zoomIn": "放大",
+        "zoomOut": "缩小",
+        "undo": "撤消"
+      },
+      "type": "类型",
+      "version": "版本"
+    },
+    "layers": {
+      "actions": {
+        "addControlLayer": "控制层",
+        "addInpaintMask": "修复遮罩",
+        "addRasterLayer": "栅格层",
+        "addRegionalGuidance": "区域引导",
+        "addRegionalReferenceImage": "局部参考图像",
+        "blendMode": "图生图模型",
+        "bookmarkForQuickSwitch": "添加书签以快速切换",
+        "delete": "删除图层",
+        "mergeDown": "向下合并",
+        "moveBackward": "向后移动",
+        "moveForward": "向前移动",
+        "moveToBack": "移动到后面",
+        "moveToFront": "移动到前面",
+        "opacity": "透明度",
+        "runWorkflow": "运行工作流",
+        "selectObject": "选择对象",
+        "transform": "变换"
+      },
+      "control": {
+        "apply": "应用",
+        "applyFilter": "应用过滤器",
+        "cancel": "取消",
+        "filter": "滤镜",
+        "filterParams": {
+          "amount": "数量",
+          "blur_type": "模糊类型",
+          "channel": "通道",
+          "coarse": "粗糙",
+          "distance_threshold": "距离阈值",
+          "draw_body": "绘制身体",
+          "draw_face": "绘制面部",
+          "draw_hands": "绘制手部",
+          "high_threshold": "高阈值",
+          "low_threshold": "低阈值",
+          "max_faces": "最大面部数",
+          "min_confidence": "最低置信度",
+          "model": "图生图模型",
+          "model_size": "模型大小",
+          "quantize_edges": "边缘量化",
+          "scale_factor": "缩放因子",
+          "scale": "缩放",
+          "score_threshold": "分数阈值",
+          "scribble": "涂鸦",
+          "tile_size": "分块大小",
+          "noise_type": "噪声类型",
+          "radius": "半径",
+          "size": "噪声大小",
+          "value": "值"
+        },
+        "filterOptions": {
+          "blur_type": {
+            "box": "方框",
+            "gaussian": "高斯"
+          },
+          "channel": {
+            "alpha": "透明 (RGBA)",
+            "black": "黑 (CMYK)",
+            "blue": "蓝 (RGBA)",
+            "cb": "Cb (YCbCr)",
+            "cr": "Cr (YCbCr)",
+            "cyan": "青 (CMYK)",
+            "green": "绿 (RGBA)",
+            "hue": "色相 (HSV)",
+            "lab_a": "A (LAB)",
+            "lab_b": "B (LAB)",
+            "luminosity": "亮度 (LAB)",
+            "magenta": "品红 (CMYK)",
+            "red": "红 (RGBA)",
+            "saturation": "饱和度 (HSV)",
+            "value": "明度 (HSV)",
+            "y": "Y (YCbCr)",
+            "yellow": "黄 (CMYK)"
+          },
+          "model_size": {
+            "base": "基础",
+            "large": "大型",
+            "small": "小型",
+            "small_v2": "小型 v2"
+          },
+          "noise_type": {
+            "gaussian": "高斯",
+            "salt_and_pepper": "椒盐"
+          }
+        },
+        "filters": {
+          "adjust_image": "调整图像",
+          "color_map": "色彩映射",
+          "content_shuffle": "内容重排",
+          "depth_anything_depth_estimation": "Depth Anything",
+          "normal_map": "法线图",
+          "scribble_edge_detection": "涂鸦"
+        },
+        "kinds": {
+          "control_lora": "控制 LoRA",
+          "controlnet": "ControlNet",
+          "t2i_adapter": "T2I Adapter"
+        },
+        "model": "模型",
+        "validation": {
+          "flux_fill_control_lora": "Control LoRA 与 FLUX Fill 不兼容"
+        },
+        "weight": "权重",
+        "families": {
+          "normal": "法线图",
+          "scribble": "涂鸦",
+          "color": "色彩映射",
+          "shuffle": "内容重排"
+        },
+        "modelAction": {
+          "reset": "重置"
+        },
+        "priorityModes": {
+          "more_prompt": "提示词",
+          "balanced": "平衡（推荐）",
+          "more_control": "控制"
+        },
+        "rows": {
+          "image": "图像",
+          "type": "类型",
+          "steps": "步数"
+        },
+        "source": {
+          "upload": "上传",
+          "replace": "替换"
+        },
+        "typeHint": {
+          "models_other": "{{count}} 个模型"
+        },
+        "typeNouns": {
+          "color": "颜色"
+        },
+        "types": {
+          "color": "颜色"
+        }
+      },
+      "rasterFilter": {
+        "categories": {
+          "upscale": "放大"
+        },
+        "cancel": "取消",
+        "copy": "复制",
+        "preview": "预览",
+        "process": "处理",
+        "replace": "替换",
+        "title": "滤镜"
+      },
+      "selectObject": {
+        "exclude": "排除",
+        "include": "包含",
+        "model": "模型",
+        "prompt": "提示词",
+        "promptMode": "提示词",
+        "saveAs": "另存为",
+        "saveAs_control": "控制层",
+        "saveAs_inpaint_mask": "修复遮罩",
+        "saveAs_raster": "栅格层",
+        "saveAs_regional_guidance": "区域引导",
+        "title": "选择对象"
+      },
+      "runWorkflow": {
+        "cancel": "取消",
+        "gallery": "画廊",
+        "replace": "替换图层"
+      },
+      "addLayer": "添加层",
+      "adjustments": {
+        "amount": "数量",
+        "brightness": "亮度",
+        "channel": "通道",
+        "channels": {
+          "r": "红",
+          "g": "绿",
+          "b": "蓝"
+        },
+        "contrast": "对比度",
+        "curves": "曲线",
+        "hue": "色相",
+        "noiseAmount": "数量",
+        "noiseDistributions": {
+          "gaussian": "高斯"
+        },
+        "noiseGrains": {
+          "color": "颜色"
+        },
+        "noiseSize": "噪声大小",
+        "saturation": "饱和度",
+        "size": "噪声大小"
+      },
+      "blendModes": {
+        "color": "颜色",
+        "color-burn": "颜色加深",
+        "color-dodge": "颜色减淡",
+        "darken": "变暗",
+        "difference": "差值",
+        "hard-light": "强光",
+        "hue": "色相",
+        "lighten": "变亮",
+        "luminosity": "明度",
+        "multiply": "正片叠底",
+        "normal": "正常",
+        "overlay": "叠加",
+        "saturation": "饱和度",
+        "screen": "滤色",
+        "soft-light": "柔光"
+      },
+      "groupActions": {
+        "mergeVisible": "合并可见图层"
+      },
+      "groups": {
+        "control": "控制图层",
+        "inpaint_mask": "修复遮罩",
+        "raster": "栅格图层",
+        "regional_guidance": "区域引导"
+      },
+      "maskFill": {
+        "color": "填充颜色",
+        "denoiseLimit": "去噪限制",
+        "invert": "反转蒙版",
+        "style": "填充样式",
+        "styles": {
+          "crosshatch": "交叉线",
+          "grid": "网格",
+          "horizontal": "水平",
+          "solid": "实心",
+          "vertical": "垂直"
+        }
+      },
+      "menuGroups": {
+        "layers": "图层",
+        "regional": "区域"
+      },
+      "menu": {
+        "booleanOperations": "图生图模型"
+      },
+      "labels": {
+        "none": "无",
+        "red": "红",
+        "green": "绿",
+        "blue": "蓝"
+      },
+      "regionalGuidance": {
+        "addNegativePrompt": "添加负面提示词",
+        "layoutKinds": {
+          "text": "文本"
+        },
+        "methods": {
+          "style_precise": "风格（精确）",
+          "style_strong": "风格（强化）"
+        },
+        "model": "模型",
+        "negativePrompt": "负面提示词",
+        "negativePromptAdd": "负面提示词",
+        "positivePrompt": "正向提示词",
+        "referenceImage": "参考图像",
+        "removeNegativePrompt": "移除负面提示词",
+        "selectModel": "选择一个模型",
+        "weight": "权重"
+      },
+      "types": {
+        "control": "控制",
+        "image": "图像",
+        "inpaint_mask": "内补重绘",
+        "gradient": "渐变",
+        "text": "文本"
+      },
+      "vector": {
+        "fillColor": "填充颜色",
+        "edit": "编辑",
+        "apply": "应用",
+        "cancel": "取消",
+        "reset": "重置",
+        "undo": "撤消",
+        "redo": "重做",
+        "delete": "删除",
+        "discard": "丢弃"
+      },
+      "colorPane": {
+        "background": "背景颜色",
+        "channels": {
+          "blue": "蓝",
+          "brightness": "亮度",
+          "green": "绿",
+          "hue": "色相",
+          "red": "红",
+          "saturation": "饱和度"
+        },
+        "foreground": "前景颜色"
+      },
+      "historyPane": {
+        "start": "起始",
+        "clear": "清除历史记录",
+        "pointCanvas": "画布"
+      },
+      "modifiers": {
+        "disable": "禁用",
+        "enable": "启用",
+        "denoise": "去噪限制"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "归档面板",
+      "boardGroups": {
+        "byDate": "按日期"
+      },
+      "deleteBoard": "删除面板",
+      "deleteConfirmLabel": "删除",
+      "deleteSelection": "删除所选内容",
+      "downloadReady": "下载就绪",
+      "downloadSelection": "下载所选内容",
+      "imageCount_other": "{{count}}张图片",
+      "imageSize": "预览大小",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "加载工作流"
+        },
+        "download": {
+          "success": "下载就绪"
+        },
+        "recall": {
+          "fields": {
+            "loras": "概念",
+            "model": "模型",
+            "prompts": "提示词",
+            "seed": "种子",
+            "size": "大小",
+            "steps": "步数"
+          },
+          "verbs": {
+            "clipSkip": "使用 CLIP 跳过",
+            "dimensions": "使用尺寸",
+            "prompts": "使用提示词",
+            "remix": "重新混合图像",
+            "seed": "使用种子"
+          }
+        },
+        "upscale": {
+          "label": "放大",
+          "sendTo": "发送到放大"
+        }
+      },
+      "picker": {
+        "boardsLabel": "面板",
+        "replaceMedia": "替换",
+        "upload": "上传"
+      },
+      "preparingDownload": "准备下载",
+      "missingFile": {
+        "remove": "删除图像"
+      },
+      "settings": "预览设置",
+      "settingsGridSize": "网格",
+      "mediaFilterAll": "两者",
+      "statusChipUnknown": "画廊",
+      "thumbnailFitAspect": "纵横",
+      "unarchiveBoard": "恢复面板",
+      "uncategorized": "未分类",
+      "videoCount_other": "{{count}}个视频",
+      "inProgress": "处理中",
+      "destinationDefault": "默认",
+      "itemMenu": {
+        "copyToClipboard": "复制到剪贴板",
+        "deleteImage": "删除图像",
+        "downloadImage": "下载图像",
+        "openInNewTab": "在新的标签页打开",
+        "useAsReferenceImage": "用作参考图像"
+      }
+    },
+    "serverStatus": {
+      "connected": "服务器连接"
+    },
+    "video": {
+      "aspectRatio": "宽高比",
+      "mainModel": "模型",
+      "seed": "种子",
+      "steps": "步数",
+      "trimEndShort": "结束",
+      "trimStartShort": "起始",
+      "uploadImageReference": "上传图片",
+      "clearStaleMedia": "清除",
+      "concepts": "概念"
+    },
+    "diagnostics": {
+      "details": "详情"
+    },
+    "imageMap": {
+      "updating": "正在更新..."
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "激活",
+    "clearTags": "清除",
+    "layoutGrid": "网格",
+    "delete": "删除",
+    "deleteConfirmTitle": "删除工作流",
+    "duplicate": "复制",
+    "preview": {
+      "action": "预览",
+      "actionHint": "预览",
+      "downloadJson": "下载工作流 JSON",
+      "emptyValue": "空",
+      "findNone": "无匹配结果",
+      "graph": "图表",
+      "inputs": "输入",
+      "kindShared": "共享",
+      "kindTemplate": "模板",
+      "unknownNodeMarker": "未知节点类型",
+      "valueOff": "关闭",
+      "valueOn": "开",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "nodes": "节点"
+    },
+    "loading": "正在加载工作流...",
+    "newWorkflow": "新建工作流",
+    "copyChoice": {
+      "copy": "复制"
+    },
+    "private": "私有",
+    "public": "公开",
+    "requirementInstalled": "已安装",
+    "requirementInstalling": "安装中",
+    "retryDiscard": "丢弃",
+    "saveToLibraryConfirm": "保存",
+    "saved": "已保存工作流",
+    "sortNewestFirst": "最新在前",
+    "sortOldestFirst": "最旧在前",
+    "tags": "标签",
+    "title": "工作流",
+    "workflowName": "工作流名称",
+    "sortName": "名称",
+    "thumbnailFitCover": "填充",
+    "callable": "可调用",
+    "factCreated": "已创建",
+    "factUpdated": "已上传",
+    "projectCopiesNone": "无",
+    "sortDirectionGroup": "指向"
+  },
+  "settingsDialog": {
+    "clearSearch": "清除检索",
+    "groups": {
+      "system": "系统"
+    },
+    "fields": {
+      "clusterStrengthAuto": "自动（所有 GPU）"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "删除"
+    },
+    "operation": {
+      "failed": "已失败"
+    },
+    "list": {
+      "selectAll": "全选",
+      "delete": "删除"
+    }
+  },
+  "whatsNew": {
+    "readReleaseNotes": "阅读发行说明",
+    "readTheDocs": "阅读文档",
+    "whatsNewInInvoke": "Invoke 新功能"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "pan": "平移",
+        "apply": "应用变换",
+        "scaleCenter": "从中心缩放",
+        "undo": "撤消",
+        "nextImage": "下一张图片",
+        "selectAll": "全选",
+        "addNode": "添加节点",
+        "swapImages": "交换图像",
+        "invoke": "调用"
+      }
+    }
+  }
+}
