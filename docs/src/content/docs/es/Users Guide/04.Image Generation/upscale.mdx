@@ -78,7 +78,7 @@ Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se res
 
     - **Detail guidance**: el prompt, marcado como **Shared** porque Generate usa el mismo prompt del proyecto, junto con sus ajustes de [plantilla de prompt](/users-guide/image-generation/prompting-guide/#prompt-templates) y de [prompts dinámicos](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Describe la técnica, la textura y el estilo en lugar de contenido nuevo. Cada prompt expandido pone en cola su propio escalado.
     - **Generation**: el **Main model** para la pasada de detalle, **Steps**, **CFG scale**, **Scheduler**, **Seed** y los conceptos (LoRAs) que coinciden con el modelo principal.
-    - **Advanced**: el **Tile ControlNet** y los codificadores que necesita el modelo principal, **Tile size**, **Tile overlap**, **VAE**, **VAE precision** y **CLIP skip** para SD1.5.
+    - **Advanced**: el **Tile ControlNet** y los codificadores que necesita el modelo principal, **Tile size**, **Tile overlap**, **VAE**, **VAE precision**, **CLIP skip** para SD1.5 y **CFG rescale** para SD1.5 y SDXL (0 lo desactiva; para modelos entrenados con zero-terminal SNR).
   </Callout>
 </UpscalePanelSketch>
 

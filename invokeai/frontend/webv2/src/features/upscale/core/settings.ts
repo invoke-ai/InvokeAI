@@ -349,6 +349,14 @@ export const upscaleMaxCfgScale = (model: MainModelConfig | null): number => {
   return served === null ? UPSCALE_CFG_SCALE_MAX : Math.min(UPSCALE_CFG_SCALE_MAX, served);
 };
 
+export const upscaleShowsCfgRescale = (model: MainModelConfig | null): boolean =>
+  model !== null && getGenerationUiPolicy(model).cfgRescaleVisible;
+
+/** The stored value is kept while another model hides the field, but only a model that shows it runs with it. */
+export const effectiveUpscaleCfgRescale = (
+  values: Pick<UpscaleWidgetValues, 'cfgRescaleMultiplier' | 'model'>
+): number => (upscaleShowsCfgRescale(values.model) ? values.cfgRescaleMultiplier : 0);
+
 /** The base's schedulers, less those that would ignore Creativity; see `schedulers`. */
 export const upscaleSchedulerOptions = (model: MainModelConfig | null) => {
   const options = getSchedulerOptions(model ?? undefined);
@@ -388,6 +396,9 @@ export const UPSCALE_TILE_SIZE_MIN = 512;
 export const UPSCALE_TILE_SIZE_MAX = 1536;
 export const UPSCALE_TILE_OVERLAP_MIN = 16;
 export const UPSCALE_TILE_OVERLAP_MAX = 512;
+
+export const UPSCALE_CFG_RESCALE_MIN = 0;
+export const UPSCALE_CFG_RESCALE_MAX = 0.99;
 
 export const UPSCALE_PRESETS = {
   conservative: { creativity: -5, structure: 5 },
@@ -566,6 +577,7 @@ export const createDefaultUpscaleWidgetValues = (models: readonly ModelConfig[] 
     ...pickComponents({}, models, model),
     batchCount: 1,
     cfgScale: guidanceAfterModelChange(null, model, DEFAULT_UPSCALE_CFG_SCALE),
+    cfgRescaleMultiplier: 0,
     clipSkip: 0,
     creativity: 0,
     inputImage: null,
@@ -622,6 +634,9 @@ export const normalizeUpscaleWidgetValues = (value: unknown): UpscaleWidgetValue
     qwenVlEncoderModel: isComponentModelOfType(value.qwenVlEncoderModel, 'qwen_vl_encoder')
       ? value.qwenVlEncoderModel
       : null,
+    cfgRescaleMultiplier: isFiniteNumber(value.cfgRescaleMultiplier)
+      ? value.cfgRescaleMultiplier
+      : defaults.cfgRescaleMultiplier,
     clipSkip: isFiniteNumber(value.clipSkip) ? value.clipSkip : defaults.clipSkip,
     creativity: isFiniteNumber(value.creativity) ? value.creativity : defaults.creativity,
     inputImage:
@@ -938,6 +953,16 @@ export const getUpscaleValidationIssues = (
     UPSCALE_TILE_OVERLAP_MIN,
     UPSCALE_TILE_OVERLAP_MAX
   );
+  if (upscaleShowsCfgRescale(values.model)) {
+    addRangeIssue(
+      issues,
+      'advanced',
+      'CFG rescale',
+      values.cfgRescaleMultiplier,
+      UPSCALE_CFG_RESCALE_MIN,
+      UPSCALE_CFG_RESCALE_MAX
+    );
+  }
   addRangeIssue(issues, 'generation', 'Steps', values.steps, upscaleMinSteps(values.model), 1000);
   addRangeIssue(issues, 'generation', 'CFG scale', values.cfgScale, 1, upscaleMaxCfgScale(values.model));
   addRangeIssue(issues, 'generation', 'Seed', values.seed, 0, SEED_MAX);
