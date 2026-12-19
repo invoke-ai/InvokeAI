@@ -22,6 +22,7 @@ from invokeai.app.services.external_generation.providers import (
     AtlasCloudProvider,
     GeminiProvider,
     ImagineArtProvider,
+    MiniMaxProvider,
     OpenAIProvider,
     SeedreamProvider,
 )
@@ -207,6 +208,7 @@ class ApiDependencies:
                 AtlasCloudProvider.provider_id: AtlasCloudProvider(app_config=configuration, logger=logger),
                 GeminiProvider.provider_id: GeminiProvider(app_config=configuration, logger=logger),
                 ImagineArtProvider.provider_id: ImagineArtProvider(app_config=configuration, logger=logger),
+                MiniMaxProvider.provider_id: MiniMaxProvider(app_config=configuration, logger=logger),
                 OpenAIProvider.provider_id: OpenAIProvider(app_config=configuration, logger=logger),
                 SeedreamProvider.provider_id: SeedreamProvider(app_config=configuration, logger=logger),
             },

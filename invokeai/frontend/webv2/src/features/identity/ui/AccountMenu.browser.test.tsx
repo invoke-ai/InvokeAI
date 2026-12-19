@@ -8,7 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
-const account = vi.hoisted(() => ({ displayName: 'Ada' as string | null }));
+const account = vi.hoisted(() => ({ email: 'ada@example.com' as string | null, username: 'Ada' as string | null }));
 vi.mock('@features/identity/session', async (importOriginal) => {
   const original = await importOriginal<typeof SessionModule>();
   const session: SessionModule.AuthSession = {
@@ -23,19 +23,22 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     switchingAccount: false,
     user: {
       created_at: '2026-01-01T00:00:00Z',
-      display_name: 'Ada',
       email: 'ada@example.com',
       is_active: true,
       is_admin: false,
       last_login_at: null,
       updated_at: '2026-01-01T00:00:00Z',
       user_id: 'ada',
+      username: 'Ada',
     },
   };
 
   return {
     ...original,
-    useAuthSession: () => ({ ...session, user: { ...session.user!, display_name: account.displayName } }),
+    useAuthSession: () => ({
+      ...session,
+      user: { ...session.user!, email: account.email, username: account.username },
+    }),
   };
 });
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
@@ -58,7 +61,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  account.displayName = 'Ada';
+  account.email = 'ada@example.com';
+  account.username = 'Ada';
   await act(() => root.unmount());
   host.remove();
 });
@@ -115,7 +119,7 @@ describe('AccountMenu', () => {
     expect(Math.abs(offset.y)).toBeLessThanOrEqual(0.25);
   });
 
-  it('shows the name over the email, or the role for an account known only by its email', async () => {
+  it('shows the username over the email, or the role for an account with only one of them', async () => {
     await renderMenu();
     const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
     const lines = () => [...trigger().querySelectorAll('p')].map((line) => line.textContent);
@@ -124,9 +128,14 @@ describe('AccountMenu', () => {
     expect(trigger().querySelector('[data-scope="avatar"]')?.getAttribute('aria-hidden')).toBe('true');
     expect(lines()).toEqual(['Ada', 'ada@example.com']);
 
-    account.displayName = null;
+    account.username = null;
     await renderMenu();
     expect(lines()).toEqual(['ada@example.com', 'users.user']);
+
+    account.username = 'Ada';
+    account.email = null;
+    await renderMenu();
+    expect(lines()).toEqual(['Ada', 'users.user']);
   });
 
   it('returns focus to the menu button when Account settings closes', async () => {

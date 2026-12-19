@@ -114,6 +114,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_QwenImage_Config,
     Main_Checkpoint_SD1_Config,
     Main_Checkpoint_SD2_Config,
+    Main_Checkpoint_SD3_Config,
     Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_SDXLRefiner_Config,
     Main_Checkpoint_Wan_Config,
@@ -534,6 +535,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_GGUF_LTX2_Config, Main_GGUF_LTX2_Config.get_tag()],
         Annotated[Main_GGUF_MossImage_Config, Main_GGUF_MossImage_Config.get_tag()],
         Annotated[Main_GGUF_Anima_Config, Main_GGUF_Anima_Config.get_tag()],
+        Annotated[Main_Checkpoint_SD3_Config, Main_Checkpoint_SD3_Config.get_tag()],
         Annotated[Main_GGUF_SD3_Config, Main_GGUF_SD3_Config.get_tag()],
         # IMPORTANT: FLUX.2 must be listed BEFORE FLUX.1 here. An ambiguous SDNQ transformer
         # checkpoint (prefixed FLUX.2 keys) can look like a FLUX.1 main model, so FLUX.2 must get
@@ -1060,7 +1062,10 @@ class ModelConfigFactory:
         for candidate_class in filter(lambda x: x is not Unknown_Config, Config_Base.CONFIG_CLASSES):
             candidate_name = candidate_class.__name__
             try:
-                candidate_fields = fields
+                # A copy per candidate: candidates pop the overrides they consume, and FLUX.2 LoRA configs fill in a
+                # detected variant. Sharing one dict would hand later candidates whatever earlier ones left behind,
+                # so an override would reach a config or not depending on the set's iteration order.
+                candidate_fields = dict(fields)
                 # Preserve the explicit encoder choice for InvokeAI IP-Adapter probes; this field is not part of
                 # the common model record changes, but re-identification can carry it from the stored config.
                 if (
@@ -1068,7 +1073,7 @@ class ModelConfigFactory:
                     and "image_encoder_model_id" in override_fields
                     and "image_encoder_model_id" in candidate_class.model_fields
                 ):
-                    candidate_fields = {**fields, "image_encoder_model_id": override_fields["image_encoder_model_id"]}
+                    candidate_fields["image_encoder_model_id"] = override_fields["image_encoder_model_id"]
                 # Technically, from_model_on_disk returns a Config_Base, but in practice it will always be a member of
                 # the AnyModelConfig union.
                 candidate = candidate_class.from_model_on_disk(mod, candidate_fields)
