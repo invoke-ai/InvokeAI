@@ -1645,3 +1645,19 @@ class TestStorageAccounting:
 
         assert dto.file_size_bytes is None
         assert storage.get_path("made.png").exists()
+
+
+@pytest.mark.parametrize("supports_local_paths", [True, False])
+def test_context_get_path_refuses_object_storage(supports_local_paths: bool):
+    services = MagicMock()
+    services.configuration.multiuser = False
+    services.image_files.supports_local_paths = supports_local_paths
+    services.images.get_path.return_value = "/outputs/images/img.png"
+    images = ImagesInterface(services, MagicMock(), MagicMock())
+
+    if supports_local_paths:
+        assert images.get_path("img.png") == Path("/outputs/images/img.png")
+    else:
+        with pytest.raises(NotImplementedError, match="get_pil"):
+            images.get_path("img.png")
+        services.images.get_path.assert_not_called()

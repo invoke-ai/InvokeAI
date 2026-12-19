@@ -35,7 +35,7 @@
           "signature": "(image_name: str) -> Optional[MetadataField]"
         },
         {
-          "description": "Gets the internal path to an image or thumbnail.",
+          "description": "Gets the internal path to an image or thumbnail.\nRaises `NotImplementedError` when images live in object storage, which has no local path; use `get_pil()`.",
           "name": "get_path",
           "parameters": [
             {

@@ -452,6 +452,8 @@ class ImagesInterface(InvocationContextInterface):
     def get_path(self, image_name: str, thumbnail: bool = False) -> Path:
         """Gets the internal path to an image or thumbnail.
 
+        Raises `NotImplementedError` when images live in object storage, which has no local path; use `get_pil()`.
+
         Args:
             image_name: The name of the image to get the path of.
             thumbnail: Get the path of the thumbnail instead of the full image
@@ -460,6 +462,11 @@ class ImagesInterface(InvocationContextInterface):
             The local path of the image or thumbnail.
         """
         self._assert_read_access(image_name)
+        if not self._services.image_files.supports_local_paths:
+            raise NotImplementedError(
+                "context.images.get_path() needs local image storage; images are in object storage, so use "
+                "context.images.get_pil() instead."
+            )
         return Path(self._services.images.get_path(image_name, thumbnail))
 
 
