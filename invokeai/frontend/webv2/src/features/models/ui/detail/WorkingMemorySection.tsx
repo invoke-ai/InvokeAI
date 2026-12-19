@@ -495,6 +495,7 @@ const WorkingMemoryBody = ({
         <Stack gap="4">
           {lines.map((line) => (
             <LineMeasurements
+              currentEnvId={summary?.current_env_id ?? null}
               key={`${line.estimator}\u0000${line.line}\u0000${line.env_id}`}
               line={line}
               modelKey={modelKey}

@@ -1,6 +1,6 @@
 """The cases a client runs to calibrate one model's working memory, and which other models that calibration moves.
 
-Covered: the decode of main models whose decode node prices with one of the five AutoencoderKL estimators of
+Covered: the decode of main models whose decode node prices with one of the six AutoencoderKL estimators of
 `backend/util/vae_working_memory.py` (`DECODE_LINES`), and standalone VAEs of those bases, calibrated by generating
 with a compatible installed main model. Each case is a two-step text-to-image generation, which runs the whole
 pipeline and ends in an untiled decode; image-to-image would add an encode, which v1 does not plan.
@@ -55,6 +55,11 @@ class DecodeLines:
     """The dtypes the decode runs in, where they are fixed. Where the node casts the VAE (`vaePrecision`), each is a
     case. Empty: the VAE's loader decides (`decode_dtypes`)."""
     precision_setting: bool = False
+    strips_estimator: Optional[str] = None
+    """The estimator the decode prices with instead on a GPU where the node runs it over row strips
+    (`STRIPS_CONV_BACKENDS`)."""
+    own_decoder_in_diffusers: bool = False
+    """Whether a Diffusers pipeline decodes with an autoencoder of its own that never runs in strips."""
 
 
 @dataclass(frozen=True)
@@ -77,7 +82,7 @@ Diffusers pipeline decodes with a standalone VAE, never its own."""
 
 _SD = DecodeLines("vae.sd", ("fp16", "fp32"), precision_setting=True)
 _FLUX = DecodeLines("vae.flux")
-_FLUX2 = DecodeLines("vae.flux2")
+_FLUX2 = DecodeLines("vae.flux2", strips_estimator="vae.strips")
 
 DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
     BaseModelType.StableDiffusion1: _SD,
@@ -91,11 +96,36 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
     BaseModelType.ZImage: _FLUX,
     BaseModelType.Flux2: _FLUX2,
     # Decodes with the FLUX.2 VAE; shares its lines, but generates from structured prompts the plan does not write.
-    BaseModelType.Ideogram4: _FLUX2,
+    # Its Diffusers pipelines decode with the vendored autoencoder, which runs the whole pass on every device; its
+    # single files and GGUFs decode with a standalone FLUX.2 VAE.
+    BaseModelType.Ideogram4: DecodeLines("vae.flux2", strips_estimator="vae.strips", own_decoder_in_diffusers=True),
     # The CogView4 loader forces bf16.
     BaseModelType.CogView4: DecodeLines("vae.cogview4", ("bf16",)),
 }
 """Per base, the estimator its decode node prices with and, where fixed, the dtypes it runs in."""
+
+STRIPS_CONV_BACKENDS: Final = ("cudnn", "miopen")
+"""The convolution backends of the CUDA and ROCm GPUs, where `runs_in_strips` holds for a FLUX.2 VAE."""
+
+
+def decode_estimator(model: ModelConfig, platform: Optional[Platform]) -> str:
+    """The estimator the decode node prices `model`'s decode with on `platform`: the strips' where it runs over row
+    strips, else the whole pass's, which is also the answer for no platform (`platform` None: no GPU to say).
+
+    A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device.
+    Its single files and GGUFs have no VAE of their own: the standalone FLUX.2 VAE the node takes decodes, in strips on
+    a GPU. A Diffusers pipeline decodes with such a VAE too when one is picked on the model loader node, which the
+    model's config does not show."""
+    lines = DECODE_LINES[model.base]
+    if (
+        lines.strips_estimator is not None
+        and platform is not None
+        and platform.conv_backend in STRIPS_CONV_BACKENDS
+        and not (lines.own_decoder_in_diffusers and _is_diffusers(model))
+    ):
+        return lines.strips_estimator
+    return lines.estimator
+
 
 FORCE_TILED_BASES: Final = frozenset(
     {
@@ -147,6 +177,10 @@ SIDE_MULTIPLE: Final = 64
 """A multiple of every covered base's dimension grid (8, 16 or 32)."""
 MAX_SIDE: Final = 4096
 """The largest width or height Generate accepts; no covered architecture declares a smaller limit."""
+MAX_STRIPS_SIDE: Final = 2048
+"""The largest side planned for a decode that runs in strips. Strips no longer bound the decode by memory, but each case
+is a two-step text-to-image generation in front of it, three repetitions: at 14 MP the denoise takes minutes
+(FLUX.2 [dev]) or does not fit. The strips' line is straight in the pixels, so three sizes up to this side decide it."""
 MIN_LARGEST_SIDE: Final = 512
 VAE_WEIGHTS_ALLOWANCE_BYTES: Final = 2**30
 """What the VAE's own weights take on the device while it decodes: under 1 GiB for every covered VAE."""
@@ -467,10 +501,12 @@ def decode_budget(device_class: DeviceClass, capacity_bytes: Optional[int]) -> i
     return ceiling - VAE_WEIGHTS_ALLOWANCE_BYTES
 
 
-def case_sides(reservation: Callable[[int], int], budget_bytes: int, floor_bytes: int = 0) -> list[int]:
+def case_sides(
+    reservation: Callable[[int], int], budget_bytes: int, floor_bytes: int = 0, max_side: int = MAX_SIDE
+) -> list[int]:
     """The square sides of the three cases: about `AREA_FRACTIONS` of the largest area that decodes untiled here.
 
-    The largest area is the largest square, in steps of `SIDE_MULTIPLE` and at most `MAX_SIDE`, whose calibration
+    The largest area is the largest square, in steps of `SIDE_MULTIPLE` and at most `max_side`, whose calibration
     reservation (the estimate plus calibration headroom, `probe.calibration_reservation`, and never below
     `floor_bytes`, `device_working_mem_gb`, as the lock reserves it) fits `budget_bytes` (`decode_budget`). A larger
     decode would be tiled or partly loaded, and neither fits a line. Each fraction of that area is rounded down to a
@@ -478,7 +514,7 @@ def case_sides(reservation: Callable[[int], int], budget_bytes: int, floor_bytes
     below `MIN_LARGEST_SIDE` or the sides do not span two sizes `MIN_AREA_RATIO` apart.
     """
     largest = 0
-    for side in range(SIDE_MULTIPLE, MAX_SIDE + 1, SIDE_MULTIPLE):
+    for side in range(SIDE_MULTIPLE, max_side + 1, SIDE_MULTIPLE):
         if max(calibration_reservation(reservation(side)), floor_bytes) > budget_bytes:
             break
         largest = side
@@ -499,15 +535,15 @@ def _square(reservation: ReservationFunction, estimator: str, dtype: str, side: 
 
 
 def decode_lines_of(
-    model: ModelConfig, precision: str, vae: VaeDtypes, models: Sequence[ModelConfig]
+    model: ModelConfig, precision: str, vae: VaeDtypes, models: Sequence[ModelConfig], platform: Optional[Platform]
 ) -> list[tuple[str, str]]:
-    """The (estimator, ``decode_<dtype>``) lines a model's decode prices on: a main model or a GPU VAE of a base in
-    `DECODE_LINES`; none for any other model."""
+    """The (estimator, ``decode_<dtype>``) lines a model's decode prices on `platform`: a main model or a GPU VAE of a
+    base in `DECODE_LINES`; none for any other model."""
     if getattr(model, "base", None) not in DECODE_LINES:
         return []
     if not (_is_main(model) or (_is_vae(model) and _runs_on_gpu(model))):
         return []
-    estimator = DECODE_LINES[model.base].estimator
+    estimator = decode_estimator(model, platform)
     return [(estimator, f"decode_{dtype}") for dtype in decode_dtypes(model, precision, vae, models)]
 
 
@@ -534,7 +570,7 @@ def _lines(
     specs: Mapping[str, EstimatorSpec],
 ) -> set[tuple[EntryKey, str]]:
     """The lines a model's decode prices with on `platform`."""
-    estimator = DECODE_LINES[model.base].estimator
+    estimator = decode_estimator(model, platform)
     spec = specs.get(estimator)
     carrier = user_fit.carrier_key(estimator, spec.version, platform) if spec is not None else None
     if carrier is None:
@@ -667,7 +703,7 @@ def build_plan(
     `force_tiled_decode` is the setting, under which the decode nodes of `FORCE_TILED_BASES` run no untiled decode.
     """
     covered = target.base in DECODE_LINES and (_is_main(target) or _is_vae(target))
-    estimators = [DECODE_LINES[target.base].estimator] if covered else []
+    estimators = [decode_estimator(target, platform)] if covered else []
     if not covered:
         kind = f"{_value(target.base)} {_value(target.type)}"
         return _unsupported(
@@ -772,16 +808,22 @@ def build_plan(
         components = _gpu_vae_pick(main, models)
 
     lines = DECODE_LINES[target.base]
+    estimator = decode_estimator(target, platform)
     budget = decode_budget(device_class, capacity_bytes)
     cases: list[WorkingMemoryCalibrationCase] = []
     # A standalone VAE target decodes as itself; a main model with a pipeline's own VAE, or what fills its slot.
     decoding = target if _is_vae(target) else main
     for dtype in decode_dtypes(decoding, precision, vae_dtypes, models):
-        sides = case_sides(partial(_square, reservation, lines.estimator, dtype), budget, working_memory_floor_bytes)
+        sides = case_sides(
+            partial(_square, reservation, estimator, dtype),
+            budget,
+            working_memory_floor_bytes,
+            MAX_STRIPS_SIDE if estimator == lines.strips_estimator else MAX_SIDE,
+        )
         for side in sides:
             cases.append(
                 WorkingMemoryCalibrationCase(
-                    id=f"{lines.estimator}-decode-{dtype}-{side}x{side}",
+                    id=f"{estimator}-decode-{dtype}-{side}x{side}",
                     model_key=main.key,
                     components=components,
                     width=side,
@@ -791,7 +833,7 @@ def build_plan(
                     positive_prompt=CASE_PROMPT,
                     negative_prompt="",
                     settings={"vaePrecision": dtype} if lines.precision_setting else {},
-                    estimator=lines.estimator,
+                    estimator=estimator,
                     line=f"decode_{dtype}",
                 )
             )

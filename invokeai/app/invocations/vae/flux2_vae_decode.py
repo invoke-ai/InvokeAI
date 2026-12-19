@@ -22,7 +22,8 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
-from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
+from invokeai.backend.util.vae_strips import decode_latents
+from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
     should_pretile_vae_decode,
@@ -69,9 +70,9 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         config = context.config.get()
         use_tiling = self.tiled or config.force_tiled_decode
 
-        # Decoding at FLUX.2 resolutions costs multiple GB of activations (~4.3GB at 1024x1024),
-        # far above the default working memory the cache would otherwise reserve. Tell it up front so
-        # it offloads enough of the (possibly still resident) transformer to leave room.
+        # Decoding at FLUX.2 resolutions can take more than the working memory the cache reserves by default: ~4.3GB at
+        # 1024x1024 and ~17GB at 2048x2048 as a whole pass, about a quarter of that in strips on a GPU (`vae_strips`).
+        # Tell it up front so it offloads enough of the (possibly still resident) transformer to leave room.
         def estimate(tiled: bool) -> WorkingMemoryEstimate:
             return estimate_vae_working_memory_flux2(
                 operation="decode",
@@ -99,13 +100,8 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             latents = latents.to(device=vae_info.compute_device, dtype=vae_dtype)
 
-            def decode() -> torch.Tensor:
-                return vae.decode(latents, return_dict=False)[0]
-
-            # The VAE is the cache's shared instance, so its tiling state is set for this decode only and restored.
             try:
-                with scoped_vae_tiling(vae, self.tile_size if use_tiling else None):
-                    decoded = decode()
+                decoded = decode_latents(vae, latents, self.tile_size if use_tiling else None)
             except RuntimeError as e:
                 if use_tiling or not is_oom_error(e):
                     raise
@@ -121,8 +117,7 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 e.__traceback__ = None
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off.
-                with scoped_vae_tiling(vae, 0):
-                    decoded = decode()
+                decoded = decode_latents(vae, latents, 0)
 
         # Convert from [-1, 1] to [0, 1] then to [0, 255] PIL image
         img = (decoded / 2 + 0.5).clamp(0, 1)
