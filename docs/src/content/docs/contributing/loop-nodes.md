@@ -72,6 +72,11 @@ The paired return result marks `entry.value` final, even when its value is `None
 Queue startup cancels interrupted active or waiting workflow-call chains. An explicit root retry starts a fresh
 execution and may repeat side effects, including work interrupted before its completion was recorded.
 
+In this variant, `false_members` includes **Keep original**. The disconnected **Call Saved Workflow** remains in
+`true_members` alongside **Text LLM**.
+
+![Branch links to Branch Return and sends its final output to Collect. Labeled outlines group the True and False nodes.](./assets/workflow-branch.png)
+
 ## Core contract
 
 `For` is a bounded collection loop, not a general `While` node. Its source is one `collection: list[Any]` input. Each
