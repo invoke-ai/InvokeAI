@@ -72,14 +72,14 @@ While a region is selected, the Video panel shows and edits that region's prompt
 
 - **Frames** shows the region's length, and changing it resizes the region to a length the model can make; when the Timeline has no room for that, a notice says why and the region keeps its length.
 - The panel shows the region's start and end keyframes but does not change them: drop images on the region instead.
-- Its video to extend and conditioning clip are unavailable while a region is selected, since runs from the Timeline leave them out. **Dynamic Prompts** and **Auto duration** are off and greyed out while a region is selected, for the same reason.
+- Its video to extend and conditioning clip are unavailable while a region is selected, since runs from the Timeline leave them out. **Dynamic prompts** and **Auto duration** are off and greyed out while a region is selected, for the same reason.
 - References stay available for a model that takes them apart from frames (MiniMax H3 Ref2VA), and the region's runs use them; such a model cannot use references and keyframes together, so a region with both says so and does not generate until you remove one.
 
 When a region's model is not installed, the panel shows its current model and says so; the region keeps its saved model until you change one of its settings or generate. If the panel's model would drop something the region holds, such as its references, the notice names what would be lost, the settings are read-only, and the region does not generate until you install its model.
 
 While the region's track is locked, the panel shows its settings read-only and says to unlock the track on the Timeline to edit them; **Generate** still runs, without saving the settings into the region.
 
-A recall, remix or **Use as first frame** while a region is selected goes to the panel's own settings, not the region's; the notice then says your own settings changed, and **Stop editing** shows them.
+A recall, remix or **Send to Video** while a region is selected goes to the panel's own settings, not the region's; the notice then says your own settings changed, and **Stop editing** shows them.
 
 Runs from the timeline, for regions and soundtracks alike, leave out the Video panel's video to extend and conditioning clip, and a soundtrack's runs also its first and last frames and references; the strip below the tracks names any the panel holds.
 
