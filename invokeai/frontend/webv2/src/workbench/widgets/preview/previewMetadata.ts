@@ -151,6 +151,8 @@ export const parsePreviewMetadata = (
     'krea2_style_strength',
     'moss_image_layout_prompt',
     'moss_image_uncond_skip_layers',
+    'sensenova_img_cfg_scale',
+    'sensenova_timestep_shift',
     'anima_inpaint_adapter_weight',
     'ideogram4_sampler_preset',
     'ideogram4_steps',

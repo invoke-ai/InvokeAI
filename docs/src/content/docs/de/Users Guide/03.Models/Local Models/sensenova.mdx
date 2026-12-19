@@ -1,0 +1,87 @@
+---
+title: SenseNova
+description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren und bearbeiten.
+lastUpdated: 2026-12-15
+sidebar:
+  order: 9.5
+---
+
+SenseNova-U1.6-8B-MoT ist ein natives multimodales Modell auf Basis
+der NEO-unify-Architektur. Es generiert Bilder direkt in RGB, ohne
+einen separaten VAE oder Textencoder.
+
+InvokeAI unterstützt die Text-zu-Bild-Generierung und anweisungsbasierte Bildbearbeitung mit dem ursprünglichen BF16-Modell.
+
+## Installation
+
+Installieren Sie **SenseNova-U1.6-8B-MoT (BF16)** über Starter Models im
+Model Manager oder installieren Sie das ursprüngliche Modell-Repository:
+
+[SenseNova-U1.6-8B-MoT](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT)
+
+Das Modell ist eigenständig. Bei der Installation eines lokalen
+Ordners müssen Konfiguration, Tokenizer, Gewichtsindex und alle acht
+Safetensors-Teildateien zusammenbleiben.
+
+InvokeAI klassifiziert den Ordner als Diffusers-Format, obwohl er
+das ursprüngliche NEO-unify-Layout statt einer Diffusers-Pipeline verwendet.
+
+## Generierungseinstellungen
+
+Wählen Sie das Modell in Generate aus und geben Sie einen positiven Prompt ein.
+
+| Einstellung | Standardwert |
+|---|---|
+| Breite × Höhe | 1024 × 1024 |
+| Schritte | 50 |
+| CFG | 4.0 |
+| Shift | 3.0 |
+
+Shift passt den Zeitplan der Flow-Matching-Zeitschritte im Bereich
+von 0.1 bis 10 an. Der Standardwert ist 3.0; SenseNova bietet
+keine automatische Shift-Einstellung.
+
+Die Bildabmessungen müssen positive Vielfache von 32 sein.
+Die maximale Gesamtfläche beträgt 16.777.216 Pixel. InvokeAI
+verwendet 1024 × 1024 als konservative Ausgangsgröße.
+
+Auch kleinere Auflösungen sind möglich. Größere Auflösungen
+benötigen mehr Arbeitsspeicher während der Generierung; die
+Pixelgrenze garantiert nicht, dass eine Auflösung auf Ihrer
+Hardware generiert werden kann.
+
+SenseNova erzeugt das initiale Rauschen auf dem Ausführungsgerät. Derselbe Seed garantiert keine identischen Bilder auf unterschiedlichen Geräten oder Beschleuniger-Backends.
+
+## Bildbearbeitung
+
+Fügen Sie in Generate unter **Guidance** bis zu vier aktivierte Referenzbilder hinzu. Beschreiben Sie die Änderung im positiven Prompt, zum Beispiel *Ersetze die rote Jacke im ersten Bild durch die blaue Jacke aus dem zweiten Bild.* Die Referenzen werden in Listenreihenfolge gelesen. Sie können Referenzen vor der Generierung zuschneiden, neu anordnen, aktivieren oder deaktivieren.
+
+**Image CFG** unter Render steuert den Einfluss der Referenzbilder. Der Standardwert ist 1.0; höhere Werte verstärken die Bildführung. Referenzbilder benötigen zusätzlichen Arbeitsspeicher während der Generierung. InvokeAI verteilt ein gemeinsames Budget von 4.194.304 Pixeln gleichmäßig auf die Referenzbilder, einschließlich des Canvas-Komposits. Große Referenzen werden bei Bedarf verkleinert. Bei quadratischen Referenzen betragen die maximalen Verarbeitungsgrößen 2048 × 2048 bei einer Referenz, 1440 × 1440 bei zwei, 1152 × 1152 bei drei und 1024 × 1024 bei vier. Dieses Budget ist unabhängig von der Ausgabeauflösung und garantiert nicht, dass die Generierung in den verfügbaren GPU-Speicher passt.
+
+Platzieren Sie auf dem Canvas ein Bild auf einer Rasterebene und positionieren Sie die Bounding Box über dem zu bearbeitenden Bereich. InvokeAI verwendet das zusammengesetzte Rasterbild innerhalb der Bounding Box als erste Referenz. Damit bleiben bis zu drei weitere aktivierte Referenzen unter Guidance möglich. Beschreiben Sie die gewünschte Änderung im Prompt und starten Sie die Generierung. Das Modell bearbeitet die gesamte Bounding Box, nicht eine gemalte Maske. Mit **Scale Before Processing** ändern Sie die Verarbeitungsauflösung; die Ausgabe wird wieder auf die Größe der Bounding Box skaliert. Die herkömmliche Denoising-Stärke ist hier nicht anwendbar.
+
+Die Bildmetadaten speichern Image CFG, Shift und die vom Benutzer hinzugefügten Referenzbilder für **Recall All**. Das automatisch verwendete Canvas-Komposit wird nicht zu den wiederhergestellten Guidance-Referenzen hinzugefügt.
+
+## Hardwareanforderungen
+
+Die Modellautoren empfehlen 24 GB VRAM und 64 GB Arbeitsspeicher
+für ihre ausgewogene Ladekonfiguration. Planen Sie etwa 35 GB
+Speicherplatz für den ursprünglichen BF16-Checkpoint ein.
+
+InvokeAI unterstützt partielles Laden, sodass nicht das gesamte
+Modell in den GPU-Speicher passen muss. Die Generierung wurde mit
+NVIDIA CUDA und 24 GB VRAM getestet. Konfigurationen mit weniger
+Speicher und andere Beschleuniger-Backends wurden nicht validiert.
+
+## Einschränkungen
+
+Nur das ursprüngliche, auf mehrere Dateien verteilte BF16-Modell
+wird unterstützt. Einzeldatei-Konvertierungen, quantisierte
+Checkpoints (einschließlich FP8, INT8-ConvRot und GGUF) und
+FP8 Storage werden nicht unterstützt.
+
+Negative Prompts, maskiertes Inpainting, Outpainting, Regional Guidance, LoRAs und ControlNets werden nicht unterstützt.
+
+## Lizenz
+
+Apache 2.0. Details stehen im Modell-Repository.

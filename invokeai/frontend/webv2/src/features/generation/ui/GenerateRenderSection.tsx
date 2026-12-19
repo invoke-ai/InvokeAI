@@ -21,6 +21,8 @@ import {
   DEFAULT_FLUX_DYPE_EXPONENT,
   DEFAULT_FLUX_DYPE_SCALE,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+  DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   DEFAULT_TIMESTEP_SHIFT,
   FLUX_DYPE_PRESETS,
   getDynamicPromptsConfig,
@@ -121,6 +123,8 @@ const selectRenderSettings = pickGenerateSettings([
   'scheduler',
   'seed',
   'seedMode',
+  'sensenovaImageCfgScale',
+  'sensenovaTimestepShift',
   'steps',
   'wanGuidanceScaleLowNoise',
   'zImageSeedVarianceEnabled',
@@ -745,7 +749,50 @@ export const GenerateRenderSection = ({
           <GenerateIssueNotes field="cfgScale" fixesOnly section="render" />
         </>
       ) : null}
+      {familyBase === 'sensenova' ? (
+        <GenerateFieldContextMenu
+          fieldLabel={t('widgets.generate.sensenovaImageCfg')}
+          copyValue={() => String(settings.sensenovaImageCfgScale)}
+          isAtDefault={settings.sensenovaImageCfgScale === DEFAULT_SENSENOVA_IMAGE_CFG_SCALE}
+          resetLabel={t('widgets.generate.resetToDefault')}
+          onReset={() => onCommit({ sensenovaImageCfgScale: DEFAULT_SENSENOVA_IMAGE_CFG_SCALE })}
+        >
+          <ScrubberField
+            defaultValue={DEFAULT_SENSENOVA_IMAGE_CFG_SCALE}
+            helpText={t('widgets.generate.sensenovaImageCfgHelp')}
+            inputMax={getGuidanceInputMax(null)}
+            label={t('widgets.generate.sensenovaImageCfg')}
+            max={10}
+            min={1}
+            step={0.1}
+            value={settings.sensenovaImageCfgScale}
+            onChange={(sensenovaImageCfgScale) => onCommit({ sensenovaImageCfgScale })}
+          />
+        </GenerateFieldContextMenu>
+      ) : null}
       {strengthField}
+      {familyBase === 'sensenova' ? (
+        <GenerateFieldContextMenu
+          fieldLabel={t('widgets.generate.timestepShift')}
+          copyValue={() => String(settings.sensenovaTimestepShift)}
+          isAtDefault={settings.sensenovaTimestepShift === DEFAULT_SENSENOVA_TIMESTEP_SHIFT}
+          resetLabel={t('widgets.generate.resetToDefault')}
+          onReset={() => onCommit({ sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT })}
+        >
+          <ScrubberField
+            defaultValue={DEFAULT_SENSENOVA_TIMESTEP_SHIFT}
+            helpText={t('widgets.generate.sensenovaTimestepShiftHelp')}
+            inputMax={MAX_TIMESTEP_SHIFT}
+            inputMin={MIN_TIMESTEP_SHIFT}
+            label={t('widgets.generate.timestepShift')}
+            max={TIMESTEP_SHIFT_SLIDER_MAX}
+            min={TIMESTEP_SHIFT_SLIDER_MIN}
+            step={0.1}
+            value={settings.sensenovaTimestepShift}
+            onChange={(sensenovaTimestepShift) => onCommit({ sensenovaTimestepShift })}
+          />
+        </GenerateFieldContextMenu>
+      ) : null}
       {familyBase === 'moss-image' ? (
         <MossImageSkipLayersField settings={settings} onCommitImmediate={onCommitImmediate} />
       ) : null}
@@ -821,9 +868,10 @@ export const GenerateRenderSection = ({
     </GenerateCollapsibleSection>
   );
 
-  // Switching source remounts the section's subtree, as the Size section does. A hosted provider edits the canvas
-  // composite at its own strength, so the canvas adds none for it.
-  return project.invocationSourceId === 'canvas' && selectedModel?.type !== 'external_image_generator' ? (
+  // Hosted and SenseNova edits use image conditioning rather than the Canvas latent denoising strength.
+  return project.invocationSourceId === 'canvas' &&
+    selectedModel?.type !== 'external_image_generator' &&
+    familyBase !== 'sensenova' ? (
     <CanvasDenoisingStrengthSlot>{renderSection}</CanvasDenoisingStrengthSlot>
   ) : (
     renderSection(null)

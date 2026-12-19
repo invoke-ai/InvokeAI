@@ -2,7 +2,7 @@
 title: Hardware आवश्यकताएँ
 sidebar:
   order: 1
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-13
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -39,6 +39,7 @@ Hardware आवश्यकताएँ model और output इमेज के 
 | ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Single-file transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) साथ में Ministral 3B encoder ~7.7GB, जिसका इसके साथ फ़िट होना ज़रूरी नहीं। FLUX.2 VAE decode को 1024x1024 पर ~4.3GB working memory चाहिए (1536x1536 पर ~9.6GB)। [ERNIE-Image](/users-guide/models/local-models/ernie-image/) देखें |
 | MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (FP8 Storage के साथ 5.3GB) साथ में Qwen3.5 9B encoder 16.8GB, जो एक साथ 24GB में फ़िट नहीं होते, इसलिए Invoke उन्हें बारी-बारी से बदलता है। RTX 4090 पर प्रति 1024x1024 इमेज ~70s। Diffusers ~27GB। [MOSS-Image](/users-guide/models/local-models/moss-image/) देखें |
 | MiniMax-H3-Image | 2048x2048 | Nvidia 40xx | 24GB | 64GB | int8 transformer ~21GB (24GB कार्ड पर लगभग 75% VRAM में रहता है) और Qwen3-VL 32B int8 encoder ~27GB तथा ~2.4GB components, कुल ~50GB। RTX 4090 पर 2048x2048 पर लगभग 4s प्रति step, 6 steps। ~48GB से कम RAM cache में हर generation पर दोनों में से एक फिर से load होता है। Diffusers bf16 ~69GB। देखें [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) |
+| SenseNova-U1.6-8B-MoT | 1024x1024 | NVIDIA CUDA (परीक्षित) | 24GB (अनुशंसित) | 64GB (अनुशंसित) | न्यूनतम मेमोरी आवश्यकताएँ निर्धारित नहीं की गई हैं; मूल BF16 चेकपॉइंट डिस्क पर ~35GB। आंशिक लोडिंग समर्थित है। कम मेमोरी वाली कॉन्फ़िगरेशन और अन्य एक्सेलेरेटर बैकएंड का सत्यापन नहीं किया गया है। देखें [SenseNova](/users-guide/models/local-models/sensenova/) |
 | Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | Dual-expert MoE; Q4_K_M 12GB; Q8 18GB+; Diffusers को 32GB+ चाहिए |
 | Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Single transformer; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |
 

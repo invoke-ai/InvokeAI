@@ -96,6 +96,9 @@ void i18n.use(initReactI18next).init({
             seedVarianceRandomize: 'Randomized channels',
             seedVarianceStrength: 'Variance strength',
             timestepShift: 'Shift',
+            sensenovaImageCfg: 'Image CFG',
+            sensenovaImageCfgHelp: 'Image guidance for reference-conditioned generation.',
+            sensenovaTimestepShiftHelp: 'Adjusts the SenseNova flow-matching timestep schedule.',
             qwenImageShiftHelp: 'Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.',
             timestepShiftHelp: 'Auto derives the schedule shift from the image size.',
             recentSeeds: 'Recent seeds',
@@ -142,6 +145,14 @@ const miniMaxH3ImageModel: MainModelConfig = {
   format: 'diffusers',
   key: 'minimax-h3-image',
   name: 'MiniMax-H3-Image',
+  type: 'main',
+};
+
+const senseNovaModel: MainModelConfig = {
+  base: 'sensenova',
+  format: 'diffusers',
+  key: 'sensenova',
+  name: 'SenseNova',
   type: 'main',
 };
 
@@ -271,6 +282,14 @@ describe('GenerateRenderSection seed field', () => {
 });
 
 describe('GenerateRenderSection denoising strength', () => {
+  it('omits latent strength for SenseNova Canvas editing', async () => {
+    harness.invocationSourceId = 'canvas';
+    await render(senseNovaModel, {}, true);
+
+    expect(host?.querySelector('[data-testid="strength-field"]')).toBeNull();
+    expect(host?.querySelector('[data-testid="strength-badge"]')).toBeNull();
+  });
+
   it('adds the canvas strength to the header badges and under guidance only when the canvas is the destination', async () => {
     await render(sd1Model);
 
@@ -382,9 +401,47 @@ describe('GenerateRenderSection model-family tuning', () => {
       (element) => element.textContent === label
     ) ?? null;
 
+  it('offers SenseNova image CFG with keyboard editing and reset', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const slider = slidersNamed('Image CFG')[0] as HTMLElement;
+
+    expect(slidersNamed('Image CFG')).toHaveLength(1);
+    expect(slider.getAttribute('aria-valuenow')).toBe('1');
+
+    await settle(() => slider.focus());
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaImageCfgScale: 1.1 });
+
+    await act(() => userEvent.keyboard('{Delete}'));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaImageCfgScale: 1 });
+
+    await settle(() => root?.unmount());
+    await render(sd1Model);
+    expect(slidersNamed('Image CFG')).toHaveLength(0);
+  });
+
+  it('offers a fixed SenseNova shift with keyboard editing and reset', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const slider = slidersNamed('Shift')[0] as HTMLElement;
+
+    expect(slidersNamed('Shift')).toHaveLength(1);
+    expect(switchNamed('Shift')).toBeNull();
+    expect(slider.getAttribute('aria-valuenow')).toBe('3');
+
+    await settle(() => slider.focus());
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaTimestepShift: 3.1 });
+
+    await act(() => userEvent.keyboard('{Delete}'));
+
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaTimestepShift: 3 });
+  });
+
   it('offers DyPE only for FLUX.1, revealing scale and exponent under the manual preset', async () => {
     await render(sd1Model);
     expect(selectTrigger('DyPE')).toBeNull();
+    expect(slidersNamed('Shift')).toHaveLength(0);
 
     await settle(() => root?.unmount());
     await render(fluxDevModel, { fluxDypePreset: 'auto' });

@@ -179,6 +179,7 @@ export type GenerateReferenceImageConfig =
   | { type: 'krea2_edit_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'qwen_image_2_1_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'minimax_h3_image_reference_image'; image: GenerateReferenceImageAsset | null }
+  | { type: 'sensenova_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'external_reference_image'; image: GenerateReferenceImageAsset | null };
 
 export interface GenerateReferenceImage {
@@ -305,6 +306,8 @@ export interface GenerateSettings extends ComponentSlotSettings {
   zImageSeedVarianceRandomizePercent: number;
   /** Qwen-Image sigma-schedule shift (Lightning LoRAs train at 3); null keeps the model's dynamic shift. */
   qwenImageShift: number | null;
+  sensenovaImageCfgScale: number;
+  sensenovaTimestepShift: number;
   /** BitsAndBytes quantization applied to the Qwen2.5-VL encoder on load, trading quality for VRAM. */
   qwenImageEncoderQuantization: QwenImageEncoderQuantization;
   /** Unique and ascending; empty skips none. No effect at CFG 1, which runs no negative branch. */

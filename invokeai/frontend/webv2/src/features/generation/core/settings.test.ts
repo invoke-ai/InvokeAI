@@ -16,6 +16,7 @@ import {
   calculateNewSize,
   clampDimension,
   cloneGenerateWidgetValues,
+  cloneReferenceImages,
   isLoraCompatibleWithModel,
   isGenerateSettings,
   MAX_REFERENCE_IMAGE_NAME_LENGTH,
@@ -43,6 +44,44 @@ const legacyStoredValues = {
 seedArchitectureCapabilities();
 
 describe('normalizeGenerateSettings', () => {
+  it.each([
+    [undefined, 1],
+    [null, 1],
+    [0, 1],
+    [-1, 1],
+    [Infinity, 1],
+    [NaN, 1],
+    ['2.5', 1],
+    [1, 1],
+    [2.5, 2.5],
+    [12, 12],
+  ])('normalizes SenseNova image CFG %s to %s', (scale, expected) => {
+    expect(
+      normalizeGenerateSettings({ ...legacyStoredValues, sensenovaImageCfgScale: scale })?.sensenovaImageCfgScale
+    ).toBe(expected);
+  });
+
+  it.each([
+    [undefined, 3],
+    [null, 3],
+    [0, 3],
+    [-1, 3],
+    [Infinity, 3],
+    [NaN, 3],
+    [11, 3],
+    ['4.5', 3],
+    [0.1, 0.1],
+    [4.5, 4.5],
+    [10, 10],
+  ])('normalizes SenseNova timestep shift %s to %s', (shift, expected) => {
+    expect(
+      normalizeGenerateSettings({
+        ...legacyStoredValues,
+        sensenovaTimestepShift: shift,
+      })?.sensenovaTimestepShift
+    ).toBe(expected);
+  });
+
   it.each([null, 0, 0.4])('preserves saved HiDiffusion ratio values (%s)', (ratio) => {
     expect(
       normalizeGenerateSettings({ ...legacyStoredValues, hiDiffusionT1Ratio: ratio, hiDiffusionT2Ratio: ratio })
@@ -495,6 +534,24 @@ describe('dimension helpers', () => {
     expect(calculateNewSize(4, 48 * 48, 8, 4096)).toEqual({ height: 64, width: 256 });
     // 64:1 is the widest ratio both limits allow: 4096×64 exactly.
     expect(calculateNewSize(64, 1024 * 1024, 8, 4096)).toEqual({ height: 64, width: 4096 });
+  });
+
+  it('normalizes and clones saved SenseNova reference images', () => {
+    const reference = {
+      config: {
+        image: { original: { image: { height: 512, image_name: 'edit.png', width: 512 } } },
+        type: 'sensenova_reference_image',
+      },
+      id: 'edit',
+      isEnabled: false,
+      name: 'Reference',
+    };
+    const normalized = normalizeReferenceImages([reference]);
+    const cloned = cloneReferenceImages(normalized);
+
+    expect(normalized).toEqual([reference]);
+    expect(cloned).toEqual(normalized);
+    expect(cloned[0]?.config.image).not.toBe(normalized[0]?.config.image);
   });
 
   it('keeps a reference name through normalizing, trimmed and capped, and drops one that is empty or not text', () => {

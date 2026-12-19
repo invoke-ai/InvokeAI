@@ -352,6 +352,8 @@ export const DEFAULT_FLUX_DYPE_EXPONENT = 2;
 export const MAX_FLUX_DYPE_EXPONENT = 1000;
 /** Lightning's value. The nodes read 0 (Qwen-Image also a negative value) as unset and run the automatic schedule. */
 export const DEFAULT_TIMESTEP_SHIFT = 3;
+export const DEFAULT_SENSENOVA_IMAGE_CFG_SCALE = 1;
+export const DEFAULT_SENSENOVA_TIMESTEP_SHIFT = 3;
 export const MIN_TIMESTEP_SHIFT = 0.1;
 export const MAX_TIMESTEP_SHIFT = 10;
 /** `z_image_seed_variance_enhancer`: strength `le=2`, randomize percent `ge=1, le=100`. */
@@ -474,6 +476,7 @@ const REFERENCE_IMAGE_CONFIG_TYPES: Record<GenerateReferenceImageConfig['type'],
   minimax_h3_image_reference_image: true,
   qwen_image_reference_image: true,
   qwen_image_2_1_reference_image: true,
+  sensenova_reference_image: true,
 };
 
 const isReferenceImageConfigType = (value: unknown): value is GenerateReferenceImageConfig['type'] =>
@@ -515,6 +518,7 @@ const normalizeReferenceImageConfig = (value: unknown): GenerateReferenceImageCo
     case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
+    case 'sensenova_reference_image':
       return { image, type: value.type };
     case 'flux_kontext_reference_image':
       return { image, model: getMainModelOrNull(value.model), type: value.type };
@@ -631,6 +635,7 @@ const cloneReferenceImageConfig = (config: GenerateReferenceImageConfig): Genera
     case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
+    case 'sensenova_reference_image':
       return { ...config, image: config.image ? cloneCroppableImage(config.image) : null };
     case 'flux_kontext_reference_image':
       return {
@@ -833,6 +838,7 @@ const syncReferenceImageConfigWithModels = (
     case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
+    case 'sensenova_reference_image':
       return config;
   }
 };
@@ -1177,6 +1183,14 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
       DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT
     ),
     qwenImageShift: getTimestepShift(values.qwenImageShift),
+    sensenovaImageCfgScale: getClampedNumber(
+      values,
+      'sensenovaImageCfgScale',
+      1,
+      Number.MAX_VALUE,
+      DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
+    ),
+    sensenovaTimestepShift: getTimestepShift(values.sensenovaTimestepShift) ?? DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: isQwenImageEncoderQuantization(values.qwenImageEncoderQuantization)
       ? values.qwenImageEncoderQuantization
       : 'none',

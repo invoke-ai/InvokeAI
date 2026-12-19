@@ -1490,6 +1490,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
                     },
                     {
@@ -2107,6 +2110,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
                     },
                     {
@@ -2722,6 +2728,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
@@ -3383,6 +3392,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
@@ -4071,6 +4083,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
@@ -5634,6 +5649,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
@@ -21934,6 +21952,9 @@
             "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
           },
           {
+            "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
+          },
+          {
             "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
           },
           {
@@ -23192,6 +23213,7 @@
           "minimax-h3",
           "minimax-h3-image",
           "ltx-2",
+          "sensenova",
           "moss-image",
           "unknown"
         ],
@@ -32635,6 +32657,8 @@
                   "moss_image_img2img",
                   "moss_image_inpaint",
                   "moss_image_outpaint",
+                  "sensenova_txt2img",
+                  "sensenova_img2img",
                   "wan_txt2img",
                   "wan_img2img",
                   "wan_inpaint",
@@ -49876,6 +49900,18 @@
                   "$ref": "#/components/schemas/SegmentAnythingInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/SenseNovaDenoiseInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/SenseNovaModelLoaderInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/SenseNovaPromptInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/SenseNovaRGBToImageInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/ShowImageInvocation"
                 },
                 {
@@ -50516,6 +50552,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/SeamlessModeOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/SenseNovaConditioningOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/SenseNovaModelLoaderOutput"
                 },
                 {
                   "$ref": "#/components/schemas/String2Output"
@@ -60868,6 +60910,18 @@
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
               },
               {
+                "$ref": "#/components/schemas/SenseNovaDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaPromptInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaRGBToImageInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ShowImageInvocation"
               },
               {
@@ -61504,6 +61558,12 @@
               },
               {
                 "$ref": "#/components/schemas/SeamlessModeOutput"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaConditioningOutput"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaModelLoaderOutput"
               },
               {
                 "$ref": "#/components/schemas/String2Output"
@@ -62652,6 +62712,18 @@
               },
               {
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaPromptInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaRGBToImageInvocation"
               },
               {
                 "$ref": "#/components/schemas/ShowImageInvocation"
@@ -63892,6 +63964,18 @@
           "segment_anything": {
             "$ref": "#/components/schemas/MaskOutput"
           },
+          "sensenova_denoise": {
+            "$ref": "#/components/schemas/LatentsMetaOutput"
+          },
+          "sensenova_model_loader": {
+            "$ref": "#/components/schemas/SenseNovaModelLoaderOutput"
+          },
+          "sensenova_prompt": {
+            "$ref": "#/components/schemas/SenseNovaConditioningOutput"
+          },
+          "sensenova_rgb_to_image": {
+            "$ref": "#/components/schemas/ImageOutput"
+          },
           "show_image": {
             "$ref": "#/components/schemas/ImageOutput"
           },
@@ -64395,6 +64479,10 @@
           "seamless",
           "seedream_image_generation",
           "segment_anything",
+          "sensenova_denoise",
+          "sensenova_model_loader",
+          "sensenova_prompt",
+          "sensenova_rgb_to_image",
           "show_image",
           "spandrel_image_to_image",
           "spandrel_image_to_image_autoscale",
@@ -65515,6 +65603,18 @@
               },
               {
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaPromptInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaRGBToImageInvocation"
               },
               {
                 "$ref": "#/components/schemas/ShowImageInvocation"
@@ -66868,6 +66968,18 @@
               },
               {
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaPromptInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SenseNovaRGBToImageInvocation"
               },
               {
                 "$ref": "#/components/schemas/ShowImageInvocation"
@@ -88372,6 +88484,182 @@
         ],
         "title": "Main_Diffusers_SDXL_Config"
       },
+      "Main_Diffusers_SenseNova_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "type": {
+            "type": "string",
+            "const": "main",
+            "title": "Type",
+            "default": "main"
+          },
+          "trigger_phrases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Phrases",
+            "description": "Set of trigger phrases for this model"
+          },
+          "default_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MainModelDefaultSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default settings for this model"
+          },
+          "format": {
+            "type": "string",
+            "const": "diffusers",
+            "title": "Format",
+            "default": "diffusers"
+          },
+          "repo_variant": {
+            "$ref": "#/components/schemas/ModelRepoVariant",
+            "default": ""
+          },
+          "base": {
+            "type": "string",
+            "const": "sensenova",
+            "title": "Base",
+            "default": "sensenova"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "type",
+          "trigger_phrases",
+          "default_settings",
+          "format",
+          "repo_variant",
+          "base"
+        ],
+        "title": "Main_Diffusers_SenseNova_Config",
+        "description": "Native SenseNova NEO-unify BF16 model and tokenizer folder."
+      },
       "Main_Diffusers_Wan_Config": {
         "properties": {
           "key": {
@@ -94016,6 +94304,8 @@
               "qwen_image_qwen_vl_encoder",
               "qwen_image_shift",
               "qwen_image_vae",
+              "sensenova_img_cfg_scale",
+              "sensenova_timestep_shift",
               "wan_component_source",
               "wan_guidance_scale_low_noise",
               "wan_t5_encoder_model",
@@ -94548,6 +94838,8 @@
               "ltx2_noise_scale",
               "ltx2_stg_scale",
               "qwen_image_shift",
+              "sensenova_img_cfg_scale",
+              "sensenova_timestep_shift",
               "wan_guidance_scale_low_noise",
               "z_image_seed_variance_strength",
               "z_image_shift"
@@ -94697,6 +94989,8 @@
               "ltx2_noise_scale",
               "ltx2_stg_scale",
               "qwen_image_shift",
+              "sensenova_img_cfg_scale",
+              "sensenova_timestep_shift",
               "wan_guidance_scale_low_noise",
               "z_image_seed_variance_strength",
               "z_image_shift"
@@ -100667,6 +100961,9 @@
                 "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
               },
               {
+                "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
               },
               {
@@ -101530,6 +101827,9 @@
                     "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
                   },
                   {
@@ -102323,6 +102623,9 @@
                 "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
               },
               {
+                "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
               },
               {
@@ -102925,6 +103228,9 @@
               },
               {
                 "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
+              },
+              {
+                "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
@@ -104125,6 +104431,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/Main_Diffusers_MossImage_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/Main_Diffusers_SenseNova_Config"
                 },
                 {
                   "$ref": "#/components/schemas/Main_Checkpoint_SD1_Config"
@@ -119393,6 +119702,493 @@
         "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/MaskOutput"
+        }
+      },
+      "SenseNovaConditioningField": {
+        "description": "Tokenized SenseNova prompt and the model it was prepared for.",
+        "properties": {
+          "conditioning_name": {
+            "description": "Saved prompt conditioning.",
+            "title": "Conditioning Name",
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "Model used for tokenization."
+          },
+          "prompt": {
+            "description": "Original positive prompt.",
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": ["conditioning_name", "model", "prompt"],
+        "title": "SenseNovaConditioningField",
+        "type": "object"
+      },
+      "SenseNovaConditioningOutput": {
+        "class": "output",
+        "description": "SenseNova prompt conditioning output.",
+        "properties": {
+          "conditioning": {
+            "$ref": "#/components/schemas/SenseNovaConditioningField",
+            "description": "Conditioning tensor",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "sensenova_conditioning_output",
+            "default": "sensenova_conditioning_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "conditioning", "type", "type"],
+        "title": "SenseNovaConditioningOutput",
+        "type": "object"
+      },
+      "SenseNovaDenoiseInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Generate normalized RGB pixels with native Euler flow matching.",
+        "node_pack": "invokeai",
+        "properties": {
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SenseNova main model.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "conditioning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SenseNovaConditioningField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Positive conditioning tensor",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "width": {
+            "default": 1024,
+            "description": "Image width in pixels.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "multipleOf": 32,
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1024,
+            "description": "Image height in pixels.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "multipleOf": 32,
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "steps": {
+            "default": 50,
+            "description": "Number of steps to run",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 50,
+            "orig_required": false,
+            "title": "Steps",
+            "type": "integer"
+          },
+          "cfg_scale": {
+            "default": 4.0,
+            "description": "Classifier-Free Guidance scale",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 1.0,
+            "orig_default": 4.0,
+            "orig_required": false,
+            "title": "Cfg Scale",
+            "type": "number"
+          },
+          "img_cfg_scale": {
+            "default": 1.0,
+            "description": "Image guidance scale for reference-conditioned generation.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 1.0,
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "Img Cfg Scale",
+            "type": "number"
+          },
+          "seed": {
+            "default": 0,
+            "description": "Random seed.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "orig_default": 0,
+            "orig_required": false,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "timestep_shift": {
+            "default": 3.0,
+            "description": "Shift applied to the native Euler time schedule.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "orig_default": 3.0,
+            "orig_required": false,
+            "title": "Timestep Shift",
+            "type": "number"
+          },
+          "type": {
+            "const": "sensenova_denoise",
+            "default": "sensenova_denoise",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["image", "denoise", "sensenova"],
+        "title": "Denoise - SenseNova",
+        "type": "object",
+        "version": "1.1.0",
+        "output": {
+          "$ref": "#/components/schemas/LatentsMetaOutput"
+        }
+      },
+      "SenseNovaModelLoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Select a native SenseNova model and its embedded tokenizer.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "SenseNova main model.",
+            "field_kind": "input",
+            "input": "direct",
+            "orig_required": true,
+            "ui_model_base": ["sensenova"],
+            "ui_model_type": ["main"]
+          },
+          "type": {
+            "const": "sensenova_model_loader",
+            "default": "sensenova_model_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["model", "type", "id"],
+        "tags": ["model", "sensenova"],
+        "title": "Main Model - SenseNova",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/SenseNovaModelLoaderOutput"
+        }
+      },
+      "SenseNovaModelLoaderOutput": {
+        "class": "output",
+        "description": "Unified SenseNova model identifier.",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "SenseNova main model.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "sensenova_model_loader_output",
+            "default": "sensenova_model_loader_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "model", "type", "type"],
+        "title": "SenseNovaModelLoaderOutput",
+        "type": "object"
+      },
+      "SenseNovaPromptInvocation": {
+        "category": "conditioning",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Prepare text-only or reference-conditioned SenseNova prompt prefixes.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SenseNova main model.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "prompt": {
+            "default": "",
+            "description": "Positive image generation or editing prompt.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "",
+            "orig_required": false,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "reference_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImageField"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Ordered reference images for instruction-based editing.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Reference Images"
+          },
+          "type": {
+            "const": "sensenova_prompt",
+            "default": "sensenova_prompt",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["prompt", "conditioning", "sensenova"],
+        "title": "Prompt - SenseNova",
+        "type": "object",
+        "version": "1.1.0",
+        "output": {
+          "$ref": "#/components/schemas/SenseNovaConditioningOutput"
+        }
+      },
+      "SenseNovaRGBToImageInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Convert SenseNova RGB output to an image without a VAE.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "latents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatentsField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Normalized RGB pixels from SenseNova denoise.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "type": {
+            "const": "sensenova_rgb_to_image",
+            "default": "sensenova_rgb_to_image",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["image", "sensenova"],
+        "title": "RGB to Image - SenseNova",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/ImageOutput"
         }
       },
       "SessionProcessorStatus": {

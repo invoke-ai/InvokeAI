@@ -233,6 +233,7 @@ class TestEveryLoaderAnswersForItself:
             "minimax-h3-image/main/checkpoint",
             "minimax-h3-image/main/diffusers",
             "qwen-image/controlnet/checkpoint",
+            "sensenova/main/diffusers",
             "z-image/controlnet/checkpoint",
         ]
 

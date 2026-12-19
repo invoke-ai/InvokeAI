@@ -80,6 +80,7 @@ export type KnownGenerationModelBase =
   | 'anima'
   | 'moss-image'
   | 'minimax-h3-image'
+  | 'sensenova'
   | 'wan'
   | 'external'
   | 'any'

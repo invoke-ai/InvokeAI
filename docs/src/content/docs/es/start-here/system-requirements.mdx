@@ -2,7 +2,7 @@
 title: Requisitos de hardware
 sidebar:
   order: 1
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-13
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -39,6 +39,7 @@ Los requisitos siguientes son pautas aproximadas para obtener el mejor rendimien
 | ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer de archivo único ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) más el codificador Ministral 3B ~7.7GB, que no necesita caber junto a él. La decodificación del FLUX.2 VAE necesita ~4.3GB de memoria de trabajo a 1024x1024 (~9.6GB a 1536x1536). Consulta [ERNIE-Image](/users-guide/models/local-models/ernie-image/) |
 | MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (5.3GB con FP8 Storage) más el codificador Qwen3.5 9B 16.8GB, que no caben juntos en 24GB, así que Invoke los intercambia. ~70s por imagen de 1024x1024 en una RTX 4090. Diffusers ~27GB. Consulta [MOSS-Image](/users-guide/models/local-models/moss-image/) |
 | MiniMax-H3-Image | 2048x2048 | Nvidia 40xx | 24GB | 64GB | Transformer int8 ~21GB (cerca del 75 % reside en la VRAM de una tarjeta de 24GB) más el codificador Qwen3-VL 32B int8 ~27GB y ~2,4GB de componentes, ~50GB en total. Unos 4s por paso a 2048x2048 en una RTX 4090, 6 pasos. Con menos de ~48GB de caché de RAM se vuelve a cargar uno de los dos en cada generación. Diffusers bf16 ~69GB. Consulta [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) |
+| SenseNova-U1.6-8B-MoT | 1024x1024 | NVIDIA CUDA (probado) | 24GB (recomendados) | 64GB (recomendados) | No se han establecido los requisitos mínimos de memoria; checkpoint BF16 nativo ~35GB en disco. Admite carga parcial. No se han validado configuraciones con menos memoria ni otros backends de aceleración. Consulta [SenseNova](/users-guide/models/local-models/sensenova/) |
 | Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | MoE de doble experto; Q4_K_M 12GB; Q8 18GB+; Diffusers requiere 32GB+ |
 | Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Transformer único; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |
 

@@ -16,6 +16,8 @@ import {
   fitDimensions,
   clampPidSteps,
   DEFAULT_COMPONENT_SLOTS,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+  DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   type DefaultComponentSlot,
   cloneGenerateWidgetValues,
   getComponentSlot,
@@ -710,6 +712,25 @@ const getFamilyTuning = (
       ...(enabled === undefined ? {} : { zImageSeedVarianceEnabled: enabled }),
       ...(strength === null ? {} : { zImageSeedVarianceStrength: strength }),
       ...(randomizePercent === null ? {} : { zImageSeedVarianceRandomizePercent: randomizePercent }),
+    };
+  }
+
+  if (model.base === 'sensenova') {
+    const shift = recordedOrDefault(
+      'sensenova_timestep_shift',
+      getBoundedNumber(metadata, 'sensenova_timestep_shift', MIN_TIMESTEP_SHIFT, MAX_TIMESTEP_SHIFT) ?? undefined,
+      DEFAULT_SENSENOVA_TIMESTEP_SHIFT
+    );
+
+    const imageCfg = recordedOrDefault(
+      'sensenova_img_cfg_scale',
+      getBoundedNumber(metadata, 'sensenova_img_cfg_scale', 1, Number.MAX_VALUE) ?? undefined,
+      DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
+    );
+
+    return {
+      ...(imageCfg === undefined ? {} : { sensenovaImageCfgScale: imageCfg }),
+      ...(shift === undefined ? {} : { sensenovaTimestepShift: shift }),
     };
   }
 
