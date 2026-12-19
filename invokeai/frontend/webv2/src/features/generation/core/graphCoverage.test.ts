@@ -30,7 +30,8 @@ import { REFINER_DENOISE_NODE_ID } from './sdxlRefinerGraph';
 const compileForShape = (
   base: SupportedGenerateBase,
   shape: ModelShape,
-  tuned = false
+  tuned = false,
+  includeReferences = true
 ): { filled: GenerateComponentValueKey[]; graph: BackendGraphContract } => {
   const {
     filled,
@@ -45,19 +46,21 @@ const compileForShape = (
       };
   const settings = {
     ...satisfied,
-    referenceImages: addReferenceImages({
-      additions: [
-        {
-          id: 'coverage-reference',
-          image: { original: { image: { height: 512, image_name: 'reference.png', width: 512 } } },
-        },
-      ],
-      components: satisfied,
-      mode: 'strict',
-      model,
-      models: [{ base, key: `${base}-ip-adapter`, name: `${base} IP Adapter`, type: 'ip_adapter' }],
-      referenceImages: satisfied.referenceImages,
-    }).referenceImages,
+    referenceImages: includeReferences
+      ? addReferenceImages({
+          additions: [
+            {
+              id: 'coverage-reference',
+              image: { original: { image: { height: 512, image_name: 'reference.png', width: 512 } } },
+            },
+          ],
+          components: satisfied,
+          mode: 'strict',
+          model,
+          models: [{ base, key: `${base}-ip-adapter`, name: `${base} IP Adapter`, type: 'ip_adapter' }],
+          referenceImages: satisfied.referenceImages,
+        }).referenceImages
+      : [],
   };
 
   expect(getGenerationValidationReasons(model, settings), `${base}/${shape.label} is not satisfiable`).toEqual([]);
@@ -144,6 +147,48 @@ const sdxlCanvasCase = (colorCompensation: boolean) => {
   });
 
   return { base: 'sdxl' as const, filled, graph, shape };
+};
+
+const senseNovaCanvasCase = () => {
+  const shape: ModelShape = {
+    label: 'canvas-img2img',
+    overrides: { format: 'diffusers' },
+  };
+  const { filled, model, settings } = satisfiedSettingsFor('sensenova', shape);
+  const { backendGraph: graph } = compileCanvasGraph({
+    bbox: { height: 512, width: 512, x: 0, y: 0 },
+    compositeImageName: 'canvas-input.png',
+    compositing: {
+      coherenceEdgeSize: 16,
+      coherenceMinDenoise: 0,
+      coherenceMode: 'Gaussian Blur',
+      infillColorValue: { a: 1, b: 0, g: 0, r: 0 },
+      infillMethod: 'lama',
+      infillPatchmatchDownscaleSize: 1,
+      infillTileSize: 32,
+      maskBlur: 16,
+      outputOnlyMaskedRegions: false,
+    },
+    destination: 'canvas',
+    mode: 'img2img',
+    model,
+    projectSettings: { useCpuNoise: true, useNsfwChecker: false, useWatermark: false },
+    scaling: { height: 1024, method: 'manual', width: 1024 },
+    settings: {
+      ...settings,
+      loras: [
+        {
+          isEnabled: true,
+          model: { base: 'sensenova', key: 'concept', name: 'concept', type: 'lora' },
+          weight: 0.75,
+        },
+      ],
+      sensenovaSelfCorrection: false,
+    },
+    strength: 1,
+  });
+
+  return { base: 'sensenova' as const, filled, graph, shape };
 };
 
 const fluxFillCanvasCase = () => {
@@ -338,6 +383,14 @@ describe('generate graph coverage', () => {
     const loaded = nodes
       .filter((node) => node.type === 'lora_selector')
       .map((node) => [(node.lora as { key: string }).key, node.weight]);
+
+    for (const node of nodes) {
+      if (node.type === 'sensenova_denoise' && Array.isArray(node.loras)) {
+        for (const entry of node.loras as { lora: { key: string }; weight: number }[]) {
+          loaded.push([entry.lora.key, entry.weight]);
+        }
+      }
+    }
     const recorded = (nodes.find((node) => node.type === 'core_metadata')?.loras ?? []) as {
       model: { key: string };
       weight: number;
@@ -366,12 +419,14 @@ describe('generate graph coverage', () => {
         return [
           ...[false, true].map((tuned) => ({ base, shape, ...compileForShape(base, shape, tuned) })),
           ...(withLora ? [{ base, shape, ...withLora }] : []),
+          ...(base === 'sensenova' ? [{ base, shape, ...compileForShape(base, shape, false, false) }] : []),
         ];
       }),
       refinerCase(),
       sdxlCanvasCase(false),
       sdxlCanvasCase(true),
       fluxFillCanvasCase(),
+      senseNovaCanvasCase(),
       krea2EditCase(),
     ];
 

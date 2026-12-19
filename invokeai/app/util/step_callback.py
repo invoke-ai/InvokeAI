@@ -54,8 +54,8 @@ def preview_frame(sample: torch.Tensor) -> torch.Tensor:
 def render_linear_preview(base_model: BaseModelType, sample: torch.Tensor) -> tuple[Image.Image, tuple[int, int]]:
     """Project `sample` onto RGB with the architecture's linear latent factors.
 
-    The image is one `spatial_compression`-th of the generated image per side; the returned display
-    size is the full generated size.
+    The image may be smaller than the latent sample when the space caps preview resolution.
+    The returned display size is the full generated size.
     """
     # Which projection, which bias, whether to smooth, and how much the VAE downscales are all facts
     # about the architecture, and they live in invokeai/backend/architectures/defs/. This used to be
@@ -65,7 +65,10 @@ def render_linear_preview(base_model: BaseModelType, sample: torch.Tensor) -> tu
     sample = preview_frame(sample)
     latent_space = resolve_latent_space(base_model, sample)
     image = latent_space.preview(sample)
-    return image, (image.width * latent_space.spatial_compression, image.height * latent_space.spatial_compression)
+    return image, (
+        sample.shape[-1] * latent_space.spatial_compression,
+        sample.shape[-2] * latent_space.spatial_compression,
+    )
 
 
 def diffusion_step_callback(

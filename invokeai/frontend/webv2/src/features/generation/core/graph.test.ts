@@ -891,7 +891,7 @@ describe('family graph facts', () => {
     const { height, width } = graph.nodes.noise ?? denoise;
     expect(denoiseSize).toEqual({ height, width });
 
-    expect(latents === null).toBe(['ernie-image', 'ideogram-4'].includes(base));
+    expect(latents === null).toBe(['ernie-image', 'ideogram-4', 'sensenova'].includes(base));
     if (latents) {
       expect(named(latents.vae)).toEqual(sourceOf(decode.id, 'vae') ?? { field: 'vae', nodeId: 'model_loader' });
       expect(named(latents.unet)).toEqual(sourceOf(denoise.id, 'unet'));
@@ -1591,6 +1591,150 @@ describe('ERNIE-Image loader components', () => {
       vae_model: picks.vae,
     });
     expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: picks.mistralEncoderModel, vae: picks.vae });
+  });
+});
+
+describe('SenseNova graphs', () => {
+  const model: MainModelConfig = {
+    base: 'sensenova',
+    format: 'diffusers',
+    key: 'sensenova',
+    name: 'SenseNova',
+    type: 'main',
+  };
+
+  it('passes active compatible SenseNova LoRAs to denoise and metadata', () => {
+    const lora: LoraModelConfig = {
+      base: 'sensenova',
+      key: 'sensenova-lora',
+      name: 'SenseNova acceleration',
+      type: 'lora',
+    };
+
+    const graph = compile(model, {
+      loras: [
+        { isEnabled: true, model: lora, weight: 1 },
+        { isEnabled: false, model: { ...lora, key: 'disabled' }, weight: 1 },
+        { isEnabled: true, model: { ...lora, key: 'zero' }, weight: 0 },
+        { isEnabled: true, model: fluxLora, weight: 1 },
+      ],
+    });
+
+    expect(getNodeByType(graph, 'sensenova_denoise')?.loras).toEqual([{ lora, weight: 1 }]);
+    expect(getNodeByType(graph, 'core_metadata')?.loras).toEqual([{ model: lora, weight: 1 }]);
+    expect(getNodeByType(graph, 'sensenova_prompt')).not.toHaveProperty('loras');
+    expect(getNodeByType(compile(model), 'sensenova_denoise')).not.toHaveProperty('loras');
+  });
+
+  it('passes enabled references in list order using crops and records their original assets', () => {
+    const cropped = {
+      crop: {
+        box: { height: 256, width: 320, x: 40, y: 50 },
+        image: { height: 256, image_name: 'crop.png', width: 320 },
+        ratio: null,
+      },
+      original: { image: { height: 768, image_name: 'original.png', width: 512 } },
+    };
+    const referenceImages: GenerateReferenceImage[] = [
+      { config: { image: cropped, type: 'sensenova_reference_image' }, id: 'first', isEnabled: true },
+      { config: { image: refImage, type: 'sensenova_reference_image' }, id: 'off', isEnabled: false },
+      { config: { image: refImage, type: 'sensenova_reference_image' }, id: 'last', isEnabled: true },
+    ];
+    const graph = compile(model, { referenceImages });
+
+    expect(getNodeByType(graph, 'sensenova_prompt')?.reference_images).toEqual([
+      { image_name: 'crop.png' },
+      { image_name: 'reference.png' },
+    ]);
+    expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
+      generation_mode: 'sensenova_img2img',
+      ref_images: [referenceImages[0], referenceImages[2]],
+    });
+    const plain = compile(model, { referenceImages: [referenceImages[1]!] });
+
+    expect(getNodeByType(plain, 'sensenova_prompt')).not.toHaveProperty('reference_images');
+    expect(getNodeByType(plain, 'core_metadata')).toMatchObject({
+      generation_mode: 'sensenova_txt2img',
+      ref_images: [],
+    });
+  });
+
+  it('runs self-correction only on text-only SenseNova graphs and records the effective value', () => {
+    const reference = {
+      config: {
+        image: { original: { image: { height: 512, image_name: 'ref.png', width: 512 } } },
+        type: 'sensenova_reference_image' as const,
+      },
+      id: 'ref',
+      isEnabled: true,
+    };
+
+    for (const [enabled, references, expected] of [
+      [false, [], false],
+      [true, [], true],
+      [true, [reference], false],
+      [true, [{ ...reference, isEnabled: false }], true],
+    ] as const) {
+      const graph = compile(model, {
+        referenceImages: [...references],
+        sensenovaSelfCorrection: enabled,
+        sensenovaMaxRevisions: 4,
+        sensenovaCritiqueTokenLimit: 8192,
+      });
+      expect(getNodeByType(graph, 'sensenova_denoise')).toMatchObject({
+        self_correction: expected,
+        max_revisions: 4,
+        critique_token_limit: 8192,
+      });
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
+        sensenova_self_correction: expected,
+        sensenova_max_revisions: 4,
+        sensenova_critique_token_limit: 8192,
+      });
+    }
+  });
+
+  it('rejects invalid Image CFG before compiling a SenseNova graph', () => {
+    expect(() => compile(model, { sensenovaImageCfgScale: NaN })).toThrow(
+      'SenseNova Image CFG must be a finite number of at least 1.'
+    );
+  });
+
+  it('records the timestep shift without unsupported sampling parameters', () => {
+    const graph = compile(model, { clipSkip: 2, negativePrompt: 'unused negative prompt' });
+    const metadata = getNodeByType(graph, 'core_metadata');
+
+    expect(graph.nodes.negative_prompt).toMatchObject({ type: 'string' });
+    expect(
+      graph.edges.some(
+        (edge) => edge.source.node_id === 'negative_prompt' || edge.destination.node_id === 'negative_prompt'
+      )
+    ).toBe(false);
+    const record = JSON.parse(JSON.stringify(metadata));
+
+    expect(record).toMatchObject({
+      generation_mode: 'sensenova_txt2img',
+      sensenova_img_cfg_scale: 1,
+      sensenova_timestep_shift: 3,
+    });
+
+    const tunedGraph = compile(model, { sensenovaImageCfgScale: 2.5, sensenovaTimestepShift: 4.5 });
+
+    expect(getNodeByType(tunedGraph, 'sensenova_denoise')).toMatchObject({
+      img_cfg_scale: 2.5,
+      timestep_shift: 4.5,
+    });
+    expect(getNodeByType(tunedGraph, 'core_metadata')).toMatchObject({
+      sensenova_img_cfg_scale: 2.5,
+      sensenova_timestep_shift: 4.5,
+    });
+    expect(record).not.toHaveProperty('clip_skip');
+    expect(record).not.toHaveProperty('negative_prompt');
+    expect(record).not.toHaveProperty('rand_device');
+    expect(record).not.toHaveProperty('scheduler');
+    expect(record).not.toHaveProperty('cfg_rescale_multiplier');
+    expect(record).not.toHaveProperty('seamless_x');
+    expect(record).not.toHaveProperty('seamless_y');
   });
 });
 

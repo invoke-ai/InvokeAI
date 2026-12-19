@@ -192,6 +192,12 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("qwen_image_qwen_vl_encoder", T.MODEL),
     ("qwen_image_shift", (T.STRING, T.FLOAT)),
     ("qwen_image_vae", T.VAE),
+    # SenseNova
+    ("sensenova_critique_token_limit", T.INTEGER),
+    ("sensenova_img_cfg_scale", T.FLOAT),
+    ("sensenova_max_revisions", T.INTEGER),
+    ("sensenova_self_correction", T.BOOLEAN),
+    ("sensenova_timestep_shift", T.FLOAT),
     # Wan
     ("wan_component_source", T.MODEL),
     ("wan_guidance_scale_low_noise", T.FLOAT),

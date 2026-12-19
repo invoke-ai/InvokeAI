@@ -26,6 +26,7 @@ export type ModelBase =
   | 'anima'
   | 'moss-image'
   | 'minimax-h3-image'
+  | 'sensenova'
   /** Wan 2.2. A video architecture, used here for image generation at `num_frames=1`. */
   | 'wan'
   /** MiniMax H3. A video architecture that generates video with synchronized audio. */

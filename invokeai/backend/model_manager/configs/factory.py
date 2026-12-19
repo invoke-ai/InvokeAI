@@ -90,6 +90,7 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_SD2_Config,
     LoRA_LyCORIS_SD3_Config,
     LoRA_LyCORIS_SDXL_Config,
+    LoRA_LyCORIS_SenseNova_Config,
     LoRA_LyCORIS_Wan_Config,
     LoRA_LyCORIS_ZImage_Config,
     LoRA_OMI_FLUX_Config,
@@ -136,6 +137,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_SD3_Config,
     Main_Diffusers_SDXL_Config,
     Main_Diffusers_SDXLRefiner_Config,
+    Main_Diffusers_SenseNova_Config,
     Main_Diffusers_Wan_Config,
     Main_Diffusers_ZImage_Config,
     Main_GGUF_Anima_Config,
@@ -462,6 +464,8 @@ def _is_known_model_marker(config_name: str, config: Any) -> bool:
     ):
         return True
     model_type = config.get("model_type")
+    if model_type == "neo_chat" and config.get("architectures") == ["NEOChatModel"]:
+        return True
     if isinstance(model_type, str) and model_type in CONFIG_MAPPING_NAMES:
         return True
     architectures = config.get("architectures")
@@ -495,6 +499,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Diffusers_MiniMaxH3Image_Config, Main_Diffusers_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Diffusers_LTX2_Config, Main_Diffusers_LTX2_Config.get_tag()],
         Annotated[Main_Diffusers_MossImage_Config, Main_Diffusers_MossImage_Config.get_tag()],
+        Annotated[Main_Diffusers_SenseNova_Config, Main_Diffusers_SenseNova_Config.get_tag()],
         # Main (Pipeline) - checkpoint format
         # IMPORTANT: FLUX.2 must be checked BEFORE FLUX.1 because FLUX.2 has specific validation
         # that will reject FLUX.1 models, but FLUX.1 validation may incorrectly match FLUX.2 models
@@ -616,6 +621,7 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_LyCORIS_MiniMaxH3Image_Config, LoRA_LyCORIS_MiniMaxH3Image_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MossImage_Config, LoRA_LyCORIS_MossImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_ErnieImage_Config, LoRA_LyCORIS_ErnieImage_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_SenseNova_Config, LoRA_LyCORIS_SenseNova_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Ideogram4_Config, LoRA_LyCORIS_Ideogram4_Config.get_tag()],
         Annotated[LoRA_LyCORIS_SD3_Config, LoRA_LyCORIS_SD3_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Wan_Config, LoRA_LyCORIS_Wan_Config.get_tag()],

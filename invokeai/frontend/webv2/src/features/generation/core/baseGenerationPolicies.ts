@@ -126,6 +126,10 @@ import {
   DEFAULT_KREA2_STYLE_STRENGTH,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
   DEFAULT_REFERENCE_IMAGE_LIMIT,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+  DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+  DEFAULT_SENSENOVA_MAX_REVISIONS,
+  DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
   deriveAspectRatioId,
@@ -658,6 +662,11 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     zImageSeedVarianceStrength: DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
     zImageSeedVarianceRandomizePercent: DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
     qwenImageShift: null,
+    sensenovaImageCfgScale: DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+    sensenovaSelfCorrection: false,
+    sensenovaMaxRevisions: DEFAULT_SENSENOVA_MAX_REVISIONS,
+    sensenovaCritiqueTokenLimit: DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+    sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],
     pidMode: 'off',
@@ -2207,6 +2216,7 @@ const LORA_SUPPORTED_BASES: ReadonlySet<string> = new Set<SupportedGenerateBase>
   'sd-2',
   'sd-3',
   'sdxl',
+  'sensenova',
   'wan',
   'z-image',
 ]);
@@ -2393,6 +2403,10 @@ const getFamilyDefaultReferenceImageConfig = (
     return { image, type: 'minimax_h3_image_reference_image' };
   }
 
+  if (modelBase === 'sensenova') {
+    return { image, type: 'sensenova_reference_image' };
+  }
+
   const adapterModel = findDefaultIpAdapter(models, modelBase);
 
   return {
@@ -2425,6 +2439,8 @@ const getReferenceImageConfigSupported = (
       return model.type !== 'external_image_generator' && model.base === 'qwen-image-2-1';
     case 'minimax_h3_image_reference_image':
       return model.type !== 'external_image_generator' && model.base === 'minimax-h3-image';
+    case 'sensenova_reference_image':
+      return model.type !== 'external_image_generator' && model.base === 'sensenova';
     case 'flux_kontext_reference_image':
       return (
         isFluxMainModel(model) &&
@@ -3546,6 +3562,17 @@ const getModelFamilyValidationIssues = (model: MainModelConfig, settings: Genera
     );
   }
 
+  if (
+    model.base === 'sensenova' &&
+    (!Number.isFinite(settings.sensenovaImageCfgScale) || settings.sensenovaImageCfgScale < 1)
+  ) {
+    issues.push(
+      createUntranslatedGenerationIssue('SenseNova Image CFG must be a finite number of at least 1.', {
+        section: 'render',
+      })
+    );
+  }
+
   // FLUX.3 Klein is a step-distilled flow map: it samples without CFG, and its denoise node refuses a scale above 1.
   if (model.base === 'flux3' && model.variant === 'flux3_klein' && settings.cfgScale > 1) {
     issues.push(
@@ -3639,8 +3666,8 @@ const getComponentValidationIssues = (model: GenerateModelConfig, settings: Gene
 };
 
 /**
- * What a validation answers for: the generation mode being compiled, or `canvasFrame` for Canvas readiness, where the
- * mode is only known once the composite exists. Local models differ only for FLUX Fill, which edits an image.
+ * The generation mode being compiled, or `canvasFrame` for Canvas readiness, where the mode is only known once the
+ * composite exists.
  */
 export type GenerationValidationMode = ExternalGenerationMode | 'outpaint' | 'canvasFrame';
 
@@ -3738,6 +3765,15 @@ export const getGenerationValidationIssues = (
     return issues;
   }
 
+  if (model.base === 'sensenova' && mode === 'img2img' && needsEmptyCanvasFrameForReferenceBudget(model, settings)) {
+    issues.push(
+      createUntranslatedGenerationIssue(
+        `${model.name} needs one reference image slot for the Canvas source. Turn off or remove a reference image.`,
+        REFERENCE_IMAGES_TARGET
+      )
+    );
+  }
+
   issues.push(...getComponentValidationIssues(model, settings));
   const guidanceReason = getGuidanceBoundReason(model, settings.cfgScale);
 
@@ -3776,6 +3812,11 @@ export const needsEmptyCanvasFrameForReferenceBudget = (
   model: GenerateModelConfig | undefined,
   settings: Pick<GenerateSettings, 'referenceImages'>
 ): boolean => {
+  if (model?.base === 'sensenova') {
+    const limit = getReferenceImageLimit(model);
+    return limit > 0 && settings.referenceImages.filter(isReferenceImageActive).length === limit;
+  }
+
   if (
     !model ||
     model.type !== 'external_image_generator' ||

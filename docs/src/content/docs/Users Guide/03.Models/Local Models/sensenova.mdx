@@ -1,0 +1,125 @@
+---
+title: SenseNova
+description: Generate and edit images with the native SenseNova-U1.6-8B-MoT model.
+lastUpdated: 2026-12-18
+sidebar:
+  order: 9.5
+---
+
+SenseNova-U1.6-8B-MoT is a native multimodal model based on the
+NEO-unify architecture. It generates images directly in RGB without
+a separate VAE or text encoder.
+
+InvokeAI supports text-to-image generation and instruction-based image editing with the original BF16 model.
+
+## Installation
+
+Install **SenseNova-U1.6-8B-MoT (BF16)** from Starter Models in the
+Model Manager, or install the original model repository:
+
+[SenseNova-U1.6-8B-MoT](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT)
+
+The model is self-contained. Keep its configuration, tokenizer,
+weight index and all eight safetensors shards together when
+installing a local folder.
+
+InvokeAI classifies the folder as Diffusers format, although it uses
+the original NEO-unify layout rather than a Diffusers pipeline.
+
+## Generation settings
+
+Select the model in Generate and enter a positive prompt.
+
+| Setting | Default |
+|---|---|
+| Width × height | 1024 × 1024 |
+| Steps | 50 |
+| CFG | 4.0 |
+| Shift | 3.0 |
+
+Shift adjusts the flow-matching timestep schedule, from 0.1 to 10.
+The default is 3.0; SenseNova does not offer automatic Shift.
+
+Image dimensions must be positive multiples of 32, with a maximum
+total area of 16,777,216 pixels. InvokeAI defaults to 1024 × 1024
+as a conservative starting size.
+
+Smaller resolutions can also be generated. Larger resolutions require
+more working memory; the pixel limit does not guarantee that a
+resolution will fit on your hardware.
+
+SenseNova generates its initial noise on the execution device. The same seed is not guaranteed to reproduce identical images across different devices or accelerator backends.
+
+## Acceleration LoRAs
+
+InvokeAI supports native SenseNova generation-expert Safetensors LoRAs.
+Install either official acceleration LoRA from Starter Models in Model
+Manager, or download it from the [SenseNova LoRA repository](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs).
+
+Add the LoRA in **Concepts** and set the recommended values in Render:
+
+| LoRA | Steps | CFG | LoRA strength |
+|---|---:|---:|---:|
+| SenseNova U1.6 LoRA (4-step) | 4 | 1.0 | 1.0 |
+| SenseNova U1.6 LoRA (8-step) | 8 | 1.0 | 1.0 |
+
+Keep Shift at its default of 3.0 as a starting point. Adding a LoRA does
+not automatically change the generation settings. Each official adapter
+requires approximately 777 MiB of disk space.
+
+The 4-step adapter prioritizes speed. Try the 8-step adapter if more
+image detail is needed.
+
+LoRAs are supported for text-to-image generation, reference image editing
+and Canvas generation. They also work with native self-correction during
+the image generation phases, including revisions. They do not accelerate
+the model's text-based critique.
+
+The selected LoRAs and their strengths are recorded in image metadata
+for **Recall All**.
+
+## Self-correction
+
+Enable **Self-Correction** in Render to let SenseNova evaluate its generated image and optionally generate a revised image. This is useful for text-rich images such as posters and infographics. Self-correction is off by default.
+
+- **Maximum Revisions**: 1–9 revisions after the initial image (default: 1). The model may stop earlier.
+- **Critique Token Limit**: 512–32,768 generated text tokens in total, including initial text generation and subsequent critiques (default: 2,048).
+
+If the text-token budget is exhausted before the first image, generation fails. Increase the limit, simplify the prompt, or disable self-correction. If the model ends text generation before the first image, try rephrasing the prompt or disabling self-correction. If the budget runs out after an image has been generated, the last image is returned.
+
+Self-correction is available for text-only generation in Generate and Canvas. It is unavailable with active reference images and is skipped when editing the Canvas source. Only the final generated image is saved. Image metadata records the effective self-correction setting and the configured limits for **Recall All**.
+
+Self-correction can increase generation time and memory usage, especially at high resolutions or with higher limits. The available settings do not guarantee that a request will fit in your hardware's memory or the model's context limit. Self-correction does not guarantee that every error will be corrected.
+
+## Image editing
+
+In Generate, add up to four enabled reference images in **Guidance**. Describe the edit in the positive prompt, for example *Replace the red jacket in the first image with the blue jacket from the second image.* References are read in list order. You can crop, reorder, enable or disable references before generating.
+
+**Image CFG** in Render controls the influence of the reference images. It defaults to 1.0; higher values increase image guidance. Reference images require additional working memory. InvokeAI divides a shared reference budget of 4,194,304 pixels equally among the reference images, including the Canvas composite. Large references are downscaled as needed. For square references, the maximum processed sizes are 2048 × 2048 with one reference, 1440 × 1440 with two, 1152 × 1152 with three, and 1024 × 1024 with four. This budget is independent of the output resolution and does not guarantee that generation will fit in available GPU memory.
+
+On the Canvas, place an image on a raster layer and position the bounding box over the area to edit. InvokeAI uses the raster composite inside the bounding box as the first reference, leaving room for up to three additional enabled references in Guidance. Describe the desired change in the prompt and invoke. The model edits the entire bounding box, not a painted mask. Use **Scale Before Processing** to change the processing resolution; the output is resized back to the bounding box. Conventional denoising strength does not apply.
+
+Image metadata records Image CFG, Shift and the user-provided reference images for **Recall All**. The automatically supplied Canvas composite is not added to the recalled Guidance references.
+
+## Hardware requirements
+
+The model authors recommend 24 GB of VRAM and 64 GB of system RAM
+for their balanced loading configuration. Allow approximately 35 GB
+of disk space for the original BF16 checkpoint.
+
+InvokeAI supports partial model loading, so the entire model does
+not need to fit in GPU memory. Generation has been tested on NVIDIA
+CUDA with 24 GB of VRAM. Lower-memory configurations and other
+accelerator backends have not been validated.
+
+## Limitations
+
+Only the original sharded BF16 model is supported. Single-file
+conversions, quantized checkpoints (including FP8, INT8-ConvRot
+and GGUF), and FP8 Storage are not supported.
+
+Negative prompts, masked inpainting, outpainting, Regional Guidance and ControlNets are not supported.
+
+## License
+
+Apache 2.0. See the model repository for details.

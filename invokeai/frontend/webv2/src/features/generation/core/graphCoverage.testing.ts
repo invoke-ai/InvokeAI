@@ -45,6 +45,7 @@ const DEFAULT_SHAPES: readonly ModelShape[] = [
 ];
 
 const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape[]>> = {
+  sensenova: [{ label: 'diffusers', overrides: { format: 'diffusers' } }],
   anima: [
     { label: 'qwen3', overrides: { format: 'checkpoint', variant: 'anima_qwen3' } },
     { label: 'qwen3-gguf', overrides: { format: 'gguf_quantized', variant: 'anima_qwen3' } },
@@ -263,6 +264,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'sensenova') {
+    return [{ config: { image, type: 'sensenova_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   return undefined;
 };
 
@@ -380,6 +385,11 @@ const withRecallTuning = (
     pidSteps: 6,
     qwenImageEncoderQuantization: 'nf4',
     qwenImageShift: 2,
+    sensenovaImageCfgScale: 2.5,
+    sensenovaSelfCorrection: true,
+    sensenovaMaxRevisions: 4,
+    sensenovaCritiqueTokenLimit: 8192,
+    sensenovaTimestepShift: 4.5,
     scheduler: getSchedulerOptions(model)[1]!.value,
     seamlessXAxis: policy.seamlessVisible,
     seamlessYAxis: policy.seamlessVisible,
