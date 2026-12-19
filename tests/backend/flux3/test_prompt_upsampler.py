@@ -139,6 +139,26 @@ def test_generation_is_one_run_with_the_given_token_budget(processor: Any) -> No
     assert call["max_new_tokens"] == 200
 
 
+def test_generation_progress_tracks_every_token_while_user_progress_stays_throttled(processor: Any) -> None:
+    model = _FakeUpsampler(processor, "A calm sea under a pale sky.")
+    user_progress: list[int] = []
+    generation_progress: list[None] = []
+
+    upsample_flux3_prompt(
+        model,
+        processor,
+        "A sea.",
+        device=CPU,
+        on_progress=user_progress.append,
+        on_generation_progress=lambda: generation_progress.append(None),
+    )
+
+    assert len(generation_progress) == len(model.answer_ids)
+    assert user_progress == [
+        generated for generated in range(1, len(model.answer_ids) + 1) if generated % PROGRESS_TOKEN_INTERVAL == 0
+    ]
+
+
 def test_only_the_generated_tokens_are_decoded_and_stripped(processor: Any) -> None:
     model = _FakeUpsampler(processor, "  A calm sea.\n")
 

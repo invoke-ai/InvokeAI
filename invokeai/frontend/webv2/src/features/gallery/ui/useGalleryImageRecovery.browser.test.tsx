@@ -10,15 +10,16 @@ import { useGalleryImageRecovery } from './useGalleryImageRecovery';
 
 const imageRouteCommands = commands as typeof commands & {
   endThumbnailRouteFailures: () => Promise<void>;
+  getThumbnailRequests: () => Promise<{ types: string[] }>;
   startThumbnailRoute: (pathnames: string[], options?: { failures?: number; status?: number }) => Promise<void>;
   stopThumbnailRoute: () => Promise<void>;
 };
 
 /** An index-keyed slot: the element stays, the image it shows changes. */
 const Slot = ({ url }: { url: string }) => {
-  const { onError, src } = useGalleryImageRecovery(url);
+  const { isMissing, onError, src } = useGalleryImageRecovery(url);
 
-  return <img alt="slot" src={src} onError={onError} />;
+  return <img alt="slot" data-missing={isMissing} src={src} onError={onError} />;
 };
 
 const FIRST = '/api/v1/images/i/first.png/thumbnail';
@@ -60,6 +61,20 @@ describe('useGalleryImageRecovery', () => {
     // The slot now shows another image: it asks for that image's own URL, which the HTTP cache can answer.
     await act(() => root.render(<Slot url={SECOND} />));
     expect(slot().getAttribute('src')).toBe(SECOND);
+  });
+
+  it('reports an image the server answers 410 for as missing, and asks about it only once', async () => {
+    await imageRouteCommands.startThumbnailRoute([FIRST], { failures: 100, status: 410 });
+    await act(() => root.render(<Slot url={FIRST} />));
+    await expect.poll(() => slot().complete && slot().naturalWidth === 0).toBe(true);
+    expect(slot().dataset.missing).toBe('false');
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await expect.poll(() => slot().dataset.missing).toBe('true');
+
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    const { types } = await imageRouteCommands.getThumbnailRequests();
+    expect(types.filter((type) => type === 'fetch')).toHaveLength(1);
   });
 
   it('leaves an image that loaded alone when a recovery reloads the failed ones', async () => {

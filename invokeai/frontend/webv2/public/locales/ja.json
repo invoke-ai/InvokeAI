@@ -1,1 +1,1611 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "戻る",
+      "close": "閉じる"
+    },
+    "date": {
+      "date": "日付"
+    },
+    "groups": {
+      "app": "アプリケーション",
+      "boards": "ボード",
+      "canvas": "キャンバス",
+      "date": "日付",
+      "gallery": "ギャラリー",
+      "generation": "生成",
+      "images": "画像",
+      "layout": "レイアウト",
+      "models": "モデル",
+      "promptHistory": "プロンプトヒストリー",
+      "queue": "キュー",
+      "settings": "設定",
+      "viewer": "ビューア",
+      "workflows": "ワークフロー"
+    },
+    "providers": {
+      "images": "画像",
+      "models": "モデル",
+      "promptHistory": "プロンプトヒストリー",
+      "uncategorized": "未分類",
+      "workflow": "ワークフロー",
+      "workflows": "ワークフロー"
+    },
+    "queueStatuses": {
+      "canceled": "キャンセル",
+      "completed": "完了",
+      "failed": "失敗",
+      "in_progress": "進行中",
+      "pending": "保留中"
+    },
+    "settings": {
+      "current": "現在",
+      "off": "オフ",
+      "on": "オン",
+      "sections": {
+        "behavior": "挙動",
+        "developer": "デベロッパー",
+        "hotkeys": "ショートカットキー",
+        "project": "プロジェクト",
+        "queue": "キュー",
+        "workflow": "ワークフロー"
+      },
+      "values": {
+        "language": "言語"
+      }
+    }
+  },
+  "common": {
+    "actions": "アクション",
+    "active": "アクティブ",
+    "add": "追加",
+    "apply": "適用",
+    "archived": "アーカイブ完了",
+    "auto": "自動",
+    "cancel": "キャンセル",
+    "canceled": "キャンセル",
+    "clear": "クリア",
+    "clearSearch": "検索をクリア",
+    "dontShowMeThese": "次回から表示しない",
+    "learnMore": "もっと学ぶ",
+    "noOptionsFound": "一致したものがありません",
+    "searchOptions": "検索...",
+    "undo": "取り消し",
+    "close": "閉じる",
+    "colorPicker": {
+      "hue": "色相"
+    },
+    "copy": "コピー",
+    "crop": "クロップ",
+    "created": "作成済",
+    "delete": "削除",
+    "discard": "破棄する",
+    "discardAll": "すべて破棄",
+    "duplicate": "複製",
+    "edit": "編集",
+    "error": "エラー",
+    "failed": "失敗",
+    "generating": "生成中",
+    "graph": "グラフ",
+    "item": "項目",
+    "json": "JSON",
+    "managerQueue": {
+      "actions": "アクション",
+      "maximize": "拡張する",
+      "name": "名前",
+      "status": "ステータス"
+    },
+    "name": "名前",
+    "none": "なし",
+    "previousPage": "前のページ",
+    "prompt": "プロンプト",
+    "project": "プロジェクト",
+    "reload": "再読み込み",
+    "reset": "リセット",
+    "save": "保存",
+    "seed": "シード",
+    "settings": "設定",
+    "nextPage": "次のページ",
+    "somethingWentWrong": "何かの問題が発生しました",
+    "status": {
+      "canceled": "キャンセル",
+      "completed": "完了",
+      "failed": "失敗",
+      "pending": "保留中"
+    },
+    "unknownError": "未知のエラー",
+    "view": "ビュー",
+    "loading": "ロード中",
+    "seedMode": {
+      "random": "ランダム"
+    },
+    "shuffle": "シャッフル",
+    "on": "オン",
+    "off": "オフ",
+    "videoPlayer": {
+      "pause": "一時停止"
+    }
+  },
+  "app": {
+    "name": "生成"
+  },
+  "errorScreen": {
+    "title": "何かの問題が発生しました"
+  },
+  "auth": {
+    "administrator": "管理者",
+    "changePassword": "パスワードの変更",
+    "confirmNewPassword": "新しいパスワードの確認",
+    "confirmPassword": "パスワードの確認",
+    "createAdminAccount": "管理者アカウントを作る",
+    "currentPassword": "現在のパスワード",
+    "hidePassword": "パスワードを隠す",
+    "password": "パスワード",
+    "showPassword": "パスワードの表示",
+    "signIn": "サインイン"
+  },
+  "notifications": {
+    "kind": {
+      "error": "エラー",
+      "info": "情報"
+    },
+    "run": {
+      "completedImagesUnlabeled_other": "{{count}} の画像"
+    }
+  },
+  "topbar": {
+    "appMenu": {
+      "launchpad": "ローンチパッド"
+    },
+    "invoke": {
+      "actions": {
+        "openModelManager": "モデルマネージャーを開く",
+        "sendToGallery": "ギャラリーに送る"
+      },
+      "addToQueue": "キューに追加",
+      "invoke": "生成",
+      "unableToQueue": "キューに追加できません"
+    },
+    "iterations": {
+      "label": "生成回数"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "ワークフロー",
+        "edit": "編集"
+      },
+      "saveChanges": "変更を保存"
+    },
+    "routing": {
+      "source": "ソース"
+    }
+  },
+  "projects": {
+    "importFailed": "インポートに失敗しました",
+    "renameProjectNameLabel": "プロジェクト名",
+    "sort": {
+      "name": "名前"
+    },
+    "unpin": "ピンを外す"
+  },
+  "users": {
+    "admin": "管理",
+    "administrator": "管理者",
+    "cannotDeactivateSelf": "あなた自身のアカウントを非有効化することはできません",
+    "cannotDeleteSelf": "あなた自身のアカウントを削除することはできません",
+    "createUser": "ユーザーの作成",
+    "deleteUser": "ユーザーの削除",
+    "displayName": "表示名",
+    "editUser": "ユーザーの編集",
+    "email": "Eメール",
+    "generate": "生成",
+    "management": "ユーザー管理",
+    "newPassword": "新しいパスワード",
+    "password": "パスワード",
+    "role": "ロール",
+    "saveChanges": "変更を保存",
+    "user": "ユーザー",
+    "you": "あなた"
+  },
+  "fonts": {
+    "filters": {
+      "shared": "共有"
+    },
+    "scope": {
+      "shared": "共有"
+    },
+    "uploadFailed": "アップロード失敗",
+    "details": "詳細"
+  },
+  "graphPreview": {
+    "cfgScale": "CFGスケール",
+    "editInEditor": "ワークフローエディタを編集します",
+    "loras": "LoRA",
+    "model": "モデル",
+    "scheduler": "スケジューラ",
+    "seed": "シード",
+    "seedRandomValue": "ランダム",
+    "size": "サイズ",
+    "steps": "ステップ"
+  },
+  "hotkeys": {
+    "addHotkey": "ショートカットキーの追加",
+    "categories": {
+      "app": "アプリケーション",
+      "canvas": "キャンバス",
+      "gallery": "ギャラリー",
+      "queue": "キュー",
+      "viewer": "ビューア",
+      "workflows": "ワークフロー"
+    },
+    "disable": "無効",
+    "disabled": "無効",
+    "pressKeys": "キーを押してください...",
+    "searchPlaceholder": "ショートカットキーを検索",
+    "title": "ショートカットキー"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "CFGリスケール倍率"
+    },
+    "cfgScale": {
+      "heading": "CFGスケール"
+    },
+    "clipSkip": {
+      "heading": "クリップスキップ"
+    },
+    "colorCompensation": {
+      "heading": "色補正"
+    },
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "creativity": {
+      "heading": "クリエイティビティ"
+    },
+    "denoisingStrength": {
+      "heading": "ノイズ強度"
+    },
+    "guidance": {
+      "heading": "ガイダンス"
+    },
+    "height": {
+      "heading": "高さ"
+    },
+    "dypePreset": {
+      "heading": "DyPE (高解像度)"
+    },
+    "encoderQuantization": {
+      "heading": "エンコーダの量子化"
+    },
+    "imageInfluence": {
+      "heading": "イメージの影響力"
+    },
+    "seedVarianceStrength": {
+      "heading": "分散強度"
+    },
+    "layerStackControl": {
+      "heading": "コントロールレイヤー"
+    },
+    "layerStackInpaintMask": {
+      "heading": "インペイントマスク"
+    },
+    "layerStackRaster": {
+      "heading": "ラスターレイヤー"
+    },
+    "layerStackRegionalGuidance": {
+      "heading": "領域ガイダンス"
+    },
+    "model": {
+      "heading": "モデル"
+    },
+    "negativePrompt": {
+      "heading": "ネガティブプロンプト"
+    },
+    "positivePrompt": {
+      "heading": "ポジティブプロンプト"
+    },
+    "qwen3Encoder": {
+      "heading": "Qwen3 エンコーダー"
+    },
+    "referenceImage": {
+      "heading": "全域参照画像"
+    },
+    "scheduler": {
+      "heading": "スケジューラ"
+    },
+    "seed": {
+      "heading": "シード"
+    },
+    "stepRange": {
+      "heading": "開始/終了ステップの範囲"
+    },
+    "steps": {
+      "heading": "ステップ"
+    },
+    "structure": {
+      "heading": "ストラクチャ"
+    },
+    "clipEmbed": {
+      "heading": "クリップ埋め込み"
+    },
+    "t5Encoder": {
+      "heading": "T5エンコーダー"
+    },
+    "tileControlNet": {
+      "heading": "コントロールネット"
+    },
+    "tileOverlap": {
+      "heading": "タイルオーバーラップ"
+    },
+    "tileSize": {
+      "heading": "タイルサイズ"
+    },
+    "upscaleModel": {
+      "heading": "アップスケールモデル"
+    },
+    "upscaleScale": {
+      "heading": "スケール"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "VAE精度"
+    },
+    "width": {
+      "heading": "幅"
+    },
+    "refinerModel": {
+      "heading": "リファイナーモデル"
+    },
+    "refinerSteps": {
+      "heading": "リファイナーステップ"
+    },
+    "refinerStart": {
+      "heading": "リファイナースタート"
+    }
+  },
+  "models": {
+    "addModels": "モデルを追加",
+    "allModels": "すべてのモデル",
+    "apiKey": "APIキー",
+    "apiKeyConfigured": "APIキー設定済み",
+    "base": "ベースモデル",
+    "currentPath": "現在のパス",
+    "cancelAllWithEllipsis": "すべてキャンセル",
+    "clearSelection": "選択を消去",
+    "convert": "変換",
+    "convertToDiffusers": "ディフューザーに変換",
+    "starterModelsList": "スターターモデル",
+    "countToInstall": "{{count}}個をインストールする",
+    "defaultFields": {
+      "cfgScale": "CFGスケール",
+      "fp8Storage": "FP8ストレージ",
+      "guidance": "ガイダンス",
+      "height": "高さ",
+      "scheduler": "スケジューラ",
+      "steps": "ステップ",
+      "vae": "VAE",
+      "vaePrecision": "VAE精度",
+      "weight": "重み",
+      "width": "幅"
+    },
+    "defaultSettings": "デフォルト設定",
+    "defaultVae": "デフォルトVAE",
+    "defaultSettingsSaved": "デフォルト設定を保存しました",
+    "deleteModel": "モデルを削除",
+    "description": "概要",
+    "exportSettings": "設定をエクスポート",
+    "fileCount_other": "{{count}} ファイル",
+    "fileSize": "ファイルサイズ",
+    "format": "フォーマット",
+    "hash": "ハッシュ",
+    "install": "インストール",
+    "installFp8Storage": "FP8ストレージ",
+    "installQueue": "インストール進捗状況",
+    "installed": "インストール済み",
+    "installing": "インストール中",
+    "importSettings": "設定をインポート",
+    "keyStatus": {
+      "configured": "設定済み"
+    },
+    "launchpad": {
+      "openQueue": "キューを開く",
+      "starterBundles": "スターターバンドル"
+    },
+    "manageModels": "モデル管理",
+    "modelCount_other": "{{count}}個のモデル",
+    "modelDeleted": "モデルが削除されました",
+    "modelImageUpdated": "モデル画像がアップデートされました",
+    "modelManager": "モデルマネージャー",
+    "modelType": "モデルタイプ",
+    "modelUpdated": "モデルをアップデート",
+    "newPath": "新しいパス",
+    "noneInstalled": "インストールされているモデルがありません",
+    "path": "パス",
+    "pauseAll": "全て一時停止",
+    "predictionType": "予測タイプ（SD 2.x モデルおよび一部のSD 1.x モデル用）",
+    "providerModelId": "プロバイダモデルID",
+    "externalProvider": "外部プロバイダ",
+    "externalModes": {
+      "txt2img": "txt2img",
+      "img2img": "img2img"
+    },
+    "externalFields": {
+      "supportedModes": "サポートされているモード",
+      "maxReferenceImages": "参照画像の最大数"
+    },
+    "repoVariant": "リポジトリバリアント",
+    "relatedModels": "関連のあるモデル",
+    "resumeAll": "全て再開",
+    "scopeConcepts": "コンセプト",
+    "scopeModels": "モデル",
+    "selectAll": "全て選択",
+    "selectModel": "モデルを選択してください",
+    "someCouldNotBeDeleted": "いくつかのモデルが削除できませんでした",
+    "sort": {
+      "added": "追加日",
+      "base": "ベースモデル",
+      "default": "デフォルト",
+      "format": "フォーマット",
+      "name": "名前",
+      "path": "パス",
+      "size": "サイズ",
+      "type": "タイプ"
+    },
+    "source": "ソース",
+    "sourceUrl": "ソースURL",
+    "statusPaused": "一時停止中",
+    "title": "モデル",
+    "triggerPhrases": "トリガーワード",
+    "type": "タイプ",
+    "updatePath": "パスを更新",
+    "variant": "Variant",
+    "workingMemory": {
+      "columnSize": "サイズ"
+    }
+  },
+  "nodes": {
+    "resetToDefault": "デフォルト値にリセット",
+    "useCache": "キャッシュを使用",
+    "saveToGallery": "ギャラリーに保存",
+    "batch": "バッチ",
+    "input": "インプット",
+    "install": "インストール",
+    "installComplete": "ノードパックがインストールされました",
+    "installQueue": "インストール進捗状況",
+    "installed": "インストール済み",
+    "installing": "インストール中",
+    "nodeCount_other": "{{count}} ノード",
+    "nodePack": "ノードパック",
+    "savedWorkflowDefaultBadge": "デフォルト",
+    "savedWorkflowShared": "共有",
+    "executionCompleted": "完了",
+    "executionFailed": "失敗",
+    "imageCollectionCount_other": "{{count}} の画像",
+    "addItem": "項目を追加",
+    "recordListLoading": "ロード中...",
+    "updateNode": "ノードをアップデート",
+    "contextPaste": "ペースト",
+    "contextExpand": "拡張する",
+    "contextAddConnector": "コネクターを追加",
+    "arithmeticSequence": "等差数列",
+    "linearDistribution": "線形分布",
+    "uniformRandomDistribution": "一様ランダム分布",
+    "parseString": "文字列の解析",
+    "splitOn": "分割オン",
+    "dynamicPromptsRandom": "ダイナミックプロンプト(ランダム)",
+    "dynamicPromptsCombinatorial": "ダイナミックプロンプト(組み合わせ)",
+    "generatorImagesFromBoard": "ボードからの画像",
+    "generatorImagesCategory": "カテゴリー",
+    "generatorCategoryImages": "画像",
+    "generatorImages_other": "{{count}} 個の画像",
+    "generatorNRandomValues_other": "{{count}} 個のランダムな値",
+    "generatorNoValues": "空",
+    "generatorLoading": "ローディング",
+    "generatorLoadFromFile": "ファイルから読み込み",
+    "generatorStart": "開始",
+    "generatorStep": "ステップ",
+    "generatorEnd": "終了",
+    "generatorCount": "回数",
+    "generatorMin": "最小",
+    "generatorMax": "最大",
+    "generatorSeed": "シード",
+    "generatorMaxPrompts": "最大プロンプト",
+    "generatorInput": "インプット",
+    "generatorBoard": "ボード",
+    "generatorSelectBoard": "ボードを選択",
+    "noBatchGroup": "グループなし",
+    "nodesDirectory": "ノードディレクトリ",
+    "reloading": "再読み込み中",
+    "sort": {
+      "name": "名前",
+      "path": "パス"
+    },
+    "uninstall": "アンインストール",
+    "uninstalled": "アンインストール済み"
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "切断済"
+    },
+    "help": {
+      "community": "コミュニティ",
+      "discord": "Discord",
+      "github": "GitHub"
+    },
+    "home": {
+      "intents": {
+        "generate": "テキストから生成"
+      },
+      "resumeAction": "再開"
+    },
+    "openProjects": {
+      "current": "現在"
+    },
+    "sections": {
+      "models": "モデル",
+      "nodes": "ノード"
+    }
+  },
+  "settings": {
+    "informationalPopoversDisabled": "情報ポップオーバーが無効になっています",
+    "title": "設定",
+    "language": "言語",
+    "tabs": {
+      "about": "Invoke について",
+      "behavior": "挙動",
+      "developer": "デベロッパー",
+      "hotkeys": "ショートカットキー",
+      "project": "プロジェクト",
+      "queue": "キュー",
+      "workflow": "ワークフロー"
+    },
+    "about": {
+      "github": "GitHub",
+      "discord": "Discord",
+      "systemInformation": "システム情報"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "完了",
+        "error": "失敗"
+      }
+    },
+    "catalog": {
+      "showFocusRegionHighlight": {
+        "label": "フォーカスエリアを強調表示"
+      },
+      "enableInformationalPopovers": {
+        "label": "情報ポップオーバーを有効にする"
+      },
+      "preferNumericAttentionStyle": {
+        "label": "数字による重みづけスタイル"
+      },
+      "useCpuNoise": {
+        "label": "CPUノイズの使用"
+      },
+      "antialiasProgressImages": {
+        "label": "生成中の画像にアンチエイリアスを適用する"
+      },
+      "workflowShowMinimap": {
+        "label": "ミニマップを表示"
+      },
+      "developerLogNamespaces": {
+        "label": "ログのネームスペース"
+      },
+      "language": {
+        "label": "言語"
+      },
+      "options": {
+        "small": "スモール",
+        "default": "デフォルト",
+        "large": "ラージ",
+        "launchpad": "ローンチパッド",
+        "trace": "追跡",
+        "debug": "デバッグ",
+        "info": "情報",
+        "warn": "Warn",
+        "error": "エラー",
+        "fatal": "Fatal"
+      },
+      "developerLogLevel": {
+        "label": "ログレベル"
+      },
+      "sections": {
+        "behavior": "挙動",
+        "gallery": "ギャラリー",
+        "preview": "プレビュー",
+        "workflow": "ワークフロー",
+        "queue": "キュー",
+        "developer": "デベロッパー",
+        "about": "Invoke について"
+      },
+      "resetLoggingDefaults": "デフォルトをリセット"
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "追加"
+    },
+    "queueRecovery": {
+      "next": "次",
+      "previous": "前へ"
+    },
+    "pasteMedia": {
+      "reference": "参照画像として使う"
+    }
+  },
+  "widgets": {
+    "floating": {
+      "unshade": "拡張する"
+    },
+    "properties": {
+      "groups": {
+        "settings": "設定",
+        "input": "インプット",
+        "gradient": "グラデーション",
+        "font": "フォント"
+      },
+      "rows": {
+        "color": "カラー",
+        "size": "サイズ",
+        "weight": "重み",
+        "aspect": "縦横比",
+        "mode": "モード"
+      }
+    },
+    "transform": {
+      "smoothing": "スムージング",
+      "resampleMode": "再サンプル",
+      "fitMode": "フィットモード",
+      "contain": "含む",
+      "cover": "覆う",
+      "fill": "満たす",
+      "anchors": {
+        "topLeft": "左上",
+        "topRight": "右上",
+        "right": "右",
+        "bottomLeft": "左下",
+        "bottomRight": "右下"
+      },
+      "title": "変形"
+    },
+    "labels": {
+      "canvas": "キャンバス",
+      "gallery": "ギャラリー",
+      "generate": "生成",
+      "layers": "レイヤー",
+      "transform": "変形",
+      "notifications": "通知",
+      "preview": "プレビュー",
+      "queue": "キュー",
+      "upscale": "アップスケール",
+      "workflow": "ワークフロー",
+      "color": "カラー"
+    },
+    "generate": {
+      "activeStepsShort": "ステップ",
+      "addPromptTrigger": "トリガーワードを追加",
+      "advanced": "高度",
+      "aspectRatio": "縦横比",
+      "aspectRatioFree": "自由",
+      "clipSkip": "クリップスキップ",
+      "colorCompensation": "色補正",
+      "compatibleEmbeddings": "互換性のある埋め込み",
+      "compositing": "コンポジット",
+      "compositingOptions": {
+        "infillMethod": "インフィル方式",
+        "coherenceModes": {
+          "Gaussian Blur": "ガウスぼかし",
+          "Box Blur": "ボックスぼかし",
+          "Staged": "ステージ"
+        },
+        "maskBlur": "マスクぼかし"
+      },
+      "conceptMenu": {
+        "disable": "無効",
+        "enable": "有効"
+      },
+      "concepts": "コンセプト",
+      "cropAspectRatioFree": "自由",
+      "cropZoomIn": "ズームイン",
+      "cropZoomOut": "ズームアウト",
+      "denoisingStrength": "ノイズ強度",
+      "dynamicPrompts": {
+        "clearWildcardSelection": "選択を消去",
+        "selectAllWildcards": "全選択",
+        "title": "ダイナミックプロンプト",
+        "showPrompts": "ダイナミックプロンプトを表示",
+        "maxPrompts": "最大プロンプト",
+        "promptsPreview": "プロンプトプレビュー",
+        "preview": "プレビュー",
+        "wildcardName": "名前",
+        "wildcardValues": "値",
+        "mode": "モード",
+        "importReplace": "置換する",
+        "off": "オフ"
+      },
+      "enabled": "有効",
+      "expand": "拡張する",
+      "expandPrompt": "プロンプトを拡張",
+      "generatePrompt": "プロンプトを生成",
+      "guidance": "ガイダンス",
+      "height": "高さ",
+      "ideogram4GuidanceScale": "ガイダンス",
+      "ideogram4Steps": "ステップ",
+      "imageInfluence": "イメージの影響力",
+      "imageToPrompt": "画像からプロンプト生成",
+      "krea2RebalancePresetSaveAction": "保存",
+      "dypePreset": "DyPE",
+      "dypePresetOff": "オフ",
+      "dypePresetManual": "手動",
+      "dypeScale": "DyPE スケール (λs)",
+      "dypeExponent": "DyPE 指数 (λt)",
+      "encoderQuantization": "エンコーダの量子化",
+      "encoderQuantizationNone": "なし (bf16)",
+      "encoderQuantizationInt8": "8ビット(int8)",
+      "encoderQuantizationNf4": "4ビット(nf4)",
+      "timestepShift": "Shift",
+      "seedVarianceStrength": "分散強度",
+      "llmTaskGenerating": "生成中",
+      "llmTaskLoadingModel": "モデルをロード中",
+      "lockAspectRatio": "縦横比を固定",
+      "mode": "モード",
+      "modeBoth": "両方",
+      "modeEdit": "編集",
+      "model": "モデル",
+      "negativePrompt": "ネガティブプロンプト",
+      "negativePromptAdd": "ネガティブプロンプト",
+      "noMatchingTriggers": "一致するトリガーがありません",
+      "openModelManager": "モデルマネージャーを開く",
+      "positivePrompt": "ポジティブプロンプト",
+      "promptHistory": "プロンプトヒストリー",
+      "resetToDefault": "デフォルトにリセット",
+      "savePresetAction": "保存",
+      "sectionMenu": {
+        "expandAll": "すべてを展開"
+      },
+      "systemPrompts": {
+        "new": "新規",
+        "name": "名前",
+        "shared": "共有",
+        "duplicate": "複製"
+      },
+      "promptTemplates": {
+        "editTemplate": "テンプレートを編集",
+        "sharedTemplates": "テンプレートを共有",
+        "noMatches": "一致するテンプレートがありません",
+        "clear": "クリア",
+        "name": "名前",
+        "deleteTitle": "テンプレートを削除",
+        "preview": "プレビュー"
+      },
+      "referenceImageMenu": {
+        "crop": "クロップ"
+      },
+      "scheduler": "スケジューラ",
+      "selectModel": "モデルを選択してください",
+      "selectTextLlm": "LLMを選択...",
+      "selectVisionModel": "画像認識モデルを選択...",
+      "size": "サイズ",
+      "steps": "ステップ",
+      "strength": "強度",
+      "styleVariantPreciseDesc": "被写体の影響を排除し、正確な視覚スタイルを適用します。",
+      "styleVariantStandardDesc": "レイアウトを考慮せずに視覚スタイル（色、テクスチャ）を適用します。以前は「スタイルのみ」と呼ばれていました。",
+      "styleVariantStrongDesc": "構成への影響をわずかに抑えて、強力なビジュアル スタイルを適用します。",
+      "upload": "アップロード",
+      "usePrompt": "プロンプトを使用",
+      "useSize": "サイズを使用",
+      "vae": "VAE",
+      "vaePrecision": "VAE精度",
+      "weight": "重み",
+      "width": "幅",
+      "pidOff": "オフ",
+      "providerOptions": {
+        "openaiQuality": "品質",
+        "openaiQualityOptions": {
+          "auto": "自動",
+          "high": "高",
+          "medium": "中",
+          "low": "低"
+        },
+        "openaiBackground": "背景",
+        "openaiBackgroundOptions": {
+          "auto": "自動",
+          "transparent": "透過",
+          "opaque": "不透明"
+        },
+        "openaiInputFidelity": "入力忠実度",
+        "openaiInputFidelityOptions": {
+          "low": "低",
+          "high": "高"
+        },
+        "geminiTemperature": "Temperature",
+        "geminiThinkingLevel": "思考レベル",
+        "geminiThinkingLevelOptions": {
+          "minimal": "ミニマル",
+          "high": "高"
+        },
+        "seedreamWatermark": "透かし",
+        "seedreamOptimizePrompt": "プロンプト最適化"
+      },
+      "refiner": "リファイナー",
+      "refinerModel": "リファイナーモデル",
+      "refinerNone": "なし",
+      "refinerSteps": "リファイナーステップ",
+      "refinerStart": "リファイナースタート",
+      "refinerPositiveAestheticScore": "ポジティブ美的スコア",
+      "refinerNegativeAestheticScore": "ネガティブ美的スコア",
+      "issueFixes": {
+        "clear": "クリア"
+      },
+      "switchSubjects": {
+        "clipEmbedModel": "クリップ埋め込み",
+        "clipSkip": "クリップスキップ",
+        "colorCompensation": "色補正",
+        "guidance": "ガイダンス",
+        "qwen3EncoderModel": "Qwen3 エンコーダー",
+        "t5EncoderModel": "T5エンコーダー",
+        "vae": "VAE",
+        "vaePrecision": "VAE精度"
+      }
+    },
+    "upscale": {
+      "concepts": "コンセプト",
+      "advanced": "高度",
+      "cfgScale": "CFGスケール",
+      "clipSkip": "クリップスキップ",
+      "creativity": "創造性",
+      "generation": "生成",
+      "inputSize": "インプット",
+      "negativePrompt": "ネガティブプロンプト",
+      "negativePromptAdd": "ネガティブプロンプト",
+      "positivePrompt": "ポジティブプロンプト",
+      "presets": {
+        "artistic": "芸術的",
+        "balanced": "バランス",
+        "conservative": "保守的",
+        "creative": "クリエイティブ"
+      },
+      "prompts": "プロンプト",
+      "scale": "スケール",
+      "mode": "モード",
+      "scheduler": "スケジューラ",
+      "seed": "シード",
+      "shared": "共有",
+      "steps": "ステップ",
+      "structure": "構造",
+      "clipEmbed": "クリップ埋め込み",
+      "t5Encoder": "T5エンコーダー",
+      "qwen3Encoder": "Qwen3 エンコーダー",
+      "tileOverlap": "タイルオーバーラップ",
+      "tileSize": "タイルサイズ",
+      "upscale": "アップスケール",
+      "vae": "VAE",
+      "vaePrecision": "VAE精度"
+    },
+    "preview": {
+      "commands": {
+        "nextComparisonMode": "次の比較モード",
+        "swapComparisonImages": "比較画像を交換"
+      },
+      "details": "詳細",
+      "fields": {
+        "cfgScale": "CFGスケール",
+        "clipSkip": "クリップスキップ",
+        "guidance": "ガイダンス",
+        "model": "モデル",
+        "negativePrompt": "ネガティブプロンプト",
+        "prompt": "プロンプト",
+        "scheduler": "スケジューラ",
+        "seed": "シード",
+        "size": "サイズ",
+        "steps": "ステップ"
+      },
+      "graph": "グラフ",
+      "exitCompare": "比較を終了する",
+      "imageCount_other": "{{count}} の画像",
+      "loadingMetadata": "メタデータをロード中...",
+      "metadata": "メタデータ",
+      "slider": "スライダー",
+      "hover": "ホバー",
+      "workflow": "ワークフロー",
+      "selectForCompare": "比較対象として選択",
+      "imageActions": "その他のアクション",
+      "metadataLabels": {
+        "app_version": "作成:",
+        "generation_mode": "生成モード",
+        "cfg_rescale_multiplier": "CFGリスケール倍率",
+        "color_compensation": "色補正",
+        "strength": "ノイズ強度",
+        "refiner_steps": "リファイナーステップ",
+        "refiner_start": "リファイナースタート",
+        "image_size": "画像サイズ",
+        "gemini_thinking_level": "Gemini 思考レベル",
+        "openai_quality": "OpenAI 品質",
+        "openai_background": "OpenAI 背景",
+        "openai_input_fidelity": "OpenAI 入力忠実度",
+        "seedream_watermark": "Seedream 透かし",
+        "seedream_optimize_prompt": "Seedream プロンプト最適化",
+        "duration": "間隔",
+        "resolution": "解像度",
+        "aspect_ratio": "縦横比",
+        "vae": "VAE",
+        "refiner_model": "リファイナーモデル",
+        "t5_encoder": "T5エンコーダー",
+        "qwen3_encoder": "Qwen3 エンコーダー",
+        "qwen3_source": "Qwen3 ソース",
+        "loras": "LoRA",
+        "canvas_layers": "キャンバス・レイヤー"
+      }
+    },
+    "queue": {
+      "batch": "バッチ",
+      "cancelAllExceptCurrent": "現在のアイテム以外すべてキャンセル",
+      "cancelBatch": "バッチをキャンセル",
+      "cache": {
+        "clear": "クリア",
+        "clearModels": "モデルキャッシュを消去",
+        "disable": "無効",
+        "enable": "有効",
+        "loading": "ロード中...",
+        "models": "モデル"
+      },
+      "cancelCurrentItem": "現在のアイテムをキャンセル",
+      "detailViews": {
+        "error": "エラー",
+        "graph": "グラフ",
+        "item": "項目",
+        "workflow": "ワークフロー"
+      },
+      "invocationCache": {
+        "clearDone": "呼び出しキャッシュをクリアしました",
+        "disableDone": "呼び出しキャッシュが無効",
+        "enableDone": "呼び出しキャッシュが有効",
+        "off": "オフ"
+      },
+      "modelCache": {
+        "cleared": "モデルキャッシュを消去しました"
+      },
+      "openQueue": "キューを開く",
+      "pauseProcessor": "処理を一時停止",
+      "processorPaused": "処理が一時停止されました",
+      "processorResumed": "処理が再開されました",
+      "queueCleared": "キューがクリアされました",
+      "resumeProcessor": "処理を再開"
+    },
+    "autosaveStatus": {
+      "error": "失敗"
+    },
+    "canvas": {
+      "commands": {
+        "newRasterLayer": "新規ラスターレイヤー",
+        "invertSelection": "選択範囲を反転",
+        "mergeDown": "下のレイヤーと結合",
+        "selectAll": "全選択",
+        "zoomTo100": "100%にズーム",
+        "zoomTo200": "200%にズーム",
+        "zoomTo400": "400%にズーム",
+        "zoomTo800": "800%にズーム"
+      },
+      "contextMenu": {
+        "newControlLayer": "新規コントロールレイヤー",
+        "newGlobalReferenceImage": "新規全域参照画像",
+        "newRasterLayer": "新規ラスターレイヤー",
+        "newRegionalReferenceImage": "新規領域参照画像",
+        "saveCanvasToGallery": "キャンバスをギャラリーに保存",
+        "saveToGallery": "ギャラリーに保存",
+        "saved": "ギャラリーに保存しました"
+      },
+      "controls": {
+        "redo": "やり直し",
+        "undo": "取り消し"
+      },
+      "import": {
+        "control": "コントロールレイヤー",
+        "inpaintMask": "インペイントマスク",
+        "raster": "ラスターレイヤー",
+        "regionalGuidance": "領域ガイダンス",
+        "regionalReference": "領域参照画像"
+      },
+      "settings": {
+        "clearCaches": "キャッシュをクリア",
+        "invertBrushScroll": "ブラシサイズ調整のスクロール方向を反転",
+        "logDebugInfo": "デバッグ情報をログに記録する",
+        "outputOnlyMaskedRegions": "生成された領域のみを出力する",
+        "sections": {
+          "behavior": "挙動",
+          "debug": "デバッグ",
+          "display": "表示",
+          "grid": "グリッド"
+        },
+        "showProgressOnCanvas": "キャンバスに進捗状況を表示",
+        "snapToGrid": "グリッドにスナップ"
+      },
+      "staging": {
+        "autoSwitchOff": "オフ",
+        "autoSwitchProgress": "進行中",
+        "generating": "生成中",
+        "saveToGallery": "ギャラリーに保存",
+        "saved": "ギャラリーに保存しました"
+      },
+      "toolOptions": {
+        "eraseSelection": "消去",
+        "gradientLinear": "線形",
+        "gradientRadial": "円形",
+        "lassoFreehand": "フリーハンド",
+        "lassoPolygon": "多角形",
+        "opacity": "透明度",
+        "selectAll": "全選択",
+        "selectionActions": "アクション",
+        "selectionAdd": "追加",
+        "selectionIntersect": "交差",
+        "selectionReplace": "置換する",
+        "shapeFreehand": "フリーハンド",
+        "shapePolygon": "多角形",
+        "shapeRect": "矩形",
+        "textAlignCenter": "中央揃え",
+        "textAlignLeft": "左揃え",
+        "textAlignRight": "右揃え",
+        "textFontDefaultPreset": "デフォルト",
+        "textFontStyleItalic": "斜体",
+        "textWeight": "重み"
+      },
+      "tools": {
+        "brush": "ブラシ",
+        "colorPicker": "スポイト",
+        "eraser": "消しゴム",
+        "gradient": "グラデーション",
+        "move": "移動",
+        "sam": "オブジェクトを選択",
+        "text": "テキスト",
+        "transform": "変形",
+        "view": "パン"
+      },
+      "controlView": {
+        "overlay": "オーバーレイ"
+      }
+    },
+    "workflow": {
+      "about": "Invoke について",
+      "addNode": "ノードを追加",
+      "addNodeDialog": {
+        "collapseAll": "すべて畳む",
+        "currentImageTitle": "現在の画像",
+        "expandAll": "すべてを展開",
+        "loading": "ノードを読み込み中...",
+        "notesTitle": "ノート",
+        "search": "ノードを検索",
+        "searchPlaceholder": "ノードを検索"
+      },
+      "author": "作者",
+      "contact": "問い合わせ先",
+      "description": "概要",
+      "details": "詳細",
+      "detailsWithEllipsis": "詳細",
+      "formBuilder": {
+        "addOption": "オプションを追加",
+        "control": "コントロール",
+        "controlDropdown": "ドロップダウン",
+        "controlNumberInput": "インプット",
+        "controlSlider": "スライダー",
+        "controlTextInput": "インプット",
+        "maximum": "最大",
+        "minimum": "最小",
+        "optionLabelPlaceholder": "ラベル",
+        "optionValuePlaceholder": "値",
+        "step": "ステップ",
+        "elements": {
+          "divider": "区切り線",
+          "heading": "見出し",
+          "nodeField": "ノードフィールド",
+          "text": "テキスト"
+        },
+        "headingPlaceholder": "見出し",
+        "remove": "フォームから削除",
+        "textPlaceholder": "テキスト"
+      },
+      "generating": "生成中",
+      "inspectorTabs": {
+        "data": "データ",
+        "details": "詳細",
+        "outputs": "アウトプット",
+        "template": "テンプレート"
+      },
+      "library": "ワークフローライブラリ",
+      "libraryWithEllipsis": "ワークフローライブラリ",
+      "newWorkflow": "新しいワークフロー",
+      "nodeData": "ノードデータ",
+      "nodeTemplate": "ノードテンプレート",
+      "notes": "ノート",
+      "runStatus": {
+        "completed": "完了",
+        "failed": "失敗"
+      },
+      "status": "ステータス",
+      "tags": "タグ",
+      "toolbar": {
+        "fitView": "ビューをフィット",
+        "nodeOpacity": "ノードの不透明度",
+        "redo": "やり直し",
+        "zoomIn": "ズームイン",
+        "zoomOut": "ズームアウト",
+        "undo": "取り消し"
+      },
+      "type": "タイプ",
+      "version": "バージョン"
+    },
+    "layers": {
+      "actions": {
+        "addControlLayer": "コントロールレイヤー",
+        "addInpaintMask": "インペイントマスク",
+        "addRasterLayer": "ラスターレイヤー",
+        "addRegionalGuidance": "領域ガイダンス",
+        "addRegionalReferenceImage": "領域参照画像",
+        "blendMode": "合成モード",
+        "bookmarkForQuickSwitch": "クイックスイッチのブックマーク",
+        "delete": "レイヤーを削除",
+        "mergeDown": "下のレイヤーと結合",
+        "moveBackward": "背面へ移動",
+        "moveForward": "前面へ移動",
+        "moveToBack": "最背面へ移動",
+        "moveToFront": "最前面へ移動",
+        "opacity": "透明度",
+        "runWorkflow": "ワークフローを使う",
+        "selectObject": "オブジェクトを選択",
+        "transform": "変形"
+      },
+      "control": {
+        "apply": "適用",
+        "applyFilter": "フィルターを適用",
+        "cancel": "キャンセル",
+        "filter": "フィルター",
+        "filterParams": {
+          "amount": "量",
+          "blur_type": "ぼかしタイプ",
+          "channel": "チャンネル",
+          "coarse": "粗く",
+          "distance_threshold": "距離閾値",
+          "draw_body": "体を描く",
+          "draw_face": "顔を描く",
+          "draw_hands": "手を描く",
+          "high_threshold": "高閾値",
+          "low_threshold": "低閾値",
+          "max_faces": "最大顔数",
+          "min_confidence": "最小信頼度",
+          "model": "img2imgモデル",
+          "model_size": "モデルサイズ",
+          "quantize_edges": "エッジを量子化する",
+          "scale_factor": "スケール係数",
+          "scale": "スケール",
+          "score_threshold": "スコア閾値",
+          "scribble": "落書き",
+          "tile_size": "タイルサイズ",
+          "noise_type": "ノイズの種類",
+          "radius": "半径",
+          "size": "サイズ",
+          "value": "量"
+        },
+        "filterOptions": {
+          "blur_type": {
+            "box": "ボックス",
+            "gaussian": "ガウス"
+          },
+          "channel": {
+            "alpha": "アルファ（RGBA）",
+            "black": "黒（CMYK）",
+            "blue": "青（RGBA）",
+            "cb": "Cb（YCbCr）",
+            "cr": "Cr（YCbCr）",
+            "cyan": "シアン（CMYK）",
+            "green": "緑（RGBA）",
+            "hue": "色相（HSV）",
+            "lab_a": "A（ラボ）",
+            "lab_b": "B（ラボ）",
+            "luminosity": "明度（LAB）",
+            "magenta": "マゼンタ（CMYK）",
+            "red": "赤（RGBA）",
+            "saturation": "彩度（HSV）",
+            "value": "値（HSV）",
+            "y": "Y（YCbCr）",
+            "yellow": "黄色（CMYK）"
+          },
+          "model_size": {
+            "base": "ベース",
+            "large": "ラージ",
+            "small": "スモール",
+            "small_v2": "スモールv2"
+          },
+          "noise_type": {
+            "gaussian": "ガウス",
+            "salt_and_pepper": "インパルス"
+          }
+        },
+        "filters": {
+          "adjust_image": "色調補正",
+          "color_map": "カラーマップ",
+          "content_shuffle": "コンテンツシャッフル",
+          "depth_anything_depth_estimation": "深度抽出（Depth Anything）",
+          "normal_map": "ノーマルマップ推定",
+          "scribble_edge_detection": "落書き"
+        },
+        "kinds": {
+          "control_lora": "コントロールLoRA",
+          "controlnet": "コントロールネット",
+          "t2i_adapter": "T2I アダプター"
+        },
+        "model": "モデル",
+        "validation": {
+          "flux_fill_control_lora": "コントロールLoRAはFLUX Fillと互換性がありません"
+        },
+        "weight": "重み",
+        "families": {
+          "normal": "ノーマルマップ推定",
+          "scribble": "落書き",
+          "color": "カラーマップ",
+          "shuffle": "コンテンツシャッフル"
+        },
+        "modelAction": {
+          "reset": "リセット"
+        },
+        "priorityModes": {
+          "more_prompt": "プロンプト",
+          "balanced": "バランス",
+          "more_control": "コントロール"
+        },
+        "rows": {
+          "image": "画像",
+          "type": "タイプ",
+          "steps": "ステップ"
+        },
+        "source": {
+          "upload": "アップロード",
+          "replace": "置換する"
+        },
+        "typeHint": {
+          "models_other": "{{count}}個のモデル"
+        },
+        "typeNouns": {
+          "color": "カラー"
+        },
+        "types": {
+          "color": "カラー"
+        }
+      },
+      "rasterFilter": {
+        "categories": {
+          "upscale": "アップスケール"
+        },
+        "cancel": "キャンセル",
+        "copy": "コピー",
+        "preview": "プレビュー",
+        "process": "処理",
+        "replace": "置換する",
+        "title": "フィルター"
+      },
+      "selectObject": {
+        "exclude": "除外",
+        "include": "含む",
+        "model": "モデル",
+        "prompt": "プロンプト",
+        "promptMode": "プロンプト",
+        "saveAs": "保存",
+        "saveAs_control": "コントロールレイヤー",
+        "saveAs_inpaint_mask": "インペイントマスク",
+        "saveAs_raster": "ラスターレイヤー",
+        "saveAs_regional_guidance": "領域ガイダンス",
+        "title": "オブジェクトを選択"
+      },
+      "runWorkflow": {
+        "cancel": "キャンセル",
+        "gallery": "ギャラリー",
+        "replace": "レイヤーの置き換え"
+      },
+      "addLayer": "レイヤーを追加",
+      "adjustments": {
+        "amount": "量",
+        "brightness": "輝度",
+        "channel": "チャンネル",
+        "channels": {
+          "r": "R",
+          "g": "G",
+          "b": "B"
+        },
+        "contrast": "コントラスト",
+        "curves": "カーブ",
+        "hue": "色相",
+        "noiseAmount": "量",
+        "noiseDistributions": {
+          "gaussian": "ガウス"
+        },
+        "noiseGrains": {
+          "color": "カラー"
+        },
+        "noiseSize": "サイズ",
+        "saturation": "彩度",
+        "size": "サイズ"
+      },
+      "blendModes": {
+        "color": "カラー",
+        "color-burn": "焼き込みカラー",
+        "color-dodge": "覆い焼きカラー",
+        "darken": "比較(暗)",
+        "difference": "差の絶対値",
+        "hard-light": "ハードライト",
+        "hue": "色相",
+        "lighten": "比較(明)",
+        "luminosity": "輝度",
+        "multiply": "乗算",
+        "normal": "通常",
+        "overlay": "オーバーレイ",
+        "saturation": "彩度",
+        "screen": "スクリーン",
+        "soft-light": "ソフトライト"
+      },
+      "groupActions": {
+        "mergeVisible": "可視を統合した新レイヤー"
+      },
+      "groups": {
+        "control": "コントロールレイヤー",
+        "inpaint_mask": "インペイントマスク",
+        "raster": "ラスターレイヤー",
+        "regional_guidance": "領域ガイダンス"
+      },
+      "maskFill": {
+        "color": "描画色",
+        "denoiseLimit": "ノイズ除去制限",
+        "invert": "マスクを反転",
+        "style": "表示スタイル",
+        "styles": {
+          "crosshatch": "クロスハッチ",
+          "grid": "グリッド",
+          "horizontal": "水平",
+          "solid": "ソリッド",
+          "vertical": "垂直"
+        }
+      },
+      "menuGroups": {
+        "layers": "レイヤー",
+        "regional": "領域"
+      },
+      "menu": {
+        "booleanOperations": "ブール演算"
+      },
+      "labels": {
+        "none": "なし",
+        "red": "R",
+        "green": "G",
+        "blue": "B"
+      },
+      "regionalGuidance": {
+        "addNegativePrompt": "ネガティブプロンプトを追加",
+        "layoutKinds": {
+          "text": "テキスト"
+        },
+        "methods": {
+          "style_precise": "スタイル（正確）",
+          "style_strong": "スタイル（強力）"
+        },
+        "model": "モデル",
+        "negativePrompt": "ネガティブプロンプト",
+        "negativePromptAdd": "ネガティブプロンプト",
+        "positivePrompt": "ポジティブプロンプト",
+        "referenceImage": "参照画像",
+        "removeNegativePrompt": "ネガティブプロンプトを削除",
+        "selectModel": "モデルを選択してください",
+        "weight": "重み"
+      },
+      "types": {
+        "control": "コントロール",
+        "image": "画像",
+        "gradient": "グラデーション",
+        "text": "テキスト"
+      },
+      "vector": {
+        "fillColor": "描画色",
+        "edit": "編集",
+        "apply": "適用",
+        "cancel": "キャンセル",
+        "reset": "リセット",
+        "undo": "取り消し",
+        "redo": "やり直し",
+        "delete": "削除",
+        "discard": "破棄"
+      },
+      "colorPane": {
+        "background": "サブカラー",
+        "channels": {
+          "blue": "B",
+          "brightness": "輝度",
+          "green": "G",
+          "hue": "色相",
+          "red": "R",
+          "saturation": "彩度"
+        },
+        "foreground": "メインカラー"
+      },
+      "historyPane": {
+        "start": "開始",
+        "clear": "ヒストリーをクリア",
+        "pointCanvas": "キャンバス"
+      },
+      "modifiers": {
+        "disable": "無効",
+        "enable": "有効",
+        "denoise": "ノイズ除去制限"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "ボードをアーカイブ",
+      "deleteBoard": "ボードの削除",
+      "deleteConfirmLabel": "削除",
+      "deleteSelection": "選択中のものを削除",
+      "downloadReady": "ダウンロード準備完了",
+      "downloadSelection": "選択中のものをダウンロード",
+      "imageCount_other": "{{count}} の画像",
+      "imageSize": "画像のサイズ",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "ワークフロー読み込み"
+        },
+        "download": {
+          "success": "ダウンロード準備完了"
+        },
+        "recall": {
+          "fields": {
+            "loras": "コンセプト",
+            "model": "モデル",
+            "prompts": "プロンプト",
+            "seed": "シード",
+            "size": "サイズ",
+            "steps": "ステップ"
+          },
+          "verbs": {
+            "clipSkip": "CLIPスキップを使用する",
+            "dimensions": "サイズを使用",
+            "prompts": "プロンプトを使用",
+            "remix": "画像をリミックス",
+            "seed": "シード値を使用"
+          }
+        },
+        "upscale": {
+          "label": "アップスケール",
+          "sendTo": "アップスケーラーに転送"
+        }
+      },
+      "picker": {
+        "boardsLabel": "ボード",
+        "replaceMedia": "置換する",
+        "upload": "アップロード"
+      },
+      "preparingDownload": "ダウンロード準備中",
+      "missingFile": {
+        "remove": "画像を削除"
+      },
+      "settings": "ギャラリーの設定",
+      "settingsGridSize": "グリッド",
+      "mediaFilterAll": "両方",
+      "statusChipUnknown": "ギャラリー",
+      "thumbnailFitAspect": "縦横比",
+      "unarchiveBoard": "アーカイブされていないボード",
+      "uncategorized": "未分類",
+      "inProgress": "進行中",
+      "destinationDefault": "デフォルト",
+      "itemMenu": {
+        "copyToClipboard": "クリップボードにコピー",
+        "deleteImage": "画像を削除",
+        "downloadImage": "画像をダウンロード",
+        "openInNewTab": "新しいタブで開く",
+        "useAsReferenceImage": "参照画像として使う"
+      }
+    },
+    "serverStatus": {
+      "connected": "サーバーに接続されました"
+    },
+    "video": {
+      "aspectRatio": "縦横比",
+      "mainModel": "モデル",
+      "seed": "シード",
+      "steps": "ステップ",
+      "trimEndShort": "終了",
+      "trimStartShort": "開始",
+      "uploadImageReference": "画像をアップロード",
+      "clearStaleMedia": "クリア",
+      "concepts": "コンセプト"
+    },
+    "diagnostics": {
+      "details": "詳細"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "アクティブ",
+    "clearTags": "クリア",
+    "layoutGrid": "グリッド",
+    "delete": "削除",
+    "deleteConfirmTitle": "ワークフローを削除",
+    "duplicate": "複製",
+    "preview": {
+      "action": "プレビュー",
+      "actionHint": "プレビュー",
+      "downloadJson": "ワークフローのJSONをダウンロード",
+      "emptyValue": "空",
+      "findNone": "一致したものがありません",
+      "graph": "グラフ",
+      "inputs": "インプット",
+      "kindShared": "共有",
+      "kindTemplate": "テンプレート",
+      "unknownNodeMarker": "不明なノード型",
+      "valueOff": "オフ",
+      "valueOn": "オン",
+      "zoomIn": "ズームイン",
+      "zoomOut": "ズームアウト",
+      "nodes": "ノード"
+    },
+    "loading": "ワークフローをロード中...",
+    "newWorkflow": "新しいワークフロー",
+    "copyChoice": {
+      "copy": "コピー"
+    },
+    "private": "プライベート",
+    "public": "パブリック",
+    "requirementInstalled": "インストール済み",
+    "requirementInstalling": "インストール中",
+    "retryDiscard": "破棄する",
+    "saveToLibraryConfirm": "保存",
+    "saved": "ワークフローが保存されました",
+    "sortNewestFirst": "最新から",
+    "sortOldestFirst": "最古から",
+    "tags": "タグ",
+    "title": "ワークフロー",
+    "workflowName": "ワークフロー名",
+    "sortName": "名前",
+    "thumbnailFitCover": "満たす",
+    "factCreated": "作成済",
+    "factUpdated": "更新済",
+    "projectCopiesNone": "なし",
+    "sortDirectionGroup": "順序"
+  },
+  "settingsDialog": {
+    "clearSearch": "検索をクリア",
+    "groups": {
+      "system": "システム"
+    },
+    "fields": {
+      "clusterStrengthAuto": "自動"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "削除"
+    },
+    "operation": {
+      "failed": "失敗"
+    },
+    "list": {
+      "selectAll": "全選択",
+      "delete": "削除"
+    }
+  },
+  "whatsNew": {
+    "readReleaseNotes": "リリースノートを読む",
+    "readTheDocs": "ドキュメントを読む",
+    "whatsNewInInvoke": "Invokeの新機能"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "pan": "パン",
+        "apply": "変形を適用",
+        "scaleCenter": "中央から変形",
+        "undo": "取り消し",
+        "nextImage": "次の画像",
+        "selectAll": "全選択",
+        "addNode": "ノードを追加",
+        "swapImages": "画像を入れ替える",
+        "invoke": "生成"
+      }
+    }
+  }
+}

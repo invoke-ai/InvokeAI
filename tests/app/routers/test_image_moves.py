@@ -122,7 +122,6 @@ def _create_user(invoker: Invoker, email: str, is_admin: bool) -> None:
     invoker.services.users.create(
         UserCreateRequest(
             email=email,
-            display_name=email,
             password="TestPass123",
             is_admin=is_admin,
         )

@@ -1,6 +1,6 @@
 # Invoke AI Documentation
 
-The docs site at [v7.invoke.ai](https://v7.invoke.ai), built with Astro Starlight. Paths below are relative to `docs/`.
+The docs site at [invoke.ai](https://invoke.ai), built with Astro Starlight. Paths below are relative to `docs/`.
 
 Contributor guide: [Documentation](src/content/docs/development/Documentation/index.mdx) (dev server, adding pages, builds, tests).
 

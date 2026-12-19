@@ -1,1 +1,417 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "返回"
+    },
+    "groups": {
+      "models": "模型",
+      "queue": "佇列",
+      "settings": "設定",
+      "workflows": "工作流程"
+    },
+    "providers": {
+      "models": "模型",
+      "uncategorized": "未分類",
+      "workflow": "工作流程",
+      "workflows": "工作流程"
+    },
+    "queueStatuses": {
+      "canceled": "已取消",
+      "completed": "已完成",
+      "failed": "已失敗"
+    },
+    "settings": {
+      "sections": {
+        "developer": "開發者",
+        "hotkeys": "快捷鍵",
+        "queue": "佇列",
+        "workflow": "工作流程"
+      },
+      "values": {
+        "language": "語言"
+      }
+    }
+  },
+  "common": {
+    "cancel": "取消",
+    "canceled": "已取消",
+    "searchOptions": "搜尋",
+    "copy": "複製",
+    "delete": "刪除",
+    "edit": "編輯",
+    "error": "錯誤",
+    "failed": "已失敗",
+    "item": "項目",
+    "managerQueue": {
+      "name": "名稱"
+    },
+    "name": "名稱",
+    "none": "無",
+    "reset": "重置",
+    "seed": "種子",
+    "settings": "設定",
+    "status": {
+      "canceled": "已取消",
+      "completed": "已完成",
+      "failed": "已失敗"
+    },
+    "loading": "載入中",
+    "seedMode": {
+      "random": "隨機"
+    }
+  },
+  "notifications": {
+    "kind": {
+      "error": "錯誤",
+      "info": "資訊"
+    }
+  },
+  "topbar": {
+    "invoke": {
+      "unableToQueue": "無法排隊"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "工作流程",
+        "edit": "編輯"
+      }
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "名稱"
+    }
+  },
+  "graphPreview": {
+    "model": "模型",
+    "seed": "種子",
+    "seedRandomValue": "隨機",
+    "steps": "步數"
+  },
+  "hotkeys": {
+    "categories": {
+      "queue": "佇列",
+      "workflows": "工作流程"
+    },
+    "title": "快捷鍵"
+  },
+  "hints": {
+    "height": {
+      "heading": "高度"
+    },
+    "model": {
+      "heading": "模型"
+    },
+    "seed": {
+      "heading": "種子"
+    },
+    "steps": {
+      "heading": "步數"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "width": {
+      "heading": "寬度"
+    }
+  },
+  "models": {
+    "allModels": "全部模型",
+    "convert": "轉換",
+    "defaultFields": {
+      "height": "高度",
+      "steps": "步數",
+      "vae": "VAE",
+      "width": "寬度"
+    },
+    "description": "描述",
+    "format": "格式",
+    "install": "安裝",
+    "installed": "已安裝",
+    "externalModes": {
+      "txt2img": "文字轉圖片",
+      "img2img": "圖片轉圖片"
+    },
+    "scopeModels": "模型",
+    "sort": {
+      "format": "格式",
+      "name": "名稱",
+      "type": "類型"
+    },
+    "title": "模型",
+    "type": "類型",
+    "variant": "變體"
+  },
+  "nodes": {
+    "batch": "批量",
+    "input": "輸入",
+    "install": "安裝",
+    "installed": "已安裝",
+    "executionCompleted": "已完成",
+    "executionFailed": "已失敗",
+    "recordListLoading": "載入中…",
+    "generatorLoading": "載入中…",
+    "generatorSeed": "種子",
+    "generatorInput": "輸入",
+    "sort": {
+      "name": "名稱"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "已中斷連線"
+    },
+    "help": {
+      "community": "社群",
+      "discord": "Discord",
+      "github": "GitHub"
+    },
+    "sections": {
+      "models": "模型"
+    }
+  },
+  "settings": {
+    "title": "設定",
+    "language": "語言",
+    "tabs": {
+      "about": "關於",
+      "developer": "開發者",
+      "hotkeys": "快捷鍵",
+      "queue": "佇列",
+      "workflow": "工作流程"
+    },
+    "about": {
+      "github": "GitHub",
+      "discord": "Discord"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "已完成",
+        "error": "已失敗"
+      }
+    },
+    "catalog": {
+      "language": {
+        "label": "語言"
+      },
+      "options": {
+        "info": "資訊",
+        "error": "錯誤"
+      },
+      "sections": {
+        "workflow": "工作流程",
+        "queue": "佇列",
+        "developer": "開發者",
+        "about": "關於"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "設定",
+        "input": "輸入"
+      },
+      "rows": {
+        "mode": "模式"
+      }
+    },
+    "labels": {
+      "queue": "佇列",
+      "workflow": "工作流程"
+    },
+    "generate": {
+      "activeStepsShort": "步數",
+      "advanced": "進階",
+      "compositing": "合成",
+      "dynamicPrompts": {
+        "wildcardName": "名稱",
+        "mode": "模式"
+      },
+      "height": "高度",
+      "ideogram4Steps": "步數",
+      "dypePresetManual": "手動",
+      "mode": "模式",
+      "modeEdit": "編輯",
+      "model": "模型",
+      "systemPrompts": {
+        "name": "名稱"
+      },
+      "promptTemplates": {
+        "name": "名稱"
+      },
+      "steps": "步數",
+      "strength": "強度",
+      "upload": "上傳",
+      "vae": "VAE",
+      "width": "寬度",
+      "refiner": "精煉器",
+      "refinerNone": "無",
+      "switchSubjects": {
+        "vae": "VAE"
+      }
+    },
+    "upscale": {
+      "advanced": "進階",
+      "inputSize": "輸入",
+      "mode": "模式",
+      "seed": "種子",
+      "steps": "步數",
+      "vae": "VAE"
+    },
+    "preview": {
+      "fields": {
+        "model": "模型",
+        "seed": "種子",
+        "steps": "步數"
+      },
+      "metadata": "元數據",
+      "workflow": "工作流程",
+      "metadataLabels": {
+        "vae": "VAE"
+      }
+    },
+    "queue": {
+      "batch": "批量",
+      "cache": {
+        "loading": "載入中…",
+        "models": "模型"
+      },
+      "detailViews": {
+        "error": "錯誤",
+        "item": "項目",
+        "workflow": "工作流程"
+      }
+    },
+    "autosaveStatus": {
+      "error": "已失敗"
+    },
+    "canvas": {
+      "tools": {
+        "move": "移動"
+      }
+    },
+    "workflow": {
+      "about": "關於",
+      "addNodeDialog": {
+        "notesTitle": "註釋"
+      },
+      "author": "作者",
+      "description": "描述",
+      "formBuilder": {
+        "control": "控制",
+        "controlNumberInput": "輸入",
+        "controlTextInput": "輸入"
+      },
+      "notes": "註釋",
+      "runStatus": {
+        "completed": "已完成",
+        "failed": "已失敗"
+      },
+      "tags": "標籤",
+      "type": "類型",
+      "version": "版本"
+    },
+    "layers": {
+      "control": {
+        "cancel": "取消",
+        "kinds": {
+          "controlnet": "ControlNet"
+        },
+        "model": "模型",
+        "modelAction": {
+          "reset": "重置"
+        },
+        "priorityModes": {
+          "more_control": "控制"
+        },
+        "rows": {
+          "type": "類型",
+          "steps": "步數"
+        },
+        "source": {
+          "upload": "上傳"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "取消",
+        "copy": "複製"
+      },
+      "selectObject": {
+        "model": "模型"
+      },
+      "runWorkflow": {
+        "cancel": "取消"
+      },
+      "labels": {
+        "none": "無"
+      },
+      "regionalGuidance": {
+        "model": "模型"
+      },
+      "types": {
+        "control": "控制"
+      },
+      "vector": {
+        "edit": "編輯",
+        "cancel": "取消",
+        "reset": "重置",
+        "delete": "刪除"
+      }
+    },
+    "gallery": {
+      "deleteConfirmLabel": "刪除",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "model": "模型",
+            "seed": "種子",
+            "steps": "步數"
+          }
+        }
+      },
+      "picker": {
+        "upload": "上傳"
+      },
+      "uncategorized": "未分類"
+    },
+    "video": {
+      "mainModel": "模型",
+      "seed": "種子",
+      "steps": "步數",
+      "uploadImageReference": "上傳圖片"
+    }
+  },
+  "workflowLibrary": {
+    "delete": "刪除",
+    "copyChoice": {
+      "copy": "複製"
+    },
+    "requirementInstalled": "已安裝",
+    "tags": "標籤",
+    "title": "工作流程",
+    "sortName": "名稱",
+    "projectCopiesNone": "無"
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "刪除"
+    },
+    "operation": {
+      "failed": "已失敗"
+    },
+    "list": {
+      "delete": "刪除"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "下一張圖片"
+      }
+    }
+  }
+}

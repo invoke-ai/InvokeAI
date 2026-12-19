@@ -121,8 +121,12 @@ const IMAGE_RECALL_CONTRACT = {
   // Sampling. Recall restores CFG rescale and seamless tiling on every family; the fixtures carry their defaults where
   // the panel hides them.
   // Ideogram records effective sampling in these shared fields and keeps its overrides in separate fields below.
+  // MiniMax-H3-Image records its fixed six steps whatever the panel held.
   steps: {
-    expected: (written, tuned) => (tuned.model?.base === 'ideogram-4' ? { steps: Number(written.steps) } : {}),
+    expected: (written, tuned) =>
+      tuned.model?.base === 'ideogram-4' || tuned.model?.base === 'minimax-h3-image'
+        ? { steps: Number(written.steps) }
+        : {},
     restores: ['steps'],
   },
   cfg_scale: {
@@ -175,6 +179,10 @@ const IMAGE_RECALL_CONTRACT = {
   qwen_image_qwen_vl_encoder: { restores: ['qwenVLEncoderModel'] },
   wan_t5_encoder_model: { restores: ['wanT5EncoderModel'] },
   mistral_source: { restores: ['componentSourceModel'], when: unlessMainModel('mistral_source') },
+  minimax_h3_image_component_source: {
+    restores: ['componentSourceModel'],
+    when: unlessMainModel('minimax_h3_image_component_source'),
+  },
   qwen3_source: { restores: ['componentSourceModel'], when: unlessMainModel('qwen3_source') },
   qwen_image_component_source: {
     restores: ['componentSourceModel'],
@@ -410,7 +418,9 @@ const isPolicyPinned = (model: GenerateModelConfig, setting: Setting): boolean =
   // FLUX.3 Klein samples without CFG; validation refuses any other scale.
   (setting === 'cfgScale' && model.base === 'flux3' && model.variant === 'flux3_klein') ||
   // A family without a scheduler choice records its fixed one.
-  (setting === 'scheduler' && !getGenerationUiPolicy(model).schedulerVisible);
+  (setting === 'scheduler' && !getGenerationUiPolicy(model).schedulerVisible) ||
+  // MiniMax-H3-Image's schedule is six steps and takes no CFG: its record carries the default steps and no CFG.
+  ((setting === 'steps' || setting === 'cfgScale') && getGenerationUiPolicy(model).samplingFixed);
 
 const BASELINE_MODEL: MainModelConfig = { base: 'sdxl', key: 'baseline-sdxl', name: 'Baseline SDXL', type: 'main' };
 const SD1_BASELINE_MODEL: MainModelConfig = {
@@ -764,12 +774,17 @@ describe('image recall contract', () => {
         continue;
       }
 
-      // Remix is Recall All without the settings only Recall All applies: the seed.
+      // Remix is Recall All without the settings only Recall All applies, the seed, and with the seed mode random: from a
+      // fixed panel, since the baseline's is random already.
       const allOnly = settingsUnder(testCase, 'all').filter(
         (setting) => !settingsUnder(testCase, 'remix').includes(setting)
       );
       const expectations: [ImageRecallKind, GenerateWidgetValues | null, GenerateWidgetValues][] = [
-        ['remix', recall(testCase, 'remix')?.values ?? null, { ...all, ...pick(baseline, allOnly) }],
+        [
+          'remix',
+          recall(testCase, 'remix', { currentValues: { ...baseline, seedMode: 'fixed' } })?.values ?? null,
+          { ...all, ...pick(baseline, allOnly), seedMode: 'random' },
+        ],
         [
           'prompts',
           recall(testCase, 'prompts')?.values ?? null,

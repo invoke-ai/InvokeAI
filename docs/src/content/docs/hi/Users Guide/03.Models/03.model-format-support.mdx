@@ -51,6 +51,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (सिर्फ़ 2.5) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
 
 - **int8** का मतलब ComfyUI के `int8_convrot` (`int8_tensorwise`) builds हैं; NVIDIA GPUs पर [int8 Compute](/configuration/optimization/int8-compute/)
   उन्हें int8 tensor cores पर चलाता है। **int4** का मतलब उनके packed 4-bit समकक्ष हैं, `convrot_w4a4` और
@@ -64,6 +65,13 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   अस्वीकार किए जाते हैं। Ideogram 4 उन torchao exports को अस्वीकार करता है जिन्हें वह पहचानता है; जिस export ने उन projections को भी quantize किया है जिनसे Ideogram 4
   पहचाना जाता है, वह Ideogram 4 के रूप में इंस्टॉल ही नहीं होता। ComfyUI के दूसरे low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   सपोर्टेड नहीं हैं; Krea-2, Qwen-Image और Wan 2.2 उन्हें इंस्टॉल के समय अस्वीकार करते हैं।
+- **int8 का memory उपयोग।** int8 weights memory में int8 ही रहते हैं, सिवाय norms, embeddings और उन layers के जिनकी
+  मॉडल को ज़्यादा precision में ज़रूरत होती है। MiniMax H3 को जिन layers की ज़्यादा precision में ज़रूरत होती है,
+  उन्हें वह लोड होते समय float32 में expand करता है, जो फ़ाइल में उनके आकार से चार गुना जगह लेता है। हर build में ये
+  video और audio के input projections और output heads हैं; pruned builds में AdaLN projections और output norm भी, और
+  full builds में timestep embedder भी। जिस फ़ाइल का `comfy_quant` marker किसी layer को int8 बताता है लेकिन उसका
+  weight किसी और type में रखा है, उसे मॉडल लोड होते समय अस्वीकार कर दिया जाता है, क्योंकि बचा हुआ int8 scale लगाने से
+  weight खराब हो जाएगा। मॉडल का कोई दूसरा build इस्तेमाल करें।
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
@@ -81,7 +89,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | CLIP-L / CLIP-G | SD, SDXL, FLUX.1, SD 3 | ✓ | ✓ | R | R | – | ✗ | FLUX.1 SDNQ pipeline के अंदर CLIP-L |
 | Qwen3 0.6B / 4B / 8B | Z-Image (4B), FLUX.2 Klein (4B, 8B), Anima (0.6B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Qwen3-VL 4B / 8B | Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 (8B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Qwen3-VL 32B (truncated) | MiniMax H3 | Diffusers फ़ोल्डर में | ✓ | L | ✓ | L | ✗ | ✗ |
+| Qwen3-VL 32B (truncated) | MiniMax H3, MiniMax-H3-Image | Diffusers फ़ोल्डर में | ✓ | L | ✓ | L | ✗ | ✗ |
 | Qwen3.5 4B | Anima 3.8B | ✗ | ✓ | R | – | R | ✗ | ✗ |
 | Qwen3.5 9B | MOSS-Image | Diffusers फ़ोल्डर में | ✓ | R | ✓ | R | ✗ | ✗ |
 | Qwen2.5-VL | Qwen-Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (सिर्फ़ text) | ✗ |
@@ -190,7 +198,7 @@ post-trained Qwen3-0.6B फ़ोल्डर अलग तरह से conditi
 | Wan (16 और 48 channels) | ✓ | ✓ | Wan 2.2; Wan 2.1 VAE Anima द्वारा भी |
 | Qwen-Image | ✓ | ✗ | Qwen-Image, Krea-2 |
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
-| CogView4, LTX-2, MiniMax H3 | – | bundled | model के अपने फ़ोल्डर से लिया जाता है |
+| CogView4, LTX-2, MiniMax H3, MiniMax-H3-Image | – | bundled | model के अपने फ़ोल्डर से लिया जाता है |
 
 Standalone single-file LTX-2 या MiniMax H3 VAE, वीडियो या audio, पहचाना नहीं जाता और Unknown रहता है।
 
@@ -249,7 +257,7 @@ starter models करते हैं, उसे किसी नाम की �
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya और Diffusers PEFT, LoKR सहित, और Qwen-Image के लिए LoHA, जहाँ family पेज पर बताया गया है) | Qwen-Image (single-file checkpoint: Fun और InstantX ControlNet Unions; InstantX Inpainting अस्वीकार किया जाता है), Anima (ControlNet-LLLite) | Krea-2 Control LoRA |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT और kohya, LoKR, LoHA और DoRA सहित, जैसा family पेज पर बताया गया है) | ✗ | |
 | FLUX.3 | ✓ (diffusers/PEFT, ComfyUI और ai-toolkit फ़ाइलें और Diffusers फ़ोल्डर, DoRA सहित, और diffusers या BFL module नामों के तहत LoKR और LoHA; LyCORIS के flattened `lycoris_…` नाम पहचाने नहीं जाते, और diffusers header वाले PEFT LoKr/LoHa adapters और distillation extracts अस्वीकार किए जाते हैं, जैसा family पेज पर बताया गया है) | ✗ | |
-| LTX-2, MiniMax H3 | ✓ (plain low-rank; LoKR, LoHA और DoRA अस्वीकार किए जाते हैं) | ✗ | |
+| LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (plain low-rank; LoKR, LoHA और DoRA अस्वीकार किए जाते हैं) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR और LoHA भी, DoRA अस्वीकार किया जाता है) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers और GGUF mains पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता) | ✗ | |

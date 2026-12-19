@@ -104,4 +104,6 @@ export const NO_DAMAGE: FrameDamage = { kind: 'none' };
 export interface LayerDamage {
   layerId: string;
   rect: Rect;
+  /** Places `rect` instead of the frame's matrix: a placement the layer just left. */
+  matrix?: Mat2d;
 }
