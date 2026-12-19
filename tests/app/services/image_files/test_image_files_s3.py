@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
 from PIL import Image
 
 from invokeai.app.services.image_files.image_files_common import (
@@ -61,6 +61,9 @@ class _FakeS3Client:
             "ContentLength": len(body),
             "ETag": f'"{hashlib.md5(body).hexdigest()}"',
         }
+
+    def head_bucket(self, Bucket: str) -> dict:
+        return {}
 
     def delete_object(self, Bucket: str, Key: str) -> dict:
         self.store.pop(Key, None)
@@ -666,3 +669,40 @@ def test_png_only_marker_lists_oversized_fields() -> None:
     assert storage.get_graph("big.png") == "small"
     fake.get_object = MagicMock(side_effect=AssertionError("absent fields must not download the image"))  # type: ignore[method-assign]
     assert storage.get_resolved_inputs("big.png") is None
+
+
+def test_start_checks_the_bucket() -> None:
+    storage, _ = _make_storage()
+    logger = MagicMock()
+    storage.start(SimpleNamespace(services=SimpleNamespace(logger=logger)))  # type: ignore[arg-type]
+    logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error,match",
+    [
+        (_client_error("404"), "does not exist"),
+        (_client_error("NoSuchBucket"), "does not exist"),
+        (_client_error("InternalError"), "InternalError"),
+        (EndpointConnectionError(endpoint_url="https://s3.example.com"), "Cannot reach"),
+        (NoCredentialsError(), "credentials"),
+    ],
+)
+def test_bucket_check_fails_startup_clearly(error: Exception, match: str) -> None:
+    client = MagicMock()
+    client.head_bucket.side_effect = error
+    storage = S3CompatibleImageFileStorage(bucket="test-bucket", client=client)
+
+    with pytest.raises(RuntimeError, match=match):
+        storage.check_bucket(MagicMock())
+
+
+def test_bucket_check_only_warns_when_head_is_refused() -> None:
+    client = MagicMock()
+    client.head_bucket.side_effect = _client_error("403")
+    storage = S3CompatibleImageFileStorage(bucket="test-bucket", client=client)
+    logger = MagicMock()
+
+    storage.check_bucket(logger)
+
+    logger.warning.assert_called_once()

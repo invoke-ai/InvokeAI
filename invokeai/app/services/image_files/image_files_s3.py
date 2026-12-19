@@ -177,9 +177,32 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         return f"{prefix}{filename}"
 
     def start(self, invoker: "Invoker") -> None:
-        # No-op: this backend is fully configured at construction (bucket, creds,
-        # region, pil_compress_level), so it does not retain the invoker.
-        pass
+        self.check_bucket(invoker.services.logger)
+
+    def check_bucket(self, logger: Any) -> None:
+        """Fails startup with a clear error when the bucket is missing or unreachable, instead of on the first save.
+
+        A refused HEAD only warns: a least-privilege key may write objects without being allowed to HEAD the bucket.
+        """
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            self._client.head_bucket(Bucket=self._bucket)
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code in ("403", "AccessDenied", "Forbidden"):
+                logger.warning(
+                    f'Could not confirm access to S3 bucket "{self._bucket}" (HEAD was refused). '
+                    "Image saves will fail if these credentials cannot write to it."
+                )
+                return
+            if code in ("404", "NoSuchBucket", "NotFound"):
+                raise RuntimeError(f'S3 bucket "{self._bucket}" does not exist. Check `s3_bucket`.') from e
+            raise RuntimeError(f'Cannot use S3 bucket "{self._bucket}": {code or e}.') from e
+        except BotoCoreError as e:
+            raise RuntimeError(
+                f'Cannot reach S3 bucket "{self._bucket}": {e}. Check `s3_endpoint_url`, `s3_region` and credentials.'
+            ) from e
 
     @property
     def supports_local_paths(self) -> bool:
