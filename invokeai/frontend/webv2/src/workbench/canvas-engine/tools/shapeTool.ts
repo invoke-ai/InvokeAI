@@ -2,7 +2,7 @@
  * Vector targets delegate to the v6 guide-creation gestures. Raster Shapes use box drags, polygon clicks or closed freehand. Place on = selected layer draws into a selected paint layer
  * or mask (as opaque mask coverage); any other selection, or Place on = new layer, adds a parametric shape layer.
  * Shift squares a box and Alt grows it from the press point, both read live on every move and the release, as the
- * marquee does; polygon and freehand ignore them. The platform's mod key (⌘ on macOS, where Ctrl-click opens the
+ * marquee does. Shift snaps polygon edges. The platform's mod key (⌘ on macOS, where Ctrl-click opens the
  * context menu; Ctrl elsewhere) cuts the shape's opaque footprint out of the selected paint layer or mask instead,
  * whatever Place on says, and never adds a layer: the release decides for drags and traces, the closing press for a
  * click-closed polygon; Enter always draws. Pixel commits clip to the selection and bbox. Hidden, locked or loading
@@ -21,28 +21,20 @@ import type { CanvasLayerSourceContract, CanvasRasterLayerContractV2 } from '@wo
 import type { SemanticLeaf } from '@workbench/canvas-engine/document-model/semanticLeaf';
 import type { ShapeToolOptions } from '@workbench/canvas-engine/engineStores';
 import type { CanvasProjectMutation } from '@workbench/canvas-engine/mutationContracts';
-import type { PlacedSurface, PointerInput, PointerModifiers, Rect, Vec2 } from '@workbench/canvas-engine/types';
+import type { PointerInput, PointerModifiers, Rect, Vec2 } from '@workbench/canvas-engine/types';
 
 import { lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/documentModel';
 import { getDocumentLeaves } from '@workbench/canvas-engine/document/documentIndex';
 import { isLayerTransparencyLocked } from '@workbench/canvas-engine/document/layerEligibility';
-import { isMaskLayer } from '@workbench/canvas-engine/document/sources';
 import { leafPaintRefusal } from '@workbench/canvas-engine/editing/controlPixelEdit';
-import { polygonBounds } from '@workbench/canvas-engine/freehand';
-import { identity, invert, multiply, translate } from '@workbench/canvas-engine/math/mat2d';
-import { intersect, roundOut, transformBounds } from '@workbench/canvas-engine/math/rect';
-import { drawShapeSource } from '@workbench/canvas-engine/render/rasterizers/shapeRasterizer';
 import { IS_MAC_OS } from '@workbench/hotkeys/keys';
 
 import type { Tool, ToolContext } from './tool';
 
 import { dragRect, type DragRectConstraints } from './dragRect';
-import { layerMatrix } from './moveHitTest';
-import { MASK_PAINT_COLOR } from './paintConstants';
 import {
   extendFreehandTrace,
   finishFreehandTrace,
-  MIN_POLYLINE_POINTS,
   movePolyline,
   polylinePreview,
   pressPolyline,
@@ -51,6 +43,7 @@ import {
   type FreehandTrace,
   type PolylineSession,
 } from './polylineSession';
+import { commitShapePixels, polygonShapeFrom, type PlacedShape } from './shapePixels';
 import { shapeDrawsOnLayer, shapePaintSourceOf } from './shapeTarget';
 
 type ShapeSource = Extract<CanvasLayerSourceContract, { type: 'shape' }>;
@@ -97,54 +90,13 @@ type Session =
     }
   | ({ kind: 'freehand'; editsSelected: boolean } & FreehandTrace);
 
-const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
-
-interface PlacedShape {
-  source: ShapeSource;
-  rect: Rect;
-}
-
-/** Stored points are relative to the bounds origin. */
-export const polygonShapeFrom = (
-  vertices: readonly Vec2[],
-  style: Pick<ShapeSource, 'fill' | 'stroke' | 'strokeWidth'>
-): PlacedShape | null => {
-  const distinct = vertices.filter((point, index) => index === 0 || distance(point, vertices[index - 1]!) >= 1);
-  const bounds = polygonBounds(distinct);
-  if (distinct.length < MIN_POLYLINE_POINTS || bounds.width < 1 || bounds.height < 1) {
-    return null;
-  }
-  const rect = roundOut(bounds);
-  return {
-    rect,
-    source: {
-      ...style,
-      height: rect.height,
-      kind: 'polygon',
-      points: distinct.map((point) => ({ x: point.x - rect.x, y: point.y - rect.y })),
-      type: 'shape',
-      width: rect.width,
-    },
-  };
-};
-
+/** Where a finished shape goes: a new shape layer, the selected leaf's pixels, or nowhere, with the reason. */
 type ShapeTarget =
   | { kind: 'layer' }
   | { kind: 'pixels'; leaf: SemanticLeaf }
   | { kind: 'refused'; refusal: CanvasLayerEditRefusal | CanvasNoTargetRefusal };
 
-/** Fill off and no stroke changes no pixel, so it records no step and uploads nothing. */
-const drawsNothing = (source: ShapeSource): boolean =>
-  source.fill === null && (source.stroke === null || source.strokeWidth <= 0);
-
-/** Each enabled part paints opaque, whatever its color. */
-const coverageOf = (source: ShapeSource): ShapeSource => ({
-  ...source,
-  fill: source.fill === null ? null : MASK_PAINT_COLOR,
-  stroke: source.stroke === null ? null : MASK_PAINT_COLOR,
-});
-
-/** A kind change mid-session drops it. */
+/** Whether a session was started for the current kind option; a kind change mid-session drops it. */
 const sessionFitsKind = (session: Session, kind: ShapeToolOptions['kind']): boolean =>
   kind === 'polygon'
     ? session.kind === 'polyline'
@@ -242,99 +194,6 @@ export const createShapeTool = ({
     };
   };
 
-  /** Same clips and masks as brush painting, through the layer inverse, on paint pixels or mask alpha. */
-  const commitPixels = (ctx: ToolContext, leaf: SemanticLeaf, placed: PlacedShape, mode: ShapeMode): void => {
-    const layer = leaf.layer;
-    if (drawsNothing(placed.source)) {
-      return;
-    }
-    const toLocal = invert(layerMatrix(layer.transform));
-    if (!toLocal) {
-      // A zero-scale layer has no pixels to draw into.
-      return;
-    }
-    const clipMask: PlacedSurface | null = ctx.getSelectionMask?.() ?? null;
-    const clipRect: Rect | null = ctx.getStrokeClipRect?.() ?? null;
-    let docRect: Rect | null = placed.rect;
-    if (clipMask) {
-      docRect = intersect(docRect, clipMask.rect);
-    }
-    if (docRect && clipRect) {
-      docRect = intersect(docRect, clipRect);
-    }
-    let dirtyRect = docRect ? roundOut(transformBounds(toLocal, docRect)) : null;
-    const original = ctx.layers.peek(layer.id);
-    if (dirtyRect && mode === 'cutout') {
-      // Only cached pixels can be erased; an uncached layer has none.
-      dirtyRect = original ? intersect(dirtyRect, original.rect) : null;
-    }
-    if (!dirtyRect || dirtyRect.width < 1 || dirtyRect.height < 1) {
-      return;
-    }
-    // Admitted before the first pixel changes.
-    const edit = ctx.beginStrokeEdit(dirtyRect.width * dirtyRect.height * 8);
-    if (!edit) {
-      return;
-    }
-    const originalRect = original ? { ...original.rect } : null;
-    let beforeImageData: ImageData | null = null;
-    let sx = 0;
-    let sy = 0;
-    const restore = (): void => {
-      const entry = ctx.layers.peek(layer.id);
-      if (entry && beforeImageData) {
-        entry.surface.ctx.putImageData(beforeImageData, sx, sy);
-      }
-      if (originalRect) {
-        ctx.layers.shrinkToRect(layer.id, originalRect);
-      } else {
-        ctx.layers.delete(layer.id);
-      }
-      ctx.notifyLayerPainted(layer.id);
-      edit.cancel();
-    };
-    try {
-      const entry = ctx.layers.growToRect(layer.id, dirtyRect);
-      const surfaceCtx = entry.surface.ctx;
-      sx = dirtyRect.x - entry.rect.x;
-      sy = dirtyRect.y - entry.rect.y;
-      beforeImageData = surfaceCtx.getImageData(sx, sy, dirtyRect.width, dirtyRect.height);
-
-      const scratch = ctx.backend.createSurface(dirtyRect.width, dirtyRect.height);
-      const draw = scratch.ctx;
-      const { rect } = placed;
-      const source = mode === 'cutout' || isMaskLayer(layer) ? coverageOf(placed.source) : placed.source;
-      const toScratch = multiply(translate(identity(), { x: -dirtyRect.x, y: -dirtyRect.y }), toLocal);
-      draw.setTransform(toScratch.a, toScratch.b, toScratch.c, toScratch.d, toScratch.e, toScratch.f);
-      drawShapeSource(draw, source, rect.x, rect.y, rect.width, rect.height);
-      draw.globalCompositeOperation = 'destination-in';
-      if (clipMask) {
-        draw.drawImage(clipMask.surface.canvas, clipMask.rect.x, clipMask.rect.y);
-      }
-      if (clipRect && (toLocal.b !== 0 || toLocal.c !== 0)) {
-        // A rotated or sheared layer's clamp bounds only the AABB; keep exactly the document-space rect.
-        draw.fillStyle = '#000';
-        draw.beginPath();
-        draw.rect(clipRect.x, clipRect.y, clipRect.width, clipRect.height);
-        draw.fill();
-      }
-      surfaceCtx.save();
-      surfaceCtx.setTransform(1, 0, 0, 1, 0, 0);
-      surfaceCtx.globalCompositeOperation =
-        mode === 'cutout' ? 'destination-out' : isLayerTransparencyLocked(layer) ? 'source-atop' : 'source-over';
-      surfaceCtx.drawImage(scratch.canvas, sx, sy);
-      surfaceCtx.restore();
-      const afterImageData = surfaceCtx.getImageData(sx, sy, dirtyRect.width, dirtyRect.height);
-      const tool = mode === 'cutout' ? 'shape-cutout' : 'shape';
-      if (!edit.commit({ afterImageData, beforeImageData, dirtyRect, layerId: layer.id, tool })) {
-        restore();
-      }
-    } catch (error) {
-      restore();
-      throw error;
-    }
-  };
-
   const commitLayer = (ctx: ToolContext, placed: PlacedShape): void => {
     const doc = ctx.getDocument();
     if (!doc) {
@@ -379,7 +238,7 @@ export const createShapeTool = ({
       return;
     }
     if (target.kind === 'pixels') {
-      commitPixels(ctx, target.leaf, placed, mode);
+      commitShapePixels(ctx, target.leaf.layer, placed, mode);
     } else if (target.kind === 'layer') {
       commitLayer(ctx, placed);
     }
@@ -407,7 +266,7 @@ export const createShapeTool = ({
       session = { closing: null, kind: 'polyline', pressed: true, session: startPolyline(input) };
     } else {
       session.pressed = true;
-      if (pressPolyline(ctx, session.session, input) === 'close') {
+      if (pressPolyline(ctx, session.session, input, input.modifiers.shift) === 'close') {
         // A refused close keeps the vertices, so the user can fix the layer (or let go of Ctrl) and close again.
         if (!refusesPress(ctx, mode)) {
           session.closing = mode;
@@ -543,7 +402,7 @@ export const createShapeTool = ({
         return;
       }
       if (session.kind === 'polyline') {
-        if (movePolyline(ctx, session.session, input)) {
+        if (movePolyline(ctx, session.session, input, input.modifiers.shift)) {
           ctx.updateCursor();
         }
         ctx.stores.lassoPreview.set(polylinePreview(session.session));

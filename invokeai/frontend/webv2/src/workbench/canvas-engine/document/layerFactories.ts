@@ -90,20 +90,25 @@ export interface CreateMaskLayerFromImageInput {
   fill: CanvasMaskFillContract;
 }
 
-export const createInpaintMaskFromImage = (input: CreateMaskLayerFromImageInput): CanvasInpaintMaskLayerContract => ({
+export const createEmptyInpaintMask = (id: string, name: string): CanvasInpaintMaskLayerContract => ({
   blendMode: 'normal',
-  id: input.id,
+  id,
   isEnabled: true,
   isLocked: false,
+  mask: { bitmap: null, fill: { ...DEFAULT_INPAINT_MASK_FILL } },
+  name,
+  opacity: 1,
+  transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 },
+  type: 'inpaint_mask',
+});
+
+export const createInpaintMaskFromImage = (input: CreateMaskLayerFromImageInput): CanvasInpaintMaskLayerContract => ({
+  ...createEmptyInpaintMask(input.id, input.name),
   mask: {
     bitmap: { ...input.image },
     fill: { ...input.fill },
     offset: { x: input.rect.x, y: input.rect.y },
   },
-  name: input.name,
-  opacity: 1,
-  transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 },
-  type: 'inpaint_mask',
 });
 
 export const createRegionalGuidanceFromImage = (

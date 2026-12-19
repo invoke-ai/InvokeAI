@@ -50,12 +50,14 @@ export interface LayerQuickSwitchState {
 }
 
 export interface LassoToolOptions {
+  maskMode: SelectionOp;
   /** Applies when no modifier overrides it. */
   mode: SelectionOp;
   shape: 'freehand' | 'polygon';
 }
 
 export const DEFAULT_LASSO_OPTIONS: LassoToolOptions = {
+  maskMode: 'add',
   mode: 'replace',
   shape: 'freehand',
 };
@@ -498,7 +500,7 @@ const bboxOptionsEqual = (a: BboxToolOptions, b: BboxToolOptions): boolean =>
   a.aspectLocked === b.aspectLocked && a.aspectRatio === b.aspectRatio;
 
 const lassoOptionsEqual = (a: LassoToolOptions, b: LassoToolOptions): boolean =>
-  a.mode === b.mode && a.shape === b.shape;
+  a.mode === b.mode && a.shape === b.shape && a.maskMode === b.maskMode;
 
 const marqueeOptionsEqual = (a: MarqueeToolOptions, b: MarqueeToolOptions): boolean =>
   a.kind === b.kind && a.mode === b.mode;

@@ -9800,6 +9800,166 @@ describe('edit feedback on the surface', () => {
     });
   });
 
+  describe('lasso direct mask through the pointer pipeline', () => {
+    const createLasso = (
+      shape: 'freehand' | 'polygon',
+      document = { ...makeDoc(), stacks: stacksFrom([]), selectedLayerId: null } as CanvasDocumentContractV3
+    ) => {
+      const h = attachEngine(document);
+      h.engine.tools.setTool('maskLasso');
+      h.engine.stores.lassoOptions.set({ ...h.engine.stores.lassoOptions.get(), shape });
+      const strokes: StrokeCommittedEvent[] = [];
+      h.engine.tools.onStrokeCommitted((event) => strokes.push(event));
+      const point = (x: number, y: number, t = 0, ctrl = false, buttons = 1) => ({
+        ...pointerAt(x, y, { buttons }),
+        ctrlKey: ctrl,
+        timeStamp: t,
+      });
+      const click = (x: number, y: number, t: number) => {
+        h.overlay.fire('pointerdown', point(x, y, t));
+        h.overlay.fire('pointerup', point(x, y, t, false, 0));
+      };
+      const vertices = () => {
+        click(10, 10, 0);
+        click(50, 10, 1000);
+        click(50, 40, 2000);
+      };
+      const leaves = () => getDocumentLeaves(h.engine.document.getDocument());
+      return { ...h, click, leaves, point, strokes, vertices };
+    };
+
+    it.each(['freehand', 'first-vertex', 'double-click', 'Enter'] as const)(
+      'creates the first mask on %s completion as one undo/redo step without changing selection',
+      async (close) => {
+        const h = createLasso(close === 'freehand' ? 'freehand' : 'polygon');
+        h.engine.selection.selectAll();
+        const selectionRect = h.engine.selection.getSelectionMaskRect();
+        const finish = () => h.overlay.fire('pointerup', h.point(10, 40, 3000, false, 0));
+        if (close === 'freehand') {
+          h.overlay.fire('pointerdown', h.point(10, 10));
+          h.overlay.fire('pointermove', h.point(50, 10));
+          h.overlay.fire('pointermove', h.point(50, 40));
+          expect(h.leaves()).toHaveLength(0);
+          finish();
+        } else {
+          h.vertices();
+          if (close === 'Enter') {
+            h.key('keydown', 'Enter');
+          } else {
+            const point = close === 'first-vertex' ? h.point(10, 10, 3000) : h.point(50, 40, 2100);
+            h.overlay.fire('pointerdown', point);
+            expect(h.leaves()).toHaveLength(0);
+            h.overlay.fire('pointerup', { ...point, buttons: 0 });
+          }
+        }
+        expect(h.leaves()).toEqual([expect.objectContaining({ type: 'inpaint_mask' })]);
+        expect(h.strokes).toEqual([expect.objectContaining({ tool: 'lasso-mask', createdLayer: expect.anything() })]);
+        expect(h.refusals).toEqual([]);
+        expect(h.engine.selection.getSelectionMaskRect()).toEqual(selectionRect);
+        await h.engine.history.undo();
+        expect(h.leaves()).toHaveLength(0);
+        expect(h.engine.stores.hasSelection.get()).toBe(true);
+        await h.engine.history.redo();
+        expect(h.leaves()).toEqual([expect.objectContaining({ type: 'inpaint_mask' })]);
+        h.engine.lifecycle.dispose();
+      }
+    );
+
+    it.each(['disabled', 'disabled group'] as const)(
+      'creates an enabled mask at the stack root when the existing mask is %s',
+      async (state) => {
+        const disabled = {
+          ...maskLayer('old-mask'),
+          ...(state === 'disabled' ? { isEnabled: false } : {}),
+        };
+        const nodes = state.endsWith('group') ? [groupContract('group', [disabled], { isEnabled: false })] : [disabled];
+        const h = createLasso('polygon', { ...makeDoc(), stacks: stacksFrom(nodes), selectedLayerId: disabled.id });
+        h.vertices();
+        h.key('keydown', 'Enter');
+        expect(h.leaves()).toHaveLength(2);
+        const created = h.leaves().find((layer) => layer.id !== disabled.id)!;
+        expect(created).toMatchObject({ type: 'inpaint_mask', isEnabled: true });
+        expect(h.engine.document.getDocument()?.stacks.inpaint_mask[0]?.id).toBe(created.id);
+        expect(h.strokes).toEqual([expect.objectContaining({ layerId: created.id, createdLayer: expect.anything() })]);
+        expect(h.refusals).toEqual([]);
+        await h.engine.history.undo();
+        expect(h.leaves()).toEqual([disabled]);
+        await h.engine.history.redo();
+        expect(h.leaves()).toHaveLength(2);
+        expect(h.engine.document.getDocument()?.stacks.inpaint_mask[0]?.id).toBe(created.id);
+        h.engine.lifecycle.dispose();
+      }
+    );
+
+    it('skips a selected disabled mask and paints the first enabled mask', () => {
+      const skipped = { ...maskLayer('skip'), isEnabled: false };
+      const target = maskLayer('target');
+      const h = createLasso('polygon', {
+        ...makeDoc(),
+        stacks: stacksFrom([skipped, target]),
+        selectedLayerId: skipped.id,
+      });
+      h.vertices();
+      h.key('keydown', 'Enter');
+      expect(h.leaves()).toHaveLength(2);
+      expect(h.strokes).toEqual([expect.objectContaining({ layerId: target.id })]);
+      expect(h.strokes[0]?.createdLayer).toBeUndefined();
+      h.engine.lifecycle.dispose();
+    });
+
+    it.each(['mask', 'group'] as const)('paints the existing enabled mask when its %s is display-hidden', (hidden) => {
+      const mask = { ...maskLayer('hidden'), ...(hidden === 'mask' ? { isHidden: true } : {}) };
+      const nodes = hidden === 'group' ? [groupContract('group', [mask], { isHidden: true })] : [mask];
+      const h = createLasso('polygon', { ...makeDoc(), stacks: stacksFrom(nodes), selectedLayerId: mask.id });
+      h.vertices();
+      h.key('keydown', 'Enter');
+      expect(h.leaves()).toHaveLength(1);
+      expect(h.strokes).toEqual([expect.objectContaining({ layerId: mask.id })]);
+      expect(h.strokes[0]?.createdLayer).toBeUndefined();
+      expect(h.refusals).toEqual([]);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('prefers the selected enabled mask over the first mask', () => {
+      const first = maskLayer('first');
+      const selected = maskLayer('selected');
+      const h = createLasso('polygon', {
+        ...makeDoc(),
+        stacks: stacksFrom([first, selected]),
+        selectedLayerId: selected.id,
+      });
+      h.vertices();
+      h.key('keydown', 'Enter');
+      expect(h.strokes).toEqual([expect.objectContaining({ layerId: selected.id })]);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('refuses a selected locked enabled mask instead of bypassing it', () => {
+      const selected = { ...maskLayer('selected'), isLocked: true };
+      const h = createLasso('polygon', {
+        ...makeDoc(),
+        stacks: stacksFrom([maskLayer('other'), selected]),
+        selectedLayerId: selected.id,
+      });
+      h.vertices();
+      h.key('keydown', 'Enter');
+      expect(h.leaves()).toHaveLength(2);
+      expect(h.strokes).toEqual([]);
+      expect(h.refusals).toEqual([{ layerId: selected.id, layerName: selected.name, status: 'layer-locked' }]);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('cancels a closing polygon press without creating a mask or recording history', () => {
+      const h = createLasso('polygon');
+      h.vertices();
+      h.overlay.fire('pointerdown', h.point(10, 10, 3000));
+      h.overlay.fire('pointercancel', h.point(10, 10, 3000, false, 0));
+      expect(h.leaves()).toHaveLength(0);
+      expect(h.engine.stores.canUndo.get()).toBe(false);
+      h.engine.lifecycle.dispose();
+    });
+  });
+
   describe('shape tool through the pointer pipeline', () => {
     const paintDoc = (): CanvasDocumentContractV3 => ({
       ...makeDoc(),

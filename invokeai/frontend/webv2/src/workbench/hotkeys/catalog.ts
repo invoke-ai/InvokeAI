@@ -168,6 +168,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'tool.brush', ['b'], { title: 'Select Brush Tool' }),
   hotkey('canvas', 'tool.eraser', ['e'], { title: 'Select Eraser Tool' }),
   hotkey('canvas', 'tool.lasso', ['l'], { title: 'Select Lasso Tool' }),
+  hotkey('canvas', 'tool.maskLasso', ['shift+l'], { title: 'Select Mask Lasso Tool' }),
   hotkey('canvas', 'tool.marquee', ['m'], { title: 'Select Marquee Tool' }),
   hotkey('canvas', 'tool.shape', ['u'], { title: 'Select Shape Tool' }),
   hotkey('canvas', 'tool.spline', ['s'], { title: 'Select Spline Edit Tool' }),
