@@ -1,10 +1,9 @@
-import type { CanvasInpaintMaskLayerContract } from '@workbench/canvas-engine/contracts';
 import type { SelectionOp, Vec2 } from '@workbench/canvas-engine/types';
 
 import { lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/documentModel';
 import { getDocumentLeaves } from '@workbench/canvas-engine/document/documentIndex';
 import { leafEditRefusal } from '@workbench/canvas-engine/document/layerEligibility';
-import { DEFAULT_INPAINT_MASK_FILL, nextInpaintMaskName } from '@workbench/canvas-engine/document/layerFactories';
+import { createEmptyInpaintMask, nextInpaintMaskName } from '@workbench/canvas-engine/document/layerFactories';
 
 import type { ToolContext } from './tool';
 
@@ -45,17 +44,9 @@ export const commitLassoMask = (ctx: ToolContext, points: readonly Vec2[], mode:
       }
     }
   }
-  const layer: CanvasInpaintMaskLayerContract = existing ?? {
-    blendMode: 'normal',
-    id: ctx.createLayerId(),
-    isEnabled: true,
-    isLocked: false,
-    mask: { bitmap: null, fill: { ...DEFAULT_INPAINT_MASK_FILL } },
-    name: nextInpaintMaskName(layers.map((candidate) => candidate.name)),
-    opacity: 1,
-    transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 },
-    type: 'inpaint_mask',
-  };
+  const layer =
+    existing ??
+    createEmptyInpaintMask(ctx.createLayerId(), nextInpaintMaskName(layers.map((candidate) => candidate.name)));
   commitShapePixels(ctx, layer, placed, mode === 'subtract' ? 'cutout' : mode === 'add' ? 'draw' : mode, {
     ...(existing ? {} : { createdLayer: { anchor: ctx.captureInsertionAnchor('inpaint_mask', null), layer } }),
     tool: mode === 'subtract' ? 'lasso-mask-cutout' : 'lasso-mask',
