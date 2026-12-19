@@ -31,6 +31,10 @@ class _FakeS3Client:
     def put_object(self, Bucket: str, Key: str, Body: Any, **kwargs: Any) -> dict:
         if kwargs.get("IfNoneMatch") == "*" and Key in self.store:
             raise _client_error("PreconditionFailed")
+        # Providers cap user metadata at 2 KB, counted as the UTF-8 bytes of every key and value.
+        metadata = kwargs.get("Metadata") or {}
+        if sum(len(k.encode()) + len(v.encode()) for k, v in metadata.items()) > 2048:
+            raise _client_error("MetadataTooLarge")
         # Mirror boto3: a file-like Body is read to bytes for storage/upload.
         data = Body.read() if hasattr(Body, "read") else Body
         self.store[Key] = {
@@ -617,3 +621,26 @@ def test_save_still_refuses_412_on_a_different_existing_object() -> None:
 
     assert fake.store["images/taken.png"]["Body"] == b"someone else"
     assert f"thumbnails/{get_thumbnail_name('taken.png')}" not in fake.store
+
+
+def test_metadata_mirrors_only_what_fits_the_2kb_budget_and_reads_the_rest_from_png() -> None:
+    storage, fake = _make_storage()
+    metadata, workflow, graph = "m" * 900, "w" * 900, "g" * 900
+
+    storage.save(_solid_png(), "budget.png", metadata=metadata, workflow=workflow, graph=graph)
+
+    stored = fake.store["images/budget.png"]["Metadata"]
+    assert sum(len(k) + len(v) for k, v in stored.items()) <= 2048
+    assert "invokeai-workflow" not in stored and "invokeai-graph" not in stored
+    assert storage.get_workflow("budget.png") == workflow
+    assert storage.get_graph("budget.png") == graph
+
+
+def test_metadata_value_larger_than_the_cap_is_kept_in_the_png_only() -> None:
+    storage, fake = _make_storage()
+    workflow = "w" * 5000
+
+    storage.save(_solid_png(), "huge.png", workflow=workflow)
+
+    assert "invokeai-workflow" not in fake.store["images/huge.png"]["Metadata"]
+    assert storage.get_workflow("huge.png") == workflow
