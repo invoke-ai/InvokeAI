@@ -1069,8 +1069,8 @@ class TestImageReadAuth:
         media_path.write_bytes(b"media")
         get_served_path = MagicMock(return_value=str(media_path))
         monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
-        get_local_path = MagicMock(return_value=media_path)
-        monkeypatch.setattr(mock_invoker.services.images, "get_local_path", get_local_path)
+        open_stream = MagicMock(side_effect=lambda *args: open(media_path, "rb"))
+        monkeypatch.setattr(mock_invoker.services.images, "open_stream", open_stream)
         client.cookies.clear()
         login = client.post(
             "/api/v1/auth/login",
@@ -1086,7 +1086,8 @@ class TestImageReadAuth:
             get_served_path.assert_called_once_with("owned-image", thumbnail=True)
         else:
             get_served_path.assert_called_once_with("owned-image")
-        get_local_path.assert_called_once_with("owned-image", thumbnail)
+        assert r.content == b"media"
+        open_stream.assert_called_once_with("owned-image", thumbnail)
 
     def test_non_owner_cannot_load_private_image_media(
         self,

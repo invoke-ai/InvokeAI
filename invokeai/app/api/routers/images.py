@@ -1,10 +1,10 @@
 import asyncio
 import io
 import json
-import pathlib
+import os
 import traceback
 from datetime import date, datetime
-from typing import Annotated, BinaryIO, ClassVar, Iterator, Optional
+from typing import Annotated, Any, BinaryIO, Callable, ClassVar, Iterator, Optional, TypeVar
 from urllib.parse import quote
 
 from fastapi import BackgroundTasks, Body, HTTPException, Path, Query, Request, Response, UploadFile
@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.routing import APIRouter
 from PIL import Image
 from pydantic import BaseModel, Field, StringConstraints, model_validator
+from starlette.types import Receive, Scope, Send
 
 from invokeai.app.api.auth_dependencies import CurrentMediaUserOrDefault, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
@@ -70,6 +71,8 @@ from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 
 images_router = APIRouter(prefix="/v1/images", tags=["images"])
 
+T = TypeVar("T")
+
 # Missing-file answers describe the current state of the disk and must never be reused by a cache.
 _NO_STORE = {"Cache-Control": "no-store"}
 
@@ -91,13 +94,33 @@ def _get_image_cache_control() -> str:
 _IMAGE_STREAM_CHUNK_SIZE = 256 * 1024
 
 
-def _iter_and_close(stream: BinaryIO) -> Iterator[bytes]:
-    """Yield a binary stream in chunks, always closing it when finished."""
+def _iter_chunks(stream: BinaryIO) -> Iterator[bytes]:
+    while chunk := stream.read(_IMAGE_STREAM_CHUNK_SIZE):
+        yield chunk
+
+
+class _ClosingStreamingResponse(StreamingResponse):
+    """Streams a binary file object and closes it when the response ends, including on client disconnect."""
+
+    def __init__(self, stream: BinaryIO, **kwargs: Any) -> None:
+        self._stream = stream
+        super().__init__(_iter_chunks(stream), **kwargs)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await run_in_threadpool(self._stream.close)
+
+
+def _stream_length(stream: BinaryIO) -> Optional[int]:
+    content_length = getattr(stream, "content_length", None)
+    if isinstance(content_length, int):
+        return content_length
     try:
-        while chunk := stream.read(_IMAGE_STREAM_CHUNK_SIZE):
-            yield chunk
-    finally:
-        stream.close()
+        return os.fstat(stream.fileno()).st_size
+    except (AttributeError, OSError, io.UnsupportedOperation):
+        return None
 
 
 def _inline_content_disposition(filename: str) -> str:
@@ -118,82 +141,57 @@ def _inline_content_disposition(filename: str) -> str:
 def _image_response_headers(filename: Optional[str]) -> dict[str, str]:
     headers = {"Cache-Control": _get_image_cache_control()}
     if filename is not None:
-        # One Content-Disposition for all backends, so the same filename yields
-        # an identical header.
         headers["Content-Disposition"] = _inline_content_disposition(filename)
     return headers
 
 
-def _set_content_length_header(headers: dict[str, str], content_length: Optional[int]) -> None:
-    if content_length is not None:
-        headers["Content-Length"] = str(content_length)
+async def _read_image_storage(function: Callable[..., T], *args: Any) -> T:
+    """Runs a storage read off the event loop and maps its failures onto the image-serving status codes.
 
-
-async def _assert_original_file_present(image_name: str, *, thumbnail: bool) -> None:
-    """Answers 410 when the record's original file is missing and 503 when the storage is unavailable or busy."""
-    images = ApiDependencies.invoker.services.images
-
-    def _check() -> None:
-        if thumbnail:
-            images.get_served_path(image_name, thumbnail=True)
-        else:
-            images.get_served_path(image_name)
-
+    410 when the record exists but its original file is missing, 503 when the storage is unavailable or busy (a
+    missing folder, a remote outage), 404 for an unknown record or an invalid name. None of these may be cached.
+    """
     try:
-        await run_in_threadpool(_check)
+        return await run_in_threadpool(function, *args)
     except ImageFileNotFoundException:
         raise HTTPException(status_code=410, detail="Image file missing", headers=_NO_STORE)
     except ImageStorageUnavailableException:
         raise HTTPException(status_code=503, detail="Image storage unavailable", headers=_NO_STORE)
-    except ImageRecordNotFoundException:
-        raise HTTPException(status_code=404)
+    except (ImageRecordNotFoundException, ValueError):
+        raise HTTPException(status_code=404, headers=_NO_STORE)
 
 
-async def _serve_image(image_name: str, *, thumbnail: bool, media_type: str, filename: Optional[str]) -> Response:
-    """Serve an image (or thumbnail) without buffering the whole payload in memory.
+async def _serve_image(
+    image_name: str, *, thumbnail: bool, media_type: str, filename: Optional[str], head: bool = False
+) -> Response:
+    """Serves an image or thumbnail for any backend without buffering it in memory.
 
-    Uses ``FileResponse`` (sendfile streaming) when the backend exposes a real
-    local path; otherwise streams the backend's ``open_stream()`` in chunks and
-    closes it afterward. Works for any backend (disk or S3). Blocking lookups
-    run in a threadpool so the event loop is not blocked.
+    The 410/503 check runs first, then the file is opened before the response starts, so a move or delete after the
+    check cannot break a response that is already on its way. A file that vanishes in between answers 404.
     """
     images = ApiDependencies.invoker.services.images
     headers = _image_response_headers(filename)
+    if thumbnail:
+        await _read_image_storage(lambda: images.get_served_path(image_name, thumbnail=True))
+    else:
+        await _read_image_storage(images.get_served_path, image_name)
 
-    def _existing_local_path() -> Optional[pathlib.Path]:
-        # Resolve the backend's local path and confirm it exists, all inside the
-        # threadpool so no filesystem I/O runs on the event loop.
-        path = images.get_local_path(image_name, thumbnail)
-        # is_file() (not exists()) so a directory path never reaches FileResponse.
-        return path if path is not None and path.is_file() else None
+    if head:
+        content_length = await _read_image_storage(images.get_content_length, image_name, thumbnail)
+        if content_length is not None:
+            headers["Content-Length"] = str(content_length)
+        return Response(status_code=200, media_type=media_type, headers=headers)
 
-    local_path = await run_in_threadpool(_existing_local_path)
-    if local_path is not None:
-        return FileResponse(local_path, media_type=media_type, headers=headers)
-    stream = await run_in_threadpool(images.open_stream, image_name, thumbnail)
-    _set_content_length_header(headers, getattr(stream, "content_length", None))
-    # Single close path: _iter_and_close's finally runs on normal completion and on
-    # disconnect (the send error closes the generator). Starlette skips background on
-    # disconnect, so a BackgroundTask would only double-close the normal path.
-    return StreamingResponse(_iter_and_close(stream), media_type=media_type, headers=headers)
-
-
-async def _serve_image_head(image_name: str, *, thumbnail: bool, media_type: str, filename: Optional[str]) -> Response:
-    """Serve image headers without streaming a remote object body."""
-    images = ApiDependencies.invoker.services.images
-    headers = _image_response_headers(filename)
-
-    def _existing_local_path() -> Optional[pathlib.Path]:
-        path = images.get_local_path(image_name, thumbnail)
-        return path if path is not None and path.is_file() else None
-
-    local_path = await run_in_threadpool(_existing_local_path)
-    if local_path is not None:
-        return FileResponse(local_path, media_type=media_type, headers=headers)
-
-    content_length = await run_in_threadpool(images.get_content_length, image_name, thumbnail)
-    _set_content_length_header(headers, content_length)
-    return Response(status_code=200, media_type=media_type, headers=headers)
+    try:
+        stream = await _read_image_storage(images.open_stream, image_name, thumbnail)
+    except HTTPException as e:
+        if e.status_code == 410:
+            raise HTTPException(status_code=404, headers=_NO_STORE)
+        raise
+    content_length = _stream_length(stream)
+    if content_length is not None:
+        headers["Content-Length"] = str(content_length)
+    return _ClosingStreamingResponse(stream, media_type=media_type, headers=headers)
 
 
 class ResizeToDimensions(BaseModel):
@@ -557,7 +555,7 @@ def get_image_workflow(
         404: {"description": "Image not found"},
         410: {"description": "The image record exists but its file is missing from storage"},
         503: {
-            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed"
         },
     },
 )
@@ -573,7 +571,7 @@ def get_image_workflow(
         404: {"description": "Image not found"},
         410: {"description": "The image record exists but its file is missing from storage"},
         503: {
-            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed"
         },
     },
 )
@@ -586,17 +584,13 @@ async def get_image_full(
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-    when the image storage folder itself is unavailable.
+    when the image storage itself is unavailable (a missing folder or an object storage outage).
     """
     await run_in_threadpool(_assert_image_read_access, image_name, current_user)
     await run_in_threadpool(assert_image_move_maintenance_inactive)
-    await _assert_original_file_present(image_name, thumbnail=False)
-    try:
-        if request.method == "HEAD":
-            return await _serve_image_head(image_name, thumbnail=False, media_type="image/png", filename=image_name)
-        return await _serve_image(image_name, thumbnail=False, media_type="image/png", filename=image_name)
-    except (ImageFileNotFoundException, ImageRecordNotFoundException):
-        raise HTTPException(status_code=404)
+    return await _serve_image(
+        image_name, thumbnail=False, media_type="image/png", filename=image_name, head=request.method == "HEAD"
+    )
 
 
 @images_router.get(
@@ -611,7 +605,7 @@ async def get_image_full(
         404: {"description": "Image not found"},
         410: {"description": "The image record exists but its file is missing from storage"},
         503: {
-            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed"
         },
     },
 )
@@ -623,15 +617,11 @@ async def get_image_thumbnail(
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-    when the image storage folder itself is unavailable.
+    when the image storage itself is unavailable (a missing folder or an object storage outage).
     """
     await run_in_threadpool(_assert_image_read_access, image_name, current_user)
     await run_in_threadpool(assert_image_move_maintenance_inactive)
-    await _assert_original_file_present(image_name, thumbnail=True)
-    try:
-        return await _serve_image(image_name, thumbnail=True, media_type="image/webp", filename=None)
-    except (ImageFileNotFoundException, ImageRecordNotFoundException):
-        raise HTTPException(status_code=404)
+    return await _serve_image(image_name, thumbnail=True, media_type="image/webp", filename=None)
 
 
 @images_router.get(

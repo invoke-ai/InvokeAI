@@ -11,7 +11,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
-from typing import Optional, Union
+from typing import BinaryIO, Optional, Union
 
 from PIL import Image, PngImagePlugin
 from PIL.Image import Image as PILImageType
@@ -680,6 +680,13 @@ class DiskImageFileStorage(ImageFileStorageBase):
 
     def get_local_path(self, image_name: str, thumbnail: bool = False, image_subfolder: str = "") -> Path:
         return self.get_path(image_name, thumbnail=thumbnail, image_subfolder=image_subfolder)
+
+    def open_stream(self, image_name: str, thumbnail: bool = False, image_subfolder: str = "") -> BinaryIO:
+        """Opens the file now, so a later move or delete cannot break a response that already started."""
+        try:
+            return open(self.get_path(image_name, thumbnail=thumbnail, image_subfolder=image_subfolder), "rb")
+        except (FileNotFoundError, IsADirectoryError) as e:
+            raise ImageFileNotFoundException from e
 
     def validate_path(self, path: Union[str, Path]) -> bool:
         """Validates the path given for an image or thumbnail."""

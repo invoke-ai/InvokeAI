@@ -1673,7 +1673,7 @@ export type paths = {
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
          *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-         *     when the image storage folder itself is unavailable.
+         *     when the image storage itself is unavailable (a missing folder or an object storage outage).
          */
         get: operations["get_image_full"];
         put?: never;
@@ -1686,7 +1686,7 @@ export type paths = {
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
          *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-         *     when the image storage folder itself is unavailable.
+         *     when the image storage itself is unavailable (a missing folder or an object storage outage).
          */
         head: operations["get_image_full_head"];
         patch?: never;
@@ -1705,7 +1705,7 @@ export type paths = {
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
          *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-         *     when the image storage folder itself is unavailable.
+         *     when the image storage itself is unavailable (a missing folder or an object storage outage).
          */
         get: operations["get_image_thumbnail"];
         put?: never;
@@ -66039,7 +66039,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -66094,7 +66094,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -66149,7 +66149,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed */
             503: {
                 headers: {
                     [name: string]: unknown;

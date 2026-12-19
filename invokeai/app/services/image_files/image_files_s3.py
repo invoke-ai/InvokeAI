@@ -15,6 +15,7 @@ from invokeai.app.services.image_files.image_files_common import (
     ImageFileDeleteException,
     ImageFileNotFoundException,
     ImageFileSaveException,
+    ImageStorageUnavailableException,
     validate_subfolder,
 )
 from invokeai.app.util.thumbnails import get_thumbnail_name, make_thumbnail
@@ -47,6 +48,13 @@ _S3_NOT_FOUND_CODES = frozenset({"404", "NoSuchKey", "NotFound"})
 def _is_not_found_error(error: "ClientError") -> bool:
     """True when a botocore ClientError denotes a missing object/key."""
     return error.response.get("Error", {}).get("Code", "") in _S3_NOT_FOUND_CODES
+
+
+def _unavailable(error: Exception) -> ImageStorageUnavailableException:
+    """Wraps a remote failure that is not a missing object (outage, timeout, denied access) as unavailable storage."""
+    response = getattr(error, "response", None)
+    code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    return ImageStorageUnavailableException(f"Object storage request failed: {code or type(error).__name__}")
 
 
 class _S3ObjectStream:
@@ -192,17 +200,23 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         """Yields nothing: gallery maintenance is filesystem-only and disabled for the S3 backend."""
         return iter(())
 
-    def _head_content_length(self, key: str) -> Optional[int]:
-        """Object size from HEAD, or None when the object does not exist."""
-        from botocore.exceptions import ClientError
+    def _head(self, key: str) -> Optional[dict[str, Any]]:
+        """HEAD response for the object, or None when it does not exist. Any other failure is unavailable storage."""
+        from botocore.exceptions import BotoCoreError, ClientError
 
         try:
-            response = self._client.head_object(Bucket=self._bucket, Key=key)
+            return self._client.head_object(Bucket=self._bucket, Key=key)
         except ClientError as e:
             if _is_not_found_error(e):
                 return None
-            raise
-        content_length = response.get("ContentLength")
+            raise _unavailable(e) from e
+        except BotoCoreError as e:
+            raise _unavailable(e) from e
+
+    def _head_content_length(self, key: str) -> Optional[int]:
+        """Object size from HEAD, or None when the object does not exist."""
+        response = self._head(key)
+        content_length = response.get("ContentLength") if response is not None else None
         return content_length if isinstance(content_length, int) else None
 
     def generate_thumbnail_if_missing(
@@ -317,7 +331,7 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         Lets callers read in chunks without buffering the whole file in memory
         (e.g. streaming into a zip for bulk downloads). The caller must close it.
         """
-        from botocore.exceptions import ClientError
+        from botocore.exceptions import BotoCoreError, ClientError
 
         key = self._object_key(image_name, thumbnail=thumbnail, image_subfolder=image_subfolder)
         try:
@@ -325,22 +339,19 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         except ClientError as e:
             if _is_not_found_error(e):
                 raise ImageFileNotFoundException from e
-            raise
+            raise _unavailable(e) from e
+        except BotoCoreError as e:
+            raise _unavailable(e) from e
         # boto3's StreamingBody is a readable binary stream; wrap it so callers
         # can also use ContentLength for HTTP Content-Length without another HEAD.
         return cast(BinaryIO, _S3ObjectStream(response["Body"], response.get("ContentLength")))
 
     def get_content_length(self, image_name: str, thumbnail: bool = False, image_subfolder: str = "") -> Optional[int]:
         """Return object size using S3 HEAD, without downloading the body."""
-        from botocore.exceptions import ClientError
-
         key = self._object_key(image_name, thumbnail=thumbnail, image_subfolder=image_subfolder)
-        try:
-            response = self._client.head_object(Bucket=self._bucket, Key=key)
-        except ClientError as e:
-            if _is_not_found_error(e):
-                raise ImageFileNotFoundException from e
-            raise
+        response = self._head(key)
+        if response is None:
+            raise ImageFileNotFoundException
         content_length = response.get("ContentLength")
         return content_length if isinstance(content_length, int) else None
 
@@ -478,8 +489,6 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
 
     def validate_path(self, path: Path | str) -> bool:
         """Validates the path given for an image or thumbnail."""
-        from botocore.exceptions import ClientError
-
         # Normalize to a forward-slash string. Callers round-trip get_path()
         # (a ``Path``) through ``str()``; pathlib collapses ``s3://bucket/k`` to
         # ``s3:/bucket/k`` on POSIX and ``s3:\bucket\k`` on Windows, so we
@@ -496,13 +505,7 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         if not (key.startswith(_IMAGES_PREFIX) or key.startswith(_THUMBNAILS_PREFIX)):
             return False
 
-        try:
-            self._client.head_object(Bucket=self._bucket, Key=key)
-            return True
-        except ClientError as e:
-            if _is_not_found_error(e):
-                return False
-            raise
+        return self._head(key) is not None
 
     def get_workflow(self, image_name: str, image_subfolder: str = "") -> str | None:
         return self._get_text_metadata(
@@ -522,15 +525,10 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
     def _get_text_metadata(
         self, image_name: str, s3_meta_key: str, png_info_key: str, image_subfolder: str = ""
     ) -> str | None:
-        from botocore.exceptions import ClientError
-
         key = self._object_key(image_name, image_subfolder=image_subfolder)
-        try:
-            head = self._client.head_object(Bucket=self._bucket, Key=key)
-        except ClientError as e:
-            if _is_not_found_error(e):
-                raise ImageFileNotFoundException from e
-            raise
+        head = self._head(key)
+        if head is None:
+            raise ImageFileNotFoundException
 
         # boto3 lower-cases user-metadata keys.
         meta = head.get("Metadata", {}) or {}
