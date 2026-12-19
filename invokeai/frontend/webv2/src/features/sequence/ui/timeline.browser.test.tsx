@@ -3013,8 +3013,8 @@ describe('the Video panel’s region', () => {
     store.select(first);
     await render();
     const length = () => doc().regions.find((region) => region.id === first)!.duration;
-    // Wan i2v runs at 16 fps: the one-second region is 16 frames.
-    expect(valuesOf().numFrames).toBe(16);
+    // Wan i2v runs at 16 fps on a 4n + 1 grid: the one-second region is 16 frames, which its run makes 17.
+    expect(valuesOf().numFrames).toBe(17);
 
     await act(() => bound!.write({ ...valuesOf(), numFrames: 48 }, ['numFrames']));
     // 48 snaps to 49, 3.0625 s, half way between sequence frames 73 and 74.
@@ -3026,7 +3026,7 @@ describe('the Video panel’s region', () => {
     // 81 frames would run into the region at 4 s.
     await act(() => bound!.write({ ...valuesOf(), numFrames: 81 }, ['numFrames']));
     expect(length()).toBe(SECOND);
-    expect(valuesOf().numFrames).toBe(16);
+    expect(valuesOf().numFrames).toBe(17);
     expect(notice).toHaveBeenCalledWith(expect.objectContaining({ title: 'That edit does not fit the sequence' }));
   });
 

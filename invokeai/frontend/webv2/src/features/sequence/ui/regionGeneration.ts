@@ -207,10 +207,14 @@ export const regionReferences = (values: VideoWidgetValues) =>
     : [];
 
 /** A region's length in its model's frames, as the Video panel's Frames field shows it while the region is bound. */
-const regionFrames = (region: Region, values: VideoWidgetValues) =>
-  values.model
-    ? Math.round((region.duration / TICKS_PER_SECOND) * modelGrid({ ...values, model: values.model }).fps)
-    : 0;
+// Snapped as `segmentFrameCounts` snaps a run's (unrounded): a raw count off the grid would fail the panel's frame check.
+const regionFrames = (region: Region, values: VideoWidgetValues) => {
+  if (!values.model) {
+    return 0;
+  }
+  const grid = modelGrid({ ...values, model: values.model });
+  return grid.snap((region.duration / TICKS_PER_SECOND) * grid.fps);
+};
 
 /** A region's saved settings, healed as the panel heals its own; null when it has none this build reads, or no model. */
 export const parseRegionSettings = (settings: unknown): VideoWidgetValues | null => {

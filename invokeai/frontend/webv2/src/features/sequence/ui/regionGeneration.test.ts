@@ -329,7 +329,11 @@ describe('region settings', () => {
     // Wan runs at 16 fps on a 4n + 1 grid; the sequence at 24 fps.
     const doc = withRegion({ duration: 2 * SECOND });
     const { values } = regionPanelValues(doc, doc.regions[0]!, panel, MODELS);
-    expect(values.numFrames).toBe(32);
+    // 2 s is 32 frames at 16 fps, off the grid: the panel shows the 33 its run makes, which passes its frame check.
+    expect(values.numFrames).toBe(33);
+    expect(
+      getVideoValidationReasons(values.model!, values).filter((reason) => reason.startsWith('Frame count'))
+    ).toEqual([]);
 
     // Frames that change with another setting (a model switch, a reset) leave its length alone.
     expect(expectDocument(setRegionPanelValues(doc, 'r', { ...values, numFrames: 48 })).regions[0]!.duration).toBe(
@@ -340,6 +344,9 @@ describe('region settings', () => {
     expect(resized.duration).toBe(74 * FRAME_24);
     expect(regionPanelValues({ ...doc, regions: [resized] }, resized, panel, MODELS).values.numFrames).toBe(49);
 
+    // 28 sequence frames are 18.67 at 16 fps: a run snaps that to 17, and so does Frames (rounding first gave 21).
+    const near = withRegion({ duration: 28 * FRAME_24 });
+    expect(regionPanelValues(near, near.regions[0]!, panel, MODELS).values.numFrames).toBe(17);
     const crowded = { ...doc, regions: [...doc.regions, makeRegion('next', { start: 3 * SECOND })] };
     expect(setRegionPanelValues(crowded, 'r', { ...values, numFrames: 48 }, true).ok).toBe(false);
   });
