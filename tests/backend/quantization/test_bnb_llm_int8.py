@@ -12,6 +12,36 @@ except ImportError:
     pass
 
 
+def test_prequantized_cuda_moves_packed_weight_and_scales_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeInt8Params
+
+    packed = torch.arange(32, dtype=torch.int8).reshape(4, 8)
+    scales = torch.arange(4, dtype=torch.float32)
+    weight = InvokeInt8Params(data=packed, requires_grad=False, CB=packed, SCB=scales)
+    worker = torch.device("cuda:1")
+    fail_scale_copy = True
+
+    def cuda(tensor, device=None):
+        assert device == worker
+        if fail_scale_copy and tensor is scales:
+            raise torch.OutOfMemoryError("scales")
+        return tensor.clone()
+
+    monkeypatch.setattr(torch.Tensor, "cuda", cuda)
+    with pytest.raises(torch.OutOfMemoryError, match="scales"):
+        weight.cuda(worker)
+    assert weight.data_ptr() == weight.CB.data_ptr() == packed.data_ptr()
+    assert weight.SCB is scales
+
+    fail_scale_copy = False
+    weight.cuda(worker)
+    assert weight.data_ptr() == weight.CB.data_ptr() != packed.data_ptr()
+    assert weight.SCB.data_ptr() != scales.data_ptr()
+    torch.testing.assert_close(weight.CB, packed)
+    torch.testing.assert_close(weight.SCB, scales)
+
+
 def test_invoke_linear_8bit_lt_quantization():
     """Test quantization with InvokeLinear8bitLt."""
     if not torch.cuda.is_available():

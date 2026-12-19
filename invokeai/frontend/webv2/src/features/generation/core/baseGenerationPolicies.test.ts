@@ -21,6 +21,7 @@ import type {
 import {
   addReferenceImages,
   getAutoFlux2ComponentSourceModel,
+  getFlux2ComponentSource,
   pickFallbackGenerateModel,
   coerceSchedulerForGraph,
   getComponentPolicyContext,
@@ -38,6 +39,7 @@ import {
   getGenerationValidationIssues,
   getGenerationValidationReasons,
   getCompatibleReferenceImages,
+  getDenoisingStartClipping,
   getModelDefaultComponents,
   getModelDefaultFills,
   pruneClosedDefaultComponents,
@@ -270,6 +272,91 @@ describe('architecture policy, read from the backend capability table', () => {
     expect(getGenerationUiPolicy({ ...externalModel, capabilities: { supports_seed: true } }).seedVisible).toBe(true);
   });
 
+  describe('MiniMax-H3-Image', () => {
+    const h3Image = createModel('minimax-h3-image', { format: 'diffusers', submodels: { text_encoder: {} } });
+
+    it('takes 16 reference images, with no vision tower to select', () => {
+      const room = getReferenceImageRoom(h3Image, {}, []);
+
+      expect(room).toMatchObject({ isSupported: true, limit: 16, refusal: null });
+      expect(
+        getReferenceImageRoom(
+          h3Image,
+          {},
+          Array.from({ length: 16 }, () => ({}) as never)
+        ).refusal
+      ).toBe('full');
+    });
+
+    it('accepts sizes up to its 6272 maximum on the 32 grid and rejects past it', () => {
+      const reasons = (width: number, height: number) =>
+        getGenerationValidationReasons(h3Image, createSettings(h3Image, { height, width })).filter((reason) =>
+          /^(Width|Height) must be/.test(reason)
+        );
+
+      expect(getGenerationDimensions(h3Image)).toMatchObject({ grid: 32, max: 6272, optimal: 2048 });
+      expect(reasons(6272, 6272)).toEqual([]);
+      expect(reasons(6304, 2048)).not.toEqual([]);
+    });
+
+    it('keeps a components-only folder out of the model picker', () => {
+      expect(isGenerateModelSelectable(h3Image)).toBe(true);
+      expect(isGenerateModelSelectable({ ...h3Image, components_only: true })).toBe(false);
+    });
+
+    it('lists the H3 video base encoders and Diffusers mains of its own base as component sources', () => {
+      const slots = getComponentSectionPolicy(h3Image, createSettings(h3Image)).slots;
+      const context = getComponentPolicyContext(h3Image, createSettings(h3Image));
+      const encoder = slots.find((slot) => slot.key === 'qwen3VLEncoderModel')!;
+      const source = slots.find((slot) => slot.key === 'componentSourceModel')!;
+      const candidate = (overrides: Record<string, unknown>) =>
+        ({ base: 'x', key: 'k', name: 'n', ...overrides }) as never;
+
+      expect(encoder.filter!(candidate({ base: 'minimax-h3', type: 'qwen3_vl_encoder' }), context)).toBe(true);
+      expect(
+        encoder.filter!(candidate({ base: 'any', type: 'qwen3_vl_encoder', variant: 'qwen3_vl_8b' }), context)
+      ).toBe(false);
+      expect(
+        source.filter!(
+          candidate({ base: 'minimax-h3-image', format: 'diffusers', type: 'main', components_only: true }),
+          context
+        )
+      ).toBe(true);
+      expect(source.filter!(candidate({ base: 'minimax-h3-image', format: 'checkpoint', type: 'main' }), context)).toBe(
+        false
+      );
+      expect(source.filter!(candidate({ base: 'minimax-h3', format: 'diffusers', type: 'main' }), context)).toBe(false);
+    });
+
+    it('needs a source for a single file and an encoder from the folder, the slot or the source', () => {
+      const requiredKeys = (model: MainModelConfig, settings: Partial<GenerateSettings> = {}) => {
+        const full = createSettings(model, settings);
+        const context = getComponentPolicyContext(model, full);
+
+        return getComponentSectionPolicy(model, full)
+          .slots.filter((slot) => slot.required?.(context))
+          .map((slot) => slot.key);
+      };
+      const bare = createModel('minimax-h3-image', { format: 'diffusers' });
+      const bundling = { ...bare, key: 'bundling', submodels: { text_encoder: {} } };
+      const single = createModel('minimax-h3-image', { format: 'checkpoint' });
+
+      expect(requiredKeys(bundling)).toEqual([]);
+      expect(requiredKeys(bare)).toEqual(['qwen3VLEncoderModel']);
+      expect(requiredKeys(single)).toEqual(['componentSourceModel', 'qwen3VLEncoderModel']);
+      expect(requiredKeys(single, { componentSourceModel: bundling })).toEqual(['componentSourceModel']);
+    });
+
+    it('enters the six-step schedule at the nearest step for a Canvas denoising start', () => {
+      const clipping = getDenoisingStartClipping(h3Image);
+
+      expect(clipping).toMatchObject({ kind: 'step', rounding: 'round' });
+      expect(clipping?.kind === 'step' ? clipping.sigmas(h3Image, { height: 64, width: 64 }, 99) : null).toEqual([
+        1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132,
+      ]);
+    });
+  });
+
   describe('isGenerateModelSelectable', () => {
     const unconditional = createModel('ideogram-4', { branch: 'unconditional', format: 'checkpoint' });
     const conditional = createModel('ideogram-4', { branch: 'conditional', format: 'checkpoint' });
@@ -291,6 +378,15 @@ describe('architecture policy, read from the backend capability table', () => {
       // All unusable by file: the first selectable one, not the branch.
       expect(pickFallbackGenerateModel([unconditional, gone])).toBe(gone);
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
+    });
+
+    it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
+      const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
+      const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
+
+      expect(pickFallbackGenerateModel([i2v, t2v])).toBe(t2v);
+      // Only I2V installed: still pick it, and its readiness issue explains why it cannot run.
+      expect(pickFallbackGenerateModel([i2v])).toBe(i2v);
     });
   });
 });
@@ -1567,6 +1663,17 @@ describe('Krea-2, Ideogram 4 and Wan policies', () => {
 
     expect(getGenerationValidationReasons(diffusers, createSettings(diffusers))).toEqual([]);
   });
+
+  it('blocks the I2V expert, which needs a reference frame Generate cannot supply, and allows T2V', () => {
+    const i2v = createModel('wan', { format: 'diffusers', variant: 'i2v_a14b' });
+    const t2v = createModel('wan', { format: 'diffusers', variant: 't2v_a14b' });
+
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v))).toEqual([
+      'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
+        'Image to Image - Wan 2.2 workflow.',
+    ]);
+    expect(getGenerationValidationReasons(t2v, createSettings(t2v))).toEqual([]);
+  });
 });
 
 describe('the guidance slider value from a model record', () => {
@@ -1668,6 +1775,47 @@ describe('getGenerationDimensions and the variant it dispatches on', () => {
 
     expect(getGenerationDimensions({ base: 'flux', type: 'main', variant: 'schnell' }).optimal).toBe(512);
     expect(getGenerationDimensions({ base: 'flux', type: 'main' }).optimal).toBe(1024);
+  });
+});
+
+describe('the architecture maximum dimension', () => {
+  const serveMax = (base: string, max: number) => {
+    const served = architectureCapabilitiesFixture.find((row) => row.base === base && row.variant === null)!;
+    const features = { ...served.features, max_dimension: max } as typeof served.features;
+
+    setArchitectureCapabilities([
+      ...architectureCapabilitiesFixture.filter((row) => row !== served),
+      { ...served, features },
+    ]);
+  };
+  const sizeReasons = (model: GenerateModelConfig, width: number, height: number) =>
+    getGenerationValidationReasons(model, createSettings(model, { height, width })).filter((reason) =>
+      /^(Width|Height) must be between/.test(reason)
+    );
+
+  it('accepts sizes up to the served maximum and rejects past it', () => {
+    serveMax('flux', 6272);
+    const model = createModel('flux');
+
+    expect(getGenerationDimensions(model).max).toBe(6272);
+    expect(sizeReasons(model, 5472, 3072)).toEqual([]);
+    expect(sizeReasons(model, 6304, 3072)).toEqual(['Width must be between 64 and 6272.']);
+  });
+
+  it.each([
+    { from: { height: 3136, width: 6272 }, to: { height: 2048, width: 4096 } },
+    { from: { height: 6272, width: 4192 }, to: { height: 4096, width: 2736 } },
+    // Within the new maximum, each side only snaps to the grid.
+    { from: { height: 3136, width: 4096 }, to: { height: 3136, width: 4096 } },
+  ])('scales $from.width x $from.height down as a whole for a model with a smaller maximum', ({ from, to }) => {
+    const model = createModel('sdxl');
+    const current = createSettings(createModel('minimax-h3-image'), from);
+
+    expect(getGenerateModelSelectionResult({ currentValues: current, model, models: [] }).settings).toMatchObject(to);
+  });
+
+  it('caps external providers at the default', () => {
+    expect(getGenerationDimensions(externalModel).max).toBe(4096);
   });
 });
 
@@ -1785,6 +1933,68 @@ describe('isModelFromRepo', () => {
     expect(isModelFromRepo('E:/ModelStuffSSD/gemma-4-E4B-it-q4', REPO)).toBe(false);
     expect(isModelFromRepo('E:/ModelStuffSSD/gemma-4-E4B-it/model.safetensors', REPO)).toBe(false);
     expect(isModelFromRepo(null, REPO)).toBe(false);
+  });
+});
+
+describe('a stored FLUX.2 component source', () => {
+  const qwen3Encoder: ComponentModelConfig = {
+    base: 'any',
+    key: 'qwen3',
+    name: 'Qwen3 Encoder',
+    type: 'qwen3_encoder',
+    variant: 'qwen3_8b',
+  };
+  const flux2Vae: VaeModelConfig = { base: 'flux2', key: 'flux2-vae', name: 'FLUX.2 VAE', type: 'vae' };
+  const model = createModel('flux2', { format: 'gguf_quantized', variant: 'klein_9b' });
+  const picked = createModel('flux2', { format: 'diffusers', key: 'flux2-picked-source', variant: 'klein_9b' });
+  const first = createModel('flux2', { format: 'diffusers', key: 'flux2-first-source', variant: 'klein_9b' });
+  const smaller = createModel('flux2', { format: 'diffusers', key: 'flux2-4b-source', variant: 'klein_4b' });
+  const settings = { ...createSettings(model), componentSourceModel: picked };
+
+  it('stays while it is installed and gives the encoder the model lacks', () => {
+    expect(getAutoFlux2ComponentSourceModel(model, settings, [first, picked])?.key).toBe(picked.key);
+  });
+
+  it('stays beside a standalone encoder, which needs only the VAE from it', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(
+        model,
+        { ...settings, componentSourceModel: smaller, qwen3EncoderModel: qwen3Encoder },
+        [first, smaller]
+      )?.key
+    ).toBe(smaller.key);
+  });
+
+  it('is dropped once a standalone encoder and VAE need no source', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(model, { ...settings, qwen3EncoderModel: qwen3Encoder, vae: flux2Vae }, [picked])
+    ).toBeNull();
+  });
+
+  it('is replaced when it is no longer installed', () => {
+    expect(getAutoFlux2ComponentSourceModel(model, settings, [first])?.key).toBe(first.key);
+  });
+
+  it('is replaced when the standalone encoder is the wrong size and the source cannot give the encoder', () => {
+    const wrongSize: ComponentModelConfig = { ...qwen3Encoder, key: 'qwen3-4b', variant: 'qwen3_4b' };
+
+    expect(
+      getAutoFlux2ComponentSourceModel(
+        model,
+        { ...settings, componentSourceModel: smaller, qwen3EncoderModel: wrongSize },
+        [smaller, first]
+      )?.key
+    ).toBe(first.key);
+    // The builder sends the pick its loader would reject as none, so a source without the encoder is not sent either.
+    expect(
+      getFlux2ComponentSource(model, { ...settings, componentSourceModel: smaller, qwen3EncoderModel: wrongSize })
+    ).toBeUndefined();
+  });
+
+  it('is replaced when it cannot give the encoder the model needs', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(model, { ...settings, componentSourceModel: smaller }, [smaller, first])?.key
+    ).toBe(first.key);
   });
 });
 
@@ -2207,6 +2417,28 @@ describe("a main model's default components", () => {
         switchTo(createModel('moss-image', { default_settings: { vae: sdxlVae.key }, format: 'checkpoint' }), [sdxlVae])
           .settings.vae
       ).toBeNull();
+    });
+
+    it('fills no VAE or Ministral default for a Diffusers ERNIE-Image, whose loader reads both from the pipeline', () => {
+      const ministral = {
+        base: 'any',
+        key: 'ministral',
+        name: 'Ministral 3B',
+        type: 'mistral_encoder',
+        variant: 'ministral3_3b',
+      } as ComponentModelConfig;
+      const ernie = (format: string) =>
+        createModel('ernie-image', {
+          default_settings: { components: { mistral_encoder: ministral.key }, vae: flux2Vae.key },
+          format,
+        });
+
+      const single = switchTo(ernie('checkpoint'), [flux2Vae, ministral]).settings;
+      const diffusers = switchTo(ernie('diffusers'), [flux2Vae, ministral]).settings;
+
+      expect(single).toMatchObject({ mistralEncoderModel: ministral, vae: flux2Vae });
+      expect(diffusers.mistralEncoderModel).toBeNull();
+      expect(diffusers.vae).toBeNull();
     });
 
     it('replaces a VAE of another family, as left behind by a fallback from an unsupported model', () => {

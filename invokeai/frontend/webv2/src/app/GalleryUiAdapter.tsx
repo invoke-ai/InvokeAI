@@ -1,11 +1,19 @@
 import type { GalleryItem, GalleryItemRef } from '@features/gallery/contracts';
-import type { GalleryItemContextMenuRequest, GalleryProjectRef, GalleryUiAdapter } from '@features/gallery/react';
+import type {
+  GalleryItemActionsOptions,
+  GalleryItemContextMenuRequest,
+  GalleryProjectRef,
+  GalleryUiAdapter,
+} from '@features/gallery/react';
+import type { Project } from '@workbench/projectContracts';
 import type { ProjectLibrarySnapshot } from '@workbench/projects/library';
 import type { ReactNode } from 'react';
 
 import { getGalleryAutoAddBoardId, getGallerySettings, isLegacyFollowAutoAdd } from '@features/gallery/contracts';
 import { GalleryUiProvider } from '@features/gallery/react';
-import { useAuthSession } from '@features/identity';
+import { useAuthSession, useCapabilities } from '@features/identity';
+import { removeDeletedQueueResultImages } from '@features/queue';
+import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
@@ -13,6 +21,7 @@ import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { useProjectLibrarySelector } from '@workbench/projects/library';
 import { getProjectSyncSnapshot } from '@workbench/projects/syncStore';
 import { useExportLibraryProject } from '@workbench/projects/useProjectFileActions';
+import { openGalleryMaintenanceSettings } from '@workbench/settings/settingsDialogStore';
 import {
   areWorkbenchPreferencesReady,
   getWorkbenchPreferences,
@@ -25,6 +34,7 @@ import { revealPlacedWidget } from '@workbench/widgetPlacementCommands';
 import { useLivePreviewFollow } from '@workbench/widgets/preview/livePreviewFollow';
 import { getProjectWidgetInstance, resolveWidgetValues } from '@workbench/widgetState';
 import {
+  useActiveProjectSelector,
   useWorkbenchCommands,
   useWorkbenchInternalStore,
   useWorkbenchPersistenceService,
@@ -34,7 +44,7 @@ import {
 import { lazy, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { createGalleryItemMenu, GalleryItemMenuSlot } from './galleryItemMenu';
+import { createGalleryItemMenu, type GalleryItemMenu, GalleryItemMenuSlot } from './galleryItemMenu';
 
 const EMPTY_WIDGET_VALUES: Record<string, unknown> = Object.freeze({});
 
@@ -62,6 +72,24 @@ const getItemLabel = (item: GalleryItemRef): Promise<string | null> =>
 const GalleryItemActionsAdapter = lazy(() =>
   import('./GalleryImageActionsBridge').then((module) => ({ default: module.GalleryItemActionsAdapter }))
 );
+const selectGenerateValues = (project: Project): Record<string, unknown> =>
+  getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES;
+
+// Generate values reach only the item actions that recall into them, so a Generate edit does not re-render the Gallery.
+const GalleryItemActionsProvider = (
+  props: Omit<GalleryItemActionsOptions, 'generateValues'> & { children: ReactNode }
+) => {
+  const generateValues = useActiveProjectSelector(selectGenerateValues, Object.is);
+
+  return <GalleryItemActionsAdapter {...props} generateValues={generateValues} />;
+};
+
+const GalleryItemMenuWithGenerateValues = ({ menu, projectId }: { menu: GalleryItemMenu; projectId: string }) => {
+  const generateValues = useActiveProjectSelector(selectGenerateValues, Object.is);
+
+  return <GalleryItemMenuSlot generateValues={generateValues} menu={menu} projectId={projectId} />;
+};
+
 const GalleryImageContextMenu = lazy(() =>
   import('./GalleryImageActionsBridge').then((module) => ({ default: module.GalleryImageContextMenu }))
 );
@@ -69,18 +97,17 @@ const loadGalleryItemMenu = (ref: GalleryItemRef, item: GalleryItem | undefined,
   import('./GalleryImageActionsBridge').then((module) => module.loadGalleryItemMenu(ref, item, signal));
 
 export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) => {
-  const { projectId, projectName, galleryValues, generateValues, liveFollowEnabled } = useWorkbenchSelector(
+  const { projectId, projectName, galleryValues } = useWorkbenchSelector(
     ({ activeProject: project, scopedDefaults }) => ({
       projectId: project.id,
       projectName: project.name,
       galleryValues: getGalleryValues(project, scopedDefaults),
-      generateValues: getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES,
-      liveFollowEnabled: project.settings.viewerAutoSwitch === 'progress',
     })
   );
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const livePreview = useLivePreviewFollow();
   const boardSharing = useAuthSession().multiuserEnabled;
+  const { canManageAppConfig } = useCapabilities();
   const { gallery, notifications, widgets } = useWorkbenchCommands();
   const notify = useNotify();
   const { i18n, t } = useTranslation();
@@ -126,6 +153,10 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       exportProject,
       gallery: {
         ...gallery,
+        reconcileDeletedBoardOutcome: (outcome) => {
+          gallery.reconcileDeletedBoardOutcome(outcome);
+          removeDeletedQueueResultImages(queryClient, outcome.deletedImageNames);
+        },
         selectItem: (item, selectionPage) =>
           selectionPage === undefined ? gallery.selectItem(item) : gallery.selectItem(item, undefined, selectionPage),
         setItemMultiSelection: (itemKeys, primaryItem, selectionPage) =>
@@ -151,7 +182,6 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
         },
       },
       galleryValues,
-      generateValues,
       // Loaded on first use, beside the item actions it shares with the item deletion dialog.
       getBoardMediaUsage: (boardId, signal) =>
         import('@workbench/image-actions/mediaUsageReport').then(({ resolveMediaUsage }) =>
@@ -192,9 +222,9 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
 
         return project ? getGalleryValues(project, queries.getSnapshot().scopedDefaults) : null;
       },
-      ItemActionsProvider: GalleryItemActionsAdapter,
+      ItemActionsProvider: GalleryItemActionsProvider,
       ImageContextMenu: GalleryImageContextMenu,
-      liveFollowEnabled,
+      liveFollowEnabled: livePreview.followsLive,
       progressSessions: livePreview.gallerySessions,
       pinnedProgressSessionId: livePreview.pinnedSessionId,
       followedProgressSessionId: livePreview.followedSessionId,
@@ -225,6 +255,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
         reportError: notifications.reportError,
         undoable: (title, notice) => notify.undoable(title, { ...notice, projectId }),
       },
+      openGalleryMaintenance: canManageAppConfig ? openGalleryMaintenanceSettings : null,
       openItemContextMenu,
       projectId,
       projectName,
@@ -247,13 +278,12 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       accountScope,
       antialiasProgressImages,
       boardSharing,
+      canManageAppConfig,
       exportProject,
       focusFloating,
       focusRegion,
       gallery,
       galleryValues,
-      generateValues,
-      liveFollowEnabled,
       livePreview,
       notifications,
       notify,
@@ -273,7 +303,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
   return (
     <GalleryUiProvider adapter={adapter}>
       {children}
-      <GalleryItemMenuSlot generateValues={generateValues} menu={itemMenu} projectId={projectId} />
+      <GalleryItemMenuWithGenerateValues menu={itemMenu} projectId={projectId} />
     </GalleryUiProvider>
   );
 };

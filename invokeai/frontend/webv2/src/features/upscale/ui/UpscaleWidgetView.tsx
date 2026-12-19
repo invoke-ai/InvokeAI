@@ -19,6 +19,7 @@ import {
   removeConcept,
   SeedField,
   updateConcept,
+  useIdenticalIterationsStatus,
 } from '@features/generation/components';
 import { useDynamicPrompts } from '@features/generation/react';
 import {
@@ -48,7 +49,6 @@ import {
 import { ModelSelect, useHasModelPickerCandidates } from '@features/models/react';
 import {
   coerceUpscaleScheduler,
-  createDefaultUpscaleWidgetValues,
   getModelOnlyUpscalePlan,
   getSpandrelNativeScale,
   getUpscaleOutputDimensions,
@@ -56,10 +56,9 @@ import {
   isSpandrelModelConfig,
   isSupportedUpscaleMainModel,
   isTileControlNetCandidate,
-  normalizeUpscaleWidgetValues,
+  resolveUpscaleWidgetValues,
   selectUpscaleMainModel,
   upscaleArchitectureFor,
-  syncUpscaleWidgetValuesWithModels,
   UPSCALE_CREATIVITY_MAX,
   UPSCALE_CREATIVITY_MIN,
   UPSCALE_PRESETS,
@@ -87,10 +86,10 @@ import { toaster } from '@platform/ui/toaster';
 import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { areInputImagesEquivalent, valuesAreEqual } from './upscaleComparators';
+import { areInputImagesEquivalent } from './upscaleComparators';
 import { UpscalePromptFields } from './UpscaleFormFields';
 import { UpscaleImageField } from './UpscaleImageField';
-import { UPSCALE_SECTION_IDS, useUpscaleUi, useUpscaleUiActions } from './UpscaleUiContext';
+import { UPSCALE_SECTION_IDS, useUpscaleUi } from './UpscaleUiContext';
 
 /** Keep props stable across project patches so memoized form sections do not rerender for unrelated field edits. */
 
@@ -245,14 +244,24 @@ const useModelOnlyPlanNote = (nativeScale: number | null, scale: number): string
     : t('widgets.upscale.nativeScalePasses', { count: plan.passes, native: nativeScale });
 };
 
+/** The result's size. Refine floors it to the served grid; the revision is an argument for the reason `getFieldErrors` gives. */
+const getOutputDimensions = (
+  inputImage: NonNullable<UpscaleWidgetValues['inputImage']>,
+  values: Pick<UpscaleWidgetValues, 'mode' | 'model' | 'scale' | 'upscaleModel'>,
+  _capabilitiesRevision: number
+) => getUpscaleOutputDimensions(inputImage, values);
+
 const UpscaleOutputPreflight = memo(
   function UpscaleOutputPreflight({
+    capabilitiesRevision,
     inputImage,
     mode,
     model,
     scale,
     upscaleModel,
-  }: Pick<UpscaleWidgetValues, 'inputImage' | 'mode' | 'model' | 'scale' | 'upscaleModel'>) {
+  }: Pick<UpscaleWidgetValues, 'inputImage' | 'mode' | 'model' | 'scale' | 'upscaleModel'> & {
+    capabilitiesRevision: number;
+  }) {
     const { t } = useTranslation();
     // Refine's detail pass resizes to Scale whatever the upscaler does, so only Model only explains the upscaler.
     const nativeScale = mode === 'model-only' ? getSpandrelNativeScale(upscaleModel) : null;
@@ -262,7 +271,7 @@ const UpscaleOutputPreflight = memo(
       return null;
     }
 
-    const output = getUpscaleOutputDimensions(inputImage, { mode, model, scale, upscaleModel });
+    const output = getOutputDimensions(inputImage, { mode, model, scale, upscaleModel }, capabilitiesRevision);
     const outputMegapixels = (output.width * output.height) / 1_000_000;
     const isLargeOutput = outputMegapixels >= LARGE_OUTPUT_MEGAPIXELS;
 
@@ -366,10 +375,12 @@ const UpscaleOutputPreflight = memo(
     );
   },
   (previous, next) =>
+    previous.capabilitiesRevision === next.capabilitiesRevision &&
     previous.scale === next.scale &&
     previous.mode === next.mode &&
-    // The grid comes from the architecture, so another model of the same base changes nothing.
+    // The grid is served per base and variant, so another model of both changes nothing.
     previous.model?.base === next.model?.base &&
+    previous.model?.variant === next.model?.variant &&
     getSpandrelNativeScale(previous.upscaleModel) === getSpandrelNativeScale(next.upscaleModel) &&
     areInputImagesEquivalent(previous.inputImage, next.inputImage)
 );
@@ -396,27 +407,12 @@ const OpenUpscalerInModelManager = ({ modelKey, onOpen }: { modelKey: string; on
   );
 };
 
-const UpscaleModelReconciler = ({
-  rawValues,
-  values,
-}: {
-  rawValues: Record<string, unknown>;
-  values: UpscaleWidgetValues;
-}) => {
-  const { patchValues } = useUpscaleUiActions();
-
-  useMountEffect(() => {
-    const normalized = normalizeUpscaleWidgetValues(rawValues);
-
-    if (normalized && valuesAreEqual(normalized, values)) {
-      return;
-    }
-
-    patchValues({ ...values }, 'system');
-  });
-
-  return null;
-};
+/** A picked model takes its served CFG and steps; the revision is an argument for the reason `getFieldErrors` gives. */
+const resolveValues = (
+  rawValues: Record<string, unknown>,
+  models: readonly ModelConfig[] | undefined,
+  _capabilitiesRevision: number
+) => resolveUpscaleWidgetValues(rawValues, models);
 
 /** The table revision is an argument: the React Compiler does not see a table read through a function call. */
 const getFieldErrors = (t: (key: string) => string, values: UpscaleWidgetValues, _capabilitiesRevision: number) => ({
@@ -485,31 +481,20 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
     getArchitectureCapabilitiesSnapshot,
     selectCapabilitiesRevision
   );
-  // A default applied without the served table would stick, so the sync and the form wait for it.
+  // Refine's form waits for the served table: without it, sampling fields would show fallbacks.
   const hasCapabilities = capabilitiesRevision > 0;
-  const canSync = modelsStatus === 'loaded' && hasCapabilities;
   const { patchPromptDraft: patchDraft, patchValues, projectId, promptDraft, rawValues } = selection;
-  // Reuse normalization/reconciliation results across unrelated renders to preserve section identities.
-  const values = useMemo(() => {
-    const normalized = normalizeUpscaleWidgetValues(rawValues) ?? createDefaultUpscaleWidgetValues();
-
-    return canSync ? syncUpscaleWidgetValuesWithModels(normalized, models) : normalized;
-  }, [canSync, models, rawValues]);
-  const modelsFingerprint = useMemo(
-    () =>
-      models
-        .map(
-          (model) =>
-            `${model.key}:${model.hash}:${model.name}:${model.base}:${model.type}:${model.format}:${model.variant ?? ''}:${JSON.stringify(model.default_settings ?? null)}`
-        )
-        .join('|'),
-    [models]
+  const loadedModels = modelsStatus === 'loaded' ? models : undefined;
+  // Reuse resolution results across unrelated renders to preserve section identities.
+  const values = useMemo(
+    () => resolveValues(rawValues, loadedModels, capabilitiesRevision),
+    [capabilitiesRevision, loadedModels, rawValues]
   );
   const errors = useMemo(() => getFieldErrors(t, values, capabilitiesRevision), [capabilitiesRevision, t, values]);
   // Installs are checked once models load, as Invoke checks them.
   const issueSections = useMemo(
-    () => getIssueSections(values, modelsStatus === 'loaded' ? models : undefined, capabilitiesRevision),
-    [capabilitiesRevision, models, modelsStatus, values]
+    () => getIssueSections(values, loadedModels, capabilitiesRevision),
+    [capabilitiesRevision, loadedModels, values]
   );
   const patch = useCallback((next: Partial<UpscaleWidgetValues>) => patchValues(next), [patchValues]);
   const patchPromptDraft = useCallback((next: ProjectPromptDraftPatch) => patchDraft(next), [patchDraft]);
@@ -697,6 +682,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
   );
   // Model only keeps the Refine settings as they are, hidden, so switching back restores them.
   const isRefine = values.mode === 'refine';
+  const seedStatus = useIdenticalIterationsStatus(values.batchCount, isRefine ? values.seedMode : null);
   // Folded, Detail guidance still summarizes the shared prompt's template and expansion count.
   const promptExpansion = useDynamicPrompts(
     getEffectivePrompts(promptDraft).positivePrompt,
@@ -716,12 +702,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
 
   const form = (
     <Stack gap={0} minW={0}>
-      <UpscaleModelReconciler
-        key={`${projectId}:${modelsStatus}:${capabilitiesRevision}:${modelsFingerprint}`}
-        rawValues={rawValues}
-        values={values}
-      />
-
       <GenerationSettingsSection
         defaultOpen
         label={t('widgets.upscale.sourceAndTreatment')}
@@ -730,6 +710,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
         <Stack gap="2.5">
           <UpscaleImageField inputImage={values.inputImage} onChange={set.inputImage} />
           <UpscaleOutputPreflight
+            capabilitiesRevision={capabilitiesRevision}
             inputImage={values.inputImage}
             mode={values.mode}
             model={values.model}
@@ -846,6 +827,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
         >
           <UpscalePromptFields
             batchCount={values.batchCount}
+            capabilitiesRevision={capabilitiesRevision}
             isSeedFixed={values.seedMode === 'fixed'}
             loras={values.loras}
             model={values.model}
@@ -861,7 +843,11 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
       ) : null}
 
       {isRefine ? (
-        <GenerationSettingsSection label={t('widgets.upscale.generation')} sectionId={UPSCALE_SECTION_IDS.generation}>
+        <GenerationSettingsSection
+          label={t('widgets.upscale.generation')}
+          sectionId={UPSCALE_SECTION_IDS.generation}
+          status={seedStatus}
+        >
           <Stack gap="2.5">
             <Field
               error={

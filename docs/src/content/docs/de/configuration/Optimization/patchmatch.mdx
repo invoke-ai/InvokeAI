@@ -1,0 +1,37 @@
+---
+title: Patchmatch
+---
+
+PatchMatch ist ein Algorithmus zum Auffüllen (Infill) von Bildern. Er kann die Ergebnisse beim Outpainting deutlich verbessern. PyPatchMatch ist ein Python-Wrapper um eine C++-Implementierung des Algorithmus.
+
+Er verwendet die Bilddaten rund um den Zielbereich als Referenz, um neue Bilddaten mit ähnlichem Charakter und ähnlicher Qualität zu erzeugen.
+
+## Warum PatchMatch verwenden
+
+Im Zusammenhang mit Bildgenerierung bezeichnet „Outpainting“ das Füllen eines transparenten Bereichs mit KI-generierten Bilddaten. Die KI kann aber nicht ohne Ausgangsdaten generieren. Wir müssen den transparenten Bereich zuerst mit _irgendetwas_ füllen.
+
+Der erste Schritt beim „Outpainting“ besteht also darin, den transparenten Bereich mit etwas zu füllen. Im Allgemeinen erhalten Sie bessere Ergebnisse, wenn diese anfängliche Füllung dem Rest des Bildes ähnelt.
+
+Da PatchMatch Bilddaten erzeugt, die dem Rest des Bildes sehr ähnlich sind, eignet es sich sehr gut als erster Schritt beim Outpainting und liefert in der Regel bessere Ergebnisse als andere von Invoke unterstützte Infill-Methoden (z. B. LaMA, cv2 infill, random tiles).
+
+### Einschränkung bei der Leistung
+
+PatchMatch ist CPU-gebunden, und die benötigte Zeit wächst proportional mit der Größe des aufzufüllenden Bereichs. Die Werte hängen natürlich von der Systemausstattung ab, aber ab Bereichen von etwa 512x512 Pixeln ist mit einer spürbaren Verlangsamung zu rechnen. Das Auffüllen von 1024x1024 Pixeln kann mehrere Sekunden dauern.
+
+## Installation
+
+PyPatchMatch wird mit Invoke installiert. Seine Wheels enthalten die vorkompilierte Bibliothek für Windows (x64 und ARM64), macOS 11 oder neuer (Intel und Apple Silicon) und Linux (x86_64 und aarch64, glibc 2.28 oder neuer), sodass nichts kompiliert werden muss und beim Start von Invoke nichts heruntergeladen wird. PatchMatch funktioniert offline.
+
+Um zu prüfen, ob es geladen wurde, führen Sie dies in der Python-Umgebung aus, die Invoke verwendet:
+
+```sh
+python -c "from patchmatch import patch_match; print(patch_match.patchmatch_available)"
+```
+
+Es gibt `True` aus, wenn die Infill-Methode `patchmatch` verfügbar ist.
+
+Auf jeder anderen Plattform wird PyPatchMatch bei der Installation aus dem Quellcode gebaut. Dafür werden ein C++-Compiler, CMake und OpenCV benötigt. Schlägt der Build fehl, wird das Paket ohne seine Bibliothek installiert, und die Infill-Methode `patchmatch` ist nicht verfügbar. Installieren Sie die fehlenden Werkzeuge und installieren Sie das Paket dann ohne Cache neu:
+
+```sh
+pip install --force-reinstall --no-deps --no-cache-dir pypatchmatch
+```

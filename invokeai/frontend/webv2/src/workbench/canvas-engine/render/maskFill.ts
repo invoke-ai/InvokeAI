@@ -1,6 +1,7 @@
 import type { CanvasMaskFillContract } from '@workbench/canvas-engine/contracts';
+import type { Rect } from '@workbench/canvas-engine/types';
 
-import type { RasterBackend, RasterSurface } from './raster';
+import { cachedPattern, type RasterBackend, type RasterSurface } from './raster';
 
 /** Line specs (tile size, line spacing, stroke width) for each non-solid fill style. */
 const PATTERN_SPECS: Record<
@@ -95,7 +96,10 @@ export const createMaskPatternTile = (
   return tile;
 };
 
-/** Colorizes cache alpha with solid fill or repeat tile via source-in; the caller applies the layer transform. */
+/**
+ * Colorizes cache alpha with solid fill or repeat tile via source-in; the caller applies the layer transform.
+ * `region` (surface-local) refreshes only that rect of a same-size `target`; the tile stays anchored at the origin.
+ */
 export const colorizeMask = (
   backend: RasterBackend,
   mask: RasterSurface,
@@ -103,27 +107,33 @@ export const colorizeMask = (
   height: number,
   fill: CanvasMaskFillContract,
   tile: RasterSurface | null,
-  target: RasterSurface | null = null
+  target: RasterSurface | null = null,
+  region: Rect | null = null
 ): RasterSurface => {
   const out = target ?? backend.createSurface(width, height);
-  if (out.width !== width || out.height !== height) {
+  const resized = out.width !== width || out.height !== height;
+  if (resized) {
     out.resize(width, height);
   }
+  const { x, y, width: w, height: h } = !resized && target && region ? region : { height, width, x: 0, y: 0 };
+  if (w <= 0 || h <= 0) {
+    return out;
+  }
   const ctx = out.ctx;
+  ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, width, height);
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.clearRect(x, y, w, h);
   // 1. The mask alpha stencil.
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
-  ctx.drawImage(mask.canvas, 0, 0);
+  ctx.drawImage(mask.canvas, x, y, w, h, x, y, w, h);
   // 2. Colour/pattern kept only where the stencil is opaque (`source-in`).
   ctx.globalCompositeOperation = 'source-in';
-  if (tile) {
-    const pattern = ctx.createPattern(tile.canvas, 'repeat');
-    ctx.fillStyle = pattern ?? fill.color;
-  } else {
-    ctx.fillStyle = fill.color;
-  }
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = (tile && cachedPattern(ctx, tile)) || fill.color;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
   return out;
 };

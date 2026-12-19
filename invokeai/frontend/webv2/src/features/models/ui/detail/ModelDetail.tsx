@@ -34,7 +34,7 @@ import { areArraysEqual } from '@platform/state/selectors';
 import { Button, IconButton, MenuContent } from '@platform/ui';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
 import { ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CpuOnlySetting, supportsCpuOnlySetting } from './CpuOnlySetting';
@@ -44,7 +44,7 @@ import { ExternalModelSection } from './ExternalModelSection';
 import { MissingFileBadge, ModelBaseBadge, ModelFormatBadge } from './ModelBadges';
 import { ModelEditForm } from './ModelEditForm';
 import { ModelImageUpload } from './ModelImageUpload';
-import { ModelSettingsMenuItems } from './ModelSettingsMenuItems';
+import { ModelSettingsImportInput, ModelSettingsMenuItems } from './ModelSettingsMenuItems';
 import { RelatedModelsSection } from './RelatedModelsSection';
 import { MemoizedTriggerPhrasesEditor } from './TriggerPhrasesEditor';
 import { UnrecordedFactNotice } from './UnrecordedFactNotice';
@@ -382,6 +382,8 @@ const ModelDetailActions = ({
 }) => {
   const { t } = useTranslation();
   const [isActionBusy, setIsActionBusy] = useState(false);
+  const [isImportBusy, setIsImportBusy] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <HStack flexShrink={0} gap="1" justify="flex-end" ms="auto" wrap="wrap">
@@ -400,7 +402,7 @@ const ModelDetailActions = ({
           <IconButton
             aria-label={t('models.actions')}
             data-model-actions-trigger=""
-            loading={isActionBusy}
+            loading={isActionBusy || isImportBusy}
             variant="ghost"
           >
             <Icon as={MoreHorizontalIcon} boxSize="4" />
@@ -410,7 +412,9 @@ const ModelDetailActions = ({
           <Menu.Positioner>
             <MenuContent minW="12rem">
               <ModelActionMenuItems
-                extraItems={<ModelSettingsMenuItems modelKey={model.key} />}
+                extraItems={
+                  <ModelSettingsMenuItems modelKey={model.key} onImport={() => importInputRef.current?.click()} />
+                }
                 model={model}
                 onBusyChange={setIsActionBusy}
                 onRequestConfirm={onRequestConfirm}
@@ -419,6 +423,7 @@ const ModelDetailActions = ({
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
+      <ModelSettingsImportInput modelKey={model.key} ref={importInputRef} onBusyChange={setIsImportBusy} />
     </HStack>
   );
 };

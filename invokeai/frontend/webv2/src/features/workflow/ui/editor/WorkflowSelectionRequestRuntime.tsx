@@ -165,8 +165,8 @@ export const WorkflowSelectionRequestRuntime = ({
   });
   // Targets are the document's nodes; the flow shows them only after React commits the rebuilt model (and, for a large
   // graph, its full mount). Rebuilt nodes keep their previous measured size until the resize observer runs, so a ready
-  // target is fitted two frames later, from bounds read again then.
-  const applyRequestedFit = useEffectEvent(() => {
+  // target is fitted two frames later, from bounds read again then. Returns whether a fit is still pending.
+  const applyRequestedFit = useEffectEvent((): boolean => {
     const { transform } = store.getState();
 
     if (pendingMountFit.current?.length === 0) {
@@ -196,19 +196,35 @@ export const WorkflowSelectionRequestRuntime = ({
         settleFrame.current = requestAnimationFrame(fitReadyTargets);
       });
     }
+
+    return pendingMountFit.current !== null || (requestTargets !== null && requestTargets.length > 0);
   });
 
   /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   useMountEffect(() => {
+    // The flow store ticks on every node mount, measure, and drag frame; it is watched only while a fit waits on it.
+    let unsubscribeFlow: (() => void) | null = null;
+    const onFitInputChange = () => {
+      const isPending = applyRequestedFit();
+
+      if (isPending && !unsubscribeFlow) {
+        unsubscribeFlow = store.subscribe(onFitInputChange);
+      } else if (!isPending && unsubscribeFlow) {
+        unsubscribeFlow();
+        unsubscribeFlow = null;
+      }
+    };
     const pendingRequestTimer = window.setTimeout(() => {
       applyRequestedSelection();
-      applyRequestedFit();
+      onFitInputChange();
     }, 0);
     const unsubscribeSelection = workflowSelectionStore.subscribe(applyRequestedSelection);
-    const unsubscribeFitRequests = workflowFitViewRequestStore.subscribe(applyRequestedFit);
-    const unsubscribeTemplates = subscribeInvocationTemplates(applyRequestedFit);
-    // The flow store ticks when nodes mount, measure, or move, which is when a pending fit becomes applicable.
-    const unsubscribeFlow = store.subscribe(applyRequestedFit);
+    const unsubscribeFitRequests = workflowFitViewRequestStore.subscribe(onFitInputChange);
+    const unsubscribeTemplates = subscribeInvocationTemplates(onFitInputChange);
+
+    if (pendingMountFit.current !== null || getRequestTargets() !== null) {
+      unsubscribeFlow = store.subscribe(onFitInputChange);
+    }
 
     return () => {
       window.clearTimeout(pendingRequestTimer);
@@ -220,7 +236,7 @@ export const WorkflowSelectionRequestRuntime = ({
       unsubscribeSelection();
       unsubscribeFitRequests();
       unsubscribeTemplates();
-      unsubscribeFlow();
+      unsubscribeFlow?.();
     };
   });
   /* eslint-enable react-hooks/rules-of-hooks */

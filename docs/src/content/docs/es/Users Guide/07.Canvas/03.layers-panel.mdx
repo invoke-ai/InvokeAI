@@ -1,0 +1,249 @@
+---
+title: Guía del panel Layers
+description: Una guía detallada del panel Layers del Canvas — el selector de color, la gestión de capas, el historial, el menú de capa y los ajustes de cada tipo de capa en el panel Properties.
+lastUpdated: 2026-11-02
+---
+
+import { Image } from 'astro:assets';
+import layersPanel from '../assets/layers-panel.webp';
+import layersContext from '../assets/layers-context-menu.webp';
+import history from '../assets/layers-history.webp';
+
+El panel **Layers** está a la derecha del Canvas en el diseño **Edit**. Tiene tres partes, de arriba abajo:
+
+1. **Color**: el selector de color y las muestras que usan las herramientas de pintura.
+2. **Layers** e **History**: las capas del lienzo, o su historial de deshacer.
+3. **Properties**, **Transform** y **Overview**: los ajustes de la herramienta activa y de la capa seleccionada.
+
+Arrastra los divisores entre las partes para redimensionarlas, y usa el chevrón a la derecha de las pestañas Color y Properties para contraerlas. Los tamaños se guardan con el proyecto.
+
+<Image src={layersPanel} alt="El panel Layers: la rueda de color arriba; la lista de capas con Inpaint Masks, Regional Guidance, Control Layers y Raster Layers, las filas de máscara, guía regional y control terminadas en un punto, un ojo y un candado y las filas ráster en un ojo y un candado, con los ojos y los candados cada uno en una columna; un ajuste Exposure como fila secundaria bajo la capa ráster City, unido a ella por una línea de conexión, con su ojo en la misma columna; y el panel Properties mostrando los ajustes de la capa de control de profundidad seleccionada." width={420} />
+
+Para una introducción a los tipos de capa, consulta [Crear imágenes con el Canvas](/users-guide/canvas/introduction/#canvas-concepts).
+
+## Color
+
+La pestaña **Color** edita los dos colores de pintura: el **Foreground color**, que usan el pincel y el texto, y el **Background color**. Haz clic en un indicador para elegir cuál estás editando.
+
+* La rueda de color, o un selector de cuadro mediante **Switch to box picker**, y el valor hexadecimal, que siempre se muestra. El botón de formato que hay a su lado recorre solo hex, RGB, HSB y HSL, y añade un campo para cada canal.
+* **Swap foreground and background colors** (**X**) y **Reset colors to black and white** (**D**).
+* **Pick a color from the canvas**: el cuentagotas. También puedes mantener pulsada **Alt** en el lienzo con la herramienta Brush, Eraser, Gradient, Text o Pan. Una lupa muestra el color de la imagen bajo el puntero y sus valores RGB, ignorando las superposiciones de Inpaint Mask y Regional Guidance. Usa **Fill color** en las Properties de la máscara para acceder a su propio color. Consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#tools).
+* Cuando hay seleccionada una máscara de inpainting o una capa de guía regional, un tercer indicador, **Mask tint**, edita el color de su superposición.
+
+Al tomar un color con **Alt** en el lienzo, se escribe en lo que estás editando: el tinte de la máscara mientras **Mask tint** está elegido, el relleno (indicador de primer plano) o el trazo (indicador de fondo) de la capa de forma seleccionada, el color de la capa de texto seleccionada y, en los demás casos, el color de primer plano o de fondo activo. Tomar un color nunca activa un relleno o un trazo que la forma no tiene: en una forma así, establece en su lugar el color de primer plano o de fondo activo. Tomar un color que modifica una capa es un paso que se puede deshacer. El botón del cuentagotas establece el tinte de la máscara mientras **Mask tint** está elegido y, en los demás casos, el color de primer plano o de fondo activo.
+
+Las teclas de herramienta del lienzo, como **B** para el Brush, y **[**, **]**, **X** y **D**, también funcionan mientras el panel Layers o la pestaña Color tienen el foco, salvo mientras escribes en un campo.
+
+La pestaña **Swatches** tiene **Swatches** integradas, tus **Recent colors** y la **Project palette**: haz clic en **+** (**Add current color to palette**) para guardar un color con el proyecto, y haz clic derecho en una muestra para quitarla.
+
+## Capas
+
+### La lista de capas
+
+Las capas se agrupan en cuatro pilas: **Inpaint Masks**, **Regional Guidance**, **Control Layers** y **Raster Layers**. Dentro de una pila, las capas superiores se dibujan sobre las inferiores. Haz clic en la cabecera de una pila para contraerla. Los botones a la derecha de una cabecera terminan con **New layer**, que añade una capa de ese tipo. Las cabeceras de Inpaint Masks, Regional Guidance y Control Layers tienen justo antes **Hide all on canvas** (o **Show all on canvas**), que solo quita de la vista las capas de la pila: siguen afectando a la generación. La cabecera de Raster Layers tiene en su lugar **Merge visible** y **Export to PSD**. Las pilas y los grupos contraídos se quedan como los dejaste cuando cambias a otro proyecto abierto y vuelves.
+
+Cada fila muestra, de izquierda a derecha:
+
+* Una franja de color, si has dado a la capa una etiqueta de color.
+* Una miniatura, el tipo de capa y el nombre.
+* En las máscaras de inpainting, las capas de guía regional y las capas de control, dos botones, para que una capa pueda estar fuera de la vista y aun así dar forma a la imagen:
+  * Un punto (**Use in generation**). Relleno, la capa participa en la generación; haz clic en él para dejar fuera la capa, que entonces ni se dibuja en el lienzo ni se usa. Un anillo discontinuo indica que la capa está activada pero un grupo por encima de ella está excluido.
+  * Un ojo (**Show on canvas**), que solo quita la capa del lienzo: sigue afectando a la generación. Mientras el punto está desactivado, el ojo se atenúa pero conserva su ajuste para cuando la capa se vuelva a usar.
+* En las capas ráster, un botón de ojo (**Show or hide layer**). Una capa ráster oculta no está en el lienzo y no participa en la generación.
+* Un botón de candado (**Toggle lock**), que impide la edición. Pintar, mover o transformar una capa bloqueada se rechaza con un aviso que lo indica.
+
+Las filas pueden tener filas secundarias, que se muestran con un chevrón: ajustes y regiones de regeneración en las capas ráster, ruido y límites de eliminación de ruido en las máscaras de inpainting, e imágenes de referencia en las capas de guía regional. Una fila secundaria muestra su icono (o la imagen de referencia), su nombre, su valor cuando lo tiene y su propio botón de ojo (**Enable/disable**), que la desactiva sin eliminarla. Mientras su capa no participa en la generación, el ojo de una fila secundaria se atenúa y la fila secundaria no tiene efecto. Selecciona una fila secundaria para editarla en Properties. Unas líneas finas van desde cada capa o grupo expandido hasta sus filas secundarias y las capas que contiene, para que veas qué pertenece a qué.
+
+Los botones de ojo de las capas y de las filas secundarias se alinean en una columna en el borde derecho de la lista, con los botones de candado en una columna a su lado y los puntos de las filas de máscara, guía regional y control en una columna anterior, por mucho que una capa esté anidada en grupos.
+
+Arrastra un ajuste para reordenarlo, o suéltalo en otra capa ráster o grupo, o entre los ajustes de esa capa, para moverlo allí en un solo paso que se puede deshacer. Las imágenes de referencia se mueven entre capas de guía regional de la misma forma. El menú contextual de una fila secundaria también tiene un submenú **Move to layer** con las capas que pueden recibirla.
+
+### Trabajar con capas
+
+* **Añade** una capa con el botón **+** junto a las pestañas Layers e History, o haciendo clic derecho en un espacio vacío de la lista. La capa nueva se coloca encima de la seleccionada y queda seleccionada.
+* **Selecciona** una capa haciendo clic en ella. **Ctrl**-clic añade o quita capas de la selección, y **Shift**-clic selecciona un rango.
+* **Cambia el nombre** de una capa haciendo doble clic en su nombre o pulsando **F2**. **Enter** guarda y **Escape** cancela.
+* **Reordena** las capas arrastrándolas, o con **Alt+↑** y **Alt+↓**. Las capas solo se pueden mover dentro de su propia pila.
+* **Blend mode** y **Opacity**, en la fila sobre la lista, se aplican a la capa seleccionada. Hay 16 modos de fusión, desde Normal y Multiply hasta Color y Luminosity.
+* **Agrupa** capas en carpetas con **Group selected layers**, o con **Ctrl+G** en el lienzo. **Alt+→** mueve una capa al grupo que tiene encima y **Alt+←** la saca. Los botones de un grupo se aplican a todo lo que contiene: el ojo y el candado de un grupo ráster, y el punto, el ojo y el candado de un grupo de máscaras, de guía regional o de control.
+* **Filter layers**, en la parte inferior de la lista, muestra solo las capas cuyo nombre coincide.
+* Los botones junto al filtro hacen **Duplicate selected layers**, **Group selected layers** y **Delete selected layers**.
+
+## Historial
+
+La pestaña **History** muestra las ediciones del lienzo, de la más antigua a la más reciente, con el paso actual resaltado y los pasos deshechos en cursiva. La primera fila, **Start**, es el lienzo antes del paso más antiguo conservado. Haz clic en un paso para retroceder o avanzar hasta él, o usa los botones **Undo** y **Redo** (**Ctrl+Z**, y **Ctrl+Shift+Z** o **Ctrl+Y**). Mientras se ejecuta una operación Filter o Select Object, los pasos esperan hasta que termina. **Clear history** descarta los pasos de deshacer después de que confirmes; el lienzo en sí no cambia.
+
+<Image src={history} alt="La pestaña History con las ediciones recientes del lienzo, como Brush stroke, Regional guidance y Positive prompt." width={420} />
+
+El historial conserva los últimos 64 pasos; cuando se descartan los más antiguos, la fila Start indica cuántos. Solo dura mientras el proyecto está abierto en tu navegador: recargar la página o borrar el lienzo lo borra, y también dejar cerrado un tiempo el lienzo de un proyecto, lo que entonces indica la fila Start.
+
+Debajo de los pasos, **Restore points** muestra los lienzos que sustituyó un **Clear canvas** y los resultados que descartó un **Discard all**, del más reciente al más antiguo, con lo que recupera cada uno. **Restore** recupera un lienzo borrado (también sus resultados en preparación) y conserva como punto de restauración el lienzo al que sustituye, con **Undo**; un punto de resultados descartados recupera sus resultados para revisarlos. Un proyecto conserva sus cinco puntos de restauración más recientes de cada tipo, guardados con él. Restaurar un lienzo guarda primero los trazos que aún se están subiendo, y espera mientras hay resultados en preparación o se ejecuta una generación del lienzo, ya que restaurar descartaría esos resultados; el aviso lo indica. Los resultados descartados se pueden recuperar en cualquier momento.
+
+## El menú de capa
+
+Haz clic derecho en una capa, o selecciónala y pulsa **Shift+F10**, para abrir su menú. Hacer clic derecho en el lienzo abre el mismo menú para la capa seleccionada.
+
+<Image src={layersContext} alt="El menú de una capa ráster, con Transform, Rename layer, Fit to frame, Add adjustment, Add regenerate region, Filter, Select object, Merge down, Copy to, Convert to, Crop layer to frame, Save layer to board, Disable layer, Lock layer, Bookmark for quick switch, Color label y Delete layer." width={500} />
+
+Los iconos de la parte superior sirven para **Arrange** la capa (moverla al frente, hacia delante, hacia atrás o al fondo), **Duplicate layer** y **Group layers**. Debajo:
+
+* **En todas las capas:**
+  * **Layer properties** abre la pestaña **Properties** y la desplaza hasta la sección **Layer** de la capa.
+  * **Rename layer** y **Fit to frame** (escala la capa para que quepa dentro del marco de generación).
+  * **Merge down**: combina la capa con la de debajo. Los ajustes de cada capa se integran en los píxeles combinados; deshacer restaura ambas capas con sus ajustes.
+  * **Copy to**: incluye **Copy layer to clipboard** y copias a otros tipos de capa.
+  * **Crop layer to frame**: conserva solo la parte de la capa que está dentro del marco de generación. Se niega, indicando el motivo, con una capa bloqueada o dentro de un grupo bloqueado, con una capa que queda totalmente fuera del marco (recortarla la dejaría vacía) y con una capa cuya imagen no se pudo leer, por ejemplo porque se eliminó de la galería. Una capa de control recortada conserva su **Type**, pero su mapa recortado pasa a ser su imagen: ya no se conserva el original del que se detectó, y **Detection** cambia a **None**.
+  * **Save layer to board**: guarda la capa en la galería como subida, en Uncategorized o en un tablero que elijas en su submenú.
+  * **Hide layer** (en las máscaras de inpainting, las capas de guía regional y las capas de control, **Exclude from generation**, como el punto de la fila; con ambos tipos seleccionados, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** y **Color label**. Una capa marcada es a la que cambia **Q** en el lienzo; pulsa **Q** de nuevo para volver. El marcador no se guarda en el proyecto: dura mientras el proyecto está abierto en tu navegador y se restablece al recargar.
+  * **Remove from group**: para una capa dentro de un grupo, la saca y la coloca justo encima del grupo. Con varias capas seleccionadas, aparece cuando todas están en el mismo grupo, y las mueve juntas en su orden actual. El grupo vaciado se mantiene.
+  * **Delete layer**.
+* **Capas ráster:**
+  * **Transform** (**Shift+T**): muestra de inmediato los controles de transformación. Funciona en cualquier capa activada con contenido: capas ráster y de control, máscaras de inpainting y guía regional.
+  * **Flip**: **Flip horizontal** o **Flip vertical** refleja la capa en su sitio respecto a su centro, en un solo paso que se puede deshacer. Funciona en capas ráster, de control y vectoriales, máscaras de inpainting y guía regional.
+  * **Add adjustment**: Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze o Noise. Los ajustes no son destructivos y aparecen como filas secundarias. Texture, Clarity y Dehaze cambian el detalle y el contraste; Noise añade grano de película.
+  * **Add regenerate region**: regenera donde la capa tiene contenido, como una máscara de inpainting dinámica: todo lo que hay en la capa marca la zona que se regenera, y la sigue a medida que continúas editándola. El menú lo resume bajo el elemento como "Inpaint where this layer has content."
+  * **Filter**, **Select object** y **Run workflow**: procesan la capa; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+  * **Use as control layer**: copia los píxeles de la capa a una capa de control nueva, cuyas Properties piden entonces su **Type**.
+  * **Boolean operations**: combinan la capa con la de debajo: intersecar, recortar, cortar fuera o excluir.
+  * **Convert to**: la convierte en capa de control, máscara de inpainting o capa de guía regional. Las capas de texto, forma y degradado también se pueden rasterizar en píxeles simples. Las capas de control no tienen ajustes, así que convertir una capa con ajustes en capa de control, o usarla como tal, los integra en sus píxeles junto con el escalado y la rotación de la capa; deshacer restaura la capa ráster con sus ajustes.
+* **Capas de control:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer** y **Hide on canvas**, como el ojo de la fila. El mapa de una capa de control procede de su fila **Detection** en Properties, así que no tiene **Filter**.
+* **Máscaras de inpainting:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (copia la parte enmascarada de la imagen a una capa nueva) y **Hide on canvas**.
+* **Guía regional:** **Transform**, **Enable auto-negative**, **Add reference image** y **Hide on canvas**.
+
+Cuando hay varias capas seleccionadas, el menú también ofrece **Merge selected layers**. Cuando solo hay máscaras de inpainting seleccionadas, ofrece en su lugar **Merge masks**: las máscaras se combinan en una nueva máscara de inpainting, con el nombre de la superior seguido de "merged". Cubre todo lo que cubría cualquiera de las máscaras, con intensidad completa sea cual sea la opacidad de cada máscara, y toma el color y el estilo de relleno de la máscara superior. La nueva máscara se coloca donde estaba la superior, aunque las máscaras estén en grupos distintos, y las sustituye. Merge masks necesita dos o más máscaras de inpainting activadas, desbloqueadas y con contenido, cuyos ajustes de ruido y de límite de eliminación de ruido coincidan, ya que la nueva máscara aplica un único ajuste a toda su zona. Cuando el elemento no está disponible, al resaltarlo se muestra el motivo. Un solo deshacer recupera las máscaras originales.
+
+## Propiedades
+
+Un encabezado en la parte superior de la pestaña **Properties** indica lo que está editando: **Layer:** o **Group:** seguido del nombre de la capa o grupo seleccionado, **Operation:** seguido del nombre de la operación mientras se ejecuta una operación Filter o Select Object, o *No layer selected*. Permanece visible al desplazarte, para que siempre sepas a qué capa pertenecen los ajustes de debajo.
+
+Debajo del encabezado, la pestaña muestra hasta tres secciones, en este orden:
+
+1. Los ajustes de la operación en curso, mientras se ejecuta una operación **Filter** o **Select Object**. Iniciar cualquiera de ellas desde el menú de una capa abre el panel Layers en esta pestaña. La cabecera de la sección muestra lo que hace la operación mientras trabaja, y al pasar el cursor por el nombre de la operación se muestra la capa sobre la que se ejecuta. Sus botones van después de sus ajustes, y debajo aparece cualquier error.
+2. **Tool**: las opciones de la herramienta activa del lienzo; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#tool-options).
+3. **Layer**: los ajustes de la capa seleccionada.
+
+:::tip[Desplázate hacia abajo para ver los ajustes de la capa]
+La sección **Layer** va después de las opciones de la herramienta, así que en la mayoría de las pantallas empieza por debajo de la parte visible del panel. Haz clic derecho en la capa y elige **Layer properties** para saltar a ella, desplaza hacia abajo el panel Properties o arrastra hacia arriba el divisor que hay encima del panel para hacerlo más alto.
+:::
+
+La sección Layer se atenúa mientras se ejecuta Filter o Select Object.
+
+### Capa ráster
+
+* **Lock transparency**: pinta solo donde la capa ya tiene píxeles y deja transparentes las zonas transparentes, como "Lock transparent pixels" de Photoshop. Úsalo para cambiar el color de una forma sin salpicar pintura a su alrededor, o para refinar un motivo pintado en una capa transparente sin agrandar su contorno. Los pinceles, las formas y la entrada con lápiz respetan el bloqueo, y el Eraser y un recorte con Shape no pueden quitar píxeles mientras está activado.
+* **Apariencia de la forma**: con una capa de forma seleccionada, su **Fill**, su **Stroke** y el **Width** del trazo aparecen en **Appearance**, sea cual sea la herramienta activa del lienzo. Cada gesto es un paso que se puede deshacer y solo cambia la forma seleccionada. El grupo **Appearance** propio de la herramienta Shape establece por separado los valores predeterminados de creación.
+* **Filter**: inicia la operación Filter.
+
+El Brush y el Eraser pintan directamente sobre una capa de imagen seleccionada, como un resultado aceptado o una imagen añadida, en lugar de añadir una capa nueva. El primer trazo la convierte en una capa de pintura, con su posición, su escala y sus ajustes aplicados a sus píxeles; un solo deshacer restaura la capa de imagen original.
+
+Cada fila secundaria de ajuste tiene sus propios ajustes, como **Brightness** y **Contrast**, **Exposure**, **Levels** y **Curves** con un selector de canal, **Saturation** y **Hue**. Una región de regeneración tiene **Fill color** y **Fill style**.
+
+**Noise** añade grano de película con estos ajustes:
+
+* **Distribution**: **Gaussian** para un grano natural, similar al de una película, o **Uniform** para una distribución uniforme. Ambas tienen la misma intensidad con la misma cantidad; los tamaños de grano más grandes se ven gaussianos en ambos casos.
+* **Grain**: **Mono** solo cambia el brillo; **Color** varía cada canal de color por separado; **Chroma** varía solo el tono y la intensidad del color y deja el brillo igual, como el moteado de color de un sensor digital.
+* **Tonal response**: **Midtones** (el valor predeterminado) aplica todo el grano en los tonos medios y lo reduce hasta desaparecer en el negro y el blanco puros, como hace la película; **Even** aplica el mismo grano en todos los tonos.
+* **Size**: el tamaño de cada grano, de 1 px (cada píxel varía por sí solo, el valor predeterminado) a 8 px. El grano más grande es más suave y más grumoso, pero mantiene la misma intensidad.
+* **Amount**: la intensidad del grano. Del 2 al 5% da un grano sutil, alrededor del 10% (el valor predeterminado) un grano claramente visible, y los valores altos un ruido muy intenso.
+* **New pattern** (botón de dado): elige otro patrón de grano aleatorio.
+
+Lo que debes saber sobre Noise:
+
+* **El patrón no cambia.** Cada ajuste Noise conserva su patrón de grano hasta que eliges uno nuevo, y recargar el proyecto lo conserva. Al duplicar un ajuste Noise, la copia recibe un patrón nuevo.
+* **El grano que ves es el grano que obtienes.** Generar, exportar, combinar y guardar en PSD usan el mismo patrón y la misma intensidad. Una excepción: PSD no tiene ajustes de grupo, así que el Noise de un grupo se integra por separado en cada una de sus capas, y donde se superponen capas semitransparentes del grupo, el PSD puede verse ligeramente distinto.
+* **El grano sigue a su capa.** Se mueve, se escala y gira con la capa; en un grupo, en cambio, se queda fijo respecto al lienzo. Mientras arrastras una selección, los píxeles arrastrados conservan su grano; una vez colocados, toman el grano de la capa en su nueva posición.
+* **Integración.** Rasterizar una capa de texto, forma o degradado que tiene activado un ajuste Noise integra toda su pila de ajustes en los píxeles y la elimina, así que el grano se queda donde estaba. **Merge down** integra los ajustes de cada capa de la misma forma.
+* **Versiones anteriores de Invoke.** Una vez que un proyecto ha tenido un ajuste Noise, necesita una versión de Invoke con ajustes Noise, incluso después de quitar el ajuste; las versiones anteriores se niegan a abrirlo.
+
+**Texture**, **Clarity** y **Dehaze** actúan sobre el detalle y el contraste en una zona en lugar de píxel a píxel. Corresponden a los [nodos de workflow Clarity, Texture y Contrast Dehaze](/users-guide/workflows/image-adjustments/):
+
+* **Texture**: el detalle fino, como la piel, la tela o el follaje. Las cantidades positivas lo realzan; las negativas lo suavizan.
+* **Clarity**: el contraste de los tonos medios en las formas más grandes. Las cantidades positivas dan más fuerza; las negativas suavizan la imagen.
+* **Dehaze**: el contraste general y la intensidad del color. Las cantidades positivas aumentan ambos, lo que puede animar una imagen plana y descolorida; las negativas reducen ambos. Es una aproximación estética, no una eliminación física de la neblina: no estima la neblina real ni recupera detalle perdido, y los ajustes fuertes pueden recortar tonos o colores.
+
+Sus ajustes:
+
+* **Amount**: de −200 a 200. El valor predeterminado, 0, no cambia nada. Haz doble clic en el campo o pulsa **Backspace** en él para restablecerlo.
+* **Size** (solo Texture y Clarity): el tamaño del detalle al que afecta el ajuste: de 1 a 100 px para Texture (8 de forma predeterminada) y de 4 a 1000 px para Clarity (40 de forma predeterminada). Se mide en los píxeles propios de la capa, antes de escalarla, así que redimensionar una capa no cambia el detalle afectado. En un grupo, se mide en píxeles del lienzo.
+
+Lo que debes saber sobre Texture, Clarity y Dehaze:
+
+* **Se calculan en segundo plano.** Cada uno analiza toda la capa, así que el lienzo lo calcula en segundo plano y sigue respondiendo. Mientras tanto, el lienzo muestra el resultado anterior, o la capa sin ellos después de que pintes en ella. Aparece un pequeño indicador giratorio en la fila de la capa cuando el trabajo tarda más de un momento.
+* **Límite de tamaño.** No pueden ejecutarse sobre contenido de más de 4096 × 4096 px (16.8 megapíxeles, medidos sobre la zona que abarca el contenido visible de la capa, en los píxeles propios de la capa antes de cualquier escalado; en un grupo, a la resolución del documento). En ese caso aparece un icono de advertencia en la fila de la capa o del grupo, el lienzo los omite, y cualquier cosa que use los píxeles de la capa con ellos (generar, exportar, combinar, rasterizar, filtrar, convertir en capa de control o usarla como tal, recortar al marco (una capa, o todas las capas cuando esta sobresale del marco), guardar en PSD, pintar sobre una capa de imagen) se rechaza con un mensaje que indica la capa o el grupo. Desactívalos o quítalos, o recorta el contenido. La misma advertencia aparece cuando no hay suficiente memoria para el lienzo o el cálculo falla; pasa el cursor sobre ella para ver qué hacer, o selecciona el ajuste para leerla en Properties.
+* **Lo que ves es lo que obtienes.** Generar, exportar, combinar, rasterizar y guardar en PSD usan el mismo resultado que el lienzo, y lo calculan primero si el lienzo todavía está trabajando en él. Una excepción: PSD no tiene ajustes de grupo, así que Texture, Clarity y Dehaze de un grupo se aplican por separado a cada una de sus capas, y el PSD puede verse distinto del lienzo.
+* **Mientras arrastras una selección**, los píxeles arrastrados se muestran sin ellos; una vez colocados, la capa se vuelve a calcular con ellos.
+* **Las miniaturas** de las capas que el lienzo todavía no ha mostrado pueden no incluirlos.
+* **Integración.** Rasterizar una capa de texto, forma o degradado con uno de ellos activado integra toda su pila de ajustes en los píxeles y la elimina. **Merge down** integra los ajustes de cada capa de la misma forma.
+* **Versiones anteriores de Invoke.** Al igual que con Noise, una vez que un proyecto ha tenido uno de estos ajustes, las versiones anteriores de Invoke se niegan a abrirlo, incluso después de quitar el ajuste.
+
+### Capa de control
+
+La sección Layer de una capa de control siempre tiene las mismas filas, en este orden: **Image**, **Type**, **Detection** y **Model**, y después **Weight**, **Steps** y **Priority**. Las filas no cambian de sitio; solo cambian sus valores.
+
+* **Image**: la imagen de la que procede la guía. En una capa vacía, la fila tiene tres botones: **Upload** una imagen desde tu equipo, usar el **Frame** (lo que se ve dentro del marco de generación) o **Draw** tú mismo la imagen de control en la capa. También puedes arrastrar un archivo de imagen desde tu equipo al lienzo y soltarlo en **Add as control layer**: se sube a la galería y rellena la capa seleccionada mientras esa capa siga vacía. Una vez que la capa tiene una imagen, la fila muestra su miniatura y una etiqueta, como el nombre del archivo, y **Replace** ofrece las mismas tres opciones. La capa conserva esta imagen original junto al mapa detectado, para que la detección se pueda volver a ejecutar sobre ella.
+* **Type**: lo que controla la capa: **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** o **Tile**. En el menú, cada tipo muestra cuántos modelos instalados están hechos para él, *via Union* cuando solo lo cubre un modelo Union, o *Not installed*. Cambiar el tipo devuelve **Model** a automático y, en una capa con imagen, ejecuta el detector predeterminado del nuevo tipo salvo que el actual también pertenezca al nuevo tipo.
+* **Detection**: el detector que convierte la imagen en el mapa del tipo, por ejemplo Depth Anything o un mapa de normales para Depth, Canny o MLSD para Edges, y DW Openpose o Mediapipe Face para Pose. La opción **None**, como *None: image is already a depth map*, usa la imagen tal cual. Hasta que la capa tiene una imagen, la fila indica *Chosen when an image is added* y no se pueden elegir sus detectores; la primera imagen recibe el detector predeterminado del tipo. **Sketch**, y una imagen que dibujas tú mismo, usan **None**; una imagen dibujada cuenta en cuanto tiene un trazo. **Tile** no tiene detector y usa la imagen directamente.
+  * El botón **Detector settings** de al lado abre las opciones del detector. Cambiar el detector o sus ajustes vuelve a ejecutar la detección en segundo plano. Aparece un indicador giratorio mientras espera, con *Waiting to run* y el nombre del detector, y mientras se ejecuta, con *Running* y el nombre del detector.
+  * Si la detección falla, aparece un botón **Run again**; pasa el cursor sobre él para ver el motivo. Si el mapa está desactualizado, aparece un botón **Detect again**.
+* **Model**: se elige automáticamente, en este orden: el modelo que elegiste para esta capa; el último modelo que elegiste para este tipo con la misma familia de modelo principal; el único modelo instalado hecho para el tipo; un modelo Union que cubre el tipo. Cuando varios modelos encajan por igual, la fila te pide que elijas uno. La línea bajo la fila indica qué caso se aplica, por ejemplo *ControlNet · your only depth model*. El menú agrupa los modelos en **Made for** el tipo, **Union** y **Purpose not set**; una capa sin tipo muestra todos los modelos de control instalados para la familia de modelos en **Installed models**. Elegir un modelo hecho para el tipo, o un modelo Union que lo cubre, lo recuerda para todas las capas de ese tipo y familia de modelos, en todos los proyectos; un modelo **Purpose not set**, o uno hecho para otro tipo, se usa solo para esta capa. **Reset** descarta la elección propia de esta capa, de modo que toma el relevo el modelo recordado, si lo hay, o la elección automática; cuando el modelo recordado es el que está en uso, Reset lo olvida y la capa vuelve a automático. Si no encaja ningún modelo, la línea lo indica. En Anima, la lista contiene los adaptadores de control ControlNet-LLLite pero no el adaptador Inpainting, que se elige como **Inpaint Adapter** en la sección Components del panel Generate, y cada modelo LLLite solo puede controlar una capa de control por generación.
+* **Weight**: la fuerza con la que se sigue la guía. El control deslizante va de 0 a 2; para ControlNet, T2I Adapter y Control LoRA, el campo numérico también acepta valores hasta −1. El valor predeterminado es 0.75 para ControlNet.
+* **Steps**: la parte de la generación, del principio al final, en la que se aplica la guía.
+* **Priority**: **Prompt**, **Balanced** o **Control**: si la generación se inclina hacia el prompt o hacia la guía. Solo se aplica a los modelos ControlNet de SD 1.5 y SDXL. Una capa guardada con el modo anterior **Unbalanced** lo muestra como una cuarta opción seleccionada hasta que eliges otra; las capas nuevas no lo ofrecen.
+
+La fila de la capa en la lista indica *Tipo · Detector · peso*, por ejemplo *Depth · Depth Anything · 0.75*, o *No image* o *Choose a type* mientras la capa está incompleta. Aparece un indicador giratorio en la fila mientras su detector espera o se ejecuta, y un icono de advertencia cuando la capa necesita atención; pasa el cursor sobre el icono para ver el motivo.
+
+Una vez detectado un mapa, un interruptor sobre el lienzo muestra la capa como su imagen **Original**, el **Map** detectado o un **Overlay** de ambos. Solo cambia la vista. **Enable transparent preview**, en el menú de la capa, muestra la capa semitransparente sobre la imagen.
+
+Una capa de control sin imagen, o sin tipo ni modelo, solo muestra una advertencia: Invoke sigue disponible y la capa no aporta nada. Una capa con imagen bloquea Invoke cuando no se le puede elegir ningún modelo o cuando su mapa está desactualizado. **Invoke** muestra entonces el número de problemas; haz clic en él para verlos y elige **Show layer** para seleccionar la capa que necesita atención.
+
+Una capa de control creada en una versión anterior de Invoke conserva su modelo y funciona sin tipo; su fila indica su adaptador y su peso. Elegirle un **Type** devuelve su modelo a automático y puede ejecutar el detector predeterminado del tipo sobre sus píxeles.
+
+### Máscara de inpainting
+
+Un Canvas nuevo empieza con una máscara de inpainting de color coral (`#e07575`). La primera máscara que añades en la sesión empieza en verde (`#83d683`). Las máscaras añadidas recorren un ciclo de diez colores. El ciclo omite los colores que ya usa ese tipo de máscara en el Canvas actual mientras queden colores sin usar. Regional Guidance usa la misma paleta en un ciclo aparte, que también empieza en verde. Puedes cambiar el color de relleno de cualquier capa en Properties.
+
+* **Fill color** y **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal o Vertical): cómo se dibuja la máscara en pantalla. Las líneas mantienen su separación al hacer zoom en el lienzo.
+* **Invert mask**: intercambia las zonas enmascaradas y no enmascaradas.
+
+Sus filas secundarias, que se añaden desde el menú de la capa, establecen **Noise** (ruido añadido dentro de la máscara antes de generar, 25% de forma predeterminada) y **Denoise limit** (lo máximo que puede cambiar la zona enmascarada, 80% de forma predeterminada).
+
+### Guía regional
+
+* **Positive prompt** y **Negative prompt**: los prompts de esta región. Cada uno se guarda cuando haces clic fuera del campo. Una región empieza sin prompt negativo: haz clic en **+ Negative prompt…** para añadir uno, y en **Remove negative prompt** (la **X** junto a su etiqueta) para quitarlo de la región, con su texto. Cuando el modelo seleccionado no usa negativos regionales, el prompt negativo y su botón se ocultan, y el texto que tenga se conserva para otros modelos.
+* **Auto-Negative**: usa también el prompt positivo de la región como prompt negativo fuera de la región.
+* **Fill color**, **Fill style** e **Invert mask**, como en las máscaras de inpainting.
+
+Si el modelo seleccionado no admite la guía regional, un mensaje indica que la capa se omite durante la generación.
+
+### Imagen de referencia regional
+
+La imagen de referencia de una capa de guía regional es una fila secundaria. Selecciónala para establecer:
+
+* La imagen: **Choose image** desde la galería, suelta sobre ella una imagen de la galería o **Upload** un archivo.
+* **Model**: un modelo IP-Adapter (SD 1.5, SDXL) o FLUX Redux (FLUX.1).
+* Para IP-Adapter, **Method** (Full, Style, Composition, Style (strong) o Style (precise)) y **Weight**. Para FLUX Redux, **Image influence**.
+
+## Transform y Overview
+
+La pestaña **Transform** establece la **Position**, el **Size** y la **Rotation** de la capa seleccionada con números, igual que las opciones de la herramienta Transform: el punto de referencia junto a **Position** establece qué punto de la capa colocan y mantienen fijo los números, y el bloqueo de proporción junto a **Size** mantiene sus proporciones. **W** y **H** también aceptan `50%`, `*2` o `/4` del tamaño actual. Los botones de volteo junto a **Rotation** reflejan la capa en su sitio respecto a su centro. Cada cambio es un paso independiente que se puede deshacer.
+
+La pestaña **Overview** muestra una miniatura de todo el lienzo con el área visible resaltada. Haz clic en ella para mover la vista.
+
+## Atajos de teclado
+
+En la lista de capas:
+
+| Atajo | Acción |
+|---|---|
+| **↑** / **↓**, **Home** / **End** | Moverse entre capas |
+| **→** / **←** | Expandir / contraer, o ir al grupo padre |
+| **Enter** o **Space** | Seleccionar |
+| **F2** | Cambiar el nombre |
+| **Delete** / **Backspace** | Eliminar la capa |
+| **Ctrl+C** | Copiar la capa al portapapeles |
+| **Alt+↑** / **Alt+↓** | Subir / bajar la capa |
+| **Alt+→** / **Alt+←** | Mover al grupo de arriba / sacar de su grupo |
+| **Shift+F10** | Abrir el menú de la capa |
+| **Ctrl+Z** / **Ctrl+Shift+Z** | Deshacer / rehacer |
+
+En macOS, usa **Cmd** en lugar de **Ctrl**. Hay más atajos de capa, como duplicar, combinar y organizar, que funcionan mientras el lienzo tiene el foco; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#keyboard-shortcuts).

@@ -31,6 +31,8 @@ export interface PointerPipelineDeps {
   handleEscape?(opts: { gestureWasActive: boolean }): void;
   /** True consumes the press to commit a modal text session, avoiding mid-gesture commit guards. */
   maybeCommitModalSession?(): boolean;
+  /** True consumes a primary press the engine refused (and reported) before it reaches the tool. */
+  refusesPress?(input: PointerInput): boolean;
   /** Primary presses start no gesture then; panning stays available. */
   isReplaying(): boolean;
   /** Middle-button pans do not count. */
@@ -61,6 +63,7 @@ export interface PointerPipeline {
   /** Records whether focus arrived by pointer, which decides hold-key ownership. */
   onFocusIn(event: FocusEvent): void;
   isGestureActive(): boolean;
+  dropHeldOrigin(): void;
   /** CSS pixels, including middle-pan moves; null once it left outside a gesture. */
   hoverPoint(): Vec2 | null;
   /** `unknown` until a key or a focused pointer or plain wheel event shows it, and again once focus may have moved. */
@@ -80,7 +83,9 @@ export interface PointerPipeline {
 const toPointerType = (type: string): PointerInput['pointerType'] =>
   type === 'pen' ? 'pen' : type === 'touch' ? 'touch' : 'mouse';
 
-const isAltKey = (event: KeyboardEvent): boolean => event.code === 'AltLeft' || event.code === 'AltRight';
+// AltGr reports AltRight but types characters; it is not the Alt hold.
+const isAltKey = (event: KeyboardEvent): boolean =>
+  (event.code === 'AltLeft' || event.code === 'AltRight') && event.key !== 'AltGraph';
 const isBboxKey = (event: KeyboardEvent): boolean =>
   event.code === 'KeyC' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 
@@ -146,6 +151,10 @@ const isDocumentRootTarget = (target: EventTarget | null): boolean => {
   return !target || tagName === 'BODY' || tagName === 'HTML';
 };
 
+/** Test fakes may omit layout. */
+export const readInputOrigin = (element: Element | null | undefined): { left: number; top: number } =>
+  element?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+
 export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipeline => {
   let hovered = false;
   let hoverPoint: Vec2 | null = null;
@@ -171,9 +180,17 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   // This pipeline acted on the Alt now down, so its release is prevented too.
   let altClaimed = false;
 
-  /** One layout read per coalesced batch; the element cannot move between a single event's samples. */
-  const inputOrigin = (): { left: number; top: number } =>
-    deps.getInputElement()?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  // Held through a drag until the surface is resized: React commits between moves would make each read a forced layout.
+  let heldOrigin: { left: number; top: number } | null = null;
+  /** One layout read per coalesced batch, and per gesture while one is active. */
+  const inputOrigin = (): { left: number; top: number } => {
+    if (!gestureActive && !middlePanning) {
+      heldOrigin = null;
+      return readInputOrigin(deps.getInputElement());
+    }
+    heldOrigin ??= readInputOrigin(deps.getInputElement());
+    return heldOrigin;
+  };
 
   const observeControlUp = (): void => {
     controlKey = deps.hasFocus?.() === false ? 'unknown' : 'up';
@@ -200,8 +217,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     };
   };
 
+  /** Hover needs only the latest sample; coalesced samples matter to the stroke a gesture draws. */
   const buildBatch = (event: PointerEvent, origin = inputOrigin()): PointerInput[] => {
-    const coalesced = event.getCoalescedEvents?.();
+    const coalesced = gestureActive ? event.getCoalescedEvents?.() : undefined;
     if (coalesced && coalesced.length > 0) {
       return coalesced.map((sample) => buildPointerInput(sample, origin));
     }
@@ -500,6 +518,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       if (gestureActive || middlePanning) {
         return;
       }
+      heldOrigin = null;
       const el = deps.getInputElement();
       if (event.button === 1) {
         el?.setPointerCapture?.(event.pointerId);
@@ -527,12 +546,19 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         event.preventDefault();
         return;
       }
+      const input = buildPointerInput(event);
+      if (deps.refusesPress?.(input)) {
+        event.preventDefault();
+        // Its pressed moves reach the tool as hover, as a cancelled gesture's do.
+        cancelledPointerId = event.pointerId;
+        return;
+      }
       markBboxHold();
       el?.setPointerCapture?.(event.pointerId);
       activePointerId = event.pointerId;
       setGestureActive(true);
       event.preventDefault();
-      deps.getActiveTool()?.onPointerDown?.(deps.getToolContext(), buildPointerInput(event));
+      deps.getActiveTool()?.onPointerDown?.(deps.getToolContext(), input);
       deps.updateCursor();
     },
     onPointerEnter: (event) => {
@@ -601,6 +627,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       if (restoreTempAfterGesture && tempHold) {
         endTempTool();
       }
+    },
+    dropHeldOrigin: () => {
+      heldOrigin = null;
     },
     onWheelWithoutControl: observeControlUp,
     onWindowFocus: () => {

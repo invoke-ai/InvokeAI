@@ -154,14 +154,48 @@ const anchorOfItem = (host: HTMLElement | null, key: string): LayerSurfaceAnchor
 
 /** One absolutely positioned slot of the virtual list; the style object is built once per offset. */
 const VirtualSlot = ({ children, size, start }: { children: ReactNode; size: number; start: number }) => {
-  const style = useMemo(() => ({ height: size, top: start }), [size, start]);
+  // A translate moves the slot on the compositor; `top` would relayout every row the window shifts.
+  const style = useMemo(() => ({ height: size, transform: `translateY(${start}px)` }), [size, start]);
   return (
     // Absolute children ignore the container's padding; the slot carries the panel-edge inset itself, and the indicator
     // and pinned header match it.
-    <Box left="1.5" position="absolute" right="1.5" role="presentation" style={style}>
+    <Box left="1.5" position="absolute" right="1.5" role="presentation" style={style} top="0">
       {children}
     </Box>
   );
+};
+
+type HeaderRow = Extract<PanelRow, { kind: 'header' }>;
+
+/** The stack whose header scrolled out keeps a pinned copy; the next header pushes it up as it arrives. */
+const pinnedHeaderAt = (
+  scrollTop: number,
+  offsets: Float64Array,
+  headerIndexes: readonly number[],
+  panelRows: readonly PanelRow[]
+): { index: number; row: HeaderRow; shift: number } | null => {
+  let low = 0;
+  let high = headerIndexes.length - 1;
+  let pinned = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (offsets[headerIndexes[middle]!]! < scrollTop) {
+      pinned = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (pinned < 0) {
+    return null;
+  }
+  const next = headerIndexes[pinned + 1];
+  const nextTop = next === undefined ? Number.POSITIVE_INFINITY : offsets[next]! - scrollTop;
+  return {
+    index: pinned,
+    row: panelRows[headerIndexes[pinned]!] as HeaderRow,
+    shift: Math.min(0, nextTop - LAYER_HEADER_HEIGHT_PX),
+  };
 };
 
 export const LayersTree = ({
@@ -182,7 +216,9 @@ export const LayersTree = ({
   const operation = useCanvasOperation(engine);
   const operationLayerId = operation.status === 'active' ? operation.identity.layerId : null;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [scrollTop, setScrollTop] = useState(0);
+  // The offset the pinned header was last chosen at; scrolling within one stack moves it without a render.
+  const [pinnedScrollTop, setPinnedScrollTop] = useState(0);
+  const pinnedRef = useRef<HTMLDivElement | null>(null);
   const [surface, setSurface] = useState<LayerSurfaceRequest | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -280,16 +316,23 @@ export const LayersTree = ({
   const autoScroller = useRef<LayerTreeAutoScroller | null>(null);
   const estimateSize = useCallback((index: number) => panelRowHeight(panelRows[index]!), [panelRows]);
   const getItemKey = useCallback((index: number) => panelRows[index]?.key ?? index, [panelRows]);
-  const virtualizer = useVirtualizer({
-    count: panelRows.length,
-    estimateSize,
-    getItemKey,
-    getScrollElement,
-    overscan: OVERSCAN_ROWS,
-    rangeExtractor,
-    scrollPaddingStart: LAYER_HEADER_HEIGHT_PX,
-  });
-  const virtualItems = virtualizer.virtualItems;
+  // Selecting the window alone re-renders the tree when rows enter or leave it, not on every scrolled pixel.
+  const {
+    instance: virtualizer,
+    totalSize,
+    virtualItems,
+  } = useVirtualizer(
+    {
+      count: panelRows.length,
+      estimateSize,
+      getItemKey,
+      getScrollElement,
+      overscan: OVERSCAN_ROWS,
+      rangeExtractor,
+      scrollPaddingStart: LAYER_HEADER_HEIGHT_PX,
+    },
+    (snapshot, instance) => ({ instance, totalSize: snapshot.totalSize, virtualItems: snapshot.virtualItems })
+  );
   const measureVirtualizer = useEffectEvent(() => {
     virtualizer.measure();
   });
@@ -301,7 +344,22 @@ export const LayersTree = ({
     virtualizerRef.current = virtualizer;
   });
 
-  const handleScroll = useCallback(() => setScrollTop(scrollRef.current?.scrollTop ?? 0), []);
+  const pinnedHeader = useMemo(
+    () => pinnedHeaderAt(pinnedScrollTop, offsets, headerIndexes, panelRows),
+    [headerIndexes, offsets, panelRows, pinnedScrollTop]
+  );
+  const pinnedInputs = useRef({ headerIndexes, offsets, panelRows, pinnedIndex: pinnedHeader?.index ?? -1 });
+  // Renders only when the pinned stack changes; its push-out translate is written straight to the element.
+  const syncPinnedHeader = useCallback(() => {
+    const scrollTop = scrollRef.current?.scrollTop ?? 0;
+    const current = pinnedInputs.current;
+    const next = pinnedHeaderAt(scrollTop, current.offsets, current.headerIndexes, current.panelRows);
+    if ((next?.index ?? -1) !== current.pinnedIndex) {
+      setPinnedScrollTop(scrollTop);
+    } else if (next && pinnedRef.current) {
+      pinnedRef.current.style.transform = `translateY(${next.shift}px)`;
+    }
+  }, []);
 
   // Event handlers read the latest render through this ref, so the command handle never changes identity.
   const latest = useRef({
@@ -339,6 +397,9 @@ export const LayersTree = ({
       stacks,
       visibleRowIds,
     };
+    pinnedInputs.current = { headerIndexes, offsets, panelRows, pinnedIndex: pinnedHeader?.index ?? -1 };
+    // Rows can move under a still scroll offset, and a newly pinned header mounts untranslated.
+    syncPinnedHeader();
   });
   const movingIds = useCallback((key: string, stack: LayerStackKind): readonly string[] => {
     const { panel: current, stacks: forests } = latest.current;
@@ -756,6 +817,7 @@ export const LayersTree = ({
     }
   }, [document, operationLayerId, primaryId, projectId, propertiesRequest, rowIndexByKey]);
 
+  // Every commit: the row a pending focus names can mount in a commit whose rendered window looks unchanged.
   useLayoutEffect(() => {
     const host = scrollRef.current;
     if (!host) {
@@ -782,7 +844,7 @@ export const LayersTree = ({
         clearLayerPropertiesRequest(pending.token);
       }
     }
-  }, [onRevealProperties, panelRows, rowIndexByKey, virtualItems]);
+  });
 
   // Repair focus after row unmount only if the actual tree DOM owned it; portaled focus does not count.
   const handleFocusCapture = useCallback((event: FocusEvent<HTMLElement>) => {
@@ -796,8 +858,8 @@ export const LayersTree = ({
     }
   }, []);
   const scrollViewportProps = useMemo(
-    () => ({ onBlurCapture: handleBlurCapture, onFocusCapture: handleFocusCapture, onScroll: handleScroll }),
-    [handleBlurCapture, handleFocusCapture, handleScroll]
+    () => ({ onBlurCapture: handleBlurCapture, onFocusCapture: handleFocusCapture, onScroll: syncPinnedHeader }),
+    [handleBlurCapture, handleFocusCapture, syncPinnedHeader]
   );
   useLayoutEffect(() => {
     const host = scrollRef.current;
@@ -1120,40 +1182,11 @@ export const LayersTree = ({
       )
     : null;
 
-  // The stack whose header scrolled out keeps a pinned copy; the next header pushes it up as it arrives.
-  const pinnedHeader = useMemo(() => {
-    let low = 0;
-    let high = headerIndexes.length - 1;
-    let pinned = -1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      if (offsets[headerIndexes[middle]!]! < scrollTop) {
-        pinned = middle;
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    }
-    if (pinned < 0) {
-      return null;
-    }
-    const next = headerIndexes[pinned + 1];
-    const nextTop = next === undefined ? Number.POSITIVE_INFINITY : offsets[next]! - scrollTop;
-    return {
-      row: panelRows[headerIndexes[pinned]!] as Extract<PanelRow, { kind: 'header' }>,
-      shift: Math.min(0, nextTop - LAYER_HEADER_HEIGHT_PX),
-    };
-  }, [headerIndexes, offsets, panelRows, scrollTop]);
-  const pinnedStyle = useMemo(
-    () => (pinnedHeader ? { transform: `translateY(${pinnedHeader.shift}px)` } : undefined),
-    [pinnedHeader]
-  );
-
   const activeVm = drag ? lookupDocumentNodeState(document, drag.activeId) : null;
   const dragStateOf = (id: string): LayerRowDragState =>
     drag ? (id === drag.activeId ? 'source' : drag.travelling.has(id) ? 'travelling' : null) : null;
 
-  const renderHeader = (row: Extract<PanelRow, { kind: 'header' }>, pinned: boolean) => (
+  const renderHeader = (row: HeaderRow, pinned: boolean) => (
     <LayerStackHeader
       collapsed={row.collapsed}
       commands={commands}
@@ -1187,7 +1220,7 @@ export const LayersTree = ({
           <Box
             aria-label={t('widgets.layers.tree')}
             aria-multiselectable="true"
-            h={`${virtualizer.totalSize}px`}
+            h={`${totalSize}px`}
             position="relative"
             role="tree"
             userSelect="none"
@@ -1296,7 +1329,7 @@ export const LayersTree = ({
             left="1.5"
             position="absolute"
             right="1.5"
-            style={pinnedStyle}
+            ref={pinnedRef}
             top="0"
             zIndex="1"
           >

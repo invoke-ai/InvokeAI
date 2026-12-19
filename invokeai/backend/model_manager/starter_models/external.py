@@ -602,7 +602,7 @@ atlascloud_nano_banana_2 = StarterModel(
 MINIMAX_MAX_INPUT_IMAGES = 16
 
 
-minimax_h3_image = StarterModel(
+minimax_api_h3_image = StarterModel(
     name="MiniMax H3-Image",
     base=BaseModelType.External,
     source="external://minimax/MiniMax-H3-Image",
@@ -623,7 +623,7 @@ minimax_h3_image = StarterModel(
     panel_schema=ExternalModelPanelSchema(prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}]),
 )
 
-minimax_h3_image_highspeed = minimax_h3_image.model_copy(
+minimax_api_h3_image_highspeed = minimax_api_h3_image.model_copy(
     deep=True,
     update={
         "name": "MiniMax H3-Image Highspeed",
