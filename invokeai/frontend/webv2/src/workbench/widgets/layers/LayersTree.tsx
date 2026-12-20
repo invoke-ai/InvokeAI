@@ -107,7 +107,7 @@ interface LayersTreeProps {
   document: CanvasDocumentContractV3;
   editingLocked: boolean;
   engine: LayersTreeEngine | null;
-  /** Reveals the Properties pane's Layer section for `layerId` (selecting it). */
+  /** Reveals `layerId`'s settings in the Layer pane (selecting it). */
   onRevealProperties: (layerId: string) => void;
   panel: LayerPanelState;
   projectId: string;

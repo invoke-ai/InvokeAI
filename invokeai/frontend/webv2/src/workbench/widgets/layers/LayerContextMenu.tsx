@@ -138,7 +138,7 @@ import {
   needsBakedControlPixels,
 } from './layerOps';
 import { LayerSaveToBoardSubmenu } from './LayerSaveToBoardSubmenu';
-import { revealLayerSection, useRevealLayerProperties } from './revealLayerProperties';
+import { useRevealLayerProperties } from './revealLayerProperties';
 import { RunLayerWorkflowDialog, useLayerWorkflowAvailability } from './RunLayerWorkflowDialog';
 import { useSelectedModelBase } from './useSelectedModelBase';
 
@@ -566,7 +566,7 @@ const LayerMenu = ({
     setRunWorkflowGeneration((generation) => generation + 1);
     onDialogExitComplete?.();
   }, [onDialogExitComplete]);
-  // Operations present their controls in the Properties pane, so starting one must bring that pane into view.
+  // A running operation leads the Layer pane, so starting one must bring that pane into view.
   const revealProperties = useRevealLayerProperties();
   const startSelectObject = useCallback(
     (layerId: string) => {
@@ -723,7 +723,6 @@ const LayerMenu = ({
     clearLayerChildSelection();
     revealProperties(layer.id);
     focusRegion('right', 'layers');
-    revealLayerSection();
   }, [focusRegion, layer.id, revealProperties]);
 
   const handleBooleanRaster = useCallback(

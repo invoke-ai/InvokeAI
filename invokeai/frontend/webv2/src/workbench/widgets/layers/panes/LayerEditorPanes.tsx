@@ -1,3 +1,4 @@
+import type { Project } from '@workbench/projectContracts';
 import type { ReactNode } from 'react';
 
 import { Box, Flex, Icon } from '@chakra-ui/react';
@@ -5,13 +6,19 @@ import { IconButton } from '@platform/ui/Button';
 import { ResizeHandle } from '@platform/ui/ResizeHandle';
 import { SEGMENT_TABS_HEIGHT_PX, SegmentTabs, segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
 import { Tooltip } from '@platform/ui/Tooltip';
+import { getDocumentNode } from '@workbench/canvas-engine/api';
+import { useCanvasEngine, type CanvasEngineHandle } from '@workbench/canvas-operations/react';
+import { useCanvasHasFloatingSelection, useCanvasOperation } from '@workbench/widgets/canvas/engineStoreHooks';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
+import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type {
   LayerColorPaneId,
   LayerColorPaneLayout,
+  LayerEditorPaneAvailability,
   LayerEditorPaneId,
   LayerEditorPaneLayout,
   PaneBlockLayout,
@@ -25,10 +32,12 @@ import {
   COLOR_PANE_MIN_SIZE_PX,
   LAYER_EDITOR_PANE_MAX_SIZE_PX,
   LAYER_EDITOR_PANE_MIN_SIZE_PX,
+  shownLayerEditorPane,
 } from './editorPaneLayout';
+import { LayerPane } from './LayerSection';
 import { OverviewPane } from './OverviewPane';
-import { PropertiesPane } from './PropertiesPane';
 import { SwatchesPane } from './SwatchesPane';
+import { ToolPane, toolHasForm } from './ToolPane';
 import { TransformPane } from './TransformPane';
 
 /** Parity with the shell panels: releasing at the floor stops there; collapse asks for a real push past it. */
@@ -69,7 +78,7 @@ const LayerPaneBlock = ({
   minSizePx: number;
   onLayoutChange: (next: PaneBlockLayout) => void;
   onSelectPane: (pane: string) => void;
-  panes: ReadonlyArray<{ id: string; label: string }>;
+  panes: ReadonlyArray<{ disabled?: boolean; id: string; label: string }>;
 }) => {
   const { isCollapsed, sizePx } = layout;
   const blockRef = useRef<HTMLDivElement>(null);
@@ -189,21 +198,79 @@ const LayerPaneBlock = ({
 };
 
 const EDITOR_PANES: ReadonlyArray<{ id: LayerEditorPaneId; labelKey: string }> = [
-  { id: 'properties', labelKey: 'widgets.labels.properties' },
+  { id: 'layer', labelKey: 'widgets.labels.layer' },
+  { id: 'tool', labelKey: 'widgets.labels.tool' },
   { id: 'transform', labelKey: 'widgets.labels.transform' },
   { id: 'overview', labelKey: 'widgets.labels.overview' },
 ];
 
-export const LayerEditorPanes = ({
-  layout,
-  onLayoutChange,
-}: {
+type EditorPanesProps = {
   layout: LayerEditorPaneLayout;
   onLayoutChange: (next: LayerEditorPaneLayout) => void;
-}) => {
+};
+
+const selectHasSelectedNode = (project: Project): boolean => {
+  const { document } = project.canvas;
+  return getDocumentNode(document, document.selectedLayerId) !== null;
+};
+
+const useHasTransformSession = (engine: CanvasEngineHandle): boolean => {
+  const subscribe = useCallback(
+    (listener: () => void) => engine.interaction.subscribe('transformSession', listener),
+    [engine]
+  );
+  const read = useCallback(() => engine.interaction.get('transformSession') !== null, [engine]);
+  return useSyncExternalStore(subscribe, read, read);
+};
+
+export const LayerEditorPanes = (props: EditorPanesProps) => {
+  const engine = useCanvasEngine();
+  return engine ? <EngineEditorPanes {...props} engine={engine} /> : <NoEngineEditorPanes {...props} />;
+};
+
+const NO_ENGINE_EMPTY: LayerEditorPaneAvailability = { layer: false, tool: false, transform: false };
+const NO_ENGINE_WITH_SELECTION: LayerEditorPaneAvailability = { layer: true, tool: false, transform: true };
+
+const NoEngineEditorPanes = (props: EditorPanesProps) => {
+  const hasNode = useActiveProjectSelector(selectHasSelectedNode);
+  return <EditorPanesBlock {...props} available={hasNode ? NO_ENGINE_WITH_SELECTION : NO_ENGINE_EMPTY} />;
+};
+
+const EngineEditorPanes = ({ engine, ...props }: EditorPanesProps & { engine: CanvasEngineHandle }) => {
+  const hasNode = useActiveProjectSelector(selectHasSelectedNode);
+  const pickedTool = usePickedTool(engine);
+  const operationRunning = useCanvasOperation(engine).status === 'active';
+  const hasTransformSession = useHasTransformSession(engine);
+  const hasFloat = useCanvasHasFloatingSelection(engine);
+  const transformPending = hasTransformSession || hasFloat;
+  const available = useMemo<LayerEditorPaneAvailability>(
+    () => ({
+      // A running operation leads the Layer pane, so it always has one to show it on.
+      layer: hasNode || operationRunning,
+      tool: toolHasForm(pickedTool),
+      transform: hasNode || transformPending,
+    }),
+    [hasNode, operationRunning, pickedTool, transformPending]
+  );
+  return <EditorPanesBlock {...props} available={available} />;
+};
+
+const EditorPanesBlock = ({
+  available,
+  layout,
+  onLayoutChange,
+}: EditorPanesProps & { available: LayerEditorPaneAvailability }) => {
   const { t } = useTranslation();
-  const { activePane } = layout;
-  const panes = useMemo(() => EDITOR_PANES.map(({ id, labelKey }) => ({ id, label: t(labelKey) })), [t]);
+  const shown = shownLayerEditorPane(layout, available);
+  const panes = useMemo(
+    () =>
+      EDITOR_PANES.map(({ id, labelKey }) => ({
+        disabled: id !== 'overview' && !available[id],
+        id,
+        label: t(labelKey),
+      })),
+    [available, t]
+  );
   const labels = useMemo<PaneBlockLabels>(
     () => ({
       collapse: t('widgets.layers.panes.collapse'),
@@ -216,11 +283,11 @@ export const LayerEditorPanes = ({
   const onSelectPane = useCallback(
     (pane: string) =>
       onLayoutChange(
-        pane === layout.activePane
+        pane === shown
           ? { ...layout, isCollapsed: !layout.isCollapsed }
           : { ...layout, activePane: pane as LayerEditorPaneId, isCollapsed: false }
       ),
-    [layout, onLayoutChange]
+    [layout, onLayoutChange, shown]
   );
   const onBlockLayoutChange = useCallback(
     (next: PaneBlockLayout) => onLayoutChange({ ...layout, ...next }),
@@ -229,7 +296,7 @@ export const LayerEditorPanes = ({
 
   return (
     <LayerPaneBlock
-      activePane={activePane}
+      activePane={shown}
       blockId="layer-editor-pane"
       clampSize={clampLayerEditorPaneSize}
       edge="bottom"
@@ -241,12 +308,14 @@ export const LayerEditorPanes = ({
       onSelectPane={onSelectPane}
       panes={panes}
     >
-      {activePane === 'transform' ? (
+      {shown === 'tool' ? (
+        <ToolPane />
+      ) : shown === 'transform' ? (
         <TransformPane />
-      ) : activePane === 'overview' ? (
+      ) : shown === 'overview' ? (
         <OverviewPane />
       ) : (
-        <PropertiesPane />
+        <LayerPane />
       )}
     </LayerPaneBlock>
   );

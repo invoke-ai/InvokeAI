@@ -102,7 +102,7 @@ export const useAddLayer = (): ((id: AddLayerItemId) => void) => {
         }
         case 'control': {
           const layer = createControlLayer({ base, id: createLayerId(), name: nextControlLayerName(layerNames) });
-          // A new control layer starts untyped: its Properties ask what it should control.
+          // A new control layer starts untyped: its Layer pane asks what it should control.
           if (add(t('widgets.layers.actions.addControlLayer'), layer).status === 'committed') {
             requestLayerProperties(layer.id);
           }

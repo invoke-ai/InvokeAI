@@ -6,6 +6,7 @@ import type { WidgetViewProps } from '@workbench/widgetContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
 import { shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -64,6 +65,7 @@ vi.mock('@workbench/canvas-operations/react', async (importOriginal) => ({
 }));
 
 const { LayersWidgetView } = await import('./LayersWidgetView');
+const { requestLayerProperties } = await import('./layerPropertiesRequestStore');
 const { PanelBodySlot } = await import('@workbench/widget-frame/WidgetRenderer');
 const { layersWidgetManifest } = await import('./manifest');
 
@@ -77,11 +79,16 @@ await i18n.use(initReactI18next).init({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const noop = () => undefined;
+const layersValues = () =>
+  resolveWidgetValues(store().getSnapshot().activeProject.widgetInstances.layers, store().getSnapshot().scopedDefaults);
 const runtime = {
   commands: { register: () => noop },
   hotkeys: { register: () => noop },
-  instanceId: 'layers-instance',
-  state: { patch: noop },
+  instanceId: 'layers',
+  state: {
+    getSnapshot: layersValues,
+    patch: (values: Record<string, unknown>) => store().commands.widgets.patchInstanceValues('layers', values),
+  },
 } as unknown as WidgetViewProps['runtime'];
 const manifest = { id: 'layers', label: 'Layers' } as unknown as WidgetViewProps['manifest'];
 const instance = { id: 'layers-instance', typeId: 'layers' } as unknown as WidgetViewProps['instance'];
@@ -199,6 +206,69 @@ describe('layers panel context menus', () => {
     });
 
     await expect.poll(() => addLayerMenus()).toHaveLength(1);
+  });
+});
+
+describe('layer editor panes', () => {
+  it('disables Layer and Tool with nothing to show and brings them back for a selection, a pick or a reveal', async () => {
+    await mountPanel();
+    const tab = (name: string) => page.getByRole('tab', { exact: true, name });
+    const selectedTab = () =>
+      host.querySelector('[data-layer-pane-block="layer-editor-pane"] [role="tab"][aria-selected="true"]')?.textContent;
+    await expect.element(tab('Layer')).toHaveAttribute('aria-disabled', 'true');
+    await expect.element(tab('Tool')).toHaveAttribute('aria-disabled', 'true');
+    await expect.element(tab('Transform')).toHaveAttribute('aria-disabled', 'true');
+    expect(selectedTab()).toBe('Overview');
+    const savedPanes = layersValues().editorPanes;
+    await act(() => harness.engine!.stores.hasFloatingSelection.set(true));
+    await expect.element(tab('Transform')).not.toHaveAttribute('aria-disabled');
+    await act(() => harness.engine!.stores.hasFloatingSelection.set(false));
+
+    await userEvent.click(page.getByRole('treeitem', { name: /Art/ }));
+    await expect.poll(selectedTab).toBe('Layer');
+    expect(layersValues().editorPanes).toBe(savedPanes);
+
+    await act(() => harness.engine!.tools.setTool('brush'));
+    await expect.poll(selectedTab).toBe('Tool');
+    await act(() => harness.engine!.tools.setTool('view', { temporary: true }));
+    await expect.element(tab('Tool')).not.toHaveAttribute('aria-disabled');
+    expect(selectedTab()).toBe('Tool');
+    await expect.element(page.getByRole('slider', { exact: true, name: 'Brush size' })).toBeVisible();
+
+    await act(() => requestLayerProperties('art'));
+    await expect.poll(selectedTab).toBe('Layer');
+    expect(page.getByRole('group', { exact: true, name: 'Layer' }).element().textContent).toContain('Art');
+  });
+
+  it("keeps the picked eraser's options in the Tool pane while another tool is held", async () => {
+    await mountPanel();
+    const { interaction, tools } = harness.engine!;
+    const brush = { ...interaction.get('brushOptions'), size: 12 };
+    await act(() => {
+      interaction.set('brushOptions', brush);
+      interaction.set('eraserOptions', { ...interaction.get('eraserOptions'), size: 40 });
+      tools.setTool('eraser');
+      tools.setTool('view', { temporary: true });
+    });
+
+    const size = page.getByRole('slider', { exact: true, name: 'Eraser size' });
+    await expect.element(size).toHaveAttribute('aria-valuenow', '40');
+    await userEvent.click(size);
+    await userEvent.keyboard('{ArrowRight}');
+
+    expect(interaction.get('eraserOptions').size).toBeGreaterThan(40);
+    expect(interaction.get('brushOptions')).toEqual(brush);
+  });
+
+  it('keeps an overflowing Tool pane of disabled controls reachable by keyboard', async () => {
+    await mountPanel();
+    await userEvent.click(page.getByRole('treeitem', { name: /Art/ }));
+    await act(() => harness.engine!.tools.setTool('spline'));
+    const pane = host.querySelector('[data-layer-pane-block="layer-editor-pane"] [role="tabpanel"]')!;
+    const viewport = pane.querySelector<HTMLElement>('[data-part="viewport"]')!;
+    await expect.poll(() => viewport.scrollHeight > viewport.clientHeight).toBe(true);
+
+    expect(await auditAccessibility(pane, { runOnly: ['scrollable-region-focusable'] })).toEqual([]);
   });
 });
 

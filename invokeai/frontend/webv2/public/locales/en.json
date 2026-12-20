@@ -3127,7 +3127,8 @@
       "generate": "Generate",
       "imageMap": "Image Map",
       "layers": "Layers",
-      "properties": "Properties",
+      "layer": "Layer",
+      "tool": "Tool",
       "transform": "Transform",
       "notifications": "Notifications",
       "preview": "Preview",
@@ -4970,7 +4971,7 @@
       },
       "controlHint": {
         "title": "Add an image",
-        "body": "Drag one onto Add as control layer, or pick one in Properties",
+        "body": "Drag one onto Add as control layer, or pick one in the Layer pane",
         "uploading": "Uploading…"
       },
       "fileDrop": {
@@ -5515,7 +5516,7 @@
           "capabilities_unavailable": "Waiting for model capabilities to load.",
           "choose_model": "Several installed models fit this control type; choose one.",
           "control_lora_limit": "Only one Control LoRA can be used at a time.",
-          "detection_pending": "Detection is running or out of date; wait for it, or run it again from the layer's Properties.",
+          "detection_pending": "Detection is running or out of date; wait for it, or run it again from the Layer pane.",
           "duplicate_lllite_model": "Another control layer already uses this ControlNet-LLLite model; each can be applied once per generation.",
           "flux2_control_limit": "Only one FLUX.2 [dev] ControlNet can be used at a time.",
           "flux2_klein_control": "FLUX.2 [dev] ControlNet is not compatible with FLUX.2 Klein models.",

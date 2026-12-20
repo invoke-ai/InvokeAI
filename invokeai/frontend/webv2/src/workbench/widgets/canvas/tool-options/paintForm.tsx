@@ -7,8 +7,9 @@ import type {
 import { ColorPicker } from '@platform/ui/ColorPicker';
 import { DEFAULT_BRUSH_OPTIONS, DEFAULT_ERASER_OPTIONS } from '@workbench/canvas-engine/api';
 import { useActiveColorCommands, useActiveColorPair } from '@workbench/widgets/canvas/color-system/useActiveColors';
-import { useBrushOptions, useCanvasActiveTool, useEraserOptions } from '@workbench/widgets/canvas/engineStoreHooks';
+import { useBrushOptions, useEraserOptions } from '@workbench/widgets/canvas/engineStoreHooks';
 import { PropertyControlRow, PropertySwitchRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
 import { useColorSampler } from '@workbench/widgets/canvas/useColorSampler';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,10 +21,9 @@ const ERASER_PREVIEW_COLOR = '#9aa2b1';
 
 /** Share components/group ids across brush and eraser so switching tools preserves form DOM and geometry. */
 const usePaintOptions = (engine: ToolFormProps['engine']) => {
-  const activeTool = useCanvasActiveTool(engine);
+  const isEraser = usePickedTool(engine) === 'eraser';
   const brush = useBrushOptions(engine);
   const eraser = useEraserOptions(engine);
-  const isEraser = activeTool === 'eraser';
   const options = isEraser ? eraser : brush;
   // Patch the store's current options: a scrubber drag keeps the handler it started with, so options captured at its
   // start would undo a size hotkey pressed mid-drag.

@@ -1,6 +1,7 @@
 /** Pure layout contracts for the Layers widget's pane blocks; the manifest seeds them, so no React here. */
+import type { ToolId } from '@workbench/canvas-engine/api';
 
-export type LayerEditorPaneId = 'properties' | 'transform' | 'overview';
+export type LayerEditorPaneId = 'layer' | 'tool' | 'transform' | 'overview';
 
 export interface PaneBlockLayout {
   isCollapsed: boolean;
@@ -15,7 +16,7 @@ export const LAYER_EDITOR_PANE_MIN_SIZE_PX = 140;
 export const LAYER_EDITOR_PANE_MAX_SIZE_PX = 560;
 
 export const LAYER_EDITOR_PANE_DEFAULTS: LayerEditorPaneLayout = {
-  activePane: 'properties',
+  activePane: 'layer',
   isCollapsed: false,
   sizePx: 300,
 };
@@ -23,15 +24,20 @@ export const LAYER_EDITOR_PANE_DEFAULTS: LayerEditorPaneLayout = {
 export const clampLayerEditorPaneSize = (sizePx: number): number =>
   Math.min(LAYER_EDITOR_PANE_MAX_SIZE_PX, Math.max(LAYER_EDITOR_PANE_MIN_SIZE_PX, Math.round(sizePx)));
 
-const isPaneId = (value: unknown): value is LayerEditorPaneId =>
-  value === 'properties' || value === 'transform' || value === 'overview';
+const readPaneId = (value: unknown): LayerEditorPaneId =>
+  value === 'layer' || value === 'tool' || value === 'transform' || value === 'overview'
+    ? value
+    : // The retired Properties pane led with the active tool's settings.
+      value === 'properties'
+      ? 'tool'
+      : LAYER_EDITOR_PANE_DEFAULTS.activePane;
 
 /** The persisted widget values are untyped; anything malformed falls back per field. */
 export const readLayerEditorPaneLayout = (values: Record<string, unknown>): LayerEditorPaneLayout => {
   const raw = values.editorPanes;
   const layout = typeof raw === 'object' && raw !== null ? (raw as Partial<LayerEditorPaneLayout>) : {};
   return {
-    activePane: isPaneId(layout.activePane) ? layout.activePane : LAYER_EDITOR_PANE_DEFAULTS.activePane,
+    activePane: readPaneId(layout.activePane),
     isCollapsed: typeof layout.isCollapsed === 'boolean' ? layout.isCollapsed : LAYER_EDITOR_PANE_DEFAULTS.isCollapsed,
     sizePx:
       typeof layout.sizePx === 'number' && Number.isFinite(layout.sizePx)
@@ -42,6 +48,37 @@ export const readLayerEditorPaneLayout = (values: Record<string, unknown>): Laye
 
 export const areLayerEditorPaneLayoutsEqual = (a: LayerEditorPaneLayout, b: LayerEditorPaneLayout): boolean =>
   a.activePane === b.activePane && a.isCollapsed === b.isCollapsed && a.sizePx === b.sizePx;
+
+/** Picking a tool with settings brings the Tool pane forward; the Transform pane already holds Transform's session. */
+export const layoutAfterToolPick = (
+  layout: LayerEditorPaneLayout,
+  toolId: ToolId,
+  toolHasForm: boolean
+): LayerEditorPaneLayout =>
+  !toolHasForm || layout.activePane === 'tool' || (toolId === 'transform' && layout.activePane === 'transform')
+    ? layout
+    : { ...layout, activePane: 'tool' };
+
+export interface LayerEditorPaneAvailability {
+  layer: boolean;
+  tool: boolean;
+  transform: boolean;
+}
+
+/** The chosen pane while it has something to show, else the other of Layer/Tool, else Overview; never persisted. */
+export const shownLayerEditorPane = (
+  layout: LayerEditorPaneLayout,
+  available: LayerEditorPaneAvailability
+): LayerEditorPaneId => {
+  const { activePane } = layout;
+  if (activePane === 'overview' || available[activePane]) {
+    return activePane;
+  }
+  if (activePane !== 'tool' && available.tool) {
+    return 'tool';
+  }
+  return activePane !== 'layer' && available.layer ? 'layer' : 'overview';
+};
 
 export type LayerColorPaneId = 'color' | 'swatches';
 

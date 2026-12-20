@@ -5,21 +5,21 @@ import type {
   ToolPropertyGroup,
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
-import { useCanvasActiveTool, useLassoOptions, useMarqueeOptions } from '@workbench/widgets/canvas/engineStoreHooks';
+import { useLassoOptions, useMarqueeOptions } from '@workbench/widgets/canvas/engineStoreHooks';
 import {
   PropertyControlRow,
   PropertySegmentedRow,
 } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SelectionActions, SelectionOpModeButtons } from './SelectionOptionsRow';
 
-/** Share selection rows across lasso/marquee to preserve DOM identity while active-tool stores supply values. */
+/** Share selection rows across lasso/marquee to preserve DOM identity while the picked tool's stores supply values. */
 const SelectionModeSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
-  const activeTool = useCanvasActiveTool(engine);
-  const isMarquee = activeTool === 'marquee';
+  const isMarquee = usePickedTool(engine) === 'marquee';
   const lasso = useLassoOptions(engine);
   const marquee = useMarqueeOptions(engine);
 

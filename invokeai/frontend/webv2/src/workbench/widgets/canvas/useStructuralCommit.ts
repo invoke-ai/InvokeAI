@@ -446,7 +446,7 @@ export const useStructuralPreview = (engine: CanvasPreviewEngine | null): Struct
   return { baseline, cancel, commit, preview };
 };
 
-/** Maps vector rendering outcomes to the existing Properties and path-menu notices. */
+/** Maps vector rendering outcomes to the existing Layer pane and path-menu notices. */
 export const vectorTraceErrorKey = ({ status }: VectorTraceResult): string | null => {
   if (status === 'committed' || status === 'aborted' || status === 'stale') {
     return null;

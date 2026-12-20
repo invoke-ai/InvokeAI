@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 describe('useAddLayer', () => {
-  it('adds an untyped control layer and asks Properties to show it', () => {
+  it('adds an untyped control layer and asks the Layer pane to show it', () => {
     renderAddLayer()('control');
 
     const [layer] = harness.inserted as CanvasControlLayerContract[];
@@ -77,7 +77,7 @@ describe('useAddLayer', () => {
     expect(getLayerPropertiesRequest()?.layerId).toBe(layer!.id);
   });
 
-  it('leaves Properties alone when the insert is refused, and for other layer kinds', () => {
+  it('leaves the Layer pane alone when the insert is refused, and for other layer kinds', () => {
     harness.outcome = { status: 'unchanged' } satisfies PreparedCommitOutcome;
     const addLayer = renderAddLayer();
 

@@ -2,6 +2,7 @@ import type {
   CanvasEngineImplementation as CoreCanvasEngineImplementation,
   CanvasEngineOptions as CoreCanvasEngineOptions,
 } from '@workbench/canvas-engine/engine';
+import type { ToolId } from '@workbench/canvas-engine/types';
 import type { GenerationCompositeHost } from '@workbench/canvas-operations/generationComposite';
 import type { BackendGraphContract } from '@workbench/graphContracts';
 
@@ -332,9 +333,29 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     );
   };
   const unsubscribeSamInteraction = stores.samSession.subscribe(syncSamInteraction);
+  const pickedToolListeners = new Set<() => void>();
+  let pickedTool: ToolId = core.stores.activeTool.get();
+  // An eyedropper sample arms the picker and restores the prior tool with real switches; neither is a pick.
+  let armingColorSample = false;
+  let colorSampleReturnTool: string | null = null;
   const unsubscribeToolChanges = host.subscribeToolChanges(({ from, temporary, to }) => {
     if (from === 'sam' && to !== 'sam' && !temporary && selectObjectCoordinator.isActive()) {
       selectObjectCoordinator.cancel();
+    }
+    if (temporary) {
+      return;
+    }
+    if (armingColorSample && to === 'colorPicker') {
+      colorSampleReturnTool = from;
+      return;
+    }
+    const isSampleReturn = from === 'colorPicker' && to === colorSampleReturnTool;
+    colorSampleReturnTool = null;
+    if (!isSampleReturn && to !== pickedTool) {
+      pickedTool = to as ToolId;
+      for (const listener of pickedToolListeners) {
+        listener();
+      }
     }
   });
   host.setSamInputHandler((input) => selectObjectCoordinator.update({ input }));
@@ -389,6 +410,11 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     subscribeControlDetectionStatus: controlDetection.subscribeStatus,
     subscribeFilterSession: stores.filterSession.subscribe,
     subscribeOperation: controller.subscribe,
+    getPickedTool: () => pickedTool,
+    subscribePickedTool: (listener) => {
+      pickedToolListeners.add(listener);
+      return () => pickedToolListeners.delete(listener);
+    },
     subscribeSamSession: stores.samSession.subscribe,
     updateFilterOperation: filterCoordinator.updateDraft,
     updateSelectObjectSession: selectObjectCoordinator.update,
@@ -431,6 +457,7 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     host.setSamInputHandler(null);
     host.setEscapeHandler(null);
     unsubscribeToolChanges();
+    pickedToolListeners.clear();
     unsubscribeSamInteraction();
     unsubscribeEditingLock();
     unsubscribeControlReconcile();
@@ -471,7 +498,19 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     },
   };
 
-  const engine: CanvasEngine = { ...core, diagnostics, lifecycle };
+  const tools = {
+    ...core.tools,
+    requestColorSample: () => {
+      armingColorSample = true;
+      try {
+        return core.tools.requestColorSample();
+      } finally {
+        armingColorSample = false;
+      }
+    },
+  };
+
+  const engine: CanvasEngine = { ...core, diagnostics, lifecycle, tools };
   attachCanvasOperations(engine, operations);
   return engine;
 };

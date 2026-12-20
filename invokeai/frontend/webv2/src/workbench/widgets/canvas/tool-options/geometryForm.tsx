@@ -15,7 +15,6 @@ import { bboxMinSize, lookupDocumentLeaf } from '@workbench/canvas-engine/api';
 import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
 import { getBboxSizeForRatio, resizeBboxAroundCentre } from '@workbench/widgets/canvas/bboxGrid';
 import {
-  useCanvasActiveTool,
   useCanvasDocumentEditingLocked,
   useCanvasHasFloatingSelection,
   usePendingTransformLayerId,
@@ -30,6 +29,7 @@ import {
 import { PropertyControlRow, PropertySwitchRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { fitLayerTransformToBbox } from '@workbench/widgets/layers/layerOps';
 import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -38,12 +38,12 @@ import { useBboxEditor } from './useBboxEditor';
 
 /** Share geometry rows across frame, selected layer, and transform session to preserve X/Y DOM identity. */
 const GeometryPositionSettings = ({ engine }: ToolFormProps) => {
-  const activeTool = useCanvasActiveTool(engine);
-  const isFrame = activeTool === 'bbox';
+  const pickedTool = usePickedTool(engine);
+  const isFrame = pickedTool === 'bbox';
   // The move tool keeps its own undo verbiage; everything else is a transform edit.
   const layerEditor = useLayerTransformEditor(
     engine,
-    activeTool === 'move' ? 'widgets.canvas.toolOptions.movePosition' : undefined
+    pickedTool === 'move' ? 'widgets.canvas.toolOptions.movePosition' : undefined
   );
   const bboxEditor = useBboxEditor(engine);
   const { setPosition } = layerEditor;
@@ -58,7 +58,7 @@ const GeometryPositionSettings = ({ engine }: ToolFormProps) => {
   return (
     <PositionFields
       disabled={!isFrame && (layerEditor.transform === null || !layerEditor.editable)}
-      showLabel={activeTool === 'transform'}
+      showLabel={pickedTool === 'transform'}
       referencePoint={isFrame ? undefined : layerEditor.referencePoint}
       x={isFrame ? String(bboxEditor.bbox.x) : layerPositionText(layerEditor, 'x')}
       y={isFrame ? String(bboxEditor.bbox.y) : layerPositionText(layerEditor, 'y')}
