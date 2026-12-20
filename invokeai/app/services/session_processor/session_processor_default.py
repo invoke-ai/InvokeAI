@@ -56,13 +56,31 @@ from invokeai.backend.util.device_pool import (
     GENERATION_DEVICE_POOL,
     idle_device_borrowed,
 )
-from invokeai.backend.util.devices import TorchDevice, disable_conv_benchmark_empty_cache
+from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, disable_conv_benchmark_empty_cache
 from invokeai.backend.util.wddm import paged_bytes
 from invokeai.backend.working_memory import probe
 
 # Paged-out VRAM worth a warning. Weight uploads page a few hundred MB for an instant (0.25-0.36 GiB measured on an
 # RX 9060 XT), so the threshold sits above that; a session that ends with more than this paged has lost real VRAM.
 _VRAM_PAGING_WARNING_BYTES = 512 * 2**20
+
+# An idle worker stands aside for an idle peer GPU only when the peer has more room than its own by more than the
+# larger of these, so measurement noise and small differences never reorder claims.
+ROOM_DEFERRAL_MIN_MARGIN_BYTES = 2 * 2**30
+ROOM_DEFERRAL_MARGIN_FRACTION = 0.1
+
+
+def _vram_room(device: torch.device) -> tuple[int, int]:
+    """``(room, total)`` in bytes of a GPU with dedicated VRAM: driver-free plus all this process reserves there.
+
+    Every reserved byte counts, allocator cache included, unlike the model cache's fit check: ranking asks which VRAM
+    is foreign, not whether an allocation fits.
+    """
+    free, total = (
+        TorchDevice.cuda_mem_get_info(device) if device.type == "cuda" else TorchDevice.xpu_mem_get_info(device)
+    )
+    return free + getattr(torch, device.type).memory_reserved(device), total
+
 
 # A failed owner lookup is retried before the item is refused, so that a transient error
 # — a busy-timeout on the shared SQLite connection under multi-GPU write contention, say —
@@ -909,6 +927,8 @@ class _SessionWorker:
         self.poll_now_event = ThreadEvent()
         self.queue_item: Optional[SessionQueueItem] = None
         self.thread: Optional[Thread] = None
+        # The roomier worker this one left the next queue item to on its last pass; its claim wakes this worker.
+        self.stood_aside_for: Optional[_SessionWorker] = None
         # Paged-out VRAM at the previous session's end and at the last warning; only this worker's thread uses them.
         self.paging_last_bytes = 0
         self.paging_warned_bytes = 0
@@ -1367,6 +1387,57 @@ class DefaultSessionProcessor(SessionProcessorBase):
             item = self._invoker.services.session_queue.dequeue(device=device)
             return True, item
 
+    def _roomier_idle_worker(self, worker: _SessionWorker) -> Optional[_SessionWorker]:
+        """An idle peer worker whose GPU has clearly more room than this worker's, to claim the next item instead.
+
+        Room (`_vram_room`) counts VRAM other processes hold against a GPU, and what this process holds there (its
+        cached models, its allocator cache) for it.
+        """
+        device = worker.device
+        if device is None or device.type not in ("cuda", "xpu"):
+            return None
+        peers = [
+            peer
+            for peer in self._workers
+            if peer is not worker
+            and peer.queue_item is None
+            and peer.device is not None
+            and peer.device.type == device.type
+            and peer.thread is not None
+            and peer.thread.is_alive()
+            and not GENERATION_DEVICE_POOL.is_lent(peer.device)
+        ]
+        if not peers:
+            return None
+        # Measuring creates a CUDA/SYCL context on this GPU and every idle candidate GPU the first time an item is
+        # pending with two or more idle workers, and it stays for the life of the process (#9413). Hence measure only
+        # with an item pending.
+        try:
+            if not self._invoker.services.session_queue.has_pending_queue_items():
+                return None
+            # An integrated GPU reports shared system RAM as its room and would win every comparison.
+            if not device_has_dedicated_vram(device):
+                return None
+            room, total = _vram_room(device)
+            peer_rooms = [
+                (_vram_room(peer.device)[0], peer)  # type: ignore[arg-type]
+                for peer in peers
+                if device_has_dedicated_vram(peer.device)  # type: ignore[arg-type]
+            ]
+        except Exception as e:
+            self._invoker.services.logger.debug(f"{worker.label} could not rank idle GPUs by room: {e!r}")
+            return None
+        if not peer_rooms:
+            return None
+        best_room, best = max(peer_rooms, key=lambda room_and_peer: room_and_peer[0])
+        if best_room - room <= max(ROOM_DEFERRAL_MIN_MARGIN_BYTES, ROOM_DEFERRAL_MARGIN_FRACTION * total):
+            return None
+        self._invoker.services.logger.debug(
+            f"{worker.label} leaves the next queue item to {best.label}: "
+            f"{room / 2**30:.1f} GiB of room here, {best_room / 2**30:.1f} GiB there"
+        )
+        return best
+
     def _cancel_queue_item_if_owner_inactive(self, queue_item: SessionQueueItem) -> bool:
         """Cancel a dequeued item whose owner is deactivated, deleted, or unverifiable.
 
@@ -1442,6 +1513,18 @@ class DefaultSessionProcessor(SessionProcessorBase):
                         worker.poll_now_event.wait(self._polling_interval)
                         continue
 
+                    # Stand aside at most once in a row, so a roomier worker that never claims cannot starve this one.
+                    if worker.stood_aside_for is None:
+                        roomier = self._roomier_idle_worker(worker)
+                        if roomier is not None:
+                            # Recorded before the wake. A target that claims before this write does not wake this
+                            # worker, which then waits out one polling interval.
+                            worker.stood_aside_for = roomier
+                            roomier.poll_now_event.set()
+                            worker.poll_now_event.wait(self._polling_interval)
+                            continue
+                    worker.stood_aside_for = None
+
                     # Get the next session to process. dequeue() atomically claims the item, so concurrent
                     # workers never receive the same item. Pass this worker's device so the item is
                     # tagged with the GPU that ran it (None in single-device/legacy mode).
@@ -1459,6 +1542,14 @@ class DefaultSessionProcessor(SessionProcessorBase):
                         self._invoker.services.logger.debug("Waiting for next polling interval or event")
                         worker.poll_now_event.wait(self._polling_interval)
                         continue
+
+                    # A peer that stood aside for this worker re-polls now rather than after its polling interval;
+                    # claims emit no event that wakes workers. It ranks again: several may have stood aside for
+                    # this GPU, and the roomiest of them should take the next item.
+                    for peer in self._workers:
+                        if peer.stood_aside_for is worker:
+                            peer.stood_aside_for = None
+                            peer.poll_now_event.set()
 
                     if device_pin_needed:
                         assert worker.device is not None

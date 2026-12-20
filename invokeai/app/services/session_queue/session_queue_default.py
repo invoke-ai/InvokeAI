@@ -1080,6 +1080,9 @@ class SessionQueue(SessionQueueBase):
     def has_active_queue_work(self) -> bool:
         return self._queries.session_queue.has_active_work()
 
+    def has_pending_queue_items(self) -> bool:
+        return self._queries.session_queue.has_pending()
+
     def get_queue_item_lineage(self, queue_id: str, origin_prefix: str) -> list[QueueItemLineage]:
         return [
             QueueItemLineage(item_id, cast(QUEUE_ITEM_STATUS, status), origin, retried_from_item_id)

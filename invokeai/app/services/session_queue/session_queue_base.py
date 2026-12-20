@@ -168,6 +168,11 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
+    def has_pending_queue_items(self) -> bool:
+        """Return whether any queue has a pending item."""
+        pass
+
+    @abstractmethod
     def get_counts_by_destination(
         self, queue_id: str, destination: str, user_id: Optional[str] = None
     ) -> SessionQueueCountsByDestination:
