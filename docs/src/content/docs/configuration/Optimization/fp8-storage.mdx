@@ -18,7 +18,12 @@ model loads. It is independent of global compute switches, which choose how elig
 | **INT8** | Use rotated INT8 storage for eligible dense linears where the loader supports it. |
 | **NVFP4** | Use packed NVFP4 storage for eligible dense linears where the loader supports it. |
 
-On Windows ARM64 with PyTorch 2.14.0+cu134 (CUDA 13.4) and an integrated NVIDIA GPU with compute capability 12.1 (N1X), an eligible BF16-to-scaled-FP8 load using BF16 compute precision may encode on the GPU when memory permits. Otherwise, encoding runs on the CPU. This load path does not change the FP8 Compute setting. **Save quantized copy** still runs on the CPU.
+For eligible loads with BF16 source weights and BF16 compute precision, set the model's **Weight Storage** to **FP8** (scaled) to encode weights during loading. GPU encoding is available on these platforms:
+
+- Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
+- Linux aarch64 with an integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+
+When GPU encoding is unavailable or GPU staging does not fit, InvokeAI uses CPU encoding only if the CPU plan also fits. If encoding fails after it starts, such as from running out of memory, the load stops. This does not change FP8 Compute. **Save quantized copy** still runs on the CPU.
 
 **Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality. Repeated generations reuse loaded weights while the model stays in memory.
 

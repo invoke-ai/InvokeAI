@@ -1,6 +1,7 @@
 """Native NVFP4 capability lifetime and probe arithmetic, without a CUDA device."""
 
 import logging
+import platform
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -34,8 +35,8 @@ def hardware(monkeypatch):
         stream=0,
         properties=SimpleNamespace(name="NVIDIA GB10", uuid="GPU-A", major=12, minor=1),
     )
-    monkeypatch.setattr(caps.platform, "system", lambda: machine.system)
-    monkeypatch.setattr(caps.platform, "machine", lambda: machine.arch)
+    monkeypatch.setattr(platform, "system", lambda: machine.system)
+    monkeypatch.setattr(platform, "machine", lambda: machine.arch)
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)

@@ -25,7 +25,7 @@ from invokeai.backend.quantization.int8_convrot import (
 )
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_weight, quantize_dense_to_nvfp4
-from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
+from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.ram import HostMemoryReserver
@@ -843,16 +843,22 @@ def _select_candidates(
 
 
 def _fp8_cuda_memory_free(device: torch.device) -> int | None:
-    """Return conservative integrated-GPU headroom for the one qualified Windows FP8 encoder."""
+    """Return conservative integrated-pool headroom for the qualified Windows and Linux FP8 encoders."""
     if device.type != "cuda":
         return None
-    if not is_windows_n1x_build():
+    windows_n1x = is_windows_n1x_build()
+    linux_gb10 = is_linux_gb10_build()
+    if not windows_n1x and not linux_gb10:
         return None
     try:
         if not torch.cuda.is_available():
             return None
         properties = torch.cuda.get_device_properties(device)
-        if (properties.major, properties.minor) != (12, 1) or not bool(getattr(properties, "is_integrated", False)):
+        capability = properties.major, properties.minor
+        integrated = getattr(properties, "is_integrated", None)
+        if capability != (12, 1) or not bool(integrated):
+            return None
+        if linux_gb10 and properties.name != "NVIDIA GB10":
             return None
         return int(TorchDevice.integrated_cuda_memory_free(device))
     except RuntimeError as error:
@@ -1062,7 +1068,12 @@ def _encode_scaled_fp8_weight(
                 del values, encoded, decoded
                 report_progress and report_progress(0.5 + 0.5 * (index + 1) / chunks)
 
-            return codes.to(device="cpu"), scale.reshape(()).to(device="cpu")
+            if codes.device.type == "cuda" and is_linux_gb10_build():
+                # Touch CPU pages before the large GB10 D2H copy to avoid memory-migration stalls.
+                cpu_codes = torch.zeros_like(codes, device="cpu").copy_(codes)
+            else:
+                cpu_codes = codes.to(device="cpu")
+            return cpu_codes, scale.reshape(()).to(device="cpu")
     finally:
         if source is not weight:
             del source

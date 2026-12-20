@@ -14,3 +14,13 @@ def is_windows_n1x_build() -> bool:
         and platform.system() == "Windows"
         and platform.machine() in {"ARM64", "aarch64"}
     )
+
+
+def is_linux_gb10_build() -> bool:
+    return (
+        str(torch.__version__) == "2.14.1+cu130"
+        and torch.version.cuda == "13.0"
+        and torch.version.hip is None
+        and platform.system() == "Linux"
+        and platform.machine() == "aarch64"
+    )

@@ -16,7 +16,12 @@ La opción **Weight Storage** por modelo del Model Manager controla la represent
 | **INT8** | Usa almacenamiento INT8 rotado en las capas lineales densas aptas cuando el cargador lo admite. |
 | **NVFP4** | Usa almacenamiento NVFP4 empaquetado en las capas lineales densas aptas cuando el cargador lo admite. |
 
-En Windows ARM64 con PyTorch 2.14.0+cu134 (CUDA 13.4) y una GPU NVIDIA integrada con capacidad de cómputo 12.1 (N1X), una conversión apta de BF16 a FP8 escalado durante la carga con precisión de cómputo BF16 puede ejecutarse en la GPU si hay memoria suficiente. De lo contrario, se ejecuta en la CPU. Esta ruta de carga no cambia el ajuste FP8 Compute. **Save quantized copy** sigue ejecutándose en la CPU.
+En cargas aptas con pesos de origen BF16 y precisión de cálculo BF16, selecciona **Weight Storage** en **FP8** (scaled) para codificar los pesos durante la carga. La codificación en GPU está disponible en estas plataformas:
+
+- Windows ARM64 con una GPU NVIDIA N1X integrada (capacidad de cómputo 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
+- Linux aarch64 con una GPU NVIDIA GB10 integrada (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+
+Si la codificación en GPU no está disponible o el espacio de memoria para prepararla no cabe, InvokeAI usa la CPU solo si el plan de CPU también cabe en memoria. Si la codificación falla después de empezar, por ejemplo por falta de memoria, la carga se detiene. Esto no cambia FP8 Compute. **Save quantized copy** sigue ejecutándose en la CPU.
 
 **Weight storage para modelos BF16.** En LTX-2.5 Dev y Distilled, prueba primero la conversión de capas BF16 aptas al cargar para comprobar el uso de memoria y la calidad de salida. Para modelos compatibles de Krea-2, Z-Image y LTX-2.5, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo reutilizable en FP8 (scaled), INT8 o NVFP4. En LTX-2.5 guarda un transformer independiente de archivo individual que conserva Dev o Distilled. No se guardan componentes. Para usos repetidos, elige un archivo compatible ya guardado y deja **Weight Storage** en **Default**. El almacenamiento es independiente del cálculo nativo. **FP8 (legacy)** es solo una opción de carga y no se puede guardar como copia cuantizada.
 

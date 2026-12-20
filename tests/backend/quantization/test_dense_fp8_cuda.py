@@ -1,4 +1,4 @@
-"""Windows N1X FP8 load-time encoding stays qualified and bounded."""
+"""Integrated-CUDA FP8 load-time encoding stays qualified and bounded."""
 
 import platform
 import weakref
@@ -9,6 +9,7 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.backend.quantization import dense_weights
+from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 
 
 def _add_linear(model: torch.nn.Module, rows: int, cols: int) -> None:
@@ -60,6 +61,29 @@ def _qualify_windows_n1x(
     def get_properties(device):
         requested_devices.append(device)
         return SimpleNamespace(major=capability[0], minor=capability[1], is_integrated=integrated)
+
+    monkeypatch.setattr(torch.cuda, "get_device_properties", get_properties)
+    return requested_devices
+
+
+def _qualify_linux_gb10(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    capability=(12, 1),
+    integrated: int | bool = 1,
+    name="NVIDIA GB10",
+) -> list[torch.device]:
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(dense_weights.torch, "__version__", "2.14.1+cu130")
+    monkeypatch.setattr(dense_weights.torch.version, "cuda", "13.0")
+    monkeypatch.setattr(dense_weights.torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    requested_devices: list[torch.device] = []
+
+    def get_properties(device):
+        requested_devices.append(device)
+        return SimpleNamespace(major=capability[0], minor=capability[1], is_integrated=integrated, name=name)
 
     monkeypatch.setattr(torch.cuda, "get_device_properties", get_properties)
     return requested_devices
@@ -122,19 +146,23 @@ def _track_tensor_reads(monkeypatch: pytest.MonkeyPatch, events: list[tuple[str,
     monkeypatch.setattr("safetensors.safe_open", Open)
 
 
-def _cuda_planned_fixture(tmp_path, monkeypatch):
+def _cuda_planned_fixture(tmp_path, monkeypatch, build: str = "windows"):
     path, model = _source_model(tmp_path, torch.ones((256, 128), dtype=torch.bfloat16), "planned.safetensors")
-    _qualify_windows_n1x(monkeypatch)
+    if build == "linux":
+        _qualify_linux_gb10(monkeypatch)
+    else:
+        _qualify_windows_n1x(monkeypatch)
     _set_free_memory(monkeypatch, lambda _device: 2**40)
     return path, model
 
 
-def test_fp8_cuda_preflight_uses_requested_device_and_low_headroom_keeps_cpu(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("build", ["windows", "linux"])
+def test_fp8_cuda_preflight_uses_requested_device_and_low_headroom_keeps_cpu(tmp_path, monkeypatch, build) -> None:
     path, model = _source_model(
         tmp_path, torch.arange(4 * 8, dtype=torch.bfloat16).reshape(4, 8), "low-headroom.safetensors"
     )
     device = torch.device("cuda:3")
-    properties_devices = _qualify_windows_n1x(monkeypatch)
+    properties_devices = _qualify_linux_gb10(monkeypatch) if build == "linux" else _qualify_windows_n1x(monkeypatch)
     memory_devices = []
     _set_free_memory(monkeypatch, lambda requested: memory_devices.append(requested) or 0)
     encoder_calls = _record_encoder(monkeypatch)
@@ -158,7 +186,6 @@ def test_fp8_recoverable_probe_error_and_unsupported_build_keep_cpu(tmp_path, mo
     result = _read(path, model, device=device)
     assert result is not None
     assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
-
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     _set_free_memory(monkeypatch, lambda _device: pytest.fail("must not probe unsupported build"))
     encoder_calls.clear()
@@ -167,10 +194,60 @@ def test_fp8_recoverable_probe_error_and_unsupported_build_keep_cpu(tmp_path, mo
     assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
 
 
-def test_fp8_cuda_admission_charges_unified_temporary_codes_and_uses_bounded_chunk(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("system", "machine", "version", "cuda", "hip", "expected"),
+    [
+        ("Linux", "aarch64", "2.14.1+cu130", "13.0", None, True),
+        ("Linux", "x86_64", "2.14.1+cu130", "13.0", None, False),
+        ("Linux", "aarch64", "2.14.1+cu130", "13.0", "5.7", False),
+        ("Linux", "aarch64", "2.14.1+cu130", "13.1", None, False),
+        ("Linux", "aarch64", "2.14.1", "13.0", None, False),
+        ("Windows", "aarch64", "2.14.1+cu130", "13.0", None, False),
+    ],
+)
+def test_fp8_linux_build_gate_requires_the_exact_linux_cuda_variant(
+    monkeypatch, system, machine, version, cuda, hip, expected
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(torch, "__version__", version)
+    monkeypatch.setattr(torch.version, "cuda", cuda)
+    monkeypatch.setattr(torch.version, "hip", hip)
+
+    assert is_linux_gb10_build() is expected
+
+
+@pytest.mark.parametrize(
+    "device_properties",
+    [((12, 1), 0, "NVIDIA GB10"), ((12, 0), 1, "NVIDIA GB10"), ((12, 1), 1, "NVIDIA GB10X")],
+)
+def test_fp8_linux_wrong_device_properties_stay_on_cpu_without_pool_query(
+    tmp_path, monkeypatch, device_properties
+) -> None:
+    path, model = _source_model(tmp_path, torch.ones((4, 8), dtype=torch.bfloat16), "linux-unqualified.safetensors")
+    device = torch.device("cuda:3")
+    capability, integrated, name = device_properties
+    properties_devices = _qualify_linux_gb10(monkeypatch, capability=capability, integrated=integrated, name=name)
+    _set_free_memory(monkeypatch, lambda _device: pytest.fail("must reject device before pool query"))
+    encoder_calls = _record_encoder(monkeypatch)
+
+    result = _read(path, model, device=device)
+
+    assert result is not None
+    assert properties_devices == [device]
+    assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
+
+
+@pytest.mark.parametrize("build", ["windows", "linux"])
+def test_fp8_cuda_admission_charges_unified_temporary_codes_and_uses_bounded_chunk(
+    tmp_path, monkeypatch, build
+) -> None:
     path, model = _source_model(tmp_path, torch.ones((256, 128), dtype=torch.bfloat16), "admission.safetensors")
     device = torch.device("cuda:1")
-    _qualify_windows_n1x(monkeypatch, integrated=1)
+    if build == "linux":
+        _qualify_linux_gb10(monkeypatch, integrated=1)
+    else:
+        _qualify_windows_n1x(monkeypatch, integrated=1)
     _set_free_memory(monkeypatch, lambda _device: 2**40)
     admissions = []
     encoder_calls = _record_encoder(monkeypatch, force_cpu=True)
@@ -189,13 +266,9 @@ def test_fp8_cuda_admission_charges_unified_temporary_codes_and_uses_bounded_chu
     assert len(admissions) == 1
     elements = 256 * 128
     source_bytes = elements * torch.bfloat16.itemsize
-    minimum_temporary = (
-        source_bytes
-        + elements
-        + torch.float32.itemsize
-        + min(gpu_chunk, 256) * 128 * dense_weights._SCRATCH_BYTES_PER_ELEMENT
-    )
-    assert admissions[0][1] >= source_bytes + minimum_temporary
+    output_bytes = elements + torch.float32.itemsize
+    chunk_scratch = min(gpu_chunk, 256) * 128 * dense_weights._SCRATCH_BYTES_PER_ELEMENT
+    assert admissions[0][1] >= 2 * (source_bytes + output_bytes) + chunk_scratch
 
 
 def test_fp8_cuda_chunk_respects_scratch_ceiling_and_falls_back_for_zero_rows() -> None:
@@ -281,8 +354,9 @@ def test_fp8_cpu_path_never_probes_cuda(tmp_path, monkeypatch) -> None:
     assert [encode_device for _, encode_device in encoder_calls] == [torch.device("cpu")]
 
 
-def test_fp8_host_admission_replans_all_gpu_candidates_on_cpu_before_read(tmp_path, monkeypatch) -> None:
-    path, model = _cuda_planned_fixture(tmp_path, monkeypatch)
+@pytest.mark.parametrize("build", ["windows", "linux"])
+def test_fp8_host_admission_replans_all_gpu_candidates_on_cpu_before_read(tmp_path, monkeypatch, build) -> None:
+    path, model = _cuda_planned_fixture(tmp_path, monkeypatch, build)
     events = []
     _track_tensor_reads(monkeypatch, events)
     admissions = []
@@ -371,21 +445,24 @@ def test_fp8_cpu_re_admission_refusal_propagates_before_read(tmp_path, monkeypat
 
 @pytest.mark.slow
 @pytest.mark.skipif(
-    not (platform.system() == "Windows" and platform.machine() in {"ARM64", "aarch64"}),
-    reason="requires the native Windows ARM64 N1X build and CUDA device",
+    not (
+        (platform.system() == "Windows" and platform.machine() in {"ARM64", "aarch64"})
+        or (platform.system() == "Linux" and platform.machine() == "aarch64")
+    ),
+    reason="requires a native integrated-CUDA build and device",
 )
 def test_fp8_cuda_codes_and_scale_match_cpu_for_ties_and_signed_zero() -> None:
-    if (
-        str(torch.__version__) != "2.14.0+cu134"
-        or torch.version.cuda != "13.4"
-        or torch.version.hip is not None
-        or not torch.cuda.is_available()
-    ):
-        pytest.skip("requires the qualified Windows ARM64 CUDA build")
+    windows_n1x = is_windows_n1x_build()
+    if not (windows_n1x or is_linux_gb10_build()) or not torch.cuda.is_available():
+        pytest.skip("requires the qualified Windows N1X or Linux GB10 CUDA build")
     device = torch.device("cuda", torch.cuda.current_device())
     properties = torch.cuda.get_device_properties(device)
-    if (properties.major, properties.minor) != (12, 1) or not bool(getattr(properties, "is_integrated", False)):
-        pytest.skip("requires an integrated SM 12.1 NVIDIA CUDA device")
+    if (
+        (properties.major, properties.minor) != (12, 1)
+        or not bool(getattr(properties, "is_integrated", False))
+        or (is_linux_gb10_build() and properties.name != "NVIDIA GB10")
+    ):
+        pytest.skip("requires the qualified integrated SM 12.1 NVIDIA CUDA device")
     # Scale is exactly one. 1.0625 is the tie between adjacent E4M3 values 1 and 1.125.
     weight = torch.tensor(
         [[448.0, -448.0, 1.0625, -1.0625], [0.0, -0.0, 0.001953125, -0.001953125]], dtype=torch.bfloat16
@@ -398,5 +475,11 @@ def test_fp8_cuda_codes_and_scale_match_cpu_for_ties_and_signed_zero() -> None:
     )
 
     assert cpu_codes is not None and cuda_codes is not None
+    # Literal E4M3FN bytes independently fix the tie and signed-zero cases.
+    expected_codes = torch.tensor([0x7E, 0xFE, 0x38, 0xB8, 0x00, 0x80, 0x01, 0x81], dtype=torch.uint8)
+    expected_scale = torch.tensor(1.0, dtype=torch.float32)
+    assert torch.equal(cpu_codes.view(torch.uint8).flatten(), expected_codes)
+    assert torch.equal(cuda_codes.view(torch.uint8).flatten(), expected_codes)
     assert torch.equal(cpu_codes.view(torch.uint8), cuda_codes.view(torch.uint8))
-    assert torch.equal(cpu_scale, cuda_scale)
+    assert torch.equal(cpu_scale, expected_scale)
+    assert torch.equal(cuda_scale, expected_scale)

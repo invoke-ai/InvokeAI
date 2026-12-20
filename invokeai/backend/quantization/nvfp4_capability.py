@@ -3,7 +3,6 @@
 import functools
 import inspect
 import logging
-import platform
 import threading
 from dataclasses import dataclass
 
@@ -11,7 +10,7 @@ import torch
 
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
-from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
+from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
@@ -24,13 +23,7 @@ _N1X = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.47")
 
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return is_windows_n1x_build() or (
-        str(torch.__version__) == "2.14.1+cu130"
-        and torch.version.cuda == "13.0"
-        and torch.version.hip is None
-        and platform.system() == "Linux"
-        and platform.machine() == "aarch64"
-    )
+    return is_windows_n1x_build() or is_linux_gb10_build()
 
 
 def _build_gate_reason() -> str | None:
