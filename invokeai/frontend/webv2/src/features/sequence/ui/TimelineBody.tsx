@@ -242,7 +242,7 @@ const Ruler = () => {
       <Box
         {...{ [TIMELINE_ORIGIN_ATTRIBUTE]: '' }}
         aria-label={t('widgets.timeline.playhead')}
-        aria-valuemax={end}
+        aria-valuemax={Math.max(end, playhead)}
         aria-valuemin={0}
         aria-valuenow={playhead}
         aria-valuetext={formatTimecode(playhead, fps)}

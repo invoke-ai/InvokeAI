@@ -830,7 +830,7 @@ describe('timeline region runs', () => {
   const target = { regionId: 'r', segmentId: 'seg', sequenceId: 'seq' };
   const sequence = {
     clips: [],
-    format: { fps: { den: 1, num: 16 }, height: 480, setById: 'r', width: 832 },
+    format: { fps: { den: 1, num: 16 }, height: 480, width: 832 },
     id: 'seq',
     inOut: null,
     regions: [
