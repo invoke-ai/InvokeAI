@@ -13,7 +13,7 @@ import { galleryBoardMediaUsageQueryOptions } from '@features/gallery/data/queri
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { Button } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
-import { MenuContent } from '@platform/ui/Menu';
+import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { ScrollableMenuContent } from '@platform/ui/ScrollableMenuContent';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -59,11 +59,6 @@ export const GalleryBoardMenu = ({
   const [deleteTarget, setDeleteTarget] = useState<GalleryBoard | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const accessHeaderId = useId();
-  const targetRef = useRef(target);
-
-  // eslint-disable-next-line react/refs
-  targetRef.current = target;
-
   const board = target?.board ?? null;
   const isManagedBoard = board !== null && isManagedGalleryBoard(board, gallery.projectBoardId);
   const can = (action: GalleryBoardAction) => board !== null && isManagedBoard && canOnBoard(board, action);
@@ -78,16 +73,11 @@ export const GalleryBoardMenu = ({
   if (deleteTarget !== null && !isStillAllowed(deleteTarget, 'delete')) {
     setDeleteTarget(null);
   }
+  const x = target?.x;
+  const y = target?.y;
   const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => {
-        const currentTarget = targetRef.current;
-
-        return currentTarget ? { height: 1, width: 1, x: currentTarget.x, y: currentTarget.y } : null;
-      },
-      placement: 'bottom-start' as const,
-    }),
-    []
+    () => pointMenuPositioning(() => (x === undefined || y === undefined ? null : { x, y })),
+    [x, y]
   );
   const handleOpenChange = useCallback(
     (event: { open: boolean }) => {

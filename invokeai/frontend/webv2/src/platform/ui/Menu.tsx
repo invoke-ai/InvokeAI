@@ -436,6 +436,24 @@ export const IconRadioMenu = <Value extends string>({
   );
 };
 
+type MenuPlacement = NonNullable<NonNullable<Menu.RootProps['positioning']>['placement']>;
+
+interface MenuPoint {
+  x: number;
+  y: number;
+}
+
+/** A menu opened at a point flips to the side that fits; when neither does, it slides over the point to stay on screen. */
+export const pointMenuPositioning = (getPoint: () => MenuPoint | null, placement: MenuPlacement = 'bottom-start') => ({
+  getAnchorRect: () => {
+    const point = getPoint();
+    return point ? { height: 1, width: 1, x: point.x, y: point.y } : null;
+  },
+  // Also lets `--available-height` span the viewport, so content capped by it shows whole rather than scrolling.
+  overlap: true,
+  placement,
+});
+
 interface ContextMenuAnchor {
   x: number;
   y: number;

@@ -10,6 +10,7 @@ import {
 } from '@features/models/ui/shared/ModelActionsMenu';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { MenuContent } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { useState } from 'react';
 
 export interface ModelContextMenuTarget extends ListContextMenuAnchor {
@@ -36,10 +37,7 @@ export const ModelRowContextMenu = ({
         key={shown ? shown.modelKey : 'none'}
         lazyMount
         open={target !== null}
-        positioning={{
-          getAnchorRect: () => (shown ? { height: 1, width: 1, x: shown.x, y: shown.y } : null),
-          placement: 'bottom-start',
-        }}
+        positioning={pointMenuPositioning(() => shown)}
         unmountOnExit
         onExitComplete={release}
         onOpenChange={(event) => {

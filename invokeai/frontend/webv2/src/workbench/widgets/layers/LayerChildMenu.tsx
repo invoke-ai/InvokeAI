@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { MenuActionItem, MenuContent } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -51,10 +52,7 @@ export const LayerChildMenu = ({
   onClose: () => void;
 }) => {
   const { t } = useTranslation();
-  const positioning = useMemo<MenuPositioning>(
-    () => ({ getAnchorRect: () => anchor, placement: 'bottom-start' }),
-    [anchor]
-  );
+  const positioning = useMemo<MenuPositioning>(() => pointMenuPositioning(() => anchor), [anchor]);
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

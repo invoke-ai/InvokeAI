@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Menu, Portal } from '@chakra-ui/react';
 import { MenuContent } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -17,13 +18,8 @@ export const CanvasGlobalContextMenu = ({
   target: CanvasContextMenuTarget;
 }) => {
   const { t } = useTranslation();
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => ({ height: 1, width: 1, x: target.x, y: target.y }),
-      placement: 'bottom-start' as const,
-    }),
-    [target.x, target.y]
-  );
+  const { x, y } = target;
+  const positioning = useMemo(() => pointMenuPositioning(() => ({ x, y })), [x, y]);
   const onOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

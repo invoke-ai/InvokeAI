@@ -5,7 +5,7 @@ import { Menu, Portal } from '@chakra-ui/react';
 import { useActiveInstallSources } from '@features/models/data/installsStore';
 import { openInstallQueue, openModelDetail } from '@features/models/ui/uiStore';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
+import { MenuActionItem, MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { CheckIcon, DownloadIcon, ListIcon, SquareArrowOutUpRightIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -91,10 +91,7 @@ export const InstallSourceContextMenu = ({
     key={target ? target.source : 'none'}
     lazyMount
     open={isOpen}
-    positioning={{
-      getAnchorRect: () => (target ? { height: 1, width: 1, x: target.x, y: target.y } : null),
-      placement: 'bottom-start',
-    }}
+    positioning={pointMenuPositioning(() => target)}
     unmountOnExit
     onExitComplete={onExitComplete}
     onOpenChange={(event) => {

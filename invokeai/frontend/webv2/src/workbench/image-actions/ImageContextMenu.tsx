@@ -19,7 +19,7 @@ import { canCopyImage } from '@platform/browser/clipboard';
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { MenuContent, MenuIconItem } from '@platform/ui';
-import { MenuItem } from '@platform/ui/Menu';
+import { MenuItem, pointMenuPositioning } from '@platform/ui/Menu';
 import { useQuery } from '@tanstack/react-query';
 import { formatHotkeyPartLabel } from '@workbench/hotkeys/keys';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
@@ -40,7 +40,7 @@ import {
   XIcon,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { ImageRecallCapabilities } from './imageRecall';
@@ -209,25 +209,11 @@ const GalleryItemContextMenuContent = ({
   onClose: () => void;
   onRequestDeletion: (itemRefs: GalleryItemRef[]) => void;
 }) => {
-  const targetRef = useRef(target);
   const item = target.items[0] ?? null;
   const itemRef = target.itemRefs[0] ?? null;
   const isBulk = target.itemRefs.length > 1;
-
-  // eslint-disable-next-line react/refs
-  targetRef.current = target;
-
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => {
-        const currentTarget = targetRef.current;
-
-        return { height: 1, width: 1, x: currentTarget.x, y: currentTarget.y };
-      },
-      placement: 'bottom-start' as const,
-    }),
-    []
-  );
+  const { x, y } = target;
+  const positioning = useMemo(() => pointMenuPositioning(() => ({ x, y })), [x, y]);
   const handleOpenChange = useCallback(
     (event: { open: boolean }) => {
       if (!event.open) {
@@ -247,7 +233,7 @@ const GalleryItemContextMenuContent = ({
         <Menu.Positioner>
           <MenuContent
             {...IMAGE_MENU_CONTENT_PROPS}
-            maxH="min(28rem, calc(100vh - 2rem))"
+            maxH="min(28rem, var(--available-height))"
             minW="16rem"
             overflowY="auto"
           >
@@ -554,11 +540,6 @@ const ImageContextMenuContent = ({
   onClose: () => void;
   onRequestDeletion: (imageNames: string[]) => void;
 }) => {
-  const targetRef = useRef(target);
-
-  // eslint-disable-next-line react/refs
-  targetRef.current = target;
-
   const isBulk = images.length > 1;
   const imageNames = useMemo(() => images.map((candidate) => candidate.imageName), [images]);
   const { capabilities: recallCapabilities, isLoading: isLoadingRecallCapabilities } = useImageRecallCapabilities(
@@ -566,17 +547,8 @@ const ImageContextMenuContent = ({
     isBulk ? null : image
   );
 
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => {
-        const currentTarget = targetRef.current;
-
-        return { height: 1, width: 1, x: currentTarget.x, y: currentTarget.y };
-      },
-      placement: 'bottom-start' as const,
-    }),
-    []
-  );
+  const { x, y } = target;
+  const positioning = useMemo(() => pointMenuPositioning(() => ({ x, y })), [x, y]);
   const handleOpenChange = useCallback(
     (event: { open: boolean }) => {
       if (!event.open) {
@@ -591,7 +563,7 @@ const ImageContextMenuContent = ({
         <Menu.Positioner>
           <MenuContent
             {...IMAGE_MENU_CONTENT_PROPS}
-            maxH="min(36rem, calc(100vh - 2rem))"
+            maxH="min(36rem, var(--available-height))"
             minW="16rem"
             overflowY="auto"
           >

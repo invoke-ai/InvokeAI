@@ -20,6 +20,7 @@ import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { galleryTransfers } from '@features/gallery';
 import { canCopyImage } from '@platform/browser/clipboard';
 import { IconButton, MenuActionItem, MenuContent, MenuIconItem, RenameDialog, Tooltip } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   advanceMaskFillColors,
@@ -1152,10 +1153,7 @@ export const CanvasLayerContextMenu = ({
   const anchorX = renderTarget?.x ?? 0;
   const anchorY = renderTarget?.y ?? 0;
   const positioning = useMemo<MenuPositioning>(
-    () => ({
-      getAnchorRect: () => ({ height: 1, width: 1, x: anchorX, y: anchorY }),
-      placement: 'bottom-start',
-    }),
+    () => pointMenuPositioning(() => ({ x: anchorX, y: anchorY })),
     [anchorX, anchorY]
   );
   const handleOpenChange = useCallback(

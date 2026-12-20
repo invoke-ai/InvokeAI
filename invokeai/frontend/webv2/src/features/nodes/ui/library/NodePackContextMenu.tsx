@@ -7,7 +7,7 @@ import { UninstallPackDialog } from '@features/nodes/ui/shared/UninstallPackDial
 import { useNotify } from '@features/nodes/ui/useNodesNotify';
 import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { MenuContent } from '@platform/ui';
-import { MenuItem } from '@platform/ui/Menu';
+import { MenuItem, pointMenuPositioning } from '@platform/ui/Menu';
 import { ClipboardCopyIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -48,10 +48,7 @@ export const NodePackContextMenu = ({
         key={target ? target.pack.name : 'closed'}
         lazyMount
         open={target !== null}
-        positioning={{
-          getAnchorRect: () => (target ? { height: 1, width: 1, x: target.x, y: target.y } : null),
-          placement: 'bottom-start',
-        }}
+        positioning={pointMenuPositioning(() => target)}
         unmountOnExit
         onOpenChange={(event) => {
           if (!event.open) {

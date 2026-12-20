@@ -11,6 +11,7 @@ import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { MenuActionItem, MenuContent, RenameDialog } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { getDocumentIndex, isOverlayStack } from '@workbench/canvas-engine/api';
 import { useLayerPanelState } from '@workbench/layerPanelState';
 import { usePreparedCommit } from '@workbench/widgets/canvas/useStructuralCommit';
@@ -110,10 +111,7 @@ export const LayerGroupContextMenu = ({
   const deleteLabel = layerCommandLabel(document, 'delete', targets);
   // What a locked ancestor takes off the table for arrangement and adjustments, so no item leads to a refusal.
   const frozen = getDocumentIndex(document).byId.get(group.id)?.ancestorsLocked ?? false;
-  const positioning = useMemo<MenuPositioning>(
-    () => ({ getAnchorRect: () => anchor, placement: 'bottom-start' }),
-    [anchor]
-  );
+  const positioning = useMemo<MenuPositioning>(() => pointMenuPositioning(() => anchor), [anchor]);
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (details.open) {
