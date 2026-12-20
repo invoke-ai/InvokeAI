@@ -2,6 +2,7 @@ import type { QueueItemReadModel } from '@features/queue/core/types';
 import type { ReactNode } from 'react';
 
 import { Box, DataList, Flex, Separator, Text } from '@chakra-ui/react';
+import { getUserLabel } from '@features/identity';
 import { extractGenerationMeta } from '@features/queue/core/generationMeta';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Suspense } from 'react';
@@ -37,6 +38,7 @@ export const QueueItemDetails = ({ item }: { item: QueueItemReadModel }) => {
   const { t } = useTranslation();
   const { ItemActions } = useQueueUi();
   const meta = extractGenerationMeta(item);
+  const itemUser = getUserLabel({ email: item.userEmail ?? null, username: item.userUsername ?? null });
   const duration = formatDuration(item.startedAt, item.completedAt);
   const deviceLabel = useDeviceLabel(item.device);
 
@@ -59,9 +61,7 @@ export const QueueItemDetails = ({ item }: { item: QueueItemReadModel }) => {
           #{item.id}
         </Text>
       </DetailRow>
-      {item.userDisplayName || item.userEmail ? (
-        <DetailRow label={t('users.user')}>{item.userDisplayName ?? item.userEmail}</DetailRow>
-      ) : null}
+      {itemUser ? <DetailRow label={t('users.user')}>{itemUser}</DetailRow> : null}
       {deviceLabel ? <DetailRow label={t('widgets.queue.device.label')}>{deviceLabel.name}</DetailRow> : null}
       {item.errorMessage ? (
         <DetailRow label={t('common.error')}>

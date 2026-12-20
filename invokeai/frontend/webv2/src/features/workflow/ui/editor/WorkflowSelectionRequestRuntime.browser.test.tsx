@@ -156,6 +156,14 @@ describe('WorkflowSelectionRequestRuntime', () => {
   };
 
   let providerKey = 0;
+  const captured: { store: ReturnType<typeof useStoreApi> | null } = { store: null };
+  const CaptureStore = () => {
+    const store = useStoreApi();
+    useMountEffect(() => {
+      captured.store = store;
+    });
+    return null;
+  };
 
   // `initialNodes` only seed a provider on mount, so each step renders a fresh provider.
   const renderFit = async (
@@ -177,6 +185,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
     await act(() => {
       root?.render(
         <ReactFlowProvider key={providerKey} initialNodes={initialNodes}>
+          <CaptureStore />
           <WorkflowSelectionRequestRuntime
             documentNodes={documentNodes}
             region="center"
@@ -205,7 +214,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
     expect(fitBounds).not.toHaveBeenCalled();
     expect(workflowSelectionStore.getSnapshot().selectionRequest?.nodeIds).toEqual(['failed']);
 
-    await renderFit(flowInstance, [flowNode('other', 0, 0), offscreen], { isLargeGraph: true });
+    await act(() => captured.store?.getState().setNodes([flowNode('other', 0, 0), offscreen]));
     expect(fitBounds).toHaveBeenCalledExactlyOnceWith(
       { x: 4000, y: 60, ...UNMEASURED_WORKFLOW_NODE_SIZE },
       { duration: 0 }
@@ -404,18 +413,6 @@ describe('WorkflowSelectionRequestRuntime', () => {
   it('gives up the mount fit once the user moves the view first', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
     templates.status = 'loading';
-    const captured: { store: ReturnType<typeof useStoreApi> | null } = { store: null };
-    // No pane is mounted here, so the move is written where a pan would land: the flow store's transform.
-    const CaptureStore = () => {
-      const store = useStoreApi();
-
-      useMountEffect(() => {
-        captured.store = store;
-      });
-
-      return null;
-    };
-
     await act(() => {
       root?.render(
         <ReactFlowProvider initialNodes={[flowNode('a', 0, 0)]}>
@@ -435,6 +432,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
       );
     });
     await act(waitForPendingSelection);
+    // No pane is mounted here, so the move is written where a pan would land: the flow store's transform.
     await act(() => captured.store?.setState({ transform: [200, 100, 1.5] }));
 
     templates.status = 'loaded';

@@ -137,9 +137,9 @@ def _save_image(mock_invoker: Invoker, image_name: str, user_id: str) -> None:
     )
 
 
-def _create_user(mock_invoker: Invoker, email: str, display_name: str, is_admin: bool = False) -> str:
+def _create_user(mock_invoker: Invoker, email: str, username: str, is_admin: bool = False) -> str:
     user = mock_invoker.services.users.create(
-        UserCreateRequest(email=email, display_name=display_name, password="TestPass123", is_admin=is_admin)
+        UserCreateRequest(email=email, username=username, password="TestPass123", is_admin=is_admin)
     )
     return user.user_id
 
@@ -219,7 +219,7 @@ class TestLastAdminGuard:
 
         r = client.post(
             "/api/v1/auth/setup",
-            json={"email": "attacker@test.com", "display_name": "Attacker", "password": "TestPass123"},
+            json={"email": "attacker@test.com", "username": "Attacker", "password": "TestPass123"},
         )
 
         assert r.status_code == status.HTTP_400_BAD_REQUEST
@@ -238,10 +238,10 @@ class TestLastAdminGuard:
         self, client: TestClient, mock_invoker: Invoker, admin_token: str
     ) -> None:
         """The guard must only block the two fields that can remove admin access."""
-        r = self._patch_self(client, mock_invoker, admin_token, {"display_name": "Renamed"})
+        r = self._patch_self(client, mock_invoker, admin_token, {"username": "Renamed"})
 
         assert r.status_code == 200
-        assert r.json()["display_name"] == "Renamed"
+        assert r.json()["username"] == "Renamed"
 
 
 class TestDbDerivedAuthorization:
@@ -258,7 +258,7 @@ class TestDbDerivedAuthorization:
         # admin claim is not renewed (no refreshed bearer token, no media cookie).
         r = client.post(
             "/api/v1/auth/users",
-            json={"email": "new@test.com", "display_name": "New", "password": "TestPass123", "is_admin": False},
+            json={"email": "new@test.com", "username": "New", "password": "TestPass123", "is_admin": False},
             headers=_auth(admin2_token),
         )
         assert r.status_code == status.HTTP_403_FORBIDDEN
@@ -313,7 +313,7 @@ class TestDbDerivedAuthorization:
     ) -> None:
         r = client.post(
             "/api/v1/auth/users",
-            json={"email": "new@test.com", "display_name": "New", "password": "TestPass123", "is_admin": False},
+            json={"email": "new@test.com", "username": "New", "password": "TestPass123", "is_admin": False},
             headers=_auth(admin_token),
         )
         assert r.status_code == status.HTTP_201_CREATED
@@ -330,7 +330,11 @@ class TestDbDerivedAuthorization:
         admin2_token = _login(client, "admin2@test.com")
         _demote(client, admin_token, mock_invoker, "admin2@test.com")
 
-        r = client.patch("/api/v1/auth/me", json={"display_name": "Renamed"}, headers=_auth(admin2_token))
+        r = client.patch(
+            "/api/v1/auth/me",
+            json={"username": "Renamed", "current_password": "TestPass123"},
+            headers=_auth(admin2_token),
+        )
         assert r.status_code == 200
         refreshed = verify_token(r.headers["X-Refreshed-Token"])
         assert refreshed is not None
@@ -393,7 +397,7 @@ class TestSystemUserIsProtected:
 
         r = client.post(
             "/api/v1/auth/users",
-            json={"email": "new@test.com", "display_name": "New", "password": "TestPass123", "is_admin": True},
+            json={"email": "new@test.com", "username": "New", "password": "TestPass123", "is_admin": True},
             headers=_auth(system_token),
         )
         assert r.status_code == status.HTTP_401_UNAUTHORIZED
@@ -494,7 +498,9 @@ class TestTokenEpochRevocation:
         _create_user(mock_invoker, "user@test.com", "User")
         token = _login(client, "user@test.com")
 
-        r = client.patch("/api/v1/auth/me", json={"display_name": "Renamed"}, headers=_auth(token))
+        r = client.patch(
+            "/api/v1/auth/me", json={"username": "Renamed", "current_password": "TestPass123"}, headers=_auth(token)
+        )
 
         assert r.status_code == 200
         assert client.get("/api/v1/auth/me", headers=_auth(token)).status_code == 200
@@ -599,7 +605,7 @@ class TestUserAccessChangedEmission:
     ) -> None:
         user_id = _create_user(mock_invoker, "user1@test.com", "User One")
 
-        r = client.patch(f"/api/v1/auth/users/{user_id}", json={"display_name": "Renamed"}, headers=_auth(admin_token))
+        r = client.patch(f"/api/v1/auth/users/{user_id}", json={"username": "Renamed"}, headers=_auth(admin_token))
         assert r.status_code == 200
 
         assert self._access_events(mock_invoker) == []

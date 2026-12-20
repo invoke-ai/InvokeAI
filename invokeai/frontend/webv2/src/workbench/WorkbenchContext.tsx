@@ -82,7 +82,12 @@ export const WorkbenchProvider = ({
   const [extensions] = useState(createExtensionRegistry);
   const [liveCanvasEngines] = useState(createLiveCanvasEngines);
   const [loadUnavailable, setLoadUnavailable] = useState<{ message: string; retry(): void } | null>(null);
-  const hasHydrated = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot).hasHydrated;
+  const hasHydrated = useExternalStoreSelector(
+    store.subscribe,
+    store.getSnapshot,
+    (snapshot) => snapshot.hasHydrated,
+    Object.is
+  );
 
   // The runtime is created inside the effect: exit is terminal, so each mount (including a StrictMode remount) must get
   // its own instance.

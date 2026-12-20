@@ -61,7 +61,7 @@ export const mapQueueItemDTO = (dto: QueueServerItemDTO): QueueItemReadModel => 
   status: dto.status,
   statusSequence: dto.status_sequence,
   updatedAt: normalizeServerTimestamp(dto.updated_at),
-  userDisplayName: dto.user_display_name,
+  userUsername: dto.user_username,
   userEmail: dto.user_email,
   userId: dto.user_id,
   workflowName: typeof dto.workflow?.name === 'string' ? dto.workflow.name : undefined,

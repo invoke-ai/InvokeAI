@@ -36,7 +36,7 @@ export interface QueueServerItemDTO {
   status: QueueItemStatus;
   status_sequence?: number | null;
   updated_at: string;
-  user_display_name?: string | null;
+  user_username?: string | null;
   user_email?: string | null;
   user_id?: string;
   workflow?: Record<string, unknown> | null;
@@ -56,7 +56,7 @@ export type QueueItemSummaryDTO = Pick<
   | 'parent_item_id'
   | 'started_at'
   | 'status'
-  | 'user_display_name'
+  | 'user_username'
   | 'user_email'
   | 'user_id'
 >;

@@ -9,7 +9,7 @@ import { StreamingImageFrame } from '@platform/ui/streaming-image/StreamingImage
 import { progressImageToStreamingSource } from '@platform/ui/streaming-image/streamingImageSource';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ChevronRightIcon, HourglassIcon } from 'lucide-react';
-import { useCallback, useEffectEvent, useId, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffectEvent, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useVirtualizer } from 'react-hook-tanstack-virtual';
 import { useTranslation } from 'react-i18next';
 
@@ -157,14 +157,13 @@ const GalleryProgressGrid = ({
   }, [rowHeight, columns]);
   return (
     <Box minW="0" pb={`${paddingBottom}px`}>
-      <Box position="relative" h={`${virtualizer.totalSize}px`} w="full">
+      {/* Inline geometry: each distinct style-prop value would leave a CSS rule behind as rows scroll. */}
+      <div style={{ height: virtualizer.totalSize, position: 'relative', width: '100%' }}>
         {virtualizer.virtualItems.flatMap((row) =>
           sessions.slice(row.index * columns, (row.index + 1) * columns).map((session, column) => (
-            <Box
+            <div
               key={session.id}
-              position="absolute"
-              top={`${row.start - scrollMargin}px`}
-              left={`${column * rowHeight}px`}
+              style={{ left: column * rowHeight, position: 'absolute', top: row.start - scrollMargin }}
             >
               <GalleryProgressTile
                 session={session}
@@ -174,10 +173,10 @@ const GalleryProgressGrid = ({
                 onFollow={onFollow}
                 restoreFocus={restoreFocus}
               />
-            </Box>
+            </div>
           ))
         )}
-      </Box>
+      </div>
     </Box>
   );
 };
@@ -257,6 +256,7 @@ const GalleryProgressTile = ({
     [restoreFocus]
   );
 
+  const cellStyle = useMemo(() => ({ width: size }), [size]);
   const isShownSelected = selected && session.state !== 'queued';
   const mediaRatio = SIZED_PROGRESS_SOURCES.has(session.sourceId) ? getGalleryTileMediaRatio(session, fit) : null;
 
@@ -280,8 +280,8 @@ const GalleryProgressTile = ({
         rounded="md"
         textAlign="start"
         position="relative"
+        style={cellStyle}
         transition="background-color var(--wb-motion-duration-fast) ease"
-        w={`${size}px`}
         onClick={follow}
       >
         <GalleryTileMedia

@@ -25,6 +25,7 @@ export type ModelBase =
   | 'krea-2'
   | 'anima'
   | 'moss-image'
+  | 'minimax-h3-image'
   /** Wan 2.2. A video architecture, used here for image generation at `num_frames=1`. */
   | 'wan'
   /** MiniMax H3. A video architecture that generates video with synchronized audio. */

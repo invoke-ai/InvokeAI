@@ -1,6 +1,8 @@
 import type { Project } from '@workbench/projectContracts';
 import type { DeleteProjectBoards } from '@workbench/projects/api';
 import type { ProjectSummary } from '@workbench/projects/library';
+import type { ProjectSyncAttention } from '@workbench/projects/syncStore';
+import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 import type { MouseEvent } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
@@ -21,6 +23,7 @@ import { refreshProjectLibrary, renameLibraryProject, useProjectLibrarySelector 
 import { useProjectSyncAttention } from '@workbench/projects/syncStore';
 import { useProjectActions } from '@workbench/projects/useProjectActions';
 import { useExportOpenProject } from '@workbench/projects/useProjectFileActions';
+import { areInstanceIdListsEqual } from '@workbench/shell/useMountedInstanceIds';
 import { useNotify } from '@workbench/useNotify';
 import {
   useActiveProjectSelector,
@@ -71,11 +74,9 @@ export const ProjectSwitcher = () => {
   const { t } = useTranslation();
   const activeProjectId = useActiveProjectSelector((project) => project.id);
   const activeProjectName = useActiveProjectSelector((project) => project.name);
-  const librarySummaries = useProjectLibrarySelector((snapshot) => snapshot.summaries);
-  const openProjects = useWorkbenchSelector((snapshot) => snapshot.projects);
+  // The closed trigger needs only which projects are open; the menu body reads the rest while it is mounted.
+  const openProjectIds = useWorkbenchSelector(selectOpenProjectIds, areInstanceIdListsEqual);
   const syncAttention = useProjectSyncAttention();
-  const backendConnectionStatus = useWorkbenchSelector((snapshot) => snapshot.backendConnection.status);
-  const modelLoads = useModelLoads();
   const queries = useWorkbenchQueries();
   const { projects } = useWorkbenchCommands();
   const { closeProject, deleteProject, openProject } = useProjectActions();
@@ -196,16 +197,17 @@ export const ProjectSwitcher = () => {
     [getProject, openProject]
   );
 
-  const openProjectIds = new Set(openProjects.map((project) => project.id));
-  const hasProjectNeedingAttention = openProjects.some((project) => syncAttention[project.id] !== undefined);
-  const openProjectSummaries = openProjects;
-  const recentSummaries = librarySummaries
-    .filter((project) => !openProjectIds.has(project.id))
-    .slice(0, RECENT_PROJECT_LIMIT);
+  const hasProjectNeedingAttention = openProjectIds.some((projectId) => syncAttention[projectId] !== undefined);
 
   return (
     <>
-      <Menu.Root open={isMenuOpen} positioning={MENU_POSITIONING} onOpenChange={handleMenuOpenChange}>
+      <Menu.Root
+        lazyMount
+        open={isMenuOpen}
+        positioning={MENU_POSITIONING}
+        unmountOnExit
+        onOpenChange={handleMenuOpenChange}
+      >
         {/* This labeled trigger supplies its own name; wrapping it with Tooltip would lose the menu anchor ref. */}
         <Menu.Trigger asChild>
           <Button
@@ -260,31 +262,12 @@ export const ProjectSwitcher = () => {
                 </Menu.Item>
               </MenuHeadingGroup>
 
-              <Menu.Separator />
-              <Menu.RadioItemGroup value={activeProjectId} onValueChange={selectOpenProject}>
-                <Menu.ItemGroupLabel>{t('projects.openProjects')}</Menu.ItemGroupLabel>
-                {openProjectSummaries.map((project) => (
-                  <OpenProjectRow
-                    key={project.id}
-                    backendConnectionStatus={backendConnectionStatus}
-                    loadingModelsCount={modelLoads.length}
-                    needsAttention={syncAttention[project.id] !== undefined}
-                    project={project}
-                  />
-                ))}
-              </Menu.RadioItemGroup>
-
-              {recentSummaries.length > 0 ? (
-                <>
-                  <Menu.Separator />
-                  <Menu.ItemGroup>
-                    <Menu.ItemGroupLabel>{t('common.recent')}</Menu.ItemGroupLabel>
-                    {recentSummaries.map((summary) => (
-                      <RecentProjectRow key={summary.id} summary={summary} onOpen={openProject} />
-                    ))}
-                  </Menu.ItemGroup>
-                </>
-              ) : null}
+              <ProjectSwitcherProjectGroups
+                activeProjectId={activeProjectId}
+                syncAttention={syncAttention}
+                onOpenRecent={openProject}
+                onSelectOpen={selectOpenProject}
+              />
 
               <Menu.Separator />
               <Menu.Item value="new-project" onClick={createProject}>
@@ -325,6 +308,61 @@ export const ProjectSwitcher = () => {
         <Suspense fallback={isOpenDialogVisible ? PENDING_DIALOG : null}>
           <LazyOpenProjectDialog isOpen={isOpenDialogVisible} onClose={hideOpenDialog} />
         </Suspense>
+      ) : null}
+    </>
+  );
+};
+
+const selectOpenProjectIds = (snapshot: WorkbenchSnapshot): string[] => snapshot.projects.map((project) => project.id);
+
+/** Open and recent projects; mounted only with the menu, since every project edit and model load changes them. */
+const ProjectSwitcherProjectGroups = ({
+  activeProjectId,
+  onOpenRecent,
+  onSelectOpen,
+  syncAttention,
+}: {
+  activeProjectId: string;
+  syncAttention: Readonly<Record<string, ProjectSyncAttention>>;
+  onOpenRecent: (projectId: string, name: string) => Promise<void>;
+  onSelectOpen: (event: { value: string }) => void;
+}) => {
+  const { t } = useTranslation();
+  const openProjects = useWorkbenchSelector((snapshot) => snapshot.projects);
+  const librarySummaries = useProjectLibrarySelector((snapshot) => snapshot.summaries);
+  const backendConnectionStatus = useWorkbenchSelector((snapshot) => snapshot.backendConnection.status);
+  const modelLoads = useModelLoads();
+  const openProjectIds = new Set(openProjects.map((project) => project.id));
+  const recentSummaries = librarySummaries
+    .filter((project) => !openProjectIds.has(project.id))
+    .slice(0, RECENT_PROJECT_LIMIT);
+
+  return (
+    <>
+      <Menu.Separator />
+      <Menu.RadioItemGroup value={activeProjectId} onValueChange={onSelectOpen}>
+        <Menu.ItemGroupLabel>{t('projects.openProjects')}</Menu.ItemGroupLabel>
+        {openProjects.map((project) => (
+          <OpenProjectRow
+            key={project.id}
+            backendConnectionStatus={backendConnectionStatus}
+            loadingModelsCount={modelLoads.length}
+            needsAttention={syncAttention[project.id] !== undefined}
+            project={project}
+          />
+        ))}
+      </Menu.RadioItemGroup>
+
+      {recentSummaries.length > 0 ? (
+        <>
+          <Menu.Separator />
+          <Menu.ItemGroup>
+            <Menu.ItemGroupLabel>{t('common.recent')}</Menu.ItemGroupLabel>
+            {recentSummaries.map((summary) => (
+              <RecentProjectRow key={summary.id} summary={summary} onOpen={onOpenRecent} />
+            ))}
+          </Menu.ItemGroup>
+        </>
       ) : null}
     </>
   );

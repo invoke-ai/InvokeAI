@@ -34,7 +34,7 @@ import { useIntermediatesSelection } from './useIntermediatesSelection';
 export interface IntermediatesManagerProps {
   /** The current account, or null in single-user mode where the install is the only account. */
   currentUserId: string | null;
-  /** The current account's display name or email, for the account filter before its rows load. */
+  /** The current account's username or email, for the account filter before its rows load. */
   currentUserLabel?: string | null;
   canClearOthersIntermediates: boolean;
 }

@@ -68,13 +68,13 @@ beforeEach(async () => {
       setupRequired: false,
       user: {
         created_at: '2026-01-01T00:00:00Z',
-        display_name: null,
         email: 'admin@example.com',
         is_active: true,
         is_admin: true,
         last_login_at: null,
         updated_at: '2026-01-01T00:00:00Z',
         user_id: 'admin',
+        username: null,
       },
     });
     return Promise.resolve();
@@ -112,12 +112,17 @@ afterEach(async () => {
   sessionStore.patchSnapshot({ hasSingleUserWork: false, setupRequired: true, user: null });
 });
 
-const createAdmin = async () => {
-  await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), 'admin@example.com');
+const fillAccount = async ({ email = '', username = '' }: { email?: string; username?: string }) => {
+  await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.username') }), username);
+  await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.emailOptional') }), email);
   for (const label of [i18n.t('auth.password'), i18n.t('auth.confirmPassword')]) {
     await userEvent.fill(page.getByLabelText(label, { exact: true }), 'AdminPass123');
   }
   await userEvent.click(page.getByRole('button', { name: i18n.t('auth.createAdminAccount') }));
+};
+
+const createAdmin = async () => {
+  await fillAccount({ email: 'admin@example.com' });
   await expect.poll(() => router.state.location.pathname).toBe('/');
 };
 
@@ -140,6 +145,53 @@ describe('setup screen', () => {
         `${DOCS_URL}configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode`
       );
     await expect.element(guide).toHaveAttribute('target', '_blank');
+  });
+
+  it('asks for a username or an email, in that order, and links the sign-in FAQ', async () => {
+    const fields = page.getByRole('textbox');
+
+    await expect.element(fields.nth(0)).toHaveAccessibleName(i18n.t('users.username'));
+    await expect.element(fields.nth(1)).toHaveAccessibleName(i18n.t('users.emailOptional'));
+    await expect.element(page.getByText(i18n.t('auth.setupEmailHelp'))).toBeVisible();
+    await expect
+      .element(page.getByRole('link', { name: i18n.t('auth.setupLocalAccountGuide') }))
+      .toHaveAttribute('href', `${DOCS_URL}configuration/multi-user-mode/sign-in-faq/`);
+  });
+
+  it.each([
+    { account: { username: 'ada' }, expected: { email: null, username: 'ada' }, name: 'only a username' },
+    {
+      account: { email: 'ada@example.com' },
+      expected: { email: 'ada@example.com', username: null },
+      name: 'only an email',
+    },
+    {
+      account: { email: 'ada@example.com', username: 'ada' },
+      expected: { email: 'ada@example.com', username: 'ada' },
+      name: 'both',
+    },
+  ])('creates the administrator with $name', async ({ account, expected }) => {
+    await fillAccount(account);
+    await expect.poll(() => router.state.location.pathname).toBe('/');
+
+    expect(identity.completeAdminSetup).toHaveBeenCalledWith(expected, 'AdminPass123');
+  });
+
+  it('refuses an account with neither, and says nothing about @ for it', async () => {
+    await fillAccount({});
+
+    await expect.element(page.getByText('Enter a username, an email, or both.')).toBeVisible();
+    expect(page.getByText("A username can't contain @. Enter an address as the email instead.").query()).toBeNull();
+    expect(identity.completeAdminSetup).not.toHaveBeenCalled();
+  });
+
+  it('refuses a username with an @, explaining the rule only then', async () => {
+    await fillAccount({ username: 'ada@example.com' });
+
+    await expect
+      .element(page.getByText("A username can't contain @. Enter an address as the email instead."))
+      .toBeVisible();
+    expect(identity.completeAdminSetup).not.toHaveBeenCalled();
   });
 
   it('points the new administrator at work a running job held back, and says nothing when all of it moved', async () => {
