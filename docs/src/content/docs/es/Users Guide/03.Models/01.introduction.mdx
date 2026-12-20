@@ -161,7 +161,7 @@ Haz clic en un modelo de la biblioteca para abrirlo. Su menú **⋯**, y el clic
 
 ### Guardar una copia cuantizada
 
-Los administradores pueden elegir **Save quantized copy** en el menú de detalles de un checkpoint safetensors de un solo archivo compatible de Krea-2 o Z-Image. Elige **FP8**, **INT8** o **NVFP4** e introduce un nombre para el nuevo modelo. Los formatos disponibles dependen de los pesos densos compatibles del checkpoint. No se convierten checkpoints mixtos ni ya cuantizados.
+Los administradores pueden elegir **Save quantized copy** en el menú de detalles de checkpoints safetensors de un solo archivo compatibles de Krea-2 o Z-Image. Para LTX-2.5 Dev y Distilled, la acción también admite el transformer BF16 de un archivo `.safetensors` individual o de una carpeta de modelo con la estructura oficial. Elige **FP8 (scaled)**, **INT8** o **NVFP4** e introduce un nombre para el modelo nuevo. Los formatos disponibles dependen del modelo y sus pesos densos. El nuevo transformer es un archivo individual independiente y conserva Dev o Distilled. No se guardan componentes. No se convierten checkpoints mixtos ni ya cuantizados.
 
 Invoke lee el checkpoint original y escribe una copia safetensors independiente. El archivo de origen, el registro del modelo, sus ajustes predeterminados y las preferencias de carga no cambian. La copia guarda el formato de pesos elegido, por lo que al cargarla no se repite la conversión. El formato es independiente de los interruptores globales de cómputo y no cambia la elección de almacenamiento al cargar.
 

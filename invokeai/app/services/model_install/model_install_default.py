@@ -74,6 +74,7 @@ from invokeai.app.util.misc import uuid_string
 from invokeai.app.util.no_replace import FileSignature, file_signature, rename_noreplace
 from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.app.util.ssrf import UnsafeDownloadURLException
+from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER, classify_roles
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.external_api import (
@@ -85,6 +86,7 @@ from invokeai.backend.model_manager.configs.factory import (
     AnyModelConfig,
     ModelConfigFactory,
 )
+from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Config
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
 from invokeai.backend.model_manager.metadata import (
     AnyModelRepoMetadata,
@@ -101,9 +103,11 @@ from invokeai.backend.model_manager.metadata.metadata_base import (
     is_commit_hash,
     revision_unavailable_message,
 )
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.search import ModelSearch
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
+    LTX2VariantType,
     ModelRepoVariant,
     ModelSourceType,
     ModelType,
@@ -753,27 +757,87 @@ class ModelInstallService(ModelInstallServiceBase):
     def event_bus(self) -> Optional["EventServiceBase"]:  # noqa D102
         return self._event_bus
 
-    def _quantized_copy_source(self, key: str) -> tuple[AnyModelConfig, Path, tuple[object, ...]]:
-        """Resolve and snapshot an installed checkpoint and its file identity."""
+    def _quantized_copy_source(
+        self, key: str, *, check_folder_roles: bool = True
+    ) -> tuple[AnyModelConfig, Path, tuple[object, ...]]:
+        """Resolve and snapshot an installed checkpoint or full LTX-2.5 folder transformer."""
         record = self.record_store.get_model(key)
-        if not isinstance(record, Checkpoint_Config_Base):
-            raise InvalidModelConfigException("Only installed single-file checkpoints can be copied.")
+        is_ltx_folder = isinstance(record, Main_Diffusers_LTX2_Config)
+        if not isinstance(record, Checkpoint_Config_Base) and not is_ltx_folder:
+            raise InvalidModelConfigException(
+                "Only installed single-file checkpoints or full LTX-2.5 folders can be copied."
+            )
         recorded_path = Path(record.path)
+        if is_ltx_folder and ".." in recorded_path.parts:
+            raise InvalidModelConfigException("The installed model path cannot contain parent-directory traversal.")
         models_root = self.app_config.models_path.resolve()
         candidate = recorded_path if recorded_path.is_absolute() else models_root / recorded_path
         if candidate.is_symlink():
             raise InvalidModelConfigException("The installed checkpoint path cannot be a symbolic link.")
         try:
-            source_path = candidate.resolve(strict=True)
+            source_root = candidate.resolve(strict=True)
         except OSError as e:
-            raise InvalidModelConfigException(f"The installed checkpoint file is unavailable: {e}") from e
+            raise InvalidModelConfigException(f"The installed model path is unavailable: {e}") from e
+        if is_ltx_folder and candidate != source_root:
+            raise InvalidModelConfigException("The installed model path cannot traverse symbolic links.")
         if not recorded_path.is_absolute() or candidate.is_relative_to(models_root):
-            if not source_path.is_relative_to(models_root):
+            if not source_root.is_relative_to(models_root):
                 raise InvalidModelConfigException(
                     "The installed checkpoint path resolves outside the models directory."
                 )
-        if source_path.is_symlink() or not source_path.is_file():
-            raise InvalidModelConfigException("The installed checkpoint path must be a regular file.")
+        if source_root.is_symlink():
+            raise InvalidModelConfigException("The installed model path cannot be a symbolic link.")
+
+        folder_stat: os.stat_result | None = None
+        if is_ltx_folder:
+            if record.generation != "2.5" or record.components_only:
+                raise InvalidModelConfigException("Only full LTX-2.5 folders with a transformer can be copied.")
+            if not source_root.is_dir():
+                raise InvalidModelConfigException("The installed LTX-2.5 model path must be a folder.")
+            transformer_name = record.components.get(ROLE_TRANSFORMER)
+            if transformer_name is None:
+                raise InvalidModelConfigException("The LTX-2.5 folder has no transformer role to copy.")
+            if not is_plain_filename(transformer_name):
+                raise InvalidModelConfigException("The LTX-2.5 transformer path must be a plain filename.")
+
+            if check_folder_roles:
+                transformer_candidates: list[Path] = []
+                for path in source_root.glob("*.safetensors"):
+                    try:
+                        path_stat = path.lstat()
+                    except OSError as e:
+                        raise InvalidModelConfigException(f"An LTX-2.5 component file cannot be inspected: {e}") from e
+                    if stat.S_ISLNK(path_stat.st_mode):
+                        raise InvalidModelConfigException("LTX-2.5 component files cannot be symbolic links.")
+                    if not stat.S_ISREG(path_stat.st_mode):
+                        continue
+                    try:
+                        roles = classify_roles(read_safetensors_header(path))
+                    except (OSError, ValueError):
+                        continue
+                    if ROLE_TRANSFORMER in roles:
+                        transformer_candidates.append(path)
+                if len(transformer_candidates) != 1 or transformer_candidates[0].name != transformer_name:
+                    raise InvalidModelConfigException(
+                        "The LTX-2.5 folder must contain exactly one transformer matching its recorded transformer role."
+                    )
+            candidate_transformer = source_root / transformer_name
+            if candidate_transformer.is_symlink():
+                raise InvalidModelConfigException("The LTX-2.5 transformer cannot be a symbolic link.")
+            try:
+                transformer_stat = candidate_transformer.lstat()
+            except OSError as e:
+                raise InvalidModelConfigException(f"The LTX-2.5 transformer file is unavailable: {e}") from e
+            if not stat.S_ISREG(transformer_stat.st_mode):
+                raise InvalidModelConfigException("The LTX-2.5 transformer path must be a regular file.")
+            source_path = candidate_transformer.resolve(strict=True)
+            if source_path.parent != source_root:
+                raise InvalidModelConfigException("The LTX-2.5 transformer must remain inside its model folder.")
+            folder_stat = source_root.stat()
+        else:
+            source_path = source_root
+            if source_path.is_symlink() or not source_path.is_file():
+                raise InvalidModelConfigException("The installed checkpoint path must be a regular file.")
         try:
             stat_result = source_path.stat()
         except OSError as e:
@@ -781,6 +845,7 @@ class ModelInstallService(ModelInstallServiceBase):
         identity = (
             record.key,
             record.model_dump_json(exclude_none=False),
+            None if folder_stat is None else (folder_stat.st_dev, folder_stat.st_ino, folder_stat.st_mtime_ns),
             source_path.as_posix(),
             stat_result.st_dev,
             stat_result.st_ino,
@@ -826,7 +891,7 @@ class ModelInstallService(ModelInstallServiceBase):
         if (reason := options.get(weight_storage, "This storage format is not supported.")) is not None:
             raise InvalidModelConfigException(reason)
         # The metadata-only option probe may have overlapped a record edit or file replacement.
-        if self._quantized_copy_source(key)[2] != source_identity:
+        if self._quantized_copy_source(key, check_folder_roles=False)[2] != source_identity:
             raise InvalidModelConfigException("The source model changed while its copy options were being checked.")
         self.record_store.assert_unique_name_for_registration(name)
 
@@ -2088,7 +2153,7 @@ class ModelInstallService(ModelInstallServiceBase):
 
     def _assert_quantized_copy_source_unchanged(self, job: ModelInstallJob) -> tuple[AnyModelConfig, Path]:
         assert job.source_model_key is not None
-        record, source_path, identity = self._quantized_copy_source(job.source_model_key)
+        record, source_path, identity = self._quantized_copy_source(job.source_model_key, check_folder_roles=False)
         if identity != job._quantized_copy_source_identity:
             raise InvalidModelConfigException(
                 "The source model changed while the quantized copy was waiting or running. Submit a new copy request."
@@ -2139,7 +2204,13 @@ class ModelInstallService(ModelInstallServiceBase):
                     )
                 with TemporaryDirectory(prefix=f"quantized_copy_{job.id}_", dir=scratch_root) as staging_name:
                     staging_path = Path(staging_name)
-                    checkpoint_path = staging_path / "checkpoint.safetensors"
+                    checkpoint_name = (
+                        "checkpoint-distilled.safetensors"
+                        if source_record.base is BaseModelType.LTX2
+                        and source_record.variant is LTX2VariantType.Distilled
+                        else "checkpoint.safetensors"
+                    )
+                    checkpoint_path = staging_path / checkpoint_name
                     try:
                         self._check_quantized_copy_cancelled(job)
                         self._set_quantized_copy_progress(job, "encoding", 0)
@@ -2517,10 +2588,10 @@ class ModelInstallService(ModelInstallServiceBase):
         if (
             config._weight_storage_api == 1
             and isinstance(config.default_settings, MainModelDefaultSettings)
-            and config.default_settings.weight_storage == "nvfp4"
+            and config.default_settings.weight_storage in {"fp8_scaled", "int8", "nvfp4"}
             and result.config.base is BaseModelType.LTX2
         ):
-            raise InvalidModelConfigException("LTX-2 NVFP4 installs require weight_storage_api=2.")
+            raise InvalidModelConfigException("LTX-2.5 converted storage installs require weight_storage_api=2.")
 
         return result.config
 

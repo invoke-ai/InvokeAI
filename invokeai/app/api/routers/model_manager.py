@@ -244,6 +244,10 @@ def _validate_install_storage_choice(config: ModelRecordChanges) -> None:
         return
 
     if config._weight_storage_api < 2:
+        if config.base is BaseModelType.LTX2 and settings.weight_storage in ("fp8_scaled", "int8", "nvfp4"):
+            raise ValueError(
+                f"LTX-2.5 converted storage choice {settings.weight_storage!r} requires weight_storage_api=2"
+            )
         if settings.weight_storage in ("dense", "fp8_scaled"):
             raise ValueError(f"Weight storage choice {settings.weight_storage!r} requires weight_storage_api=2")
         normalize_legacy_fp8_selector(config)

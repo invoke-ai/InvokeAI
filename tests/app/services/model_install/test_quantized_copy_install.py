@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from invokeai.app.services.model_install import model_install_default
 from invokeai.app.services.model_install.install_staging_ledger import (
@@ -18,15 +19,21 @@ from invokeai.app.services.model_install.install_staging_ledger import (
 from invokeai.app.services.model_install.model_install_common import (
     InstallDownloadConflictError,
     InstallStatus,
+    InvalidModelConfigException,
     LocalModelSource,
     ModelInstallJob,
 )
 from invokeai.app.services.model_records import DuplicateModelException
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
+from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER, TRANSFORMER_PREFIX
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
-from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_Config
+from invokeai.backend.model_manager.configs.main import (
+    Main_Checkpoint_LTX2_Config,
+    Main_Checkpoint_ZImage_Config,
+    Main_Diffusers_LTX2_Config,
+)
 from invokeai.backend.model_manager.load import quantized_copy
-from invokeai.backend.model_manager.taxonomy import ModelSourceType, ZImageVariantType
+from invokeai.backend.model_manager.taxonomy import LTX2VariantType, ModelSourceType, ZImageVariantType
 
 
 def _source_record(
@@ -43,6 +50,54 @@ def _source_record(
         variant=ZImageVariantType.Turbo,
         default_settings=MainModelDefaultSettings(weight_storage="fp8"),
     )
+
+
+def _ltx_transformer_tensors() -> dict[str, torch.Tensor]:
+    return {
+        f"{TRANSFORMER_PREFIX}av_ca_a2v_gate_adaln_single.emb.timestep_embedder.linear_1.weight": torch.zeros(2, 2),
+        f"{TRANSFORMER_PREFIX}transformer_blocks.0.ff.net.0.proj.weight": torch.zeros(2, 2),
+        f"{TRANSFORMER_PREFIX}transformer_blocks.0.audio_ff.net.2.bias": torch.zeros(2),
+        f"{TRANSFORMER_PREFIX}transformer_blocks.0.attn1.to_q.weight": torch.zeros(2, 2),
+        f"{TRANSFORMER_PREFIX}keyframes_abs_pos_embedding": torch.zeros(1, 2),
+    }
+
+
+def _ltx_checkpoint_record(path: Path, key: str = "ltx-checkpoint-source") -> Main_Checkpoint_LTX2_Config:
+    return Main_Checkpoint_LTX2_Config(
+        key=key,
+        name="LTX-2.5 Distilled Transformer",
+        path=str(path),
+        hash=f"hash-{key}",
+        file_size=path.stat().st_size,
+        source=str(path),
+        source_type=ModelSourceType.Path,
+        variant=LTX2VariantType.Distilled,
+        generation="2.5",
+        default_settings=MainModelDefaultSettings(weight_storage="default"),
+    )
+
+
+def _ltx_folder_record(models_path: Path, key: str = "ltx-folder-source") -> tuple[Main_Diffusers_LTX2_Config, Path]:
+    folder = models_path / key
+    folder.mkdir()
+    transformer_name = "ltx-2.5-22b-distilled_diffusion_model_bf16.safetensors"
+    save_file(_ltx_transformer_tensors(), folder / transformer_name)
+    save_file({"vae.placeholder": torch.zeros(1)}, folder / "video_vae.safetensors")
+    record = Main_Diffusers_LTX2_Config(
+        key=key,
+        name="LTX-2.5 Distilled Full Folder",
+        path=key,
+        hash=f"hash-{key}",
+        file_size=sum(path.stat().st_size for path in folder.iterdir()),
+        source=str(folder),
+        source_type=ModelSourceType.Path,
+        variant=LTX2VariantType.Distilled,
+        generation="2.5",
+        components={ROLE_TRANSFORMER: transformer_name, "video_vae": "video_vae.safetensors"},
+        components_only=False,
+        default_settings=MainModelDefaultSettings(weight_storage="default"),
+    )
+    return record, folder
 
 
 @pytest.fixture
@@ -132,6 +187,105 @@ def test_quantized_copy_uses_install_worker_and_keeps_source_settings(
     assert job.progress == 1
     assert list((mm2_app_config.models_path / ".convert_tmp").iterdir()) == []
     assert execution_devices == [torch.device("cpu"), torch.device("cpu")]
+
+
+@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize("source_kind", ["standalone", "folder"])
+def test_ltx25_quantized_copy_passes_the_resolved_transformer_and_preserves_identity_fields(
+    storage: str,
+    source_kind: str,
+    mm2_installer,
+    mm2_app_config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if source_kind == "standalone":
+        source_path = tmp_path / "ltx-2.5-22b-distilled_diffusion_model_bf16.safetensors"
+        save_file(_ltx_transformer_tensors(), source_path)
+        source = _ltx_checkpoint_record(source_path)
+    else:
+        source, folder = _ltx_folder_record(mm2_app_config.models_path)
+        source_path = folder / source.components[ROLE_TRANSFORMER]
+    source_bytes = source_path.read_bytes()
+    mm2_installer.record_store.add_model(source)
+    real_probe = mm2_installer._probe
+    _install_fake_backend(monkeypatch, mm2_installer)
+    mm2_installer._probe = real_probe
+
+    calls: list[tuple[str, object, Path]] = []
+    fake_options = quantized_copy.quantized_copy_options
+
+    def fake_write(_config, _source, destination, _storage, *, check_cancelled, report_progress, **_kwargs):
+        check_cancelled()
+        report_progress(0.5)
+        save_file(_ltx_transformer_tensors(), Path(destination), metadata={"model_version": "2.5.0"})
+        report_progress(1)
+
+    def fake_verify(_config, staged_path, _storage, *, probed_config=None, **_kwargs):
+        assert Path(staged_path).is_file()
+        assert isinstance(probed_config, Main_Checkpoint_LTX2_Config)
+        assert probed_config.variant is LTX2VariantType.Distilled
+        assert probed_config.generation == "2.5"
+
+    def capture_options(config, path, *, execution_device: torch.device):
+        calls.append(("options", config, Path(path)))
+        return fake_options(config, path, execution_device=execution_device)
+
+    def capture_write(config, path, destination, target_storage, **kwargs):
+        calls.append(("write", config, Path(path)))
+        return fake_write(config, path, destination, target_storage, **kwargs)
+
+    monkeypatch.setattr(quantized_copy, "quantized_copy_options", capture_options)
+    monkeypatch.setattr(quantized_copy, "write_quantized_copy", capture_write)
+    monkeypatch.setattr(quantized_copy, "verify_quantized_copy", fake_verify)
+    options = mm2_installer.quantized_copy_options(source.key)
+    assert options == {"fp8_scaled": None, "int8": None, "nvfp4": None}
+
+    job = mm2_installer.save_quantized_copy(source.key, f"LTX copy {storage}", storage)
+    assert mm2_installer.wait_for_job(job, timeout=5).status is InstallStatus.COMPLETED
+    assert [call[0] for call in calls] == ["options", "options", "write"]
+    assert all(call[1] == source for call in calls)
+    assert all(call[2].resolve() == source_path.resolve() for call in calls)
+    assert job.config_out is not None
+    assert job.config_out.variant is LTX2VariantType.Distilled
+    assert job.config_out.generation == "2.5"
+    assert Path(job.config_out.path).name == "checkpoint-distilled.safetensors"
+    reidentified = mm2_installer._probe(mm2_app_config.models_path / job.config_out.path)
+    assert isinstance(reidentified, Main_Checkpoint_LTX2_Config)
+    assert reidentified.variant is LTX2VariantType.Distilled
+    assert reidentified.generation == "2.5"
+    assert source_path.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize("failure", ["missing-role", "traversal", "ambiguous", "symlink"])
+def test_ltx25_quantized_copy_options_reject_unsafe_or_ambiguous_transformer_roles(
+    failure: str,
+    mm2_installer,
+    mm2_app_config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, folder = _ltx_folder_record(mm2_app_config.models_path, key=f"ltx-{failure}")
+    transformer_path = folder / source.components[ROLE_TRANSFORMER]
+    if failure == "missing-role":
+        source = source.model_copy(update={"components": {"video_vae": "video_vae.safetensors"}})
+    elif failure == "traversal":
+        source = source.model_copy(update={"components": {ROLE_TRANSFORMER: "../transformer.safetensors"}})
+    elif failure == "ambiguous":
+        save_file(_ltx_transformer_tensors(), folder / "ltx-2.5-22b-dev_diffusion_model_bf16.safetensors")
+    elif failure == "symlink":
+        external_transformer = tmp_path / "external.safetensors"
+        save_file(_ltx_transformer_tensors(), external_transformer)
+        transformer_path.unlink()
+        try:
+            transformer_path.symlink_to(external_transformer)
+        except (OSError, NotImplementedError):
+            pytest.skip("This platform cannot create a symlink for the path-safety test.")
+    mm2_installer.record_store.add_model(source)
+    _install_fake_backend(monkeypatch, mm2_installer)
+
+    with pytest.raises(InvalidModelConfigException):
+        mm2_installer.quantized_copy_options(source.key)
 
 
 def test_quantized_copy_options_require_a_started_model_load_service(

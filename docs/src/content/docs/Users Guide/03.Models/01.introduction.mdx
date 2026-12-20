@@ -161,7 +161,7 @@ Click a model in the library to open it. Its **⋯** menu, and right-clicking it
 
 ### Save a quantized copy
 
-Administrators can choose **Save quantized copy** from the details menu of an eligible Krea-2 or Z-Image single-file safetensors checkpoint. Choose **FP8**, **INT8** or **NVFP4**, then enter a name for the new model. The available formats depend on the checkpoint's supported dense weights. Mixed or already-quantized checkpoints are not converted.
+Administrators can choose **Save quantized copy** from the details menu of an eligible Krea-2 or Z-Image single-file safetensors checkpoint, or an LTX-2.5 Dev or Distilled BF16 transformer installed as a single file or in an official-layout folder. Choose **FP8 (scaled)**, **INT8** or **NVFP4**, then enter a name for the new model. The available formats depend on the model's supported dense weights. LTX-2.5 saves an independent single-file transformer that preserves Dev or Distilled. Components are not saved. Mixed or already-quantized checkpoints are not converted.
 
 Invoke reads the original checkpoint and writes a separate safetensors copy. The source file, model record, model defaults and load preferences are unchanged. The copy stores its selected weight format, so loading it does not repeat the conversion. The format is independent of global compute switches and does not change the model's load-time storage choice.
 

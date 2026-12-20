@@ -2,10 +2,12 @@
 
 Three records make a generation (see ``configs/main.py`` for the split), the transformer either of the first two:
 
-- ``Main`` / ``Checkpoint`` -- the 22B transformer as one official-layout single file: bf16, or Comfy
-  ``int8_tensorwise``(+convrot) / ``nvfp4`` with the layers named by a marker or in the header.
+- ``Main`` / ``Checkpoint`` -- the 22B transformer as one official-layout single file: bf16, an
+  Invoke-generated scaled-FP8 copy, or Comfy ``int8_tensorwise``(+convrot) / ``nvfp4`` with the layers
+  named by a marker or in the header.
   Quantized linears stay packed and dequantize per forward (``Int8ConvrotLinear`` / ``NVFP4Linear``);
-  bf16 files optionally pack block Linears as nvfp4 at load or use layerwise FP8 storage.
+  BF16 2.5 files can encode eligible block Linears as scaled FP8, int8-convrot or NVFP4 at load. Legacy
+  FP8 Storage remains a layerwise cast for dense files.
 - ``Main`` / ``GGUFQuantized`` -- the same transformer from a community GGUF build. Its Linears stay
   packed as ``GGMLTensor``; the text connectors every build bundles beside it are never read.
 - ``Main`` / ``Diffusers`` -- the component folder: video VAE, audio VAE, vocoder, text projection
@@ -19,6 +21,9 @@ Every model class is the installed diffusers' / transformers' own; the pinned co
 live in ``invokeai.backend.ltx2.component_configs`` and were verified shape-for-shape against the
 released 2.5 files.
 
+Generated scaled-FP8 copies are accepted only with Invoke's per-layer format and generated marker. Their
+weights stay scaled when the device supports FP8 storage, and scales are folded into compute dtype otherwise.
+
 Cache accounting follows the discipline the loader-seam tests pin: ``get_size_fs`` sizes the file(s)
 a submodel is read from so ``_load_and_cache`` reserves the read before it happens, and every path
 reserves what a cast will produce *before* widening a tensor. Dense-to-nvfp4 reads instead
@@ -26,6 +31,7 @@ reserve the planned result and conversion scratch before reading the first tenso
 """
 
 import json
+import math
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -72,6 +78,8 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
+    FP8_WEIGHT_DTYPES,
+    INVOKEAI_GENERATED_FP8_HINT,
     cast_state_dict,
     load_safetensors_checkpoint,
     predict_cast_state_dict_size,
@@ -91,8 +99,9 @@ from invokeai.backend.util.ram import state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _TRANSFORMER_SUPPORTED_NOTE = (
-    "Only unquantized (bf16) LTX-2 transformer files, and Comfy 'int8_tensorwise' (int8-convrot) or 'nvfp4' "
-    "files whose layers are named by a marker or in the header, are supported."
+    "Only unquantized (bf16) LTX-2 transformer files, Invoke-generated scaled FP8 copies, and Comfy "
+    "'int8_tensorwise' (int8-convrot) or 'nvfp4' files whose layers are named by a marker or in the header, "
+    "are supported."
 )
 _ENCODER_SUPPORTED_NOTE = (
     "Only unquantized (bf16) and Comfy 'int8_tensorwise' (int8-convrot) LTX-2 Gemma-4 encoder files are supported."
@@ -127,6 +136,8 @@ _CONNECTOR_KEY_PREFIXES = (
     "audio_embeddings_connector.",
     "text_embedding_projection.",
 )
+_TRANSFORMER_STORAGE_TARGETS = frozenset({"transformer_blocks"})
+_GENERATED_FP8_VALIDATION_CHUNK_BYTES = 1 << 20
 
 
 def _component_path(config: Main_Diffusers_LTX2_Config, role: str) -> Path:
@@ -220,6 +231,185 @@ def _bf16_transformer_keys(header: Mapping[str, Any]) -> dict[str, str]:
     if block_dtypes != {"BF16"}:
         return {}
     return normalized
+
+
+def _generated_fp8_layers(header: Mapping[str, Any], header_layers: Mapping[str, Any]) -> frozenset[str]:
+    """Validate the narrow scaled-FP8 format written by Invoke and return its official module paths."""
+    generated: set[str] = set()
+    for raw_path, hint in header_layers.items():
+        if not isinstance(hint, Mapping):
+            continue
+        marked = INVOKEAI_GENERATED_FP8_HINT in hint
+        if not marked and hint.get("format") != "float8_e4m3fn":
+            continue
+        if hint.get("format") != "float8_e4m3fn" or hint.get(INVOKEAI_GENERATED_FP8_HINT) is not True:
+            raise ValueError(f"LTX-2 transformer has malformed Invoke-generated FP8 metadata for layer '{raw_path}'.")
+        path = raw_path
+        if layout.TRANSFORMER_PREFIX in path:
+            raise ValueError(f"LTX-2 transformer has a repeated or embedded metadata prefix for layer '{path}'.")
+        generated.add(path)
+
+    normalized_header: dict[str, tuple[str, Any]] = {}
+    for raw_key, entry in header.items():
+        if _is_bundled_component(raw_key):
+            continue
+        key = layout.strip_transformer_prefix(raw_key)
+        if layout.TRANSFORMER_PREFIX in key:
+            raise ValueError(f"LTX-2 transformer has a repeated or embedded tensor prefix in key '{raw_key}'.")
+        if key in normalized_header:
+            previous_key = normalized_header[key][0]
+            raise ValueError(
+                f"LTX-2 transformer has ambiguous normalized tensor key '{key}' from '{previous_key}' and '{raw_key}'."
+            )
+        normalized_header[key] = (raw_key, entry)
+
+    float8_paths: set[str] = set()
+    for key, (raw_key, entry) in normalized_header.items():
+        if not isinstance(entry, Mapping) or entry.get("dtype") not in {"F8_E4M3", "F8_E5M2"}:
+            continue
+        if key.endswith((".weight_scale", ".weight_scale_2", ".scale_weight")):
+            continue
+        if not key.endswith(".weight") or entry["dtype"] != "F8_E4M3":
+            raise ValueError(
+                f"LTX-2 transformer carries unsupported float8 tensor '{raw_key}'. {_TRANSFORMER_SUPPORTED_NOTE}"
+            )
+        layer_path = key[: -len(".weight")]
+        if layer_path not in generated:
+            raise ValueError(
+                f"LTX-2 transformer carries foreign or unmarked float8 weight '{raw_key}'. {_TRANSFORMER_SUPPORTED_NOTE}"
+            )
+        float8_paths.add(layer_path)
+
+    if generated != float8_paths:
+        path = sorted(generated.symmetric_difference(float8_paths))[0]
+        raise ValueError(f"LTX-2 transformer has malformed Invoke-generated FP8 weight/metadata for layer '{path}'.")
+
+    for path in generated:
+        weight_pair = normalized_header.get(f"{path}.weight")
+        scale_pair = normalized_header.get(f"{path}.weight_scale")
+        weight = weight_pair[1] if weight_pair is not None else None
+        scale = scale_pair[1] if scale_pair is not None else None
+        scale_shape = scale.get("shape") if isinstance(scale, Mapping) else None
+        if (
+            not isinstance(weight, Mapping)
+            or weight.get("dtype") != "F8_E4M3"
+            or not isinstance(scale, Mapping)
+            or scale.get("dtype") != "F32"
+            or not isinstance(scale_shape, (tuple, list))
+            or math.prod(scale_shape) != 1
+        ):
+            raise ValueError(f"LTX-2 Invoke-generated FP8 layer '{path}' requires one FP32 scalar weight_scale.")
+    return frozenset(generated)
+
+
+def _transformer_storage_skip_patterns(model: torch.nn.Module) -> tuple[str, ...]:
+    """The skip rules shared by dense conversion and saved generated scaled-FP8 copies."""
+    return (*_model_declared_skip_patterns(model), "to_gate_logits")
+
+
+def _validate_generated_fp8_layer_targets(
+    model: torch.nn.Module,
+    header: Mapping[str, Any],
+    key_map: Mapping[str, str],
+    generated: frozenset[str],
+) -> None:
+    """Require generated weights to match the same block Linear policy used by dense conversion."""
+    patterns = _transformer_storage_skip_patterns(model)
+    generated_diffusers_paths: set[str] = set()
+    for official_path in generated:
+        official_key = f"{official_path}.weight"
+        diffusers_key = key_map.get(official_key)
+        if diffusers_key is None or not diffusers_key.endswith(".weight"):
+            raise ValueError(f"LTX-2 Invoke-generated FP8 layer '{official_path}' has no transformer weight mapping.")
+        path = diffusers_key[: -len(".weight")]
+        if not (set(path.split(".")) & _TRANSFORMER_STORAGE_TARGETS) or any(
+            pattern in diffusers_key for pattern in patterns
+        ):
+            raise ValueError(
+                f"LTX-2 Invoke-generated FP8 layer '{official_path}' is outside eligible transformer blocks."
+            )
+        try:
+            module = model.get_submodule(path)
+        except AttributeError as exc:
+            raise ValueError(f"LTX-2 Invoke-generated FP8 layer '{official_path}' is not a model module.") from exc
+        header_weight = header.get(official_key) or header.get(f"model.diffusion_model.{official_key}")
+        shape = header_weight.get("shape") if isinstance(header_weight, Mapping) else None
+        if (
+            not isinstance(module, torch.nn.Linear)
+            or module.weight.ndim != 2
+            or not isinstance(shape, (tuple, list))
+            or tuple(module.weight.shape) != tuple(shape)
+        ):
+            raise ValueError(f"LTX-2 Invoke-generated FP8 layer '{official_path}' is not a matching 2-D Linear weight.")
+        generated_diffusers_paths.add(path)
+
+    for diffusers_key in key_map.values():
+        parent, separator, leaf = diffusers_key.rpartition(".")
+        if (
+            separator
+            and parent in generated_diffusers_paths
+            and leaf != "weight_scale"
+            and ("scale" in leaf.casefold() or leaf == "comfy_quant")
+        ):
+            raise ValueError(
+                f"LTX-2 Invoke-generated FP8 layer '{parent}' has unsupported or conflicting sidecar '{diffusers_key}'."
+            )
+
+
+def _validate_generated_fp8_payloads(
+    state_dict: Mapping[str, torch.Tensor],
+    generated: frozenset[str],
+    dtype: torch.dtype,
+) -> None:
+    """Check generated E4M3FN codes and their scaled compute values using bounded byte chunks."""
+    for official_path in generated:
+        weight_key = f"{official_path}.weight"
+        scale_key = f"{official_path}.weight_scale"
+        weight = state_dict.get(weight_key)
+        scale = state_dict.get(scale_key)
+        if (
+            weight is None
+            or weight.dtype is not torch.float8_e4m3fn
+            or weight.ndim != 2
+            or not weight.is_contiguous()
+            or scale is None
+            or scale.dtype is not torch.float32
+            or scale.numel() != 1
+            or not torch.isfinite(scale).all()
+            or scale.item() <= 0
+        ):
+            raise ValueError(
+                f"LTX-2 Invoke-generated FP8 layer '{official_path}' requires contiguous 2-D E4M3FN weights "
+                "and a positive finite FP32 scalar weight_scale."
+            )
+
+        codes = weight.view(torch.uint8).reshape(-1)
+        max_abs_code = 0
+        for start in range(0, codes.numel(), _GENERATED_FP8_VALIDATION_CHUNK_BYTES):
+            chunk_max = int(
+                codes[start : start + _GENERATED_FP8_VALIDATION_CHUNK_BYTES].bitwise_and(0x7F).amax().item()
+            )
+            if chunk_max == 0x7F:
+                raise ValueError(f"LTX-2 Invoke-generated FP8 layer '{official_path}' contains an E4M3FN NaN code.")
+            max_abs_code = max(max_abs_code, chunk_max)
+
+        peak_code = torch.tensor([max_abs_code], dtype=torch.uint8).view(torch.float8_e4m3fn).to(torch.float32)
+        decoded_fp32 = peak_code * scale.detach().to(device="cpu", dtype=torch.float32).reshape(())
+        decoded_compute = decoded_fp32.to(dtype)
+        if not bool(torch.isfinite(decoded_fp32)) or not bool(torch.isfinite(decoded_compute)):
+            raise ValueError(
+                f"LTX-2 Invoke-generated FP8 layer '{official_path}' decodes to non-finite values in {dtype}."
+            )
+
+
+def _reject_foreign_fp8_weights(sd: Mapping[str, Any], generated: frozenset[str], what: str, path: Path) -> None:
+    foreign = {
+        key: value
+        for key, value in sd.items()
+        if getattr(value, "dtype", None) in FP8_WEIGHT_DTYPES and key.removesuffix(".weight") not in generated
+    }
+    if foreign:
+        reject_float8_weights(foreign, what, path, _TRANSFORMER_SUPPORTED_NOTE)
 
 
 def _diffusers_transformer_conversion(
@@ -354,9 +544,9 @@ class _LTX2ComponentLoading:
         return self._build_dense(lambda: LTX2LatentUpsamplerModel(**params), sd, what, dtype)
 
     def _load_transformer_from_file(self, path: Path, config: AnyModelConfig) -> AnyModel:
-        """The transformer from one official-layout file: bf16, int8-convrot or nvfp4.
+        """The transformer from one official-layout file: BF16, generated scaled FP8, int8-convrot or NVFP4.
 
-        Formats this loader cannot read are refused from the header before the tensor read.
+        Dense storage conversion uses only the uniquely mapped BF16 transformer. Other files load as published.
         """
         from safetensors.torch import load_file
 
@@ -365,14 +555,41 @@ class _LTX2ComponentLoading:
         what = "LTX-2 transformer"
 
         layers = reject_formats_declared_in_the_header(
-            path, what, self._logger, {INT8_TENSORWISE_FORMAT, NVFP4_FORMAT}, _TRANSFORMER_SUPPORTED_NOTE
+            path,
+            what,
+            self._logger,
+            {INT8_TENSORWISE_FORMAT, NVFP4_FORMAT, "float8_e4m3fn"},
+            _TRANSFORMER_SUPPORTED_NOTE,
         )
+        header: Mapping[str, Any] = {}
+        has_fp8_declaration = any(
+            isinstance(hint, Mapping) and (INVOKEAI_GENERATED_FP8_HINT in hint or hint.get("format") == "float8_e4m3fn")
+            for hint in layers.values()
+        )
+        header_layers = strip_layer_path_prefix(layers)
+        if has_fp8_declaration and len(header_layers) != len(layers):
+            raise ValueError("LTX-2 transformer has ambiguous normalized quantization metadata paths.")
+        generated_fp8 = frozenset()
+        if has_fp8_declaration:
+            header = read_safetensors_header(path)
+            generated_fp8 = _generated_fp8_layers(header, header_layers)
         dense_read = None
+        header_key_map: dict[str, str] = {}
         model = None
-        if decision.nvfp4_storage and not layers:
+        dense_storage = (
+            "nvfp4"
+            if decision.nvfp4_storage
+            else "fp8_scaled"
+            if decision.scaled_fp8_storage
+            else "int8"
+            if decision.int8_storage
+            else None
+        )
+        if dense_storage is not None and (dense_storage != "nvfp4" or not layers):
             from invokeai.backend.quantization.dense_weights import read_dense_weights
 
-            header = read_safetensors_header(path)
+            if not header:
+                header = read_safetensors_header(path)
             selected = _bf16_transformer_keys(header)
             if selected:
                 model = _build_transformer(selected)
@@ -380,19 +597,37 @@ class _LTX2ComponentLoading:
                     path,
                     model,
                     decision.dtype,
-                    storage="nvfp4",
+                    storage=dense_storage,
                     device=decision.device,
-                    targets=frozenset({"transformer_blocks"}),
-                    skip_patterns=(*_model_declared_skip_patterns(model), "to_gate_logits"),
+                    targets=_TRANSFORMER_STORAGE_TARGETS,
+                    skip_patterns=_transformer_storage_skip_patterns(model),
                     reserve=self._ram_cache.memory_manager.admit_construction,
                     select=lambda names: selected if names.keys() == header.keys() else {},
                     convert=None,
                 )
 
         if dense_read is None:
-            if decision.nvfp4_storage:
-                self._logger.info(f"{what}: skipping BF16 to NVFP4 conversion for {path.name}, loading as published.")
+            if decision.nvfp4_storage or decision.int8_storage or decision.scaled_fp8_storage:
+                self._logger.info(
+                    f"{what}: no eligible BF16 dense conversion was found for {path.name}, loading as published."
+                )
                 self._admit_cold_load(config, Path(config.path), SubModelType.Transformer)
+            if generated_fp8:
+                official_keys = [
+                    layout.strip_transformer_prefix(key) for key in header if not _is_bundled_component(key)
+                ]
+                header_key_map = _diffusers_transformer_key_map(official_keys)
+                if (
+                    len(header_key_map) != len(official_keys)
+                    or set(header_key_map) != set(official_keys)
+                    or len(set(header_key_map.values())) != len(header_key_map)
+                ):
+                    raise ValueError("LTX-2 Invoke-generated FP8 file has ambiguous official-to-Diffusers mappings.")
+                model = _build_transformer(dict.fromkeys(header_key_map.values()))
+                _validate_generated_fp8_layer_targets(model, header, header_key_map, generated_fp8)
+                self._ram_cache.memory_manager.admit_construction(
+                    0, host_bytes_needed=_GENERATED_FP8_VALIDATION_CHUNK_BYTES
+                )
             sd = load_file(path)
             # Bare names from here on (the prefix is optional in the official layout, and the header
             # names quantized layers without it). Components a bundled release stores beside the
@@ -409,19 +644,20 @@ class _LTX2ComponentLoading:
                 self._logger.info(
                     f"{what}: ignoring {len(foreign)} tensor(s) of bundled components (e.g. {foreign[0]})."
                 )
+            if generated_fp8:
+                _validate_generated_fp8_payloads(sd, generated_fp8, decision.dtype)
 
             conversion = _diffusers_transformer_conversion(
                 # Record every key before the nvfp4 payloads leave the dict.
-                _diffusers_transformer_key_map(sd),
-                # After the nvfp4 pop: nvfp4's block scales are float8 tensors of their own.
-                refuse=lambda remaining: reject_float8_weights(remaining, what, path, _TRANSFORMER_SUPPORTED_NOTE),
+                header_key_map or _diffusers_transformer_key_map(sd),
+                # After nvfp4 payload removal, admit only the explicitly marked generated FP8 weights.
+                refuse=lambda remaining: _reject_foreign_fp8_weights(remaining, generated_fp8, what, path),
             )
         else:
             sd = dense_read.state_dict
             conversion = None
 
         # Comfy's nvfp4 builds name their layers in the header.
-        header_layers = strip_layer_path_prefix(layers)
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="LTX-2",
@@ -430,7 +666,7 @@ class _LTX2ComponentLoading:
             int8=True,
             accept_int4=False,
             nvfp4=True,
-            scaled_fp8=False,
+            scaled_fp8=bool(generated_fp8 or (dense_read is not None and dense_read.generated_fp8)),
             drop_stray_fp8_sidecars=True,
             convert=conversion,
         )
@@ -448,12 +684,13 @@ class _LTX2ComponentLoading:
         installed = checkpoint.install(
             model,
             decision.dtype,
-            keep_fp8=False,
+            keep_fp8=decision.keep_checkpoint_fp8,
             reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
             source_tensors_mapped=dense_read is None,
+            generated_fp8=dense_read.generated_fp8 if dense_read is not None else frozenset(),
         )
         if installed.int8_marked:
             self._logger.info(
@@ -475,6 +712,7 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
     """Loader for an LTX-2 component folder (and its transformer, when the folder has one)."""
 
     _safetensors_readers = {SubModelType.Transformer: "mmap"}
+    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
     _bfloat16_safe = True
     _nvfp4_storage_supported = True
 
@@ -557,9 +795,10 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
 
 @ModelLoaderRegistry.register(base=BaseModelType.LTX2, type=ModelType.Main, format=ModelFormat.Checkpoint)
 class LTX2CheckpointModel(_LTX2ComponentLoading, ModelLoader):
-    """Loader for LTX-2 single-file transformers (bf16, Comfy int8-convrot or header-named nvfp4)."""
+    """Loader for LTX-2 single-file transformers (bf16, generated scaled FP8, int8-convrot or nvfp4)."""
 
     _safetensors_readers = {SubModelType.Transformer: "mmap"}
+    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
     _bfloat16_safe = True
     _nvfp4_storage_supported = True
 

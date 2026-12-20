@@ -173,13 +173,13 @@ def _validate_new_weight_storage(
     api = changes._weight_storage_api or 1
     if choice == previous_choice:
         ltx_transition = (
-            choice == "nvfp4"
+            choice in {"fp8_scaled", "int8", "nvfp4"}
             and (record.base is BaseModelType.LTX2 or previous_loader[0] is BaseModelType.LTX2)
             and (record.base, record.type, record.format) != previous_loader
         )
         if not ltx_transition:
             return
-        # Check carried NVFP4 against the new loader even when the editing client cannot select it.
+        # Check carried converted storage against the new loader even when the editing client cannot select it.
         api = 2
 
     from invokeai.backend.model_manager.load.fp8_capability import (

@@ -31,6 +31,7 @@ def write_quantized_checkpoint(
     reserve: HostMemoryReserver,
     select: Callable[[dict[str, str]], Mapping[str, str]] | None,
     convert: Callable[[dict[str, Any]], dict[str, Any]] | None,
+    output_key_map: Mapping[str, str] | None = None,
     check_cancelled: Callable[[], None],
     report_progress: Callable[[float], None],
 ) -> None:
@@ -97,7 +98,10 @@ def write_quantized_checkpoint(
             metadata[QUANT_METADATA_KEY] = json.dumps(
                 {
                     "layers": {
-                        path: {"format": "float8_e4m3fn", INVOKEAI_GENERATED_FP8_HINT: True}
+                        _map_output_layer_path(path, output_key_map): {
+                            "format": "float8_e4m3fn",
+                            INVOKEAI_GENERATED_FP8_HINT: True,
+                        }
                         for path in sorted(dense.generated_fp8)
                     }
                 },
@@ -112,6 +116,9 @@ def write_quantized_checkpoint(
                 raise ValueError("No NVFP4 weights could be encoded safely for this checkpoint.")
             _attach_nvfp4_payloads(state_dict, dense.nvfp4_payloads)
 
+        if output_key_map is not None:
+            state_dict = _map_output_keys(state_dict, output_key_map)
+
         check_cancelled()
         report_progress(0.9)
         from safetensors.torch import save_file
@@ -122,6 +129,37 @@ def write_quantized_checkpoint(
     except BaseException:
         staging_path.unlink(missing_ok=True)
         raise
+
+
+def _map_output_layer_path(path: str, output_key_map: Mapping[str, str] | None) -> str:
+    if output_key_map is None:
+        return path
+    raw_weight = output_key_map.get(f"{path}.weight")
+    if raw_weight is None or not raw_weight.endswith(".weight"):
+        raise ValueError(f"Cannot map generated quantized layer '{path}' to its output checkpoint key.")
+    return raw_weight.removesuffix(".weight")
+
+
+def _map_output_keys(
+    state_dict: Mapping[str, torch.Tensor], output_key_map: Mapping[str, str]
+) -> dict[str, torch.Tensor]:
+    suffixes = (".weight_scale", ".weight_scale_2", ".comfy_quant")
+    mapped: dict[str, torch.Tensor] = {}
+    for key, tensor in state_dict.items():
+        output_key = output_key_map.get(key)
+        if output_key is None:
+            for suffix in suffixes:
+                if key.endswith(suffix):
+                    raw_weight = output_key_map.get(f"{key[: -len(suffix)]}.weight")
+                    if raw_weight is not None and raw_weight.endswith(".weight"):
+                        output_key = f"{raw_weight.removesuffix('.weight')}{suffix}"
+                    break
+        if output_key is None:
+            raise ValueError(f"Cannot map quantized checkpoint key '{key}' to its output key.")
+        if output_key in mapped:
+            raise ValueError(f"Quantized checkpoint key mapping collides at '{output_key}'.")
+        mapped[output_key] = tensor
+    return mapped
 
 
 def _attach_nvfp4_payloads(state_dict: dict[str, torch.Tensor], payloads: Mapping[str, NVFP4Payload]) -> None:

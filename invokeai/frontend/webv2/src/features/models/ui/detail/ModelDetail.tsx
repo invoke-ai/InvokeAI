@@ -20,6 +20,7 @@ import {
 } from '@features/models/core/taxonomy';
 import { supportsWorkingMemoryCalibration } from '@features/models/core/workingMemory';
 import { getQuantizedCopyOptions, saveQuantizedCopy } from '@features/models/data/api';
+import { isLtx25TransformerModel } from '@features/models/data/fp8StorageSupportStore';
 import { addInstallJob } from '@features/models/data/installsStore';
 import { useModelsSelector, type ModelsSnapshot } from '@features/models/data/modelsStore';
 import {
@@ -74,12 +75,15 @@ type CpuOnlyModel = Pick<ModelConfig, 'cpu_only' | 'key' | 'name' | 'type'>;
 type ModelIdentityModel = Pick<
   ModelConfig,
   | 'base'
+  | 'components'
+  | 'components_only'
   | 'cond_in_channels'
   | 'config_path'
   | 'cover_image'
   | 'description'
   | 'file_size'
   | 'format'
+  | 'generation'
   | 'hash'
   | 'image_encoder_model_id'
   | 'key'
@@ -127,12 +131,15 @@ const selectModelIdentity = (snapshot: ModelsSnapshot, modelKey: string): ModelI
   return model
     ? {
         base: model.base,
+        components: model.components,
+        components_only: model.components_only,
         cond_in_channels: model.cond_in_channels,
         config_path: model.config_path,
         cover_image: model.cover_image,
         description: model.description,
         file_size: model.file_size,
         format: model.format,
+        generation: model.generation,
         hash: model.hash,
         image_encoder_model_id: model.image_encoder_model_id,
         key: model.key,
@@ -423,8 +430,8 @@ const ModelDetailActions = ({
     canManageModels &&
     !isMissing &&
     model.type === 'main' &&
-    model.format === 'checkpoint' &&
-    (model.base === 'krea-2' || model.base === 'z-image');
+    ((model.format === 'checkpoint' && (model.base === 'krea-2' || model.base === 'z-image')) ||
+      isLtx25TransformerModel(model));
 
   const invalidateCopyOptions = useCallback(() => {
     optionsRequestGenerationRef.current += 1;

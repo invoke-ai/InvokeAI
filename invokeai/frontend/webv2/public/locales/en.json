@@ -1674,7 +1674,7 @@
     "installWeightStorageTooltip": "These choices are checked against the identified model during install. They work only when that model’s loader advertises the choice.",
     "weightStorageNoOverride": "No override",
     "weightStorageHelp": "Default keeps the model’s published format. Dense expands supported quantized weights once at load and can use much more memory. FP8 stores weights with a scale and can change results, especially with FP8 compute enabled. INT8 and NVFP4 are available only on supported models.",
-    "ltx2WeightStorageHelp": "NVFP4 converts BF16 transformer weights to 4 bits when the model loads. Already quantized weights keep their original format. The source file stays unchanged.",
+    "ltx2WeightStorageHelp": "Scaled FP8, INT8, and NVFP4 convert BF16 transformer weights when the model loads. Already quantized weights keep their original format. The source file stays unchanged.",
     "weightStorageUnavailable": "This saved choice is not available for this model. Choose a supported format or reset the selection.",
     "resetWeightStorage": "Reset selection",
     "weightStorageOption": {

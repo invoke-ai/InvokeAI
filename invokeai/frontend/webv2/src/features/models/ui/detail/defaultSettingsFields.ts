@@ -246,7 +246,9 @@ export const getFieldsForModel = (
 ): FieldSpec[] => {
   const selected = selectedWeightStorage(model);
   const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
-  const hasModernStorage = weightStorageOptions?.includes('dense') || weightStorageOptions?.includes('nvfp4');
+  const hasModernStorage = weightStorageOptions?.some((option) =>
+    ['dense', 'fp8_scaled', 'int8', 'nvfp4'].includes(option)
+  );
   const showWeightStorage = hasModernStorage || (hasSavedSelector && selected !== 'fp8');
 
   if (model.type === 'main') {

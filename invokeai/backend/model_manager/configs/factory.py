@@ -255,7 +255,11 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     variant_type_adapter,
 )
-from invokeai.backend.quantization.fp8_scaled import header_is_mxfp8
+from invokeai.backend.quantization.fp8_scaled import (
+    INVOKEAI_GENERATED_FP8_HINT,
+    header_is_mxfp8,
+    parse_quantization_metadata,
+)
 from invokeai.backend.quantization.gguf.loaders import COMFY_QUANT_KEY_PREFIX, parse_gguf_convrot_markers
 
 logger = logging.getLogger(__name__)
@@ -271,7 +275,9 @@ _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
 
-def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True) -> bool:
+def _denoiser_stores_float8_weights(
+    mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True, skip_generated_fp8_default: bool = False
+) -> bool:
     """Whether the denoiser's weights are stored in a float8 the storage cast can reproduce, judged by the safetensors
     headers and never by a file name.
 
@@ -306,6 +312,7 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = 
         ]
 
     stores_float8 = False
+    stores_invoke_scaled_fp8 = False
     denoiser_header: dict[str, Any] = {}
     for path in candidates:
         if path.suffix != ".safetensors":
@@ -317,12 +324,17 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk, *, mxfp8_is_lossy: bool = 
             continue
         denoiser = {key: info for key, info in header.items() if not key.startswith(_BUNDLED_COMPONENT_KEY_PREFIXES)}
         denoiser_header.update(denoiser)
+        if skip_generated_fp8_default:
+            stores_invoke_scaled_fp8 = stores_invoke_scaled_fp8 or any(
+                isinstance(hint, dict) and hint.get(INVOKEAI_GENERATED_FP8_HINT) is True
+                for hint in parse_quantization_metadata(mod.metadata(path)).values()
+            )
         stores_float8 = stores_float8 or any(
             isinstance(info, dict) and info.get("dtype") in _FP8_SAFETENSORS_DTYPES
             for key, info in denoiser.items()
             if not key.endswith("_scale")
         )
-    return stores_float8 and not (mxfp8_is_lossy and header_is_mxfp8(denoiser_header))
+    return stores_float8 and not stores_invoke_scaled_fp8 and not (mxfp8_is_lossy and header_is_mxfp8(denoiser_header))
 
 
 def _identified_default_settings(
@@ -403,6 +415,9 @@ def _identified_default_settings(
             # layer out of the cast.
             mod,
             mxfp8_is_lossy=config.base != BaseModelType.Wan,
+            skip_generated_fp8_default=(
+                config.base is BaseModelType.LTX2 and getattr(config, "generation", None) == "2.5"
+            ),
         )
     ):
         logger.info(f"{mod.name}: denoiser weights are stored in float8, enabling FP8 Storage by default")

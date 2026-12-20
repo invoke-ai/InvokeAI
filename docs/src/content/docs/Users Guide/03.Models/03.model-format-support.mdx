@@ -76,8 +76,7 @@ reader's error; if the file is incomplete or corrupt, download it again.
   for `Q4_CR` files of ComfyUI-GGUF's retired W4A16 kind.
 - **SD 3 GGUF** covers city96's transformer-only builds and stable-diffusion.cpp's conversions, whose bundled VAE is
   not used.
-- For **LTX-2.5**, the NVFP4 column covers published checkpoints. [NVFP4 storage](/configuration/optimization/fp8-storage/)
-  also works at load time with a BF16 Dev or Distilled transformer in a single `.safetensors` file or an official-layout folder.
+- For **LTX-2.5**, the NVFP4 column covers published checkpoints. [Weight Storage](/configuration/optimization/fp8-storage/) converts eligible BF16 transformer layers in Dev and Distilled to FP8 (scaled), INT8 or NVFP4 at load. Save quantized copy saves an independent single-file transformer and preserves the variant. These conversions do not apply to component-only folders or GGUF files, and they do not enable arbitrary third-party FP8 checkpoints.
 - LTX-2.0/2.3 files, GGUF builds included, fail to install with a message. Wan 2.1, Wan Animate, S2V, Fun-Control
   and VACE single files and GGUFs are not recognized as Wan 2.2 and install as unknown models; a Wan 2.1 Diffusers
   folder is not detected and is not supported either.

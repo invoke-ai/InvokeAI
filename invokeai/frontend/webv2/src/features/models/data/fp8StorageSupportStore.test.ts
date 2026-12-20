@@ -48,11 +48,12 @@ describe('fp8 storage support store', () => {
     expect(store.isFp8StorageSupported(snapshot, model('flux', 'controlnet', 'checkpoint'))).toBe(false);
   });
 
-  it('limits advertised LTX-2 NVFP4 to 2.5 transformers without removing legacy FP8', async () => {
-    const options = ['default', 'fp8', 'nvfp4'];
+  it('limits new LTX-2 conversions to 2.5 transformers without removing legacy FP8', async () => {
+    const options = ['default', 'fp8', 'fp8_scaled', 'int8', 'nvfp4'];
     api.getFp8StorageSupport.mockResolvedValue([
       row('ltx-2', 'main', 'checkpoint', true, options),
       row('ltx-2', 'main', 'diffusers', true, options),
+      row('ltx-2', 'main', 'gguf_quantized', true, options),
     ]);
     const store = await import('./fp8StorageSupportStore');
 
@@ -70,6 +71,10 @@ describe('fp8 storage support store', () => {
     ]) {
       expect(store.getWeightStorageOptions(snapshot, unsupported)).toEqual(['default', 'fp8']);
     }
+    expect(store.getWeightStorageOptions(snapshot, { ...checkpoint, format: 'gguf_quantized' })).toEqual([
+      'default',
+      'fp8',
+    ]);
   });
 
   it('resolves a wildcard row the way the backend resolves a wildcard loader', async () => {

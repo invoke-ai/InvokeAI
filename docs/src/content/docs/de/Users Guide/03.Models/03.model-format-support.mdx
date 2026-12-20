@@ -77,7 +77,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   wie für `Q4_CR`-Dateien der eingestellten W4A16-Art von ComfyUI-GGUF.
 - **SD 3 GGUF** umfasst die reinen Transformer-Builds von city96 und die Konvertierungen von stable-diffusion.cpp, deren mitgeliefertes VAE
   nicht verwendet wird.
-- Bei **LTX-2.5** steht die NVFP4-Spalte für veröffentlichte Checkpoints. [NVFP4-Speicherung](/configuration/optimization/fp8-storage/) ist beim Laden auch für den BF16-Transformer von Dev oder Distilled als einzelne `.safetensors`-Datei oder in einem Modellordner mit offizieller Struktur möglich.
+- Bei **LTX-2.5** steht die NVFP4-Spalte für veröffentlichte Checkpoints. [Weight Storage](/configuration/optimization/fp8-storage/) konvertiert geeignete BF16-Transformerschichten der Dev- und Distilled-Modelle beim Laden in FP8 (scaled), INT8 oder NVFP4. Save quantized copy speichert einen unabhängigen Transformer als Einzeldatei und behält die Variante bei. Diese Konvertierungen gelten nicht für Ordner nur mit Komponenten oder GGUF-Dateien und unterstützen keine beliebigen FP8-Checkpoints von Drittanbietern.
 - LTX-2.0/2.3-Dateien, GGUF-Builds eingeschlossen, lassen sich nicht installieren und melden dies. Einzeldateien und GGUFs von Wan 2.1, Wan Animate, S2V, Fun-Control
   und VACE werden nicht als Wan 2.2 erkannt und als unbekannte Modelle installiert; ein Wan-2.1-Diffusers-Ordner
   wird nicht erkannt und ebenfalls nicht unterstützt.

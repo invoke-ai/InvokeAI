@@ -16,15 +16,7 @@ Model Manager का प्रति-model **Weight Storage** विकल्प
 | **INT8** | Loader समर्थन होने पर योग्य dense linears के लिए rotated INT8 storage इस्तेमाल करता है। |
 | **NVFP4** | Loader समर्थन होने पर योग्य dense linears के लिए packed NVFP4 storage इस्तेमाल करता है। |
 
-**NVFP4 storage।** पहले लोड के समय NVFP4 conversion आज़माकर memory use और output quality जाँचें। Model memory में
-रहने तक बार-बार generation में loaded weights reuse होते हैं।
-
-Compatible प्रकाशित NVFP4 file को **Default** के साथ चुनने पर fresh load में फिर से packing नहीं करनी पड़ती। योग्य Krea-2
-और Z-Image models में [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) से reuse करने योग्य NVFP4 file
-बनती है। जगह हो तो quality comparison या fallback के लिए BF16 original रखें। Storage और native compute स्वतंत्र हैं।
-Inference speed या quality की निश्चित गारंटी नहीं है।
-
-पहले से मौजूद **FP8 (legacy)** चयन पुराने unscaled FP8 cast और उसके exclusions को बनाए रखते हैं। उन्हें अपने-आप scaled FP8 में convert नहीं किया जाता। Scaled storage चुनने के लिए FP8 को स्पष्ट रूप से चुनें। प्रकाशित FP8 checkpoint पर Default प्रकाशित weights रखता है, जबकि Dense load के समय उन्हें decode करता है। Storage विकल्प disk पर checkpoint नहीं बदलता। Compute switches storage चयन नहीं बदलते।
+**BF16 models के लिए Weight storage।** LTX-2.5 Dev और Distilled में memory use और output quality जाँचने के लिए load पर योग्य BF16 transformer layers का conversion आज़माएँ। Krea-2, Z-Image और LTX-2.5 के योग्य models के लिए [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) FP8 (scaled), INT8 या NVFP4 में reuse योग्य file बनाता है। LTX-2.5 में यह स्वतंत्र single-file transformer सेव करता है और Dev या Distilled variant बनाए रखता है। Components सेव नहीं होते। बार-बार उपयोग के लिए compatible saved file चुनें और **Weight Storage** को **Default** पर रखें। Storage native compute से अलग है। **FP8 (legacy)** केवल load विकल्प है और quantized copy के रूप में सेव नहीं किया जा सकता।
 
 ## File format के अनुसार
 
@@ -47,7 +39,7 @@ FP8 Compute और Storage अलग विकल्प हैं। FP8 Compute
 
 ## उपलब्धता और संगतता
 
-विकल्प तभी दिखते हैं जब loader conversion सुरक्षित रूप से कर सके। Dense तभी उपलब्ध है जब सभी संबंधित quantized weights सुरक्षित रूप से decode हो सकें। असमर्थित चयन पर कारण सहित त्रुटि मिलती है और model आंशिक रूप से नहीं बदलता। Krea-2 और Z-Image की single files लोड करते समय NVFP4 conversion मुख्य transformer पर लागू होता है। [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev और Distilled में यह सिर्फ़ `.safetensors` transformer की योग्य BF16 layers पर लागू होता है। आप इस फ़ाइल को अलग से या आधिकारिक संरचना वाले model फ़ोल्डर में इंस्टॉल कर सकते हैं। Text encoder और बाकी components की अपनी settings बनी रहती हैं। प्रकाशित INT8 और NVFP4 builds के मूल weights बरकरार रहते हैं।
+विकल्प तभी दिखते हैं जब loader conversion सुरक्षित रूप से कर सके। Dense तभी उपलब्ध है जब सभी संबंधित quantized weights सुरक्षित रूप से decode हो सकें। असमर्थित चयन पर कारण सहित त्रुटि मिलती है और model आंशिक रूप से नहीं बदलता। Krea-2 और Z-Image की single files लोड करते समय NVFP4 conversion मुख्य transformer पर लागू होता है। [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev और Distilled में conversion single `.safetensors` file या transformer वाले आधिकारिक संरचना के folder में योग्य BF16 transformer layers पर लागू होता है। Save quantized copy स्वतंत्र single-file transformer सेव करता है और variant बनाए रखता है। ये conversions component-only folders या GGUF files पर लागू नहीं होते। Text encoder और बाकी components की अपनी settings बनी रहती हैं। प्रकाशित INT8 और NVFP4 builds के मूल weights बरकरार रहते हैं। Native compute switches अलग हैं और default रूप से बंद हैं.
 
 FP8 और NVFP4 activation scales पूरी logical input पर निर्भर हो सकती हैं। Batch के अन्य samples बदलने पर अपरिवर्तित sample का परिणाम भी बदल सकता है। INT8 activation को प्रति token scale करता है। LoRAs compute precision में लागू होते हैं और packed weights का हिस्सा नहीं हैं।
 

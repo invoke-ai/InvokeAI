@@ -161,7 +161,7 @@ Keys server पर सहेजी जाती हैं और उस provider
 
 ### Quantized copy सेव करें
 
-प्रशासक किसी योग्य Krea-2 या Z-Image single-file safetensors checkpoint के विवरण मेनू से **Save quantized copy** चुन सकते हैं। **FP8**, **INT8** या **NVFP4** चुनें और नए model का नाम दर्ज करें। उपलब्ध formats checkpoint के समर्थित dense weights पर निर्भर करते हैं। Mixed या पहले से quantized checkpoints convert नहीं होते।
+प्रशासक योग्य Krea-2 या Z-Image single-file safetensors checkpoints के विवरण मेनू से **Save quantized copy** चुन सकते हैं। LTX-2.5 Dev और Distilled के लिए यह सुविधा single `.safetensors` फ़ाइल या आधिकारिक संरचना वाले model folder के BF16 transformer पर भी लागू होती है। **FP8 (scaled)**, **INT8** या **NVFP4** चुनें और नए model का नाम दर्ज करें। उपलब्ध formats model और उसके dense weights पर निर्भर करते हैं। नया transformer स्वतंत्र single-file रहता है और Dev या Distilled variant बनाए रखता है। Components सेव नहीं होते। Mixed या पहले से quantized checkpoints convert नहीं होते।
 
 Invoke मूल checkpoint पढ़ता है और अलग safetensors copy लिखता है। Source file, model record, model defaults और load preferences अपरिवर्तित रहते हैं। Copy अपना चुना हुआ weight format सहेजती है, इसलिए लोड करते समय conversion दोबारा नहीं होता। यह format global compute switches से स्वतंत्र है और load-time storage choice नहीं बदलता।
 

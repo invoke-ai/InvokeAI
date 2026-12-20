@@ -16,15 +16,7 @@ La opción **Weight Storage** por modelo del Model Manager controla la represent
 | **INT8** | Usa almacenamiento INT8 rotado en las capas lineales densas aptas cuando el cargador lo admite. |
 | **NVFP4** | Usa almacenamiento NVFP4 empaquetado en las capas lineales densas aptas cuando el cargador lo admite. |
 
-**Almacenamiento NVFP4.** Prueba primero la conversión NVFP4 al cargar para comprobar el uso de memoria y la calidad de salida.
-Las generaciones repetidas reutilizan los pesos cargados mientras el modelo permanece en memoria.
-
-Un archivo NVFP4 publicado compatible con **Default** evita volver a empaquetar tras una carga en frío. En modelos Krea-2 y
-Z-Image compatibles, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo NVFP4
-reutilizable. Conserva el original BF16 para comparar la calidad o como alternativa si tienes espacio. El almacenamiento es
-independiente del cómputo nativo. No se garantiza una velocidad de inferencia ni una calidad concretas.
-
-Los registros existentes etiquetados **FP8 (legacy)** conservan la conversión FP8 anterior sin escala y sus exclusiones. No se convierten automáticamente a FP8 escalado. Elige FP8 expresamente para cambiar al almacenamiento escalado. En un checkpoint FP8 publicado, Default conserva los pesos publicados y Dense los decodifica al cargar. El almacenamiento no modifica el archivo original. Los ajustes de cómputo no cambian la elección de almacenamiento.
+**Weight storage para modelos BF16.** En LTX-2.5 Dev y Distilled, prueba primero la conversión de capas BF16 aptas al cargar para comprobar el uso de memoria y la calidad de salida. Para modelos compatibles de Krea-2, Z-Image y LTX-2.5, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo reutilizable en FP8 (scaled), INT8 o NVFP4. En LTX-2.5 guarda un transformer independiente de archivo individual que conserva Dev o Distilled. No se guardan componentes. Para usos repetidos, elige un archivo compatible ya guardado y deja **Weight Storage** en **Default**. El almacenamiento es independiente del cálculo nativo. **FP8 (legacy)** es solo una opción de carga y no se puede guardar como copia cuantizada.
 
 ## Según el formato del archivo
 
@@ -47,7 +39,7 @@ FP8 Compute y Storage son opciones independientes. Activar FP8 Compute no convie
 
 ## Cobertura y compatibilidad
 
-Las opciones aparecen solo cuando el cargador puede realizar la conversión de forma segura. Dense está disponible si todos los pesos cuantizados pertinentes se pueden decodificar. Una solicitud no compatible falla con una explicación, sin modificar parcialmente el modelo. Al cargar archivos individuales de Krea-2 y Z-Image, la conversión a NVFP4 se aplica al transformer principal. En [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev y Distilled, solo se aplica a las capas BF16 aptas del transformer en un archivo `.safetensors` instalado por separado o en una carpeta con la estructura oficial. El codificador de texto y los demás componentes conservan sus propios ajustes. Las versiones publicadas en INT8 y NVFP4 mantienen sus pesos originales.
+Las opciones aparecen solo cuando el cargador puede realizar la conversión de forma segura. Dense está disponible si todos los pesos cuantizados pertinentes se pueden decodificar. Una solicitud no compatible falla con una explicación, sin modificar parcialmente el modelo. Al cargar archivos individuales de Krea-2 y Z-Image, la conversión a NVFP4 se aplica al transformer principal. En [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev y Distilled, la conversión se aplica a capas BF16 aptas del transformer en un archivo `.safetensors` individual o en una carpeta con la estructura oficial que contenga un transformer. Save quantized copy guarda un transformer independiente de archivo individual y conserva la variante. Estas conversiones no se aplican a carpetas que solo contienen componentes ni a archivos GGUF. El codificador de texto y los demás componentes conservan sus propios ajustes. Las versiones publicadas en INT8 y NVFP4 mantienen sus pesos originales. Los interruptores de cálculo nativo son independientes y están desactivados de forma predeterminada.
 
 Las escalas de activación FP8 y NVFP4 pueden depender de toda la entrada lógica. Cambiar otras muestras del lote puede cambiar el resultado de una muestra que no haya cambiado. INT8 escala las activaciones por token. Las LoRA se aplican con la precisión de cómputo y no forman parte de los pesos empaquetados.
 

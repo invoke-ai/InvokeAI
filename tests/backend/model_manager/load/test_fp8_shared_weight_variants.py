@@ -79,28 +79,61 @@ def test_nvfp4_opt_in_does_not_affect_the_diffusers_loader(monkeypatch, tmp_path
         loader._ram_cache.shutdown()
 
 
-def test_ltx2_nvfp4_changes_only_the_transformer_cache_key(monkeypatch, tmp_path):
-    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: pytest.fail("irrelevant FP8 probe"))
+def test_ltx25_storage_choices_have_capability_and_dtype_specific_transformer_keys(monkeypatch, tmp_path):
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda *_: pytest.fail("native matmul probe used"))
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32))
     store = SharedCpuWeightsStore()
     loader = _loader(LTX2FolderModel, store, RamBudget(10**9, store), "cpu", tmp_path)
     original = Main_Diffusers_LTX2_Config.model_construct(
         key="ltx", name="ltx", generation="2.5", components={"transformer": "main.safetensors"}
     )
-    packed = original.model_copy(
-        update={"default_settings": MainModelDefaultSettings(weight_storage="nvfp4", fp8_storage=True)}
-    )
     try:
         transformer = SubModelType.Transformer
-        assert loader._get_cache_key(packed, transformer) != loader._get_cache_key(original, transformer)
+        default_key = loader._get_cache_key(original, transformer)
+        for storage in ("fp8", "fp8_scaled", "int8", "nvfp4"):
+            packed = original.model_copy(
+                update={"default_settings": MainModelDefaultSettings(weight_storage=storage, fp8_storage=True)}
+            )
+            assert loader._get_cache_key(packed, transformer) != default_key
+            assert loader._decision(packed, transformer).weight_storage == storage
         for component in (SubModelType.VAE, SubModelType.Connectors, SubModelType.LatentUpsampler):
+            packed = original.model_copy(
+                update={"default_settings": MainModelDefaultSettings(weight_storage="nvfp4", fp8_storage=True)}
+            )
             assert loader._get_cache_key(packed, component) == loader._get_cache_key(original, component)
             assert not loader._decision(packed, component).nvfp4_storage
-        for unsupported in ("dense", "int8", "fp8_scaled"):
+        for unsupported in ("dense",):
             bad = original.model_copy(update={"default_settings": MainModelDefaultSettings(weight_storage=unsupported)})
             with pytest.raises(ValueError, match=unsupported):
                 loader._get_cache_key(bad, transformer)
     finally:
         loader._ram_cache.shutdown()
+
+
+def test_ltx2_transformer_cache_key_separates_fp8_storage_capability_and_compute_dtype(monkeypatch, tmp_path):
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda device, *_: device.index == 0)
+    monkeypatch.setattr(
+        TorchDevice,
+        "choose_bfloat16_safe_dtype",
+        staticmethod(lambda device: torch.float16 if device.index == 0 else torch.float32),
+    )
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(10**9, store)
+    capable = _loader(LTX2FolderModel, store, budget, "cuda:0", tmp_path)
+    incapable = _loader(LTX2FolderModel, store, budget, "cuda:1", tmp_path)
+    config = Main_Diffusers_LTX2_Config.model_construct(
+        key="ltx", name="ltx", generation="2.5", components={"transformer": "main.safetensors"}
+    )
+    try:
+        capable_key = capable._get_cache_key(config, SubModelType.Transformer)
+        incapable_key = incapable._get_cache_key(config, SubModelType.Transformer)
+        assert capable_key != incapable_key
+        assert capable._decision(config, SubModelType.Transformer).dtype is torch.float16
+        assert incapable._decision(config, SubModelType.Transformer).dtype is torch.float32
+    finally:
+        capable._ram_cache.shutdown()
+        incapable._ram_cache.shutdown()
 
 
 def test_cpu_only_does_not_change_transformer_storage_device(monkeypatch, tmp_path):

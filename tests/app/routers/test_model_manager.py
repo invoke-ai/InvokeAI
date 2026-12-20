@@ -734,6 +734,13 @@ def test_weight_storage_api_query_is_bounded_and_capabilities_follow_dialect(
     phase2_row = next(row for row in phase2.json() if (row["base"], row["type"], row["format"]) == key)
     assert phase1_row["weight_storage"] == ["default", "fp8", "int8", "nvfp4"]
     assert phase2_row["weight_storage"] == ["default", "dense", "fp8_scaled", "int8", "nvfp4"]
+    ltx_checkpoint = (BaseModelType.LTX2.value, ModelType.Main.value, ModelFormat.Checkpoint.value)
+    ltx_folder = (BaseModelType.LTX2.value, ModelType.Main.value, ModelFormat.Diffusers.value)
+    for key in (ltx_checkpoint, ltx_folder):
+        row = next(row for row in phase2.json() if (row["base"], row["type"], row["format"]) == key)
+        assert row["weight_storage"] == ["default", "fp8", "fp8_scaled", "int8", "nvfp4"]
+        old_api_row = next(row for row in phase1.json() if (row["base"], row["type"], row["format"]) == key)
+        assert old_api_row["weight_storage"] == ["default", "fp8"]
 
 
 def test_api2_rejects_storage_choices_unavailable_for_the_model(client: TestClient, model_record_routes: Any) -> None:
@@ -770,6 +777,7 @@ def test_api2_rejects_storage_choices_unavailable_for_the_model(client: TestClie
     assert "Supported choices" in install.json()["detail"]
 
 
+@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
 @pytest.mark.parametrize(
     "generation,components_only,components,eligible",
     [
@@ -786,6 +794,7 @@ def test_ltx2_folder_nvfp4_update_requires_a_2_5_transformer(
     components_only: bool,
     components: dict[str, str],
     eligible: bool,
+    storage: str,
 ) -> None:
     from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
     from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Config
@@ -807,28 +816,33 @@ def test_ltx2_folder_nvfp4_update_requires_a_2_5_transformer(
     store = model_record_routes.store
     store.add_model(record)
     url = f"/api/v2/models/i/{record.key}?weight_storage_api=2"
-    response = client.patch(url, json={"default_settings": {"weight_storage": "nvfp4"}})
+    old_api_response = client.patch(
+        f"/api/v2/models/i/{record.key}?weight_storage_api=1", json={"default_settings": {"weight_storage": storage}}
+    )
+    assert old_api_response.status_code == 409
+    assert store.get_model(record.key).default_settings == record.default_settings
+    response = client.patch(url, json={"default_settings": {"weight_storage": storage}})
     if eligible:
         assert response.status_code == 200
-        assert response.json()["default_settings"]["weight_storage"] == "nvfp4"
+        assert response.json()["default_settings"]["weight_storage"] == storage
         incompatible = client.patch(url, json={"format": ModelFormat.GGUFQuantized.value})
         assert incompatible.status_code == 409
-        assert "Weight storage choice 'nvfp4' is unavailable" in incompatible.json()["detail"]
+        assert f"Weight storage choice '{storage}' is unavailable" in incompatible.json()["detail"]
         assert store.get_model(record.key).format is ModelFormat.Diffusers
         compatible = client.patch(f"/api/v2/models/i/{record.key}", json={"format": ModelFormat.Checkpoint.value})
         assert compatible.status_code == 200
         assert "weight_storage" not in compatible.json()["default_settings"]
-        assert store.get_model(record.key).default_settings == MainModelDefaultSettings(weight_storage="nvfp4")
+        assert store.get_model(record.key).default_settings == MainModelDefaultSettings(weight_storage=storage)
         changed_base = client.patch(f"/api/v2/models/i/{record.key}", json={"base": "flux", "variant": "dev"})
         assert changed_base.status_code == 409
-        assert "Weight storage choice 'nvfp4' is unavailable" in changed_base.json()["detail"]
+        assert f"Weight storage choice '{storage}' is unavailable" in changed_base.json()["detail"]
         unchanged = store.get_model(record.key)
         assert unchanged.base is record.base
         assert unchanged.format is ModelFormat.Checkpoint
-        assert unchanged.default_settings == MainModelDefaultSettings(weight_storage="nvfp4")
+        assert unchanged.default_settings == MainModelDefaultSettings(weight_storage=storage)
     else:
         assert response.status_code == 409
-        assert "Weight storage choice 'nvfp4' is unavailable" in response.json()["detail"]
+        assert f"Weight storage choice '{storage}' is unavailable" in response.json()["detail"]
         assert store.get_model(record.key).default_settings == record.default_settings
 
 
@@ -969,10 +983,12 @@ def test_install_probe_preserves_legacy_fp8_and_explicit_reset(
         assert installed.default_settings.fp8_storage is None
 
 
-def test_ltx_nvfp4_install_requires_api2_after_identification(
+@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+def test_ltx_conversion_install_requires_api2_after_identification(
     client: TestClient,
     model_record_routes: Any,
     tmp_path: Path,
+    storage: str,
 ) -> None:
     from safetensors.torch import save_file
 
@@ -989,23 +1005,27 @@ def test_ltx_nvfp4_install_requires_api2_after_identification(
     installer = model_record_routes.install
     store = model_record_routes.store
     original_model_count = len(store.all_models())
-    request = {"default_settings": {"weight_storage": "nvfp4"}}
+    request = {"default_settings": {"weight_storage": storage}}
 
-    legacy_path = write_checkpoint("ltx-2.5-22b-unversioned.safetensors")
+    legacy_path = write_checkpoint(f"ltx-2.5-22b-unversioned-{storage}.safetensors")
     legacy = client.post(
         "/api/v2/models/install",
         params={"source": legacy_path.as_posix(), "inplace": "true"},
         json=request,
     )
-    assert legacy.status_code == 201
-    legacy_job = installer.get_job_by_id(legacy.json()["id"])
-    installer.wait_for_job(legacy_job, timeout=10)
-    assert legacy_job.errored
-    assert "require weight_storage_api=2" in (legacy_job.error or "")
+    if storage == "fp8_scaled":
+        assert legacy.status_code == 409
+        assert "requires weight_storage_api=2" in legacy.json()["detail"]
+    else:
+        assert legacy.status_code == 201
+        legacy_job = installer.get_job_by_id(legacy.json()["id"])
+        installer.wait_for_job(legacy_job, timeout=10)
+        assert legacy_job.errored
+        assert "require weight_storage_api=2" in (legacy_job.error or "")
     assert legacy_path.is_file()
     assert len(store.all_models()) == original_model_count
 
-    modern_path = write_checkpoint("ltx-2.5-22b-api2.safetensors")
+    modern_path = write_checkpoint(f"ltx-2.5-22b-api2-{storage}.safetensors")
     modern = client.post(
         "/api/v2/models/install",
         params={"source": modern_path.as_posix(), "inplace": "true", "weight_storage_api": "2"},
@@ -1019,7 +1039,7 @@ def test_ltx_nvfp4_install_requires_api2_after_identification(
     assert modern_job.config_out.base is BaseModelType.LTX2
     stored = store.get_model(modern_job.config_out.key)
     assert stored.default_settings is not None
-    assert stored.default_settings.weight_storage == "nvfp4"
+    assert stored.default_settings.weight_storage == storage
     assert stored.default_settings.fp8_storage is None
 
 

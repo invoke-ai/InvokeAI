@@ -432,8 +432,9 @@ class ModelLoader(ModelLoaderBase):
         and compute dtype before reading the file, so only devices that build the same weights share a copy.
         """
         decision = self._decision(config, submodel_type)
-        migrated_checkpoint = submodel_type == SubModelType.Transformer and "dense" in weight_storage_options(
-            config.base, config.type, config.format
+        migrated_checkpoint = submodel_type == SubModelType.Transformer and (
+            "dense" in weight_storage_options(config.base, config.type, config.format)
+            or (self._nvfp4_storage_supported and submodel_type in self._fp8_checkpoint_submodels)
         )
         if migrated_checkpoint:
             capability = (
@@ -493,11 +494,12 @@ class ModelLoader(ModelLoaderBase):
         weight_storage = resolve_weight_storage(getattr(config, "default_settings", None))
         migrated_checkpoint = False
         nvfp4_storage = False
-        # LTX-2 can convert dense weights but does not support published FP8 checkpoints.
-        conversion_requested = self._nvfp4_storage_supported and weight_storage not in ("default", "fp8")
+        transformer_conversion = submodel_type == SubModelType.Transformer and self._nvfp4_storage_supported
+        # LTX-2 converts dense 2.5 transformer weights and preserves its generated scaled-FP8 files.
+        conversion_requested = transformer_conversion and weight_storage not in ("default", "fp8")
         if submodel_type == SubModelType.Transformer and (checkpoint or conversion_requested):
             available_storage = weight_storage_options_for_config(config)
-            migrated_checkpoint = checkpoint and "dense" in available_storage
+            migrated_checkpoint = checkpoint and ("dense" in available_storage or self._nvfp4_storage_supported)
             if (weight_storage == "dense" or conversion_requested) and weight_storage not in available_storage:
                 choices = ", ".join(available_storage)
                 raise ValueError(
@@ -511,7 +513,13 @@ class ModelLoader(ModelLoaderBase):
         )
         # Migrated checkpoint retention follows device storage support, independently of the
         # optional native FP8 matmul. Dense explicitly decodes and needs neither FP8 probe.
-        compute = checkpoint and not nvfp4_storage and not migrated_checkpoint and should_keep_fp8_weights(device)
+        compute = (
+            checkpoint
+            and not nvfp4_storage
+            and not int8_storage
+            and not migrated_checkpoint
+            and should_keep_fp8_weights(device)
+        )
         # Do not initialize accelerator runtimes for unrelated components. A failed probe gives this
         # load a conservative full-width key; a later load may retry and keep a separate copy until eviction.
         storage_requested = (

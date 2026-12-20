@@ -18,18 +18,14 @@ model loads. It is independent of global compute switches, which choose how elig
 | **INT8** | Use rotated INT8 storage for eligible dense linears where the loader supports it. |
 | **NVFP4** | Use packed NVFP4 storage for eligible dense linears where the loader supports it. |
 
-**NVFP4 storage.** Try NVFP4 conversion on load first to check memory use and output quality. Repeated generations reuse the
-loaded weights while the model stays in memory.
+**Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality. Repeated generations reuse loaded weights while the model stays in memory.
 
-For regular use, choose a compatible NVFP4 file and leave **Weight Storage** on **Default**. This skips conversion each time InvokeAI reloads the model from disk. For eligible
-Krea-2 and Z-Image models, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) creates a reusable NVFP4
-file. Keep the BF16 original for quality comparison or fallback if disk space allows. Storage is independent of native
-compute, and neither conversion nor a saved copy guarantees a particular inference speed or quality.
+For regular use, choose a compatible quantized file and leave **Weight Storage** on **Default**. This skips conversion each time InvokeAI reloads the model from disk. For eligible Krea-2, Z-Image and LTX-2.5 models, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) creates a reusable FP8 (scaled), INT8 or NVFP4 file. LTX-2.5 saves an independent single-file transformer that preserves Dev or Distilled. Components are not saved. Keep the BF16 original for quality comparison or fallback if disk space allows. Weight storage is separate from native compute, and neither conversion nor a saved copy guarantees a particular inference speed or quality.
 
 Existing records labelled **FP8 (legacy)** keep the earlier unscaled FP8 cast and its exclusions. InvokeAI does not
 silently convert them to scaled FP8. Choose FP8 explicitly to switch to scaled storage. For a published FP8 checkpoint,
 Default keeps the published weights, while Dense decodes them once at load. Storage changes do not alter the file on
-disk. Compute switches do not change the selected storage representation.
+disk. Compute switches do not change the selected storage representation. **FP8 (legacy)** is an on-load choice and cannot be saved as a quantized copy.
 
 ## By file format
 
@@ -62,10 +58,7 @@ and reproducibility considerations.
 
 Choices are offered only where the loader can perform the conversion safely. Dense is available when every applicable
 published quantized layer can be decoded. Unsupported requests fail with an explanation rather than partially changing
-the model. NVFP4 conversion at load applies to the main transformer in Krea-2 and Z-Image single files.
-For [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev and Distilled, it applies only to eligible BF16 layers in a
-`.safetensors` transformer, installed on its own or in an official-layout folder. The text encoder and other components
-keep their own settings. Published INT8 and NVFP4 builds retain their original weights.
+the model. NVFP4 conversion at load applies to the main transformer in Krea-2 and Z-Image single files. For [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev and Distilled, conversion applies to eligible BF16 transformer layers in a single `.safetensors` file or an official-layout folder containing a transformer. Save quantized copy writes an independent single-file transformer and preserves the variant. These conversions do not apply to component-only folders or GGUF files. The text encoder and other components keep their own settings. Published INT8 and NVFP4 builds retain their original weights. Native compute switches are separate and off by default.
 
 FP8 and NVFP4 activation scales can depend on the complete logical input. For those formats, changing the other samples
 in a batch can change an otherwise unchanged sample's result. INT8 activation scaling is per token. LoRAs are applied

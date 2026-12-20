@@ -396,7 +396,7 @@ class TestTheServedTable:
             key = (BaseModelType.LTX2, ModelType.Main, format_)
             assert "weight_storage" not in legacy[key].model_dump(mode="json")
             assert phase1[key].weight_storage == ("default", "fp8")
-            assert phase2[key].weight_storage == ("default", "fp8", "nvfp4")
+            assert phase2[key].weight_storage == ("default", "fp8", "fp8_scaled", "int8", "nvfp4")
         assert phase2[(BaseModelType.LTX2, ModelType.Main, ModelFormat.GGUFQuantized)].weight_storage == ("default",)
         assert phase2[(BaseModelType.Flux, ModelType.Main, ModelFormat.Checkpoint)].weight_storage == (
             "default",

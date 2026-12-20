@@ -11,10 +11,16 @@ import torch
 from safetensors import SafetensorError
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
-from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Krea2_Config, Main_Checkpoint_ZImage_Config
+from invokeai.backend.model_manager.configs.main import (
+    Main_Checkpoint_Krea2_Config,
+    Main_Checkpoint_LTX2_Config,
+    Main_Checkpoint_ZImage_Config,
+    Main_Diffusers_LTX2_Config,
+)
 from invokeai.backend.model_manager.load.load_default import _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, SubModelType
 from invokeai.backend.quantization.dense_weights import DenseWeightsPlan, plan_dense_weights
 from invokeai.backend.quantization.fp8_scaled import (
@@ -32,14 +38,19 @@ _CPU = torch.device("cpu")
 
 @dataclass(frozen=True)
 class _CheckpointFamily:
-    config_type: type[Main_Checkpoint_Krea2_Config] | type[Main_Checkpoint_ZImage_Config]
+    config_type: (
+        type[Main_Checkpoint_Krea2_Config] | type[Main_Checkpoint_ZImage_Config] | type[Main_Checkpoint_LTX2_Config]
+    )
     build_model: Callable[[], torch.nn.Module]
     select: Callable[[dict[str, str]], Mapping[str, str]]
-    convert: Callable[[], Callable[[dict[str, Any]], dict[str, Any]]]
+    convert: Callable[[], Callable[[dict[str, Any]], dict[str, Any]] | None]
     targets: frozenset[str]
+    extra_skip_patterns: tuple[str, ...] = ()
+    output_keys_are_source: bool = False
+    output_key_map: Mapping[str, str] | None = None
 
 
-def _family_for_config(config: AnyModelConfig) -> _CheckpointFamily:
+def _family_for_config(config: AnyModelConfig, source_path: Path | None = None) -> _CheckpointFamily:
     """Return the production model builder and tensor mapping for a supported checkpoint family."""
     if isinstance(config, Main_Checkpoint_Krea2_Config):
         from invokeai.backend.model_manager.load.model_loaders.krea2 import (
@@ -71,7 +82,48 @@ def _family_for_config(config: AnyModelConfig) -> _CheckpointFamily:
             convert=lambda: _z_image_conversion().state_dict,
             targets=Z_IMAGE_DENSE_TARGETS,
         )
-    raise ValueError("Quantized copies are supported for Krea-2 and Z-Image single-file checkpoints.")
+    if isinstance(config, (Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config)):
+        if config.generation != "2.5":
+            raise ValueError(f"Quantized copies are supported only for LTX-2.5, not LTX-{config.generation}.")
+        if isinstance(config, Main_Checkpoint_LTX2_Config):
+            if (
+                source_path is not None
+                and Path(config.path).is_absolute()
+                and Path(config.path).resolve() != source_path.resolve()
+            ):
+                raise ValueError("The LTX-2 checkpoint path does not match the resolved transformer source file.")
+        else:
+            from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER
+
+            transformer_file = config.components.get(ROLE_TRANSFORMER)
+            if config.components_only or not transformer_file:
+                raise ValueError("LTX-2 quantized copies require a full component folder with a transformer file.")
+            expected_source = Path(config.path) / transformer_file
+            if (
+                source_path is not None
+                and Path(config.path).is_absolute()
+                and expected_source.resolve() != source_path.resolve()
+            ):
+                raise ValueError("The resolved LTX-2 transformer path does not match the configured component file.")
+        from invokeai.backend.model_manager.load.model_loaders.ltx2 import _bf16_transformer_keys, _build_transformer
+
+        source_header = read_safetensors_header(source_path) if source_path is not None else {}
+        selected = _bf16_transformer_keys(source_header) if source_path is not None else {}
+
+        def select_ltx2(names: dict[str, str]) -> Mapping[str, str]:
+            return selected if source_path is not None and names.keys() == source_header.keys() else {}
+
+        return _CheckpointFamily(
+            config_type=Main_Checkpoint_LTX2_Config,
+            build_model=lambda: _build_transformer(selected),
+            select=select_ltx2,
+            convert=lambda: None,
+            targets=frozenset({"transformer_blocks"}),
+            extra_skip_patterns=("to_gate_logits",),
+            output_keys_are_source=True,
+            output_key_map=selected if source_path is not None else None,
+        )
+    raise ValueError("Quantized copies are supported for Krea-2, Z-Image, and LTX-2 transformer checkpoints.")
 
 
 def _build_meta_model(family: _CheckpointFamily) -> torch.nn.Module:
@@ -94,7 +146,7 @@ def _plan_for_storage(
         storage=storage,
         device=_CPU,
         targets=family.targets,
-        skip_patterns=_model_declared_skip_patterns(model),
+        skip_patterns=(*_model_declared_skip_patterns(model), *family.extra_skip_patterns),
         select=family.select,
         convert=family.convert(),
     )
@@ -109,8 +161,14 @@ def quantized_copy_options(
     config: AnyModelConfig, source_path: Path, *, execution_device: torch.device
 ) -> dict[str, str | None]:
     """Report supported formats from checkpoint headers using the loader's execution dtype, without payload reads."""
-    family = _family_for_config(config)
     _require_source(source_path)
+    try:
+        family = _family_for_config(config, source_path)
+    except (SafetensorError, OSError, RuntimeError, ValueError, MemoryError) as error:
+        return {storage: str(error) for storage in _COPY_STORAGES}
+    if family.output_keys_are_source and not family.output_key_map:
+        reason = "The source is not an unambiguous BF16 LTX-2.5 transformer checkpoint."
+        return dict.fromkeys(_COPY_STORAGES, reason)
     model = _build_meta_model(family)
     dtype = TorchDevice.choose_bfloat16_safe_dtype(execution_device)
     choices: dict[str, str | None] = {}
@@ -137,10 +195,12 @@ def write_quantized_copy(
     report_progress: Callable[[float], None],
 ) -> None:
     """Write one copy using the same model, prefix, skip, and conversion rules as its normal loader."""
-    family = _family_for_config(config)
     _require_source(source_path)
+    family = _family_for_config(config, source_path)
     if storage not in _COPY_STORAGES:
         raise ValueError(f"Unsupported quantized-copy storage format: {storage}.")
+    if family.output_keys_are_source and not family.output_key_map:
+        raise ValueError("The source is not an unambiguous BF16 LTX-2.5 transformer checkpoint.")
     model = _build_meta_model(family)
     dtype = TorchDevice.choose_bfloat16_safe_dtype(ram_cache.execution_device)
     memory_manager = ram_cache.memory_manager
@@ -165,10 +225,11 @@ def write_quantized_copy(
             storage=storage,
             device=_CPU,
             targets=family.targets,
-            skip_patterns=tuple(_model_declared_skip_patterns(model)),
+            skip_patterns=(*_model_declared_skip_patterns(model), *family.extra_skip_patterns),
             reserve=reserve,
             select=family.select,
             convert=family.convert(),
+            output_key_map=family.output_key_map,
             check_cancelled=check_cancelled,
             report_progress=report_progress,
         )
@@ -184,7 +245,7 @@ def _verify_storage_markers(staged_path: Path, storage: Storage, family: _Checkp
         keys = set(file.keys())
         metadata = dict(file.metadata() or {})
         dtypes = {key: file.get_slice(key).get_dtype() for key in keys}
-    selected_keys = set(family.select({key: key for key in keys}))
+    selected_keys = keys if family.output_keys_are_source else set(family.select({key: key for key in keys}))
 
     if storage == "fp8_scaled":
         generated = {
@@ -262,6 +323,11 @@ def _probe_staged_checkpoint(
         )
     if Path(staged_config.path).resolve() != staged_path.resolve():
         raise ValueError("The normal probe result does not describe the staged quantized copy.")
+    if hasattr(source_config, "generation") and staged_config.generation != source_config.generation:
+        raise ValueError(
+            f"The quantized copy was recognized as LTX-{staged_config.generation}, expected "
+            f"LTX-{source_config.generation}."
+        )
     return staged_config.model_copy(
         update={
             "key": str(uuid.uuid4()),

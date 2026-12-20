@@ -10,12 +10,23 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
-from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Krea2_Config, Main_Checkpoint_ZImage_Config
+from invokeai.backend.ltx2 import component_configs as ltx2_configs
+from invokeai.backend.model_manager.configs.main import (
+    Main_Checkpoint_Krea2_Config,
+    Main_Checkpoint_LTX2_Config,
+    Main_Checkpoint_ZImage_Config,
+    Main_Diffusers_LTX2_Config,
+)
 from invokeai.backend.model_manager.load import quantized_copy
-from invokeai.backend.model_manager.taxonomy import Krea2VariantType, ZImageVariantType
+from invokeai.backend.model_manager.taxonomy import Krea2VariantType, LTX2VariantType, ZImageVariantType
 from invokeai.backend.quantization.dense_weights import read_dense_weights
 from invokeai.backend.quantization.fp8_scaled import INVOKEAI_GENERATED_FP8_HINT, QUANT_METADATA_KEY
-from invokeai.backend.quantization.int8_convrot import dequantize_convrot_weight
+from invokeai.backend.quantization.int8_convrot import dequantize_convrot_weight, read_comfy_quant_markers
+from tests.backend.model_manager.load.ltx2_transformer_fixture import (
+    K_QUANT_TRANSFORMER,
+    official_name,
+    tiny_transformer,
+)
 
 _LAYER_SHAPE = (128, 256)
 
@@ -63,6 +74,35 @@ def _config(family: str, source_path) -> Main_Checkpoint_Krea2_Config | Main_Che
     if family == "krea2":
         return Main_Checkpoint_Krea2_Config.model_construct(path=str(source_path), variant=Krea2VariantType.Turbo)
     return Main_Checkpoint_ZImage_Config.model_construct(path=str(source_path), variant=ZImageVariantType.Turbo)
+
+
+def _ltx2_source(tmp_path, *, folder: bool, variant: LTX2VariantType, relative_config: bool = False):
+    if folder:
+        folder_path = tmp_path / "ltx2-folder"
+        folder_path.mkdir()
+        source_path = folder_path / "transformer.safetensors"
+        config = Main_Diffusers_LTX2_Config.model_construct(
+            path=folder_path.name if relative_config else str(folder_path),
+            components={"transformer": source_path.name},
+            components_only=False,
+            generation="2.5",
+            variant=variant,
+        )
+    else:
+        source_path = tmp_path / "ltx2_source.safetensors"
+        config = Main_Checkpoint_LTX2_Config.model_construct(
+            path=source_path.name if relative_config else str(source_path),
+            generation="2.5",
+            variant=variant,
+            fp8_storage=None,
+        )
+    state_dict = {
+        official_name(key): tensor.detach().to(torch.bfloat16)
+        for key, tensor in tiny_transformer(K_QUANT_TRANSFORMER, keyframe_embedding=True, seed=17).state_dict().items()
+    }
+    state_dict[official_name("video_embeddings_connector.learnable_registers")] = torch.ones(4, dtype=torch.bfloat16)
+    save_file(state_dict, source_path, metadata={"model_version": "2.5.0"})
+    return config, source_path
 
 
 def _fake_ram_cache(
@@ -155,6 +195,210 @@ def test_z_image_export_uses_diffusers_namespace_recognized_by_normal_probe(monk
     with safe_open(destination, framework="pt", device="cpu", backend="pread") as file:
         assert "layers.0.attention.to_q.weight" in file.keys()
         assert "layers.0.attention.to_q.weight_scale" in file.keys()
+
+
+@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+@pytest.mark.parametrize(
+    ("folder", "variant", "relative_config"),
+    [
+        (False, LTX2VariantType.Dev, False),
+        (True, LTX2VariantType.Distilled, False),
+        (False, LTX2VariantType.Dev, True),
+        (True, LTX2VariantType.Distilled, True),
+    ],
+    ids=["checkpoint-dev", "full-folder-distilled", "relative-checkpoint-dev", "relative-folder-distilled"],
+)
+def test_ltx2_export_writes_standalone_official_keys_and_preserves_identity(
+    monkeypatch, tmp_path, storage: str, folder: bool, variant: LTX2VariantType, relative_config: bool
+) -> None:
+    monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
+    config, source_path = _ltx2_source(tmp_path, folder=folder, variant=variant, relative_config=relative_config)
+    choices = quantized_copy.quantized_copy_options(config, source_path, execution_device=torch.device("cpu"))
+
+    assert choices[storage] is None
+    destination = tmp_path / f"ltx-2.5-{variant.value}-{storage}.safetensors"
+    quantized_copy.write_quantized_copy(
+        config,
+        source_path,
+        destination,
+        storage,
+        ram_cache=_fake_ram_cache([]),
+        check_cancelled=lambda: None,
+        report_progress=lambda _progress: None,
+    )
+
+    with safe_open(destination, framework="pt", device="cpu", backend="pread") as file:
+        keys = set(file.keys())
+        metadata = file.metadata() or {}
+    assert keys and all(key.startswith("model.diffusion_model.") for key in keys)
+    assert "model.diffusion_model.keyframes_abs_pos_embedding" in keys
+    assert not any(key.startswith(("transformer_blocks.", "video_vae.", "audio_vae.", "vocoder.")) for key in keys)
+    assert not any("video_embeddings_connector" in key for key in keys)
+    assert metadata["model_version"] == "2.5.0"
+    if storage == "fp8_scaled":
+        layers = json.loads(metadata[QUANT_METADATA_KEY])["layers"]
+        assert layers and all(path.startswith("model.diffusion_model.") for path in layers)
+        assert all(hints[INVOKEAI_GENERATED_FP8_HINT] is True for hints in layers.values())
+    else:
+        markers = read_comfy_quant_markers(destination)
+        assert markers and all(path.startswith("model.diffusion_model.") for path in markers)
+
+    probed = quantized_copy.ModelConfigFactory.from_model_on_disk(destination, allow_unknown=False).config
+    assert isinstance(probed, Main_Checkpoint_LTX2_Config)
+    assert probed.generation == "2.5"
+    assert probed.variant is variant
+    quantized_copy._verify_storage_markers(destination, storage, quantized_copy._family_for_config(config))
+    verified = quantized_copy._probe_staged_checkpoint(config, destination, probed)
+    assert verified.path == str(destination.resolve())
+    assert verified.generation == config.generation
+    assert verified.variant is variant
+
+
+@pytest.mark.parametrize("source_kind", ["already-quantized", "mixed-layout", "malformed"], ids=str)
+def test_ltx2_options_decline_non_dense_or_ambiguous_sources(monkeypatch, tmp_path, source_kind: str) -> None:
+    monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
+    config_path = tmp_path / "ltx-2.5-dev.safetensors"
+    if source_kind == "malformed":
+        config_path.write_bytes(b"not a safetensors file")
+    else:
+        state_dict = {
+            official_name(key): tensor.detach().to(torch.bfloat16)
+            for key, tensor in tiny_transformer(K_QUANT_TRANSFORMER, seed=23).state_dict().items()
+        }
+        selected_weight = official_name("transformer_blocks.0.attn1.to_q.weight")
+        if source_kind == "already-quantized":
+            state_dict[selected_weight] = state_dict[selected_weight].to(torch.float8_e4m3fn)
+            state_dict[selected_weight.removesuffix(".weight") + ".weight_scale"] = torch.tensor(0.5)
+        else:
+            state_dict[selected_weight.removeprefix("model.diffusion_model.")] = state_dict[selected_weight].clone()
+        save_file(state_dict, config_path, metadata={"model_version": "2.5.0"})
+    config = Main_Checkpoint_LTX2_Config.model_construct(
+        path=str(config_path), generation="2.5", variant=LTX2VariantType.Dev, fp8_storage=None
+    )
+
+    choices = quantized_copy.quantized_copy_options(config, config_path, execution_device=torch.device("cpu"))
+
+    assert set(choices) == {"fp8_scaled", "int8", "nvfp4"}
+    assert all(reason is not None for reason in choices.values())
+
+
+def test_ltx2_options_reject_unsupported_generation_and_components_only_folder(tmp_path) -> None:
+    source_path = tmp_path / "ltx.safetensors"
+    save_file({"weight": torch.ones((1,), dtype=torch.bfloat16)}, source_path)
+    wrong_generation = Main_Checkpoint_LTX2_Config.model_construct(
+        path=str(source_path), generation="2.3", variant=LTX2VariantType.Dev, fp8_storage=None
+    )
+    components_only = Main_Diffusers_LTX2_Config.model_construct(
+        path=str(tmp_path), components={}, components_only=True, generation="2.5", variant=LTX2VariantType.Dev
+    )
+
+    wrong_generation_options = quantized_copy.quantized_copy_options(
+        wrong_generation, source_path, execution_device=torch.device("cpu")
+    )
+    components_only_options = quantized_copy.quantized_copy_options(
+        components_only, source_path, execution_device=torch.device("cpu")
+    )
+
+    assert all("only for LTX-2.5" in (reason or "") for reason in wrong_generation_options.values())
+    assert all("full component folder" in (reason or "") for reason in components_only_options.values())
+
+
+@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+def test_ltx2_quantized_copy_loads_through_registered_transformer_path(monkeypatch, tmp_path, storage: str) -> None:
+    import safetensors.torch
+
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+    from invokeai.backend.model_manager.load import load_default
+    from invokeai.backend.model_manager.load.model_loaders import ltx2
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+    from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
+    from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+    from tests.fixtures.loader_seams import Seam, prepare
+
+    monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
+    if storage == "fp8_scaled":
+        monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
+    source_config, source_path = _ltx2_source(tmp_path, folder=False, variant=LTX2VariantType.Dev)
+    destination = tmp_path / f"ltx-2.5-dev-{storage}.safetensors"
+    quantized_copy.write_quantized_copy(
+        source_config,
+        source_path,
+        destination,
+        storage,
+        ram_cache=_fake_ram_cache([]),
+        check_cancelled=lambda: None,
+        report_progress=lambda _progress: None,
+    )
+    probed = quantized_copy.ModelConfigFactory.from_model_on_disk(destination, allow_unknown=False).config
+    assert isinstance(probed, Main_Checkpoint_LTX2_Config)
+    probed.default_settings = MainModelDefaultSettings(weight_storage=storage)
+    run = prepare(
+        Seam(
+            loader=ltx2.LTX2CheckpointModel,
+            module=ltx2,
+            entry="_load_model",
+            load_file_host=safetensors.torch,
+            compute_dtype=torch.float32,
+            patches_device=True,
+            casts_fp8_storage=False,
+        ),
+        monkeypatch,
+    )
+
+    model = run.load(probed, SubModelType.Transformer)
+
+    layer = model.transformer_blocks[0].attn1.to_q
+    assert all(not parameter.is_meta for parameter in model.parameters())
+    if storage == "fp8_scaled":
+        assert layer.weight.dtype is torch.float8_e4m3fn
+        assert layer.weight_scale.numel() == 1
+    elif storage == "int8":
+        assert isinstance(layer, Int8ConvrotLinear)
+        assert layer.weight.dtype is torch.int8
+    else:
+        assert isinstance(layer, NVFP4Linear)
+        assert layer.weight.dtype is torch.uint8
+
+
+def test_ltx2_generated_fp8_decodes_on_unsupported_device(monkeypatch, tmp_path) -> None:
+    import safetensors.torch
+
+    from invokeai.backend.model_manager.load import load_default
+    from invokeai.backend.model_manager.load.model_loaders import ltx2
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+    from tests.fixtures.loader_seams import Seam, prepare
+
+    monkeypatch.setattr(ltx2_configs, "LTX2_5_TRANSFORMER_CONFIG", K_QUANT_TRANSFORMER)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: False)
+    source_config, source_path = _ltx2_source(tmp_path, folder=False, variant=LTX2VariantType.Dev)
+    destination = tmp_path / "ltx-2.5-dev-fp8_scaled.safetensors"
+    quantized_copy.write_quantized_copy(
+        source_config,
+        source_path,
+        destination,
+        "fp8_scaled",
+        ram_cache=_fake_ram_cache([]),
+        check_cancelled=lambda: None,
+        report_progress=lambda _progress: None,
+    )
+    probed = quantized_copy.ModelConfigFactory.from_model_on_disk(destination, allow_unknown=False).config
+    assert isinstance(probed, Main_Checkpoint_LTX2_Config)
+    run = prepare(
+        Seam(
+            loader=ltx2.LTX2CheckpointModel,
+            module=ltx2,
+            entry="_load_model",
+            load_file_host=safetensors.torch,
+            compute_dtype=torch.float32,
+            patches_device=True,
+            casts_fp8_storage=False,
+        ),
+        monkeypatch,
+    )
+
+    model = run.load(probed, SubModelType.Transformer)
+
+    assert model.transformer_blocks[0].attn1.to_q.weight.dtype is torch.float32
 
 
 def test_export_uses_loader_safe_dtype_for_int8_overflow_fallback(monkeypatch, tmp_path) -> None:

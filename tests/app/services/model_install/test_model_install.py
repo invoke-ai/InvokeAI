@@ -345,10 +345,12 @@ def test_startup_translates_a_phase1_fp8_marker_before_z_image_probe(
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def test_ltx_nvfp4_install_dialect_survives_resume_and_is_checked_after_probe(
+@pytest.mark.parametrize("storage", ["fp8_scaled", "int8", "nvfp4"])
+def test_ltx_conversion_install_dialect_survives_resume_and_is_checked_after_probe(
     mm2_installer: ModelInstallServiceBase,
     mm2_app_config: InvokeAIAppConfig,
     tmp_path: Path,
+    storage: str,
 ) -> None:
     from safetensors.torch import save_file
 
@@ -362,7 +364,7 @@ def test_ltx_nvfp4_install_dialect_survives_resume_and_is_checked_after_probe(
     save_file({key: tensor.bfloat16() for key, tensor in tiny_transformer_checkpoint().items()}, checkpoint)
 
     def config_for_api(api: int) -> ModelRecordChanges:
-        config = ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="nvfp4"))
+        config = ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage=storage))
         config._weight_storage_api = api
         return config
 
@@ -370,7 +372,7 @@ def test_ltx_nvfp4_install_dialect_survives_resume_and_is_checked_after_probe(
         probed = mm2_installer._probe(checkpoint, config_for_api(api))
         assert probed.base is BaseModelType.LTX2
         assert probed.default_settings is not None
-        assert probed.default_settings.weight_storage == "nvfp4"
+        assert probed.default_settings.weight_storage == storage
 
     source = URLModelSource(url=Url(f"https://example.com/{uuid.uuid4().hex}.safetensors"))
     staging = mm2_installer._ledger.create_staging(str(source))

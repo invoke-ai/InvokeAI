@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.configs.default_settings import MainModelDef
 from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
 from invokeai.backend.model_manager.configs.ltx2_duration_head import LTX2DurationHead_Checkpoint_Config
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config
+from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_cache.memory_manager import GB, MappedSafetensors
 from invokeai.backend.model_manager.load.model_loaders import ltx2
 from invokeai.backend.model_manager.load.model_loaders.ltx2 import (
@@ -76,13 +77,14 @@ def _checkpoint_config(
     path = tmp_path / name
     safetensors.torch.save_file(sd, path, metadata=metadata)
     return Main_Checkpoint_LTX2_Config.model_construct(
-        path=str(path), variant=LTX2VariantType.Dev, generation="2.5", fp8_storage=None
+        path=str(path), name=path.stem, variant=LTX2VariantType.Dev, generation="2.5", fp8_storage=None
     )
 
 
 # Layers whose official and diffusers spellings differ: what the side channel has to follow.
 INT8_LAYER = "proj_in"  # official: patchify_proj
 NVFP4_LAYER = "time_embed.emb.timestep_embedder.linear_1"  # official: adaln_single.…
+FP8_LAYER = "transformer_blocks.0.attn1.to_q"
 
 
 def _int8_checkpoint() -> tuple[dict[str, torch.Tensor], torch.Tensor]:
@@ -94,6 +96,47 @@ def _int8_checkpoint() -> tuple[dict[str, torch.Tensor], torch.Tensor]:
     sd[official_name(f"{INT8_LAYER}.weight_scale")] = scale.float()
     sd[official_name(f"{INT8_LAYER}.comfy_quant")] = comfy_quant_marker({"format": "int8_tensorwise", "convrot": False})
     return sd, dense
+
+
+def _generated_fp8_checkpoint_for(
+    layer: str = FP8_LAYER,
+    *,
+    code: int | None = None,
+    scale_override: torch.Tensor | None = None,
+) -> tuple[dict[str, torch.Tensor], dict[str, str], torch.Tensor, torch.Tensor]:
+    sd = tiny_transformer_checkpoint()
+    key = official_name(f"{layer}.weight")
+    dense = sd[key]
+    scale = (
+        scale_override
+        if scale_override is not None
+        else (dense.float().abs().amax() / torch.finfo(torch.float8_e4m3fn).max).float()
+    )
+    codes = (
+        torch.full(dense.shape, code, dtype=torch.uint8).view(torch.float8_e4m3fn)
+        if code is not None
+        else (dense.float() / scale).clamp(-448, 448).to(torch.float8_e4m3fn)
+    )
+    sd[key] = codes
+    sd[official_name(f"{layer}.weight_scale")] = scale.float()
+    path = key.removeprefix(PREFIX).removesuffix(".weight")
+    metadata = {
+        "_quantization_metadata": json.dumps(
+            {"layers": {path: {"format": "float8_e4m3fn", "invokeai_generated": True}}}
+        )
+    }
+    return sd, metadata, codes, scale
+
+
+def _generated_fp8_checkpoint() -> tuple[dict[str, torch.Tensor], dict[str, str], torch.Tensor, torch.Tensor]:
+    return _generated_fp8_checkpoint_for()
+
+
+def _dense_bf16_checkpoint(geometry: dict = TINY_TRANSFORMER) -> dict[str, torch.Tensor]:
+    return {
+        official_name(key): tensor if "scale_shift_table" in key else tensor.bfloat16()
+        for key, tensor in tiny_transformer(geometry).state_dict().items()
+    }
 
 
 @pytest.mark.parametrize("stray_scales", [False, True], ids=["dense", "dense_with_stray_scales"])
@@ -194,6 +237,308 @@ def test_nvfp4_storage_does_not_pack_a_mixed_dtype_block_after_prefix_normalizat
     layer = model.transformer_blocks[0].attn1.to_q
     assert isinstance(layer, torch.nn.Linear)
     assert layer.weight.dtype == COMPUTE_DTYPE
+
+
+def test_scaled_fp8_storage_converts_only_unambiguous_bf16_transformer_blocks(monkeypatch, tmp_path) -> None:
+    sd = _dense_bf16_checkpoint()
+    config = _checkpoint_config(tmp_path, sd)
+    config.default_settings = MainModelDefaultSettings(weight_storage="fp8_scaled")
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
+    run = prepare(
+        Seam(
+            loader=LTX2CheckpointModel,
+            module=ltx2,
+            load_file_host=safetensors.torch,
+            compute_dtype=COMPUTE_DTYPE,
+            patches_device=True,
+            casts_fp8_storage=False,
+        ),
+        monkeypatch,
+        geometry=_tiny_geometry,
+    )
+
+    model = run.load(config)
+
+    layer = model.get_submodule(FP8_LAYER)
+    assert layer.weight.dtype is torch.float8_e4m3fn
+    assert layer.weight_scale.dtype is torch.float32 and layer.weight_scale.numel() == 1
+    assert layer._fp8_generated is True
+    protected = model.get_submodule("transformer_blocks.0.attn1.to_gate_logits")
+    assert isinstance(protected, torch.nn.Linear) and protected.weight.dtype is COMPUTE_DTYPE
+    assert run.reservation_kwargs[-1]["source_tensors_mapped"] is False
+
+
+@pytest.mark.parametrize("storage", ["default", "legacy-fp8", "int8", "nvfp4"])
+def test_generated_scaled_fp8_copy_stays_scaled_without_a_second_cast(monkeypatch, tmp_path, storage) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint()
+    settings = (
+        MainModelDefaultSettings(fp8_storage=True)
+        if storage == "legacy-fp8"
+        else MainModelDefaultSettings(weight_storage=storage)
+    )
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    config.default_settings = settings
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda *_: pytest.fail("native matmul probe used"))
+    run = prepare(
+        Seam(
+            loader=LTX2CheckpointModel,
+            module=ltx2,
+            load_file_host=safetensors.torch,
+            compute_dtype=COMPUTE_DTYPE,
+            patches_device=True,
+            casts_fp8_storage=False,
+        ),
+        monkeypatch,
+        state_dict=sd,
+        geometry=_tiny_geometry,
+    )
+
+    model = run.load(config)
+
+    layer = model.get_submodule(FP8_LAYER)
+    assert layer.weight.dtype is torch.float8_e4m3fn
+    assert layer._fp8_generated is True
+    assert not layer._forward_pre_hooks
+    assert run.loader._decision(config, SubModelType.Transformer).keep_checkpoint_fp8
+
+
+@pytest.mark.parametrize("storage", ["default", "int8", "nvfp4"])
+def test_generated_scaled_fp8_copy_folds_with_its_scale_when_storage_is_unsupported(
+    monkeypatch, tmp_path, storage
+) -> None:
+    sd, metadata, codes, scale = _generated_fp8_checkpoint()
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    config.default_settings = MainModelDefaultSettings(weight_storage=storage)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: False)
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda *_: pytest.fail("native matmul probe used"))
+    run = prepare(
+        Seam(
+            loader=LTX2CheckpointModel,
+            module=ltx2,
+            load_file_host=safetensors.torch,
+            compute_dtype=COMPUTE_DTYPE,
+            patches_device=True,
+            casts_fp8_storage=False,
+        ),
+        monkeypatch,
+        state_dict=sd,
+        geometry=_tiny_geometry,
+    )
+
+    model = run.load(config)
+
+    layer = model.get_submodule(FP8_LAYER)
+    torch.testing.assert_close(layer.weight, (codes.float() * scale).to(COMPUTE_DTYPE))
+    assert layer.weight.dtype is COMPUTE_DTYPE
+    assert not hasattr(layer, "weight_scale")
+    assert not run.loader._decision(config, SubModelType.Transformer).keep_checkpoint_fp8
+
+
+@pytest.mark.parametrize("storage_supported", [False, True], ids=["folded", "retained"])
+@pytest.mark.parametrize("code", [0x7F, 0xFF], ids=["positive_nan", "negative_nan"])
+def test_generated_fp8_rejects_nan_codes_on_retained_and_folded_paths(
+    monkeypatch, tmp_path, storage_supported, code
+) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint_for(code=code)
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: storage_supported)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+    original_load_file = safetensors.torch.load_file
+    observed_reservations: list[list[int]] = []
+
+    def load_file(*args, **kwargs):
+        observed_reservations.append(list(run.reserved))
+        return original_load_file(*args, **kwargs)
+
+    monkeypatch.setattr(safetensors.torch, "load_file", load_file)
+
+    with pytest.raises(ValueError, match="E4M3FN NaN code"):
+        run.load(config)
+
+    assert observed_reservations and observed_reservations[0] == [0]
+
+
+@pytest.mark.parametrize("storage_supported", [False, True], ids=["folded", "retained"])
+def test_generated_fp8_rejects_nonfinite_decode_in_compute_dtype(monkeypatch, tmp_path, storage_supported) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint_for(
+        code=0x7E, scale_override=torch.tensor(3.0e38, dtype=torch.float32)
+    )
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: storage_supported)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+
+    with pytest.raises(ValueError, match="decodes to non-finite values in torch.bfloat16"):
+        run.load(config)
+
+
+@pytest.mark.parametrize("storage_supported", [False, True], ids=["folded", "retained"])
+def test_generated_fp8_accepts_finite_value_near_compute_dtype_limit(monkeypatch, tmp_path, storage_supported) -> None:
+    near_limit_scale = torch.tensor(3.38953e38 / 448, dtype=torch.float32)
+    sd, metadata, codes, scale = _generated_fp8_checkpoint_for(code=0x7E, scale_override=near_limit_scale)
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: storage_supported)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+
+    model = run.load(config)
+
+    layer = model.get_submodule(FP8_LAYER)
+    if storage_supported:
+        assert layer.weight.dtype is torch.float8_e4m3fn
+        assert layer.weight_scale.dtype is torch.float32
+    else:
+        expected = (codes.float() * scale).to(COMPUTE_DTYPE)
+        assert layer.weight.dtype is COMPUTE_DTYPE
+        assert torch.isfinite(layer.weight).all()
+        torch.testing.assert_close(layer.weight, expected)
+
+
+@pytest.mark.parametrize(
+    ("sidecar", "expected_error"),
+    [
+        ("alternate_scale", "unsupported or conflicting sidecar"),
+        ("prefixed_scale_collision", "ambiguous normalized tensor key"),
+        ("input_scale", "unsupported or conflicting sidecar"),
+        ("weight_scale_2", "unsupported or conflicting sidecar"),
+        ("weight_scale_inv", "unsupported or conflicting sidecar"),
+        ("infix_scale_weight", "repeated or embedded tensor prefix"),
+        ("infix_before_projection", "repeated or embedded tensor prefix"),
+    ],
+)
+def test_generated_fp8_rejects_conflicting_or_unsupported_scale_sidecars_before_payload_read(
+    monkeypatch, tmp_path, sidecar, expected_error
+) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint()
+    if sidecar == "alternate_scale":
+        sd[official_name(f"{FP8_LAYER}.scale_weight")] = torch.tensor(123.0, dtype=torch.float16)
+    elif sidecar == "prefixed_scale_collision":
+        sd[f"{FP8_LAYER}.weight_scale"] = torch.tensor(456.0, dtype=torch.float32)
+    elif sidecar == "input_scale":
+        sd[official_name(f"{FP8_LAYER}.input_scale")] = torch.tensor(0.5, dtype=torch.float32)
+    elif sidecar == "weight_scale_inv":
+        sd[official_name(f"{FP8_LAYER}.weight_scale_inv")] = torch.tensor(0.5, dtype=torch.float32)
+    elif sidecar == "infix_scale_weight":
+        sd[f"{PREFIX}{PREFIX}{FP8_LAYER}.scale_weight"] = torch.tensor(123.0, dtype=torch.float16)
+    elif sidecar == "infix_before_projection":
+        key = f"transformer_blocks.0.attn1.{PREFIX}to_q.scale_weight"
+        sd[official_name(key)] = torch.tensor(123.0, dtype=torch.float16)
+    else:
+        sd[official_name(f"{FP8_LAYER}.weight_scale_2")] = torch.tensor(0.5, dtype=torch.float32)
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+    monkeypatch.setattr(
+        safetensors.torch,
+        "load_file",
+        lambda *_args, **_kwargs: pytest.fail("invalid generated FP8 sidecar reached the tensor read"),
+    )
+
+    with pytest.raises(ValueError, match=expected_error):
+        run.load(config)
+
+
+@pytest.mark.parametrize("other_hint", [{}, {"full_precision_matrix_mult": True}, {"format": "int8_tensorwise"}])
+@pytest.mark.parametrize("reverse", [False, True], ids=["generated_first", "other_first"])
+def test_generated_fp8_rejects_metadata_alias_collisions_before_payload_read(
+    monkeypatch, tmp_path, other_hint, reverse
+) -> None:
+    sd, _metadata, _codes, _scale = _generated_fp8_checkpoint()
+    generated_path = f"{PREFIX}{FP8_LAYER}"
+    entries = [
+        (generated_path, {"format": "float8_e4m3fn", "invokeai_generated": True}),
+        (FP8_LAYER, other_hint),
+    ]
+    if reverse:
+        entries.reverse()
+    metadata = {"_quantization_metadata": json.dumps({"layers": dict(entries)})}
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+    monkeypatch.setattr(
+        safetensors.torch,
+        "load_file",
+        lambda *_args, **_kwargs: pytest.fail("ambiguous generated FP8 metadata reached the tensor read"),
+    )
+
+    with pytest.raises(ValueError, match="ambiguous normalized quantization metadata paths"):
+        run.load(config)
+
+
+@pytest.mark.parametrize("storage_supported", [False, True], ids=["folded", "retained"])
+@pytest.mark.parametrize("layer", [INT8_LAYER, "transformer_blocks.0.attn1.to_gate_logits"])
+def test_generated_fp8_requires_the_dense_conversion_layer_policy(
+    monkeypatch, tmp_path, storage_supported, layer
+) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint_for(layer)
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: storage_supported)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+    monkeypatch.setattr(
+        safetensors.torch,
+        "load_file",
+        lambda *_args, **_kwargs: pytest.fail("ineligible generated FP8 layer reached the tensor read"),
+    )
+
+    with pytest.raises(ValueError, match="outside eligible transformer blocks"):
+        run.load(config)
+
+
+def test_generated_fp8_ignores_sidecars_belonging_to_bundled_components(monkeypatch, tmp_path) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint()
+    sd["model.diffusion_model.video_embeddings_connector.ignored.scale_weight"] = torch.tensor(
+        123.0, dtype=torch.float16
+    )
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+
+    model = run.load(config)
+
+    assert model.get_submodule(FP8_LAYER).weight.dtype is torch.float8_e4m3fn
+
+
+def test_dense_storage_skips_a_mixed_bf16_block(monkeypatch, tmp_path) -> None:
+    sd = _dense_bf16_checkpoint()
+    key = official_name(f"{FP8_LAYER}.weight")
+    sd[key] = sd[key].half()
+    config = _checkpoint_config(tmp_path, sd)
+    config.default_settings = MainModelDefaultSettings(weight_storage="fp8_scaled")
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: True)
+    run = prepare(_transformer_seam(), monkeypatch, geometry=_tiny_geometry)
+
+    model = run.load(config)
+
+    assert isinstance(model.get_submodule(FP8_LAYER), torch.nn.Linear)
+    assert model.get_submodule(FP8_LAYER).weight.dtype is COMPUTE_DTYPE
+
+
+def test_malformed_generated_fp8_header_is_rejected_before_reading_weights(monkeypatch, tmp_path) -> None:
+    sd, metadata, _codes, _scale = _generated_fp8_checkpoint()
+    layers = json.loads(metadata["_quantization_metadata"])["layers"]
+    path, hint = next(iter(layers.items()))
+    hint["invokeai_generated"] = "true"
+    metadata = {"_quantization_metadata": json.dumps({"layers": {path: hint}})}
+    config = _checkpoint_config(tmp_path, sd, metadata=metadata)
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, geometry=_tiny_geometry)
+
+    with pytest.raises(ValueError, match="malformed Invoke-generated FP8 metadata"):
+        run.load(config)
+
+    assert not run.reserved
+
+
+def test_int8_storage_converts_bf16_transformer_blocks(monkeypatch, tmp_path) -> None:
+    geometry = K_QUANT_TRANSFORMER
+    monkeypatch.setattr(cc, "LTX2_5_TRANSFORMER_CONFIG", geometry)
+    sd = _dense_bf16_checkpoint(geometry)
+    config = _checkpoint_config(tmp_path, sd)
+    config.default_settings = MainModelDefaultSettings(weight_storage="int8")
+    run = prepare(_transformer_seam(), monkeypatch, geometry=lambda _m: None)
+
+    model = run.load(config)
+
+    assert isinstance(model.get_submodule(FP8_LAYER), Int8ConvrotLinear)
+    protected = model.get_submodule("transformer_blocks.0.attn1.to_gate_logits")
+    assert isinstance(protected, torch.nn.Linear) and protected.weight.dtype is COMPUTE_DTYPE
+    assert run.casting_calls == 0
 
 
 @pytest.mark.parametrize("source", ["int8", "nvfp4", "fp16", "precision_hint", "duplicate"])

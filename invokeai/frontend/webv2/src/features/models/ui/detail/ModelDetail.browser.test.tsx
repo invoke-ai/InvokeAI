@@ -98,6 +98,13 @@ const config = (key: string, type: string, fields: Partial<ModelConfig>) =>
 
 const KREA2_MAIN = config('krea2-main', 'main', { base: 'krea-2', format: 'checkpoint' });
 const Z_IMAGE_MAIN = config('z-image-main', 'main', { base: 'z-image', format: 'checkpoint' });
+const LTX25_CHECKPOINT = config('ltx25-main', 'main', { base: 'ltx-2', format: 'checkpoint', generation: '2.5' });
+const LTX25_FOLDER = config('ltx25-folder', 'main', {
+  base: 'ltx-2',
+  components: { transformer: 'transformer.safetensors' },
+  format: 'diffusers',
+  generation: '2.5',
+});
 
 const GEMMA4_ENCODER = config('gemma4-encoder', 'gemma4_encoder', { cpu_only: null });
 const QWEN3_VL_ENCODER_WITHOUT_CPU_ONLY = config('qwen3-vl-encoder', 'qwen3_vl_encoder', {});
@@ -682,6 +689,39 @@ describe('ModelDetail', () => {
       )
     ).toBe(false);
     expect(getQuantizedCopyOptions).not.toHaveBeenCalled();
+  });
+
+  it.each([LTX25_CHECKPOINT, LTX25_FOLDER])('shows the copy action for eligible LTX-2.5 record %#', async (model) => {
+    setModelsSnapshotForTests({ models: [model], status: 'loaded' });
+    await renderDetail(model.key);
+
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+
+    await expect.element(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' })).toBeVisible();
+  });
+
+  it.each([
+    config('ltx-old', 'main', { base: 'ltx-2', format: 'checkpoint', generation: '2.3' }),
+    config('ltx-components-only', 'main', {
+      base: 'ltx-2',
+      components: { transformer: 'transformer.safetensors' },
+      components_only: true,
+      format: 'diffusers',
+      generation: '2.5',
+    }),
+    config('ltx-no-transformer', 'main', {
+      base: 'ltx-2',
+      components: { video_vae: 'vae.safetensors' },
+      format: 'diffusers',
+      generation: '2.5',
+    }),
+  ])('hides the copy action for ineligible LTX records %#', async (model) => {
+    setModelsSnapshotForTests({ models: [model], status: 'loaded' });
+    await renderDetail(model.key);
+    await userEvent.click(page.getByRole('button', { name: 'models.actions' }));
+    await expect.element(page.getByRole('menu')).toBeVisible();
+
+    await expect.element(page.getByRole('menuitem', { name: 'models.saveQuantizedCopy' })).not.toBeInTheDocument();
   });
 
   it('drops a copy result after the account changes while the request is pending', async () => {
