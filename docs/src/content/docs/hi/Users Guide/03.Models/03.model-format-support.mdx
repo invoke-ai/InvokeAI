@@ -35,7 +35,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | परिवार | Diffusers | Single file (bf16) | fp8 scaled | int8 | int4 | nvfp4 | MXFP8 | GGUF | SDNQ | NF4 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | [SD 1.x / 2.x](/users-guide/models/local-models/stable-diffusion-1-2/), [SDXL](/users-guide/models/local-models/sdxl/) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | R | ✗ | ✗ |
-| [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (सिर्फ़ transformer: T5, CLIP-L, CLIP-G और VAE अलग से इंस्टॉल किए जाते हैं) | ✗ | ✗ |
+| [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✓ (native MMDiT safetensors, सिर्फ़ transformer) | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (सिर्फ़ transformer: T5, CLIP-L, CLIP-G और VAE अलग से इंस्टॉल किए जाते हैं) | ✗ | ✗ |
 | [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | ✓ |
 | [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | Diffusers फ़ोल्डर के अंदर (FLUX.2 [dev]) |
 | [FLUX.3](/users-guide/models/local-models/flux-3/) | ✓ | ✓ | ✓ | ✓ | R | ✓ | – | ✓ | – | – |
@@ -75,6 +75,8 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
+- **SD 3 native safetensors** dense MMDiT transformer को FP16, BF16 या FP32 में लोड करते हैं। T5, CLIP-L,
+  CLIP-G और VAE को अलग से चुनें, भले ही वे फ़ाइल में शामिल हों।
 - **SD 3 GGUF** में city96 के transformer-only builds और stable-diffusion.cpp के conversions आते हैं, जिनका bundled VAE
   इस्तेमाल नहीं होता।
 - LTX-2.0/2.3 फ़ाइलें, GGUF builds सहित, संदेश के साथ इंस्टॉल होने में विफल होती हैं। Wan 2.1, Wan Animate, S2V, Fun-Control
@@ -259,7 +261,7 @@ starter models करते हैं, उसे किसी नाम की �
 | FLUX.3 | ✓ (diffusers/PEFT, ComfyUI और ai-toolkit फ़ाइलें और Diffusers फ़ोल्डर, DoRA सहित, और diffusers या BFL module नामों के तहत LoKR और LoHA; LyCORIS के flattened `lycoris_…` नाम पहचाने नहीं जाते, और diffusers header वाले PEFT LoKr/LoHa adapters और distillation extracts अस्वीकार किए जाते हैं, जैसा family पेज पर बताया गया है) | ✗ | |
 | LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (plain low-rank; LoKR, LoHA और DoRA अस्वीकार किए जाते हैं) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR और LoHA भी, DoRA अस्वीकार किया जाता है) | ✗ | |
-| SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers और GGUF mains पर) | ✗ | |
+| SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers, native safetensors और GGUF main models पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता) | ✗ | |
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
 | CogView4 | ✗ | ✗ | |
