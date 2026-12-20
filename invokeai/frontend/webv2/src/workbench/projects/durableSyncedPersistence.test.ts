@@ -1720,6 +1720,27 @@ describe('durable project persistence', () => {
     expect(api.records.get(project.id)).toMatchObject({ revision: 2, workspace: { revision: 2 } });
   });
 
+  it('splits a whole project that holds a sequence under the sequence floor, so an older build cannot drop it', async () => {
+    const owner = captureAccountScope();
+    const api = createApi();
+    const project = { ...createDraftProject([]), sequence: { clips: [{ id: 'clip' }] } } as Project;
+    api.records.set(project.id, toRecord(project));
+    vi.mocked(api.loadSession).mockResolvedValue({
+      account: createInitialWorkbenchState().account,
+      activeProjectId: project.id,
+      openProjectIds: [project.id],
+    });
+    const service = createService(owner, api);
+    const loaded = await service.loadWorkbench();
+
+    await service.saveWorkbench(loaded.state);
+
+    expect(vi.mocked(api.updateProject).mock.calls[0]![1]).toMatchObject({
+      data: { documentSchemaVersion: 4, sequence: { clips: [{ id: 'clip' }] } },
+      minimum_document_schema_version: 5,
+    });
+  });
+
   it.each([
     { baseRevision: 1, expectedConflict: false },
     { baseRevision: 2, expectedConflict: true },

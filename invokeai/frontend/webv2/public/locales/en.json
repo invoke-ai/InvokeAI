@@ -7250,10 +7250,10 @@
         "unknownFps": "{{name}} has no known frame rate",
         "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",
         "loadFailed": "Could not load {{name}}",
-        "unreadable": "This sequence can't be opened by this version",
+        "unreadable": "This sequence needs a newer version of Invoke",
         "unreadableDescription": "It is kept as it was saved. Open the project in a newer version of Invoke to edit it.",
         "wholeProject": "This project can't hold a sequence yet",
-        "wholeProjectDescription": "One of its workflows repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow or save it again as a new one to use the timeline here."
+        "wholeProjectDescription": "The workflow “{{workflow}}” repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow from the project to use the timeline here."
       }
     }
   },

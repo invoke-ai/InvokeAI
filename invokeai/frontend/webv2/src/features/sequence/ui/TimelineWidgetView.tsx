@@ -79,11 +79,12 @@ const TimelineSession = ({ port, runtime }: { port: SequenceProjectPort; runtime
 
 const TimelineContent = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
   const refusal = useTimeline((state) => state.refusal, Object.is);
+  const workflow = useTimeline((state) => state.blockingWorkflow, Object.is);
   const { t } = useTranslation();
   return refusal ? (
     <EmptyState
       bg="bg.panel"
-      description={t(`widgets.timeline.notices.${refusal}Description`)}
+      description={t(`widgets.timeline.notices.${refusal}Description`, { workflow })}
       h="full"
       title={t(`widgets.timeline.notices.${refusal}`)}
     />
