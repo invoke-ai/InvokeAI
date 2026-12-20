@@ -59,7 +59,7 @@ export const WorkbenchHotkeyRuntime = () => {
     void commandApi.executeForSource(hotkey.commandId, getHotkeyExecutionSource(hotkey, source));
   });
 
-  const handleHotkey = useEffectEvent((event: KeyboardEvent, matchedKey: string) => {
+  const handleHotkey = useEffectEvent((event: KeyboardEvent, matchedKey: string): void | false => {
     // A focused toast button keeps its activation keys; no shortcut, however scoped, takes them.
     if (event.isComposing || event.keyCode === 229 || isToastActivationKeyEvent(event)) {
       return;
@@ -78,7 +78,7 @@ export const WorkbenchHotkeyRuntime = () => {
     });
 
     if (!hotkey) {
-      return;
+      return false;
     }
 
     if (shouldPreventHotkeyDefault(hotkey)) {
