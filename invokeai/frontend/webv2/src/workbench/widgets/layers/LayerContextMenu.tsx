@@ -758,7 +758,7 @@ const LayerMenu = ({
     }
     if (!needsBakedControlPixels(layer)) {
       const id = createLayerId();
-      addCopy(copyRasterToControl(layer, id, base), getActionLabel('use-as-control-layer'));
+      addCopy(copyRasterToControl(layer, id, base), getActionLabel('copy-to-control'));
       revealProperties(id);
       return;
     }
