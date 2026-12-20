@@ -10,6 +10,7 @@ import torch
 from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization.nvfp4 import dequantize_nvfp4_weight
+from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
 from invokeai.backend.util import nvml
 
 
@@ -82,6 +83,7 @@ def test_only_measured_builds_probe_once_across_loads(monkeypatch, hardware, pro
         monkeypatch.setattr(torch.version, "cuda", "13.4")
 
     key = _key()
+    assert is_windows_n1x_build() is windows
     assert caps.safe_nvfp4_execution_context()
     assert caps.check_launch(key)
     with ThreadPoolExecutor(max_workers=4) as pool:

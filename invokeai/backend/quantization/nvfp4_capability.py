@@ -11,6 +11,7 @@ import torch
 
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
+from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
@@ -21,20 +22,9 @@ _GB10 = ("NVIDIA GB10", "580.178.04")
 _N1X = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.47")
 
 
-def _is_windows_n1x_build() -> bool:
-    # TorchVersion equality parses and normalizes both operands. Only exact build strings qualify.
-    return (
-        str(torch.__version__) == "2.14.0+cu134"
-        and torch.version.cuda == "13.4"
-        and torch.version.hip is None
-        and platform.system() == "Windows"
-        and platform.machine() in {"ARM64", "aarch64"}
-    )
-
-
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return _is_windows_n1x_build() or (
+    return is_windows_n1x_build() or (
         str(torch.__version__) == "2.14.1+cu130"
         and torch.version.cuda == "13.0"
         and torch.version.hip is None
@@ -111,7 +101,7 @@ def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
     if key.capability < (10, 0):
         major, minor = key.capability
         return f"it needs compute capability 10.0 or newer, this GPU has {major}.{minor}", logging.INFO
-    profile = _N1X if _is_windows_n1x_build() else _GB10
+    profile = _N1X if is_windows_n1x_build() else _GB10
     if key.capability != (12, 1) or (key.identity[0], key.driver) != profile:
         return (
             f"{key.identity[0]} with capability {key.capability} and driver {key.driver} is not qualified",

@@ -16,6 +16,8 @@ Die per Modell festgelegte **Weight Storage**-Auswahl im Model Manager bestimmt 
 | **INT8** | Geeignete dichte Linears verwenden, sofern vom Loader unterstützt, die rotierte INT8-Darstellung. |
 | **NVFP4** | Geeignete dichte Linears verwenden, sofern vom Loader unterstützt, gepacktes NVFP4. |
 
+Unter Windows ARM64 mit PyTorch 2.14.0+cu134 (CUDA 13.4) und einer integrierten NVIDIA-GPU mit Compute Capability 12.1 (N1X) kann eine geeignete BF16-zu-skaliertem-FP8-Konvertierung beim Laden mit BF16-Rechengenauigkeit auf der GPU erfolgen, sofern der Speicher ausreicht. Andernfalls wird auf der CPU konvertiert. Dieser Ladepfad ändert die Einstellung für FP8 Compute nicht. **Save quantized copy** läuft weiterhin auf der CPU.
+
 **Weight storage für BF16-Modelle.** Probiere bei LTX-2.5 Dev und Distilled die Konvertierung geeigneter BF16-Transformerschichten beim Laden zuerst aus, um Speicherbedarf und Ausgabequalität zu prüfen. Für geeignete Modelle von Krea-2, Z-Image und LTX-2.5 erstellt [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) eine wiederverwendbare Datei in FP8 (scaled), INT8 oder NVFP4. Bei LTX-2.5 wird ein unabhängiger Transformer als Einzeldatei gespeichert, der Dev oder Distilled beibehält. Komponenten werden nicht gespeichert. Für wiederholte Nutzung wähle eine kompatible gespeicherte Datei und lasse **Weight Storage** auf **Default**. Die Speicherung ist unabhängig von nativer Berechnung. **FP8 (legacy)** ist nur eine Ladeoption und lässt sich nicht als quantisierte Kopie speichern.
 
 ## Nach Dateiformat

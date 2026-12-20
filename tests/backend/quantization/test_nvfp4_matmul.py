@@ -34,6 +34,7 @@ from invokeai.backend.quantization.nvfp4 import (
     dequantize_nvfp4_weight,
     quantize_dense_to_nvfp4,
 )
+from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
 
 # Added to the faked native output: a result the dequantized fallback cannot produce, so a test can tell
@@ -962,7 +963,7 @@ def _nvidia_gpu_unavailable_reason() -> str | None:
         return "needs compute capability 10.0 or newer (Blackwell)"
     if not caps.safe_nvfp4_execution_context():
         return "needs a qualified NVFP4 build"
-    if caps._is_windows_n1x_build():
+    if is_windows_n1x_build():
         name = torch.cuda.get_device_properties(0).name
         if name != "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)":
             return "needs the exact NVIDIA RTX Spark N1X device"

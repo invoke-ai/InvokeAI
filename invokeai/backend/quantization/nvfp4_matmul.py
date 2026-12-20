@@ -23,6 +23,7 @@ from invokeai.backend.quantization import nvfp4_validation as validation
 from invokeai.backend.quantization.block_scale_tiles import TILE_ROWS, block_scale_grid
 from invokeai.backend.quantization.nvfp4_capability import safe_nvfp4_execution_context as safe_nvfp4_execution_context
 from invokeai.backend.quantization.nvfp4_workspace import nvfp4_chunk_rows, nvfp4_fused_reference_rows
+from invokeai.backend.quantization.torch_builds import is_windows_n1x_build
 from invokeai.backend.util.cast_to_device import cast_to_device
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
@@ -243,7 +244,7 @@ def _fused_activation_supported(x: torch.Tensor) -> bool:
 @functools.cache
 def _fused_device_qualified(device_index: int) -> bool:
     linux_gb10 = torch.__version__ == "2.14.1+cu130" and torch.version.cuda == "13.0"
-    windows_n1x = caps._is_windows_n1x_build()
+    windows_n1x = is_windows_n1x_build()
     if not linux_gb10 and not windows_n1x:
         return False
     linux_gb10 = linux_gb10 and platform.system() == "Linux" and platform.machine() == "aarch64"

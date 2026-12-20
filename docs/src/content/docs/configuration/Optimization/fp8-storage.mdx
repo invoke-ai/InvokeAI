@@ -18,6 +18,8 @@ model loads. It is independent of global compute switches, which choose how elig
 | **INT8** | Use rotated INT8 storage for eligible dense linears where the loader supports it. |
 | **NVFP4** | Use packed NVFP4 storage for eligible dense linears where the loader supports it. |
 
+On Windows ARM64 with PyTorch 2.14.0+cu134 (CUDA 13.4) and an integrated NVIDIA GPU with compute capability 12.1 (N1X), an eligible BF16-to-scaled-FP8 load using BF16 compute precision may encode on the GPU when memory permits. Otherwise, encoding runs on the CPU. This load path does not change the FP8 Compute setting. **Save quantized copy** still runs on the CPU.
+
 **Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality. Repeated generations reuse loaded weights while the model stays in memory.
 
 For regular use, choose a compatible quantized file and leave **Weight Storage** on **Default**. This skips conversion each time InvokeAI reloads the model from disk. For eligible Krea-2, Z-Image and LTX-2.5 models, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) creates a reusable FP8 (scaled), INT8 or NVFP4 file. LTX-2.5 saves an independent single-file transformer that preserves Dev or Distilled. Components are not saved. Keep the BF16 original for quality comparison or fallback if disk space allows. Weight storage is separate from native compute, and neither conversion nor a saved copy guarantees a particular inference speed or quality.

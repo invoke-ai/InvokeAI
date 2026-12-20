@@ -16,6 +16,8 @@ Model Manager का प्रति-model **Weight Storage** विकल्प
 | **INT8** | Loader समर्थन होने पर योग्य dense linears के लिए rotated INT8 storage इस्तेमाल करता है। |
 | **NVFP4** | Loader समर्थन होने पर योग्य dense linears के लिए packed NVFP4 storage इस्तेमाल करता है। |
 
+Windows ARM64 पर PyTorch 2.14.0+cu134 (CUDA 13.4) और compute capability 12.1 (N1X) वाले integrated NVIDIA GPU में, BF16 compute precision के साथ योग्य BF16-to-scaled-FP8 load के दौरान पर्याप्त memory होने पर encoding GPU पर हो सकती है। अन्यथा encoding CPU पर होती है। यह load path FP8 Compute setting नहीं बदलता। **Save quantized copy** अब भी CPU पर चलता है।
+
 **BF16 models के लिए Weight storage।** LTX-2.5 Dev और Distilled में memory use और output quality जाँचने के लिए load पर योग्य BF16 transformer layers का conversion आज़माएँ। Krea-2, Z-Image और LTX-2.5 के योग्य models के लिए [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) FP8 (scaled), INT8 या NVFP4 में reuse योग्य file बनाता है। LTX-2.5 में यह स्वतंत्र single-file transformer सेव करता है और Dev या Distilled variant बनाए रखता है। Components सेव नहीं होते। बार-बार उपयोग के लिए compatible saved file चुनें और **Weight Storage** को **Default** पर रखें। Storage native compute से अलग है। **FP8 (legacy)** केवल load विकल्प है और quantized copy के रूप में सेव नहीं किया जा सकता।
 
 ## File format के अनुसार
