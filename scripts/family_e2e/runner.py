@@ -300,13 +300,26 @@ def process_identity(pid: int) -> list[float] | None:
         return None
 
 
+# On macOS, psutil's create time of one process can move by a whole second between reads, so two reads of the same
+# process may differ by exactly 1.0 s. A later process that reuses the pid starts well after this window.
+CREATE_TIME_TOLERANCE_S = 2.0
+
+
+def same_process(a: list[float] | None, b: list[float] | None) -> bool:
+    """Whether two [pid, create time] identities name the same process: the same pid, and create times within
+    CREATE_TIME_TOLERANCE_S."""
+    if not a or not b:
+        return False
+    return int(a[0]) == int(b[0]) and abs(a[1] - b[1]) < CREATE_TIME_TOLERANCE_S
+
+
 def _identified(identity: list[float] | None) -> psutil.Process | None:
     """The process named by [pid, create time], also one that exited and is not reaped yet (a zombie)."""
     if not identity:
         return None
     try:
         process = psutil.Process(int(identity[0]))
-        return process if abs(process.create_time() - identity[1]) < 1.0 else None
+        return process if same_process([process.pid, process.create_time()], identity) else None
     except psutil.Error:
         return None
 
