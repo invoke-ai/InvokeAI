@@ -303,10 +303,12 @@ export const TimelineClip = ({
       let laneTrackId: string | null = null;
       let offset = 0;
       if (current.edge === 'move') {
-        // Not the topmost element: over another track that is this clip, drawn there but still inside its own lane.
-        const lane = event.currentTarget.ownerDocument
+        // The dragged clip stays in its own lane's subtree and may paint above the target lane: look through it
+        // only, so a ruler or header covering a lane still blocks the drop.
+        const clipElement = event.currentTarget;
+        const lane = clipElement.ownerDocument
           .elementsFromPoint(event.clientX, event.clientY)
-          .find((element) => !event.currentTarget.contains(element))
+          .find((element) => !clipElement.contains(element))
           ?.closest<HTMLElement>('[data-timeline-lane]');
         const ownLane = event.currentTarget.parentElement;
         if (lane && ownLane && lane.dataset.trackKind === clip.source.stream && lane.dataset.timelineLane) {
@@ -353,10 +355,10 @@ export const TimelineClip = ({
         const edge = event.shiftKey ? 'out' : 'in';
         const range = trimRange(document, clip, edge, mediaTicks, alone);
         const delta = Math.min(range.max, Math.max(range.min, step));
-        if (delta === 0) {
-          return;
+        // At the limit the key is still ours: unhandled, Alt+Left navigates the browser back.
+        if (delta !== 0) {
+          edit((doc) => trimClip(doc, clip.id, edge, clip.source[edge] + delta, alone));
         }
-        edit((doc) => trimClip(doc, clip.id, edge, clip.source[edge] + delta, alone));
       } else if (step !== 0 && !event.shiftKey) {
         const partner = alone ? undefined : partnerOf(document.clips, clip);
         const start = Math.max(clip.start + step, clip.start - Math.min(clip.start, partner?.start ?? clip.start));
