@@ -46,7 +46,9 @@ _CPU_ROW_CHUNK = 128
 _INT8_ROW_CHUNK = 256
 _INT8_CUDA_ROW_CHUNK_ELEMENTS = 4_194_304
 _INT8_CUDA_WIDTHS = frozenset({2048, 4096, 8192, 16384})
-_INT8_CUDA_DRIVER = "580.178.04"
+_INT8_CUDA_GB10_DRIVER = "580.178.04"
+_INT8_CUDA_N1X_NAME = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
+_INT8_CUDA_N1X_DRIVER = "621.47"
 _SCRATCH_BYTES_PER_ELEMENT = 64
 _CUDA_HEADROOM_SLACK = 512 * 2**20
 _INT8_MARKER_BYTES = b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'
@@ -806,7 +808,7 @@ def _select_candidates(
             source_bytes = rows * cols * view.dtype.itemsize
             scratch_bytes = row_chunk * cols * _SCRATCH_BYTES_PER_ELEMENT
             elements = rows * cols
-            # The source and payload coexist on CPU and GB10 while the final CPU store is pre-touched.
+            # The source, temporary CUDA payload, and canonical CPU payload coexist during integrated-CUDA encoding.
             device_peak = (
                 2 * source_bytes
                 + 2 * elements
@@ -867,7 +869,7 @@ def _select_candidates(
         candidate_unified = unified or (storage == "fp8_scaled" and fp8_cuda_free is not None)
         host_scratch = arrays + chunk_scratch if encode_device.type == "cpu" or candidate_unified else 0
         if storage == "int8" and encode_device.type == "cuda":
-            # GB10 shares the admitted host pool. The source and CPU payload are charged separately by _admit.
+            # Integrated CUDA shares the admitted host pool. The source and CPU payload are charged separately by _admit.
             host_scratch = source_bytes + elements + rows * torch.float32.itemsize + chunk_scratch
         elif candidate_unified and encode_device.type == "cuda":
             # The reader's source and returned CPU codes are already charged separately by _admit.
@@ -901,20 +903,23 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_sca
     """Return integrated-pool headroom for the measured encoder configuration."""
     windows_n1x = is_windows_n1x_build()
     linux_gb10 = is_linux_gb10_build()
-    if device.type != "cuda" or (storage == "int8" and not linux_gb10) or (not windows_n1x and not linux_gb10):
+    if device.type != "cuda" or (not windows_n1x and not linux_gb10):
         return None
     try:
         if not torch.cuda.is_available():
             return None
         properties = torch.cuda.get_device_properties(device)
+        name = getattr(properties, "name", None)
         if (
             (properties.major, properties.minor) != (12, 1)
             or not bool(getattr(properties, "is_integrated", False))
-            or (linux_gb10 and properties.name != "NVIDIA GB10")
+            or (linux_gb10 and name != "NVIDIA GB10")
+            or (storage == "int8" and windows_n1x and name != _INT8_CUDA_N1X_NAME)
         ):
             return None
         if storage == "int8":
-            if nvml.driver_version() != _INT8_CUDA_DRIVER:
+            expected_driver = _INT8_CUDA_N1X_DRIVER if windows_n1x else _INT8_CUDA_GB10_DRIVER
+            if nvml.driver_version() != expected_driver:
                 return None
             matmul = torch.backends.cuda.matmul
             precision = getattr(matmul, "fp32_precision", None)

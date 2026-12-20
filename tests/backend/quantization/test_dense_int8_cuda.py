@@ -1,4 +1,4 @@
-"""The opt-in Linux GB10 INT8 load encoder is an all-or-CPU plan."""
+"""The opt-in integrated-CUDA INT8 load encoder is an all-or-CPU plan."""
 
 from types import SimpleNamespace
 
@@ -122,7 +122,7 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
         "get_device_properties",
         lambda _device: SimpleNamespace(major=12, minor=1, is_integrated=True, name="NVIDIA GB10"),
     )
-    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: dense_weights._INT8_CUDA_DRIVER)
+    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: "580.178.04")
     matmul = SimpleNamespace(fp32_precision="tf32")
     backends = SimpleNamespace(
         cuda=SimpleNamespace(
@@ -154,12 +154,70 @@ def test_int8_cuda_probe_rejects_tf32_and_override_before_legacy_queries(monkeyp
     assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") == 2**40
 
 
-def test_windows_does_not_probe_int8_cuda(monkeypatch) -> None:
-    monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: False)
-    monkeypatch.setattr(dense_weights, "is_windows_n1x_build", lambda: True)
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("Windows INT8 must stay on CPU"))
+@pytest.mark.parametrize(
+    ("build", "name", "driver", "expected"),
+    [
+        ("windows", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.47", True),
+        ("windows", None, "621.47", False),
+        ("linux", "NVIDIA GB10", "580.178.04", True),
+        ("windows", "NVIDIA GB10", "621.47", False),
+        ("windows", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.48", False),
+        ("linux", "NVIDIA GB10X", "580.178.04", False),
+        ("linux", "NVIDIA GB10", "621.47", False),
+        ("unsupported", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "621.47", False),
+    ],
+    ids=[
+        "windows-n1x",
+        "windows-missing-name",
+        "linux-gb10",
+        "windows-wrong-name",
+        "windows-wrong-driver",
+        "linux-wrong-name",
+        "linux-wrong-driver",
+        "unsupported-build",
+    ],
+)
+def test_int8_cuda_probe_requires_the_exact_integrated_build_device_and_driver(
+    monkeypatch, build: str, name: str | None, driver: str, expected: bool
+) -> None:
+    monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
+    monkeypatch.setattr(dense_weights, "is_linux_gb10_build", lambda: build == "linux")
+    monkeypatch.setattr(dense_weights, "is_windows_n1x_build", lambda: build == "windows")
+    properties_devices = []
+    memory_devices = []
 
-    assert dense_weights._integrated_cuda_memory_free(torch.device("cuda"), "int8") is None
+    def get_properties(device):
+        properties_devices.append(device)
+        properties = {"major": 12, "minor": 1, "is_integrated": True}
+        if name is not None:
+            properties["name"] = name
+        return SimpleNamespace(**properties)
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", get_properties)
+    monkeypatch.setattr(dense_weights.nvml, "driver_version", lambda: driver)
+    monkeypatch.setattr(
+        torch,
+        "backends",
+        SimpleNamespace(
+            cuda=SimpleNamespace(
+                matmul=SimpleNamespace(fp32_precision="ieee"),
+                preferred_blas_library=lambda: SimpleNamespace(name="Cublas"),
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        dense_weights.TorchDevice,
+        "integrated_cuda_memory_free",
+        classmethod(lambda _cls, device: memory_devices.append(device) or 2**40),
+    )
+
+    device = torch.device("cuda:2")
+    free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
+
+    assert free_bytes == (2**40 if expected else None)
+    assert properties_devices == ([device] if build in {"windows", "linux"} else [])
+    assert memory_devices == ([device] if expected else [])
 
 
 def test_int8_cuda_host_admission_retries_as_one_cpu_plan_before_reads(tmp_path, monkeypatch) -> None:

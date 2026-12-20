@@ -23,7 +23,7 @@ For eligible loads with BF16 source weights and BF16 compute precision, set the 
 - Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 with an integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
 
-For **INT8**, InvokeAI can also convert BF16 weights on the Linux GB10 setup above with driver 580.178.04, BF16 compute and full FP32 matrix precision. This was tested with LTX-2.5 Dev. All eligible matrices must have supported dimensions. Windows uses CPU conversion for INT8.
+For **INT8**, InvokeAI can also convert BF16 weights on the GPU with the two configurations listed above. Windows N1X requires driver 621.47, and Linux GB10 requires driver 580.178.04. Conversion is automatic with BF16 compute, full-precision FP32 cuBLAS, and supported dimensions for every eligible layer. Both configurations were tested with LTX-2.5 Dev.
 
 If GPU conversion is unavailable or staging does not fit, InvokeAI uses the CPU if the CPU plan fits. For INT8, this decision applies to the whole model. A failure during conversion stops the load. These storage choices do not enable FP8 or INT8 compute. **Save quantized copy** still runs on the CPU.
 

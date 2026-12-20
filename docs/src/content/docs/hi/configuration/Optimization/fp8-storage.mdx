@@ -21,7 +21,7 @@ Model Manager का प्रति-model **Weight Storage** विकल्प
 - Windows ARM64 पर integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4) के साथ।
 - Linux aarch64 पर integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0) के साथ।
 
-**INT8** के लिए InvokeAI ऊपर दिए Linux GB10 setup पर driver 580.178.04, BF16 compute और full FP32 matrix precision के साथ BF16 weights convert कर सकता है। इसे LTX-2.5 Dev के साथ जाँचा गया। हर योग्य matrix के dimensions समर्थित होने चाहिए। Windows में INT8 conversion CPU पर होता है।
+**INT8** के लिए, InvokeAI ऊपर दी गई दोनों configurations के साथ GPU पर BF16 weights convert कर सकता है। Windows N1X के लिए driver 621.47 और Linux GB10 के लिए driver 580.178.04 आवश्यक है। BF16 compute, full-precision FP32 cuBLAS और हर योग्य layer के समर्थित dimensions होने पर conversion अपने-आप होता है। दोनों configurations को LTX-2.5 Dev के साथ जाँचा गया।
 
 GPU conversion उपलब्ध न होने या staging memory में फिट न होने पर, InvokeAI CPU इस्तेमाल करता है यदि CPU plan memory में फिट हो। INT8 के लिए यह निर्णय पूरे model पर लागू होता है। Conversion के दौरान विफलता पर load रुक जाता है। ये storage विकल्प FP8 या INT8 compute चालू नहीं करते। **Save quantized copy** CPU पर चलता है।
 
