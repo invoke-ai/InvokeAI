@@ -40,7 +40,10 @@ from typing import TypeAlias
 
 from pydantic import BaseModel, Field
 
+from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER
 from invokeai.backend.model_manager.configs.default_settings import WEIGHT_STORAGE
+from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.main import Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config
 from invokeai.backend.model_manager.taxonomy import (
     QUANTIZED_MODEL_FORMATS,
     BaseModelType,
@@ -229,14 +232,18 @@ def weight_storage_options(base: BaseModelType, type: ModelType, format: ModelFo
 
     Krea-2 and Z-Image single-file transformers have a versioned storage selector. Their old FP8
     setting remains readable through the compatibility capability, but is not a modern choice.
-    Other loaders keep the existing Default/FP8 contract until they are migrated.
+    LTX-2 adds only NVFP4 to its existing Default/FP8 choices.
     """
     key = (base, type, format)
     if key in _MIGRATED_WEIGHT_STORAGE_KEYS:
         return ("default", "dense", "fp8_scaled", "int8", "nvfp4")
-    if fp8_storage_verdict(base, type, format).supported:
-        return ("default", "fp8")
-    return ("default",)
+    if (
+        base is BaseModelType.LTX2
+        and type is ModelType.Main
+        and format in (ModelFormat.Checkpoint, ModelFormat.Diffusers)
+    ):
+        return ("default", "fp8", "nvfp4")
+    return _phase1_weight_storage_options(base, type, format)
 
 
 def _phase1_weight_storage_options(
@@ -245,7 +252,9 @@ def _phase1_weight_storage_options(
     """The Phase 1 projection for keys that have a selector-aware client."""
     if (base, type, format) in _MIGRATED_WEIGHT_STORAGE_KEYS:
         return ("default", "fp8", "int8", "nvfp4")
-    return weight_storage_options(base, type, format)
+    if fp8_storage_verdict(base, type, format).supported:
+        return ("default", "fp8")
+    return ("default",)
 
 
 def weight_storage_options_for_api(
@@ -255,6 +264,20 @@ def weight_storage_options_for_api(
     if weight_storage_api == 1:
         return _phase1_weight_storage_options(base, type, format)
     return weight_storage_options(base, type, format)
+
+
+def weight_storage_options_for_config(
+    config: AnyModelConfig, weight_storage_api: int = 2
+) -> tuple[WEIGHT_STORAGE, ...]:
+    """Narrow the loader's choices once identification tells us which components the record supplies."""
+    choices = weight_storage_options_for_api(config.base, config.type, config.format, weight_storage_api)
+    if isinstance(config, (Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config)):
+        if config.generation != "2.5" or (
+            isinstance(config, Main_Diffusers_LTX2_Config)
+            and (config.components_only or not config.components.get(ROLE_TRANSFORMER))
+        ):
+            return tuple(choice for choice in choices if choice != "nvfp4")
+    return choices
 
 
 def fp8_storage_support(*, weight_storage_api: int = 0) -> list[Fp8StorageSupport]:

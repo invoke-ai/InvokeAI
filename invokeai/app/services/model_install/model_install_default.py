@@ -387,6 +387,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 # reclaims its tmpdir. Skipping it here would strand the partial download instead: no job is
                 # created to clean up, and startup cleanup keeps any readable non-terminal marker.
                 config_in = ModelRecordChanges(**(entry.config_in or {}))
+                config_in._weight_storage_api = entry.weight_storage_api
                 normalize_legacy_fp8_selector(config_in)
                 seen_sources.add(source_str)
             except Exception as e:
@@ -2512,6 +2513,14 @@ class ModelInstallService(ModelInstallServiceBase):
             raise InvalidModelConfigException(reason)
         elif isinstance(result.config, Unknown_Config):
             self._logger.error(f"Could not identify model for {model_path}, detailed results: {result.details}")
+
+        if (
+            config._weight_storage_api == 1
+            and isinstance(config.default_settings, MainModelDefaultSettings)
+            and config.default_settings.weight_storage == "nvfp4"
+            and result.config.base is BaseModelType.LTX2
+        ):
+            raise InvalidModelConfigException("LTX-2 NVFP4 installs require weight_storage_api=2.")
 
         return result.config
 

@@ -1,7 +1,7 @@
 ---
 title: Weight Storage
 description: Choose how supported model weights are retained or converted when loaded.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -17,6 +17,14 @@ model loads. It is independent of global compute switches, which choose how elig
 | **FP8** | Encode eligible dense transformer linears as scaled E4M3FN FP8. Existing quantized weights stay in their published format. |
 | **INT8** | Use rotated INT8 storage for eligible dense linears where the loader supports it. |
 | **NVFP4** | Use packed NVFP4 storage for eligible dense linears where the loader supports it. |
+
+**NVFP4 storage.** Try NVFP4 conversion on load first to check memory use and output quality. Repeated generations reuse the
+loaded weights while the model stays in memory.
+
+For regular use, choose a compatible NVFP4 file and leave **Weight Storage** on **Default**. This skips conversion each time InvokeAI reloads the model from disk. For eligible
+Krea-2 and Z-Image models, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) creates a reusable NVFP4
+file. Keep the BF16 original for quality comparison or fallback if disk space allows. Storage is independent of native
+compute, and neither conversion nor a saved copy guarantees a particular inference speed or quality.
 
 Existing records labelled **FP8 (legacy)** keep the earlier unscaled FP8 cast and its exclusions. InvokeAI does not
 silently convert them to scaled FP8. Choose FP8 explicitly to switch to scaled storage. For a published FP8 checkpoint,
@@ -54,8 +62,10 @@ and reproducibility considerations.
 
 Choices are offered only where the loader can perform the conversion safely. Dense is available when every applicable
 published quantized layer can be decoded. Unsupported requests fail with an explanation rather than partially changing
-the model. Current migrated coverage for NVFP4 storage is limited to the main transformer checkpoint in Krea-2 and
-Z-Image single-file loaders. Their other components and other families retain their existing behavior.
+the model. NVFP4 conversion at load applies to the main transformer in Krea-2 and Z-Image single files.
+For [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev and Distilled, it applies only to eligible BF16 layers in a
+`.safetensors` transformer, installed on its own or in an official-layout folder. The text encoder and other components
+keep their own settings. Published INT8 and NVFP4 builds retain their original weights.
 
 FP8 and NVFP4 activation scales can depend on the complete logical input. For those formats, changing the other samples
 in a batch can change an otherwise unchanged sample's result. INT8 activation scaling is per token. LoRAs are applied

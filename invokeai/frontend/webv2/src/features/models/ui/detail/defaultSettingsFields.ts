@@ -85,14 +85,19 @@ const WEIGHT_STORAGE_LABEL_KEYS: Readonly<Record<string, string>> = {
   nvfp4: 'models.weightStorageOption.nvfp4',
 };
 
-const weightStorageField = (options: readonly string[] | null, selected: string | null): FieldSpec => {
+const weightStorageField = (
+  base: ModelConfig['base'],
+  options: readonly string[] | null,
+  selected: string | null
+): FieldSpec => {
   const allowed = new Set(['default', ...(options ?? [])]);
   const values = new Set(['default', ...(options ?? []), ...(selected === null ? [] : [selected])]);
 
   return {
     control: { kind: 'select', optionLabelKeys: WEIGHT_STORAGE_LABEL_KEYS, options: [...values] },
     defaultValue: 'default',
-    helpTextKey: 'models.weightStorageHelp',
+    helpTextKey:
+      base === 'ltx-2' && options?.includes('nvfp4') ? 'models.ltx2WeightStorageHelp' : 'models.weightStorageHelp',
     inheritLabelKey: 'models.defaultFieldInherited.weightStorage',
     key: 'weight_storage',
     labelKey: 'models.defaultFields.weightStorage',
@@ -234,23 +239,23 @@ const CONTROL_ADAPTER_FIELDS: FieldSpec[] = [
  * they fail the row shows disabled, so it neither jumps in later nor silently disappears.
  */
 export const getFieldsForModel = (
-  model: Pick<ModelConfig, 'default_settings' | 'type'>,
+  model: Pick<ModelConfig, 'base' | 'default_settings' | 'type'>,
   fp8StorageSupported: boolean,
   schedulerRules: SchedulerFieldRules | null,
   weightStorageOptions: readonly string[] | null = null
 ): FieldSpec[] => {
   const selected = selectedWeightStorage(model);
   const hasSavedSelector = typeof model.default_settings?.weight_storage === 'string';
-  const hasModernStorage = weightStorageOptions?.includes('dense') ?? false;
+  const hasModernStorage = weightStorageOptions?.includes('dense') || weightStorageOptions?.includes('nvfp4');
   const showWeightStorage = hasModernStorage || (hasSavedSelector && selected !== 'fp8');
 
   if (model.type === 'main') {
     const storageFields = showWeightStorage
-      ? [weightStorageField(weightStorageOptions, selected)]
+      ? [weightStorageField(model.base, weightStorageOptions, selected)]
       : fp8StorageSupported
         ? [FP8_STORAGE_FIELD]
         : selected !== null
-          ? [weightStorageField(weightStorageOptions, selected)]
+          ? [weightStorageField(model.base, weightStorageOptions, selected)]
           : [];
     const storedScheduler = model.default_settings?.scheduler ?? null;
     const schedulerFields =

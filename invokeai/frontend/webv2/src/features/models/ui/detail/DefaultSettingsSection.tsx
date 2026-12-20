@@ -217,7 +217,17 @@ export const DefaultSettingsSection = ({
     void ensureFp8StorageSupportLoaded();
   });
   const fp8StorageSupported = useFp8StorageSupportSelector((snapshot) => isFp8StorageSupported(snapshot, model));
-  const weightStorageOptions = useFp8StorageSupportSelector((snapshot) => getWeightStorageOptions(snapshot, model));
+  // Storage and component rules need the full record, including LTX-2 generation and folder contents.
+  const isMain = model.type === 'main';
+  const catalog = useModelsSelector((snapshot) => (isMain ? snapshot.models : EMPTY_CATALOG));
+  const isCatalogLoaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
+  const catalogModel = useMemo(
+    () => catalog.find((candidate) => candidate.key === model.key) ?? model,
+    [catalog, model]
+  );
+  const weightStorageOptions = useFp8StorageSupportSelector((snapshot) =>
+    getWeightStorageOptions(snapshot, catalogModel)
+  );
   // Generate's scheduler rules load with the section, as the FP8 answer does; the row shows disabled until they do.
   const { defaultsRules: defaultsRulesSource } = useModelsUi();
   useMountEffect(() => {
@@ -308,18 +318,7 @@ export const DefaultSettingsSection = ({
     setError(null);
   };
 
-  // The component slots of the model's family, which depend on the components chosen so far. Only a main model has
-  // any, so the others do not follow the catalog.
-  const isMain = model.type === 'main';
-  const catalog = useModelsSelector((snapshot) => (isMain ? snapshot.models : EMPTY_CATALOG));
-  const isCatalogLoaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
   const storedComponents = settings.components ?? EMPTY_COMPONENTS;
-  // Generate's component rules read more of the model than the fields projected for this section (a Wan expert tag,
-  // say), so they judge the catalog's own record.
-  const catalogModel = useMemo(
-    () => catalog.find((candidate) => candidate.key === model.key) ?? model,
-    [catalog, model]
-  );
   const componentSlots = useMemo(
     () =>
       isMain && defaultsRulesState.status === 'ready'

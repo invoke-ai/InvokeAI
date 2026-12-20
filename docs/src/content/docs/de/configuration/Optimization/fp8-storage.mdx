@@ -1,7 +1,7 @@
 ---
 title: Gewichtsspeicherung
 description: Legen Sie fest, wie unterstützte Modellgewichte beim Laden gespeichert oder konvertiert werden.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -15,6 +15,15 @@ Die per Modell festgelegte **Weight Storage**-Auswahl im Model Manager bestimmt 
 | **FP8** | Geeignete dichte Transformer-Linears werden als skaliertes E4M3FN-FP8 kodiert. Bereits quantisierte Gewichte behalten ihr veröffentlichtes Format. |
 | **INT8** | Geeignete dichte Linears verwenden, sofern vom Loader unterstützt, die rotierte INT8-Darstellung. |
 | **NVFP4** | Geeignete dichte Linears verwenden, sofern vom Loader unterstützt, gepacktes NVFP4. |
+
+**NVFP4-Speicherung.** Probiere zuerst die NVFP4-Konvertierung beim Laden aus, um Speicherbedarf und Ausgabequalität
+zu prüfen. Wiederholte Generierungen verwenden die geladenen Gewichte weiter, solange das Modell im Speicher bleibt.
+
+Eine kompatible veröffentlichte NVFP4-Datei mit **Default** vermeidet nach einem frischen Laden erneutes Packen. Für
+geeignete Krea-2- und Z-Image-Modelle erstellt [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) eine
+wiederverwendbare NVFP4-Datei. Bewahre die BF16-Originaldatei für Qualitätsvergleiche oder als Rückfalloption auf, wenn
+genügend Speicherplatz vorhanden ist. Die Speicherung ist unabhängig davon, ob die GPU direkt mit NVFP4 rechnet. Eine bestimmte Inferenzgeschwindigkeit
+oder Qualität ist nicht garantiert.
 
 Bestehende Datensätze mit **FP8 (legacy)** behalten den früheren unskalierten FP8-Cast und dessen Ausschlüsse. Sie werden nicht automatisch zu skaliertem FP8 konvertiert. Wähle FP8 ausdrücklich, um auf skalierte Speicherung umzusteigen. Bei einem veröffentlichten FP8-Checkpoint behält Default die veröffentlichten Gewichte bei, während Dense sie beim Laden dekodiert. Die Speicherung ändert die Datei auf der Festplatte nicht. Compute-Schalter ändern die Speicherwahl nicht.
 
@@ -39,7 +48,7 @@ FP8 Compute und Storage sind getrennte Optionen. FP8 Compute konvertiert keine d
 
 ## Abdeckung und Kompatibilität
 
-Eine Auswahl erscheint nur, wenn der Loader die Konvertierung sicher durchführen kann. Dense ist verfügbar, wenn alle betreffenden quantisierten Gewichte sicher dekodiert werden können. Nicht unterstützte Anforderungen schlagen mit einer Erklärung fehl, statt das Modell teilweise zu ändern. Die aktuelle migrierte NVFP4-Speicherabdeckung betrifft nur den Haupt-Transformer-Checkpoint der Krea-2- und Z-Image-Single-File-Loader. Andere Komponenten und Modellfamilien behalten ihr bisheriges Verhalten.
+Eine Auswahl erscheint nur, wenn der Loader die Konvertierung sicher durchführen kann. Dense ist verfügbar, wenn alle betreffenden quantisierten Gewichte sicher dekodiert werden können. Nicht unterstützte Anforderungen schlagen mit einer Erklärung fehl, statt das Modell teilweise zu ändern. Beim Laden von Krea-2 und Z-Image als Einzeldatei gilt die NVFP4-Konvertierung für den Haupt-Transformer. Bei [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev und Distilled gilt sie nur für geeignete BF16-Schichten des Transformers in einer `.safetensors`-Datei, die einzeln oder in einem Modellordner mit offizieller Struktur installiert ist. Der Text-Encoder und die übrigen Komponenten behalten ihre eigenen Einstellungen. Bei veröffentlichten INT8- und NVFP4-Builds bleiben die ursprünglichen Gewichte erhalten.
 
 FP8- und NVFP4-Aktivierungsskalierungen können von der gesamten logischen Eingabe abhängen. Wenn sich andere Beispiele im Batch ändern, kann sich das Ergebnis eines unveränderten Beispiels ändern. INT8 skaliert Aktivierungen pro Token. LoRAs werden in der Compute-Präzision angewendet und sind nicht Teil der gepackten Gewichte.
 

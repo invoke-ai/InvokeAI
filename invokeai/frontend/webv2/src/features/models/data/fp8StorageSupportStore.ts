@@ -98,8 +98,20 @@ export const isFp8StorageSupported = (
 /** Null means this backend has not negotiated the Phase 2 capability field. */
 export const getWeightStorageOptions = (
   snapshot: Fp8StorageSupportSnapshot,
-  model: Pick<ModelConfig, 'base' | 'format' | 'type'>
-): readonly string[] | null => getSupportRow(snapshot, model)?.weight_storage ?? null;
+  model: Pick<ModelConfig, 'base' | 'components' | 'components_only' | 'format' | 'generation' | 'type'>
+): readonly string[] | null => {
+  const options = getSupportRow(snapshot, model)?.weight_storage ?? null;
+  if (model.base !== 'ltx-2' || !options?.includes('nvfp4')) {
+    return options;
+  }
+
+  // The loader key covers every generation and includes folders with no transformer.
+  const hasTransformer =
+    model.format === 'checkpoint' ||
+    (model.format === 'diffusers' && !model.components_only && Boolean(model.components?.transformer));
+
+  return model.generation === '2.5' && hasTransformer ? options : options.filter((option) => option !== 'nvfp4');
+};
 
 /** Modern options for source-based installs whose model identity is not known until the server identifies it. */
 export const getInstallWeightStorageOptions = (snapshot: Fp8StorageSupportSnapshot): readonly string[] | null => {

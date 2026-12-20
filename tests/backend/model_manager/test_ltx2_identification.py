@@ -176,6 +176,20 @@ def test_a_folder_with_a_distilled_transformer_is_a_full_install_of_that_variant
     assert config.components[layout.ROLE_TRANSFORMER] == "ltx-2.5-22b-distilled_diffusion_model_bf16.safetensors"
 
 
+def test_nvfp4_install_requires_a_transformer_and_overrides_the_old_fp8_switch(tmp_path: Path) -> None:
+    _write_components(tmp_path)
+    settings = {"default_settings": {"weight_storage": "nvfp4", "fp8_storage": True}}
+    with pytest.raises(ValueError, match="Weight storage choice 'nvfp4' is unavailable"):
+        _probe(tmp_path, settings)
+
+    path = tmp_path / "ltx-2.5-22b-dev.safetensors"
+    save_file({key: tensor.bfloat16() for key, tensor in _transformer_tensors().items()}, path)
+    for source in (path, tmp_path):
+        config = _probe(source, settings).config
+        assert config.default_settings.weight_storage == "nvfp4"
+        assert config.default_settings.fp8_storage is None
+
+
 def test_the_factory_hands_a_component_folder_to_the_ltx2_config_and_nothing_else(tmp_path: Path) -> None:
     _write_components(tmp_path)
     result = _probe(tmp_path)

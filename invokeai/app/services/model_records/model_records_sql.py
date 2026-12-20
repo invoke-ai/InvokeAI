@@ -162,13 +162,30 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
     return value
 
 
-def _validate_new_weight_storage(record: AnyModelConfig, previous_choice: str, changes: ModelRecordChanges) -> None:
+def _validate_new_weight_storage(
+    record: AnyModelConfig,
+    previous_choice: str,
+    previous_loader: tuple[BaseModelType, ModelType, ModelFormat],
+    changes: ModelRecordChanges,
+) -> None:
     default_settings = getattr(record, "default_settings", None)
     choice = resolve_weight_storage(default_settings)
+    api = changes._weight_storage_api or 1
     if choice == previous_choice:
-        return
+        ltx_transition = (
+            choice == "nvfp4"
+            and (record.base is BaseModelType.LTX2 or previous_loader[0] is BaseModelType.LTX2)
+            and (record.base, record.type, record.format) != previous_loader
+        )
+        if not ltx_transition:
+            return
+        # Check carried NVFP4 against the new loader even when the editing client cannot select it.
+        api = 2
 
-    from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict, weight_storage_options_for_api
+    from invokeai.backend.model_manager.load.fp8_capability import (
+        fp8_storage_verdict,
+        weight_storage_options_for_config,
+    )
 
     settings_changes = changes.default_settings
     legacy_switch_selects_fp8 = (
@@ -186,8 +203,7 @@ def _validate_new_weight_storage(record: AnyModelConfig, previous_choice: str, c
             )
         return
 
-    api = changes._weight_storage_api or 1
-    options = weight_storage_options_for_api(record.base, record.type, record.format, api)
+    options = weight_storage_options_for_config(record, api)
     if choice not in options:
         available = ", ".join(options)
         raise ValueError(
@@ -275,6 +291,7 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
                 raise UnknownModelException("model not found")
             record = _parse(stored)
             previous_storage = resolve_weight_storage(getattr(record, "default_settings", None))
+            previous_loader = (record.base, record.type, record.format)
 
             if allow_class_change:
                 # The changes may cause the model config class to change. To handle this, we need to construct the new
@@ -334,7 +351,7 @@ class ModelRecordServiceSQL(ModelRecordServiceBase):
                 for field_name in changes.model_fields_set:
                     setattr(record, field_name, _changed_value(changes, field_name, record))
 
-            _validate_new_weight_storage(record, previous_storage, changes)
+            _validate_new_weight_storage(record, previous_storage, previous_loader, changes)
 
             # If we get this far, the updated model config is valid, so we can save it to the database.
             if "path" in changes.model_fields_set:

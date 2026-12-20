@@ -392,6 +392,12 @@ class TestTheServedTable:
         assert "weight_storage" not in legacy[krea_key].model_dump(mode="json")
         assert phase1[krea_key].weight_storage == ("default", "fp8", "int8", "nvfp4")
         assert phase2[krea_key].weight_storage == ("default", "dense", "fp8_scaled", "int8", "nvfp4")
+        for format_ in (ModelFormat.Checkpoint, ModelFormat.Diffusers):
+            key = (BaseModelType.LTX2, ModelType.Main, format_)
+            assert "weight_storage" not in legacy[key].model_dump(mode="json")
+            assert phase1[key].weight_storage == ("default", "fp8")
+            assert phase2[key].weight_storage == ("default", "fp8", "nvfp4")
+        assert phase2[(BaseModelType.LTX2, ModelType.Main, ModelFormat.GGUFQuantized)].weight_storage == ("default",)
         assert phase2[(BaseModelType.Flux, ModelType.Main, ModelFormat.Checkpoint)].weight_storage == (
             "default",
             "fp8",

@@ -59,6 +59,16 @@ describe('getFieldsForModel', () => {
     });
   });
 
+  it('offers NVFP4 alongside legacy FP8 when dense conversion is unavailable', () => {
+    const fields = getFieldsForModel(model('ltx-2', 'main'), true, null, ['default', 'fp8', 'nvfp4']);
+
+    expect(fields.find((field) => field.key === 'weight_storage')?.control).toMatchObject({
+      kind: 'select',
+      options: ['default', 'fp8', 'nvfp4'],
+    });
+    expect(fields.map((field) => field.key)).not.toContain('fp8_storage');
+  });
+
   it('keeps the legacy FP8 switch on untouched main loaders with legacy-shaped choices', () => {
     const fields = getFieldsForModel(model('flux', 'main'), true, ANIMA_POLICY, ['default', 'fp8']);
 

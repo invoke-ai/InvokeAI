@@ -1,7 +1,7 @@
 ---
 title: Almacenamiento de pesos
 description: Elige cómo se conservan o convierten los pesos compatibles al cargar un modelo.
-lastUpdated: 2026-12-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -15,6 +15,14 @@ La opción **Weight Storage** por modelo del Model Manager controla la represent
 | **FP8** | Codifica las capas lineales densas aptas del transformer como FP8 E4M3FN escalado. Los pesos ya cuantizados conservan su formato publicado. |
 | **INT8** | Usa almacenamiento INT8 rotado en las capas lineales densas aptas cuando el cargador lo admite. |
 | **NVFP4** | Usa almacenamiento NVFP4 empaquetado en las capas lineales densas aptas cuando el cargador lo admite. |
+
+**Almacenamiento NVFP4.** Prueba primero la conversión NVFP4 al cargar para comprobar el uso de memoria y la calidad de salida.
+Las generaciones repetidas reutilizan los pesos cargados mientras el modelo permanece en memoria.
+
+Un archivo NVFP4 publicado compatible con **Default** evita volver a empaquetar tras una carga en frío. En modelos Krea-2 y
+Z-Image compatibles, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo NVFP4
+reutilizable. Conserva el original BF16 para comparar la calidad o como alternativa si tienes espacio. El almacenamiento es
+independiente del cómputo nativo. No se garantiza una velocidad de inferencia ni una calidad concretas.
 
 Los registros existentes etiquetados **FP8 (legacy)** conservan la conversión FP8 anterior sin escala y sus exclusiones. No se convierten automáticamente a FP8 escalado. Elige FP8 expresamente para cambiar al almacenamiento escalado. En un checkpoint FP8 publicado, Default conserva los pesos publicados y Dense los decodifica al cargar. El almacenamiento no modifica el archivo original. Los ajustes de cómputo no cambian la elección de almacenamiento.
 
@@ -39,7 +47,7 @@ FP8 Compute y Storage son opciones independientes. Activar FP8 Compute no convie
 
 ## Cobertura y compatibilidad
 
-Las opciones aparecen solo cuando el cargador puede realizar la conversión de forma segura. Dense está disponible si todos los pesos cuantizados pertinentes se pueden decodificar. Una solicitud no compatible falla con una explicación, sin modificar parcialmente el modelo. La cobertura NVFP4 migrada actual se limita al checkpoint transformer principal de los cargadores de archivo único de Krea-2 y Z-Image. Los demás componentes y familias mantienen su comportamiento actual.
+Las opciones aparecen solo cuando el cargador puede realizar la conversión de forma segura. Dense está disponible si todos los pesos cuantizados pertinentes se pueden decodificar. Una solicitud no compatible falla con una explicación, sin modificar parcialmente el modelo. Al cargar archivos individuales de Krea-2 y Z-Image, la conversión a NVFP4 se aplica al transformer principal. En [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev y Distilled, solo se aplica a las capas BF16 aptas del transformer en un archivo `.safetensors` instalado por separado o en una carpeta con la estructura oficial. El codificador de texto y los demás componentes conservan sus propios ajustes. Las versiones publicadas en INT8 y NVFP4 mantienen sus pesos originales.
 
 Las escalas de activación FP8 y NVFP4 pueden depender de toda la entrada lógica. Cambiar otras muestras del lote puede cambiar el resultado de una muestra que no haya cambiado. INT8 escala las activaciones por token. Las LoRA se aplican con la precisión de cómputo y no forman parte de los pesos empaquetados.
 

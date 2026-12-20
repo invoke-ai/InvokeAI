@@ -1058,7 +1058,9 @@ def install_model(
     interpreting the job information returned by this route.
     """
     logger = ApiDependencies.invoker.services.logger
-    config._weight_storage_api = _weight_storage_api_version(weight_storage_api)
+    api_version = _weight_storage_api_version(weight_storage_api)
+    # Keep unversioned HTTP installs distinguishable from direct/internal installs, whose PrivateAttr default is 0.
+    config._weight_storage_api = api_version or 1
 
     # A caller may name the key it wants, and the key names the directory the model is moved into and the file its
     # cover image is written to. Reject an unusable one here, where it is being chosen, rather than letting the
@@ -1085,7 +1087,7 @@ def install_model(
     except ValueError as e:
         logger.error(str(e))
         raise HTTPException(status_code=409, detail=str(e))
-    return _project_install_job(result, config._weight_storage_api)
+    return _project_install_job(result, api_version)
 
 
 QuantizedCopyStorage = Literal["fp8_scaled", "int8", "nvfp4"]

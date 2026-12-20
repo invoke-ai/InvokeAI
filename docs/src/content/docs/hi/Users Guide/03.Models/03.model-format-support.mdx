@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -77,6 +77,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
 - **SD 3 GGUF** में city96 के transformer-only builds और stable-diffusion.cpp के conversions आते हैं, जिनका bundled VAE
   इस्तेमाल नहीं होता।
+- **LTX-2.5** के लिए NVFP4 कॉलम प्रकाशित checkpoints को दर्शाता है। Dev या Distilled के BF16 transformer को अलग `.safetensors` फ़ाइल या आधिकारिक संरचना वाले फ़ोल्डर से लोड करते समय भी [NVFP4 storage](/configuration/optimization/fp8-storage/) इस्तेमाल कर सकते हैं।
 - LTX-2.0/2.3 फ़ाइलें, GGUF builds सहित, संदेश के साथ इंस्टॉल होने में विफल होती हैं। Wan 2.1, Wan Animate, S2V, Fun-Control
   और VACE की single files और GGUFs Wan 2.2 के रूप में नहीं पहचाने जाते और unknown models के रूप में इंस्टॉल होते हैं; Wan 2.1 Diffusers
   फ़ोल्डर भी पहचाना नहीं जाता और सपोर्टेड नहीं है।

@@ -5,7 +5,7 @@ Three records make a generation (see ``configs/main.py`` for the split), the tra
 - ``Main`` / ``Checkpoint`` -- the 22B transformer as one official-layout single file: bf16, or Comfy
   ``int8_tensorwise``(+convrot) / ``nvfp4`` with the layers named by a marker or in the header.
   Quantized linears stay packed and dequantize per forward (``Int8ConvrotLinear`` / ``NVFP4Linear``);
-  bf16 files take the FP8-storage path when the device policy asks for it.
+  bf16 files optionally pack block Linears as nvfp4 at load or use layerwise FP8 storage.
 - ``Main`` / ``GGUFQuantized`` -- the same transformer from a community GGUF build. Its Linears stay
   packed as ``GGMLTensor``; the text connectors every build bundles beside it are never read.
 - ``Main`` / ``Diffusers`` -- the component folder: video VAE, audio VAE, vocoder, text projection
@@ -21,7 +21,8 @@ released 2.5 files.
 
 Cache accounting follows the discipline the loader-seam tests pin: ``get_size_fs`` sizes the file(s)
 a submodel is read from so ``_load_and_cache`` reserves the read before it happens, and every path
-reserves what a cast will produce *before* widening a tensor.
+reserves what a cast will produce *before* widening a tensor. Dense-to-nvfp4 reads instead
+reserve the planned result and conversion scratch before reading the first tensor.
 """
 
 import json
@@ -199,6 +200,28 @@ def _diffusers_transformer_key_map(official_keys: Iterable[str]) -> dict[str, st
     return {old: new for new, old in renamed.items()}
 
 
+def _bf16_transformer_keys(header: Mapping[str, Any]) -> dict[str, str]:
+    """Map diffusers names to raw tensor names only for an unambiguous BF16 block layout."""
+    keys = [key for key in header if not _is_bundled_component(key)]
+    selected = {layout.strip_transformer_prefix(key): key for key in keys}
+    if len(selected) != len(keys):
+        return {}
+
+    # The BF16 releases also carry FP32 scale-shift tables.
+    key_map = _diffusers_transformer_key_map(selected)
+    if key_map.keys() != selected.keys():
+        return {}
+    normalized = {new: selected[old] for old, new in key_map.items()}
+    block_dtypes = {
+        header[raw]["dtype"]
+        for key, raw in normalized.items()
+        if key.startswith("transformer_blocks.") and key.endswith(".weight") and len(header[raw]["shape"]) == 2
+    }
+    if block_dtypes != {"BF16"}:
+        return {}
+    return normalized
+
+
 def _diffusers_transformer_conversion(
     key_map: Mapping[str, str], refuse: Callable[[dict[str, Any]], None]
 ) -> KeyConversion:
@@ -338,27 +361,64 @@ class _LTX2ComponentLoading:
         from safetensors.torch import load_file
 
         assert isinstance(self, ModelLoader)
-        model_dtype = self._decision(config, SubModelType.Transformer).dtype
+        decision = self._decision(config, SubModelType.Transformer)
         what = "LTX-2 transformer"
 
         layers = reject_formats_declared_in_the_header(
             path, what, self._logger, {INT8_TENSORWISE_FORMAT, NVFP4_FORMAT}, _TRANSFORMER_SUPPORTED_NOTE
         )
-        sd = load_file(path)
+        dense_read = None
+        model = None
+        if decision.nvfp4_storage and not layers:
+            from invokeai.backend.quantization.dense_weights import read_dense_weights
 
-        # Bare names from here on (the prefix is optional in the official layout, and the header
-        # names quantized layers without it). Components a bundled release stores beside the
-        # transformer are not this model's: dropped by their official prefixes, before any accounting.
-        foreign: list[str] = []
-        for key in list(sd):
-            bare = layout.strip_transformer_prefix(key)
-            if _is_bundled_component(key):
-                foreign.append(key)
-                del sd[key]
-            elif bare != key:
-                sd[bare] = sd.pop(key)
-        if foreign:
-            self._logger.info(f"{what}: ignoring {len(foreign)} tensor(s) of bundled components (e.g. {foreign[0]}).")
+            header = read_safetensors_header(path)
+            selected = _bf16_transformer_keys(header)
+            if selected:
+                model = _build_transformer(selected)
+                dense_read = read_dense_weights(
+                    path,
+                    model,
+                    decision.dtype,
+                    storage="nvfp4",
+                    device=decision.device,
+                    targets=frozenset({"transformer_blocks"}),
+                    skip_patterns=(*_model_declared_skip_patterns(model), "to_gate_logits"),
+                    reserve=self._ram_cache.memory_manager.admit_construction,
+                    select=lambda names: selected if names.keys() == header.keys() else {},
+                    convert=None,
+                )
+
+        if dense_read is None:
+            if decision.nvfp4_storage:
+                self._logger.info(f"{what}: skipping BF16 to NVFP4 conversion for {path.name}, loading as published.")
+                self._admit_cold_load(config, Path(config.path), SubModelType.Transformer)
+            sd = load_file(path)
+            # Bare names from here on (the prefix is optional in the official layout, and the header
+            # names quantized layers without it). Components a bundled release stores beside the
+            # transformer are not this model's: dropped by their official prefixes, before any accounting.
+            foreign: list[str] = []
+            for key in list(sd):
+                bare = layout.strip_transformer_prefix(key)
+                if _is_bundled_component(key):
+                    foreign.append(key)
+                    del sd[key]
+                elif bare != key:
+                    sd[bare] = sd.pop(key)
+            if foreign:
+                self._logger.info(
+                    f"{what}: ignoring {len(foreign)} tensor(s) of bundled components (e.g. {foreign[0]})."
+                )
+
+            conversion = _diffusers_transformer_conversion(
+                # Record every key before the nvfp4 payloads leave the dict.
+                _diffusers_transformer_key_map(sd),
+                # After the nvfp4 pop: nvfp4's block scales are float8 tensors of their own.
+                refuse=lambda remaining: reject_float8_weights(remaining, what, path, _TRANSFORMER_SUPPORTED_NOTE),
+            )
+        else:
+            sd = dense_read.state_dict
+            conversion = None
 
         # Comfy's nvfp4 builds name their layers in the header.
         header_layers = strip_layer_path_prefix(layers)
@@ -372,14 +432,12 @@ class _LTX2ComponentLoading:
             nvfp4=True,
             scaled_fp8=False,
             drop_stray_fp8_sidecars=True,
-            convert=_diffusers_transformer_conversion(
-                # Official -> diffusers names, recorded for every key before the nvfp4 payloads leave the dict.
-                _diffusers_transformer_key_map(sd),
-                # After the nvfp4 pop: nvfp4's block scales are float8 tensors of their own.
-                refuse=lambda remaining: reject_float8_weights(remaining, what, path, _TRANSFORMER_SUPPORTED_NOTE),
-            ),
+            convert=conversion,
         )
-        model = _build_transformer(sd)
+        if dense_read is not None:
+            checkpoint.nvfp4_payloads = dense_read.nvfp4_payloads
+        if model is None:
+            model = _build_transformer(sd)
 
         def load(state_dict: dict[str, Any]) -> None:
             load_state_dict_ignoring_extras(
@@ -389,13 +447,13 @@ class _LTX2ComponentLoading:
 
         installed = checkpoint.install(
             model,
-            model_dtype,
+            decision.dtype,
             keep_fp8=False,
             reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
-            source_tensors_mapped=True,
+            source_tensors_mapped=dense_read is None,
         )
         if installed.int8_marked:
             self._logger.info(
@@ -418,6 +476,7 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
 
     _safetensors_readers = {SubModelType.Transformer: "mmap"}
     _bfloat16_safe = True
+    _nvfp4_storage_supported = True
 
     def _select_model_dtype(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
@@ -502,6 +561,7 @@ class LTX2CheckpointModel(_LTX2ComponentLoading, ModelLoader):
 
     _safetensors_readers = {SubModelType.Transformer: "mmap"}
     _bfloat16_safe = True
+    _nvfp4_storage_supported = True
 
     def _load_model(
         self,

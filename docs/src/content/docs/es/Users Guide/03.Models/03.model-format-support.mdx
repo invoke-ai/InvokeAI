@@ -1,7 +1,7 @@
 ---
 title: Compatibilidad de formatos de modelo
 description: Qué formatos de archivo y cuantizaciones carga InvokeAI para cada familia de modelos, codificador de texto, VAE y adaptador.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -77,6 +77,7 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
   con los archivos `Q4_CR` del tipo W4A16 retirado de ComfyUI-GGUF.
 - **SD 3 GGUF** abarca las versiones de solo transformer de city96 y las conversiones de stable-diffusion.cpp, cuyo VAE incluido
   no se usa.
+- En **LTX-2.5**, la columna NVFP4 se refiere a los checkpoints publicados. El [almacenamiento NVFP4](/configuration/optimization/fp8-storage/) también se puede usar al cargar el transformer BF16 de Dev o Distilled como archivo `.safetensors` individual o dentro de una carpeta con la estructura oficial.
 - Los archivos LTX-2.0/2.3, incluidas las versiones GGUF, no se instalan y muestran un mensaje. Los archivos únicos y GGUF de Wan 2.1, Wan Animate, S2V, Fun-Control
   y VACE no se reconocen como Wan 2.2 y se instalan como modelos desconocidos; una carpeta Diffusers de Wan 2.1
   no se detecta y tampoco es compatible.

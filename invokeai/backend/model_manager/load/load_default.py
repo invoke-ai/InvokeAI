@@ -16,7 +16,11 @@ from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.base import Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.default_settings import resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict, weight_storage_options
+from invokeai.backend.model_manager.load.fp8_capability import (
+    fp8_storage_verdict,
+    weight_storage_options,
+    weight_storage_options_for_config,
+)
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
 from invokeai.backend.model_manager.load.memory_snapshot import GB, MemorySnapshot
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
@@ -437,8 +441,7 @@ class ModelLoader(ModelLoaderBase):
             )
             return f"weights-{decision.weight_storage}-{capability}-{str(decision.dtype).removeprefix('torch.')}"
         if decision.nvfp4_storage:
-            fp8_suffix = "-fp8" if decision.storage_supported else ""
-            return f"nvfp4-{str(decision.dtype).removeprefix('torch.')}{fp8_suffix}"
+            return f"nvfp4-{str(decision.dtype).removeprefix('torch.')}"
         use_storage = decision.layerwise_storage
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
         if checkpoint:
@@ -489,17 +492,18 @@ class ModelLoader(ModelLoaderBase):
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
         weight_storage = resolve_weight_storage(getattr(config, "default_settings", None))
         migrated_checkpoint = False
-        if checkpoint and submodel_type == SubModelType.Transformer:
-            available_storage = weight_storage_options(config.base, config.type, config.format)
-            migrated_checkpoint = "dense" in available_storage
-            if weight_storage == "dense" and not migrated_checkpoint:
+        nvfp4_storage = False
+        # LTX-2 can convert dense weights but does not support published FP8 checkpoints.
+        conversion_requested = self._nvfp4_storage_supported and weight_storage not in ("default", "fp8")
+        if submodel_type == SubModelType.Transformer and (checkpoint or conversion_requested):
+            available_storage = weight_storage_options_for_config(config)
+            migrated_checkpoint = checkpoint and "dense" in available_storage
+            if (weight_storage == "dense" or conversion_requested) and weight_storage not in available_storage:
                 choices = ", ".join(available_storage)
                 raise ValueError(
-                    f"Model '{config.name}' does not support dense weight storage. Available choices: {choices}."
+                    f"Model '{config.name}' does not support {weight_storage} weight storage. Available choices: {choices}."
                 )
-        nvfp4_storage = (
-            migrated_checkpoint and getattr(self, "_nvfp4_storage_supported", False) and weight_storage == "nvfp4"
-        )
+            nvfp4_storage = conversion_requested and weight_storage == "nvfp4"
         int8_storage = migrated_checkpoint and weight_storage == "int8"
         layerwise_requested = (
             self._fp8_storage_asked_for(config, submodel_type)
@@ -512,7 +516,6 @@ class ModelLoader(ModelLoaderBase):
         # load a conservative full-width key; a later load may retry and keep a separate copy until eviction.
         storage_requested = (
             layerwise_requested
-            or nvfp4_storage
             or (checkpoint and self._encoder_fp8_storage)
             or (migrated_checkpoint and weight_storage != "dense")
         )

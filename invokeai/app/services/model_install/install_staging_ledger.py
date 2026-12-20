@@ -361,6 +361,7 @@ class RecoverableInstall:
     source: Any
     access_token: Any
     config_in: Any
+    weight_storage_api: int
     files: list[Any]
     revision: Optional[str]
     hf_endpoint: Optional[str]
@@ -482,6 +483,8 @@ class InstallStaging:
             "files": files,
             "revision": revision,
         }
+        if config_in._weight_storage_api in (1, 2):
+            marker["weight_storage_api"] = config_in._weight_storage_api
         if hf_endpoint is not None:
             marker["hf_endpoint"] = hf_endpoint
         if recovery_required:
@@ -847,12 +850,16 @@ class InstallStagingLedger:
                 continue
             if status in _TERMINAL_STATUSES:
                 continue
+            api_version = marker.get("weight_storage_api")
+            if not isinstance(api_version, int) or isinstance(api_version, bool) or api_version not in (1, 2):
+                api_version = 0
             yield RecoverableInstall(
                 staging=InstallStaging(self, tmpdir),
                 status=status,
                 source=marker.get("source"),
                 access_token=marker.get("access_token"),
                 config_in=marker.get("config_in"),
+                weight_storage_api=api_version,
                 files=[_restored_file_entry(entry) for entry in marker.get("files") or []],
                 revision=_marker_revision(marker),
                 hf_endpoint=_marker_hf_endpoint(marker),

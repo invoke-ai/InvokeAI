@@ -207,6 +207,10 @@ export interface ModelConfig {
   trigger_phrases?: string[] | null;
   default_settings?: AnyModelDefaultSettings | null;
   submodels?: Record<string, unknown> | null;
+  generation?: string;
+  components_only?: boolean;
+  /** LTX-2 folders map each component role to its weight file. */
+  components?: Record<string, string>;
   /** Diffusers-format repos: precision sub-folder variant; '' = default. */
   repo_variant?: string | null;
   /** InvokeAI-format IP adapters: the paired image encoder's model id. */

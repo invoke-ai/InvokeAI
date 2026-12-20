@@ -357,9 +357,12 @@ def _identified_default_settings(
 
     # Imported here, not at module scope: `model_loader_registry` imports this module, so the reverse edge would close
     # a cycle. Identification runs long after import time, and the import is a `sys.modules` hit after the first.
-    from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict, weight_storage_options
+    from invokeai.backend.model_manager.load.fp8_capability import (
+        fp8_storage_verdict,
+        weight_storage_options_for_config,
+    )
 
-    options = weight_storage_options(config.base, config.type, config.format)
+    options = weight_storage_options_for_config(config)
     migrated = "dense" in options
     selector_requested = "weight_storage" in requested
     selector_reset = selector_requested and requested["weight_storage"] is None
@@ -411,7 +414,7 @@ def _identified_default_settings(
     return settings_cls.model_validate({**current, **update})
 
 
-def _validate_weight_storage_choice(config: Config_Base, override_fields: dict[str, Any] | None) -> None:
+def _validate_weight_storage_choice(config: "AnyModelConfig", override_fields: dict[str, Any] | None) -> None:
     requested = (override_fields or {}).get("default_settings") or {}
     if not isinstance(requested, dict) or "weight_storage" not in requested:
         return
@@ -420,9 +423,9 @@ def _validate_weight_storage_choice(config: Config_Base, override_fields: dict[s
     if choice is None or choice == "default":
         return
 
-    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
 
-    options = weight_storage_options(config.base, config.type, config.format)
+    options = weight_storage_options_for_config(config)
     if choice not in options:
         available = ", ".join(options)
         raise ValueError(

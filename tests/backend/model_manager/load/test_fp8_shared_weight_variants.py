@@ -13,6 +13,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_ZImage_Config,
     Main_Diffusers_FLUX_Config,
     Main_Diffusers_Krea2_Config,
+    Main_Diffusers_LTX2_Config,
 )
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.load_default import ModelLoader
@@ -20,6 +21,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCac
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.ltx2 import LTX2FolderModel
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType, MistralVariantType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
@@ -73,6 +75,30 @@ def test_nvfp4_opt_in_does_not_affect_the_diffusers_loader(monkeypatch, tmp_path
         decision = loader._decision(config, SubModelType.Transformer)
         assert not decision.nvfp4_storage
         assert not loader._cache_key_variant(config, SubModelType.Transformer).startswith("nvfp4-")
+    finally:
+        loader._ram_cache.shutdown()
+
+
+def test_ltx2_nvfp4_changes_only_the_transformer_cache_key(monkeypatch, tmp_path):
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_: pytest.fail("irrelevant FP8 probe"))
+    store = SharedCpuWeightsStore()
+    loader = _loader(LTX2FolderModel, store, RamBudget(10**9, store), "cpu", tmp_path)
+    original = Main_Diffusers_LTX2_Config.model_construct(
+        key="ltx", name="ltx", generation="2.5", components={"transformer": "main.safetensors"}
+    )
+    packed = original.model_copy(
+        update={"default_settings": MainModelDefaultSettings(weight_storage="nvfp4", fp8_storage=True)}
+    )
+    try:
+        transformer = SubModelType.Transformer
+        assert loader._get_cache_key(packed, transformer) != loader._get_cache_key(original, transformer)
+        for component in (SubModelType.VAE, SubModelType.Connectors, SubModelType.LatentUpsampler):
+            assert loader._get_cache_key(packed, component) == loader._get_cache_key(original, component)
+            assert not loader._decision(packed, component).nvfp4_storage
+        for unsupported in ("dense", "int8", "fp8_scaled"):
+            bad = original.model_copy(update={"default_settings": MainModelDefaultSettings(weight_storage=unsupported)})
+            with pytest.raises(ValueError, match=unsupported):
+                loader._get_cache_key(bad, transformer)
     finally:
         loader._ram_cache.shutdown()
 
