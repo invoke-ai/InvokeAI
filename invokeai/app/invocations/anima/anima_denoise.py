@@ -298,11 +298,7 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
                     updates["anima_inpaint_adapter"] = model
                     updates["anima_inpaint_adapter_weight"] = float(inpaint_adapter.weight)
 
-        if (
-            self.noise is not None
-            and self.noise.seed is not None
-            and (self.latents is None or getattr(self, "add_noise", True))
-        ):
+        if self.noise is not None and self.noise.seed is not None and (self.latents is None or self.add_noise):
             updates["seed"] = self.noise.seed
         elif self.seed is not None:
             updates["seed"] = self.seed
