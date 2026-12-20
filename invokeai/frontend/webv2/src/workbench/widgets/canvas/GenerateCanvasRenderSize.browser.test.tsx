@@ -157,12 +157,19 @@ const statusText = () =>
 const resetSizeButton = () => page.getByRole('button', { name: 'Reset size' });
 const renderAt = () => page.getByRole('combobox', { name: 'Render at' });
 
-const ghostSize = () => {
+// The dashed ghost and the current rectangle beside it, as fractions of the side the larger one spans.
+const previewShape = () => {
   const ghost = [...(host?.querySelectorAll<HTMLElement>('div') ?? [])].find(
     (element) => getComputedStyle(element).borderStyle === 'dashed'
   );
-  const box = ghost?.getBoundingClientRect();
-  return box ? [Math.round(box.width), Math.round(box.height)] : null;
+  const current = ghost?.nextElementSibling;
+  if (!ghost || !current) {
+    return null;
+  }
+  const [g, c] = [ghost.getBoundingClientRect(), current.getBoundingClientRect()];
+  const side = Math.max(g.width, g.height, c.width, c.height);
+  const fraction = (value: number) => Math.round((value / side) * 1000) / 1000;
+  return { current: [fraction(c.width), fraction(c.height)], ghost: [fraction(g.width), fraction(g.height)] };
 };
 
 const chooseRenderAt = async (option: string) => {
@@ -268,8 +275,8 @@ describe('Size section in canvas mode', () => {
     await expect.element(renderAt()).toHaveAccessibleDescription(/^Scale before processing/);
     expect(badgeText()).toBe('384×384 → 512×512');
     expect(statusText()).toMatch(/^512×512 · 0\.26 MP/);
-    // The stage fits the larger render size: 88px of preview spans 512px.
-    expect(ghostSize()).toEqual([88, 88]);
+    // The stage fits the larger render size: the 512px ghost spans it and the 384px frame takes three quarters.
+    expect(previewShape()).toEqual({ current: [0.75, 0.75], ghost: [1, 1] });
 
     const label = document.getElementById(renderAt().element().getAttribute('aria-labelledby')!)!;
     expect(renderAt().element().contains(label)).toBe(true);
@@ -281,7 +288,7 @@ describe('Size section in canvas mode', () => {
     expect(canvasValues().scaleMethod).toBe('none');
     expect(badgeText()).toBe('384×384');
     expect(statusText()).toMatch(/^0\.15 MP/);
-    expect(ghostSize()).toEqual([88, 88]);
+    expect(previewShape()).toEqual({ current: [1, 1], ghost: [1, 1] });
   });
 
   it('snaps a custom render size to the model grid on commit and persists it', async () => {
@@ -303,8 +310,8 @@ describe('Size section in canvas mode', () => {
     await expect.element(width).toHaveValue('1024');
     expect(badgeText()).toBe('384×384 → 1024×512');
     expect(statusText()).toMatch(/^1024×512 · 0\.52 MP/);
-    // The preview spans the wider render size: 88px for 1024px, so the ghost is 44px tall.
-    expect(ghostSize()).toEqual([88, 44]);
+    // The preview spans the wider render size: 1024px across, so the ghost is half as tall and the frame 384/1024 wide.
+    expect(previewShape()).toEqual({ current: [0.375, 0.375], ghost: [1, 0.5] });
   });
 
   it('keeps a custom render size at the locked ratio as either side is edited', async () => {
@@ -360,6 +367,6 @@ describe('Size section in canvas mode', () => {
     expect(badgeText()).toBe('384×384');
     expect(statusText()).toMatch(/^0\.15 MP/);
     await expect.element(resetSizeButton()).toBeInTheDocument();
-    expect(ghostSize()).toEqual([88, 88]);
+    expect(previewShape()).toEqual({ current: [0.75, 0.75], ghost: [1, 1] });
   });
 });
