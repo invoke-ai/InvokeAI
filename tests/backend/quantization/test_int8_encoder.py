@@ -30,7 +30,7 @@ import torch
 import torch.nn.functional as F
 
 import invokeai.backend.quantization.int8_matmul as int8_matmul
-from invokeai.backend.quantization import int8_convrot
+from invokeai.backend.quantization import dense_weights, int8_convrot
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
@@ -276,6 +276,71 @@ def test_no_byte_of_the_payload_depends_on_the_row_chunk_size(row_chunk: int, dt
 
     assert torch.equal(chunked.weight, whole.weight)
     assert torch.equal(chunked.weight_scale.view(torch.int32), whole.weight_scale.view(torch.int32))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cols", [2048, 4096, 8192, 16384])
+def test_linux_gb10_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
+    """The measured GB10 path keeps CPU codes and scales across LTX widths and difficult values."""
+    if not torch.cuda.is_available():
+        pytest.skip("requires the validated Linux GB10 PyTorch build and CUDA")
+    device = torch.device("cuda")
+    free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
+    if free_bytes is None:
+        pytest.skip("requires the validated Linux GB10 build, driver, and CuBLAS settings")
+
+    row_chunk = 4_194_304 // cols
+    rows = row_chunk
+    source_bytes = rows * cols * torch.bfloat16.itemsize
+    elements = rows * cols
+    scratch = elements * 64 + GROUP**2 * torch.float32.itemsize
+    peak = 2 * source_bytes + 2 * elements + 2 * rows * torch.float32.itemsize + scratch
+    if free_bytes < peak + max(512 * 2**20, peak // 4):
+        pytest.skip("insufficient integrated memory for the bounded GB10 encoder check")
+    generator = torch.Generator().manual_seed(cols)
+    exponents = torch.linspace(-24, 24, row_chunk).unsqueeze(1)
+    weight = (torch.randn(row_chunk, cols, generator=generator) * torch.exp2(exponents)).to(torch.bfloat16)
+    weight[:, ::5] *= 2**-14
+    weight[:, 1::7] *= 2**12
+    weight[1].fill_(131072.0)
+    weight[0].zero_()
+    weight[0, : 7 * GROUP : GROUP] = torch.tensor(
+        [2032.0, 39.75, 40.0, 40.25, -39.75, -40.0, -40.25], dtype=torch.bfloat16
+    )
+
+    cpu = int8_convrot.quantize_dense_to_int8convrot(weight, "gb10", row_chunk=256)
+    with torch.autocast(device_type="cuda", dtype=torch.float16):
+        cuda = dense_weights._encode_int8_weight(
+            weight,
+            "gb10",
+            torch.bfloat16,
+            row_chunk,
+            encode_device=device,
+        )
+        assert torch.is_autocast_enabled("cuda")
+    torch.cuda.synchronize(device)
+
+    assert cuda is not None
+    assert not torch.is_autocast_enabled("cuda")
+    assert cuda.weight.device.type == "cpu"
+    assert torch.equal(cuda.weight, cpu.weight)
+    assert torch.equal(cuda.weight_scale.view(torch.int32), cpu.weight_scale.view(torch.int32))
+    assert cuda.weight[0, : 7 * GROUP : GROUP].tolist() == [127, 2, 2, 3, -2, -2, -3]
+
+
+def test_int8_payload_validation_disables_ambient_cpu_autocast_and_restores_it() -> None:
+    weight = torch.full((1, GROUP), 131072.0, dtype=torch.bfloat16)
+    reference = dense_weights._encode_int8_weight(weight, "autocast", torch.bfloat16, 1)
+
+    with torch.autocast(device_type="cpu", dtype=torch.float16):
+        assert torch.is_autocast_enabled("cpu")
+        actual = dense_weights._encode_int8_weight(weight, "autocast", torch.bfloat16, 1)
+        assert torch.is_autocast_enabled("cpu")
+
+    assert not torch.is_autocast_enabled("cpu")
+    assert actual is not None and reference is not None
+    assert torch.equal(actual.weight, reference.weight)
+    assert torch.equal(actual.weight_scale.view(torch.int32), reference.weight_scale.view(torch.int32))
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16], ids=["fp32", "bf16", "fp16"])

@@ -1,7 +1,7 @@
 ---
 title: Weight Storage
 description: लोड करते समय समर्थित model weights को रखने या convert करने का तरीका चुनें।
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 3
 ---
@@ -21,7 +21,9 @@ Model Manager का प्रति-model **Weight Storage** विकल्प
 - Windows ARM64 पर integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4) के साथ।
 - Linux aarch64 पर integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0) के साथ।
 
-GPU encoding उपलब्ध न होने या GPU staging के लिए memory पर्याप्त न होने पर, InvokeAI CPU encoding तभी इस्तेमाल करता है जब CPU plan भी memory में फिट हो। Encoding शुरू होने के बाद विफल होने पर, जैसे memory खत्म होने से, load रुक जाता है। इससे FP8 Compute नहीं बदलता। **Save quantized copy** अब भी CPU पर चलता है.
+**INT8** के लिए InvokeAI ऊपर दिए Linux GB10 setup पर driver 580.178.04, BF16 compute और full FP32 matrix precision के साथ BF16 weights convert कर सकता है। इसे LTX-2.5 Dev के साथ जाँचा गया। हर योग्य matrix के dimensions समर्थित होने चाहिए। Windows में INT8 conversion CPU पर होता है।
+
+GPU conversion उपलब्ध न होने या staging memory में फिट न होने पर, InvokeAI CPU इस्तेमाल करता है यदि CPU plan memory में फिट हो। INT8 के लिए यह निर्णय पूरे model पर लागू होता है। Conversion के दौरान विफलता पर load रुक जाता है। ये storage विकल्प FP8 या INT8 compute चालू नहीं करते। **Save quantized copy** CPU पर चलता है।
 
 **BF16 models के लिए Weight storage।** LTX-2.5 Dev और Distilled में memory use और output quality जाँचने के लिए load पर योग्य BF16 transformer layers का conversion आज़माएँ। Krea-2, Z-Image और LTX-2.5 के योग्य models के लिए [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) FP8 (scaled), INT8 या NVFP4 में reuse योग्य file बनाता है। LTX-2.5 में यह स्वतंत्र single-file transformer सेव करता है और Dev या Distilled variant बनाए रखता है। Components सेव नहीं होते। बार-बार उपयोग के लिए compatible saved file चुनें और **Weight Storage** को **Default** पर रखें। Storage native compute से अलग है। **FP8 (legacy)** केवल load विकल्प है और quantized copy के रूप में सेव नहीं किया जा सकता।
 

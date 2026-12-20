@@ -1,6 +1,7 @@
 """Header-first, bounded dense-weight conversion for supported storage formats."""
 
 import math
+import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from logging import getLogger
@@ -26,6 +27,7 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_weight, quantize_dense_to_nvfp4
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
+from invokeai.backend.util import nvml
 from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.ram import HostMemoryReserver
@@ -42,6 +44,9 @@ _CUDA_STAGING_BYTES = 256 * 2**20
 _CUDA_ROW_CHUNK = 1024
 _CPU_ROW_CHUNK = 128
 _INT8_ROW_CHUNK = 256
+_INT8_CUDA_ROW_CHUNK_ELEMENTS = 4_194_304
+_INT8_CUDA_WIDTHS = frozenset({2048, 4096, 8192, 16384})
+_INT8_CUDA_DRIVER = "580.178.04"
 _SCRATCH_BYTES_PER_ELEMENT = 64
 _CUDA_HEADROOM_SLACK = 512 * 2**20
 _INT8_MARKER_BYTES = b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'
@@ -362,20 +367,22 @@ def read_dense_weights(
             admit_plan()
         except MemoryError:
             cuda_candidates = [candidate for candidate in plan._candidates if candidate.encode_device.type == "cuda"]
-            if storage != "fp8_scaled" or not cuda_candidates:
+            if storage not in ("fp8_scaled", "int8") or not cuda_candidates:
                 raise
             initial_scratch_bytes = plan._max_encoder_scratch
             # Re-plan the whole read on CPU before touching a source tensor. The reservation callback is the
             # host-memory authority, and the CPU estimate must be smaller before a second admission is useful.
             cpu = torch.device("cpu")
+            cpu_row_chunk = _INT8_ROW_CHUNK if storage == "int8" else _CPU_ROW_CHUNK
             plan._candidates = [
                 replace(
                     candidate,
-                    row_chunk=_CPU_ROW_CHUNK,
+                    row_chunk=cpu_row_chunk,
                     encode_device=cpu,
-                    host_scratch_bytes=min(_CPU_ROW_CHUNK, candidate.shape[0])
+                    host_scratch_bytes=min(cpu_row_chunk, candidate.shape[0])
                     * candidate.shape[1]
-                    * _SCRATCH_BYTES_PER_ELEMENT,
+                    * _SCRATCH_BYTES_PER_ELEMENT
+                    + (CONVROT_GROUP_SIZE**2 * torch.float32.itemsize if storage == "int8" else 0),
                 )
                 if candidate.encode_device.type == "cuda"
                 else candidate
@@ -386,7 +393,8 @@ def read_dense_weights(
                 raise
             candidate_by_key = {candidate.output_key: candidate for candidate in plan._candidates}
             _logger.info(
-                "Integrated-CUDA FP8 staging did not pass host admission for %s; retrying the full read on CPU.",
+                "Integrated-CUDA %s staging did not pass host admission for %s; retrying the full read on CPU.",
+                storage,
                 path.name,
             )
             admit_plan()
@@ -465,9 +473,14 @@ def read_dense_weights(
                         else:
                             args = (value, candidate.path, dtype, candidate.row_chunk)
                             encoded_int8 = (
-                                _encode_int8_weight(*args)
+                                _encode_int8_weight(*args, encode_device=candidate.encode_device)
                                 if (check_cancelled is None and candidate_progress is None)
-                                else _encode_int8_weight(*args, check_cancelled, candidate_progress)
+                                else _encode_int8_weight(
+                                    *args,
+                                    check_cancelled,
+                                    candidate_progress,
+                                    encode_device=candidate.encode_device,
+                                )
                             )
                             del args
                             decoded_fits = encoded_int8 is not None
@@ -776,7 +789,43 @@ def _select_candidates(
         and compute_dtype is torch.bfloat16
         and any(output_views[weight_key].dtype is torch.bfloat16 for weight_key, _raw_key, _module in eligible.values())
     ):
-        fp8_cuda_free = _fp8_cuda_memory_free(device)
+        fp8_cuda_free = _integrated_cuda_memory_free(device, "fp8_scaled")
+
+    int8_cuda_plans: dict[str, int] = {}
+    if storage == "int8" and device.type == "cuda" and eligible:
+        required_free = 0
+        metadata_qualified = True
+        for path, (weight_key, _raw_key, _module) in eligible.items():
+            view = output_views[weight_key]
+            rows, cols = view.shape
+            if view.dtype is not torch.bfloat16 or compute_dtype is not torch.bfloat16 or cols not in _INT8_CUDA_WIDTHS:
+                metadata_qualified = False
+                break
+            # Fixes each GEMM at 16,384 groups, the reduction shape validated against CPU bytes.
+            row_chunk = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
+            source_bytes = rows * cols * view.dtype.itemsize
+            scratch_bytes = row_chunk * cols * _SCRATCH_BYTES_PER_ELEMENT
+            elements = rows * cols
+            # The source and payload coexist on CPU and GB10 while the final CPU store is pre-touched.
+            device_peak = (
+                2 * source_bytes
+                + 2 * elements
+                + 2 * rows * torch.float32.itemsize
+                + scratch_bytes
+                + CONVROT_GROUP_SIZE**2 * torch.float32.itemsize
+            )
+            slack = max(_CUDA_HEADROOM_SLACK, device_peak // 4)
+            if rows % row_chunk or source_bytes > _CUDA_STAGING_BYTES or scratch_bytes > _CUDA_STAGING_BYTES:
+                metadata_qualified = False
+                break
+            int8_cuda_plans[path] = row_chunk
+            required_free = max(required_free, device_peak + slack)
+        if metadata_qualified:
+            cuda_free = _integrated_cuda_memory_free(device, "int8")
+            if cuda_free is None or required_free > cuda_free:
+                int8_cuda_plans.clear()
+        else:
+            int8_cuda_plans.clear()
 
     del modules, model_weight_ranges
     overlapping_paths: set[str] = set()
@@ -802,7 +851,10 @@ def _select_candidates(
         if storage == "nvfp4":
             row_chunk, encode_device = _encoding_plan(device, source_bytes, view.shape, cuda_free)
         elif storage == "int8":
-            row_chunk, encode_device = _INT8_ROW_CHUNK, torch.device("cpu")
+            if int8_cuda_plans:
+                row_chunk, encode_device = int8_cuda_plans[path], device
+            else:
+                row_chunk, encode_device = _INT8_ROW_CHUNK, torch.device("cpu")
         elif view.dtype is torch.bfloat16:
             row_chunk, encode_device = _fp8_encoding_plan(device, source_bytes, view.shape, fp8_cuda_free)
         else:
@@ -814,7 +866,10 @@ def _select_candidates(
             chunk_scratch += CONVROT_GROUP_SIZE * CONVROT_GROUP_SIZE * torch.float32.itemsize
         candidate_unified = unified or (storage == "fp8_scaled" and fp8_cuda_free is not None)
         host_scratch = arrays + chunk_scratch if encode_device.type == "cpu" or candidate_unified else 0
-        if candidate_unified and encode_device.type == "cuda":
+        if storage == "int8" and encode_device.type == "cuda":
+            # GB10 shares the admitted host pool. The source and CPU payload are charged separately by _admit.
+            host_scratch = source_bytes + elements + rows * torch.float32.itemsize + chunk_scratch
+        elif candidate_unified and encode_device.type == "cuda":
             # The reader's source and returned CPU codes are already charged separately by _admit.
             # Charge their simultaneous CUDA copies and this bounded encoder chunk as extra UVM use.
             host_scratch += source_bytes
@@ -842,24 +897,34 @@ def _select_candidates(
     return plans, skipped
 
 
-def _fp8_cuda_memory_free(device: torch.device) -> int | None:
-    """Return conservative integrated-pool headroom for the qualified Windows and Linux FP8 encoders."""
-    if device.type != "cuda":
-        return None
+def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_scaled", "int8"]) -> int | None:
+    """Return integrated-pool headroom for the measured encoder configuration."""
     windows_n1x = is_windows_n1x_build()
     linux_gb10 = is_linux_gb10_build()
-    if not windows_n1x and not linux_gb10:
+    if device.type != "cuda" or (storage == "int8" and not linux_gb10) or (not windows_n1x and not linux_gb10):
         return None
     try:
         if not torch.cuda.is_available():
             return None
         properties = torch.cuda.get_device_properties(device)
-        capability = properties.major, properties.minor
-        integrated = getattr(properties, "is_integrated", None)
-        if capability != (12, 1) or not bool(integrated):
+        if (
+            (properties.major, properties.minor) != (12, 1)
+            or not bool(getattr(properties, "is_integrated", False))
+            or (linux_gb10 and properties.name != "NVIDIA GB10")
+        ):
             return None
-        if linux_gb10 and properties.name != "NVIDIA GB10":
-            return None
+        if storage == "int8":
+            if nvml.driver_version() != _INT8_CUDA_DRIVER:
+                return None
+            matmul = torch.backends.cuda.matmul
+            precision = getattr(matmul, "fp32_precision", None)
+            if precision not in {"none", "ieee"} or os.environ.get("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", "0") not in {
+                "",
+                "0",
+            }:
+                return None
+            if getattr(torch.backends.cuda.preferred_blas_library(), "name", None) != "Cublas":
+                return None
         return int(TorchDevice.integrated_cuda_memory_free(device))
     except RuntimeError as error:
         if is_oom_error(error):
@@ -1086,23 +1151,45 @@ def _encode_int8_weight(
     row_chunk: int,
     check_cancelled: Callable[[], None] | None = None,
     report_progress: Callable[[float], None] | None = None,
+    *,
+    encode_device: torch.device | None = None,
 ) -> Int8ConvrotPayload | None:
+    target = weight.device if encode_device is None else encode_device
+    source = weight if weight.device == target else weight.to(target)
     try:
-        payload = quantize_dense_to_int8convrot(
-            weight,
-            path,
-            row_chunk=row_chunk,
-            check_cancelled=check_cancelled,
-            report_progress=report_progress,
-        )
-    except ValueError as error:
-        if "finite weights of extreme magnitude overflow the fp32 rotation" not in str(error):
-            raise
-        return None
-    if not _int8_decoded_fits_dtype(payload, compute_dtype, row_chunk, check_cancelled):
-        del payload
-        return None
-    return payload
+        try:
+            payload = quantize_dense_to_int8convrot(
+                source,
+                path,
+                row_chunk=row_chunk,
+                check_cancelled=check_cancelled,
+                report_progress=report_progress,
+                cuda_candidate=target.type == "cuda",
+            )
+        except ValueError as error:
+            if "finite weights of extreme magnitude overflow the fp32 rotation" not in str(error):
+                raise
+            return None
+        with torch.autocast(device_type=payload.weight.device.type, enabled=False):
+            decoded_fits = _int8_decoded_fits_dtype(payload, compute_dtype, row_chunk, check_cancelled)
+        if not decoded_fits:
+            del payload
+            return None
+        if payload.weight.device.type == "cuda" and is_linux_gb10_build():
+            # Touch unified-memory CPU pages before the large D2H copies.
+            cpu_weight = torch.zeros_like(payload.weight, device="cpu").copy_(payload.weight)
+            cpu_scale = torch.zeros_like(payload.weight_scale, device="cpu").copy_(payload.weight_scale)
+            del payload
+            return Int8ConvrotPayload(weight=cpu_weight, weight_scale=cpu_scale)
+        if payload.weight.device.type != "cpu":
+            cpu_weight = payload.weight.to(device="cpu")
+            cpu_scale = payload.weight_scale.to(device="cpu")
+            del payload
+            return Int8ConvrotPayload(weight=cpu_weight, weight_scale=cpu_scale)
+        return payload
+    finally:
+        if source is not weight:
+            del source
 
 
 def _int8_decoded_fits_dtype(

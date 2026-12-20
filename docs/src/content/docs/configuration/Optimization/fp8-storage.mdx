@@ -1,7 +1,7 @@
 ---
 title: Weight Storage
 description: Choose how supported model weights are retained or converted when loaded.
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 3
 ---
@@ -23,7 +23,9 @@ For eligible loads with BF16 source weights and BF16 compute precision, set the 
 - Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 with an integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
 
-When GPU encoding is unavailable or GPU staging does not fit, InvokeAI uses CPU encoding only if the CPU plan also fits. If encoding fails after it starts, such as from running out of memory, the load stops. This does not change FP8 Compute. **Save quantized copy** still runs on the CPU.
+For **INT8**, InvokeAI can also convert BF16 weights on the Linux GB10 setup above with driver 580.178.04, BF16 compute and full FP32 matrix precision. This was tested with LTX-2.5 Dev. All eligible matrices must have supported dimensions. Windows uses CPU conversion for INT8.
+
+If GPU conversion is unavailable or staging does not fit, InvokeAI uses the CPU if the CPU plan fits. For INT8, this decision applies to the whole model. A failure during conversion stops the load. These storage choices do not enable FP8 or INT8 compute. **Save quantized copy** still runs on the CPU.
 
 **Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality. Repeated generations reuse loaded weights while the model stays in memory.
 

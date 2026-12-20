@@ -430,6 +430,7 @@ def quantize_dense_to_int8convrot(
     row_chunk: int = CONVROT_GROUP_SIZE,
     check_cancelled: Callable[[], None] | None = None,
     report_progress: Callable[[float], None] | None = None,
+    cuda_candidate: bool = False,
 ) -> Int8ConvrotPayload:
     """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
 
@@ -470,6 +471,8 @@ def quantize_dense_to_int8convrot(
     with torch.no_grad(), torch.autocast(device_type=weight.device.type, enabled=False):
         device = weight.device
         rotation = build_regular_hadamard(CONVROT_GROUP_SIZE).to(device)
+        # Fixed chunks pin cuBLAS reduction order, and a device divisor avoids Python-scalar reciprocal lowering.
+        scale_divisor = torch.tensor(127.0, dtype=torch.float32, device=device) if cuda_candidate else None
         codes = torch.empty(rows, cols, dtype=torch.int8, device=device)
         scales = torch.empty(rows, 1, dtype=torch.float32, device=device)
         chunks = math.ceil(rows / row_chunk)
@@ -478,7 +481,8 @@ def quantize_dense_to_int8convrot(
             stop = min(start + row_chunk, rows)
             source = weight[start:stop]
             rotated = (source.float().reshape(-1, CONVROT_GROUP_SIZE) @ rotation).reshape(stop - start, cols)
-            scale = rotated.abs().amax(dim=1, keepdim=True).clamp_min(1e-8) / 127.0
+            maximum = rotated.abs().amax(dim=1, keepdim=True).clamp_min(1e-8)
+            scale = maximum / scale_divisor if scale_divisor is not None else maximum / 127.0
             # A non-finite scale has two causes, and the refusal says which: a NaN or an infinite
             # source weight, or finite weights of extreme magnitude whose fp32 rotation overflowed
             # (the rotated partial sums leave fp32's range). The source check runs only on this

@@ -1,7 +1,7 @@
 ---
 title: Gewichtsspeicherung
 description: Legen Sie fest, wie unterstützte Modellgewichte beim Laden gespeichert oder konvertiert werden.
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 3
 ---
@@ -21,7 +21,9 @@ Bei geeigneten Ladevorgängen mit BF16-Ausgangsgewichten und BF16-Rechengenauigk
 - Windows ARM64 mit integrierter NVIDIA-N1X-GPU (Compute Capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 mit integrierter NVIDIA-GB10-GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
 
-Wenn GPU-Kodierung nicht verfügbar ist oder der Speicher für das Staging auf der GPU nicht ausreicht, verwendet InvokeAI die CPU-Kodierung nur, wenn auch der CPU-Plan in den Speicher passt. Schlägt die Kodierung nach ihrem Beginn fehl, etwa wegen unzureichenden Speichers, wird das Laden abgebrochen. FP8 Compute bleibt unverändert. **Save quantized copy** läuft weiterhin auf der CPU.
+Für **INT8** kann InvokeAI BF16-Gewichte auch auf dem oben genannten Linux-GB10-System mit Treiber 580.178.04, BF16-Berechnung und vollständiger FP32-Matmul-Präzision konvertieren. Dies wurde mit LTX-2.5 Dev getestet. Alle geeigneten Matrizen müssen unterstützte Dimensionen haben. Unter Windows erfolgt die INT8-Konvertierung auf der CPU.
+
+Wenn GPU-Konvertierung nicht verfügbar ist oder das Staging nicht in den Speicher passt, verwendet InvokeAI die CPU, sofern der CPU-Plan in den Speicher passt. Bei INT8 gilt diese Entscheidung für das gesamte Modell. Ein Fehler während der Konvertierung bricht das Laden ab. Diese Speicheroptionen aktivieren weder FP8- noch INT8-Berechnung. **Save quantized copy** läuft weiterhin auf der CPU.
 
 **Weight storage für BF16-Modelle.** Probiere bei LTX-2.5 Dev und Distilled die Konvertierung geeigneter BF16-Transformerschichten beim Laden zuerst aus, um Speicherbedarf und Ausgabequalität zu prüfen. Für geeignete Modelle von Krea-2, Z-Image und LTX-2.5 erstellt [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) eine wiederverwendbare Datei in FP8 (scaled), INT8 oder NVFP4. Bei LTX-2.5 wird ein unabhängiger Transformer als Einzeldatei gespeichert, der Dev oder Distilled beibehält. Komponenten werden nicht gespeichert. Für wiederholte Nutzung wähle eine kompatible gespeicherte Datei und lasse **Weight Storage** auf **Default**. Die Speicherung ist unabhängig von nativer Berechnung. **FP8 (legacy)** ist nur eine Ladeoption und lässt sich nicht als quantisierte Kopie speichern.
 
