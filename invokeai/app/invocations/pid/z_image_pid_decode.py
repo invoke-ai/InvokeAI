@@ -133,6 +133,7 @@ class ZImagePiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                     seed=self.seed,
                     pid_memory_optimization=pid_memory_optimization,
                 ),
+                is_canceled=context.util.is_canceled,
             )
             context.logger.info(
                 f"PiD output stats: shape={tuple(x0.shape)} dtype={x0.dtype} "

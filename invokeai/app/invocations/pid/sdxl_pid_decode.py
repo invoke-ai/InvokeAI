@@ -136,6 +136,7 @@ class SDXLPiDDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                     seed=self.seed,
                     pid_memory_optimization=pid_memory_optimization,
                 ),
+                is_canceled=context.util.is_canceled,
             )
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)

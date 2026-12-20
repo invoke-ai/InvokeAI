@@ -19,7 +19,7 @@ repository for the source of truth; the PiD v1.5 deltas come from
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -30,6 +30,7 @@ import torch
 from einops import rearrange
 from torch import Tensor
 
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.pid._src.networks.pid_net import PidNet
 from invokeai.backend.pid.state_dict_utils import PID_VERSION_BY_LQ_HIDDEN_DIM, PiDVersion
@@ -475,6 +476,7 @@ def _student_sample_loop(
     autocast_dtype: Optional[torch.dtype] = None,
     generator: Optional[torch.Generator] = None,
     pid_memory_optimization: bool = False,
+    is_canceled: Callable[[], bool] | None = None,
 ) -> Tensor:
     """Few-step distilled sampler.
 
@@ -484,7 +486,17 @@ def _student_sample_loop(
     ``autocast_dtype`` mirrors PiD's training-time precision config (bf16):
     the parameters can stay in float32 but cosines / RoPE tensors created
     inside the forward must be cast on the fly. Set to ``None`` to disable.
+
+    ``is_canceled`` is polled before every network forward and once after the
+    last; a True return raises ``CanceledException``. A decode canceled during
+    its final forward therefore returns nothing, as a denoise does when its
+    last step callback sees the cancel.
     """
+
+    def raise_if_canceled() -> None:
+        if is_canceled is not None and is_canceled():
+            raise CanceledException
+
     batch_size = noise.shape[0]
     x = noise
     autocast_ctx = (
@@ -493,6 +505,9 @@ def _student_sample_loop(
         else nullcontext()
     )
     for t_cur, t_next in zip(t_list[:-1], t_list[1:], strict=True):
+        # Kernel launches are asynchronous, but each step's `t_next.item()` waits for its forward, so
+        # this poll runs once the device has finished the previous step, not while it still works on it.
+        raise_if_canceled()
         t_cur_batch = t_cur.expand(batch_size)
         with autocast_ctx:
             # Do not pass the caption mask through here: upstream PiD's
@@ -529,6 +544,7 @@ def _student_sample_loop(
                 x = (1.0 - t_next_b) * x0_pred + t_next_b * eps_infer
         else:
             x = _velocity_to_x0(x, v_pred, t_cur_batch, pid_memory_optimization=pid_memory_optimization)
+    raise_if_canceled()
     return x
 
 
@@ -590,6 +606,7 @@ class PiDDecoder:
         caption_embs: Tensor,
         caption_mask: Optional[Tensor] = None,
         config: Optional[PiDDecodeConfig] = None,
+        is_canceled: Callable[[], bool] | None = None,
     ) -> Tensor:
         """Decode *latent* + *caption_embs* into a pixel tensor in [-1, 1].
 
@@ -603,6 +620,9 @@ class PiDDecoder:
                 produce this via `Gemma2EncoderLoader`).
             config: per-call sampling overrides; defaults to the released
                 `res2k_sr4x_*_distill_4step` preset.
+            is_canceled: polled before every sampler step and after the last;
+                a True return raises ``CanceledException``, so a canceled
+                decode returns no image.
 
         Returns:
             ``[B, 3, H_lat * sr_scale * latent_spatial_down_factor,
@@ -677,6 +697,7 @@ class PiDDecoder:
             autocast_dtype=autocast_dtype,
             generator=gen,
             pid_memory_optimization=cfg.pid_memory_optimization,
+            is_canceled=is_canceled,
         )
         return x0.clamp(-1, 1)
 
