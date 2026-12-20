@@ -56,7 +56,7 @@ describe('addClip', () => {
       addClip(first, makeClip('w', { start: 3 * SECOND }), { fps: 30, height: 1080, width: 1920 })
     );
 
-    expect(first.format).toEqual({ fps: { den: 1, num: 24 }, height: 720, setById: 'v', width: 1280 });
+    expect(first.format).toEqual({ fps: { den: 1, num: 24 }, height: 720, width: 1280 });
     expect(clipById(first, 'v').start).toBe(30_000);
     expect(second.format).toEqual(first.format);
   });
@@ -219,6 +219,23 @@ describe('attached regions', () => {
   });
 });
 
+describe('attached regions on their clip track', () => {
+  it('refuse a clip edit that would run into a region that could not move', () => {
+    const doc = makeDocument({
+      clips: [
+        makeClip('c', { source: { ...makeClip('c').source, out: SECOND } }),
+        makeClip('y', { start: 3 * SECOND }),
+      ],
+      format: FORMAT_24,
+      regions: [makeRegion('r', { attach: { clipId: 'c', edge: 'end' }, duration: 2 * SECOND, start: SECOND })],
+    });
+    expect(trimClip(doc, 'c', 'out', 2 * SECOND)).toMatchObject({
+      error: { code: 'invalid', issues: [expect.stringMatching(/overlaps/)] },
+      ok: false,
+    });
+  });
+});
+
 describe('updateKeyframeFromSource', () => {
   it('clears sourceChanged and outdates only accepted segments that use the keyframe', () => {
     const keyframes = [0, 1, 2, 3].map((second) => makeKeyframe(`k${second}`, second * SECOND));
@@ -228,7 +245,11 @@ describe('updateKeyframeFromSource', () => {
       sourceChanged: true,
     };
     const region = makeRegion('r', { duration: 3 * SECOND, keyframes, start: 2 * SECOND });
-    const accepted = (index: number) => ({ ...region.segments[index]!, acceptedCandidateId: `cand${index}` });
+    const accepted = (index: number) => ({
+      ...region.segments[index]!,
+      acceptedCandidateId: `cand${index}`,
+      candidates: [{ id: `cand${index}`, queueItemId: 'q', seed: 1, videoName: `take${index}.mp4` }],
+    });
     const doc = makeDocument({
       clips: [makeClip('v')],
       format: FORMAT_24,
@@ -248,6 +269,52 @@ describe('removeClip', () => {
 
     const withRegion = { ...linkedPair, regions: [makeRegion('r', { start: 2 * SECOND })] };
     expect(expectDocument(removeClip(withRegion, 'v')).format).toEqual(FORMAT_24);
+  });
+
+  it('resets the format when only sound remains', () => {
+    const doc = { ...linkedPair, clips: [...linkedPair.clips, makeClip('m', { start: 4 * SECOND }, 'audio')] };
+    expect(expectDocument(removeClip(doc, 'v'))).toMatchObject({ clips: [{ id: 'm' }], format: null });
+  });
+});
+
+describe('sound before picture', () => {
+  it('lets the first picture snap sound on a locked track', () => {
+    const doc = makeDocument({ clips: [makeClip('m', { start: 10_000 }, 'audio')] });
+    const locked = { ...doc, tracks: doc.tracks.map((track) => ({ ...track, locked: track.id === 'a1' })) };
+    const pictured = expectDocument(addClip(locked, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+    expect(clipById(pictured, 'm').start).toBe(0);
+  });
+
+  it('keeps a snapped sound clip at least one frame long, with fades inside it', () => {
+    const short = makeClip('s', { source: { ...makeClip('s', {}, 'audio').source, out: 10_000 } }, 'audio');
+    const faded = makeClip(
+      'f',
+      {
+        fadeIn: 5.5 * FRAME_24,
+        fadeOut: 4.5 * FRAME_24,
+        source: { ...short.source, out: 10 * FRAME_24 },
+        start: SECOND,
+      },
+      'audio'
+    );
+    const pictured = expectDocument(
+      addClip(makeDocument({ clips: [short, faded] }), makeClip('v', { start: 4 * SECOND }), MEDIA_24)
+    );
+    expect(clipById(pictured, 's').source.out).toBe(FRAME_24);
+    const { fadeIn = 0, fadeOut = 0, source } = clipById(pictured, 'f');
+    expect(fadeIn + fadeOut).toBeLessThanOrEqual(source.out - source.in);
+  });
+
+  it('leaves the format unset, then snaps the sound to the first picture without parting touching clips', () => {
+    const odd = { ...makeClip('m', {}, 'audio').source, out: 50_000 };
+    const first = expectDocument(addClip(makeDocument(), makeClip('m', { source: odd }, 'audio'), MEDIA_24));
+    const second = expectDocument(addClip(first, makeClip('n', { source: odd, start: 50_000 }, 'audio'), MEDIA_24));
+    expect(second.format).toBeNull();
+
+    const pictured = expectDocument(addClip(second, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+    expect(pictured.format).toEqual(FORMAT_24);
+    expect(clipById(pictured, 'n').start).toBe(clipById(pictured, 'm').start + clipById(pictured, 'm').source.out);
+    expect(pictured.clips.every((clip) => clip.start % FRAME_24 === 0 && clip.source.out % FRAME_24 === 0)).toBe(true);
   });
 });
 
@@ -305,7 +372,7 @@ const withV2 = (doc: SequenceDocument): SequenceDocument => ({
   ],
 });
 
-describe('review regressions', () => {
+describe('edits on linked, attached and removed items', () => {
   it('link and unlink clips on a locked track', () => {
     const locked = {
       ...linkedPair,
@@ -420,7 +487,7 @@ describe('integer frame grid', () => {
     );
     const withClip = expectDocument(addClip(withRegion, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
 
-    expect(withRegion.format).toEqual({ fps: { den: 1, num: 16 }, height: 480, setById: 'r', width: 832 });
+    expect(withRegion.format).toEqual({ fps: { den: 1, num: 16 }, height: 480, width: 832 });
     expect(withRegion.regions[0]!.duration).toBe(45_000);
     expect(withClip.format).toEqual(withRegion.format);
   });
@@ -455,7 +522,7 @@ describe('attached groups', () => {
   });
 });
 
-describe('third review', () => {
+describe('format lifecycle and snapping', () => {
   it('clear in/out with the format so the next first item may use another rate', () => {
     const doc = { ...makeDocument({ clips: [makeClip('v')], format: FORMAT_24 }), inOut: { end: SECOND, start: 0 } };
     const emptied = expectDocument(removeClip(doc, 'v'));
