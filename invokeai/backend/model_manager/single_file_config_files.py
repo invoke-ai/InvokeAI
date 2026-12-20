@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from pathlib import Path
 
+import invokeai.configs as model_configs
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
@@ -91,3 +93,11 @@ LEGACY_CONFIG_MAP: dict[LegacyConfigKey, str] = {
     LegacyConfigKey(ModelType.VAE, BaseModelType.StableDiffusion2): "stable-diffusion/v2-inference.yaml",
     LegacyConfigKey(ModelType.VAE, BaseModelType.StableDiffusionXL): "stable-diffusion/sd_xl_base.yaml",
 }
+
+
+def legacy_config_path(key: LegacyConfigKey) -> Path:
+    """Path of the bundled original config for `key`."""
+    # Not importlib.resources.files(): `invokeai.configs` is a namespace package, and under an editable
+    # install its `__path__` also holds the finder's placeholder, which makes files() raise.
+    # `__path__[0]` is the package's own directory in every install mode.
+    return Path(model_configs.__path__[0]) / LEGACY_CONFIG_MAP[key]  # pyright: ignore [reportUnknownMemberType, reportUnknownArgumentType, reportAttributeAccessIssue]

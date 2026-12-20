@@ -11,10 +11,12 @@ from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.vae import (
     VAE_Checkpoint_Anima_Config,
-    VAE_Checkpoint_Config_Base,
     VAE_Checkpoint_QwenImage21_Config,
     VAE_Checkpoint_QwenImage_Config,
+    VAE_Checkpoint_SD1_Config,
+    VAE_Checkpoint_SD2_Config,
     VAE_Checkpoint_SD3_Config,
+    VAE_Checkpoint_SDXL_Config,
     VAE_Checkpoint_Wan_Config,
     VAE_Diffusers_FLUX_Config,
     VAE_Diffusers_QwenImage21_Config,
@@ -22,6 +24,7 @@ from invokeai.backend.model_manager.configs.vae import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.single_file_config_files import LegacyConfigKey, legacy_config_path
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -304,9 +307,14 @@ class VAELoader(GenericDiffusersLoader):
             return self._load_qwen_image21_vae(config)
         elif isinstance(config, VAE_Checkpoint_SD3_Config):
             return self._load_sd3_vae(config)
-        elif isinstance(config, VAE_Checkpoint_Config_Base):
+        elif isinstance(config, (VAE_Checkpoint_SD1_Config, VAE_Checkpoint_SD2_Config, VAE_Checkpoint_SDXL_Config)):
+            # The file has no pipeline keys, so the base's bundled original config supplies both the
+            # network and the scaling factor (SDXL 0.13025, SD 1.x/2.x 0.18215), without a Hub fetch.
+            original_config = legacy_config_path(LegacyConfigKey(config.type, config.base))
             return AutoencoderKL.from_single_file(
                 config.path,
+                original_config=str(original_config),
+                local_files_only=True,
                 torch_dtype=self._torch_dtype,
             )
 
