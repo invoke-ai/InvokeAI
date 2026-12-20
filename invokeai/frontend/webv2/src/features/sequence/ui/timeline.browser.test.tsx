@@ -807,6 +807,30 @@ describe('timeline', () => {
     expect(store.getSnapshot().preview).toBeNull();
   });
 
+  it('drops a clip on a track above its own', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    store.edit((document) => moveClip(document, clipsOf('video')[0]!.id, 0, document.tracks[1]!.id));
+    await render();
+    const target = lane(0).getBoundingClientRect();
+    const from = center(videoClip());
+
+    await dragBy(from, 40, target.top + target.height / 2 - from.y);
+
+    expect(clipsOf('video')[0]).toMatchObject({ start: SECOND, trackId: doc().tracks[0]!.id });
+  });
+
+  it('keeps Alt+arrow from the browser when a trim is already at its limit', async () => {
+    withFox();
+    await render();
+    const key = new KeyboardEvent('keydown', { altKey: true, bubbles: true, cancelable: true, key: 'ArrowLeft' });
+
+    await act(() => void videoClip().dispatchEvent(key));
+
+    expect(key.defaultPrevented).toBe(true);
+    expect(store.getSnapshot().past).toHaveLength(0);
+  });
+
   it('ignores a click that jitters a few pixels', async () => {
     withFox();
     await render();

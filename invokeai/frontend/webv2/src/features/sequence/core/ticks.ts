@@ -3,7 +3,7 @@ export const TICKS_PER_SECOND = 720_000;
 /** A frame rate as `num / den` frames per second, e.g. 30000/1001 for 29.97. */
 export type FrameRate = { num: number; den: number };
 
-const frameTicks = ({ num, den }: FrameRate): number => (TICKS_PER_SECOND * den) / num;
+export const frameTicks = ({ num, den }: FrameRate): number => (TICKS_PER_SECOND * den) / num;
 
 /** A rate is allowed when its frame is a whole number of ticks, so sums of frame times stay on the grid. */
 export const isAllowedFps = ({ num, den }: FrameRate): boolean =>
