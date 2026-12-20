@@ -773,7 +773,7 @@ export type ProjectGraphAction =
   | {
       type: 'setNodePositions';
       positions: Record<string, XYPosition & Partial<Pick<WorkflowRect, 'width' | 'height'>>>;
-      drag?: boolean;
+      fromDrag?: boolean;
     }
   | { type: 'setNodeLabel'; nodeId: string; label: string }
   | { type: 'setNodeNotes'; nodeId: string; notes: string }
@@ -902,8 +902,15 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
 };
 
 /** The undo entry an action earns, or null when the edit should not create one (positions, disclosure state). */
-export const getProjectGraphUndoEntry = (action: ProjectGraphAction): ProjectGraphUndoEntry | null => {
-  const label = action.type === 'setNodePositions' && action.drag ? 'Move workflow nodes' : undoLabels[action.type];
+export const getProjectGraphUndoEntry = (
+  action: ProjectGraphAction,
+  previous?: ProjectGraphState
+): ProjectGraphUndoEntry | null => {
+  // A drop in a graph with frames can also change membership. Undo the whole selection together.
+  if (action.type === 'setNodePositions' && action.fromDrag) {
+    return previous?.visualGroups?.length ? { label: 'Move workflow nodes' } : null;
+  }
+  const label = undoLabels[action.type];
 
   if (!label) {
     return null;

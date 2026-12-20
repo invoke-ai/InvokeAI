@@ -534,7 +534,7 @@ describe('WorkflowEditorView fit selection', () => {
     expect(
       vi
         .mocked(adapter.commands.editGraph)
-        .mock.calls.filter(([action]) => action.type === 'setNodePositions' && action.drag)
+        .mock.calls.filter(([action]) => action.type === 'setNodePositions' && action.fromDrag)
     ).toHaveLength(1);
   });
 
@@ -621,6 +621,14 @@ describe('WorkflowEditorView context menus', () => {
 
   it('leaves a right-click inside a popover opened from a node to the browser', async () => {
     await renderEditor(root, createProjectStore({ ...createProjectGraph('portal'), nodes: [addNode('only', 0, 0)] }));
+    // Row actions mount on the node's first pointer visit.
+    await userEvent.hover(
+      await vi.waitFor(() => {
+        const element = host.querySelector<HTMLElement>('.react-flow__node[data-id="only"] [data-workflow-node-shell]');
+        expect(element).not.toBeNull();
+        return element!;
+      })
+    );
     const trigger = await vi.waitFor(() => {
       const element = host.querySelector<HTMLElement>('button[aria-label="nodes.editFieldDescription"]');
       expect(element).not.toBeNull();

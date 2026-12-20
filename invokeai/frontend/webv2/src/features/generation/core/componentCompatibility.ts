@@ -89,6 +89,13 @@ export const doesWanSourceSupplyVae = (model: GenerateModelConfig, source: Gener
 export const isSelfContainedSDNQFlux1Pipeline = (model: GenerateComponentCandidate): boolean =>
   hasSubmodels(model, SDNQ_FLUX1_COMPONENTS);
 
+/**
+ * Whether `flux_model_loader` refuses this FLUX.1 main. It runs checkpoint, GGUF, BnB NF4 and SDNQ (single-file or the
+ * `sdnq_quantized` pipeline), but not a plain Diffusers folder.
+ */
+export const isFlux1MainUnsupportedByLoader = (model: Pick<GenerateComponentCandidate, 'base' | 'format'>): boolean =>
+  model.base === 'flux' && model.format === 'diffusers';
+
 export const isBundledMainForBase =
   (base: string): GenerateComponentFilter =>
   (model) => {
@@ -174,6 +181,18 @@ export const isQwen3Vl8bVisionTower: GenerateComponentFilter = (model) =>
 
 export const isQwen3Vl4bVisionTower: GenerateComponentFilter = (model) =>
   model.type === 'qwen3_vl_vision_tower' && model.variant === 'qwen3_vl_4b';
+
+/** MiniMax-H3-Image conditions on the 32B encoder installed with the MiniMax H3 video base. */
+export const isMiniMaxH3ImageEncoder: GenerateComponentFilter = (model) =>
+  model.type === 'qwen3_vl_encoder' && model.base === 'minimax-h3';
+
+/** A Diffusers main records `submodels.text_encoder` only where its folder holds encoder weights. */
+export const bundlesMiniMaxH3ImageEncoder: GenerateComponentFilter = (model) =>
+  model.type === 'main' && model.base === 'minimax-h3-image' && Boolean(model.submodels?.text_encoder);
+
+/** A components-only folder holds no transformer; it serves as a component source alone. */
+export const isComponentsOnlyMain = (model: GenerateComponentCandidate): boolean =>
+  model.type === 'main' && (model as { components_only?: unknown }).components_only === true;
 
 /** A GGUF encoder keeps no vision tower (llama.cpp splits it into an mmproj file), so references need the tower model. */
 export const isGgufQwen3Vl8bEncoder: GenerateComponentFilter = (model) =>

@@ -1,4 +1,5 @@
 import type {
+  InvocationTemplates,
   ProjectGraphState,
   WorkflowEdge as WorkflowDocumentEdge,
   WorkflowRect,
@@ -70,6 +71,7 @@ import {
   useRef,
   useState,
   startTransition,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -228,6 +230,37 @@ interface WorkflowFlowModel {
   edges: WorkflowFlowEdge[];
   nodes: WorkflowFlowNode[];
 }
+
+interface LastBuiltFlowModel {
+  edgeType: FlowEdgeType;
+  hasAutoBoard: boolean;
+  invocationTemplates: InvocationTemplates | undefined;
+  projectGraph: ProjectGraphState;
+  reduceMotion: boolean;
+  selectedNodeIds: string[];
+  templateStatus: InvocationTemplateStatus;
+}
+
+const NODE_OPACITY_PROPERTY = '--wb-node-opacity';
+
+/** Owns the node opacity, which only the editor's CSS reads, so a slider tick renders the toolbar alone. */
+const WorkflowEditorToolbar = ({
+  getEditorElement,
+  ...props
+}: Omit<ComponentProps<typeof EditorToolbar>, 'nodeOpacity' | 'onNodeOpacityChange'> & {
+  getEditorElement: () => HTMLElement | null;
+}) => {
+  const [nodeOpacity, setNodeOpacity] = useState(1);
+  const onNodeOpacityChange = useCallback(
+    (opacity: number) => {
+      setNodeOpacity(opacity);
+      getEditorElement()?.style.setProperty(NODE_OPACITY_PROPERTY, String(opacity));
+    },
+    [getEditorElement]
+  );
+
+  return <EditorToolbar {...props} nodeOpacity={nodeOpacity} onNodeOpacityChange={onNodeOpacityChange} />;
+};
 
 const EMPTY_FLOW_EDGES: WorkflowFlowEdge[] = [];
 const EMPTY_FLOW_NODES: WorkflowFlowNode[] = [];
@@ -420,22 +453,42 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     }),
     [projectId, runtime.instanceId, runtime.region, runtime.typeId]
   );
-  const [flowModel, setFlowModel] = useState<WorkflowFlowModel | null>(() =>
+  const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
+  // A small graph builds its first model here. With nothing selected the rebuild below then finds it current; a
+  // remembered selection is applied by that rebuild, after XYFlow has mounted the nodes unselected.
+  const [initialBuild] = useState<{ builtFrom: LastBuiltFlowModel | null; model: WorkflowFlowModel } | null>(() =>
     isLargeGraph
       ? null
-      : buildWorkflowFlowModel({
-          canUseCache,
-          document: projectGraph,
-          edgeType,
-          hasAutoBoard,
-          invocationTemplates,
-          isCompact: isLargeGraph,
-          perfSource,
-          reduceMotion,
-          templateStatus,
-          time: timeWorkbenchPerf,
-        })
+      : {
+          builtFrom:
+            selectedNodeIds.length === 0
+              ? {
+                  edgeType,
+                  hasAutoBoard,
+                  invocationTemplates,
+                  projectGraph,
+                  reduceMotion,
+                  selectedNodeIds,
+                  templateStatus,
+                }
+              : null,
+          model: buildWorkflowFlowModel({
+            canUseCache,
+            document: projectGraph,
+            edgeType,
+            hasAutoBoard,
+            invocationTemplates,
+            isCompact: isLargeGraph,
+            perfSource,
+            reduceMotion,
+            templateStatus,
+            time: timeWorkbenchPerf,
+          }),
+        }
   );
+  // What the flow model was last built from, so the rebuild below skips inputs the model already reflects.
+  const lastBuiltModelRef = useRef<LastBuiltFlowModel | null>(initialBuild?.builtFrom ?? null);
+  const [flowModel, setFlowModel] = useState<WorkflowFlowModel | null>(initialBuild?.model ?? null);
   const flowNodes = flowModel?.nodes ?? EMPTY_FLOW_NODES;
   const flowEdges = flowModel?.edges ?? EMPTY_FLOW_EDGES;
   const isPreparing = flowModel === null;
@@ -459,10 +512,8 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   );
   const onExportComplete = useCallback(() => setExportView(null), []);
   const [tool, setTool] = useState<EditorTool>('pan');
-  const [nodeOpacity, setNodeOpacity] = useState(1);
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
-  const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
   const frames = projectGraph.visualGroups;
   const fitGroups = useCallback(() => {
     if (!flowInstance) {
@@ -520,15 +571,6 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const perfReadyMarkRef = useRef(`workflow:${runtime.instanceId}:editor-ready`);
   const hasScheduledFullGraphMountRef = useRef(false);
   const pendingSelectionRef = useRef<string[] | null>(null);
-  const lastBuiltModelRef = useRef<{
-    edgeType: FlowEdgeType;
-    hasAutoBoard: boolean;
-    invocationTemplates: typeof invocationTemplates;
-    projectGraph: ProjectGraphState;
-    reduceMotion: boolean;
-    selectedNodeIds: string[];
-    templateStatus: InvocationTemplateStatus;
-  } | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   // The frame also tells actions outside the flow (the header's Add node) where the visible graph is.
   const attachEditorElement = useCallback((element: HTMLDivElement | null) => {
@@ -540,38 +582,54 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       release?.();
     };
   }, []);
+  const getEditorElement = useCallback(() => editorRef.current, []);
   const pointerRef = useRef<{ client: XYPosition | null; isOverEditor: boolean }>({
     client: null,
     isOverEditor: false,
   });
 
-  const selectNodes = useCallback(
-    (nodeIds: string[]) => {
-      const selectedNodeIdSet = new Set(nodeIds);
-
+  /**
+   * Applies a selection to the current model and reports it. When it also sets the nodes, the model shows that
+   * selection, so the rebuild the reported selection would trigger is skipped. A selection XYFlow reports keeps that
+   * rebuild: XYFlow can report a box selection its node changes have not yet reached the model with.
+   */
+  const applySelectionToModel = useCallback(
+    (selectedNodeIdSet: Set<string>, nodeIds: string[], withNodes: boolean) => {
       setFlowModel((current) => {
         if (!current) {
           return current;
         }
 
-        const index = createWorkflowGraphIndex(projectGraph.nodes, projectGraph.edges);
+        const edges = toFlowEdges(
+          projectGraph,
+          current.edges,
+          edgeType,
+          selectedNodeIdSet,
+          invocationTemplates,
+          reduceMotion,
+          createWorkflowGraphIndex(projectGraph.nodes, projectGraph.edges)
+        );
+        const nodes = withNodes ? withNodeSelection(current.nodes, selectedNodeIdSet) : current.nodes;
 
-        return {
-          edges: toFlowEdges(
-            projectGraph,
-            current.edges,
-            edgeType,
-            selectedNodeIdSet,
-            invocationTemplates,
-            reduceMotion,
-            index
-          ),
-          nodes: withNodeSelection(current.nodes, selectedNodeIdSet),
-        };
+        return edges === current.edges && nodes === current.nodes ? current : { edges, nodes };
       });
       reportNodeSelection(nodeIds);
+
+      const lastBuiltModel = lastBuiltModelRef.current;
+
+      if (lastBuiltModel && withNodes) {
+        lastBuiltModelRef.current = {
+          ...lastBuiltModel,
+          selectedNodeIds: workflowSelectionStore.getSnapshot().selectedNodeIds,
+        };
+      }
     },
     [edgeType, invocationTemplates, projectGraph, reduceMotion]
+  );
+
+  const selectNodes = useCallback(
+    (nodeIds: string[]) => applySelectionToModel(new Set(nodeIds), nodeIds, true),
+    [applySelectionToModel]
   );
 
   const { lassoHandlers, lassoOverlay } = useLasso({
@@ -979,20 +1037,18 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         editGraph({ nodeIds: removedNodeIds, type: 'removeNodes' });
       }
 
-      let drops: Record<string, WorkflowRect> | undefined;
+      let droppedPositions: Record<string, XYPosition> | null = null;
+
       for (const change of changes) {
-        if (change.type !== 'position' || change.dragging !== false || !change.position) {
-          continue;
-        }
-        if (frames?.length) {
-          drops ??= Object.create(null) as Record<string, WorkflowRect>;
-          drops[change.id] = getDropBounds(change.id, change.position);
-        } else {
-          editGraph({ nodeId: change.id, position: change.position, type: 'setNodePosition' });
+        if (change.type === 'position' && change.dragging === false && change.position) {
+          droppedPositions ??= Object.create(null) as Record<string, XYPosition>;
+          droppedPositions[change.id] = frames?.length ? getDropBounds(change.id, change.position) : change.position;
         }
       }
-      if (drops) {
-        editGraph({ type: 'setNodePositions', positions: drops, drag: true });
+
+      // One edit for a dragged selection, so the document and the model rebuild once, not once per node.
+      if (droppedPositions) {
+        editGraph({ fromDrag: true, positions: droppedPositions, type: 'setNodePositions' });
       }
 
       setFlowModel((current) => (current ? { ...current, nodes: applyNodeChanges(changes, current.nodes) } : current));
@@ -1036,11 +1092,6 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         return true;
       }
 
-      const reconnectingEdgeId = reconnectingEdgeRef.current?.edgeId;
-      const document = reconnectingEdgeId
-        ? { edges: projectGraph.edges.filter((edge) => edge.id !== reconnectingEdgeId), nodes: projectGraph.nodes }
-        : projectGraph;
-
       return (
         validateConnection(
           {
@@ -1049,8 +1100,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
             targetHandle: connection.targetHandle,
             targetNodeId: connection.target,
           },
-          document,
-          templates
+          projectGraph,
+          templates,
+          { ignoredEdgeId: reconnectingEdgeRef.current?.edgeId }
         ) === null
       );
     },
@@ -1287,33 +1339,15 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     [eraseElements, tool]
   );
 
+  // XYFlow applies the node selection through onNodesChange; the edges' highlight follows it here.
   const onSelectionChange = useCallback(
-    ({ nodes }: { nodes: WorkflowFlowNode[] }) => {
-      const nodeIds = nodes.map((node) => node.id);
-
-      setFlowModel((current) => {
-        if (!current) {
-          return current;
-        }
-
-        const index = createWorkflowGraphIndex(projectGraph.nodes, projectGraph.edges);
-
-        return {
-          ...current,
-          edges: toFlowEdges(
-            projectGraph,
-            current.edges,
-            edgeType,
-            getSelectedNodeIdSet(nodes),
-            invocationTemplates,
-            reduceMotion,
-            index
-          ),
-        };
-      });
-      reportNodeSelection(nodeIds);
-    },
-    [edgeType, invocationTemplates, projectGraph, reduceMotion]
+    ({ nodes }: { nodes: WorkflowFlowNode[] }) =>
+      applySelectionToModel(
+        getSelectedNodeIdSet(nodes),
+        nodes.map((node) => node.id),
+        false
+      ),
+    [applySelectionToModel]
   );
 
   const onNodeMouseEnter = useCallback((_: ReactMouseEvent, node: WorkflowFlowNode) => {
@@ -1366,7 +1400,8 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const editorCss = useMemo(
     () => ({
       ...flowThemeCss,
-      '& .react-flow__node': { opacity: nodeOpacity },
+      // The toolbar sets the variable on this element, so an opacity change neither renders the flow nor adds a style.
+      '& .react-flow__node': { opacity: `var(${NODE_OPACITY_PROPERTY}, 1)` },
       '& .react-flow__edge .react-flow__edge-path': {
         opacity: 0.38,
         transition: 'opacity var(--wb-motion-duration-fast) ease',
@@ -1389,7 +1424,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         : {}),
       ...(tool === 'lasso' ? { '& .react-flow__pane': { cursor: 'crosshair' } } : {}),
     }),
-    [nodeOpacity, tool, workflowEdgesBehindNodes]
+    [tool, workflowEdgesBehindNodes]
   );
   const panOnDrag = useMemo(() => (tool === 'pan' ? true : [1, 2]), [tool]);
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
@@ -1586,15 +1621,14 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         />
         <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
         {frames?.length ? <groupFrames.Deferred fallback={null} render={renderGroupFrames} /> : null}
-        <EditorToolbar
+        <WorkflowEditorToolbar
           arrangeScope={arrangeScope}
-          nodeOpacity={nodeOpacity}
+          getEditorElement={getEditorElement}
           tool={tool}
           updatableNodeCount={updatableNodeCount}
           onFitGroups={frames?.length ? fitGroups : undefined}
           onGroupSelection={groupableSelection ? openGroup : undefined}
           onArrangeNodes={onArrangeNodes}
-          onNodeOpacityChange={setNodeOpacity}
           onToolChange={setTool}
           onUpdateNodes={onUpdateNodes}
         />
@@ -1663,10 +1697,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
 
 export const WorkflowEditorView = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   // Each project workflow is its own editor mount with its own flow store: a shared store would notify the outgoing
-  // flow's nodes of the incoming flow's updates as they unmount.
+  // flow's nodes of the incoming flow's updates as they unmount. Growing past the large-graph size keeps the mount.
   const flowIdentity = useWorkflowProjectSelector(
-    (project) =>
-      `${runtime.instanceId}:${project.id}:${project.activeWorkflowId}:${isLargeWorkflowGraph({ edgeCount: project.projectGraph.edges.length, nodeCount: project.projectGraph.nodes.length }) ? 'large' : 'standard'}`
+    (project) => `${runtime.instanceId}:${project.id}:${project.activeWorkflowId}`
   );
 
   useEffect(() => {

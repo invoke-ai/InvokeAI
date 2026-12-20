@@ -534,7 +534,7 @@ export const applyProjectWorkflowAction = <Session extends ProjectWorkflowSessio
     return { didChange: false, project };
   }
 
-  const undoEntry = getProjectGraphUndoEntry(action);
+  const undoEntry = getProjectGraphUndoEntry(action, entry.document);
   const withHistory = undoEntry
     ? pushHistory(project, workflowId, entry.document, undoEntry.label, undoEntry.mergeKey, timestamp)
     : project;

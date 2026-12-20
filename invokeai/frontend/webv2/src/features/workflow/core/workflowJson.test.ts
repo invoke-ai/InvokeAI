@@ -258,13 +258,13 @@ describe('workflow JSON round-trip', () => {
     const drop = (doc: ProjectGraphState, x: number) =>
       projectGraphReducer(doc, {
         type: 'setNodePositions',
-        drag: true,
+        fromDrag: true,
         positions: { [node.id]: { x, y: 10, width: 20, height: 20 } },
       });
     const loose = { ...original, nodes: [buildInvocationNode(template, { x: 10, y: 10 })] };
     const samePositionDrop = {
       type: 'setNodePositions' as const,
-      drag: true,
+      fromDrag: true,
       positions: { [loose.nodes[0]!.id]: { x: 10, y: 10, width: 20, height: 20 } },
     };
     const adopted = projectGraphReducer(loose, samePositionDrop);

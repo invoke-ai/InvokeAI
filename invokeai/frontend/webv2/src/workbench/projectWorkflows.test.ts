@@ -66,6 +66,24 @@ describe('project workflow collection', () => {
     expect(next.workflowHistories.blank?.past).toHaveLength(2);
   });
 
+  it('undoes a selection drop and its membership changes together, but skips plain drags without frames', () => {
+    const nodes = ['a', 'b'].map((id) => ({ ...buildInvocationNode(template, { x: 0, y: 0 }), id }));
+    const document = { ...createProjectGraph('draft'), nodes };
+    const drop = {
+      type: 'setNodePositions' as const,
+      fromDrag: true,
+      positions: { a: { x: 500, y: 50 }, b: { x: 800, y: 50 } },
+    };
+    const plain = applyProjectWorkflowAction(session(document), 'draft', drop).project;
+    expect(undoProjectWorkflow(plain, 'draft')).toBe(plain);
+
+    const frame = { id: 'frame', label: 'References', x: 450, y: 0, width: 700, height: 400 };
+    const original = { ...document, visualGroups: [frame] };
+    const grouped = applyProjectWorkflowAction(session(original), 'draft', drop).project;
+    expect(getActiveProjectGraph(grouped).nodes.map((node) => node.visualGroup?.id)).toEqual(['frame', 'frame']);
+    expect(getActiveProjectGraph(undoProjectWorkflow(grouped, 'draft'))).toEqual(original);
+  });
+
   it('preserves a reopened workflow containing only a frame when the first library copy opens', () => {
     let project = session(createProjectGraph('draft'));
     project = addNode(addNode(project, 'draft', 'a'), 'draft', 'b');

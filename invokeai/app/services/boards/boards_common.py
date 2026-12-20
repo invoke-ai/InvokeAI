@@ -36,8 +36,8 @@ class BoardDTO(BoardRecord):
     owner_username: Optional[str] = Field(
         default=None,
         description=(
-            "The board owner's display name. Admins get the email of an owner without one; other callers get"
-            " 'Unknown user'. Null when the owner's account no longer exists."
+            "The board owner's username. An owner without one shows their email to admins and to themselves;"
+            " other callers get 'Unknown user'. Null when the owner's account no longer exists."
         ),
     )
     board_visibility: BoardVisibility = Field(
