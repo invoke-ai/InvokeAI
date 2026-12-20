@@ -7260,7 +7260,6 @@
         "blockers": {
           "tooManyClips": "A render takes at most {{clips}} clips",
           "emptyRange": "In to out lies past the last clip",
-          "tooManyStacked": "More than {{clips}} video clips play at once; hide some video tracks",
           "tooLong": "A render can be at most {{hours}} hours long"
         }
       },

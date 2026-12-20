@@ -379,7 +379,7 @@ describe('timeline', () => {
     const chooseFrom = async (element: Element, label: string) => {
       await userEvent.click(element, { button: 'right' });
       const item = await vi.waitFor(() => {
-        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(
           (candidate) => candidate.textContent === label
         );
         expect(found).toBeDefined();
@@ -396,6 +396,14 @@ describe('timeline', () => {
 
     await chooseFrom(chip()!, 'Wipe');
     await vi.waitFor(() => expect(doc().transitions[0]!.type).toBe('wipe'));
+    await userEvent.click(chip()!, { button: 'right' });
+    const checked = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(checked.textContent).toBe('Wipe');
+    await userEvent.keyboard('{Escape}');
 
     await chooseFrom(chip()!, 'Remove transition');
     await vi.waitFor(() => expect(starts()).toEqual([0, 0, 4 * SECOND, 4 * SECOND]));

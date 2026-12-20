@@ -301,26 +301,26 @@ def test_sequence_too_large_for_its_metadata_tag_is_refused(tmp_path: Path) -> N
         )
 
 
-def _frames(path: Path) -> np.ndarray:
+def _frames(path: Path, size: tuple[int, int] = (320, 180)) -> np.ndarray:
     raw = subprocess.run(
         [_ffmpeg_exe(), "-loglevel", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         capture_output=True,
         check=True,
     ).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, 180, 320, 3).astype(np.int16)
+    return np.frombuffer(raw, np.uint8).reshape(-1, size[1], size[0], 3).astype(np.int16)
 
 
 @pytest.mark.ffmpeg
 def test_segmented_render_matches_a_single_pass(
     sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A dissolve on V2, a V1 overlay across segment cuts and sound: cut at every clip edge, joined exactly."""
+    """A dissolve on V2, a V1 overlay covering part of it and sound: cut where clips come into view, joined exactly."""
     doc = _doc(
         [
             _clip("A", "v2", 0, "a", "video", 0, 2 * T),
             _clip("B", "v2", 3 * T // 2, "b", "video", 0, 2 * T),
             _clip("C", "v2", 4 * T, "a", "video", 0, T),
-            _clip("D", "v1", T, "b", "video", 0, 3 * T // 2),
+            _clip("D", "v1", 7 * T // 4, "b", "video", 0, 3 * T // 2),
             _clip("Aa", "a1", 0, "a", "audio", 0, 2 * T),
         ]
     )
@@ -340,9 +340,9 @@ def test_segmented_render_matches_a_single_pass(
     single = render(100, tmp_path / "single.mp4")
     segmented = render(1, tmp_path / "segmented.mp4")
     assert len(plans[0].segments) == 1
-    # Cuts at 1.0 (D starts), 1.5 (dissolve starts), 2.0 (A ends), 2.5 (D ends) and 4.0 s (C starts); B alone
-    # runs on into the gap before C, so 3.5 s is no cut.
-    assert [first for first, _ in plans[1].segments] == [0, 24, 36, 48, 60, 96]
+    # Cuts at 1.5 (dissolve starts), 1.75 (D covers the dissolve: a cut inside it, as no other will do), 3.25 (D
+    # ends) and 4.0 s (C starts); B alone runs on into the gap before C, so 3.5 s is no cut.
+    assert [first for first, _ in plans[1].segments] == [0, 36, 42, 78, 96]
 
     out = tmp_path / "segmented.mp4"
     width, height, duration, fps = probe_video(out)
@@ -356,49 +356,49 @@ def test_segmented_render_matches_a_single_pass(
     assert abs(_loud(pcm, rate)[1] - 2.0) < 0.03  # A's sound ends with A, across four video cuts
 
 
-def _stacked_with_a_one_frame_clip() -> dict[str, Any]:
-    """Nine stacked clips over the top one's first frame: more than a segment holds, so frame 1 is a cut."""
+def _one_frame_clip_first() -> dict[str, Any]:
+    """A one-frame clip, then a long one: with one clip a segment, frame 1 is a cut."""
     frame = T // 24
-    clips = [_clip(f"s{n}", f"v{n}", 0, "a", "video", 0, 2 * T) for n in range(2, 10)]
-    clips += [_clip("b", "v1", 0, "b", "video", 0, frame), _clip("c", "v1", frame, "b", "video", 0, 2 * T - frame)]
-    doc = _doc(clips)
-    doc["tracks"] = [{"id": f"v{n}", "kind": "video", "name": f"V{n}", **_TRACK} for n in range(1, 10)]
-    return doc
+    return _doc([_clip("b", "v1", 0, "b", "video", 0, frame), _clip("c", "v1", frame, "b", "video", 0, 2 * T - frame)])
 
 
 @pytest.mark.ffmpeg
-def test_join_of_short_segments_keeps_one_even_timeline(sources: dict[str, Path], tmp_path: Path) -> None:
+def test_join_of_short_segments_keeps_one_even_timeline(
+    sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)
     out = tmp_path / "out.mp4"
-    _render(sources, _stacked_with_a_one_frame_clip(), out)
+    _render(sources, _one_frame_clip_first(), out)
     assert probes_as(out, 24, 48) and decoder_frame_count(out) == 48
 
 
 @pytest.mark.ffmpeg
 def test_a_squeezed_join_is_refused(sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Allowing a one-frame segment gives it a shorter reorder delay than the rest: the join squeezes it.
+    monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)
     monkeypatch.setattr(sequence_render_graph, "MIN_ENCODED_FRAMES", 1)
     with pytest.raises(RuntimeError, match="even timeline"):
-        _render(sources, _stacked_with_a_one_frame_clip(), tmp_path / "out.mp4")
+        _render(sources, _one_frame_clip_first(), tmp_path / "out.mp4")
+
+
+def _render_range(sources: dict[str, Path], doc: dict[str, Any], out: Path, start: int, end: int) -> np.ndarray:
+    SequenceRenderInvocation(
+        id="r", sequence=json.dumps(doc), range_start=start, range_end=end, mode="high_quality"
+    ).invoke(_context(sources, out))
+    return _frames(out)
 
 
 @pytest.mark.ffmpeg
-def test_segment_after_the_source_end_holds_its_last_frame(
-    sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # V's 2 s source runs out at 2 s; a clip below it starting at 3 s makes a segment cut there.
-    doc = _doc([_clip("V", "v1", 0, "a", "video", 0, 4 * T), _clip("W", "v2", 3 * T, "b", "video", 0, T)])
-    doc["tracks"] = [{"id": v, "kind": "video", "name": v, **_TRACK} for v in ("v1", "v2")]
-    monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)
-    SequenceRenderInvocation(id="r", sequence=json.dumps(doc), mode="high_quality").invoke(
-        _context(sources, tmp_path / "segmented.mp4")
-    )
-    monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 100)
+def test_segment_after_the_source_end_holds_its_last_frame(sources: dict[str, Path], tmp_path: Path) -> None:
+    # V's 2 s source runs out at 2 s; a render from 3 s starts there with nothing to seek to.
+    doc = _doc([_clip("V", "v1", 0, "a", "video", 0, 4 * T)])
     SequenceRenderInvocation(id="r", sequence=json.dumps(doc), mode="high_quality").invoke(
         _context(sources, tmp_path / "single.mp4")
     )
-    segmented, single = _frames(tmp_path / "segmented.mp4"), _frames(tmp_path / "single.mp4")
-    assert np.abs(segmented[72:] - single[72:]).mean() < 3  # from 3 s on: V's held last frame, not W
-    assert np.abs(segmented[95] - segmented[47]).mean() < 3
+    single = _frames(tmp_path / "single.mp4")
+    late = _render_range(sources, doc, tmp_path / "late.mp4", 3 * T, 4 * T)
+    assert np.abs(late - single[72:]).mean() < 3  # V's held last frame
+    assert np.abs(late[-1] - single[47]).mean() < 3
 
 
 @pytest.mark.ffmpeg
@@ -501,23 +501,17 @@ def test_sound_segments_join_sample_for_sample(tmp_path: Path, monkeypatch: pyte
 
 
 @pytest.mark.ffmpeg
-def test_picture_end_is_the_video_streams_not_the_longer_sound(
-    sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_picture_end_is_the_video_streams_not_the_longer_sound(sources: dict[str, Path], tmp_path: Path) -> None:
     short = tmp_path / "short.mp4"  # 2 s of picture, 5 s of sound
     _ffmpeg(
         *("-f", "lavfi", "-i", "testsrc=s=320x180:r=24:d=2", "-f", "lavfi", "-i", "sine=duration=5"),
         *("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(short)),
     )
     sources = {**sources, "short": short}
-    doc = _doc([_clip("V", "v1", 0, "short", "video", 0, 4 * T), _clip("W", "v2", 3 * T, "b", "video", 0, T)])
-    doc["tracks"] = [{"id": v, "kind": "video", "name": v, **_TRACK} for v in ("v1", "v2")]
-    monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)  # a segment starts at 3 s
-    SequenceRenderInvocation(id="r", sequence=json.dumps(doc), mode="high_quality").invoke(
-        _context(sources, tmp_path / "out.mp4")
-    )
-    rendered = _frames(tmp_path / "out.mp4")
-    assert np.abs(rendered[72:] - rendered[47]).mean() < 3  # V's last frame held, not W
+    doc = _doc([_clip("V", "v1", 0, "short", "video", 0, 4 * T)])
+    held = _render_range(sources, doc, tmp_path / "head.mp4", 0, 2 * T)
+    late = _render_range(sources, doc, tmp_path / "late.mp4", 3 * T, 4 * T)
+    assert np.abs(late - held[47]).mean() < 3  # V's last frame held, not the sound's length of black
     doc["clips"] = [_clip("V", "v1", 0, "short", "video", 3 * T, 4 * T)]  # sound there, picture not
     with pytest.raises(ValueError, match="past the end of short"):
         _render(sources, doc, tmp_path / "out.mp4")
@@ -535,3 +529,161 @@ def test_failed_read_back_does_not_reveal_the_temp_path(
         _render(sources, _sequence(), tmp_path / "out.mp4")
     assert "render.mp4" not in str(error.value) and error.value.__cause__ is None
     assert error.value.__suppress_context__
+
+
+@pytest.fixture(scope="module")
+def colours(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Solid red, green and blue pictures, 2 s each."""
+    root = tmp_path_factory.mktemp("colours")
+    for name in ("red", "green", "blue"):
+        _ffmpeg(
+            *("-f", "lavfi", "-i", f"color=c={name}:s=64x64:r=24:d=2"),
+            *("-c:v", "libx264", "-pix_fmt", "yuv420p", str(root / f"{name}.mp4")),
+        )
+    return {name: root / f"{name}.mp4" for name in ("red", "green", "blue")}
+
+
+def _colour_names(frames: np.ndarray) -> str:
+    """One letter a frame: R, G or B for the strongest channel, K for black."""
+    means = frames.mean(axis=(1, 2))
+    return "".join("K" if m.max() < 60 else "RGB"[int(np.argmax(m))] for m in means)
+
+
+def _colour_doc(clips: list[dict[str, Any]], fps: tuple[int, int], video_tracks: int = 1) -> dict[str, Any]:
+    doc = _doc(clips)
+    doc["format"] = {"fps": {"num": fps[0], "den": fps[1]}, "width": 64, "height": 64, "setById": "x"}
+    doc["tracks"] = [{"id": f"v{n}", "kind": "video", "name": f"V{n}", **_TRACK} for n in range(1, video_tracks + 1)]
+    return doc
+
+
+def _render_colours(
+    colours: dict[str, Path], doc: dict[str, Any], out: Path
+) -> tuple[str, sequence_render_graph.RenderPlan]:
+    out.parent.mkdir(exist_ok=True)
+    parsed = sequence_render_graph.parse_sequence(json.dumps(doc))
+    plan = sequence_render_graph.build_render_plan(
+        parsed,
+        {name: str(path) for name, path in colours.items()},
+        {name: probe_media_streams(path) for name, path in colours.items()},
+        {},
+        None,
+        "high_quality",
+        str(out.parent),
+        str(out),
+    )
+    for name, text in plan.files.items():
+        (out.parent / name).write_text(text)
+    for step in plan.steps:
+        assert run_ffmpeg_process(step.args, timeout=60).returncode == 0
+    return _colour_names(_frames(out, (64, 64))), plan
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("fps", [(24, 1), (30000, 1001)])
+@pytest.mark.parametrize("max_clips", [100, 1])
+def test_clips_land_on_their_exact_frames(
+    colours: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fps: tuple[int, int], max_clips: int
+) -> None:
+    monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", max_clips)  # 1: a segment starts at frame 5
+    frame = T * fps[1] // fps[0]
+    clips = [
+        _clip(name, "v1", at * frame, name, "video", 0, length * frame)
+        for name, at, length in (("red", 2, 3), ("green", 5, 3), ("blue", 8, 2))
+    ]
+    names, _ = _render_colours(colours, _colour_doc(clips, fps), tmp_path / "out.mp4")
+    assert names == "KKRRRGGGBB"
+
+
+@pytest.mark.ffmpeg
+def test_covered_track_is_not_decoded_and_shows_where_uncovered(colours: dict[str, Path], tmp_path: Path) -> None:
+    frame = T // 24
+    # V1's blue covers V2's red completely: the render is blue and never opens red.
+    covered = [_clip("b", "v1", 0, "blue", "video", 0, 12 * frame), _clip("r", "v2", 0, "red", "video", 0, 12 * frame)]
+    names, plan = _render_colours(colours, _colour_doc(covered, (24, 1), 2), tmp_path / "covered" / "out.mp4")
+    assert names == "B" * 12
+    assert not any(str(colours["red"]) in step.args for step in plan.steps)
+    # V1's green covers the middle of V2's red, which shows either side of it.
+    partial = [_clip("g", "v1", 4 * frame, "green", "video", 0, 4 * frame)]
+    partial.append(_clip("r", "v2", 0, "red", "video", 0, 12 * frame))
+    names, _ = _render_colours(colours, _colour_doc(partial, (24, 1), 2), tmp_path / "partial" / "out.mp4")
+    assert names == "RRRRGGGGRRRR"
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("src_in", [0, T // 8])
+def test_sound_before_the_first_picture_is_kept(sources: dict[str, Path], tmp_path: Path, src_in: int) -> None:
+    early = tmp_path / "early.mp4"  # picture from 0.6 s (its first packet ~0.5 s), a 1 kHz burst at 0.3 s
+    _ffmpeg(
+        *("-f", "lavfi", "-i", "color=c=gray:s=64x64:r=24:d=2"),
+        *("-f", "lavfi", "-i", "aevalsrc=if(between(t\\,0.3\\,0.35)\\,sin(2*PI*1000*t)\\,0):s=48000:d=2"),
+        *("-vf", "setpts=PTS+0.6/TB", "-fps_mode", "passthrough"),  # -itsoffset on a picture is undone on mux
+        *("-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(early)),
+    )
+    doc = _doc([_clip("V", "v1", 0, "a", "video", 0, T), _clip("A", "a1", 0, "early", "audio", src_in, src_in + T)])
+    pcm, rate = _render({**sources, "early": early}, doc, tmp_path / "out.mp4")
+    assert abs(_loud(pcm, rate)[0] - (0.3 - src_in / T)) < 0.02
+
+
+def _ms_peaks(pcm: np.ndarray, rate: int, start: float, end: float) -> np.ndarray:
+    part = np.abs(pcm[0, int(start * rate) : int(end * rate)])
+    return part.reshape(-1, rate // 1000).max(axis=1)
+
+
+@pytest.mark.ffmpeg
+def test_plain_split_keeps_the_sound_unbroken_and_a_real_cut_fades(sources: dict[str, Path], tmp_path: Path) -> None:
+    picture = _clip("V", "v1", 0, "a", "video", 0, 2 * T)
+    whole, rate = _render(sources, _doc([picture, _clip("A", "a1", 0, "a", "audio", 0, 2 * T)]), tmp_path / "w.mp4")
+    split = [_clip("A", "a1", 0, "a", "audio", 0, T), _clip("B", "a1", T, "a", "audio", T, 2 * T)]
+    halves, _ = _render(sources, _doc([picture, *split]), tmp_path / "s.mp4")
+    reference = _ms_peaks(whole, rate, 0.98, 1.02)
+    assert (_ms_peaks(halves, rate, 0.98, 1.02) / reference).min() > 0.9
+    cut = [split[0], _clip("B", "a1", T, "a", "audio", T // 2, 3 * T // 2)]  # B jumps back in its source
+    jumped, _ = _render(sources, _doc([picture, *cut]), tmp_path / "c.mp4")
+    assert (_ms_peaks(jumped, rate, 0.98, 1.02) / reference).min() < 0.3
+
+
+@pytest.mark.ffmpeg
+def test_odd_sized_sequence_renders_one_line_smaller(sources: dict[str, Path], tmp_path: Path) -> None:
+    doc = _doc([_clip("V", "v1", 0, "a", "video", 0, T)])
+    doc["format"] |= {"width": 853, "height": 481}
+    out = tmp_path / "out.mp4"
+    result = SequenceRenderInvocation(id="r", sequence=json.dumps(doc), mode="high_quality").invoke(
+        _context(sources, out)
+    )
+    assert (result.width, result.height) == (852, 480)
+    assert probe_video(out)[:2] == (852, 480)
+
+
+def test_events_carry_the_invocation_without_its_document() -> None:
+    invocation = SequenceRenderInvocation(id="r", sequence=json.dumps(_sequence()), mode="high_quality")
+    event = invocation.get_event_invocation()
+    assert event.sequence == "" and event.mode == "high_quality" and event.id == "r"
+    assert invocation.sequence == json.dumps(_sequence())
+
+
+@pytest.mark.ffmpeg
+def test_progress_is_signalled_only_when_it_changes(
+    sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ffmpeg_reporting_the_same_time_thrice(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        Path(args[args.index("-progress") + 1]).write_bytes(b"out_time_us=100000\n")
+        for _ in range(3):
+            kwargs["on_poll"]()
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(sequence_render, "run_ffmpeg_process", ffmpeg_reporting_the_same_time_thrice)
+    context = _context(sources, tmp_path / "out.mp4")
+    with pytest.raises(RuntimeError, match="read back"):  # nothing was rendered
+        SequenceRenderInvocation(id="r", sequence=json.dumps(_sequence())).invoke(context)
+    progress = context.util.progress
+    assert len(progress) > 3 and all(a != b for a, b in zip(progress, progress[1:], strict=False))
+
+
+@pytest.mark.ffmpeg
+def test_unreadable_source_names_the_clip_not_the_path(sources: dict[str, Path], tmp_path: Path) -> None:
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    doc = _doc([_clip("V", "v1", 0, "broken", "video", 0, T)])
+    with pytest.raises(ValueError, match="Clip V uses broken, which could not be read") as error:
+        _render({**sources, "broken": broken}, doc, tmp_path / "out.mp4")
+    assert str(tmp_path) not in str(error.value)

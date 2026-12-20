@@ -625,11 +625,14 @@ describe('ImageContextMenu video placement', () => {
     libraryMock.summaries = [];
   });
 
-  it('offers Restore only for a sequence this build reads', async () => {
+  it('restores a sequence this build reads as a new project, and offers nothing for one it cannot read', async () => {
     await renderedVideo('gone.mp4', readableSequence, 'project-gone');
     await vi.waitFor(() =>
       expect(getMenuItem('widgets.gallery.itemMenu.restoreSequence').getAttribute('aria-disabled')).not.toBe('true')
     );
+    await pickItem('widgets.gallery.itemMenu.restoreSequence');
+    await vi.waitFor(() => expect(commandsMock.layout.activatePreset).toHaveBeenCalledWith('video-edit'));
+    expect(commandsMock.sequence.set).toHaveBeenCalledExactlyOnceWith('restored', readableSequence);
     await act(() => root?.unmount());
 
     await renderedVideo('unreadable.mp4', { ...readableSequence, schemaVersion: 2 }, 'project-gone');
