@@ -11,16 +11,38 @@ from copy import deepcopy
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable
 
 from PIL import Image
 
 from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, WorkerDestinationPolicy
-from invokeai.app.util.remote_worker_transport import ApprovedHTTPHandler, ApprovedHTTPSHandler, check_request_url
+from invokeai.app.util.remote_worker_transport import (
+    ApprovedHTTPHandler,
+    ApprovedHTTPSHandler,
+    RequestDeadline,
+    check_request_url,
+)
 
 
 class RemoteInvokeError(RuntimeError):
     """Raised when communication with the remote InvokeAI worker fails."""
+
+
+class RemoteHTTPError(RemoteInvokeError):
+    """An HTTP error returned by the remote server."""
+
+    def __init__(self, status_code: int, path: str, detail: str):
+        self.status_code = status_code
+        self.response_detail = detail
+        super().__init__(f"Remote InvokeAI returned HTTP {status_code} for {path}: {detail[:2000]}")
+
+
+class RemoteOutcomeUncertainError(RemoteInvokeError):
+    """Remote execution may still be active; automatic fallback is unsafe."""
+
+
+class RemoteEnqueueUncertainError(RemoteOutcomeUncertainError):
+    """Remote acceptance could not be established safely."""
 
 
 class RemoteModelUnavailableError(RemoteInvokeError):
@@ -33,6 +55,7 @@ _IMAGE_RESPONSE_LIMIT = 128 * 1024**2
 _VIDEO_RESPONSE_LIMIT = 512 * 1024**2
 _ERROR_RESPONSE_LIMIT = 2048
 _RESPONSE_CHUNK = 1024**2
+_MEDIA_REQUEST_DEADLINE_SECONDS = 600.0
 
 
 def _response_limit(path: str) -> int:
@@ -45,21 +68,42 @@ def _response_limit(path: str) -> int:
     return _JSON_RESPONSE_LIMIT
 
 
-def _read_response(response: Any, limit: int) -> bytes:
+def _read_response(
+    response: Any,
+    limit: int,
+    *,
+    output: BinaryIO | None = None,
+    check_canceled: Callable[[], None] | None = None,
+) -> bytes:
+    # Stream to the supplied file instead of retaining the response
+    # in memory when importing large videos.
     # HTTPResponse.length is None for chunked and close-delimited bodies.
     # Never trust a declared length as the sole size check.
     length = getattr(response, "length", None)
     if type(length) is int and length > limit:
         raise RemoteInvokeError("Remote InvokeAI response exceeds the size limit.")
     result = bytearray()
+    received = 0
+
+    if check_canceled is not None:
+        check_canceled()
+
     while True:
-        chunk = response.read(min(_RESPONSE_CHUNK, limit - len(result) + 1))
+        chunk = response.read(min(_RESPONSE_CHUNK, limit - received + 1))
+
+        if check_canceled is not None:
+            check_canceled()
+
         if not chunk:
             break
-        if len(result) + len(chunk) > limit:
+        received += len(chunk)
+        if received > limit:
             raise RemoteInvokeError("Remote InvokeAI response exceeds the size limit.")
-        result.extend(chunk)
-    if type(length) is int and len(result) != length:
+        if output is None:
+            result.extend(chunk)
+        else:
+            output.write(chunk)
+    if type(length) is int and received != length:
         raise RemoteInvokeError("Remote InvokeAI returned an incomplete response.")
     return bytes(result)
 
@@ -141,9 +185,15 @@ class RemoteInvokeClient:
         if not self.config.user_id:
             raise RemoteInvokeError("A local user identity is required for remote worker authentication.")
 
-        from invokeai.app.invocations.remote_worker.credential_vault import get_saved_credentials
+        from invokeai.app.invocations.remote_worker.credential_vault import (
+            RemoteWorkerCredentialConflictError,
+            get_saved_credentials,
+        )
 
-        entry = get_saved_credentials(self.config.user_id, self.config.base_url)
+        try:
+            entry = get_saved_credentials(self.config.user_id, self.config.base_url)
+        except RemoteWorkerCredentialConflictError as exc:
+            raise RemoteInvokeError(f"Remote InvokeAI at {self.config.base_url} requires login. {exc}") from exc
         if entry is None:
             raise RemoteInvokeError(
                 f"Remote InvokeAI at {self.config.base_url} requires login. "
@@ -173,6 +223,8 @@ class RemoteInvokeClient:
         include_auth: bool = True,
         content_type: str | None = None,
         content_length: int | None = None,
+        response_path: Path | None = None,
+        check_canceled: Callable[[], None] | None = None,
     ) -> bytes:
         from invokeai.app.services.config.config_default import get_config
         from invokeai.app.util.remote_worker_security import (
@@ -183,10 +235,7 @@ class RemoteInvokeClient:
         config = get_config()
         try:
             require_remote_workers_enabled(config)
-            if method.upper() == "POST" and path in {
-                "/api/v1/remote_workers/models/transfer",
-                "/api/v1/remote_workers/diffusers/install",
-            }:
+            if method.upper() == "POST" and path == "/api/v1/remote_workers/models/transfer":
                 require_remote_model_transfer_enabled(config)
             destination = WorkerDestinationPolicy(
                 config.remote_worker_allowed_urls,
@@ -197,10 +246,21 @@ class RemoteInvokeClient:
             check_request_url(destination, url)
         except RemoteWorkerPolicyError as exc:
             raise RemoteInvokeError(str(exc)) from exc
+        response_limit = _response_limit(path)
+        is_media = response_limit != _JSON_RESPONSE_LIMIT or (
+            content_type is not None and content_type.startswith("multipart/form-data")
+        )
+
+        timeout = self.request_timeout_seconds
+        if is_media:
+            timeout = max(timeout, _MEDIA_REQUEST_DEADLINE_SECONDS)
+
+        deadline = RequestDeadline(timeout)
+
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
-            ApprovedHTTPHandler(destination),
-            ApprovedHTTPSHandler(destination),
+            ApprovedHTTPHandler(destination, deadline),
+            ApprovedHTTPSHandler(destination, deadline),
             _SameOriginRedirectHandler(),
         )
         headers = self._headers(json_body=json_body, include_auth=include_auth)
@@ -215,11 +275,35 @@ class RemoteInvokeClient:
             method=method,
         )
         try:
-            with opener.open(
-                request,
-                timeout=self.request_timeout_seconds,
-            ) as response:
-                return _read_response(response, _response_limit(path))
+            with deadline:
+                try:
+                    with opener.open(
+                        request,
+                        timeout=self.request_timeout_seconds,
+                    ) as response:
+                        if response_path is None:
+                            return _read_response(response, response_limit)
+
+                        with response_path.open("wb") as output:
+                            return _read_response(
+                                response,
+                                response_limit,
+                                output=output,
+                                check_canceled=check_canceled,
+                            )
+                except urllib.error.HTTPError as exc:
+                    # Read bounded error details while the deadline is
+                    # still active. Preserve HTTP status for callers.
+                    detail = _read_error_detail(exc)
+                    raise urllib.error.HTTPError(
+                        exc.url,
+                        exc.code,
+                        exc.msg,
+                        exc.headers,
+                        BytesIO(detail.encode("utf-8")),
+                    ) from exc
+        except TimeoutError as exc:
+            raise RemoteInvokeError(f"Remote InvokeAI HTTP request timed out: {exc}") from exc
         except RemoteWorkerPolicyError as exc:
             raise RemoteInvokeError(str(exc)) from exc
         except urllib.error.URLError as exc:
@@ -309,6 +393,8 @@ class RemoteInvokeClient:
         json_body: bool = False,
         content_type: str | None = None,
         content_length: int | None = None,
+        response_path: Path | None = None,
+        check_canceled: Callable[[], None] | None = None,
     ) -> bytes:
         self._ensure_auth_mode()
         try:
@@ -320,6 +406,8 @@ class RemoteInvokeClient:
                 include_auth=True,
                 content_type=content_type,
                 content_length=content_length,
+                response_path=response_path,
+                check_canceled=check_canceled,
             )
         except urllib.error.HTTPError as exc:
             # In multi-user mode, a 401 usually means the cached JWT expired. Re-login
@@ -337,6 +425,8 @@ class RemoteInvokeClient:
                         include_auth=True,
                         content_type=content_type,
                         content_length=content_length,
+                        response_path=response_path,
+                        check_canceled=check_canceled,
                     )
                 except urllib.error.HTTPError as retry_exc:
                     exc = retry_exc
@@ -362,6 +452,13 @@ class RemoteInvokeClient:
                     raise RemoteModelUnavailableError(
                         "Installing models requires a worker administrator. Ask them to install the required model."
                     ) from exc
+            request_path = urllib.parse.urlsplit(path).path
+            if request_path.startswith("/api/v1/queue/") and (
+                (method.upper() == "POST" and request_path.endswith("/enqueue_batch"))
+                or (method.upper() == "GET" and request_path.endswith("/enqueue_batch/receipt"))
+            ):
+                raise RemoteHTTPError(exc.code, path, detail) from exc
+
             raise RemoteInvokeError(f"Remote InvokeAI returned HTTP {exc.code} for {path}: {detail[:2000]}") from exc
 
     def _request_json_value(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
@@ -639,6 +736,55 @@ class RemoteInvokeClient:
                 continue
         return None
 
+    @staticmethod
+    def _enqueue_item_id(result: dict[str, Any]) -> int:
+        item_ids = result.get("item_ids")
+        if (
+            not isinstance(item_ids, list)
+            or len(item_ids) != 1
+            or type(item_ids[0]) is not int
+            or item_ids[0] <= 0
+            or result.get("enqueued", 1) != 1
+            or result.get("requested", 1) != 1
+        ):
+            raise RemoteInvokeError("Remote enqueue returned an invalid item identity")
+        return item_ids[0]
+
+    def _get_enqueue_receipt_item(self, queue_path: str, idempotency_key: str) -> int | None:
+        query = urllib.parse.urlencode({"idempotency_key": idempotency_key})
+        path = f"{queue_path}/enqueue_batch/receipt?{query}"
+
+        try:
+            receipt = self._request_json("GET", path)
+        except RemoteHTTPError as exc:
+            if exc.status_code != 404:
+                raise
+
+            try:
+                detail = json.loads(exc.response_detail)
+            except json.JSONDecodeError:
+                raise exc
+
+            # A missing route is not evidence of native receipt support.
+            if detail == {"detail": "Enqueue receipt not found"}:
+                return None
+            raise
+
+        return self._enqueue_item_id(receipt)
+
+    def acknowledge_enqueue(self, idempotency_key: str, queue_id: str = "default") -> None:
+        queue_path = urllib.parse.quote(queue_id, safe="")
+        body = json.dumps(
+            {"idempotency_key": idempotency_key},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        self._request(
+            "POST",
+            f"/api/v1/queue/{queue_path}/enqueue_batch/acknowledge",
+            body=body,
+            json_body=True,
+        )
+
     def enqueue_graph(
         self,
         graph: dict[str, Any],
@@ -646,26 +792,95 @@ class RemoteInvokeClient:
         origin: str = "invokeai-remote-worker-node",
         destination: str | None = None,
         workflow: dict[str, Any] | None = None,
+        *,
+        is_canceled: Callable[[], bool] | None = None,
+        idempotency_key: str | None = None,
     ) -> int:
+        if idempotency_key is None:
+            idempotency_key = f"remote-worker:{secrets.token_hex(16)}"
         batch: dict[str, Any] = {
             "graph": graph,
             "runs": 1,
             "origin": origin,
+            "idempotency_key": idempotency_key,
         }
         if destination is not None:
             batch["destination"] = destination
         if workflow is not None:
             batch["workflow"] = workflow
+
         payload = {"batch": batch}
-        result = self._request_json(
-            "POST",
-            f"/api/v1/queue/{urllib.parse.quote(queue_id)}/enqueue_batch",
-            payload=payload,
+        queue_path = f"/api/v1/queue/{urllib.parse.quote(queue_id, safe='')}"
+
+        def submit() -> int | None:
+            result = self._request_json(
+                "POST",
+                f"{queue_path}/enqueue_batch",
+                payload=payload,
+            )
+            if result.get("requested") == 1 and result.get("enqueued") == 0 and result.get("item_ids") == []:
+                return None
+            return self._enqueue_item_id(result)
+
+        # Establish authentication before beginning an ambiguous operation.
+        self._ensure_auth_mode()
+
+        try:
+            item_id = submit()
+        except RemoteHTTPError as exc:
+            # These initial responses explicitly reject queue admission.
+            if exc.status_code in {400, 401, 403, 404, 405, 409, 422, 429}:
+                raise
+        except RemoteInvokeError:
+            pass
+        else:
+            if item_id is None:
+                raise RemoteInvokeError("Remote queue did not accept the graph")
+            return item_id
+
+        message = (
+            "Remote enqueue outcome could not be confirmed. "
+            f"Queue: {queue_id}; dispatch key: {idempotency_key}. "
+            "Check the worker queue before retrying this job."
         )
-        item_ids = result.get("item_ids")
-        if not isinstance(item_ids, list) or not item_ids:
-            raise RemoteInvokeError(f"Remote enqueue succeeded but no item_ids were returned: {result}")
-        return int(item_ids[0])
+
+        try:
+            item_id = self._get_enqueue_receipt_item(queue_path, idempotency_key)
+            if item_id is not None:
+                return item_id
+
+            # Only a native missing-receipt response permits replay.
+            # Reuse the exact prepared graph and dispatch identity.
+            if is_canceled is None or not is_canceled():
+                try:
+                    item_id = submit()
+                except RemoteHTTPError as exc:
+                    if exc.status_code == 409:
+                        raise
+                except RemoteInvokeError:
+                    pass
+                else:
+                    if item_id is not None:
+                        return item_id
+
+            # A rejection of a replay does not establish that the original
+            # request was rejected. Check its receipt again.
+            item_id = self._get_enqueue_receipt_item(queue_path, idempotency_key)
+            if item_id is not None:
+                return item_id
+
+            # Cancellation does not necessarily stop an already submitted
+            # native enqueue transaction. Allow one delayed reconciliation,
+            # without submitting another graph.
+            if is_canceled is not None and is_canceled():
+                time.sleep(0.25)
+                item_id = self._get_enqueue_receipt_item(queue_path, idempotency_key)
+                if item_id is not None:
+                    return item_id
+        except Exception as exc:
+            raise RemoteEnqueueUncertainError(message) from exc
+
+        raise RemoteEnqueueUncertainError(message)
 
     @staticmethod
     def extract_image_names(item: dict[str, Any]) -> list[str]:
@@ -744,9 +959,21 @@ class RemoteInvokeClient:
                 gallery_names.append(video_name)
         return gallery_names
 
-    def download_video(self, video_name: str) -> bytes:
+    def download_video(
+        self,
+        video_name: str,
+        destination: Path,
+        *,
+        check_canceled: Callable[[], None] | None = None,
+    ) -> None:
+        """Stream a remote video into a caller-owned staging file."""
         encoded_name = urllib.parse.quote(video_name, safe="")
-        return self._request("GET", f"/api/v1/videos/i/{encoded_name}/full")
+        self._request(
+            "GET",
+            f"/api/v1/videos/i/{encoded_name}/full",
+            response_path=destination,
+            check_canceled=check_canceled,
+        )
 
     def delete_video(self, video_name: str) -> dict[str, Any]:
         encoded_name = urllib.parse.quote(video_name, safe="")

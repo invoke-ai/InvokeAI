@@ -31,7 +31,6 @@ def lanes(monkeypatch):
     monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", slots)
     monkeypatch.setattr(worker_pool, "_SLOT_LOCKS", {})
     monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 1)
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_: None)
     monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_, **__: True)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_: (0, None))

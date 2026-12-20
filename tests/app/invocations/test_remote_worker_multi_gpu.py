@@ -153,7 +153,6 @@ def test_two_gpu_pool_runs_two_remote_jobs_concurrently(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(worker_pool, "_SLOT_LOCKS", {})
     monkeypatch.setattr(worker_pool, "_configured_remote_capacity", lambda *_args: 2)
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
     monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: SimpleNamespace(get_current_item=lambda: None))
 

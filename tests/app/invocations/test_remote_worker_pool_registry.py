@@ -65,7 +65,9 @@ def test_startup_reservation_survives_concurrent_reclaim(registry, monkeypatch):
     worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
     item = SimpleNamespace(queue_id="default", user_id="alice")
     services.session_queue.get_queue_item = Mock(return_value=item)
-    monkeypatch.setattr(pool, "_settings_for_queue_item", lambda _: SimpleNamespace(workers=(worker,)))
+    monkeypatch.setattr(
+        pool, "_settings_for_queue_item", lambda _: SimpleNamespace(mode="Distributed", workers=(worker,))
+    )
     entered = threading.Event()
     release = threading.Event()
     result = []
@@ -95,7 +97,9 @@ def test_failed_startup_releases_pool_reservation(registry, monkeypatch):
     services, instance, key = registry
     worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
     services.session_queue.get_queue_item = Mock(return_value=SimpleNamespace(queue_id="default", user_id="alice"))
-    monkeypatch.setattr(pool, "_settings_for_queue_item", lambda _: SimpleNamespace(workers=(worker,)))
+    monkeypatch.setattr(
+        pool, "_settings_for_queue_item", lambda _: SimpleNamespace(mode="Distributed", workers=(worker,))
+    )
     monkeypatch.setattr(instance, "ensure_workers", Mock(side_effect=RuntimeError("startup failed")))
     with pytest.raises(RuntimeError, match="startup failed"):
         pool.ensure_remote_worker_pool(services, 1)
@@ -161,3 +165,69 @@ def test_host_registry_reclaims_unreferenced_destination(registry):
     gc.collect()
     assert weak() is None
     assert not pool._SLOT_LOCKS
+
+
+@pytest.mark.parametrize("cancel_before_start", [False, True])
+def test_deferred_worker_retains_permanent_failure_history(registry, monkeypatch, cancel_before_start):
+    services, instance, key = registry
+
+    first = pool.WorkerSpec("http://worker.test", "Worker A", 1)
+    second = pool.WorkerSpec("http://other-worker.test", "Worker B", 2)
+
+    item = SimpleNamespace(
+        item_id=321,
+        queue_id="default",
+        user_id="alice",
+        status="waiting",
+    )
+
+    services.session_queue.get_queue_item = Mock(return_value=item)
+
+    settings = pool.PoolSettings(
+        mode="Remote Only",
+        workers=(first, second),
+        result_destination="gallery",
+        local_gallery_board_id="",
+        keep_remote_copies=False,
+        auto_transfer_missing_models=False,
+        model_transfer_host="",
+        model_transfer_timeout_seconds=7200,
+        poll_interval_seconds=0.25,
+        timeout_seconds=60,
+    )
+
+    monkeypatch.setattr(pool, "_settings_for_queue_item", lambda _: settings)
+
+    instance._permanent_failures[item.item_id] = {pool._worker_key(first.url)}
+
+    # The first worker has retired before the deferred
+    # second worker can start.
+    assert not instance._lanes
+    assert not instance._active_item_ids
+
+    state = pool._PoolScheduler()
+    request = (item.item_id, pool._worker_key(second.url))
+    state.pending[request] = None
+
+    monkeypatch.setattr(pool, "_SCHEDULERS", {key[0]: state})
+
+    pool._reclaim_idle_pool(instance)
+
+    observed = []
+
+    def ensure_workers(self, workers):
+        assert workers == (second,)
+        observed.append(set(self._permanent_failures.get(item.item_id, set())))
+
+    monkeypatch.setattr(pool._RemoteWorkerPool, "ensure_workers", ensure_workers)
+
+    if cancel_before_start:
+        item.status = "canceled"
+
+    pool._run_pool_scheduler(services, state)
+
+    expected = [] if cancel_before_start else [{pool._worker_key(first.url)}]
+
+    assert observed == expected
+    assert key not in pool._POOLS
+    assert key[0] not in pool._SCHEDULERS

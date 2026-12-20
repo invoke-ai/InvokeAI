@@ -11,12 +11,14 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import threading
 import uuid
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from Cryptodome.Cipher import AES
+
+from invokeai.app.util.remote_worker_security import canonical_worker_url
 
 _LOCK = threading.RLock()
 _AAD = b"invokeai-remote-workers-credentials-v1"
@@ -24,28 +26,46 @@ _NONCE_BYTES = 12
 _TAG_BYTES = 16
 _KEY_BYTES = 32
 _SETTINGS_KEY = "__settings__"
+_MAX_SAVED_CREDENTIALS = 128
+_MAX_WORKER_ENTRIES = 128
+_MAX_WORKER_NAME_LENGTH = 256
+_MAX_WORKER_URL_LENGTH = 2048
+_MAX_SETTINGS_BYTES = 256 * 1024
+
+
+class RemoteWorkerStorageLimitError(ValueError):
+    """A per-account Remote Worker storage limit was exceeded."""
+
+
+class RemoteWorkerCredentialConflictError(ValueError):
+    """Conflicting saved credentials require explicit user resolution."""
 
 
 def normalize_url(value: str) -> str:
-    url = value.strip().rstrip("/")
-    parsed = urlsplit(url)
-    if (
-        parsed.scheme not in ("http", "https")
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-        or not parsed.netloc
-    ):
-        raise ValueError(
-            "Enter a worker URL beginning with http:// or https:// (without login details or query strings)"
-        )
+    """Use the same URL identity as the Remote Worker destination policy."""
     try:
-        _ = parsed.port
+        return canonical_worker_url(value)
     except ValueError as exc:
-        raise ValueError("Invalid port in worker URL") from exc
-    return url
+        raise ValueError(
+            f"Enter a worker URL beginning with http:// or https:// (without login details or query strings): {exc}"
+        ) from exc
+
+
+def _matching_credential_urls(entries: dict[str, dict[str, object]], normalized: str) -> list[str]:
+    """Find canonical and legacy keys for the same worker destination."""
+    matches = []
+
+    for key in entries:
+        if key == _SETTINGS_KEY:
+            continue
+        try:
+            if canonical_worker_url(key) == normalized:
+                matches.append(key)
+        except ValueError:
+            # Invalid legacy destinations must never be used for authentication.
+            continue
+
+    return matches
 
 
 def _vault_path() -> Path:
@@ -154,8 +174,22 @@ def _write(users: dict[str, dict[str, dict[str, object]]]) -> None:
 
 
 def get_saved_credentials(user_id: str, url: str) -> dict[str, object] | None:
+    normalized = normalize_url(url)
     with _LOCK:
-        entry = _read().get(user_id, {}).get(normalize_url(url))
+        entries = _read().get(user_id, {})
+        matches = _matching_credential_urls(entries, normalized)
+
+        if not matches:
+            return None
+
+        entry = entries[matches[0]]
+
+        if any(entries[key] != entry for key in matches[1:]):
+            raise RemoteWorkerCredentialConflictError(
+                "Conflicting saved Remote Worker credentials. "
+                "Save the correct credentials again to resolve the conflict."
+            )
+
         return dict(entry) if isinstance(entry, dict) else None
 
 
@@ -166,10 +200,45 @@ def get_saved_settings(user_id: str) -> dict[str, object] | None:
         return dict(entry) if isinstance(entry, dict) else None
 
 
+def _validate_settings_limits(settings: dict[str, object]) -> None:
+    urls = settings.get("workerUrls", "")
+    names = settings.get("workerNames", {})
+    disabled = settings.get("disabledWorkerUrls", [])
+
+    if not isinstance(urls, str):
+        raise ValueError("Invalid worker URLs")
+    if not isinstance(names, dict) or not isinstance(disabled, list):
+        raise ValueError("Invalid worker settings")
+
+    configured = [url.strip() for url in re.split("[,;\n\r]+", urls) if url.strip()]
+
+    if len(urls) > 32768 or len(configured) > _MAX_WORKER_ENTRIES:
+        raise RemoteWorkerStorageLimitError("Configured worker limit exceeded")
+
+    if len(names) > _MAX_WORKER_ENTRIES:
+        raise RemoteWorkerStorageLimitError("Worker name entry limit exceeded")
+
+    if len(disabled) > _MAX_WORKER_ENTRIES:
+        raise RemoteWorkerStorageLimitError("Disabled worker entry limit exceeded")
+
+    if any(len(url) > _MAX_WORKER_URL_LENGTH for url in [*configured, *names, *disabled]):
+        raise RemoteWorkerStorageLimitError("Worker URL length limit exceeded")
+
+    if any(len(name) > _MAX_WORKER_NAME_LENGTH for name in names.values()):
+        raise RemoteWorkerStorageLimitError("Worker name length limit exceeded")
+
+    serialized = json.dumps(settings, separators=(",", ":")).encode("utf-8")
+    if len(serialized) > _MAX_SETTINGS_BYTES:
+        raise RemoteWorkerStorageLimitError("Remote Worker settings storage limit exceeded")
+
+
 def save_settings(user_id: str, settings: dict[str, object]) -> None:
     """Persist this InvokeAI user's remote-worker settings in the encrypted vault."""
     if not user_id:
         raise ValueError("A user is required")
+
+    _validate_settings_limits(settings)
+
     with _LOCK:
         users = _read()
         users.setdefault(user_id, {})[_SETTINGS_KEY] = dict(settings)
@@ -182,7 +251,18 @@ def save_credentials(user_id: str, url: str, email: str, password: str, remember
     normalized = normalize_url(url)
     with _LOCK:
         users = _read()
-        users.setdefault(user_id, {})[normalized] = {
+        entries = users.setdefault(user_id, {})
+        matches = _matching_credential_urls(entries, normalized)
+
+        credential_count = len(entries) - int(_SETTINGS_KEY in entries)
+
+        if not matches and credential_count >= _MAX_SAVED_CREDENTIALS:
+            raise RemoteWorkerStorageLimitError("Saved Remote Worker credential limit exceeded")
+
+        for key in matches:
+            del entries[key]
+
+        entries[normalized] = {
             "email": email.strip(),
             "password": password,
             "remember_me": remember_me,
@@ -194,8 +274,14 @@ def delete_credentials(user_id: str, url: str) -> None:
     normalized = normalize_url(url)
     with _LOCK:
         users = _read()
-        if normalized in users.get(user_id, {}):
-            del users[user_id][normalized]
-            if not users[user_id]:
+        entries = users.get(user_id, {})
+        matches = _matching_credential_urls(entries, normalized)
+
+        if matches:
+            for key in matches:
+                del entries[key]
+
+            if not entries:
                 del users[user_id]
+
             _write(users)

@@ -134,7 +134,7 @@ def test_transfer_opt_in_requires_both_administrator_switches(disabled):
         require_remote_model_transfer_enabled(SimpleNamespace(remote_workers_enabled=True))
 
 
-@pytest.mark.parametrize("path", ["/api/v1/remote_workers/models/transfer", "/api/v1/remote_workers/diffusers/install"])
+@pytest.mark.parametrize("path", ["/api/v1/remote_workers/models/transfer"])
 def test_transfer_submission_blocked_before_network(transfers_disabled, monkeypatch, path):
     opener = Mock(side_effect=AssertionError("Unexpected network access"))
     monkeypatch.setattr(remote_client.urllib.request, "build_opener", opener)

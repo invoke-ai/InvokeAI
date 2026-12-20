@@ -22,8 +22,30 @@ def test_delete_queue_item_uses_authenticated_transport_and_empty_response():
     client._request.assert_called_once_with("DELETE", "/api/v1/queue/worker%20queue/i/42")
 
 
+def _enable_real_result_recording(env, monkeypatch):
+    invocation = Mock()
+    invocation.id = "dispatch"
+    invocation.model_copy.side_effect = lambda **kwargs: SimpleNamespace(id=kwargs["update"]["id"])
+
+    event_item = SimpleNamespace(
+        session=SimpleNamespace(
+            prepared_source_mapping={},
+            results={},
+        )
+    )
+
+    env.services.events = SimpleNamespace(
+        emit_invocation_started=Mock(),
+        emit_invocation_complete=Mock(),
+    )
+
+    monkeypatch.setattr(worker_pool, "_helper_for_queue_item", lambda _: invocation)
+    monkeypatch.setattr(worker_pool, "_emit_started", lambda *_args: event_item)
+    monkeypatch.setattr(worker_pool, "_emit_result", env.real_emit_result)
+
+
 @pytest.fixture
-def pool_environment(monkeypatch):
+def pool_environment(monkeypatch, tmp_path):
     client = Mock()
     client.get_item.return_value = {"status": "completed"}
     client.delete_queue_item = Mock()
@@ -41,7 +63,7 @@ def pool_environment(monkeypatch):
         return SimpleNamespace(status="completed")
 
     services = SimpleNamespace(
-        configuration=SimpleNamespace(multiuser=False),
+        configuration=SimpleNamespace(multiuser=False, outputs_path=tmp_path),
         session_queue=SimpleNamespace(
             cancel_queue_item=Mock(),
             complete_queue_item=Mock(side_effect=complete),
@@ -66,14 +88,13 @@ def pool_environment(monkeypatch):
     local_status = ["in_progress"]
 
     monkeypatch.setattr(worker_pool, "_helper_for_queue_item", lambda _item: invocation)
-    monkeypatch.setattr(
-        worker_pool,
-        "_dispatch_remote",
-        lambda *_args, **_kwargs: (client, 42, "my-board", ["input.png"], ["input.mp4"]),
-    )
+    dispatch = Mock(return_value=(client, 42, "my-board", ["input.png"], ["input.mp4"]))
+    monkeypatch.setattr(worker_pool, "_dispatch_remote", dispatch)
     monkeypatch.setattr(worker_pool, "_emit_started", lambda *_args, **_kwargs: queue_item)
     monkeypatch.setattr(worker_pool, "_emit_progress", lambda *_args, **_kwargs: None)
+    real_emit_result = worker_pool._emit_result
     monkeypatch.setattr(worker_pool, "_emit_result", lambda *_args, **_kwargs: None)
+    real_importer = worker_pool._import_completed
     importer = Mock(return_value=([], []))
     monkeypatch.setattr(worker_pool, "_import_completed", importer)
     services.session_queue.get_queue_item = Mock(side_effect=lambda _item_id: SimpleNamespace(status=local_status[0]))
@@ -88,8 +109,11 @@ def pool_environment(monkeypatch):
 
     return SimpleNamespace(
         run=run,
+        dispatch=dispatch,
         client=client,
         importer=importer,
+        real_importer=real_importer,
+        real_emit_result=real_emit_result,
         local_status=local_status,
         persistence_order=persistence_order,
         queue_item=queue_item,
@@ -110,7 +134,6 @@ def test_worker_lane_retries_unavailable_worker_while_eligible_work_remains(monk
     lock.acquire.return_value = True
     claim = Mock()
 
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         worker_pool,
         "_has_eligible_item",
@@ -189,9 +212,10 @@ def test_result_settlement_failure_leaves_unsettled_item_and_worker_results(pool
 
     assert env.run() == "in_progress"
     queue.complete_queue_item.assert_not_called()
-    queue.fail_queue_item.assert_called_once()
+    assert queue.fail_queue_item.call_count == 3
     env.client.delete_queue_item.assert_not_called()
     env.services.logger.error.assert_called_once()
+    assert "manual recovery required" in env.services.logger.error.call_args.args[0]
 
 
 def test_completion_progress_failure_does_not_fail_imported_result(pool_environment, monkeypatch):
@@ -430,13 +454,36 @@ def test_cleanup_remote_inputs_preserves_inputs_when_keep_copies_enabled(pool_en
     env.client.delete_video.assert_not_called()
 
 
-def test_failed_import_keeps_remote_queue_record(pool_environment):
+@pytest.mark.parametrize("settlement", ["failed", "canceled", "unsettled"])
+def test_failed_import_keeps_remote_queue_record(pool_environment, settlement):
     env = pool_environment
+    queue = env.services.session_queue
     env.importer.side_effect = RuntimeError("disk full")
-    with pytest.raises(RuntimeError, match="disk full"):
-        env.run()
+
+    def settle(**_kwargs):
+        env.persistence_order.append("settle")
+        if settlement == "unsettled":
+            raise RuntimeError("database unavailable")
+        return SimpleNamespace(status=settlement)
+
+    queue.fail_queue_item.side_effect = settle
+
+    env.client.acknowledge_enqueue.side_effect = lambda *_args: env.persistence_order.append("acknowledge")
+
+    expected = "in_progress" if settlement == "unsettled" else settlement
+    assert env.run() == expected
+
     env.client.delete_queue_item.assert_not_called()
-    env.services.session_queue.complete_queue_item.assert_not_called()
+    queue.complete_queue_item.assert_not_called()
+    assert queue.fail_queue_item.call_count == (3 if settlement == "unsettled" else 1)
+
+    failure = queue.fail_queue_item.call_args.kwargs
+    assert failure["item_id"] == env.queue_item.item_id
+    assert "disk full" in failure["error_message"]
+
+    key = env.dispatch.call_args.kwargs["idempotency_key"]
+    env.client.acknowledge_enqueue.assert_called_once_with(key, "default")
+    assert env.persistence_order == ["acknowledge"] + ["settle"] * (3 if settlement == "unsettled" else 1)
 
 
 def test_failed_worker_item_keeps_remote_queue_record(pool_environment):
@@ -655,7 +702,6 @@ def test_worker_lane_waits_for_resume_and_finishes_active_job(monkeypatch, pool_
             assert client.get_current_item.call_count == len(rendered)
             state.is_started = True
 
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
     monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: bool(remaining))
     monkeypatch.setattr(worker_pool, "_slot_lock", lambda _worker: lock)
     monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: client)
@@ -686,7 +732,6 @@ def test_worker_lane_rechecks_pause_after_availability_request(monkeypatch, pool
         eligible[0] = False
 
     client.get_current_item.side_effect = probe
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
     monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: eligible[0])
     monkeypatch.setattr(worker_pool, "_slot_lock", lambda _worker: lock)
     monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: client)
@@ -826,7 +871,6 @@ def test_shutdown_during_availability_probe_prevents_claim(monkeypatch):
 
     client.get_current_item.side_effect = probe
 
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
     monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
@@ -899,7 +943,6 @@ def test_shutdown_cancels_a_running_remote_job(monkeypatch, pool_environment):
     lock.acquire.return_value = True
     cleanup = Mock()
 
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
     monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
@@ -1003,7 +1046,6 @@ def test_worker_lane_continues_after_job_failure(
 
     monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
     monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _item: settings)
-    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
     monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
@@ -1096,3 +1138,1436 @@ def test_dispatch_missing_model_respects_admin_transfer_permission(monkeypatch, 
             worker_pool._dispatch_remote(services, item, object(), settings, worker)
         assert "Missing model" in str(error.value)
         transfer.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["Distributed", "Remote Only"])
+@pytest.mark.parametrize("local_outcome", ["active", "canceled", "cleared"])
+def test_unresolved_enqueue_preserves_inputs_and_prevents_fallback(monkeypatch, mode, local_outcome):
+    import json
+
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig
+    from invokeai.app.services.session_queue.session_queue_common import (
+        SessionQueueItemNotFoundError,
+    )
+
+    worker = worker_pool.WorkerSpec(url="http://worker.test", name="Remote 1", slot=1)
+    alternative = worker_pool.WorkerSpec(url="http://other-worker.test", name="Remote 2", slot=2)
+
+    settings = worker_pool.PoolSettings(
+        mode=mode,
+        workers=(worker, alternative),
+        result_destination="gallery",
+        local_gallery_board_id="",
+        keep_remote_copies=False,
+        auto_transfer_missing_models=False,
+        model_transfer_host="",
+        model_transfer_timeout_seconds=7200,
+        poll_interval_seconds=0.25,
+        timeout_seconds=60,
+    )
+
+    item = SimpleNamespace(
+        item_id=321,
+        user_id="user-1",
+        origin="invokeai",
+        status="pending" if mode == "Distributed" else "waiting",
+    )
+
+    def transition(item_id, status, expected, **kwargs):
+        assert item_id == item.item_id
+        if item.status not in expected:
+            return None
+        item.status = status
+        return item
+
+    def fail(item_id, **kwargs):
+        return transition(item_id, "failed", ("in_progress",))
+
+    queue = SimpleNamespace(
+        get_queue_item=Mock(return_value=item),
+        transition_queue_item_if_status=Mock(side_effect=transition),
+        fail_queue_item=Mock(side_effect=fail),
+    )
+
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(multiuser=False),
+        session_queue=queue,
+        logger=SimpleNamespace(info=Mock(), warning=Mock(), error=Mock(), debug=Mock()),
+    )
+
+    client = RemoteInvokeClient(RemoteConfig(base_url=worker.url, user_id="user-1"))
+
+    post_attempts = []
+    receipt_lookups = []
+
+    def request_raw(method, path, body=None, **kwargs):
+        if method == "GET" and path == "/api/v1/auth/status":
+            return b'{"multiuser_enabled": false}'
+
+        if method == "POST" and path.endswith("/enqueue_batch"):
+            post_attempts.append(body)
+
+            if local_outcome != "active":
+                item.status = "canceled"
+
+                if local_outcome == "cleared":
+                    queue.get_queue_item.side_effect = SessionQueueItemNotFoundError("Queue item deleted")
+
+            raise RemoteInvokeError("Simulated lost enqueue response")
+
+        if method == "GET" and "/enqueue_batch/receipt" in path:
+            assert post_attempts, "Receipt lookup preceded enqueue"
+            receipt_lookups.append(path)
+
+            if local_outcome != "active":
+                raise _enqueue_edge_http_error(404, "Enqueue receipt not found")
+
+            raise RemoteInvokeError("Worker unreachable during recovery")
+
+        raise AssertionError(f"Unexpected request: {method} {path}")
+
+    monkeypatch.setattr(client, "_request_raw", request_raw)
+    monkeypatch.setattr(client, "get_current_item", Mock(return_value=None))
+    monkeypatch.setattr(client, "remap_model_identifiers", Mock(return_value=[]))
+    monkeypatch.setattr(client, "delete_image", Mock())
+    monkeypatch.setattr(client, "delete_video", Mock())
+
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: client)
+    monkeypatch.setattr(
+        remote_nodes,
+        "_graph_media_references",
+        lambda *_args: ["image:source.png", "video:source.mp4"],
+    )
+
+    def upload_image(**kwargs):
+        kwargs["uploaded_names"].append("remote-input.png")
+
+    def upload_video(**kwargs):
+        kwargs["uploaded_names"].append("remote-input.mp4")
+
+    monkeypatch.setattr(remote_nodes, "_transfer_source_images_to_remote", upload_image)
+    monkeypatch.setattr(remote_nodes, "_transfer_source_videos_to_remote", upload_video)
+
+    monkeypatch.setattr(
+        worker_pool,
+        "_build_context",
+        lambda *_args: SimpleNamespace(_services=services),
+    )
+    monkeypatch.setattr(
+        worker_pool,
+        "_build_remote_graph",
+        lambda *_args: ({"nodes": {}, "edges": []}, ""),
+    )
+    monkeypatch.setattr(
+        worker_pool,
+        "_helper_for_queue_item",
+        lambda *_args: SimpleNamespace(id="dispatch"),
+    )
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda *_args: settings)
+    monkeypatch.setattr(worker_pool, "_cancel_if_owner_revoked", lambda *_args: False)
+
+    def item_ids(*args, statuses, **kwargs):
+        return [item.item_id] if item.status in statuses else []
+
+    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
+
+    lock = Mock()
+    lock.acquire.return_value = True
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_args: None)
+
+    pool = worker_pool._RemoteWorkerPool(services, "default", "user-1")
+    pool._run_lane(worker)
+
+    assert post_attempts, "The remote enqueue must actually be attempted"
+
+    assert (
+        client.delete_image.called,
+        client.delete_video.called,
+        item.status,
+    ) == (
+        False,
+        False,
+        "failed" if local_outcome == "active" else "canceled",
+    )
+
+    assert len(post_attempts) == 1
+
+    if local_outcome != "active":
+        assert len(receipt_lookups) >= 2
+
+        key = json.loads(post_attempts[0])["batch"]["idempotency_key"]
+
+        diagnostics = "\\n".join(
+            str(call.args[0])
+            for logger in (services.logger.warning, services.logger.error)
+            for call in logger.call_args_list
+        )
+
+        assert key in diagnostics
+        assert worker.url in diagnostics
+        assert str(item.item_id) in diagnostics
+
+    assert not worker_pool._has_eligible_item(
+        services,
+        queue_id="default",
+        user_id="user-1",
+        worker=alternative,
+    )
+
+    assert not pool._active_item_ids
+    lock.release.assert_called_once()
+
+
+@pytest.mark.parametrize("ack_failure", [False, True])
+def test_enqueue_receipt_acknowledgement_does_not_invalidate_execution(pool_environment, ack_failure):
+    env = pool_environment
+
+    def acknowledge(*args, **kwargs):
+        env.persistence_order.append("acknowledge")
+        if ack_failure:
+            raise RemoteInvokeError("Acknowledgement response lost")
+
+    env.client.acknowledge_enqueue.side_effect = acknowledge
+    env.client.delete_queue_item.side_effect = lambda *_args: env.persistence_order.append("delete")
+
+    assert env.run() == "completed"
+
+    key = env.dispatch.call_args.kwargs["idempotency_key"]
+    assert key.startswith("remote-worker:")
+    attempts = 3 if ack_failure else 1
+    assert env.client.acknowledge_enqueue.call_count == attempts
+    assert all(call.args == (key, "default") for call in env.client.acknowledge_enqueue.call_args_list)
+    env.services.session_queue.complete_queue_item.assert_called_once()
+    env.services.session_queue.fail_queue_item.assert_not_called()
+
+    assert env.persistence_order == ["acknowledge"] * attempts + [
+        "persist",
+        "complete",
+        "delete",
+    ]
+
+    if ack_failure:
+        assert any(
+            "receipt capacity may remain occupied" in call.args[0]
+            for call in env.services.logger.warning.call_args_list
+        )
+
+
+def test_unsettled_local_result_retains_remote_results_after_admission_ack(
+    pool_environment,
+):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    queue.complete_queue_item.side_effect = RuntimeError("Completion write failed")
+    queue.fail_queue_item.side_effect = RuntimeError("Database unavailable")
+
+    assert env.run() == "in_progress"
+    assert queue.fail_queue_item.call_count == 3
+    env.services.logger.error.assert_called_once()
+    assert "manual recovery required" in env.services.logger.error.call_args.args[0]
+
+    env.client.acknowledge_enqueue.assert_called_once()
+    env.client.delete_queue_item.assert_not_called()
+
+
+@pytest.fixture
+def enqueue_edge_transport(monkeypatch):
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig
+
+    def build(*responses):
+        client = RemoteInvokeClient(RemoteConfig(base_url="http://worker.test", user_id="user-1"))
+        transport = Mock(
+            side_effect=[
+                b'{"multiuser_enabled": false}',
+                *responses,
+            ]
+        )
+        monkeypatch.setattr(client, "_request_raw", transport)
+        return client, transport
+
+    return build
+
+
+def _enqueue_edge_http_error(status, detail):
+    import json
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    return HTTPError(
+        "/api/v1/queue/default/enqueue_batch",
+        status,
+        detail,
+        {},
+        BytesIO(json.dumps({"detail": detail}).encode("utf-8")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [(404, "Not Found"), (405, "Method Not Allowed")],
+)
+def test_enqueue_edge_legacy_worker_does_not_replay(enqueue_edge_transport, status, detail):
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteEnqueueUncertainError,
+    )
+
+    client, transport = enqueue_edge_transport(
+        RemoteInvokeError("Enqueue response lost"),
+        _enqueue_edge_http_error(status, detail),
+    )
+
+    with pytest.raises(RemoteEnqueueUncertainError):
+        client.enqueue_graph({"nodes": {}, "edges": []})
+
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize(
+    "invalid_response",
+    [
+        b'{"item_ids":',
+        b'{"requested":1,"enqueued":1,"item_ids":[]}',
+    ],
+)
+def test_enqueue_edge_recovers_malformed_response(enqueue_edge_transport, invalid_response):
+    client, transport = enqueue_edge_transport(
+        invalid_response,
+        b'{"batch_id":"accepted","requested":1,"enqueued":1,"item_ids":[42]}',
+    )
+
+    assert client.enqueue_graph({"nodes": {}, "edges": []}) == 42
+
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize("status", [400, 422, 429])
+def test_enqueue_edge_confirmed_rejection_does_not_replay(enqueue_edge_transport, status):
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteHTTPError,
+    )
+
+    client, transport = enqueue_edge_transport(
+        _enqueue_edge_http_error(status, "Submission rejected"),
+    )
+
+    with pytest.raises(RemoteHTTPError) as error:
+        client.enqueue_graph({"nodes": {}, "edges": []})
+
+    assert error.value.status_code == status
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST"]
+
+
+@pytest.mark.parametrize("eventually_accepted", [False, True])
+def test_enqueue_edge_cancellation_prevents_replay(enqueue_edge_transport, eventually_accepted):
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteEnqueueUncertainError,
+    )
+
+    final_response = (
+        b'{"batch_id":"accepted","requested":1,"enqueued":1,"item_ids":[42]}'
+        if eventually_accepted
+        else _enqueue_edge_http_error(404, "Enqueue receipt not found")
+    )
+
+    client, transport = enqueue_edge_transport(
+        RemoteInvokeError("Enqueue response lost"),
+        _enqueue_edge_http_error(404, "Enqueue receipt not found"),
+        final_response,
+        _enqueue_edge_http_error(404, "Enqueue receipt not found"),
+    )
+
+    graph = {"nodes": {}, "edges": []}
+
+    if eventually_accepted:
+        assert client.enqueue_graph(graph, is_canceled=lambda: True) == 42
+    else:
+        with pytest.raises(RemoteEnqueueUncertainError):
+            client.enqueue_graph(graph, is_canceled=lambda: True)
+
+    expected_methods = ["GET", "POST", "GET", "GET"]
+
+    if not eventually_accepted:
+        expected_methods.append("GET")
+
+    assert [call.args[0] for call in transport.call_args_list] == expected_methods
+
+
+@pytest.mark.parametrize("mode", ["Distributed", "Remote Only"])
+def test_remote_timeout_with_unconfirmed_cancellation_prevents_fallback(pool_environment, monkeypatch, mode):
+    from dataclasses import replace
+    from itertools import count
+
+    env = pool_environment
+    item = env.queue_item
+
+    alternative = worker_pool.WorkerSpec(
+        url="http://other-worker.test",
+        name="Remote 3",
+        slot=3,
+    )
+
+    settings = replace(
+        env.settings,
+        mode=mode,
+        workers=(env.worker, alternative),
+        timeout_seconds=1,
+    )
+
+    item.status = "pending" if mode == "Distributed" else "waiting"
+    queue = env.services.session_queue
+    queue.get_queue_item = Mock(return_value=item)
+
+    def transition(item_id, status, expected, **kwargs):
+        assert item_id == item.item_id
+        if item.status not in expected:
+            return None
+        item.status = status
+        return item
+
+    queue.transition_queue_item_if_status = Mock(side_effect=transition)
+    queue.fail_queue_item.side_effect = lambda item_id, **kwargs: transition(item_id, "failed", ("in_progress",))
+
+    def item_ids(*args, statuses, **kwargs):
+        return [item.item_id] if item.status in statuses else []
+
+    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda *_args: settings)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: env.client)
+
+    lock = Mock()
+    lock.acquire.return_value = True
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+
+    ticks = count(step=2)
+    monkeypatch.setattr(
+        worker_pool,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: next(ticks),
+            sleep=Mock(),
+        ),
+    )
+
+    cancel = Mock(return_value=False)
+    monkeypatch.setattr(worker_pool, "_cancel_remote", cancel)
+
+    pool = worker_pool._RemoteWorkerPool(env.services, "default", "user-1")
+    pool._run_lane(env.worker)
+
+    cancel.assert_called_once_with(env.client, 42, env.services, env.worker)
+
+    env.client.delete_image.assert_not_called()
+    env.client.delete_video.assert_not_called()
+    env.client.acknowledge_enqueue.assert_called_once()
+    env.services.session_queue.complete_queue_item.assert_not_called()
+
+    assert item.status == "failed"
+
+    assert not worker_pool._has_eligible_item(
+        env.services,
+        queue_id="default",
+        user_id="user-1",
+        worker=alternative,
+    )
+
+    assert not pool._active_item_ids
+    lock.release.assert_called_once()
+
+
+@pytest.mark.parametrize("during_replay", [False, True])
+def test_enqueue_conflict_does_not_adopt_unrelated_receipt(enqueue_edge_transport, during_replay):
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteEnqueueUncertainError,
+        RemoteHTTPError,
+    )
+
+    conflict = _enqueue_edge_http_error(409, "Idempotency key was used with a different payload")
+
+    unrelated_receipt = b'{"batch_id":"other-batch","requested":1,"enqueued":1,"item_ids":[99]}'
+
+    if during_replay:
+        client, transport = enqueue_edge_transport(
+            RemoteInvokeError("Initial response lost"),
+            _enqueue_edge_http_error(404, "Enqueue receipt not found"),
+            conflict,
+            unrelated_receipt,
+        )
+
+        with pytest.raises(RemoteEnqueueUncertainError):
+            client.enqueue_graph({"nodes": {}, "edges": []})
+
+        assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST", "GET", "POST"]
+
+    else:
+        client, transport = enqueue_edge_transport(
+            conflict,
+            unrelated_receipt,
+        )
+
+        with pytest.raises(RemoteHTTPError) as error:
+            client.enqueue_graph({"nodes": {}, "edges": []})
+
+        assert error.value.status_code == 409
+
+        assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST"]
+
+
+@pytest.mark.parametrize("event_phase", ["started", "progress"])
+def test_remote_event_failure_does_not_interrupt_execution(pool_environment, monkeypatch, event_phase):
+    env = pool_environment
+
+    failure = Mock(side_effect=RuntimeError("Event publication unavailable"))
+
+    monkeypatch.setattr(
+        worker_pool,
+        "_event_item",
+        lambda *_args: env.queue_item,
+    )
+
+    if event_phase == "started":
+        monkeypatch.setattr(worker_pool, "_emit_started", failure)
+    else:
+        monkeypatch.setattr(worker_pool, "_emit_progress", failure)
+        env.client.get_progress_preview.return_value = None
+        env.client.get_item.side_effect = [
+            {"status": "in_progress"},
+            {"status": "completed"},
+        ]
+
+    assert env.run() == "completed"
+
+    assert failure.called
+    env.importer.assert_called_once()
+    env.services.session_queue.complete_queue_item.assert_called_once()
+    env.services.session_queue.fail_queue_item.assert_not_called()
+    env.client.acknowledge_enqueue.assert_called_once()
+    env.client.delete_queue_item.assert_called_once_with(42, "default")
+
+
+@pytest.mark.parametrize("failed_media", ["image", "video"])
+def test_partial_remote_import_does_not_regenerate(pool_environment, monkeypatch, failed_media):
+    env = pool_environment
+    client = env.client
+    queue = env.services.session_queue
+
+    env.queue_item.project_id = "project-1"
+
+    saved_image = SimpleNamespace(
+        image_name="primary-first.png",
+        node_id="first-output",
+        width=64,
+        height=64,
+    )
+
+    env.services.images = SimpleNamespace(
+        create=Mock(return_value=saved_image),
+        delete=Mock(),
+    )
+    env.services.videos = SimpleNamespace(
+        create=Mock(),
+        delete=Mock(),
+    )
+
+    client.extract_image_names.return_value = ["first.png", "second.png"] if failed_media == "image" else ["first.png"]
+    client.filter_gallery_image_names.side_effect = lambda names: names
+
+    client.extract_video_names.return_value = ["second.mp4"] if failed_media == "video" else []
+    client.filter_gallery_video_names.side_effect = lambda names: names
+
+    client.get_image_metadata.return_value = None
+    client.get_video_metadata.return_value = None
+
+    if failed_media == "image":
+        client.download_image.side_effect = [
+            object(),
+            RemoteInvokeError("Second image download failed"),
+        ]
+    else:
+        client.download_image.return_value = object()
+        client.download_video.side_effect = RemoteInvokeError("Video download failed")
+
+    monkeypatch.setattr(worker_pool, "_import_completed", env.real_importer)
+
+    _enable_real_result_recording(env, monkeypatch)
+
+    queue.fail_queue_item.return_value = SimpleNamespace(status="failed")
+
+    # A successfully saved output must not be followed by an
+    # automatic retry of the entire generation.
+    assert env.run() == "failed"
+
+    env.services.images.create.assert_called_once()
+    env.services.images.delete.assert_not_called()
+    env.services.videos.create.assert_not_called()
+
+    queue.fail_queue_item.assert_called_once()
+    queue.complete_queue_item.assert_not_called()
+
+    # Preserve the successfully imported output in queue history.
+    result = env.queue_item.session.results["first-output"]
+    assert result.image.image_name == "primary-first.png"
+    assert result.width == 64
+    assert result.height == 64
+
+    queue.save_queue_item_session.assert_called_once_with(env.queue_item.item_id, env.queue_item.session)
+
+    # Keep the completed worker record and its original outputs.
+    client.delete_queue_item.assert_not_called()
+
+
+def test_cancel_after_first_media_save(pool_environment, monkeypatch):
+    env = pool_environment
+    client = env.client
+    queue = env.services.session_queue
+    env.queue_item.project_id = "project-1"
+
+    def save_then_cancel(**_kwargs):
+        env.local_status[0] = "canceled"
+        return SimpleNamespace(
+            image_name="primary-first.png",
+            node_id="first-output",
+            width=64,
+            height=64,
+        )
+
+    env.services.images = SimpleNamespace(
+        create=Mock(side_effect=save_then_cancel),
+        delete=Mock(),
+    )
+
+    client.extract_image_names.return_value = ["first.png", "second.png"]
+    client.filter_gallery_image_names.side_effect = lambda names: names
+    client.extract_video_names.return_value = ["third.mp4"]
+    client.filter_gallery_video_names.side_effect = lambda names: names
+    client.get_image_metadata.return_value = None
+    client.download_image.return_value = object()
+
+    result = Mock()
+
+    monkeypatch.setattr(worker_pool, "_import_completed", env.real_importer)
+    monkeypatch.setattr(worker_pool, "_emit_result", result)
+
+    assert env.run() == "canceled"
+
+    env.services.images.create.assert_called_once()
+    env.services.images.delete.assert_not_called()
+    client.download_image.assert_called_once_with("first.png")
+    client.download_video.assert_not_called()
+
+    result.assert_not_called()
+    queue.save_queue_item_session.assert_not_called()
+    queue.complete_queue_item.assert_not_called()
+    queue.fail_queue_item.assert_not_called()
+
+    client.delete_queue_item.assert_not_called()
+    key = env.dispatch.call_args.kwargs["idempotency_key"]
+    client.acknowledge_enqueue.assert_called_once_with(key, "default")
+
+    deleted_images = [call.args[0] for call in client.delete_image.call_args_list]
+    assert "first.png" not in deleted_images
+    assert "second.png" not in deleted_images
+
+
+@pytest.mark.parametrize(
+    "notification",
+    ["emit_invocation_started", "emit_invocation_complete"],
+)
+def test_result_notification_failure_preserves_completion(pool_environment, monkeypatch, notification):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    _enable_real_result_recording(env, monkeypatch)
+
+    failed_event = getattr(env.services.events, notification)
+    failed_event.side_effect = RuntimeError("Result notification unavailable")
+
+    env.importer.return_value = (
+        [
+            SimpleNamespace(
+                image_name="primary.png",
+                node_id="output",
+                width=64,
+                height=64,
+            )
+        ],
+        [],
+    )
+
+    assert env.run() == "completed"
+
+    failed_event.assert_called_once()
+
+    result = env.queue_item.session.results["output"]
+    assert result.image.image_name == "primary.png"
+
+    queue.save_queue_item_session.assert_called_once()
+    queue.complete_queue_item.assert_called_once()
+    queue.fail_queue_item.assert_not_called()
+
+    assert env.persistence_order == ["persist", "complete"]
+
+    env.client.acknowledge_enqueue.assert_called_once()
+    env.client.delete_queue_item.assert_called_once_with(42, "default")
+
+
+def test_cancel_remote_preserves_completed_worker_record(pool_environment):
+    env = pool_environment
+    env.client.get_item.return_value = {"status": "completed"}
+
+    assert worker_pool._cancel_remote(env.client, 42, env.services, env.worker)
+
+    env.client.cancel_queue_item.assert_called_once_with(42, "default")
+    env.client.delete_queue_item.assert_not_called()
+
+
+def test_timeout_race_imports_completed_worker_result(pool_environment, monkeypatch):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    expired = env.settings.timeout_seconds + 1.0
+    clock = iter([0.0, expired])
+
+    monkeypatch.setattr(
+        worker_pool,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: next(clock, expired),
+            sleep=Mock(),
+        ),
+    )
+
+    env.client.get_item.return_value = {"status": "completed"}
+
+    def delete_after_settlement(*_args):
+        env.persistence_order.append("delete")
+
+    env.client.delete_queue_item.side_effect = delete_after_settlement
+
+    assert env.run() == "completed"
+
+    env.importer.assert_called_once()
+    queue.save_queue_item_session.assert_called_once()
+    queue.complete_queue_item.assert_called_once()
+    queue.fail_queue_item.assert_not_called()
+
+    env.client.acknowledge_enqueue.assert_called_once()
+    env.client.delete_queue_item.assert_called_once_with(42, "default")
+    assert env.persistence_order == ["persist", "complete", "delete"]
+
+
+@pytest.mark.parametrize("media", ["image", "video"])
+def test_result_construction_failure_prevents_regeneration(pool_environment, monkeypatch, media):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    dto = SimpleNamespace(node_id="output")
+
+    if media == "image":
+        env.importer.return_value = ([dto], [])
+        output_type = worker_pool.ImageOutput
+    else:
+        env.importer.return_value = ([], [dto])
+        output_type = worker_pool.VideoOutput
+
+    build = Mock(side_effect=RuntimeError("Output construction failed"))
+    monkeypatch.setattr(output_type, "build", build)
+
+    queue.fail_queue_item.return_value = SimpleNamespace(status="failed")
+
+    cleanup = Mock()
+    monkeypatch.setattr(worker_pool, "_cleanup_completed_remote_media", cleanup)
+
+    assert env.run() == "failed"
+
+    build.assert_called_once_with(dto)
+    queue.fail_queue_item.assert_called_once()
+    queue.complete_queue_item.assert_not_called()
+
+    failure = queue.fail_queue_item.call_args.kwargs
+    assert "Output construction failed" in failure["error_message"]
+
+    cleanup.assert_not_called()
+    env.client.delete_queue_item.assert_not_called()
+    env.client.acknowledge_enqueue.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "mode, first_outcome, second_outcome",
+    [
+        ("Remote Only", "missing_model", "missing_model"),
+        ("Remote Only", "missing_model", "success"),
+        ("Remote Only", "transient", "missing_model"),
+        ("Distributed", "missing_model", "missing_model"),
+        ("Remote Only", "graph", "graph"),
+        ("Remote Only", "missing_model", "graph"),
+        ("Remote Only", "graph", "success"),
+        ("Remote Only", "rate_limited", "graph"),
+        ("Distributed", "graph", "graph"),
+        ("Remote Only", "missing_model", "canceled"),
+        ("Remote Only", "missing_model", "deleted"),
+    ],
+)
+def test_remote_only_worker_exhaustion(pool_environment, monkeypatch, mode, first_outcome, second_outcome):
+    from dataclasses import replace
+
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteHTTPError
+
+    env = pool_environment
+    monkeypatch.setattr(worker_pool, "_defer_worker_lanes", Mock())
+    services = env.services
+    queue = services.session_queue
+    item = env.queue_item
+
+    first = env.worker
+    second = worker_pool.WorkerSpec(
+        url="http://other-worker.test",
+        name="Alternative worker",
+        slot=3,
+    )
+
+    settings = replace(
+        env.settings,
+        mode=mode,
+        workers=(first, second),
+        auto_transfer_missing_models=False,
+    )
+
+    item.status = "waiting" if mode == "Remote Only" else "pending"
+    queue.get_queue_item = Mock(return_value=item)
+
+    def transition(item_id, status, expected, **kwargs):
+        assert item_id == item.item_id
+        if item.status not in expected:
+            return None
+        item.status = status
+        return item
+
+    queue.transition_queue_item_if_status = Mock(side_effect=transition)
+
+    def item_ids(*_args, statuses, **_kwargs):
+        return [item.item_id] if item.status in statuses else []
+
+    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(
+        worker_pool,
+        "_local_worker_reservation",
+        lambda *_args: (0, None),
+    )
+
+    lock = Mock()
+    lock.acquire.return_value = True
+
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: env.client)
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_args: None)
+
+    attempted = []
+
+    def run_job(_services, candidate, _settings, worker):
+        attempted.append(worker.url)
+        outcome = first_outcome if worker.url == first.url else second_outcome
+
+        if outcome == "missing_model":
+            raise RemoteModelUnavailableError(f"Required model unavailable on {worker.name}")
+
+        if outcome == "graph":
+            raise RemoteHTTPError(
+                422,
+                "/api/v1/queue/default/enqueue_batch",
+                '{"detail":[{"loc":["body","batch","graph"],"msg":"Invalid graph"}]}',
+            )
+
+        if attempted.count(worker.url) == 1:
+            if outcome == "transient":
+                raise RemoteInvokeError("Temporary connection failure")
+            if outcome == "rate_limited":
+                raise RemoteHTTPError(
+                    429,
+                    "/api/v1/queue/default/enqueue_batch",
+                    "Receipt allowance exhausted",
+                )
+
+        candidate.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    pool = worker_pool._RemoteWorkerPool(services, "default", "user-1")
+
+    # One permanently failed worker must not prevent
+    # another selected worker from claiming the job.
+    pool._run_lane(first)
+
+    expected_waiting = "waiting" if mode == "Remote Only" else "pending"
+    assert item.status == expected_waiting
+    assert attempted == [first.url]
+
+    if mode == "Remote Only" and first_outcome in {"missing_model", "graph"}:
+        alias = replace(
+            first,
+            url=first.url.rstrip("/") + "/",
+            name="Another GPU lane",
+        )
+
+        assert worker_pool._worker_key(alias.url) == worker_pool._worker_key(first.url)
+
+        pool._run_lane(alias)
+
+        assert attempted == [first.url]
+        assert item.status == "waiting"
+
+    if second_outcome in {"canceled", "deleted"}:
+        from invokeai.app.services.session_queue.session_queue_common import (
+            SessionQueueItemNotFoundError,
+        )
+
+        assert item.item_id in pool._permanent_failures
+
+        item.status = "canceled"
+
+        if second_outcome == "deleted":
+            queue.get_queue_item.side_effect = SessionQueueItemNotFoundError("Queue item deleted")
+
+        pool._run_lane(second)
+
+        assert attempted == [first.url]
+        assert not pool._active_item_ids
+        assert not pool._permanent_failures
+        return
+
+    pool._run_lane(second)
+
+    assert attempted == [first.url, second.url]
+    assert not pool._active_item_ids
+
+    if mode == "Distributed":
+        assert item.status == "pending"
+        assert not pool._permanent_failures
+
+    elif first_outcome in {"transient", "rate_limited"}:
+        assert item.status == "waiting"
+
+        pool._run_lane(first)
+
+        assert attempted == [first.url, second.url, first.url]
+        assert item.status == "completed"
+        assert not pool._permanent_failures
+
+    elif second_outcome in {"missing_model", "graph"}:
+        assert item.status == "failed"
+        assert not pool._permanent_failures
+
+    else:
+        assert item.status == "completed"
+        assert not pool._permanent_failures
+
+
+@pytest.fixture
+def alternate_worker_environment(pool_environment, monkeypatch):
+    from dataclasses import replace
+
+    env = pool_environment
+    services = env.services
+    queue = services.session_queue
+    item = env.queue_item
+
+    first = env.worker
+    second = worker_pool.WorkerSpec(
+        url="http://alternate-worker.test",
+        name="Alternate worker",
+        slot=3,
+    )
+
+    settings = replace(
+        env.settings,
+        mode="Remote Only",
+        workers=(first, second),
+    )
+
+    item.status = "waiting"
+    queue.get_queue_item = Mock(return_value=item)
+
+    def transition(item_id, status, expected, **kwargs):
+        assert item_id == item.item_id
+        if item.status not in expected:
+            return None
+        item.status = status
+        return item
+
+    queue.transition_queue_item_if_status = Mock(side_effect=transition)
+
+    def item_ids(*_args, statuses, **_kwargs):
+        return [item.item_id] if item.status in statuses else []
+
+    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(
+        worker_pool,
+        "_local_worker_reservation",
+        lambda *_args: (0, None),
+    )
+
+    lock = Mock()
+    lock.acquire.return_value = True
+
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: env.client)
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_args: None)
+
+    instance = worker_pool._RemoteWorkerPool(services, "default", "user-1")
+
+    return SimpleNamespace(
+        services=services,
+        queue=queue,
+        item=item,
+        first=first,
+        second=second,
+        settings=settings,
+        instance=instance,
+    )
+
+
+def test_permanent_failure_wakes_retired_alternate(alternate_worker_environment, monkeypatch):
+    import threading
+
+    env = alternate_worker_environment
+    instance = env.instance
+
+    second_key = worker_pool._worker_key(env.second.url)
+    lane_key = (second_key, 0)
+
+    wake = Mock()
+    monkeypatch.setattr(worker_pool, "_defer_worker_lanes", wake)
+
+    retired = []
+
+    def run_job(_services, candidate, _settings, worker):
+        assert worker == env.first
+        assert candidate.status == "in_progress"
+
+        # Simulate the alternate lane checking for work while
+        # the first worker owns the only available item.
+        instance._lanes[lane_key] = threading.current_thread()
+
+        retired.append(instance._retire_idle_lane(env.second))
+
+        raise RemoteModelUnavailableError("Required model unavailable")
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    instance._run_lane(env.first)
+
+    assert retired == [True]
+    assert lane_key not in instance._lanes
+    assert env.item.status == "waiting"
+    assert not instance._active_item_ids
+
+    # Requeued work must wake the eligible alternate worker.
+    wake.assert_called_once_with(
+        [env.item.item_id],
+        env.services,
+        second_key,
+    )
+
+
+def test_active_item_cannot_be_reclaimed_during_requeue(
+    alternate_worker_environment,
+):
+    env = alternate_worker_environment
+    instance = env.instance
+
+    # Reproduce the interval between the database transition
+    # to waiting and the previous lane releasing active ownership.
+    instance._active_item_ids.add(env.item.item_id)
+
+    with instance._claim_guard:
+        excluded = instance._excluded_for_worker(env.second, set())
+
+        claimed = worker_pool._claim_for_worker(
+            env.services,
+            queue_id="default",
+            user_id="user-1",
+            worker=env.second,
+            excluded=excluded,
+        )
+
+    assert claimed is None
+    assert env.item.status == "waiting"
+    env.queue.transition_queue_item_if_status.assert_not_called()
+
+
+@pytest.mark.parametrize("alternate_succeeds", [True, False])
+@pytest.mark.parametrize("transient_first", [False, True])
+def test_concurrent_worker_failure_handoff(
+    alternate_worker_environment, monkeypatch, alternate_succeeds, transient_first
+):
+    import threading
+
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteHTTPError
+
+    env = alternate_worker_environment
+    instance = env.instance
+    item = env.item
+
+    item.queue_id = "default"
+    item.root_item_id = None
+
+    key = (id(env.queue), "default", "user-1")
+
+    monkeypatch.setattr(worker_pool, "_POOLS", {key: instance})
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(
+        worker_pool,
+        "_LANE_THREAD_BUDGET",
+        worker_pool._LaneThreadBudget(),
+    )
+    monkeypatch.setattr(
+        worker_pool,
+        "_EXECUTION_SLOTS",
+        worker_pool._RemoteExecutionSlots(),
+    )
+    monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 2)
+    monkeypatch.setattr(worker_pool, "_configured_remote_capacity", lambda *_: 1)
+    monkeypatch.setattr(worker_pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
+
+    first_started = threading.Event()
+    release_first = threading.Event()
+    first_finished = threading.Event()
+
+    alternate_retired = threading.Event()
+    alternate_started = threading.Event()
+    release_alternate = threading.Event()
+    alternate_finished = threading.Event()
+
+    attempted = []
+    lane_threads = []
+    scheduler_threads = []
+    alternate_threads = []
+    observed_failures = []
+    observed_pool = []
+
+    original_lane = instance._run_registered_lane
+    original_scheduler = worker_pool._run_pool_scheduler
+
+    def observe_lane(worker, lane_key):
+        thread = threading.current_thread()
+        lane_threads.append(thread)
+
+        if worker == env.second:
+            alternate_threads.append(thread)
+            ordinal = len(alternate_threads)
+
+        try:
+            original_lane(worker, lane_key)
+        finally:
+            if worker == env.first:
+                first_finished.set()
+            elif ordinal == 1:
+                alternate_retired.set()
+            else:
+                alternate_finished.set()
+
+    def observe_scheduler(services, state):
+        scheduler_threads.append(threading.current_thread())
+        original_scheduler(services, state)
+
+    monkeypatch.setattr(instance, "_run_registered_lane", observe_lane)
+    monkeypatch.setattr(worker_pool, "_run_pool_scheduler", observe_scheduler)
+
+    def run_job(_services, candidate, _settings, worker):
+        attempted.append(worker.url)
+
+        if worker == env.first:
+            first_started.set()
+
+            if not release_first.wait(5):
+                raise RuntimeError("First worker was not released")
+
+            if transient_first:
+                raise RemoteHTTPError(
+                    429,
+                    "/api/v1/queue/default/enqueue_batch",
+                    "First worker temporarily unavailable",
+                )
+
+            raise RemoteModelUnavailableError("Required model unavailable on first worker")
+
+        with instance._claim_guard:
+            observed_failures.append(set(instance._permanent_failures.get(item.item_id, set())))
+
+        with worker_pool._POOL_LOCK:
+            observed_pool.append(worker_pool._POOLS.get(key))
+
+        alternate_started.set()
+
+        if not release_alternate.wait(5):
+            raise RuntimeError("Alternate worker was not released")
+
+        if not alternate_succeeds:
+            if transient_first:
+                raise RemoteHTTPError(
+                    429,
+                    "/api/v1/queue/default/enqueue_batch",
+                    "Alternate worker temporarily unavailable",
+                )
+
+            raise RemoteModelUnavailableError("Required model unavailable on alternate worker")
+
+        candidate.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    try:
+        instance.ensure_workers((env.first,))
+        assert first_started.wait(5)
+        assert item.status == "in_progress"
+
+        # The alternate has no available work and retires.
+        instance.ensure_workers((env.second,))
+        assert alternate_retired.wait(5)
+
+        # First worker fails after the alternate has retired.
+        release_first.set()
+
+        # The real deferred scheduler must restart the alternate.
+        assert alternate_started.wait(5)
+        assert first_finished.wait(5)
+
+        with instance._claim_guard:
+            assert instance._active_item_ids == {item.item_id}
+
+        expected_failures = set() if transient_first else {worker_pool._worker_key(env.first.url)}
+        assert observed_failures == [expected_failures]
+
+        if transient_first:
+            assert item.item_id in instance._transient_handoffs
+        assert observed_pool == [instance]
+
+        release_alternate.set()
+        assert alternate_finished.wait(5)
+
+        expected = "completed" if alternate_succeeds else "waiting" if transient_first else "failed"
+
+        assert item.status == expected
+        assert attempted == [env.first.url, env.second.url]
+        assert not instance._active_item_ids
+        assert not instance._permanent_failures
+
+        if alternate_succeeds:
+            assert not instance._transient_handoffs
+
+        assert len(alternate_threads) == 2
+
+    finally:
+        release_first.set()
+        release_alternate.set()
+
+        worker_pool.stop_remote_worker_pools(env.services)
+
+        for thread in lane_threads + scheduler_threads:
+            thread.join(timeout=5)
+
+    assert not any(thread.is_alive() for thread in lane_threads + scheduler_threads)
+    assert not worker_pool._POOLS
+    assert not worker_pool._SCHEDULERS
+
+
+def test_temporary_settlement_failure_recovers_without_regeneration(pool_environment, monkeypatch):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    dispatch = Mock(
+        return_value=(
+            env.client,
+            42,
+            "my-board",
+            ["input.png"],
+            ["input.mp4"],
+        )
+    )
+
+    monkeypatch.setattr(worker_pool, "_dispatch_remote", dispatch)
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_args: None)
+
+    queue.complete_queue_item.side_effect = RuntimeError("Completion write failed")
+
+    def fail_after_recovery(**kwargs):
+        if queue.fail_queue_item.call_count == 1:
+            raise RuntimeError("Database temporarily unavailable")
+
+        env.local_status[0] = "failed"
+        return SimpleNamespace(status="failed")
+
+    queue.fail_queue_item.side_effect = fail_after_recovery
+
+    assert env.run() == "failed"
+
+    assert env.local_status[0] == "failed"
+    assert queue.fail_queue_item.call_count == 2
+
+    dispatch.assert_called_once()
+    env.importer.assert_called_once()
+
+    env.client.delete_queue_item.assert_not_called()
+
+
+@pytest.mark.parametrize("terminal_status", ["canceled", "completed", "failed"])
+def test_settlement_retry_preserves_terminal_status(pool_environment, monkeypatch, terminal_status):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_: None)
+
+    queue.complete_queue_item.side_effect = RuntimeError("Completion write failed")
+
+    def fail_then_settle(**kwargs):
+        env.local_status[0] = terminal_status
+        raise RuntimeError("Settlement response unavailable")
+
+    queue.fail_queue_item.side_effect = fail_then_settle
+
+    assert env.run() == terminal_status
+
+    queue.fail_queue_item.assert_called_once()
+    env.dispatch.assert_called_once()
+    env.importer.assert_called_once()
+    env.client.delete_queue_item.assert_not_called()
+
+
+def test_temporary_settlement_status_read_failure(pool_environment, monkeypatch):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_: None)
+
+    imported = False
+    post_import_reads = 0
+
+    def import_result(*args, **kwargs):
+        nonlocal imported
+        imported = True
+        return [], []
+
+    def read_item(_item_id):
+        nonlocal post_import_reads
+
+        if imported:
+            post_import_reads += 1
+
+            if post_import_reads in {2, 3}:
+                raise RuntimeError("Database temporarily unavailable")
+
+        return SimpleNamespace(status=env.local_status[0])
+
+    env.importer.side_effect = import_result
+    queue.get_queue_item.side_effect = read_item
+
+    assert env.run() == "completed"
+
+    env.dispatch.assert_called_once()
+    env.importer.assert_called_once()
+    queue.complete_queue_item.assert_called_once()
+    queue.fail_queue_item.assert_not_called()
+    env.client.delete_queue_item.assert_called_once_with(42, "default")
+
+
+def test_receipt_acknowledged_before_media_import(pool_environment):
+    env = pool_environment
+    observed = []
+
+    def import_result(*args, **kwargs):
+        observed.append(env.client.acknowledge_enqueue.call_count)
+        return [], []
+
+    env.importer.side_effect = import_result
+
+    assert env.run() == "completed"
+    assert observed == [1]
+
+    key = env.dispatch.call_args.kwargs["idempotency_key"]
+    env.client.acknowledge_enqueue.assert_called_once_with(key, "default")
+
+    env.dispatch.assert_called_once()
+    env.importer.assert_called_once()
+
+
+def test_receipt_acknowledgement_recovers_from_temporary_failure(pool_environment, monkeypatch):
+    env = pool_environment
+
+    monkeypatch.setattr(worker_pool.time, "sleep", lambda *_: None)
+
+    env.client.acknowledge_enqueue.side_effect = [
+        RemoteInvokeError("Temporary connection failure"),
+        RemoteInvokeError("Acknowledgement response lost"),
+        None,
+    ]
+
+    assert env.run() == "completed"
+
+    key = env.dispatch.call_args.kwargs["idempotency_key"]
+
+    assert env.client.acknowledge_enqueue.call_count == 3
+    assert all(call.args == (key, "default") for call in env.client.acknowledge_enqueue.call_args_list)
+
+    env.dispatch.assert_called_once()
+    env.importer.assert_called_once()
+    env.services.session_queue.complete_queue_item.assert_called_once()
+    env.services.session_queue.fail_queue_item.assert_not_called()
+
+
+def test_transient_rejection_wakes_retired_alternate(alternate_worker_environment, monkeypatch):
+    import threading
+
+    from invokeai.app.invocations.remote_worker.remote_client import (
+        RemoteHTTPError,
+    )
+
+    env = alternate_worker_environment
+    instance = env.instance
+
+    second_key = worker_pool._worker_key(env.second.url)
+    lane_key = (second_key, 0)
+
+    wake = Mock()
+    monkeypatch.setattr(worker_pool, "_defer_worker_lanes", wake)
+
+    retired = []
+
+    def run_job(_services, candidate, _settings, worker):
+        assert worker == env.first
+        assert candidate.status == "in_progress"
+
+        instance._lanes[lane_key] = threading.current_thread()
+        retired.append(instance._retire_idle_lane(env.second))
+
+        raise RemoteHTTPError(
+            429,
+            "/api/v1/queue/default/enqueue_batch",
+            "Remote queue temporarily unavailable",
+        )
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    instance._run_lane(env.first)
+
+    assert retired == [True]
+    assert lane_key not in instance._lanes
+    assert env.item.status == "waiting"
+    assert not instance._active_item_ids
+    assert not instance._permanent_failures
+
+    wake.assert_called_once_with(
+        [env.item.item_id],
+        env.services,
+        second_key,
+    )

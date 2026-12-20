@@ -192,3 +192,71 @@ def test_targeted_retry_ignores_no_longer_pending_item(services, monkeypatch, st
     assert not pool.ensure_remote_worker_pool(services, 1, worker_key="http://a.test")
     read_settings.assert_not_called()
     assert not pool._POOLS
+
+
+@pytest.mark.parametrize(
+    "mode,status,root_item_id,should_park",
+    [
+        ("Remote Only", "pending", None, True),
+        ("Remote Only", "pending", 1, True),
+        ("Remote Only", "waiting", None, False),
+        ("Remote Only", "in_progress", None, False),
+        ("Remote Only", "pending", 99, False),
+        ("Distributed", "pending", None, False),
+    ],
+)
+def test_scheduler_parks_only_pending_remote_only_roots(services, monkeypatch, mode, status, root_item_id, should_park):
+    worker = pool.WorkerSpec("http://a.test", "A", 1)
+    current = replace(settings((worker,)), mode=mode)
+
+    item = SimpleNamespace(
+        item_id=1,
+        status=status,
+        root_item_id=root_item_id,
+        queue_id="default",
+        user_id="alice",
+    )
+
+    queue = services.session_queue
+    queue.get_queue_item = Mock(return_value=item)
+    queue.transition_queue_item_if_status = Mock()
+    monkeypatch.setattr(pool, "_settings_for_queue_item", lambda _: current)
+
+    def ensure(_instance, workers):
+        assert workers == (worker,)
+
+        # Parking must already have occurred even if no lane
+        # can be allocated at this point.
+        if should_park:
+            queue.transition_queue_item_if_status.assert_called_once_with(1, "waiting", ("pending",), queue_item=item)
+        else:
+            queue.transition_queue_item_if_status.assert_not_called()
+
+    monkeypatch.setattr(pool._RemoteWorkerPool, "ensure_workers", ensure)
+
+    assert pool.ensure_remote_worker_pool(services, 1)
+
+    queue.get_queue_item.assert_called_once_with(1)
+
+
+def test_scheduler_parking_does_not_override_concurrent_claim(services, monkeypatch):
+    worker = pool.WorkerSpec("http://a.test", "A", 1)
+
+    item = SimpleNamespace(
+        item_id=1,
+        status="pending",
+        root_item_id=None,
+        queue_id="default",
+        user_id="alice",
+    )
+
+    queue = services.session_queue
+    queue.get_queue_item = Mock(return_value=item)
+    queue.transition_queue_item_if_status = Mock(return_value=None)
+
+    monkeypatch.setattr(pool, "_settings_for_queue_item", lambda _: settings((worker,)))
+    monkeypatch.setattr(pool._RemoteWorkerPool, "ensure_workers", Mock())
+
+    pool.ensure_remote_worker_pool(services, 1)
+
+    queue.transition_queue_item_if_status.assert_called_once_with(1, "waiting", ("pending",), queue_item=item)

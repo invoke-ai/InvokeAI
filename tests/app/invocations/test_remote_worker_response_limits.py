@@ -93,3 +93,31 @@ def test_error_detail_is_bounded_and_response_closed(monkeypatch):
     error = HTTPError("http://example.test", 403, "Forbidden", {}, body)
     assert client_module._read_error_detail(error) == "1234"
     assert body.closed
+
+
+@pytest.mark.parametrize("path", ["/exact", "/redirect"])
+def test_streamed_response_exact_limit(client, tmp_path, path):
+    destination = tmp_path / "download.mp4"
+
+    client._request_raw("GET", path, response_path=destination)
+
+    assert destination.read_bytes() == b"12345"
+
+
+@pytest.mark.parametrize("path", ["/declared", "/unknown", "/chunked"])
+def test_streamed_response_enforces_size_limit(client, tmp_path, path):
+    destination = tmp_path / "download.mp4"
+
+    with pytest.raises(client_module.RemoteInvokeError, match="size limit"):
+        client._request_raw("GET", path, response_path=destination)
+
+    if destination.exists():
+        assert destination.stat().st_size <= 5
+
+
+def test_streamed_response_rejects_truncated_body(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(client_module, "_JSON_RESPONSE_LIMIT", 10)
+    destination = tmp_path / "download.mp4"
+
+    with pytest.raises(client_module.RemoteInvokeError, match="incomplete response"):
+        client._request_raw("GET", "/truncated", response_path=destination)

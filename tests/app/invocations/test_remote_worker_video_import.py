@@ -70,7 +70,9 @@ def environment(tmp_path, monkeypatch):
     client.extract_video_names.return_value = ["remote.mp4"]
     client.filter_gallery_image_names.return_value = []
     client.filter_gallery_video_names.return_value = ["remote.mp4"]
-    client.download_video.return_value = b"mp4 fixture bytes"
+    client.download_video.side_effect = lambda _name, destination, **kwargs: destination.write_bytes(
+        b"mp4 fixture bytes"
+    )
     client.get_image_metadata.return_value = None
     client.get_video_metadata.return_value = None
     queue_item = SimpleNamespace(
@@ -191,12 +193,19 @@ def test_transfer_source_videos_uploads_once_and_remaps_all_references(tmp_path)
     assert graph["nodes"]["nested"]["clips"][0]["video_name"] == "remote.mp4"
 
 
-def test_video_client_uses_existing_authenticated_transport():
+def test_video_client_uses_existing_authenticated_transport(tmp_path):
     client = object.__new__(RemoteInvokeClient)
     client._request = Mock(return_value=b"mp4")
     client._request_json = Mock(return_value={"is_intermediate": False})
-    assert client.download_video("a b.mp4") == b"mp4"
-    client._request.assert_called_once_with("GET", "/api/v1/videos/i/a%20b.mp4/full")
+    destination = tmp_path / "download.mp4"
+    check_canceled = Mock()
+    client.download_video("a b.mp4", destination, check_canceled=check_canceled)
+    client._request.assert_called_once_with(
+        "GET",
+        "/api/v1/videos/i/a%20b.mp4/full",
+        response_path=destination,
+        check_canceled=check_canceled,
+    )
     client.get_video_dto("a b.mp4")
     client._request_json.assert_called_with("GET", "/api/v1/videos/i/a%20b.mp4")
     client.delete_video("a b.mp4")
@@ -206,9 +215,9 @@ def test_video_client_uses_existing_authenticated_transport():
 def test_cancel_during_video_download_preserves_remote_output(environment):
     services, client, *_ = environment
 
-    def download(*_args):
+    def download(_name, destination, **kwargs):
+        destination.write_bytes(b"mp4 fixture bytes")
         services.session_queue.get_queue_item.return_value.status = "canceled"
-        return b"mp4 fixture bytes"
 
     client.download_video.side_effect = download
 
@@ -309,3 +318,113 @@ def test_failed_metadata_lookup_does_not_delete_remote_media(environment):
         import_video(environment)
     client.download_video.assert_not_called()
     client.delete_video.assert_not_called()
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_streamed_video_interruption_cleans_staging(environment, cancelled):
+    services, client, _, _, _, output_path = environment
+
+    def download(_name, destination, **kwargs):
+        destination.write_bytes(b"partial video")
+
+        if cancelled:
+            services.session_queue.get_queue_item.return_value.status = "canceled"
+        else:
+            raise RuntimeError("Interrupted download")
+
+    client.download_video.side_effect = download
+
+    expected = worker_pool._RemoteImportCanceled if cancelled else RuntimeError
+
+    with pytest.raises(expected):
+        import_video(environment)
+
+    services.videos.create.assert_not_called()
+    client.delete_video.assert_not_called()
+    assert not list((output_path / "videos").glob(".irw_remote_*"))
+
+
+def test_video_download_stops_reading_after_cancellation(environment, monkeypatch):
+    import http.client
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from invokeai.app.invocations.remote_worker import remote_client as client_module
+    from invokeai.app.services.config import config_default
+    from invokeai.app.services.config.config_default import InvokeAIAppConfig
+
+    services, client, _, _, saved, output_path = environment
+    payload = b"12345678"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            try:
+                self.wfile.write(payload)
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.01},
+        daemon=True,
+    )
+    thread.start()
+
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        config = InvokeAIAppConfig(
+            remote_workers_enabled=True,
+            remote_worker_allowed_urls=[base],
+        )
+
+        monkeypatch.setattr(config_default, "get_config", lambda: config)
+        monkeypatch.setattr(client_module, "_RESPONSE_CHUNK", 2)
+
+        actual_client = RemoteInvokeClient(client_module.RemoteConfig.from_url(base))
+
+        monkeypatch.setattr(actual_client, "_ensure_auth_mode", lambda: None)
+
+        client.download_video.side_effect = actual_client.download_video
+
+        original_read = http.client.HTTPResponse.read
+        bytes_read = 0
+
+        def read_then_cancel(response, *args, **kwargs):
+            nonlocal bytes_read
+
+            chunk = original_read(response, *args, **kwargs)
+            bytes_read += len(chunk)
+
+            if bytes_read:
+                services.session_queue.get_queue_item.return_value.status = "canceled"
+
+            return chunk
+
+        monkeypatch.setattr(http.client.HTTPResponse, "read", read_then_cancel)
+
+        with pytest.raises(worker_pool._RemoteImportCanceled):
+            import_video(environment)
+
+        services.videos.create.assert_not_called()
+        client.delete_video.assert_not_called()
+
+        assert not saved
+        assert not list((output_path / "videos").glob(".irw_remote_*"))
+
+        # Cancellation must stop consumption of the response,
+        # rather than merely prevent the final video import.
+        assert bytes_read == 2
+
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert not thread.is_alive()

@@ -200,3 +200,102 @@ def test_authenticated_redirect_stays_on_worker_origin(monkeypatch, approved_wor
         with pytest.raises(RemoteInvokeError, match="redirected to a different or invalid origin"):
             client._request_raw("GET", "/start")
         assert seen == [("https://worker/start", "Bearer test-token")]
+
+
+def test_streamed_video_preserves_authentication_retry(monkeypatch, approved_worker, tmp_path):
+    client = RemoteInvokeClient(RemoteConfig(base_url="https://worker", user_id="alice"))
+    client._auth_checked = True
+    client._multiuser = True
+    client._token = "expired-token"
+
+    destination = tmp_path / "video.mp4"
+    seen = []
+
+    def https_open(handler, request):
+        token = request.get_header("Authorization")
+        seen.append(token)
+
+        if token == "Bearer expired-token":
+            response = addinfourl(
+                io.BytesIO(b"Unauthorized"),
+                Message(),
+                request.full_url,
+                401,
+            )
+            response.msg = "Unauthorized"
+        else:
+            assert token == "Bearer renewed-token"
+            response = addinfourl(
+                io.BytesIO(b"complete video"),
+                Message(),
+                request.full_url,
+                200,
+            )
+            response.msg = "OK"
+
+        return response
+
+    def login():
+        client._token = "renewed-token"
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    monkeypatch.setattr(client, "_login", login)
+
+    client.download_video("test.mp4", destination)
+
+    assert destination.read_bytes() == b"complete video"
+    assert seen == [
+        "Bearer expired-token",
+        "Bearer renewed-token",
+    ]
+
+
+def test_conflicting_credentials_report_login_required(monkeypatch):
+    from invokeai.app.api.routers.remote_workers import _probe_remote_worker
+
+    users = {
+        "alice": {
+            "http://WORKER": {
+                "email": "alice@example.com",
+                "password": "first-password",
+                "remember_me": True,
+            },
+            "http://worker:80": {
+                "email": "alice@example.com",
+                "password": "second-password",
+                "remember_me": True,
+            },
+        },
+    }
+
+    monkeypatch.setattr(credential_vault, "_read", lambda: users)
+
+    calls = []
+
+    def request(_client, method, path, **kwargs):
+        calls.append((method, path))
+        assert method == "GET"
+        assert path == "/api/v1/auth/status"
+        return b'{"multiuser_enabled": true}'
+
+    monkeypatch.setattr(RemoteInvokeClient, "_request_raw", request)
+
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker", user_id="alice"))
+
+    with pytest.raises(
+        RemoteInvokeError,
+        match="requires login.*Conflicting saved Remote Worker credentials",
+    ) as error:
+        client._ensure_auth_mode()
+
+    assert "Save the correct credentials again" in str(error.value)
+    assert "first-password" not in str(error.value)
+    assert "second-password" not in str(error.value)
+    assert "Authorization" not in client._headers()
+    assert client._credentials is None
+
+    availability = _probe_remote_worker("alice", "http://worker")
+
+    assert availability.status == "login_required"
+    assert calls == [("GET", "/api/v1/auth/status")] * 2
+    assert len(users["alice"]) == 2

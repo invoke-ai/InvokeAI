@@ -4,11 +4,70 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import threading
+import time
 from functools import partial
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPHandler, HTTPSHandler
 
 from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, WorkerDestination
+
+
+class RequestDeadline:
+    """Enforce an HTTP deadline across connection and response processing.
+
+    Synchronous DNS resolution cannot be interrupted by the socket watchdog.
+    The remaining deadline is checked immediately after resolution.
+    """
+
+    def __init__(self, timeout: float):
+        self._deadline = time.monotonic() + timeout
+        self._guard = threading.Lock()
+        self._socket: socket.socket | None = None
+        self._timer = threading.Timer(timeout, self._interrupt)
+        self._timer.daemon = True
+
+    def remaining(self) -> float:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Remote Worker HTTP request deadline exceeded.")
+        return remaining
+
+    def attach(self, sock: socket.socket) -> None:
+        # Retain a duplicate so shutdown also works after TLS wrapping
+        # or when urllib transfers socket ownership to the response.
+        with self._guard:
+            self.remaining()
+            duplicate = sock.dup()
+            if self._socket is not None:
+                self._socket.close()
+            self._socket = duplicate
+
+    def _interrupt(self) -> None:
+        with self._guard:
+            if self._socket is not None:
+                try:
+                    self._socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def __enter__(self) -> RequestDeadline:
+        self._timer.start()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        with self._guard:
+            expired = time.monotonic() >= self._deadline
+            self._timer.cancel()
+
+            if self._socket is not None:
+                self._socket.close()
+                self._socket = None
+
+        self._timer.join()
+
+        if expired:
+            raise TimeoutError("Remote Worker HTTP request deadline exceeded.") from exc_value
 
 
 def check_request_url(destination: WorkerDestination, url: str) -> None:
@@ -45,7 +104,14 @@ def check_request_url(destination: WorkerDestination, url: str) -> None:
         raise RemoteWorkerPolicyError("Invalid Remote Worker request path.")
 
 
-def _connect_approved(destination, address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+def _connect_approved(
+    destination,
+    address,
+    timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+    source_address=None,
+    *,
+    deadline: RequestDeadline | None = None,
+):
     host, port = address
     if host.lower() != destination.host or port != destination.port:
         raise RemoteWorkerPolicyError("Remote Worker connection origin is not authorized.")
@@ -58,6 +124,9 @@ def _connect_approved(destination, address, timeout=socket._GLOBAL_DEFAULT_TIMEO
     else:
         flags = socket.AI_NUMERICHOST
     answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP, flags=flags)
+    if deadline is not None:
+        deadline.remaining()
+
     candidates = []
     for family, socktype, proto, _, sockaddr in answers:
         destination.check_peer(sockaddr[0], sockaddr[1])
@@ -76,7 +145,12 @@ def _connect_approved(destination, address, timeout=socket._GLOBAL_DEFAULT_TIMEO
     for family, socktype, proto, target in candidates:
         sock = socket.socket(family, socktype, proto)
         try:
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            if deadline is not None:
+                remaining = deadline.remaining()
+                if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT and timeout is not None:
+                    remaining = min(remaining, timeout)
+                sock.settimeout(remaining)
+            elif timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
                 sock.settimeout(timeout)
             if source_address is not None:
                 sock.bind(source_address)
@@ -86,6 +160,9 @@ def _connect_approved(destination, address, timeout=socket._GLOBAL_DEFAULT_TIMEO
             destination.check_peer(peer[0], peer[1])
             if ipaddress.ip_address(peer[0]) != ipaddress.ip_address(target[0]):
                 raise RemoteWorkerPolicyError("Remote Worker connected peer differs from the validated address.")
+            if deadline is not None:
+                deadline.attach(sock)
+
             return sock
         except OSError as exc:
             sock.close()
@@ -98,8 +175,13 @@ def _connect_approved(destination, address, timeout=socket._GLOBAL_DEFAULT_TIMEO
 
 
 class _ApprovedConnectionHandler:
-    def __init__(self, destination: WorkerDestination):
+    def __init__(
+        self,
+        destination: WorkerDestination,
+        deadline: RequestDeadline | None = None,
+    ):
         self.destination = destination
+        self.deadline = deadline
         super().__init__()
 
     def do_open(self, http_class, req, **kwargs):
@@ -108,7 +190,11 @@ class _ApprovedConnectionHandler:
         def connection_factory(host, **connection_kwargs):
             connection = http_class(host, **connection_kwargs)
             # Preserve the original hostname for HTTP Host, HTTPS SNI and TLS verification.
-            connection._create_connection = partial(_connect_approved, self.destination)
+            connection._create_connection = partial(
+                _connect_approved,
+                self.destination,
+                deadline=self.deadline,
+            )
             return connection
 
         return super().do_open(connection_factory, req, **kwargs)

@@ -65,7 +65,6 @@ ROUTES = [
     ("DELETE", "/credentials?url=http%3A%2F%2F192.168.1.10%3A9090", None),
     ("GET", "/models/key/layout", None),
     ("POST", "/models/transfer", {"kind": "file"}),
-    ("POST", "/diffusers/install", {}),
     ("GET", "/diffusers/install/123", None),
     ("DELETE", "/diffusers/install/123", None),
 ]
@@ -120,7 +119,7 @@ def test_switch_is_documented_in_api_schema(remote_api):
                 assert "403" in operation["responses"]
 
 
-@pytest.mark.parametrize("path, body", [("/models/transfer", {"kind": "file"}), ("/diffusers/install", {})])
+@pytest.mark.parametrize("path, body", [("/models/transfer", {"kind": "file"})])
 def test_transfer_submission_requires_separate_admin_enable(remote_api, monkeypatch, path, body):
     config, client = remote_api
     config.remote_workers_enabled = True

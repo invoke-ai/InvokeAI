@@ -197,3 +197,264 @@ def test_existing_cryptography_aes_gcm_vault_remains_compatible(vault_path, monk
     updated = json.loads(vault_path.read_text(encoding="utf-8"))
     assert base64.b64decode(updated["ciphertext"]) == ciphertext
     assert vault.get_saved_credentials("alice", "http://worker:9090") == expected
+
+
+@pytest.mark.parametrize(
+    "legacy_url, canonical_url",
+    [
+        ("http://WORKER", "http://worker"),
+        ("http://worker:80", "http://worker"),
+        ("https://worker:443", "https://worker"),
+        ("http://WORKER:9090", "http://worker:9090"),
+    ],
+)
+def test_legacy_url_credentials_are_found(vault_path, legacy_url, canonical_url):
+    credentials = {
+        "email": "a@example.com",
+        "password": "legacy-password",
+        "remember_me": True,
+    }
+
+    vault._write({"alice": {legacy_url: credentials}})
+    original = vault_path.read_bytes()
+
+    assert vault.get_saved_credentials("alice", canonical_url) == credentials
+
+    # Compatibility lookup must not rewrite the vault.
+    assert vault_path.read_bytes() == original
+
+
+def test_new_credentials_use_canonical_url(vault_path):
+    vault.save_credentials("alice", "http://WORKER:80/", "a@example.com", "secret")
+
+    assert set(vault._read()["alice"]) == {"http://worker"}
+
+    assert vault.get_saved_credentials("alice", "http://worker:80")["password"] == "secret"
+
+
+def test_save_replaces_equivalent_legacy_credentials(vault_path):
+    old = {
+        "email": "a@example.com",
+        "password": "old-password",
+        "remember_me": True,
+    }
+
+    vault._write(
+        {
+            "alice": {
+                "http://WORKER:80": old,
+                "http://worker:80": old,
+            }
+        }
+    )
+
+    vault.save_credentials("alice", "http://worker", "a@example.com", "replacement")
+
+    entries = vault._read()["alice"]
+
+    assert set(entries) == {"http://worker"}
+    assert entries["http://worker"]["password"] == "replacement"
+
+
+def test_delete_removes_equivalent_urls_for_owner_only(vault_path):
+    credentials = {
+        "email": "a@example.com",
+        "password": "secret",
+        "remember_me": True,
+    }
+
+    vault._write(
+        {
+            "alice": {
+                "http://WORKER": credentials,
+                "http://worker:80": credentials,
+                "http://worker:9090": credentials,
+                "https://worker": credentials,
+                "__settings__": {"enabled": True},
+            },
+            "bob": {
+                "http://worker:80": credentials,
+            },
+        }
+    )
+
+    vault.delete_credentials("alice", "http://worker/")
+
+    users = vault._read()
+
+    assert set(users["alice"]) == {
+        "http://worker:9090",
+        "https://worker",
+        "__settings__",
+    }
+    assert users["bob"]["http://worker:80"] == credentials
+
+
+def test_conflicting_legacy_credentials_are_not_selected(vault_path):
+    vault._write(
+        {
+            "alice": {
+                "http://WORKER": {
+                    "email": "a@example.com",
+                    "password": "first-password",
+                    "remember_me": True,
+                },
+                "http://worker:80": {
+                    "email": "a@example.com",
+                    "password": "second-password",
+                    "remember_me": True,
+                },
+            }
+        }
+    )
+
+    original = vault_path.read_bytes()
+
+    with pytest.raises(ValueError, match="Conflicting"):
+        vault.get_saved_credentials("alice", "http://worker")
+
+    assert vault_path.read_bytes() == original
+
+
+def test_credential_account_storage_limit(vault_path):
+    credentials = {
+        "email": "a@example.com",
+        "password": "secret",
+        "remember_me": True,
+    }
+
+    vault._write({"alice": {f"http://worker-{index}": dict(credentials) for index in range(128)}})
+
+    original = vault_path.read_bytes()
+
+    with pytest.raises(ValueError, match="limit"):
+        vault.save_credentials("alice", "http://additional-worker", "a@example.com", "secret")
+
+    assert vault_path.read_bytes() == original
+
+    # Updating an existing worker must still succeed.
+    vault.save_credentials("alice", "http://WORKER-0:80", "a@example.com", "replacement")
+
+    assert vault.get_saved_credentials("alice", "http://worker-0")["password"] == "replacement"
+
+    # Another account must retain its own allowance.
+    vault.save_credentials("bob", "http://additional-worker", "b@example.com", "secret")
+
+    # Deletion must free capacity.
+    vault.delete_credentials("alice", "http://worker-1")
+
+    vault.save_credentials("alice", "http://additional-worker", "a@example.com", "secret")
+
+    assert len(vault._read()["alice"]) == 128
+    assert len(vault._read()["bob"]) == 1
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {
+            "workerUrls": "\n".join(f"http://worker-{index}" for index in range(129)),
+        },
+        {
+            "workerNames": {f"http://worker-{index}": "Worker" for index in range(129)},
+        },
+        {
+            "disabledWorkerUrls": [f"http://worker-{index}" for index in range(129)],
+        },
+        {
+            "workerNames": {"http://worker": "x" * 257},
+        },
+        {
+            "workerNames": {"http://worker/" + "x" * 2048: "Worker"},
+        },
+        {
+            "disabledWorkerUrls": ["http://worker/" + "x" * 2048],
+        },
+        {
+            "workerNames": {f"http://worker-{index}/" + "x" * 2000: "Worker" for index in range(128)},
+            "disabledWorkerUrls": [f"http://worker-{index}/" + "x" * 2000 for index in range(128)],
+        },
+    ],
+)
+def test_settings_account_storage_limit(vault_path, settings):
+    vault.save_settings("alice", {"enabled": True})
+
+    vault.save_credentials("alice", "http://worker", "a@example.com", "secret")
+
+    original = vault_path.read_bytes()
+
+    with pytest.raises(ValueError, match="limit"):
+        vault.save_settings("alice", settings)
+
+    assert vault_path.read_bytes() == original
+    assert vault.get_saved_settings("alice") == {"enabled": True}
+
+    assert vault.get_saved_credentials("alice", "http://worker")["password"] == "secret"
+
+
+def test_oversized_legacy_credential_account_can_be_reduced(vault_path):
+    credentials = {
+        "email": "a@example.com",
+        "password": "secret",
+        "remember_me": True,
+    }
+
+    vault._write({"alice": {f"http://worker-{index}": dict(credentials) for index in range(130)}})
+
+    assert vault.get_saved_credentials("alice", "http://worker-0") == credentials
+
+    vault.save_credentials("alice", "http://worker-0", "a@example.com", "replacement")
+
+    vault.delete_credentials("alice", "http://worker-1")
+    vault.delete_credentials("alice", "http://worker-2")
+
+    assert len(vault._read()["alice"]) == 128
+
+
+def test_concurrent_writes_respect_account_limit(vault_path, monkeypatch):
+    monkeypatch.setattr(vault, "_MAX_SAVED_CREDENTIALS", 2)
+
+    vault.save_settings("alice", {"enabled": True})
+
+    vault.save_credentials("alice", "http://existing-worker", "a@example.com", "secret")
+
+    def save_worker(index):
+        try:
+            vault.save_credentials(
+                "alice",
+                f"http://worker-{index}",
+                "a@example.com",
+                "secret",
+            )
+        except vault.RemoteWorkerStorageLimitError:
+            return False
+
+        return True
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(save_worker, range(8)))
+
+    assert results.count(True) == 1
+    assert results.count(False) == 7
+
+    entries = vault._read()["alice"]
+
+    assert len(entries) == 3
+    assert vault.get_saved_settings("alice") == {"enabled": True}
+
+    assert vault.get_saved_credentials("alice", "http://existing-worker")["password"] == "secret"
+
+
+def test_settings_accept_maximum_worker_entries(vault_path):
+    urls = [f"http://worker-{index}" for index in range(128)]
+
+    settings = {
+        "enabled": True,
+        "workerUrls": "\n".join(urls),
+        "workerNames": dict.fromkeys(urls, "x" * 256),
+        "disabledWorkerUrls": urls,
+    }
+
+    vault.save_settings("alice", settings)
+
+    assert vault.get_saved_settings("alice") == settings

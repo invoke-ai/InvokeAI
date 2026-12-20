@@ -112,7 +112,6 @@ def environment(monkeypatch):
             timeout_seconds=120,
         ),
     )
-    monkeypatch.setattr(pool, "_park_remote_only_items", lambda *_: None)
     monkeypatch.setattr(pool, "_queue_is_paused", lambda *_: False)
     monkeypatch.setattr(pool, "_local_worker_reservation", lambda *_: (0, None))
     monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_: SimpleNamespace(get_current_item=lambda: None))

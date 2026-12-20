@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.invocations.remote_worker.credential_vault import (
+    RemoteWorkerStorageLimitError,
     delete_credentials,
     get_saved_credentials,
     get_saved_settings,
@@ -157,7 +158,10 @@ def put_remote_worker_settings(
                 policy.authorize(url.strip())
     except RemoteWorkerPolicyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    save_settings(current_user.user_id, body.model_dump(by_alias=True))
+    try:
+        save_settings(current_user.user_id, body.model_dump(by_alias=True))
+    except RemoteWorkerStorageLimitError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return body
 
 
@@ -249,8 +253,7 @@ def get_remote_worker_status(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # Authorize before every cache hit. Retain the exact vault lookup URL until
-    # credential and transport canonicalization are unified.
+    # Authorize before every cache hit, using the canonical worker identity.
     user_id = str(current_user.user_id)
     return _status_probes.probe((user_id, normalized, destination), lambda: _probe_remote_worker(user_id, normalized))
 
@@ -302,7 +305,7 @@ def get_remote_worker_credentials_status(
     url: str = Query(min_length=1, max_length=2048),
 ) -> RemoteWorkerCredentialStatus:
     try:
-        return _status(current_user.user_id, normalize_url(url))
+        return _status(current_user.user_id, url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -365,16 +368,6 @@ def install_remote_model_transfer(current_admin: AdminUserOrDefault, body: dict[
     _require_model_transfer_api_enabled()
     if body.get("kind") not in ("file", "directory"):
         raise HTTPException(status_code=422, detail="Explicit model transfer kind required")
-    try:
-        return start_directory_install(body, ApiDependencies.invoker.services)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@remote_workers_router.post("/diffusers/install")
-def install_remote_directory(current_admin: AdminUserOrDefault, body: dict[str, Any]) -> dict[str, Any]:
-    """Admin-only receiver for short-lived, manifest-verified model transfers."""
-    _require_model_transfer_api_enabled()
     try:
         return start_directory_install(body, ApiDependencies.invoker.services)
     except ValueError as exc:

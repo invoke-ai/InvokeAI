@@ -4038,26 +4038,6 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/remote_workers/diffusers/install": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Install Remote Directory
-         * @description Admin-only receiver for short-lived, manifest-verified model transfers.
-         */
-        post: operations["install_remote_directory_api_v1_remote_workers_diffusers_install_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/remote_workers/diffusers/install/{job_id}": {
         parameters: {
             query?: never;
@@ -72324,50 +72304,6 @@ export interface operations {
         };
     };
     install_remote_model_transfer_api_v1_remote_workers_models_transfer_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Remote Workers disabled or access forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    install_remote_directory_api_v1_remote_workers_diffusers_install_post: {
         parameters: {
             query?: never;
             header?: never;

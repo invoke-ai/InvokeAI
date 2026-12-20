@@ -16305,58 +16305,6 @@
         ]
       }
     },
-    "/api/v1/remote_workers/diffusers/install": {
-      "post": {
-        "tags": ["remote_workers"],
-        "summary": "Install Remote Directory",
-        "description": "Admin-only receiver for short-lived, manifest-verified model transfers.",
-        "operationId": "install_remote_directory_api_v1_remote_workers_diffusers_install_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Body"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Install Remote Directory Api V1 Remote Workers Diffusers Install Post"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Remote Workers disabled or access forbidden"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/v1/remote_workers/diffusers/install/{job_id}": {
       "get": {
         "tags": ["remote_workers"],

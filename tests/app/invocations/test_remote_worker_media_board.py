@@ -58,7 +58,14 @@ def test_remote_result_board_access(monkeypatch, tmp_path, media, case):
     def save():
         if media == "image":
             return remote_media.save_local_image(image=object(), **kwargs)
-        return remote_media.save_local_video(video_bytes=b"video", **kwargs)
+        client = Mock()
+        client.download_video.side_effect = lambda _name, destination, **kwargs: destination.write_bytes(b"video")
+        return remote_media.save_local_video(
+            client=client,
+            remote_name="remote.mp4",
+            check_canceled=lambda: None,
+            **kwargs,
+        )
 
     if case in {"denied", "inactive", "deleted_user", "no_user"}:
         with pytest.raises(PermissionError):

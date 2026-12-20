@@ -18,7 +18,6 @@ WORKER = "http://192.168.1.10:9090"
 CREDENTIALS = {"url": WORKER, "email": "worker@example.test", "password": "test-worker-secret"}
 ADMIN_ROUTES = [
     ("POST", "/models/transfer", {"kind": "file"}, "start_directory_install"),
-    ("POST", "/diffusers/install", {}, "start_directory_install"),
     ("GET", "/diffusers/install/7", None, "get_directory_install_job"),
     ("DELETE", "/diffusers/install/7", None, "cancel_directory_install_job"),
 ]
@@ -105,3 +104,55 @@ def test_worker_settings_and_credentials_are_account_scoped(remote_api, client, 
     assert response.status_code == 200, response.text
     assert response.json()["enabled"] is True
     assert response.json()["workerUrls"] == WORKER
+
+
+def test_worker_settings_storage_limit_returns_422(remote_api, client, user1_token):
+    headers = _auth(user1_token)
+    endpoint = PREFIX + "/settings"
+
+    assert client.put(endpoint, headers=headers, json={"enabled": True}).status_code == 200
+
+    original = credential_vault._vault_path().read_bytes()
+
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"workerNames": {f"http://worker-{index}": "Worker" for index in range(129)}},
+    )
+
+    assert response.status_code == 422
+    assert "limit" in response.json()["detail"]
+    assert credential_vault._vault_path().read_bytes() == original
+
+    response = client.get(endpoint, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["enabled"] is True
+
+
+def test_worker_credential_storage_limit_returns_422(remote_api, monkeypatch, client, user1_token):
+    second_worker = "http://192.168.1.11:9090"
+
+    monkeypatch.setattr(
+        remote_api,
+        "remote_worker_allowed_urls",
+        [WORKER, second_worker],
+    )
+
+    monkeypatch.setattr(credential_vault, "_MAX_SAVED_CREDENTIALS", 1)
+
+    headers = _auth(user1_token)
+    endpoint = PREFIX + "/credentials"
+
+    assert client.put(endpoint, headers=headers, json=CREDENTIALS).status_code == 200
+
+    original = credential_vault._vault_path().read_bytes()
+
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={**CREDENTIALS, "url": second_worker},
+    )
+
+    assert response.status_code == 422
+    assert "limit" in response.json()["detail"]
+    assert credential_vault._vault_path().read_bytes() == original

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeClient, RemoteInvokeError
 from invokeai.app.services.board_access.board_access_common import BoardAccessDeniedError, BoardAction
@@ -101,16 +101,15 @@ def save_local_video(
     services: Any,
     queue_item: Any,
     invocation: Any,
-    video_bytes: bytes,
+    client: RemoteInvokeClient,
+    remote_name: str,
+    check_canceled: Callable[[], None],
     metadata: str | None,
     board_id: str,
     result_destination: str,
     source_node_id: str | None = None,
 ) -> Any:
-    """Stage one MP4 alongside outputs/videos; the native service moves it into storage."""
-    user_id = getattr(queue_item, "user_id", None)
-    target_board_id = (board_id.strip() or None) if result_destination == "gallery" else None
-    target_board_id = _resolve_background_save_board(services, user_id, target_board_id)
+    """Stream one MP4 into staging for the native video service."""
 
     outputs_path = services.configuration.outputs_path
     if outputs_path is None:
@@ -122,7 +121,16 @@ def save_local_video(
     try:
         with tempfile.NamedTemporaryFile(prefix=".irw_remote_", suffix=".mp4", dir=stage_dir, delete=False) as file:
             stage_path = Path(file.name)
-            file.write(video_bytes)
+        client.download_video(
+            remote_name,
+            stage_path,
+            check_canceled=check_canceled,
+        )
+        check_canceled()
+
+        user_id = getattr(queue_item, "user_id", None)
+        target_board_id = (board_id.strip() or None) if result_destination == "gallery" else None
+        target_board_id = _resolve_background_save_board(services, user_id, target_board_id)
 
         width, height, duration, fps, _codec = probe_video_with_codec(stage_path)
         workflow_json = _model_json(getattr(queue_item, "workflow", None))
