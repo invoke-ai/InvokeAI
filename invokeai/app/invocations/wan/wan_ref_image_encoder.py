@@ -30,6 +30,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import WanRefImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_wan
@@ -141,7 +142,7 @@ class WanRefImageEncoderInvocation(BaseInvocation):
             # swaps in particular can leave the cache fragmented in ways that look like
             # free VRAM but fail a single large contiguous request). Mirrors the
             # pattern used in wan_latents_to_image.py / wan_latents_to_video.py.
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             # Pick the encoder path by VAE z_dim: 48 means the Wan 2.2-VAE (TI2V-5B),
             # which uses a single-frame 48-channel condition that the denoise loop
             # blends with the noisy latents at every step (expand_timesteps path).
@@ -199,7 +200,7 @@ class WanRefImageEncoderInvocation(BaseInvocation):
         # Release this node's VAE-encode intermediates before the next node tries to
         # partial-load the denoise transformer — the OOM we saw in PR #9163 review
         # was the I2V expert load racing against still-cached encode activations.
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         name = context.tensors.save(tensor=condition)
         return WanRefImageOutput.build(
             condition_tensor_name=name,

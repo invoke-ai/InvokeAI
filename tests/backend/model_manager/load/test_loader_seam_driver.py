@@ -24,14 +24,14 @@ class _WidensBeforeReserving:
 
     def _load_from_singlefile(self, _config):
         _stubbed.widen(_stubbed.load_file("ignored"))
-        self._ram_cache.make_room(1)
+        self._ram_cache.memory_manager.admit_construction(1)
         return torch.nn.Module()
 
 
 class _ReservesFirst:
     def _load_from_singlefile(self, _config):
         state_dict = _stubbed.load_file("ignored")
-        self._ram_cache.make_room(1)
+        self._ram_cache.memory_manager.admit_construction(1)
         _stubbed.widen(state_dict)
         return torch.nn.Module()
 
@@ -144,7 +144,7 @@ _helper_module = SimpleNamespace(load_safetensors_checkpoint=lambda _path, **_: 
 class _ReadsThroughTheHelper:
     def _load_from_singlefile(self, _config):
         state_dict = _helper_module.load_safetensors_checkpoint("ignored")
-        self._ram_cache.make_room(1)
+        self._ram_cache.memory_manager.admit_construction(1)
         _helper_module.widen(state_dict)
         return torch.nn.Module()
 

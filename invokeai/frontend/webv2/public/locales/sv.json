@@ -1,1 +1,128 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Bakåt"
+    },
+    "groups": {
+      "settings": "Inställningar",
+      "workflows": "Noder"
+    },
+    "providers": {
+      "workflows": "Noder"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "Snabbtangenter"
+      },
+      "values": {
+        "language": "Språkväljare"
+      }
+    }
+  },
+  "common": {
+    "cancel": "Avbryt",
+    "reset": "Starta om",
+    "settings": "Inställningar",
+    "loading": "Laddar"
+  },
+  "hotkeys": {
+    "categories": {
+      "workflows": "Noder"
+    },
+    "title": "Snabbtangenter"
+  },
+  "models": {
+    "externalModes": {
+      "txt2img": "Text till bild",
+      "img2img": "Bild till bild"
+    }
+  },
+  "nodes": {
+    "recordListLoading": "Laddar",
+    "generatorLoading": "Laddar"
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Frånkopplad"
+    },
+    "help": {
+      "discord": "Discord"
+    }
+  },
+  "settings": {
+    "title": "Inställningar",
+    "language": "Språkväljare",
+    "tabs": {
+      "hotkeys": "Snabbtangenter"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "catalog": {
+      "language": {
+        "label": "Språkväljare"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Inställningar"
+      }
+    },
+    "generate": {
+      "upload": "Ladda upp"
+    },
+    "preview": {
+      "metadataLabels": {
+        "image_size": "Bildstorlek"
+      }
+    },
+    "queue": {
+      "cache": {
+        "loading": "Laddar"
+      }
+    },
+    "layers": {
+      "control": {
+        "cancel": "Avbryt",
+        "modelAction": {
+          "reset": "Starta om"
+        },
+        "source": {
+          "upload": "Ladda upp"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Avbryt"
+      },
+      "runWorkflow": {
+        "cancel": "Avbryt"
+      },
+      "vector": {
+        "cancel": "Avbryt",
+        "reset": "Starta om"
+      }
+    },
+    "gallery": {
+      "imageSize": "Bildstorlek",
+      "picker": {
+        "upload": "Ladda upp"
+      },
+      "settings": "Galleriinställningar"
+    },
+    "video": {
+      "uploadImageReference": "Ladda upp bild"
+    }
+  },
+  "workflowLibrary": {
+    "title": "Noder"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Nästa bild"
+      }
+    }
+  }
+}

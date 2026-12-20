@@ -24,7 +24,7 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     switchingAccount: false,
     user: {
       created_at: '2026-01-01T00:00:00Z',
-      display_name: 'Ada',
+      username: 'Ada',
       email: 'ada@example.com',
       is_active: true,
       is_admin: true,
