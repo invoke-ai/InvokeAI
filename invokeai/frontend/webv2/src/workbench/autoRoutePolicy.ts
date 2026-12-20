@@ -40,6 +40,11 @@ export const getRouteAfterHighConfidenceEdit = (
   return { ...invocation, destination, sourceId };
 };
 
+/** Generate's lock is the Frame tool's while the canvas drives Generate or the next frame edit hands Generate to it. */
+export const sharesGenerateFrameLock = (invocation: InvocationRoute, autoSwitch: boolean): boolean =>
+  invocation.sourceId === 'canvas' ||
+  (autoSwitch && getRouteAfterHighConfidenceEdit(invocation, 'canvas').sourceId === 'canvas');
+
 export const getChangedValueKeys = (previous: Record<string, unknown>, patch: Record<string, unknown>): string[] =>
   Object.keys(patch).filter((key) => !Object.is(previous[key], patch[key]));
 

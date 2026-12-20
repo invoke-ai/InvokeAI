@@ -1,6 +1,7 @@
 import type { GenerateWidgetValues, MainModelConfig } from '@features/generation/contracts';
 import type { WorkbenchState } from '@workbench/projectContracts';
 
+import { isAspectRatioLocked } from '@features/generation/settings';
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
@@ -13,7 +14,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CanvasProjectMutation } from './canvasProjectMutations';
 
-import { type CanvasDimsSnapshot, createCanvasDimsSync, reconcileCanvasDims } from './canvasDimsSync';
+import {
+  type CanvasDimsSnapshot,
+  createCanvasDimsSync,
+  readCanvasFrameLock,
+  reconcileCanvasDims,
+} from './canvasDimsSync';
 import { getProjectWidgetValues } from './widgetState';
 import { createWorkbenchStore } from './workbenchStore';
 
@@ -372,6 +378,29 @@ describe('createCanvasDimsSync (wiring)', () => {
     const { bbox: nextBbox } = getActiveGenerate(store.getState());
     expect(nextBbox).toEqual({ height: 1024, width: 512, x: 288, y: 48 });
     expect(getSyncDispatches() - before).toBe(1);
+    sync.dispose();
+  });
+
+  it('drops a preset label a size implied, so Generate never shows a lock the frame does not hold', () => {
+    const { store, sync } = setupCanvasStore();
+    const locks = () => {
+      const project = store.getState().projects[0]!;
+      const values = getProjectWidgetValues(project, 'generate') as unknown as GenerateWidgetValues;
+      return { frame: readCanvasFrameLock(project, true)?.aspectLocked, generate: isAspectRatioLocked(values) };
+    };
+
+    // As a recall of the frame's own size writes it, then as a model switch does with its default size.
+    store.commands.generation.patchSettings({ aspectRatioId: '1:1', aspectRatioIsLocked: false, aspectRatioValue: 1 });
+    expect(locks()).toEqual({ frame: false, generate: false });
+    store.commands.generation.patchSettings({
+      aspectRatioId: '2:3',
+      aspectRatioIsLocked: false,
+      aspectRatioValue: 2 / 3,
+      height: 768,
+      width: 512,
+    });
+    expect(locks()).toEqual({ frame: false, generate: false });
+    expect(getActiveGenerate(store.getState()).bbox).toMatchObject({ height: 768, width: 512 });
     sync.dispose();
   });
 
