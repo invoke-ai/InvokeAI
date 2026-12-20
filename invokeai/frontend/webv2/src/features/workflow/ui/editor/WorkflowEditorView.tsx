@@ -1654,9 +1654,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       ) : null}
       {flowInstance ? (
         <WorkflowSelectionRequestRuntime
-          frames={frames}
           fitOnMount={fitOnMount}
           flowInstance={flowInstance}
+          frames={frames}
           isLargeGraph={isLargeGraph}
           projectId={projectId}
           reduceMotion={reduceMotion}

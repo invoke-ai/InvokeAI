@@ -1,4 +1,4 @@
-import type { InvocationTemplates, WorkflowVisualGroup } from '@features/workflow/contracts';
+import type { InvocationTemplates } from '@features/workflow/contracts';
 import type { InternalNode, Rect, Transform } from '@xyflow/react';
 
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/react';
@@ -83,9 +83,9 @@ const getWorkflowFitBounds = (
 
 interface WorkflowSelectionRequestRuntimeProps {
   /** The document's nodes when this editor opened without a remembered viewport; fitted once they are shown. */
-  frames?: readonly WorkflowVisualGroup[];
   fitOnMount: readonly WorkflowFitViewTarget[] | null;
   flowInstance: WorkflowFlowInstance;
+  frames?: readonly Rect[];
   isLargeGraph: boolean;
   projectId: string;
   reduceMotion: boolean;
@@ -96,8 +96,8 @@ interface WorkflowSelectionRequestRuntimeProps {
 /** Applies outside selection and fit-view requests while a workflow flow instance is mounted. */
 export const WorkflowSelectionRequestRuntime = ({
   fitOnMount,
-  frames,
   flowInstance,
+  frames,
   isLargeGraph,
   projectId,
   reduceMotion,

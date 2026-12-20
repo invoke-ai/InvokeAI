@@ -129,7 +129,7 @@ export const unionWorkflowBounds = (a: WorkflowRect, b: WorkflowRect): WorkflowR
 
 export const withWorkflowGroupBounds = (
   nodes: WorkflowRect | null,
-  groups?: readonly WorkflowVisualGroup[]
+  groups?: readonly WorkflowRect[]
 ): WorkflowRect | null =>
   groups?.reduce<WorkflowRect | null>(
     (bounds, group) => (bounds ? unionWorkflowBounds(bounds, group) : group),
