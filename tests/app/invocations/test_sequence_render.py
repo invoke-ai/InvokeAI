@@ -11,9 +11,11 @@ from typing import Any, Callable
 import numpy as np
 import psutil
 import pytest
+from pydantic import TypeAdapter
 
 from invokeai.app.invocations import sequence_render
 from invokeai.app.invocations.sequence_render import SequenceRenderInvocation
+from invokeai.app.services.events.events_common import InvocationProgressEvent
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.util import sequence_render_graph
 from invokeai.app.util.h264_splice import probes_as
@@ -643,6 +645,29 @@ def test_plain_split_keeps_the_sound_unbroken_and_a_real_cut_fades(sources: dict
 
 
 @pytest.mark.ffmpeg
+def test_a_split_off_the_sample_grid_matches_the_unsplit_clip(sources: dict[str, Path], tmp_path: Path) -> None:
+    # At 30000/1001 a frame is 1601.6 samples: a clip starting one frame in, split 31 frames later.
+    frame = T * 1001 // 30000
+    picture = _clip("V", "v1", 0, "a", "video", 0, 61 * frame)
+
+    def render(clips: list[dict[str, Any]], name: str) -> np.ndarray:
+        doc = _doc([picture, *clips])
+        doc["format"]["fps"] = {"num": 30000, "den": 1001}
+        return _render(sources, doc, tmp_path / name)[0]
+
+    whole = render([_clip("A", "a1", frame, "a", "audio", 0, 60 * frame)], "w.mp4")
+    split = render(
+        [
+            _clip("A", "a1", frame, "a", "audio", 0, 31 * frame),
+            _clip("B", "a1", 32 * frame, "a", "audio", 31 * frame, 60 * frame),
+        ],
+        "s.mp4",
+    )
+    assert whole.shape == split.shape
+    assert np.abs(whole - split).max() < 1e-3
+
+
+@pytest.mark.ffmpeg
 def test_odd_sized_sequence_renders_one_line_smaller(sources: dict[str, Path], tmp_path: Path) -> None:
     doc = _doc([_clip("V", "v1", 0, "a", "video", 0, T)])
     doc["format"] |= {"width": 853, "height": 481}
@@ -659,24 +684,33 @@ def test_events_carry_the_invocation_without_its_document() -> None:
     event = invocation.get_event_invocation()
     assert event.sequence == "" and event.mode == "high_quality" and event.id == "r"
     assert invocation.sequence == json.dumps(_sequence())
+    # Every event re-validates its invocation (AnyInvocation), so the blanked copy must still be a valid one.
+    annotation = InvocationProgressEvent.model_fields["invocation"].annotation
+    assert TypeAdapter(annotation).validate_python(event.model_dump()).sequence == ""
 
 
 @pytest.mark.ffmpeg
 def test_progress_is_signalled_only_when_it_changes(
     sources: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def ffmpeg_reporting_the_same_time_thrice(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-        Path(args[args.index("-progress") + 1]).write_bytes(b"out_time_us=100000\n")
-        for _ in range(3):
+    context = _context(sources, tmp_path / "out.mp4")
+    while_running: list[float] = []
+
+    def ffmpeg_reporting(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        # The same time thrice, then a time past the step's end, as the join's faststart rewrite reports.
+        progress_file = Path(args[args.index("-progress") + 1])
+        for out_time in (100_000, 100_000, 100_000, 10**12):
+            progress_file.write_bytes(f"out_time_us={out_time}\n".encode())
             kwargs["on_poll"]()
+        while_running.append(max(context.util.progress))
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
-    monkeypatch.setattr(sequence_render, "run_ffmpeg_process", ffmpeg_reporting_the_same_time_thrice)
-    context = _context(sources, tmp_path / "out.mp4")
+    monkeypatch.setattr(sequence_render, "run_ffmpeg_process", ffmpeg_reporting)
     with pytest.raises(RuntimeError, match="read back"):  # nothing was rendered
         SequenceRenderInvocation(id="r", sequence=json.dumps(_sequence())).invoke(context)
     progress = context.util.progress
-    assert len(progress) > 3 and all(a != b for a, b in zip(progress, progress[1:], strict=False))
+    assert len(progress) > 3 and all(a < b for a, b in zip(progress, progress[1:], strict=False))
+    assert max(while_running) < 1.0 and progress[-1] == 1.0
 
 
 @pytest.mark.ffmpeg

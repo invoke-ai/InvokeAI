@@ -4,6 +4,7 @@ The graph itself is built by :mod:`invokeai.app.util.sequence_render_graph`; thi
 and probes the sources, runs ffmpeg with progress and cancellation, and saves the result.
 """
 
+import math
 import os
 import re
 import subprocess
@@ -159,7 +160,8 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
 
             def signal(value: float) -> None:
                 nonlocal sent
-                if value != sent:
+                # Only forward: a step's end is rounded to the nearest, the next step's polls down.
+                if value > sent:
                     sent = value
                     context.util.signal_progress("Rendering sequence", value)
 
@@ -171,8 +173,9 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
                 except OSError:
                     return
                 if times:
-                    part = min(1.0, max(0.0, int(times[-1]) / 1_000_000 / step.seconds))
-                    signal(round((done + part * step.weight) / total_weight, 3))
+                    # Short of 1: a step still running (the join's faststart rewrite, say) never reads as done.
+                    part = min(0.999, max(0.0, int(times[-1]) / 1_000_000 / step.seconds))
+                    signal(math.floor((done + part * step.weight) / total_weight * 1000) / 1000)
 
             signal(0.0)
             for step in plan.steps:

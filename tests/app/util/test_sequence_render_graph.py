@@ -204,6 +204,41 @@ class TestAudio:
         ]
         return _doc(clips, transitions=[_transition(kind, "A", "B", T // 2)])
 
+    @pytest.mark.parametrize(
+        ("a_extra", "b_extra", "edge_fades"),
+        [
+            ({}, {}, 2),  # a plain split: only the outer edges fade
+            ({"fadeOut": T // 2}, {}, 3),  # A fades out itself, so B must fade in from its silence
+            ({}, {"fadeIn": T // 2}, 3),  # B fades in itself, so A must not stop at full level
+            ({}, {"gainDb": -40.0}, 4),  # the level steps at the split, so both edges fade
+        ],
+    )
+    def test_a_split_drops_its_edge_fades_only_when_the_sound_runs_on_unchanged(
+        self, a_extra: dict[str, Any], b_extra: dict[str, Any], edge_fades: int
+    ) -> None:
+        clips = [
+            _clip("V", "v1", 0, "a", 0, 2 * T),
+            _clip("A", "a1", 0, "a", 0, T, stream="audio", **a_extra),
+            _clip("B", "a1", T, "a", T, 2 * T, stream="audio", **b_extra),
+        ]
+        edge = sequence_render_graph._sample(sequence_render_graph.EDGE_FADE_TICKS)
+        assert len(re.findall(rf":ns={edge}\b", _plan(_doc(clips)).files["sound0.txt"])) == edge_fades
+
+    def test_both_halves_of_a_split_read_their_source_on_one_sample_grid(self) -> None:
+        # At 30000/1001 a frame is 1601.6 samples: A starts one frame in, B continues it 31 frames later.
+        frame = T * 1001 // 30000
+        clips = [
+            _clip("V", "v1", 0, "a", 0, 61 * frame),
+            _clip("A", "a1", frame, "a", 0, 31 * frame, stream="audio"),
+            _clip("B", "a1", 32 * frame, "a", 31 * frame, 60 * frame, stream="audio"),
+        ]
+        sample = sequence_render_graph._sample
+        first_a, first_b = map(
+            int, re.findall(r"atrim=start_sample=(\d+)", _plan(_doc(clips, fps=(30000, 1001))).files["sound0.txt"])
+        )
+        # The source sample under each timeline sample is the same for both halves.
+        assert first_b - first_a == sample(32 * frame) - sample(frame)
+
     def test_dissolve_crossfades_linked_audio_with_equal_power(self) -> None:
         _, graph = _render(self._linked("dissolve"))
         assert "afade=t=out:ss=72000:ns=24000:curve=qsin" in _filter(graph, "a0")
@@ -375,6 +410,17 @@ class TestSegments:
         plan = _plan(_doc(clips, tracks=tracks))
         assert plan.segments == [(0, 144)]
         assert [path for _, _, path in _inputs(plan.steps[0].args)] == ["/media/top.mp4"]
+
+    def test_a_dissolve_chain_covered_in_the_middle_reads_only_its_visible_ends(self) -> None:
+        # V2: 60 four-second clips joined by one-second dissolves; V1 covers all but V2's first and last clips.
+        tracks = [_track("v1", "video"), _track("v2", "video")]
+        chain = [_clip(f"c{k}", "v2", k * 3 * T, f"c{k}", 0, 4 * T) for k in range(60)]
+        dissolves = [_transition("dissolve", f"c{k}", f"c{k + 1}", T) for k in range(59)]
+        end = 59 * 3 * T + 4 * T
+        cover = _clip("top", "v1", 4 * T, "top", 0, end - 8 * T)
+        plan = _plan(_doc([cover, *chain], tracks=tracks, transitions=dissolves))
+        reads = [path for step in plan.steps[: len(plan.segments)] for _, _, path in _inputs(step.args)]
+        assert sorted(reads) == ["/media/c0.mp4", "/media/c1.mp4", "/media/c58.mp4", "/media/c59.mp4", "/media/top.mp4"]
 
     def test_partly_covered_clip_is_read_only_where_it_shows(self) -> None:
         # V2's B (0..3 s) shows before V1's A (1..2 s) and after it.

@@ -36,7 +36,7 @@ export interface RenderSummary {
   unsoloedTracks: string[];
   /** The range the backend renders: in/out cut at the sequence end; null for the whole sequence. */
   range: RenderRange;
-  /** Regions in the range: every region renders as a gap until generated regions render. */
+  /** Regions in the range: every region is left out (what plays under it shows) until generated regions render. */
   gapRegions: number;
   width: number;
 }
@@ -65,7 +65,8 @@ export const renderSummary = (doc: SequenceDocument, range: RenderRange, mode: R
       )
       .map((track) => track.name);
   // Preview renders at half size, kept even for the encoder.
-  const scale = (size: number) => (mode === 'preview' ? Math.floor(size / 4) * 2 : size);
+  // output_size in invokeai/app/util/sequence_render_graph.py: preview halves, and both round down to even.
+  const scale = (size: number) => Math.max(2, mode === 'preview' ? Math.floor(size / 4) * 2 : Math.floor(size / 2) * 2);
 
   const blocker: RenderBlocker | null =
     doc.clips.length > MAX_RENDER_CLIPS

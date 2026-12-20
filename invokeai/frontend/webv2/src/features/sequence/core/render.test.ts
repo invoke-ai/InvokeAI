@@ -88,7 +88,13 @@ describe('renderSummary', () => {
     expect(renderSummary(doc, { end: 5 * SECOND, start: 3 * SECOND }, 'preview')?.gapRegions).toBe(0);
   });
 
-  it('counts every region in the range as a gap, an accepted take included', () => {
+  it('renders an odd-sized sequence at the even size the server writes', () => {
+    const odd = { ...doc, format: { ...FORMAT_24, height: 721, width: 1281 } };
+    expect(renderSummary(odd, null, 'high_quality')).toMatchObject({ height: 720, width: 1280 });
+    expect(renderSummary(odd, null, 'preview')).toMatchObject({ height: 360, width: 640 });
+  });
+
+  it('counts every region in the range as left out, an accepted take included', () => {
     const region = makeRegion('r1', { start: SECOND });
     const accepted = { ...region, segments: region.segments.map((s) => ({ ...s, acceptedCandidateId: 'take' })) };
     expect(renderSummary({ ...doc, regions: [accepted] }, null, 'preview')?.gapRegions).toBe(1);

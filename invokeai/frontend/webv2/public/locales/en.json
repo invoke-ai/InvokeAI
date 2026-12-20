@@ -7253,8 +7253,8 @@
         "hiddenTracks": "Hidden tracks are left out: {{tracks}}",
         "mutedTracks": "Muted tracks are left out: {{tracks}}",
         "unsoloedTracks": "An audio track is soloed, so these are left out: {{tracks}}",
-        "gapRegions_one": "{{count}} region renders as a gap: generated regions are not rendered yet",
-        "gapRegions_other": "{{count}} regions render as gaps: generated regions are not rendered yet",
+        "gapRegions_one": "{{count}} region is left out: generated regions are not rendered yet, so what plays under it shows",
+        "gapRegions_other": "{{count}} regions are left out: generated regions are not rendered yet, so what plays under them shows",
         "submit": "Render",
         "queueLabel": "Sequence render",
         "blockers": {
