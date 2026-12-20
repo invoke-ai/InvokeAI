@@ -273,7 +273,14 @@ def test_cfg_rescale_is_declared_where_the_denoise_node_reads_it() -> None:
         cls.get_type(): "cfg_rescale_multiplier" in cls.model_json_schema()["properties"]
         for cls in InvocationRegistry.get_invocation_classes()
     }
-    denoise_nodes = {**DENOISE_NODE, **dict.fromkeys(SD_BASES, "denoise_latents")}
+    denoise_nodes = {
+        **DENOISE_NODE,
+        **dict.fromkeys(SD_BASES, "denoise_latents"),
+        BaseModelType.LTX2: "ltx2_denoise",
+    }
+    # The refiner pass also runs `denoise_latents`, but from the refiner's own settings, which have no CFG rescale.
+    exempt = {BaseModelType.StableDiffusionXLRefiner}
+    assert set(denoise_nodes) | exempt == set(generative_bases()), "map a new base to its denoise node or exempt it"
 
     disagreements = []
     for base, node_type in sorted(denoise_nodes.items(), key=lambda item: item[0].value):

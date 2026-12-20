@@ -207,9 +207,10 @@ describe('getApplyModelDefaultsPlan', () => {
 });
 
 describe('getModelDefaultsPatch (reset everything)', () => {
-  it('tells a ratio the reset locks, even when the size stays', () => {
+  it('tells a ratio the reset locks, even when the size stays, and the CFG rescale it clears', () => {
     const model = sdxl();
     const settings = userSettings({
+      cfgRescaleMultiplier: 0.7,
       cfgScale: 7,
       height: 1024,
       scheduler: 'euler_a',
@@ -220,8 +221,10 @@ describe('getModelDefaultsPatch (reset everything)', () => {
     const next = after(settings, getModelDefaultsPatch(settings, model, []));
     const changed = getChangedSettings(settings, next, model);
 
-    expect(changed).toEqual(['aspectRatio']);
-    expect(describeChanges(changed, settings, next, model, t, 'en')).toBe('Aspect ratio Free → 1:1');
+    expect(changed).toEqual(['aspectRatio', 'cfgRescaleMultiplier']);
+    expect(describeChanges(changed, settings, next, model, t, 'en')).toBe(
+      'Aspect ratio Free → 1:1, CFG rescale 0.7 → 0'
+    );
   });
 
   it("still fills what the model leaves unset from the base, size included, and keeps the user's VAE", () => {
