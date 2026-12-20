@@ -41,6 +41,8 @@ export interface TimelineState {
    * read, or the project is saved whole (`wholeProject`), where no document floor keeps older builds from dropping one.
    */
   refusal: TimelineRefusal | null;
+  /** The workflow that keeps the project saved whole, for a `wholeProject` refusal. */
+  blockingWorkflow: string | null;
 }
 
 const HISTORY_LIMIT = 100;
@@ -80,6 +82,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     tool: 'select',
     refusal: null,
     viewport: { left: 0, width: 0 },
+    blockingWorkflow: null,
   });
   const patch = store.patchSnapshot;
   const step = (from: 'past' | 'future') => {
@@ -129,8 +132,9 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     load: (next: SequenceDocument) =>
       patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedId: null }),
     /** Shows nothing and refuses edits, for `refusal`, until a document loads. */
-    refuse: (refusal: TimelineRefusal) =>
+    refuse: (refusal: TimelineRefusal, blockingWorkflow: string | null = null) =>
       patch({
+        blockingWorkflow,
         document: createEmptySequence(),
         future: [],
         past: [],
