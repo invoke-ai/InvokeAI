@@ -64,4 +64,4 @@ export const makeDocument = (overrides: Partial<SequenceDocument> = {}): Sequenc
   ...overrides,
 });
 
-export const FORMAT_24 = { fps: { den: 1, num: 24 }, height: 720, setById: 'first', width: 1280 };
+export const FORMAT_24 = { fps: { den: 1, num: 24 }, height: 720, width: 1280 };

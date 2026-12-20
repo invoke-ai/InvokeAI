@@ -4,10 +4,9 @@ import { isAllowedFps, isOnFrame } from './ticks';
 
 const zId = z.string().min(1);
 const zTicks = z.number().int().nonnegative();
-const zPositive = z.number().finite().positive();
 const zCount = z.number().int().positive();
 
-const zTrack = z.object({
+const zTrack = z.strictObject({
   id: zId,
   kind: z.enum(['video', 'audio']),
   locked: z.boolean(),
@@ -20,7 +19,7 @@ const zTrack = z.object({
 export const CLIP_FRAMES_MODES = ['none', 'head', 'headTail', 'filmstrip'] as const;
 export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
 
-const zClip = z.object({
+const zClip = z.strictObject({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
   // How the clip draws; absent, the timeline's defaults.
@@ -30,12 +29,12 @@ const zClip = z.object({
   id: zId,
   linkId: zId.nullable(),
   // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.
-  source: z.object({ in: zTicks, out: zTicks, stream: z.enum(['video', 'audio']), videoName: z.string().min(1) }),
+  source: z.strictObject({ in: zTicks, out: zTicks, stream: z.enum(['video', 'audio']), videoName: z.string().min(1) }),
   start: zTicks,
   trackId: zId,
 });
 
-const zTransition = z.object({
+const zTransition = z.strictObject({
   duration: zTicks,
   fromClipId: zId,
   id: zId,
@@ -44,22 +43,22 @@ const zTransition = z.object({
   type: z.enum(['generate', 'dissolve', 'dip', 'wipe', 'cut']),
 });
 
-const zKeyframe = z.object({
+const zKeyframe = z.strictObject({
   // Ticks from the region's start, so moving a region never rewrites its keyframes.
   at: zTicks,
   id: zId,
-  image: z.object({ imageName: z.string().min(1) }),
+  image: z.strictObject({ imageName: z.string().min(1) }),
   // `sourceAt` is source time; an edge link stores the clip's source `in` (first) or `out` (last) boundary.
   link: z
-    .object({ clipId: zId, edge: z.enum(['first', 'last']).optional(), sourceAt: zTicks, videoName: z.string() })
+    .strictObject({ clipId: zId, edge: z.enum(['first', 'last']).optional(), sourceAt: zTicks, videoName: z.string() })
     .nullable(),
   sourceChanged: z.boolean(),
 });
 
-const zSegment = z.object({
+const zSegment = z.strictObject({
   acceptedCandidateId: zId.nullable(),
   candidates: z.array(
-    z.object({
+    z.strictObject({
       id: zId,
       // Ticks into the video where the take starts: an extension's video holds its source first. Absent, the take
       // starts at the video's first frame.
@@ -78,8 +77,8 @@ const zSegment = z.object({
   outOfDate: z.boolean(),
 });
 
-const zRegion = z.object({
-  attach: z.object({ clipId: zId, edge: z.literal('end') }).nullable(),
+const zRegion = z.strictObject({
+  attach: z.strictObject({ clipId: zId, edge: z.literal('end') }).nullable(),
   duration: z.number().int().positive(),
   // Draws without its title, like a clip's; absent, the title shows.
   hideName: z.literal(true).optional(),
@@ -96,16 +95,20 @@ const zRegion = z.object({
   trackId: zId,
 });
 
-const zSequenceDocument = z.object({
+/** The version this build reads and writes. A newer build that changes the document's shape raises it. */
+const SCHEMA_VERSION = 1;
+
+// Strict: an older build refuses a document with fields it does not know instead of dropping them when it saves.
+const zSequenceDocument = z.strictObject({
   clips: z.array(zClip),
-  // `setById`: the clip or region whose media or model chose the format.
+  // Set by the first video clip or region; null while the sequence holds only sound.
   format: z
-    .object({ fps: z.object({ den: zCount, num: zCount }), height: zPositive, setById: zId, width: zPositive })
+    .strictObject({ fps: z.strictObject({ den: zCount, num: zCount }), height: zCount, width: zCount })
     .nullable(),
   id: zId,
-  inOut: z.object({ end: zTicks, start: zTicks }).nullable(),
+  inOut: z.strictObject({ end: zTicks, start: zTicks }).nullable(),
   regions: z.array(zRegion),
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(SCHEMA_VERSION),
   tracks: z.array(zTrack),
   transitions: z.array(zTransition),
 });
@@ -143,8 +146,8 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
   if (fps && !isAllowedFps(fps)) {
     issues.push(`frame rate ${fps.num}/${fps.den} has no whole-tick frame`);
   }
-  if (!doc.format && (doc.clips.length > 0 || doc.regions.length > 0)) {
-    issues.push('a sequence with clips or regions needs a format');
+  if (!doc.format && (doc.clips.some((clip) => clip.source.stream === 'video') || doc.regions.length > 0)) {
+    issues.push('a sequence with video clips or regions needs a format');
   }
   if (doc.inOut && !doc.format) {
     issues.push('in/out needs a format');
@@ -152,9 +155,16 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
   if (doc.inOut && offGrid(doc.inOut.start, doc.inOut.end)) {
     issues.push('in/out is off the sequence frame grid');
   }
+  // In/out may pass the content's end: removing or trimming the last clip must not invalidate it.
+  if (doc.inOut && doc.inOut.start >= doc.inOut.end) {
+    issues.push('in must precede out');
+  }
   const spans = new Map<string, { id: string; start: number; end: number }[]>();
-  const occupy = (trackId: string, id: string, start: number, end: number) =>
-    spans.set(trackId, [...(spans.get(trackId) ?? []), { end, id, start }]);
+  const occupy = (trackId: string, id: string, start: number, end: number) => {
+    const items = spans.get(trackId) ?? [];
+    items.push({ end, id, start });
+    spans.set(trackId, items);
+  };
 
   claim(doc.id);
   doc.tracks.forEach((track) => claim(track.id));
@@ -176,7 +186,9 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     }
     occupy(clip.trackId, clip.id, clip.start, clipEnd(clip));
     if (clip.linkId !== null) {
-      linkGroups.set(clip.linkId, [...(linkGroups.get(clip.linkId) ?? []), clip]);
+      const group = linkGroups.get(clip.linkId) ?? [];
+      group.push(clip);
+      linkGroups.set(clip.linkId, group);
     }
   }
   for (const [linkId, group] of linkGroups) {
@@ -236,10 +248,16 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     for (const segment of region.segments) {
       claim(segment.id);
       segment.candidates.forEach((candidate) => claim(candidate.id));
+      if (
+        segment.acceptedCandidateId !== null &&
+        !segment.candidates.some((candidate) => candidate.id === segment.acceptedCandidateId)
+      ) {
+        issues.push(`segment ${segment.id} accepts a missing candidate`);
+      }
     }
   }
 
-  const regionIds = new Set(doc.regions.map((region) => region.id));
+  const regionsById = new Map(doc.regions.map((region) => [region.id, region]));
   const clipsById = new Map(doc.clips.map((clip) => [clip.id, clip]));
   const partnerOf = (clip: Clip) =>
     clip.linkId === null ? undefined : linkGroups.get(clip.linkId)?.find((other) => other.id !== clip.id);
@@ -266,18 +284,28 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     }
     froms.add(transition.fromClipId);
     tos.add(transition.toClipId);
+    const region = transition.regionId === null ? undefined : regionsById.get(transition.regionId);
+    if (transition.regionId !== null && !region) {
+      issues.push(`transition ${transition.id} references a missing region`);
+    }
     const [from, to] = [clipsById.get(transition.fromClipId), clipsById.get(transition.toClipId)];
     if (!from || !to) {
       issues.push(`transition ${transition.id} references a missing clip`);
-    } else if (transition.type !== 'generate' && [from, to].some((clip) => transition.duration > clipLength(clip))) {
+      continue;
+    }
+    if (from === to || from.source.stream !== 'video' || to.source.stream !== 'video') {
+      issues.push(`transition ${transition.id} needs two video clips`);
+      continue;
+    }
+    if (transition.type !== 'generate' && [from, to].some((clip) => transition.duration > clipLength(clip))) {
       issues.push(`transition ${transition.id} is longer than a clip it joins`);
-    } else if (isBlending(transition)) {
-      if (
-        from === to ||
-        from.source.stream !== 'video' ||
-        transition.duration <= 0 ||
-        !overlapsBy(from, to, transition.duration)
-      ) {
+    }
+    // Where the later clip sits: flush (cut) or overlapping by the blend, on one track. A generated transition's bridge
+    // region follows the earlier clip; the later clip may move away, and the transition then cannot blend again.
+    if (transition.type === 'cut' && (to.trackId !== from.trackId || to.start !== clipEnd(from))) {
+      issues.push(`transition ${transition.id} needs its clips to touch on one track`);
+    } else if (transition.type !== 'cut' && transition.type !== 'generate') {
+      if (transition.duration <= 0 || !overlapsBy(from, to, transition.duration)) {
         issues.push(`transition ${transition.id} needs its clips to overlap on one video track by its duration`);
       }
       blended.add(`${from.id}|${to.id}`);
@@ -285,9 +313,6 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
       if (fromPartner && toPartner && overlapsBy(fromPartner, toPartner, transition.duration)) {
         blended.add(`${fromPartner.id}|${toPartner.id}`);
       }
-    }
-    if (transition.regionId !== null && !regionIds.has(transition.regionId)) {
-      issues.push(`transition ${transition.id} references a missing region`);
     }
   }
 
@@ -306,15 +331,31 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
   return issues;
 };
 
-export type ParseResult = { ok: true; document: SequenceDocument } | { ok: false; issues: string[] };
+/** `unsupported-version`: written by a newer build; keep it as it is. `invalid`: unreadable at any version. */
+export type ParseResult =
+  | { ok: true; document: SequenceDocument }
+  | { ok: false; reason: 'unsupported-version' | 'invalid'; issues: string[] };
 
 export const parseSequenceDocument = (value: unknown): ParseResult => {
+  const version = (value as { schemaVersion?: unknown } | null)?.schemaVersion;
+  // shortcut: no migrations while 1 is the only version; the first shape change adds them here.
+  if (typeof version === 'number' && version > SCHEMA_VERSION) {
+    return {
+      issues: [`schema version ${version} is newer than ${SCHEMA_VERSION}`],
+      ok: false,
+      reason: 'unsupported-version',
+    };
+  }
   const parsed = zSequenceDocument.safeParse(value);
   if (!parsed.success) {
-    return { issues: parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`), ok: false };
+    return {
+      issues: parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`),
+      ok: false,
+      reason: 'invalid',
+    };
   }
   const issues = validateSequence(parsed.data);
-  return issues.length === 0 ? { document: parsed.data, ok: true } : { issues, ok: false };
+  return issues.length === 0 ? { document: parsed.data, ok: true } : { issues, ok: false, reason: 'invalid' };
 };
 
 // Here, not in a module of its own: the queue routes results at boot, and this module is already loaded then.
