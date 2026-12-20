@@ -13,7 +13,7 @@ import type {
 import type { FrameRate } from './ticks';
 
 import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
-import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
+import { frameTicks as ticksPerFrame, nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
 import { frameTicks } from './timelineGesture';
 
 export type EditError =
@@ -117,7 +117,8 @@ const touchedLockedTrack = (prev: SequenceDocument, next: SequenceDocument): str
 /**
  * Rejects edits to locked tracks, moves attached regions with their clip's end, flags keyframes whose linked frame
  * changed, and validates. Regions attached to one clip move together or are all blocked (left in place, first linked
- * keyframe marked); a region on a locked track blocks its group.
+ * keyframe marked); a region on a locked track blocks its group. A blocked region the edited clip would then overlap
+ * fails the edit as `invalid`: blocking keeps an edit only when the region's old place is still free.
  */
 const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
   const lockedTrackId = touchedLockedTrack(prev, next);
@@ -196,41 +197,57 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
 
 type MediaFormat = { width: number; height: number; fps: number };
 
-const formatFor = (doc: SequenceDocument, setById: string, media: MediaFormat): SequenceDocument['format'] => {
+// Snaps the timeline end, not `out`, so clips that touched still touch; keeps one frame and fades within the length.
+const snapClip = (clip: Clip, fps: FrameRate): Clip => {
+  const start = snapToFrame(clip.start, fps);
+  const sourceIn = snapToFrame(clip.source.in, fps);
+  const length = Math.max(snapToFrame(clipEnd(clip), fps) - start, ticksPerFrame(fps));
+  const fadeIn = clip.fadeIn === undefined ? undefined : Math.min(snapToFrame(clip.fadeIn, fps), length);
+  const fadeOut =
+    clip.fadeOut === undefined ? undefined : Math.min(snapToFrame(clip.fadeOut, fps), length - (fadeIn ?? 0));
+  return { ...clip, fadeIn, fadeOut, source: { ...clip.source, in: sourceIn, out: sourceIn + length }, start };
+};
+
+/**
+ * `doc` with a format: its own, or one from `media` that also snaps the sound clips placed before any picture. Null
+ * when the media's frame rate is not usable.
+ */
+const withFormat = (doc: SequenceDocument, media: MediaFormat): SequenceDocument | null => {
   if (doc.format) {
-    return doc.format;
+    return doc;
   }
   const fps = nearestAllowedFps(media.fps);
-  return fps && { fps, height: media.height, setById, width: media.width };
+  return (
+    fps && {
+      ...doc,
+      clips: doc.clips.map((clip) => snapClip(clip, fps)),
+      format: { fps, height: media.height, width: media.width },
+    }
+  );
 };
 
-const snapOptional = (ticks: number | undefined, fps: FrameRate) =>
-  ticks === undefined ? undefined : snapToFrame(ticks, fps);
-
-/** The first clip or region sets the sequence format from its media; later ones never change it. */
+/**
+ * The first video clip or region sets the sequence format from its media; later ones never change it. A sound clip
+ * needs no format and its `media` is not read; it snaps to the frame grid once there is one.
+ */
 export const addClip = (doc: SequenceDocument, clip: Clip, media: MediaFormat): EditResult => {
-  const format = formatFor(doc, clip.id, media);
-  if (!format) {
+  const base = clip.source.stream === 'video' ? withFormat(doc, media) : doc;
+  if (!base) {
     return invalid(`frame rate ${media.fps} is not usable`);
   }
-  const at = (ticks: number) => snapToFrame(ticks, format.fps);
-  const added = {
-    ...clip,
-    fadeIn: snapOptional(clip.fadeIn, format.fps),
-    fadeOut: snapOptional(clip.fadeOut, format.fps),
-    source: { ...clip.source, in: at(clip.source.in), out: at(clip.source.out) },
-    start: at(clip.start),
-  };
-  return commit(doc, { ...doc, clips: [...doc.clips, added], format });
+  const added = base.format ? snapClip(clip, base.format.fps) : clip;
+  // Against `base`: snapping earlier sound to a new grid is no edit of a locked track.
+  return commit(base, { ...base, clips: [...base.clips, added] });
 };
 
-/** `model` supplies the format when the region is the sequence's first item. */
+/** `model` supplies the format when the region is the sequence's first picture. */
 export const addRegion = (doc: SequenceDocument, region: Region, model: MediaFormat): EditResult => {
-  const format = formatFor(doc, region.id, model);
-  if (!format) {
+  const base = withFormat(doc, model);
+  if (!base?.format) {
     return invalid(`frame rate ${model.fps} is not usable`);
   }
-  const at = (ticks: number) => snapToFrame(ticks, format.fps);
+  const fps = base.format.fps;
+  const at = (ticks: number) => snapToFrame(ticks, fps);
   const added = {
     ...region,
     duration: at(region.duration),
@@ -241,7 +258,7 @@ export const addRegion = (doc: SequenceDocument, region: Region, model: MediaFor
     })),
     start: at(region.start),
   };
-  return commit(doc, { ...doc, format, regions: [...doc.regions, added] });
+  return commit(base, { ...base, regions: [...base.regions, added] });
 };
 
 /** Moves a clip (optionally to another track); its linked partner moves by the same amount on its own track. */
@@ -349,7 +366,10 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
   return commit(doc, { ...doc, clips, regions, transitions });
 };
 
-/** Removes a clip and its linked partner with their transitions; the format resets once the sequence is empty. */
+/**
+ * Removes a clip and its linked partner with their transitions and those transitions' bridge regions. The format and
+ * in/out reset once no video clip or region remains, so the next picture may set another.
+ */
 export const removeClip = (doc: SequenceDocument, clipId: string): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
@@ -374,7 +394,9 @@ export const removeClip = (doc: SequenceDocument, clipId: string): EditResult =>
   return commit(doc, {
     ...doc,
     clips,
-    ...(clips.length === 0 && regions.length === 0 ? { format: null, inOut: null } : {}),
+    ...(regions.length === 0 && clips.every((other) => other.source.stream === 'audio')
+      ? { format: null, inOut: null }
+      : {}),
     regions,
     transitions,
   });
