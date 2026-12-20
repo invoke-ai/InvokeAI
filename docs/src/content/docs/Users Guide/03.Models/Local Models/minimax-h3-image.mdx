@@ -97,4 +97,4 @@ See the [System Requirements](/start-here/system-requirements/) table. Measured 
 
 - A 2048×2048 text-to-image generation takes about 4 s per step once the models are loaded, about 25 s for the 6 steps. The transformer runs partially offloaded, with about 75% resident in VRAM.
 - Editing with two reference images takes about 8 s per step.
-- The transformer (~21 GB) and the text encoder (~27 GB) are both large in RAM. With a RAM cache smaller than about 48 GB, InvokeAI reloads one of them for each generation. That is slower, not an error.
+- The transformer (~21 GB) and the text encoder (~27 GB) are both large in RAM. With a RAM cache smaller than about 48 GB, InvokeAI reloads one of them for each generation. That is slower, not an error, as long as Windows has enough RAM plus page file for each read: see [Windows page file](/configuration/optimization/low-vram-mode/#windows-page-file).

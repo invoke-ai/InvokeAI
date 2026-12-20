@@ -265,17 +265,16 @@ def read_qwen3vl_lm_head_tensors(path: Path) -> dict[str, torch.Tensor]:
     For the Text LLM view of an encoder file, whose language-model load drops the head (`drop_qwen3vl_unloaded_keys`).
     Filtered by key before anything is read, like `read_qwen3vl_visual_tower_tensors`.
     """
-    from safetensors import safe_open
+    from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 
-    from invokeai.backend.quantization.fp8_scaled import safetensors_backend
-
-    tensors: dict[str, torch.Tensor] = {}
-    with safe_open(str(path), framework="pt", device="cpu", backend=safetensors_backend(path)) as handle:
-        for key in handle.keys():
-            suffix = qwen3vl_lm_head_suffix(key)
-            if suffix is not None:
-                tensors[f"lm_head.{suffix}"] = handle.get_tensor(key)
-    return tensors
+    # `component`: the head is a partial selection of a file the language model already maps, and a second mapping
+    # of the same file would charge its commit again while the first is alive.
+    file_keys = load_safetensors_checkpoint(
+        path,
+        select=lambda names: {key: key for key in names if qwen3vl_lm_head_suffix(key) is not None},
+        component=True,
+    )
+    return {f"lm_head.{qwen3vl_lm_head_suffix(key)}": tensor for key, tensor in file_keys.items()}
 
 
 def qwen3vl_lm_head_entries(state_dict: Mapping[Any, Any]) -> dict[str, Any]:

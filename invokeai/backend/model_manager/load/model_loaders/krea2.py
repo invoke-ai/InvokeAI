@@ -1036,6 +1036,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
 
     CONFIG_CLASS = Qwen3VLEncoder_Checkpoint_Config
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
     _encoder_layerwise_storage = True

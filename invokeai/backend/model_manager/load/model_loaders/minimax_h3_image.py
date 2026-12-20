@@ -143,6 +143,8 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
     (``Int8ConvrotLinear`` dequantizes and derotates per forward call).
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
+
     def _load_model(
         self,
         config: AnyModelConfig,

@@ -453,19 +453,50 @@ VAE पूरी इमेज को एक साथ देखता है, �
 | जनरेशन बहुत धीमी है और Task Manager shared GPU memory को इस्तेमाल में दिखाता है (Windows) | Discrete NVIDIA GPU पर sysmem fallback बंद करें। AMD पर GPU इस्तेमाल करने वाले दूसरे programs बंद करें और AMD के नोट्स देखें। दोनों के लिए [Platform नोट्स](#platform-notes) पढ़ें। |
 | मान लीजिए, SDXL और FLUX.1 के बीच स्विच करने में हर बार कुछ seconds लगते हैं | अगर दोनों VRAM में एक साथ समा जाते हैं, तो `offload_on_architecture_switch: false`। |
 | RAM उपयोग लगातार ऊँचा है | `keep_ram_copy_of_weights: false`, या कम `max_cache_ram_gb`। |
-| Windows पर Invoke error code `3221225477` के साथ बंद हो जाता है, या `eventvwr.msc` में `0xc0000005` के साथ crash होता है | Windows पेज फ़ाइल खत्म हो गई: नीचे देखें। |
+| Windows पर Invoke error code `3221225477` के साथ बंद हो जाता है, `eventvwr.msc` में `0xc0000005` के साथ crash होता है, या "Windows cannot provide enough virtual memory to read …" के साथ रुक जाता है | Windows की committed memory (RAM और पेज फ़ाइल) खत्म हो गई: नीचे देखें। |
 
 ### Windows पेज फ़ाइल
 
-Invoke को बहुत ज़्यादा virtual memory (जिसे committed memory भी कहते हैं) चाहिए। Windows पर यह पेज फ़ाइल की size
-limit तक पहुँच सकती है, और Invoke crash हो जाता है; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) में technical details हैं।
-Crash आमतौर पर Windows error code `3221225477` के साथ आता है, या बिना किसी error के और `eventvwr.msc` में error `0xc0000005` (वही
-code hex में) के साथ।
+Invoke को बहुत ज़्यादा virtual memory (जिसे committed memory भी कहते हैं: RAM और पेज फ़ाइल मिलाकर) चाहिए। Windows पर यह commit
+limit तक पहुँच सकती है; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) में technical details हैं।
 
-- सुनिश्चित करें कि disk पर पेज फ़ाइल के बढ़ने के लिए जगह है। Invoke चलते समय disk usage पर नज़र रखें: अगर crash से पहले यह लगभग 100%
+दो चीज़ें इसे उम्मीद से तेज़ी से खर्च करती हैं:
+
+- Invoke ज़्यादातर बड़े single-file models (एक `.safetensors` फ़ाइल) को file mapping के ज़रिए पढ़ता है। पढ़ते समय Windows थोड़ी देर के लिए फ़ाइल के आकार का लगभग दोगुना
+  committed memory में गिनता है, और बाद में लगभग फ़ाइल के आकार जितना। 25.3 GiB के MiniMax H3 text encoder को पढ़ते समय यह करीब 52 GiB तक पहुँचा।
+- Windows पर PyTorch जो VRAM रखता है, वह भी committed memory में गिना जाता है।
+
+Crash से बचने के लिए Invoke Windows पर ऐसे read से पहले जाँचता है कि Windows पढ़ने के लिए ज़रूरी memory commit कर सकता है या नहीं। अगर नहीं कर सकता, तो Invoke वह GPU memory छोड़ता है जिसे PyTorch cache में रखता है और
+idle cached models को unload करता है, उन idle models को भी जो किसी दूसरी GPU के लिए cached हैं, फिर जो संभव हो उसे एक बार और खाली करता है। Locked या उपयोग में चल रहे models कभी unload नहीं होते। इतने पर भी कम पड़े, तभी
+generation इस error के साथ रुकती है (मूल अंग्रेज़ी पाठ):
+
+```text
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+```
+
+"and only about M GiB is available" वाला हिस्सा तभी आता है जब Windows पढ़ने की ज़रूरत से कम memory बताता है। UI संदेश को `Loading model '<name>' failed:` उपसर्ग के साथ दिखाती है। Integrated GPUs
+(जैसे RTX Spark) पर इसके बजाय एक पुरानी host-memory जाँच ऐसे loads को अस्वीकार करती है, "Insufficient host memory for a mapped safetensors load …" के साथ।
+
+यह जाँच उन बड़े single-file models को कवर करती है जिन्हें Invoke खुद पढ़ता है, जैसे FLUX, Qwen-Image, Krea-2, MiniMax-H3 और LTX-2, और उनके text encoders। यह SD 1.5 और SDXL के single-file checkpoints को कवर नहीं करती, जिन्हें
+diffusers पढ़ता है, न ही SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs या folders के रूप में रखे ज़्यादातर models को। कवर किए गए reads में भी, Invoke के पढ़ते समय कोई दूसरा program, या किसी दूसरी GPU पर चल रही generation, memory ले सकती है। तब committed memory फिर भी खत्म हो सकती है, और process
+Windows error code `3221225477` के साथ, या बिना किसी error के और `eventvwr.msc` में error `0xc0000005` (वही code hex में) के साथ बंद हो जाता है।
+
+एक आम पैटर्न: पहली generation चलती है, और बाद वाली तब fail या crash होती है जब किसी बड़े component को दोबारा पढ़ना पड़ता है, जैसे prompt बदलने के बाद। RAM cache उसे रखने के लिए बहुत
+छोटा था, इसलिए Invoke उसे फिर से पढ़ता है। 16 GB GPU पर डिफ़ॉल्ट RAM cache अधिकतम लगभग 13 GB होता है, जो MiniMax-H3-Image के 27 GB text encoder और 21 GB transformer से छोटा है, इसलिए हर नए prompt पर दोनों
+फिर से पढ़े जाते हैं। 2048×2048 पर, 16 GB तक सीमित RTX 4090 पर (ताकि वह 16 GB कार्ड जैसा व्यवहार करे) MiniMax-H3-Image int8 के साथ Invoke की committed memory पहली generation में करीब 54 GiB और बाद वाली generations में करीब 62 GiB तक पहुँची।
+
+मोटा नियम: RAM और पेज फ़ाइल मिलाकर Invoke के peak और चल रही बाकी सब चीज़ों को कवर करना चाहिए। Invoke का peak लगभग उसकी पढ़ी सबसे बड़ी single model फ़ाइल का दोगुना है, साथ में RAM में रखे models
+और उपयोग में आ रहा VRAM।
+
+- सुनिश्चित करें कि उस drive पर, जिसमें पेज फ़ाइल है, उसके बढ़ने के लिए खाली जगह है। Invoke चलते समय disk usage पर नज़र रखें: अगर crash से पहले यह लगभग 100%
   तक चढ़ जाता है, तो बहुत संभव है कि यही कारण है। Disk space खाली करें।
-- पेज फ़ाइल को **System managed** (डिफ़ॉल्ट) पर रखें ताकि Windows ज़रूरत के अनुसार इसे बढ़ा सके।
-  RTX Spark पर बड़े CUDA allocations फिर भी commit limit तक पहुँच सकते हैं।
+- **System managed** पेज फ़ाइल (डिफ़ॉल्ट) तब तक ठीक है जब तक drive पर जगह है: committed memory बढ़ने पर Windows उसे बढ़ाता है, लेकिन हो सकता है कि एक बड़े read के लिए समय पर न बढ़ा पाए।
+  RTX Spark पर बड़े CUDA allocations फिर भी commit limit तक पहुँच सकते हैं; नीचे का नोट देखें।
+- अगर error या crash फिर भी हो, तो custom size सेट करें: System Properties > Advanced > Performance Settings > Advanced > Virtual memory > Change।
+  "Automatically manage paging file size for all drives" का निशान हटाएँ, drive चुनें और Custom size चुनें। Invoke शुरू करने से पहले देखें कि पहले से कितनी memory committed है:
+  Task Manager > Performance > Memory > "Committed"। Initial size को कम से कम Invoke के peak और उस मान के जोड़ में से आपकी RAM घटाकर रखें, और maximum को कम से कम initial size जितना
+  (बड़ा maximum उसे और बढ़ने देता है)। उदाहरण: 16 GB कार्ड पर MiniMax-H3-Image का peak लगभग 62 GiB है। 64 GB RAM और पहले से committed 15 GB के साथ यह लगभग 13 GB बनता है, इसलिए उदारता से ऊपर गोल करें,
+  जैसे 32 GB initial। Initial size सेट होने पर Windows को read के बीच में पेज फ़ाइल बढ़ानी नहीं पड़ती। Set, फिर OK पर क्लिक करें, और Windows को restart करें।
 
 :::note[ARM64 पर Windows (RTX Spark)]
 Spark के GPU का memory बजट खत्म होने से पहले ही Windows अपनी commit limit तक पहुँच सकता है।

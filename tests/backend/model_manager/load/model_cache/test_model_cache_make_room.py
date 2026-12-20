@@ -65,6 +65,7 @@ def mapped_load(monkeypatch, tmp_path):
     loader = object.__new__(LTX2Gemma4EncoderModel)
     config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(path=str(tmp_path), weight_file="te.safetensors")
     monkeypatch.setattr(loader, "get_size_fs", lambda *_: 12 * GB)
+    monkeypatch.setattr(loader, "_decision", lambda *_: SimpleNamespace(layerwise_storage=False))
 
     def estimate(include_host):
         return loader._get_load_size_estimates(config, tmp_path, SubModelType.TextEncoder, include_host=include_host)

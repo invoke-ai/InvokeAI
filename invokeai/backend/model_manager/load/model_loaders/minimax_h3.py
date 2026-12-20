@@ -251,6 +251,8 @@ class MiniMaxH3CheckpointModel(ModelLoader):
     stack included, loads at the dtype stored in the file.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "mmap"}
+
     def _load_model(
         self,
         config: AnyModelConfig,

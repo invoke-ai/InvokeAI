@@ -361,6 +361,7 @@ class MossImageCheckpointModel(_MossImageTransformerLoading):
     """
 
     _default_submodel_type = SubModelType.Transformer
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:

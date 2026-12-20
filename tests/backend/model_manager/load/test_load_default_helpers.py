@@ -167,6 +167,11 @@ class TestGetSizeFs:
     real model read lands on top of whatever was already resident.
     """
 
+    @pytest.fixture(autouse=True)
+    def _not_windows(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # These sizes are the integer peaks. Windows adds a mapped-read demand, tested below.
+        monkeypatch.setattr(memory_manager.MappedSafetensors, "applies", staticmethod(lambda: False))
+
     def _loader(self):
         from invokeai.backend.model_manager.load.load_default import ModelLoader
 
@@ -359,6 +364,36 @@ class TestGetSizeFs:
             selected_source_bytes,
             selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize,
         )
+
+    @pytest.mark.parametrize("include_host", [False, True])
+    def test_flux_on_windows_reports_the_whole_file_mapping_with_or_without_host_admission(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, include_host: bool
+    ) -> None:
+        monkeypatch.setattr(memory_manager.MappedSafetensors, "applies", staticmethod(lambda: True))
+        loader = self._flux_loader()
+        monkeypatch.setattr(loader, "_decision", lambda *_: SimpleNamespace(layerwise_storage=False))
+        marker = "model.diffusion_model.double_blocks.0.img_attn.norm.key_norm.scale"
+        bundle = tmp_path / "flux-bundle.safetensors"
+        save_file({marker: torch.zeros(4), "text_encoders.clip.weight": torch.zeros(4096)}, bundle)
+        plain = tmp_path / "flux.safetensors"
+        save_file({"img_in.weight": torch.zeros(32)}, plain)
+        config = Main_Checkpoint_FLUX_Config.model_construct(
+            path=str(plain), variant=FluxVariantType.Dev, repo_variant=None
+        )
+
+        # A plain file: two mappings of it, built from the file's own size (below 1 GiB).
+        size, demand = loader._get_load_size_estimates(
+            config, plain, SubModelType.Transformer, include_host=include_host
+        )
+        assert (size, demand) == (plain.stat().st_size, memory_manager.MappedSafetensors(plain.stat().st_size, size))
+        # A bundle: the whole file is mapped. Construction is the larger of the converted scales (none) and
+        # min(1 GiB, file) = the file here.
+        size, demand = loader._get_load_size_estimates(
+            config, bundle, SubModelType.Transformer, include_host=include_host
+        )
+        assert size == 4 * torch.float32.itemsize
+        expected_construction = bundle.stat().st_size
+        assert demand == memory_manager.MappedSafetensors(bundle.stat().st_size, expected_construction)
 
     def test_flux_bundle_sizes_cache_and_host_peak_from_one_header(self, tmp_path: Path, monkeypatch) -> None:
         from invokeai.backend.model_manager.load.model_loaders import flux

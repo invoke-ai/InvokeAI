@@ -6,7 +6,7 @@ import time
 import weakref
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import chain
 from typing import TYPE_CHECKING, Callable, Collection, Iterable, Iterator, Optional
 
@@ -118,21 +118,31 @@ class MappedSafetensors:
 
     file_bytes: int
     construction_bytes: int
+    # Only names the file in a refusal; two loads of equal size are the same demand.
+    file_name: str = field(default="", compare=False)
 
     @staticmethod
     def applies() -> bool:
         return sys.platform == "win32"
 
     @classmethod
-    def for_load(cls, file_bytes: int, *, layerwise_storage: bool) -> "MappedSafetensors":
+    def for_load(cls, file_bytes: int, *, layerwise_storage: bool, file_name: str = "") -> "MappedSafetensors":
         # Windows N1X, LTX-2.5: up to 518 MiB private overhead and 101 MiB working-set growth before install.
         # Layerwise storage can materialize dense weights outside the install reservation.
-        return cls(file_bytes, file_bytes if layerwise_storage else min(GB, file_bytes))
+        return cls(file_bytes, file_bytes if layerwise_storage else min(GB, file_bytes), file_name)
 
     @property
     def windows_commit_bytes(self) -> int:
         # safe_open temporarily holds two mappings on Windows (safetensors 0.8.0).
         return 2 * self.file_bytes + self.construction_bytes
+
+    @property
+    def windows_read_peak_bytes(self) -> int:
+        # The doubled mapping exists only while safe_open runs. Construction follows against one mapping and is
+        # admitted separately by the loader's install(reserve=...), where a shortfall is an ordinary MemoryError.
+        # That holds for layerwise storage too: once safe_open closes, one mapping (F) plus at most F of dense
+        # weights stay below the 2F + min(GB, F) charged while it is open.
+        return 2 * self.file_bytes + min(GB, self.file_bytes)
 
     def windows_headroom(self) -> int:
         """Express physical and commit limits in commit bytes for the same eviction shortfall."""
@@ -834,13 +844,21 @@ class MemoryManager:
             self._cache._sync_current_stats()
         return CacheClearResult(models_cleared, bytes_freed, vram_release_refused=refused)
 
-    def evict_unlocked(self, is_satisfied: Callable[[], bool] | None, reason: str) -> tuple[int, int]:
-        """Drop idle LRU entries under the cache lock. Only peer and budget sweeps honor unclaimed put() grace."""
+    def evict_unlocked(
+        self, is_satisfied: Callable[[], bool] | None, reason: str, *, honor_first_use_grace: bool = True
+    ) -> tuple[int, int]:
+        """Drop idle LRU entries under the cache lock. Peer and budget sweeps honor unclaimed put() grace.
+
+        A synchronous sweep passes `honor_first_use_grace=False`, like `make_room`: the grace's releaser is the
+        loader's own progress, so an orphaned grace must stay reachable.
+        """
         cache = self._cache
         models_cleared = bytes_freed = pos = 0
         while pos < len(cache._cache_stack) and (is_satisfied is None or not is_satisfied()):
             entry = cache._cached_models[cache._cache_stack[pos]]
-            if not self._is_evictable_by_make_room(entry) or (is_satisfied is not None and entry.awaiting_first_use):
+            if not self._is_evictable_by_make_room(entry) or (
+                is_satisfied is not None and honor_first_use_grace and entry.awaiting_first_use
+            ):
                 pos += 1
                 continue
             cache._logger.debug(
@@ -910,7 +928,9 @@ class MemoryManager:
         peak = cache_bytes if host_bytes_needed is None else host_bytes_needed
         result = self._cache.make_room(cache_bytes, host_bytes_needed=peak)
         if isinstance(peak, MappedSafetensors):
-            if peak.applies() and not result.ram_headroom_satisfied:
+            if peak.applies() and not self.host_admission_applies():
+                self._ensure_windows_commit(peak)
+            elif peak.applies() and not result.ram_headroom_satisfied:
                 raise MemoryError(
                     f"Insufficient host memory for a mapped safetensors load requiring "
                     f"{peak.construction_bytes / MB:.2f} MiB physical RAM and "
@@ -919,6 +939,60 @@ class MemoryManager:
                 )
             peak = peak.file_bytes
         require_ram_headroom(result, peak)
+
+    def _ensure_windows_commit(self, demand: MappedSafetensors) -> None:
+        """Make Windows able to commit a mapped read's peak, or refuse before the read can crash the process.
+
+        Reading through a mapping charges up to twice the file to commit. When commit is short, the read dies with an
+        access violation instead of an error. The allocator's cached VRAM (charged to commit one for one under WDDM)
+        and idle cached models, this cache's first and then its peers', are given back until a probe of the demand
+        succeeds. Commit is per process, so a peer device's cache counts.
+        """
+        cache = self._cache
+        need = demand.windows_read_peak_bytes
+        peers = cache._ram_budget.peer_caches(exclude=cache) if cache._ram_budget is not None else []
+        released_at: int | None = None
+
+        def can_commit() -> bool:
+            return devices.windows_can_commit(need) is not False
+
+        def committable() -> bool:
+            # Releasing the allocator is global and can stall a busy peer, so only repeat it after an eviction.
+            nonlocal released_at
+            if can_commit():
+                return True
+            entries = len(cache._cached_models) + sum(len(peer._cached_models) for peer in peers)
+            if entries == released_at:
+                return False
+            released_at = entries
+            TorchDevice.empty_cache()
+            return can_commit()
+
+        if committable():
+            return
+        reason = "to make Windows commit available for a mapped read"
+        if cache.evict_unlocked_until(committable, reason):
+            # Its garbage collection can free allocator blocks without changing the entry count.
+            released_at = None
+        for peer in peers:
+            if committable():
+                return
+            peer._evict_unlocked_for_peer(committable)
+        # A peer sweep does not collect garbage, so collect and release once more. The release is never forced: it is
+        # process-global, so a forced trim would free a busy peer's cached blocks, the probe would pass on that
+        # commit, and the peer would take it back during the read.
+        self.reclaim_unused_memory()
+        if can_commit():
+            return
+        free = devices._windows_commit_available()
+        # The probe also sees job and per-process limits, so the system-wide reading can exceed the need.
+        available = f", and only about {free / GB:.1f} GiB is available" if free is not None and free < need else ""
+        raise MemoryError(
+            f"Windows cannot provide enough virtual memory to read '{demand.file_name or 'the model file'}': "
+            f"reading it needs about {need / GB:.1f} GiB of committed memory (RAM plus page file){available}. "
+            "Close other programs or enlarge the Windows page file: "
+            "https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file"
+        )
 
     def uncached_construction(
         self, *, estimated_bytes: int, description: str, warn: Callable[[str], None]
