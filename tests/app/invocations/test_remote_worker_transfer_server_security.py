@@ -10,6 +10,8 @@ import pytest
 
 from invokeai.app.invocations.remote_worker import diffusers_transfer, model_transfer
 
+pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
+
 
 @pytest.fixture(params=[False, True], ids=["file", "directory"])
 def transfer(tmp_path, request):
@@ -200,13 +202,3 @@ def test_identity_uses_platform_stable_timestamp(monkeypatch, platform):
     for field in fields:
         changed = model_transfer._identity(SimpleNamespace(**(metadata | {field: metadata[field] + 1})))
         assert changed != expected
-
-
-@pytest.fixture(autouse=True)
-def _enable_remote_worker_sender_for_existing_tests(monkeypatch):
-    from invokeai.app.services.config import config_default
-
-    config = config_default.DefaultInvokeAIAppConfig(
-        remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
-    )
-    monkeypatch.setattr(config_default, "get_config", lambda: config)

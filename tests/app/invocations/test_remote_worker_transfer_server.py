@@ -4,6 +4,8 @@ import pytest
 
 from invokeai.app.invocations.remote_worker import diffusers_transfer, model_transfer
 
+pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
+
 
 @pytest.mark.parametrize("directory", [False, True])
 def test_transfer_host_resolution_failure_does_not_start_http_server(monkeypatch, tmp_path, directory):
@@ -25,13 +27,3 @@ def test_transfer_host_resolution_failure_does_not_start_http_server(monkeypatch
         pytest.fail("Transfer entered despite failed host resolution")
 
     http_server.assert_not_called()
-
-
-@pytest.fixture(autouse=True)
-def _enable_remote_worker_sender_for_existing_tests(monkeypatch):
-    from invokeai.app.services.config import config_default
-
-    config = config_default.DefaultInvokeAIAppConfig(
-        remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
-    )
-    monkeypatch.setattr(config_default, "get_config", lambda: config)

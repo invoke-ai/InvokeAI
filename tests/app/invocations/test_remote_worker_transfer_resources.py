@@ -11,14 +11,6 @@ import pytest
 from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
 
 
-@pytest.fixture
-def registry(monkeypatch):
-    monkeypatch.setattr(receiver, "_JOBS", {})
-    monkeypatch.setattr(receiver, "_ACTIVE_HASHES", {})
-    monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {})
-    monkeypatch.setattr(receiver, "_NEXT_JOB_ID", 0)
-
-
 def manifest(paths):
     return {
         "kind": "directory",
@@ -52,7 +44,7 @@ def test_manifest_allows_independent_paths_and_shared_directories():
     assert validated[4] == len(paths)
 
 
-def test_oversized_response_never_writes_beyond_declared_size(tmp_path, registry, monkeypatch):
+def test_oversized_response_never_writes_beyond_declared_size(tmp_path, remote_receiver_job_registry, monkeypatch):
     receiver._JOBS[1] = {"bytes": 0}
     receiver._CANCEL_EVENTS[1] = threading.Event()
     monkeypatch.setattr(receiver.time, "sleep", lambda *_: None)
@@ -76,7 +68,7 @@ def test_oversized_response_never_writes_beyond_declared_size(tmp_path, registry
 
 
 @pytest.mark.parametrize("failure", ["constructor", "start"])
-def test_failed_thread_start_releases_reservation(registry, monkeypatch, failure, tmp_path):
+def test_failed_thread_start_releases_reservation(remote_receiver_job_registry, monkeypatch, failure, tmp_path):
     monkeypatch.setattr(receiver, "_transfer_destination", Mock())
     factory = Mock()
     monkeypatch.setattr(receiver.threading, "Thread", factory)

@@ -11,18 +11,14 @@ import pytest
 from invokeai.app.invocations.remote_worker import model_transfer_state as transfer_state
 from invokeai.app.invocations.remote_worker import remote_nodes as nodes
 
-
-@pytest.fixture
-def transfer_registry(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transfer_state, "_TRANSFER_TASKS", {})
-    monkeypatch.setattr(transfer_state, "_TRANSFER_SEQUENCE", 0)
+pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
 
 
 def _queue(item_id: int) -> SimpleNamespace:
     return SimpleNamespace(item_id=item_id, user_id="alice", origin=f"webv2:queue-{item_id}")
 
 
-def test_transfer_lock_is_shared_only_by_worker_and_hash(transfer_registry: None) -> None:
+def test_transfer_lock_is_shared_only_by_worker_and_hash(remote_sender_transfer_registry: None) -> None:
     first_id, first = transfer_state.register_model_transfer("http://worker-a", "hash-a")
     second_id, second = transfer_state.register_model_transfer("http://worker-a", "hash-a")
     other_worker_id, other_worker = transfer_state.register_model_transfer("http://worker-b", "hash-a")
@@ -37,7 +33,7 @@ def test_transfer_lock_is_shared_only_by_worker_and_hash(transfer_registry: None
 
 
 def test_simultaneous_invokes_install_missing_model_once(
-    transfer_registry: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    remote_sender_transfer_registry: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     path = tmp_path / "model.gguf"
     path.write_bytes(b"model")
@@ -132,13 +128,3 @@ def test_simultaneous_invokes_install_missing_model_once(
 
     assert worker.install_count == 1
     assert transfer_state._TRANSFER_TASKS == {}
-
-
-@pytest.fixture(autouse=True)
-def _enable_automatic_transfer_for_existing_outbound_tests(monkeypatch):
-    from invokeai.app.services.config import config_default
-
-    config = config_default.DefaultInvokeAIAppConfig(
-        remote_workers_enabled=True, remote_worker_auto_transfer_enabled=True
-    )
-    monkeypatch.setattr(config_default, "get_config", lambda: config)

@@ -11,14 +11,10 @@ from invokeai.app.invocations.remote_worker import model_transfer_state as trans
 from invokeai.app.invocations.remote_worker import remote_nodes as nodes
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
-
-@pytest.fixture
-def transfer_registry(monkeypatch):
-    monkeypatch.setattr(transfer_state, "_TRANSFER_TASKS", {})
-    monkeypatch.setattr(transfer_state, "_TRANSFER_SEQUENCE", 0)
+pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
 
 
-def test_other_generation_keeps_shared_directory_alive(transfer_registry):
+def test_other_generation_keeps_shared_directory_alive(remote_sender_transfer_registry):
     first_id, first = transfer_state.register_model_transfer("http://worker", "hash")
     second_id, second = transfer_state.register_model_transfer("http://worker", "hash")
     first.cancel_requested.set()
@@ -29,7 +25,7 @@ def test_other_generation_keeps_shared_directory_alive(transfer_registry):
     transfer_state.unregister_model_transfer(second_id)
 
 
-def test_other_generation_keeps_shared_preparation_alive(transfer_registry):
+def test_other_generation_keeps_shared_preparation_alive(remote_sender_transfer_registry):
     first_id, first = transfer_state.register_model_transfer("http://worker", "hash")
     second_id, second = transfer_state.register_model_transfer("http://worker", "hash")
     first.cancel_requested.set()
@@ -45,7 +41,9 @@ def test_other_generation_keeps_shared_preparation_alive(transfer_registry):
 
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("deleted", [False, True])
-def test_native_queue_cancellation_stops_worker_install(transfer_registry, monkeypatch, tmp_path, directory, deleted):
+def test_native_queue_cancellation_stops_worker_install(
+    remote_sender_transfer_registry, monkeypatch, tmp_path, directory, deleted
+):
     source = tmp_path / ("directory_model" if directory else "model.safetensors")
     if directory:
         source.mkdir()
@@ -147,7 +145,7 @@ def test_native_queue_cancellation_stops_worker_install(transfer_registry, monke
 
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("stage", ["enqueue", "poll"])
-def test_transfer_failure_redacts_token(transfer_registry, monkeypatch, tmp_path, directory, stage):
+def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeypatch, tmp_path, directory, stage):
     source = tmp_path / "model"
     if directory:
         source.mkdir()
@@ -325,13 +323,3 @@ def test_receiver_refuses_to_reuse_cancelling_install(monkeypatch):
                 )
             ),
         )
-
-
-@pytest.fixture(autouse=True)
-def _enable_automatic_transfer_for_existing_outbound_tests(monkeypatch):
-    from invokeai.app.services.config import config_default
-
-    config = config_default.DefaultInvokeAIAppConfig(
-        remote_workers_enabled=True, remote_worker_auto_transfer_enabled=True
-    )
-    monkeypatch.setattr(config_default, "get_config", lambda: config)

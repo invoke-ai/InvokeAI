@@ -24,13 +24,7 @@ from invokeai.app.invocations.remote_worker.remote_client import (
     RemoteModelUnavailableError,
 )
 
-
-@pytest.fixture
-def registry(monkeypatch):
-    monkeypatch.setattr(receiver, "_JOBS", {})
-    monkeypatch.setattr(receiver, "_ACTIVE_HASHES", {})
-    monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {})
-    monkeypatch.setattr(receiver, "_NEXT_JOB_ID", 0)
+pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
 
 
 def config(tmp_path):
@@ -49,7 +43,9 @@ def config(tmp_path):
     "kind, corrupt, mismatch",
     [("file", False, False), ("directory", False, False), ("file", True, False), ("file", False, True)],
 )
-def test_guarded_receiver_installs_correct_path(tmp_path, registry, kind, corrupt, mismatch, monkeypatch):
+def test_guarded_receiver_installs_correct_path(
+    tmp_path, remote_receiver_job_registry, kind, corrupt, mismatch, monkeypatch
+):
     source = tmp_path / "source"
     source.mkdir()
     file = source / "model.safetensors"
@@ -126,7 +122,9 @@ def test_single_file_hashing_can_cancel(tmp_path):
 
 
 @pytest.mark.parametrize("paths", [[], ["a.gguf", "b.gguf"], ["nested/a.gguf"], ["CON.gguf"], ["bad?.gguf"]])
-def test_invalid_single_file_manifest_rejected_before_thread(tmp_path, registry, monkeypatch, paths):
+def test_invalid_single_file_manifest_rejected_before_thread(
+    tmp_path, remote_receiver_job_registry, monkeypatch, paths
+):
     thread = Mock()
     monkeypatch.setattr(receiver.threading, "Thread", thread)
     manifest = {
@@ -142,7 +140,7 @@ def test_invalid_single_file_manifest_rejected_before_thread(tmp_path, registry,
     assert not receiver._JOBS
 
 
-def test_single_file_submission_passes_kind_to_shared_job(tmp_path, registry, monkeypatch):
+def test_single_file_submission_passes_kind_to_shared_job(tmp_path, remote_receiver_job_registry, monkeypatch):
     thread = Mock()
     monkeypatch.setattr(receiver.threading, "Thread", thread)
     manifest = {
@@ -181,16 +179,6 @@ def test_client_uses_secured_submission_and_existing_job_endpoints(monkeypatch):
     with pytest.raises(RemoteInvokeError, match="HTTP 404"):
         client.install_model_transfer(manifest)
     request_json.assert_called_once_with("POST", "/api/v1/remote_workers/models/transfer", payload=manifest)
-
-
-@pytest.fixture(autouse=True)
-def _enable_remote_worker_sender_for_existing_tests(monkeypatch):
-    from invokeai.app.services.config import config_default
-
-    config = config_default.DefaultInvokeAIAppConfig(
-        remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
-    )
-    monkeypatch.setattr(config_default, "get_config", lambda: config)
 
 
 @pytest.mark.parametrize(

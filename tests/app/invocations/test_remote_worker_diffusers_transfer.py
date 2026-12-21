@@ -17,6 +17,8 @@ from invokeai.app.invocations.remote_worker.diffusers_transfer import (
 )
 from invokeai.app.invocations.remote_worker.model_transfer import ModelTransferError
 
+pytestmark = pytest.mark.usefixtures("remote_transfer_enabled")
+
 
 def test_rejects_unsafe_relative_paths() -> None:
     for path in (
@@ -237,13 +239,3 @@ def test_directory_download_does_not_follow_redirects(tmp_path, monkeypatch):
     )
     response.read.assert_not_called()
     assert not destination.exists()
-
-
-@pytest.fixture(autouse=True)
-def _enable_remote_worker_sender_for_existing_tests(monkeypatch):
-    from invokeai.app.services.config import config_default
-
-    config = config_default.DefaultInvokeAIAppConfig(
-        remote_worker_auto_transfer_enabled=True, remote_workers_enabled=True
-    )
-    monkeypatch.setattr(config_default, "get_config", lambda: config)

@@ -15,6 +15,35 @@ from invokeai.app.invocations.remote_worker.remote_client import (
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 
+def _single_item_transition(item):
+    """Simulate a guarded transition for a single queue item."""
+
+    def transition(item_id, status, expected, **kwargs):
+        assert item_id == item.item_id
+        if item.status not in expected:
+            return None
+        item.status = status
+        return item
+
+    return transition
+
+
+def _pool_settings(*, mode, workers, auto_transfer_missing_models):
+    """Common settings for queue cleanup scenarios."""
+    return worker_pool.PoolSettings(
+        mode=mode,
+        workers=workers,
+        result_destination="gallery",
+        local_gallery_board_id="",
+        keep_remote_copies=False,
+        auto_transfer_missing_models=auto_transfer_missing_models,
+        model_transfer_host="",
+        model_transfer_timeout_seconds=7200,
+        poll_interval_seconds=0.25,
+        timeout_seconds=60,
+    )
+
+
 def test_delete_queue_item_uses_authenticated_transport_and_empty_response():
     client = object.__new__(RemoteInvokeClient)
     client._request = Mock(return_value=b"")
@@ -72,17 +101,10 @@ def pool_environment(monkeypatch, tmp_path):
         ),
         logger=SimpleNamespace(info=Mock(), warning=Mock(), error=Mock(), debug=Mock()),
     )
-    settings = worker_pool.PoolSettings(
+    settings = _pool_settings(
         mode="Distributed",
         workers=(),
-        result_destination="gallery",
-        local_gallery_board_id="",
-        keep_remote_copies=False,
         auto_transfer_missing_models=False,
-        model_transfer_host="",
-        model_transfer_timeout_seconds=7200,
-        poll_interval_seconds=0.25,
-        timeout_seconds=60,
     )
     worker = worker_pool.WorkerSpec(url="http://worker.test", name="Remote 2", slot=2)
     local_status = ["in_progress"]
@@ -427,19 +449,10 @@ def test_cleanup_remote_inputs_deletes_each_transferred_input_once(pool_environm
 
 
 def test_cleanup_remote_inputs_preserves_inputs_when_keep_copies_enabled(pool_environment):
+    from dataclasses import replace
+
     env = pool_environment
-    env.settings = worker_pool.PoolSettings(
-        mode=env.settings.mode,
-        workers=env.settings.workers,
-        result_destination=env.settings.result_destination,
-        local_gallery_board_id=env.settings.local_gallery_board_id,
-        keep_remote_copies=True,
-        auto_transfer_missing_models=env.settings.auto_transfer_missing_models,
-        model_transfer_host=env.settings.model_transfer_host,
-        model_transfer_timeout_seconds=env.settings.model_transfer_timeout_seconds,
-        poll_interval_seconds=env.settings.poll_interval_seconds,
-        timeout_seconds=env.settings.timeout_seconds,
-    )
+    env.settings = replace(env.settings, keep_remote_copies=True)
 
     worker_pool._cleanup_remote_inputs(
         env.client,
@@ -1111,17 +1124,10 @@ def test_dispatch_missing_model_respects_admin_transfer_permission(monkeypatch, 
         )
     )
     item = SimpleNamespace(item_id=1, user_id="user-1")
-    settings = worker_pool.PoolSettings(
+    settings = _pool_settings(
         mode="Remote Only",
         workers=(worker,),
-        result_destination="gallery",
-        local_gallery_board_id="",
-        keep_remote_copies=False,
         auto_transfer_missing_models=True,
-        model_transfer_host="",
-        model_transfer_timeout_seconds=7200,
-        poll_interval_seconds=0.25,
-        timeout_seconds=60,
     )
     monkeypatch.setattr(worker_pool, "_build_context", lambda *_: SimpleNamespace(_services=services))
     monkeypatch.setattr(worker_pool, "_build_remote_graph", lambda *_: (graph, ""))
@@ -1153,17 +1159,10 @@ def test_unresolved_enqueue_preserves_inputs_and_prevents_fallback(monkeypatch, 
     worker = worker_pool.WorkerSpec(url="http://worker.test", name="Remote 1", slot=1)
     alternative = worker_pool.WorkerSpec(url="http://other-worker.test", name="Remote 2", slot=2)
 
-    settings = worker_pool.PoolSettings(
+    settings = _pool_settings(
         mode=mode,
         workers=(worker, alternative),
-        result_destination="gallery",
-        local_gallery_board_id="",
-        keep_remote_copies=False,
         auto_transfer_missing_models=False,
-        model_transfer_host="",
-        model_transfer_timeout_seconds=7200,
-        poll_interval_seconds=0.25,
-        timeout_seconds=60,
     )
 
     item = SimpleNamespace(
@@ -1173,12 +1172,7 @@ def test_unresolved_enqueue_preserves_inputs_and_prevents_fallback(monkeypatch, 
         status="pending" if mode == "Distributed" else "waiting",
     )
 
-    def transition(item_id, status, expected, **kwargs):
-        assert item_id == item.item_id
-        if item.status not in expected:
-            return None
-        item.status = status
-        return item
+    transition = _single_item_transition(item)
 
     def fail(item_id, **kwargs):
         return transition(item_id, "failed", ("in_progress",))
@@ -1521,12 +1515,7 @@ def test_remote_timeout_with_unconfirmed_cancellation_prevents_fallback(pool_env
     queue = env.services.session_queue
     queue.get_queue_item = Mock(return_value=item)
 
-    def transition(item_id, status, expected, **kwargs):
-        assert item_id == item.item_id
-        if item.status not in expected:
-            return None
-        item.status = status
-        return item
+    transition = _single_item_transition(item)
 
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
     queue.fail_queue_item.side_effect = lambda item_id, **kwargs: transition(item_id, "failed", ("in_progress",))
@@ -1941,12 +1930,7 @@ def test_remote_only_worker_exhaustion(pool_environment, monkeypatch, mode, firs
     item.status = "waiting" if mode == "Remote Only" else "pending"
     queue.get_queue_item = Mock(return_value=item)
 
-    def transition(item_id, status, expected, **kwargs):
-        assert item_id == item.item_id
-        if item.status not in expected:
-            return None
-        item.status = status
-        return item
+    transition = _single_item_transition(item)
 
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
 
@@ -2095,12 +2079,7 @@ def alternate_worker_environment(pool_environment, monkeypatch):
     item.status = "waiting"
     queue.get_queue_item = Mock(return_value=item)
 
-    def transition(item_id, status, expected, **kwargs):
-        assert item_id == item.item_id
-        if item.status not in expected:
-            return None
-        item.status = status
-        return item
+    transition = _single_item_transition(item)
 
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
 

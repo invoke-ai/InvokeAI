@@ -25,6 +25,16 @@ import {
   setRemoteWorkersSettings,
 } from './remoteWorkersStore';
 
+const deferred = () => {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<unknown>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+};
+
 const adminDisabled = () =>
   new ApiError(JSON.stringify({ detail: { code: 'remote_workers_disabled', message: 'Disabled' } }), 403);
 
@@ -79,10 +89,7 @@ describe('remote worker server settings', () => {
   });
 
   it('waits for a shared initial read before exposing saved Remote Only settings for submission', async () => {
-    let resolveRead!: (value: unknown) => void;
-    const read = new Promise((resolve) => {
-      resolveRead = resolve;
-    });
+    const { promise: read, resolve: resolveRead } = deferred();
     mocks.apiFetchJson.mockClear();
     mocks.apiFetchJson.mockReturnValue(read);
     accountLifecycle.activate('slow-settings');
@@ -123,10 +130,7 @@ describe('remote worker server settings', () => {
   });
 
   it('does not authorize an invocation from an expired account lifetime', async () => {
-    let resolveRead!: (value: unknown) => void;
-    const read = new Promise((resolve) => {
-      resolveRead = resolve;
-    });
+    const { promise: read, resolve: resolveRead } = deferred();
     mocks.apiFetchJson.mockReturnValueOnce(read).mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
     accountLifecycle.activate('old-settings-owner');
     const oldOwner = captureAccountScope();
@@ -179,13 +183,9 @@ describe('remote worker server settings', () => {
 
   it('cancels queued settings writes after the administrator refuses a save', async () => {
     vi.useFakeTimers();
-    let rejectSave!: (error: Error) => void;
+    const { promise: save, reject: rejectSave } = deferred();
     mocks.apiFetchJson.mockClear();
-    mocks.apiFetchJson.mockReturnValue(
-      new Promise((_, reject) => {
-        rejectSave = reject;
-      })
-    );
+    mocks.apiFetchJson.mockReturnValue(save);
     setRemoteWorkersSettings({ enabled: true });
     await vi.advanceTimersByTimeAsync(250);
     setRemoteWorkersSettings({ workerUrls: 'http://worker:9090' });
@@ -197,14 +197,8 @@ describe('remote worker server settings', () => {
   });
 
   it('ignores administrator denial from a previous account lifetime', async () => {
-    let rejectRead!: (error: Error) => void;
-    mocks.apiFetchJson
-      .mockReturnValueOnce(
-        new Promise((_, reject) => {
-          rejectRead = reject;
-        })
-      )
-      .mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    const { promise: read, reject: rejectRead } = deferred();
+    mocks.apiFetchJson.mockReturnValueOnce(read).mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
     accountLifecycle.activate('denied-old-owner');
     const old = ensureRemoteWorkersSettings(captureAccountScope());
     accountLifecycle.activate('allowed-new-owner');
@@ -286,10 +280,7 @@ describe('remote worker server settings', () => {
 
   it('serializes settings writes and coalesces changes while a write is active', async () => {
     vi.useFakeTimers();
-    let resolveFirst!: (value: unknown) => void;
-    const first = new Promise((resolve) => {
-      resolveFirst = resolve;
-    });
+    const { promise: first, resolve: resolveFirst } = deferred();
     mocks.apiFetchJson.mockClear();
     mocks.apiFetchJson
       .mockReturnValueOnce(first)
@@ -315,10 +306,7 @@ describe('remote worker server settings', () => {
 
   it('does not flush queued writes from an expired account lifetime', async () => {
     vi.useFakeTimers();
-    let resolveFirst!: (value: unknown) => void;
-    const first = new Promise((resolve) => {
-      resolveFirst = resolve;
-    });
+    const { promise: first, resolve: resolveFirst } = deferred();
     mocks.apiFetchJson.mockClear();
     mocks.apiFetchJson.mockReturnValueOnce(first).mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
 
