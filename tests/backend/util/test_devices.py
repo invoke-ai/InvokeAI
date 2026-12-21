@@ -20,6 +20,7 @@ from invokeai.backend.util.devices import (
     device_has_dedicated_vram,
     device_is_integrated,
     device_is_integrated_cuda,
+    device_matches,
     torch_dtype,
 )
 
@@ -35,6 +36,20 @@ def test_device_choice(device_name):
     config.device = device_name
     torch_device = TorchDevice.choose_torch_device()
     assert torch_device == torch.device(device_name)
+
+
+@pytest.mark.parametrize(
+    ("actual", "target", "expected"),
+    [
+        ("cuda:1", "cuda", True),
+        ("cuda", "cuda:1", False),
+        ("cuda:1", "cuda:1", True),
+        ("cuda:1", "cuda:0", False),
+        ("cuda:1", "xpu", False),
+    ],
+)
+def test_device_matches_only_ignores_index_for_unindexed_targets(actual: str, target: str, expected: bool) -> None:
+    assert device_matches(torch.device(actual), torch.device(target)) is expected
 
 
 @pytest.mark.parametrize(

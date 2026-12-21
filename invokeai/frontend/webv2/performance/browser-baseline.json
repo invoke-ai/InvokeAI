@@ -32,9 +32,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 28,
-        "scriptRawBytes": 1912990,
+        "scriptRawBytes": 1913097,
         "scriptRequestCount": 24,
-        "totalRawBytes": 2283758
+        "totalRawBytes": 2283865
       },
       "routeReadyMedianMs": 145.8999999910593,
       "scriptSourceOwnerSet": "launchpad-static",
@@ -70,9 +70,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 28,
-        "scriptRawBytes": 1912990,
+        "scriptRawBytes": 1913097,
         "scriptRequestCount": 24,
-        "totalRawBytes": 2283758
+        "totalRawBytes": 2283865
       },
       "routeReadyMedianMs": 154.79999999701977,
       "scriptSourceOwnerSet": "launchpad-static",
@@ -108,9 +108,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 81,
-        "scriptRawBytes": 4240947,
+        "scriptRawBytes": 4246127,
         "scriptRequestCount": 76,
-        "totalRawBytes": 4656113
+        "totalRawBytes": 4661293
       },
       "routeReadyMedianMs": 257.6000000089407,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -146,9 +146,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 81,
-        "scriptRawBytes": 4240947,
+        "scriptRawBytes": 4246127,
         "scriptRequestCount": 76,
-        "totalRawBytes": 4656113
+        "totalRawBytes": 4661293
       },
       "routeReadyMedianMs": 246.80000001192093,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -159,12 +159,12 @@
         "cssRawBytes": 0,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 555272,
+        "largestAssetRawBytes": 555399,
         "otherRawBytes": 0,
         "requestCount": 7,
-        "scriptRawBytes": 1075405,
+        "scriptRawBytes": 1075758,
         "scriptRequestCount": 7,
-        "totalRawBytes": 1075405
+        "totalRawBytes": 1075758
       },
       "domContentLoadedMedianMs": 66.09999999403954,
       "id": "editor-canvas",
@@ -184,9 +184,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 88,
-        "scriptRawBytes": 5316352,
+        "scriptRawBytes": 5321885,
         "scriptRequestCount": 83,
-        "totalRawBytes": 5731518
+        "totalRawBytes": 5737051
       },
       "routeReadyMedianMs": 1771.6000000089407,
       "scriptSourceOwnerSet": "editor-canvas-static",
@@ -197,12 +197,12 @@
         "cssRawBytes": 0,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 555272,
+        "largestAssetRawBytes": 555399,
         "otherRawBytes": 0,
         "requestCount": 7,
-        "scriptRawBytes": 1075405,
+        "scriptRawBytes": 1075758,
         "scriptRequestCount": 7,
-        "totalRawBytes": 1075405
+        "totalRawBytes": 1075758
       },
       "domContentLoadedMedianMs": 67.09999999403954,
       "id": "editor-canvas",
@@ -222,9 +222,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 88,
-        "scriptRawBytes": 5316352,
+        "scriptRawBytes": 5321885,
         "scriptRequestCount": 83,
-        "totalRawBytes": 5731518
+        "totalRawBytes": 5737051
       },
       "routeReadyMedianMs": 971.2999999970198,
       "scriptSourceOwnerSet": "editor-canvas-static",
@@ -235,12 +235,12 @@
         "cssRawBytes": 15413,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 223082,
+        "largestAssetRawBytes": 223099,
         "otherRawBytes": 0,
         "requestCount": 6,
-        "scriptRawBytes": 550919,
+        "scriptRawBytes": 551013,
         "scriptRequestCount": 5,
-        "totalRawBytes": 566332
+        "totalRawBytes": 566426
       },
       "domContentLoadedMedianMs": 66,
       "id": "editor-workflow",
@@ -260,9 +260,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 87,
-        "scriptRawBytes": 4791866,
+        "scriptRawBytes": 4797140,
         "scriptRequestCount": 81,
-        "totalRawBytes": 5222445
+        "totalRawBytes": 5227719
       },
       "routeReadyMedianMs": 971.5,
       "scriptSourceOwnerSet": "editor-workflow-static",
@@ -273,12 +273,12 @@
         "cssRawBytes": 15413,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 223082,
+        "largestAssetRawBytes": 223099,
         "otherRawBytes": 0,
         "requestCount": 6,
-        "scriptRawBytes": 550919,
+        "scriptRawBytes": 551013,
         "scriptRequestCount": 5,
-        "totalRawBytes": 566332
+        "totalRawBytes": 566426
       },
       "domContentLoadedMedianMs": 67.5,
       "id": "editor-workflow",
@@ -298,9 +298,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 87,
-        "scriptRawBytes": 4791866,
+        "scriptRawBytes": 4797140,
         "scriptRequestCount": 81,
-        "totalRawBytes": 5222445
+        "totalRawBytes": 5227719
       },
       "routeReadyMedianMs": 988.5999999940395,
       "scriptSourceOwnerSet": "editor-workflow-static",
@@ -336,9 +336,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 81,
-        "scriptRawBytes": 4240947,
+        "scriptRawBytes": 4246127,
         "scriptRequestCount": 76,
-        "totalRawBytes": 4656113
+        "totalRawBytes": 4661293
       },
       "routeReadyMedianMs": 1245,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -374,9 +374,9 @@
         "largestAssetRawBytes": 690471,
         "otherRawBytes": 345374,
         "requestCount": 81,
-        "scriptRawBytes": 4240947,
+        "scriptRawBytes": 4246127,
         "scriptRequestCount": 76,
-        "totalRawBytes": 4656113
+        "totalRawBytes": 4661293
       },
       "routeReadyMedianMs": 1203.7000000029802,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -1034,6 +1034,7 @@
       "source:src/features/generation/core/graph.ts",
       "source:src/features/generation/core/graphBuilder.ts",
       "source:src/features/generation/core/krea2Conditioning.ts",
+      "source:src/features/generation/core/minimaxH3ImageCanvas.ts",
       "source:src/features/generation/core/pid.ts",
       "source:src/features/generation/core/pidGraph.ts",
       "source:src/features/generation/core/projectPromptDraft.ts",
@@ -2069,6 +2070,7 @@
       "source:src/features/generation/core/graph.ts",
       "source:src/features/generation/core/graphBuilder.ts",
       "source:src/features/generation/core/krea2Conditioning.ts",
+      "source:src/features/generation/core/minimaxH3ImageCanvas.ts",
       "source:src/features/generation/core/pid.ts",
       "source:src/features/generation/core/pidGraph.ts",
       "source:src/features/generation/core/projectPromptDraft.ts",
@@ -3430,6 +3432,7 @@
       "source:src/features/generation/core/graph.ts",
       "source:src/features/generation/core/graphBuilder.ts",
       "source:src/features/generation/core/krea2Conditioning.ts",
+      "source:src/features/generation/core/minimaxH3ImageCanvas.ts",
       "source:src/features/generation/core/pid.ts",
       "source:src/features/generation/core/pidGraph.ts",
       "source:src/features/generation/core/projectPromptDraft.ts",

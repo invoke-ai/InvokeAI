@@ -20,7 +20,7 @@ const row = (projectId: string | null, overrides: Partial<IntermediatesRow> = {}
   reclaimableBytes: 100,
   referencedBytes: 10,
   unknownSizeCount: 0,
-  userDisplayName: 'Alice',
+  userUsername: 'Alice',
   userEmail: 'alice@example.com',
   userId: 'alice',
   videos: { active: 0, recent: 0, referenced: 0, safe: 2 },
