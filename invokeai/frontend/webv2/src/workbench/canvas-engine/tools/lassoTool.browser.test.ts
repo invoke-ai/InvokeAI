@@ -103,6 +103,30 @@ describe('lasso direct inpaint mask pixels', () => {
     ]);
   });
 
+  it('fills a small protrusion made of closely spaced polygon vertices', () => {
+    const h = harness(layerContract('mask', 'inpaint_mask'));
+    const { lassoOptions } = h.ctx.stores;
+    lassoOptions.set({ ...lassoOptions.get(), shape: 'polygon' });
+    const points = [
+      [10, 10],
+      [40, 10],
+      [40, 40],
+      [39.4, 40.5],
+      [38.8, 41],
+      [38.2, 41.5],
+      [37.6, 42],
+      [10, 40],
+    ] as const;
+    points.forEach(([x, y], index) => {
+      const input = pointer(x, y, index * 1000);
+      h.tool.onPointerDown?.(h.ctx, input);
+      h.tool.onPointerUp?.(h.ctx, input);
+    });
+    h.tool.onKeyCommand?.(h.ctx, 'apply');
+    expect(h.alphaAt(37, 40)).toBe(255);
+    expect(h.alphaAt(37, 43)).toBe(0);
+  });
+
   it.each(['replace', 'intersect'] as const)('applies %s only within the pixel selection', (maskMode) => {
     const h = harness(layerContract('mask', 'inpaint_mask'), true);
     h.ctx.layers.peek('mask')!.surface.ctx.clearRect(68, 36, 8, 8);

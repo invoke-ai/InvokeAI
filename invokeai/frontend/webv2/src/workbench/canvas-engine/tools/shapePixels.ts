@@ -201,9 +201,13 @@ type ShapeSource = PlacedShape['source'];
  */
 export const polygonShapeFrom = (
   vertices: readonly Vec2[],
-  style: Pick<ShapeSource, 'fill' | 'stroke' | 'strokeWidth'>
+  style: Pick<ShapeSource, 'fill' | 'stroke' | 'strokeWidth'>,
+  minVertexSpacing = 1
 ): PlacedShape | null => {
-  const distinct = vertices.filter((point, index) => index === 0 || distance(point, vertices[index - 1]!) >= 1);
+  const distinct =
+    minVertexSpacing > 0
+      ? vertices.filter((point, index) => index === 0 || distance(point, vertices[index - 1]!) >= minVertexSpacing)
+      : vertices;
   const bounds = polygonBounds(distinct);
   if (distinct.length < MIN_POLYLINE_POINTS || bounds.width < 1 || bounds.height < 1) {
     return null;

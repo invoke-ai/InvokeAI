@@ -13,7 +13,8 @@ import { commitShapePixels, polygonShapeFrom } from './shapePixels';
 /** Applies a closed lasso to the inpaint mask within the current selection and frame clip. */
 export const commitLassoMask = (ctx: ToolContext, points: readonly Vec2[], mode: SelectionOp): void => {
   const document = ctx.getDocument();
-  const placed = polygonShapeFrom(points, { fill: MASK_PAINT_COLOR, stroke: null, strokeWidth: 0 });
+  // The lasso already samples the trace for its preview. Filtering again in document space can cut off visible corners.
+  const placed = polygonShapeFrom(points, { fill: MASK_PAINT_COLOR, stroke: null, strokeWidth: 0 }, 0);
   if (!document || !placed) {
     return;
   }
