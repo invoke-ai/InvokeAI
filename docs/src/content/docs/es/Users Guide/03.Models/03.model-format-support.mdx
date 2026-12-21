@@ -309,6 +309,21 @@ Un BiRefNet instalado sin descripción recibe una que nombra su propósito a par
 Modelos iniciales: BiRefNet, BiRefNet HR, BiRefNet Matting y BiRefNet Lite, todos con licencia MIT.
 
 
+## Segmentación
+
+| Modelo | Carpeta de Hugging Face | Archivo único | GGUF y cuantizado |
+|---|---|---|---|
+| SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
+
+SAM 3 es el único modelo de segmentación que se instala desde el Model Manager; las herramientas de Segment Anything 1 y 2 y Grounding
+DINO descargan sus modelos la primera vez que se usan. El nodo **Segment Anything 3** del editor de workflows usa SAM 3. Una
+carpeta de SAM 3 se reconoce por su `config.json` (un `Sam3VideoModel` o `Sam3Model`) y se instala solo si también
+contiene sus archivos de procesador y tokenizador y un archivo safetensors con todos los tensores del detector. Los tensores del
+rastreador de vídeo del mismo archivo se ignoran. Una carpeta sin pesos, como el repositorio `facebook/sam3.1`, que solo incluye un
+checkpoint `.pt`, se rechaza al instalarla con un mensaje que remite a `facebook/sam3`. El archivo `sam3.pt` de
+`facebook/sam3` no se descarga. El modelo tiene acceso restringido: solicita acceso en su página de Hugging Face, espera la aprobación
+de Meta y añade después tu token de HuggingFace en **API Keys**, en el Model Manager.
+
 ## LoRAs y adaptadores
 
 | Familia | LoRA | ControlNet | Otros adaptadores |
