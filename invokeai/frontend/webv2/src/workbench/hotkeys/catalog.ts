@@ -235,6 +235,8 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('workflows', 'deleteSelection', ['delete', 'backspace']),
   hotkey('workflows', 'undo', ['mod+z']),
   hotkey('workflows', 'redo', ['mod+shift+z', 'mod+y']),
+  hotkey('workflows', 'fitView', ['mod+0'], { ignoreRepeat: true }),
+  hotkey('workflows', 'toggleMinimap', ['m'], { ignoreRepeat: true }),
   hotkey('viewer', 'swapImages', ['c']),
   hotkey('viewer', 'nextComparisonMode', ['m']),
   // Bound only while Select for compare waits for a second image or a comparison is open, so Esc is otherwise free.

@@ -26,7 +26,13 @@ export interface WorkflowRuntimeApi {
     register(command: { id: string; title: string; handler: () => unknown }): () => void;
   };
   hotkeys: {
-    register(hotkey: { id: string; commandId: string; defaultKeys: string[]; title: string }): () => void;
+    register(hotkey: {
+      id: string;
+      commandId: string;
+      defaultKeys: string[];
+      ignoreRepeat?: boolean;
+      title: string;
+    }): () => void;
   };
 }
 

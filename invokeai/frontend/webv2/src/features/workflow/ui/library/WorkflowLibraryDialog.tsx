@@ -277,7 +277,7 @@ export const WorkflowLibraryDialog = ({
   const projectWorkflows = useWorkflowProjectSelector((project) => (isOpen ? project.workflows : NO_PROJECT_WORKFLOWS));
   const templatesSnapshot = useInvocationTemplatesSnapshot();
   const { createWorkflow } = useProjectGraphCommands();
-  const { setLibraryPreferences } = useWorkflowUi();
+  const { setPreferences } = useWorkflowUi();
   const sort = useWorkflowPreferencesSelector((preferences) => preferences.workflowLibrarySort);
   const sortDirection = useWorkflowPreferencesSelector((preferences) => preferences.workflowLibrarySortDirection);
   const layout = useWorkflowPreferencesSelector((preferences) => preferences.workflowLibraryLayout);
@@ -533,11 +533,11 @@ export const WorkflowLibraryDialog = ({
       if (next && (tab === 'user' || tab === 'shared')) {
         const direction = getWorkflowLibrarySortDefaultDirection(next);
 
-        setLibraryPreferences({ workflowLibrarySort: next, workflowLibrarySortDirection: direction });
+        setPreferences({ workflowLibrarySort: next, workflowLibrarySortDirection: direction });
         setWorkflowLibraryBrowseFilter({ direction, sort: next });
       }
     },
-    [isProjectTab, setLibraryPreferences, tab]
+    [isProjectTab, setPreferences, tab]
   );
 
   const handleDirectionToggle = useCallback(() => {
@@ -552,22 +552,22 @@ export const WorkflowLibraryDialog = ({
       // Templates always list by name; reversing them lasts until another place applies the account's order.
       setWorkflowLibraryBrowseFilter({ direction, sort: 'name' });
     } else if (tab === 'user' || tab === 'shared') {
-      setLibraryPreferences({ workflowLibrarySortDirection: direction });
+      setPreferences({ workflowLibrarySortDirection: direction });
       setWorkflowLibraryBrowseFilter({ direction });
     }
-  }, [isProjectTab, libraryOrder.direction, projectOrder, setLibraryPreferences, tab]);
+  }, [isProjectTab, libraryOrder.direction, projectOrder, setPreferences, tab]);
 
   const handleLayoutChange = useCallback(
-    (workflowLibraryLayout: WorkflowLibraryLayout) => setLibraryPreferences({ workflowLibraryLayout }),
-    [setLibraryPreferences]
+    (workflowLibraryLayout: WorkflowLibraryLayout) => setPreferences({ workflowLibraryLayout }),
+    [setPreferences]
   );
   const handleCardSizeChange = useCallback(
-    (workflowLibraryCardSize: WorkflowLibraryCardSize) => setLibraryPreferences({ workflowLibraryCardSize }),
-    [setLibraryPreferences]
+    (workflowLibraryCardSize: WorkflowLibraryCardSize) => setPreferences({ workflowLibraryCardSize }),
+    [setPreferences]
   );
   const handleThumbnailFitChange = useCallback(
-    (workflowLibraryThumbnailFit: WorkflowThumbnailFit) => setLibraryPreferences({ workflowLibraryThumbnailFit }),
-    [setLibraryPreferences]
+    (workflowLibraryThumbnailFit: WorkflowThumbnailFit) => setPreferences({ workflowLibraryThumbnailFit }),
+    [setPreferences]
   );
   const handleNewWorkflow = useCallback(
     () => setWorkflowLibrarySelection({ projectId, workflowId: createWorkflow() }),

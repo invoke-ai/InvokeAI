@@ -184,7 +184,7 @@ const adapter = {
   },
   commands: {},
   getProjectGraph: () => graph,
-  setLibraryPreferences: vi.fn(),
+  setPreferences: vi.fn(),
   notifications: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
   openAddModels: vi.fn(),
 } as unknown as WorkflowUiAdapter;

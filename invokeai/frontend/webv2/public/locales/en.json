@@ -5092,10 +5092,12 @@
         "copySelection": "Copy workflow selection",
         "deleteSelection": "Delete workflow selection",
         "duplicateSelection": "Duplicate workflow selection",
+        "fitView": "Fit workflow to view",
         "pasteSelection": "Paste workflow selection",
         "pasteSelectionWithEdges": "Paste workflow selection with connections",
         "redo": "Redo workflow edit",
         "selectAll": "Select all workflow nodes",
+        "toggleMinimap": "Toggle workflow minimap",
         "undo": "Undo workflow edit"
       },
       "connectorNode": "Connector node",
