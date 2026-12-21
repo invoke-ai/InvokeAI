@@ -20,6 +20,7 @@ from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvoca
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
+    QueueClearedEvent,
     QueueItemsCanceledEvent,
     QueueItemStatusChangedEvent,
 )
@@ -361,22 +362,28 @@ class TestBulk:
         bulk = [event for event in events.events if isinstance(event, QueueItemsCanceledEvent)]
         assert [event.canceled_item_ids for event in bulk] == [[waiting]]
 
-    def test_clear_cancels_the_accounts_running_items_and_deletes_only_its_own(
+    def test_clear_deletes_and_notifies_only_the_accounts_affected_items(
         self, database: Database, queue: SessionQueue, events: TestEventService
     ) -> None:
-        alices = [_item(database, status="in_progress"), _item(database)]
-        bobs = _item(database, user_id="bob", status="in_progress")
+        alices = [
+            _item(database, status="in_progress"),
+            _item(database, status="in_progress"),
+            _item(database),
+        ]
+        bob_running = _item(database, user_id="bob", status="in_progress")
         bob_pending = _item(database, user_id="bob")
 
         result = queue.clear(QUEUE, user_id="alice")
 
-        assert result.deleted == 2
-        assert [_row(database, item_id) for item_id in alices] == [None, None]
-        assert (_row(database, bobs) or {})["status"] == "in_progress"
+        assert result.deleted == 3
+        assert all(_row(database, item_id) is None for item_id in alices)
+        assert (_row(database, bob_running) or {})["status"] == "in_progress"
         assert (_row(database, bob_pending) or {})["status"] == "pending"
         assert _status_events(events) == []
         bulk = [event for event in events.events if isinstance(event, QueueItemsCanceledEvent)]
         assert [event.canceled_item_ids_by_user for event in bulk] == [{"alice": alices}]
+        cleared = [event for event in events.events if isinstance(event, QueueClearedEvent)]
+        assert [(event.queue_id, event.user_id) for event in cleared] == [(QUEUE, "alice")]
 
     def test_clear_prevents_pending_items_from_being_claimed_after_cancellation(
         self,

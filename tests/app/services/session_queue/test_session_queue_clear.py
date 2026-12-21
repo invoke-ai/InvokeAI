@@ -23,11 +23,7 @@ def session_queue(mock_invoker: Invoker, mock_sqlite_database: Database) -> Sess
 
 
 def _insert_queue_item(session_queue: SessionQueue, queue_id: str, user_id: str, status: str = "pending") -> int:
-    """Directly insert a minimal queue item for the given user; returns its item_id.
-
-    The session payload must be a valid GraphExecutionState: canceling an in-progress item
-    re-hydrates the full SessionQueueItem row (see _set_queue_item_status).
-    """
+    """Directly insert a minimal queue item for the given user; returns its item_id."""
     graph = Graph()
     graph.add_node(PromptTestInvocation(id="prompt", prompt="test"))
     session = GraphExecutionState(graph=graph)
@@ -137,33 +133,6 @@ def _status_of(session_queue: SessionQueue, item_id: int) -> str | None:
         cursor.execute("SELECT status FROM session_queue WHERE item_id = ?", (item_id,))
         row = cursor.fetchone()
     return row[0] if row is not None else None
-
-
-def test_user_scoped_clear_cancels_only_that_users_in_progress_items(
-    session_queue: SessionQueue, mock_invoker: Invoker
-) -> None:
-    """Clear every affected item without canceling another account's running work."""
-    queue_id = "default"
-    alice_running_1 = _insert_queue_item(session_queue, queue_id, "alice", status="in_progress")
-    alice_running_2 = _insert_queue_item(session_queue, queue_id, "alice", status="in_progress")
-    alice_pending = _insert_queue_item(session_queue, queue_id, "alice")
-    bob_running = _insert_queue_item(session_queue, queue_id, "bob", status="in_progress")
-
-    events = mock_invoker.services.events
-    events.events.clear()
-
-    result = session_queue.clear(queue_id, user_id="alice")
-
-    assert result.deleted == 3
-    assert _status_of(session_queue, bob_running) == "in_progress"
-    for item_id in (alice_running_1, alice_running_2, alice_pending):
-        assert _status_of(session_queue, item_id) is None
-
-    bulk = [e for e in events.events if isinstance(e, QueueItemsCanceledEvent)]
-    assert [e.canceled_item_ids_by_user for e in bulk] == [{"alice": [alice_running_1, alice_running_2, alice_pending]}]
-
-    cleared_events = [e for e in events.events if isinstance(e, QueueClearedEvent)]
-    assert [(e.queue_id, e.user_id) for e in cleared_events] == [(queue_id, "alice")]
 
 
 def test_admin_clear_cancels_all_in_progress_items(session_queue: SessionQueue, mock_invoker: Invoker) -> None:

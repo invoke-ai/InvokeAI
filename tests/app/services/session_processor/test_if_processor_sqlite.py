@@ -3,9 +3,11 @@ import json
 import uuid
 from contextlib import contextmanager
 from threading import Condition, Event
+from types import SimpleNamespace
 from typing import Iterator
 
 import pytest
+import torch
 from fastapi_events.handlers.local import local_handler
 
 from invokeai.app.invocations.logic import IfInvocation
@@ -13,6 +15,7 @@ from invokeai.app.invocations.math import AddInvocation
 from invokeai.app.invocations.primitives import BooleanInvocation
 from invokeai.app.services.events.events_base import EventServiceBase
 from invokeai.app.services.events.events_common import EventBase, QueueItemStatusChangedEvent
+from invokeai.app.services.invocation_stats.invocation_stats_common import GESStatsNotFoundError
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.session_processor.session_processor_default import (
     DefaultSessionProcessor,
@@ -22,6 +25,7 @@ from invokeai.app.services.session_queue.session_queue_default import SessionQue
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.sqlite_database import sqlite_cursor_of
 from tests.test_nodes import create_edge
 
@@ -351,3 +355,82 @@ def test_if_early_cancellation_before_resolution_does_not_run_any_branch_continu
     assert "if" not in _completed_source_ids(canceled_item.session)
     _assert_if_activation_token(canceled_item.session, expected_field=selected_field)
     assert not canceled_item.session.is_complete()
+
+
+def test_clear_stops_running_graph_through_registered_event_bus(
+    mock_invoker: Invoker,
+    mock_sqlite_database: Database,
+    registered_event_bus: _RecordingRegisteredEventService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    services = mock_invoker.services
+    queue = SessionQueue(mock_sqlite_database)
+    services.events = registered_event_bus
+    services.session_queue = queue
+    queue.start(mock_invoker)
+
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(
+        services,
+        "model_manager",
+        SimpleNamespace(load=SimpleNamespace(ram_cache=SimpleNamespace())),
+    )
+
+    stats = services.performance_statistics
+    stats.start(mock_invoker)
+
+    graph = Graph()
+    graph.add_node(AddInvocation(id="first", a=1, b=2))
+    graph.add_node(AddInvocation(id="second", b=3))
+    graph.add_edge(create_edge("first", "value", "second", "a"))
+
+    running = _insert_session(queue, graph)
+    pending = _insert_session(queue, graph)
+    running_session_id = queue.get_queue_item(running).session.id
+
+    executed: list[tuple[int, str]] = []
+    subsequent: list[int] = []
+    deleted_counts: list[int] = []
+    cancellation_signals: list[bool] = []
+    subsequent_finished = Event()
+
+    def clear_after_first_node(invocation, queue_item, output) -> None:
+        source_id = queue_item.session.prepared_source_mapping[invocation.id]
+        executed.append((queue_item.item_id, source_id))
+
+        if queue_item.item_id == running and source_id == "first":
+            deleted_counts.append(queue.clear("default").deleted)
+            cancellation_signals.append(processor._workers[0].cancel_event.is_set())
+            subsequent.append(_insert_session(queue, graph))
+
+    def after_session(queue_item) -> None:
+        if queue_item.item_id in subsequent:
+            subsequent_finished.set()
+
+    processor = DefaultSessionProcessor(
+        session_runner=DefaultSessionRunner(
+            on_after_run_node_callbacks=[clear_after_first_node],
+            on_after_run_session_callbacks=[after_session],
+        ),
+        polling_interval=0,
+    )
+
+    try:
+        processor.start(mock_invoker)
+        assert subsequent_finished.wait(timeout=_PROCESSOR_TIMEOUT), executed
+
+        assert deleted_counts == [2]
+        assert cancellation_signals == [True]
+        assert len(subsequent) == 1
+        assert executed == [
+            (running, "first"),
+            (subsequent[0], "first"),
+            (subsequent[0], "second"),
+        ]
+        assert not registered_event_bus.wait_for_status(pending, "in_progress", timeout=0)
+        assert queue.get_queue_item(subsequent[0]).status == "completed"
+
+        with pytest.raises(GESStatsNotFoundError):
+            stats.get_stats(running_session_id)
+    finally:
+        _stop_processor(processor)
