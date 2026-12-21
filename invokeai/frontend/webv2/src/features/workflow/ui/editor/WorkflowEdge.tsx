@@ -88,7 +88,7 @@ const WorkflowEdgeComponent = ({
         markerStart={markerStart}
         style={edgeStyle}
       >
-        <title>{tooltip}</title>
+        {type !== 'branch_linkage' ? <title>{tooltip}</title> : null}
       </path>
       {interactionWidth ? (
         <path

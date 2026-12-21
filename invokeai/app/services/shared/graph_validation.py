@@ -275,6 +275,19 @@ def _is_subtype(sub: Any, sup: Any) -> bool:
         return False
 
 
+def _accepts_unwired_result(node: BaseInvocation, field: str, as_item: bool) -> bool:
+    if isinstance(node, CallSavedWorkflowInvocation) and is_call_saved_workflow_dynamic_input(field):
+        return True
+    annotation = get_input_field_type(node, field)
+    if as_item:
+        return any(item is Any or _is_subtype(NoneType, item) for item in extract_collection_item_types(annotation))
+    if annotation is not Any and not _is_subtype(NoneType, annotation):
+        return False
+    # BaseInvocation checks required inputs separately, even for Any or nullable annotations.
+    extra = type(node).model_fields[field].json_schema_extra
+    return not (isinstance(extra, dict) and extra.get("orig_required"))
+
+
 def are_connection_types_compatible(from_type: Any, to_type: Any) -> bool:
     implementation = _get_facade_override("are_connection_types_compatible", are_connection_types_compatible)
     if implementation is not are_connection_types_compatible:
@@ -974,7 +987,7 @@ class Graph(BaseModel):
 
     def _validate_branches(self, graph: "nx.DiGraph", new_edge: Edge | None = None) -> None:
         """Add branch precedence only to the validation DAG, never to the data edges used for hydration."""
-        returns: set[str] = set()
+        entry_by_return: dict[str, str] = {}
         owners: dict[str, tuple[str, str]] = {}
         forbidden = (
             BranchInvocation,
@@ -987,11 +1000,14 @@ class Graph(BaseModel):
         for entry, spec in self.branches.items():
             if not isinstance(self.nodes.get(entry), BranchInvocation):
                 raise InvalidEdgeError(f"Missing Branch entry '{entry}'")
-            if not isinstance(self.nodes.get(spec.return_id), BranchReturnInvocation) or spec.return_id in returns:
+            if (
+                not isinstance(self.nodes.get(spec.return_id), BranchReturnInvocation)
+                or spec.return_id in entry_by_return
+            ):
                 raise InvalidEdgeError(f"Branch '{entry}' requires its own Branch Return '{spec.return_id}'")
             if self.nodes[spec.return_id].branch_linkage is not None:
                 raise InvalidEdgeError(f"Branch Return '{spec.return_id}.branch_linkage' cannot take a literal")
-            returns.add(spec.return_id)
+            entry_by_return[spec.return_id] = entry
             # At this point the entry's successors are its final value consumers, including a proposed wire.
             graph.add_edges_from((spec.return_id, target) for target in graph.successors(entry))
             graph.add_edge(entry, spec.return_id)
@@ -1017,7 +1033,7 @@ class Graph(BaseModel):
                         raise InvalidEdgeError(f"Unpaired Branch '{node.id}'")
                     if len(self._get_input_edges(node.id, "condition")) > 1:
                         raise InvalidEdgeError(f"Branch '{node.id}.condition' accepts at most one source")
-                elif isinstance(node, BranchReturnInvocation) and node.id not in returns:
+                elif isinstance(node, BranchReturnInvocation) and node.id not in entry_by_return:
                     raise InvalidEdgeError(f"Unpaired Branch Return '{node.id}'")
 
         # A For's final values also depend on its ForReturn, even when the path back is a detached branch leaf.
@@ -1042,7 +1058,39 @@ class Graph(BaseModel):
                 )
 
         if any(isinstance(node, (ForInvocation, IterateInvocation)) for node in self.nodes.values()):
-            self._validate_branch_frames(graph, owners.keys() | self.branches.keys() | returns, new_edge)
+            self._validate_branch_frames(graph, owners.keys() | self.branches.keys() | entry_by_return.keys(), new_edge)
+        self._validate_unwired_branch_results(entry_by_return, new_edge)
+
+    def _validate_unwired_branch_results(self, entry_by_return: dict[str, str], new_edge: Edge | None) -> None:
+        """Follow only outputs that can forward an explicit unwired result, including collected None items."""
+        pending = [
+            (entry, "value", False, new_edge is None)
+            for return_id, entry in entry_by_return.items()
+            if len(self._get_input_edges(return_id)) < 2
+        ]
+        visited: set[tuple[str, str, bool, bool]] = set()
+        while pending:
+            source = pending.pop()
+            if source in visited:
+                continue
+            visited.add(source)
+            node_id, field, as_item, affected = source
+            outputs = self._get_output_edges(node_id, field)
+            if new_edge is not None and (new_edge.source.node_id, new_edge.source.field) == (node_id, field):
+                outputs.append(new_edge)
+            for edge in outputs:
+                node = self.nodes[edge.destination.node_id]
+                port = edge.destination.field
+                # During edits, only validate paths through the proposed wire. Other arms may still be under construction.
+                check = affected or edge is new_edge
+                if check and not _accepts_unwired_result(node, port, as_item):
+                    raise InvalidEdgeError(f"Unwired Branch result may be None ({edge})")
+                if isinstance(node, _ConditionalInputs) and port in ("true_input", "false_input"):
+                    pending.append((entry_by_return.get(node.id, node.id), "value", as_item, check))
+                elif isinstance(node, CollectInvocation) and port in (ITEM_FIELD, COLLECTION_FIELD):
+                    pending.append((node.id, COLLECTION_FIELD, True, check))
+                elif isinstance(node, IterateInvocation) and port == COLLECTION_FIELD and as_item:
+                    pending.append((node.id, ITEM_FIELD, False, check))
 
     def _validate_branch_frames(self, graph: "nx.DiGraph", scoped: set[str], new_edge: Edge | None) -> None:
         # Collect.item closes one Iterate stream. Only a For's final outputs leave its body.

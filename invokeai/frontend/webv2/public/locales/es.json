@@ -317,20 +317,6 @@
     "variant": "Variante"
   },
   "nodes": {
-    "assignBranch": "Asignar rama",
-    "branchTrue": "Branch {{number}} · Verdadero",
-    "branchFalse": "Branch {{number}} · Falso",
-    "branchOutside": "Fuera de las ramas",
-    "branchLinkage": "Vínculo de Branch",
-    "branchCopyWhole": "Para copiar o duplicar, selecciona ambos nodos de la bifurcación y todos sus miembros.",
-    "readiness": {
-      "branchPair": "Crea un par vinculado de Branch y Branch Return o elimina el par incompleto.",
-      "branchMember": "Asigna «{{node}}» a una sola rama. Usa nodos normales fuera de bucles y lotes.",
-      "branchWire": "Conecta las salidas de «{{node}}» dentro de su rama o a la entrada correspondiente de Branch Return.",
-      "branchResult": "Conecta como máximo un valor por rama de «{{node}}». Cada valor debe ser compatible con todos los destinos.",
-      "branchOutput": "Conecta los nodos que reciben el resultado a la salida final de Branch. El vínculo con Branch Return no transmite datos.",
-      "branchFrame": "Mueve «{{node}}» fuera del bucle o usa Collect para reunir primero sus entradas."
-    },
     "resetToDefault": "Restablecer a valor por defecto",
     "useCache": "Uso de la caché",
     "batch": "Lote",

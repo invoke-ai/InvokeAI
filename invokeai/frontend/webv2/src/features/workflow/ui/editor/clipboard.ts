@@ -86,6 +86,6 @@ export const buildDuplicateElements = (
   document: ProjectGraphState,
   nodeIds: string[]
 ): WorkflowGraphElements | null => {
-  const selection = getWorkflowGraphSelection(document, new Set(nodeIds));
+  const selection = getWorkflowGraphSelection(document, new Set(nodeIds), 'duplicate');
   return selection && cloneWorkflowGraphElements(selection, PASTE_OFFSET);
 };

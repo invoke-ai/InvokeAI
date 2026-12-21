@@ -94,7 +94,9 @@ describe('projectGraphReducer', () => {
       branches: { [entry.id]: { true_members: [], false_members: [nodeBId], return_id: join.id } },
     };
     const ids = new Set([entry.id, join.id]);
-    expect(getWorkflowGraphSelection(graph, ids)).toBeNull();
+    expect(getWorkflowGraphSelection(graph, ids)?.branches).toEqual({
+      [entry.id]: { true_members: [], false_members: [], return_id: join.id },
+    });
     ids.add(nodeBId);
     const fragment = getWorkflowGraphSelection(graph, ids)!;
     const copy = cloneWorkflowGraphElements(fragment, { x: 20, y: -10 }, true);

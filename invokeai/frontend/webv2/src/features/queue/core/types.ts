@@ -157,7 +157,7 @@ export interface QueueQueryScope {
 export interface QueueNodeFieldValue {
   fieldName: string;
   nodePath: string;
-  value: string | number | { imageName?: string } | null;
+  value: string | number | boolean | { imageName?: string } | null;
 }
 
 export interface QueueItemReadModel {

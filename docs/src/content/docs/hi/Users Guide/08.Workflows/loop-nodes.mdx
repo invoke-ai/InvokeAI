@@ -1,5 +1,5 @@
 ---
-title: Loop Nodes
+title: लूप और शाखाएँ
 description: For और Iterate से steps दोहराएँ या Branch और Branch Return से सिर्फ़ चुने हुए steps चलाएँ।
 sidebar:
   order: 4
@@ -8,6 +8,7 @@ lastUpdated: 2026-12-19
 
 Loop nodes किसी workflow को collection के हर item के लिए steps के एक ही समूह को दोहराने देते हैं। उदाहरण के लिए, एक workflow
 detector द्वारा पाई गई हर इमेज को process कर सकता है, कई seeds आज़मा सकता है, या एक बार में एक item करके परिणामों का collection बना सकता है।
+कौन से चरण चलेंगे, यह तय करने के लिए [सिर्फ़ चुनी हुई शाखा चलाएँ](#run-only-the-selected-branch) देखें।
 
 मुख्य loop दो nodes का उपयोग करता है:
 
@@ -227,51 +228,77 @@ state अपने आप बाहरी loop की state नहीं बन�
 
 ## सिर्फ़ चुनी हुई शाखा चलाएँ
 
-कौन से nodes चलेंगे, यह तय करने के लिए **Branch** और **Branch Return** का उपयोग करें। उदाहरण के लिए, **Enhance Prompt**
-चालू होने पर एक भाषा मॉडल prompt को बेहतर बना सकता है। स्विच बंद होने पर मूल टेक्स्ट ही आगे जाता है।
+**Branch** और **Branch Return** से चुनें कि भाषा मॉडल की मदद से prompt बेहतर बनाना है या मूल टेक्स्ट ही रखना है।
+**Branch** पर **Condition** स्विच तय करता है कि कौन सी शाखा चलेगी।
 
-1. **Add node** में **Branch** या **Branch Return** खोजें। जुड़ी हुई जोड़ी जोड़ने के लिए **Branch + Branch Return**
-   चुनें। एडिटर अपने आप **Branch Linkage** दिखाता है। यह कनेक्शन जोड़ी की पहचान कराता है और इससे डेटा नहीं जाता।
-   `Branch.condition` सीधे सेट करें या **Boolean Primitive** जोड़ें।
-2. दो **String Primitive** nodes जोड़ें। **Raw** की value `raw` रखें और मूल टेक्स्ट पढ़ने के लिए **Observer** का उपयोग
-   करें। Prompt सुधारने के लिए **Text LLM** सेट करें। **Call Saved Workflow** जोड़ें और ऐसा सेव किया हुआ workflow
-   चुनें जिसमें **Workflow Return** हो और कोई अनिवार्य input न हो। इस कॉल से कोई तार न जोड़ें।
-3. **Text LLM** और **Call Saved Workflow** एक साथ या एक-एक करके चुनें। एडिटर के नीचे **Assign branch** खोलकर
-   **Branch 1 · True** चुनें। दोनों nodes पर लेबल जाँचें। दोनों String nodes बाहर रखें और **Branch 1 · False** खाली छोड़ें।
-4. नीचे दिखाए अनुसार nodes जोड़ें। **Branch Return** पर कोई output नहीं है। **Branch** के अंतिम output को
-   **Collect** से जोड़ें।
+1. **Add node** में **Branch** या **Branch Return** खोजें और **Branch + Branch Return** चुनें।
+   एडिटर अपने आप **Branch Linkage** दिखाता है। यह कनेक्शन जोड़ी की पहचान कराता है और इससे डेटा नहीं जाता।
+   **Condition** सीधे सेट करें या एक **Boolean Primitive** जोड़ें।
+2. दो **String Primitive** nodes जोड़ें। पहले का नाम **Original** और उसकी वैल्यू `raw` रखें। दूसरे का नाम **Keep original**
+   रखें। **Text LLM** जोड़ें, एक मॉडल चुनें और उसे prompt बेहतर बनाने के निर्देश दें।
+3. **Text LLM** चुनें। नीचे वाले टूलबार या node के कॉन्टेक्स्ट मेनू से **Assign branch** खोलें और **Branch 1 · True** चुनें।
+   **Keep original** को **Branch 1 · False** में असाइन करें। **Original** को दोनों शाखाओं से बाहर रखें।
+4. चाहें तो **True** में **Call Saved Workflow** भी जोड़ें। ऐसा workflow चुनें जिसमें **Workflow Return** हो और कोई
+   अनिवार्य इनपुट न हो। असाइनमेंट का असर देखने के लिए इस कॉल से कोई तार न जोड़ें।
+5. नीचे दिखाए अनुसार nodes जोड़ें। **Branch Return** पर कोई आउटपुट नहीं है। **Branch** के **Output** को
+   **Collect** के **Collection Item** से जोड़ें।
 
 ```text
-Raw.value      -> Observer.value
-Raw.value      -> Text LLM.prompt
-Text LLM.value -> Branch Return.true_input
-Raw.value      -> Branch Return.false_input
-Branch.value   -> Collect.item
+Original.value      -> Text LLM.prompt
+Original.value      -> Keep original.value
+Text LLM.value      -> Branch Return.true_input
+Keep original.value -> Branch Return.false_input
+Branch.value        -> Collect.item
 ```
 
-स्विच बंद होने पर **Collect** को `raw` मिलता है। मॉडल का उपयोग नहीं होता और कॉल से कोई चाइल्ड workflow नहीं बनता।
-स्विच चालू होने पर **Text LLM** और बिना तार वाली कॉल, दोनों के सफल होने के बाद `Branch.value` से बेहतर किया गया
-टेक्स्ट मिलता है। परिणाम लौटने से पहले कोई काम विफल हो या रद्द हो जाए, तो परिणाम पर निर्भर nodes नहीं चलते।
-दूसरी शाखा भी नहीं चलती।
+![True शाखा में Text LLM और बिना तार वाला Call Saved Workflow है। False शाखा मूल टेक्स्ट को Branch Return तक पहुँचाती है। Branch नतीजा Collect को देता है।](../../contributing/assets/workflow-branch.png)
 
-पहले से मौजूद **If** के साथ इस्तेमाल के लिए `Branch.value` को `If.true_input` से भी जोड़ सकते हैं। उसकी condition को
-true पर सेट करें और `other` value वाले तीसरे **String Primitive** को `If.false_input` से जोड़ें।
+**Condition** बंद होने पर **Collect** को `raw` मिलता है। मॉडल और सेव किया हुआ workflow नहीं चलते। स्विच चालू होने
+पर **True** के **सभी** nodes के सफल होने के बाद `Branch.value` से बेहतर किया गया टेक्स्ट मिलता है। इसमें बिना तार वाली
+कॉल भी शामिल है। कोई चरण विफल होने या रन रद्द होने पर नतीजे का इंतज़ार कर रहे nodes नहीं चलते। दूसरी शाखा भी नहीं चलती।
 
-- **असाइनमेंट से तय होता है कि कौन से nodes चलेंगे।** **True** और **False** के बॉक्स उनके असाइन किए गए nodes के साथ
-  खिसकते हैं। खाली शाखा का कोई बॉक्स नहीं होता। किसी node को बॉक्स के अंदर खींचने से उसका असाइनमेंट नहीं बदलता।
-  Node का लेबल बताता है कि वह किस शाखा में है। असाइनमेंट बदलने या हटाने के लिए
-  **Assign branch** में दूसरी शाखा या **Outside any branch** चुनें। कीबोर्ड से चयन के लिए फ़ोकस वाले node पर **Enter**
-  दबाएँ। **Tab** से **Assign branch** पर जाएँ, **Enter** दबाएँ, ऐरो कीज़ से चुनें और **Enter** से पुष्टि करें।
-- **बाहरी nodes सामान्य रूप से चलते हैं।** वे किसी भी शाखा या सीधे उसके return input को डेटा दे सकते हैं। किसी सदस्य का
-  output सिर्फ़ उसी शाखा या उसके return input में जा सकता है। परिणाम `Branch.value` से बाहर आता है।
-- **हर return input पर अधिकतम एक तार जोड़ें।** किसी एक या दोनों को खाली छोड़ सकते हैं। अगर चुनी हुई शाखा का
-  return input खाली है तो उसका काम सफल होने के बाद `None` मिलता है। ऐसे में आगे के nodes को `None` स्वीकार करना
-  चाहिए। Condition तय होने पर भी हर जुड़ी हुई value सभी गंतव्यों के अनुकूल होनी चाहिए।
-- **जोड़ी और उसके सदस्य सबसे ऊपरी स्तर पर रखें।** Loop के अंतिम outputs लें या पहले **Collect** से items इकट्ठा
-  करें। किसी अन्य शाखा, **For** या **Iterate** के अंदर शाखा नहीं बना सकते। Batch और generator के controls बाहर रखें।
-- **पूरे समूह को कॉपी या डुप्लिकेट करें।** जोड़ी के दोनों nodes और सभी सदस्य चुनें। कोई सदस्य डिलीट करने पर वह शाखा से
-  हट जाता है। जोड़ी का कोई node डिलीट करने पर Run रुक जाता है। बदलाव को Undo करें या जोड़ी का दूसरा node भी डिलीट
-  करके बाकी सदस्यों को डिलीट करें या उनका असाइनमेंट हटाएँ।
+आप **False** शाखा खाली छोड़कर **Original** को सीधे **Branch Return** के **False** इनपुट से भी जोड़ सकते हैं।
+किसी मौजूदा **If** के साथ नतीजे का इस्तेमाल करने के लिए `Branch.value` को `If.true_input` से जोड़ें और
+`If.false_input` पर दूसरा विकल्प दें।
+
+### Prompt और seed एक साथ लौटाएँ
+
+हर शाखा एक वैल्यू लौटा सकती है। Prompt और उसके seed को एक साथ रखने के लिए दोनों को एक ही state में सेव करें।
+इसके लिए लूप की ज़रूरत नहीं है।
+
+1. हर शाखा में एक **String Primitive**, एक **Integer Primitive** और दो **Set Loop State Value** nodes जोड़ें।
+   **True** के लिए `sunrise` और `42`, **False** के लिए `sunset` और `7` रखें।
+2. पहले **Set Loop State Value** पर **Key** को `prompt` पर सेट करें और स्ट्रिंग को **Value** से जोड़ें।
+   इसके **State** आउटपुट को दूसरे node के **State** इनपुट से जोड़ें। दूसरे node की **Key** को `seed` पर सेट करें
+   और पूर्णांक को **Value** से जोड़ें। दूसरे node के **State** आउटपुट को **Branch Return** की उसी शाखा के इनपुट से जोड़ें।
+3. दोनों शाखाओं के बाहर दो **Get Loop State Value** nodes के **State** इनपुट से `Branch.value` को जोड़ें।
+   एक से `prompt` पढ़ें और दूसरे से `seed`।
+
+![हर शाखा prompt और seed को एक state में रखती है। दो Get Loop State Value nodes चुनी हुई True शाखा से sunrise और 42 पढ़ते हैं।](../../contributing/assets/workflow-branch-values.png)
+
+### शाखा का असाइनमेंट बदलें
+
+- **एक या अधिक nodes चुनें** और **Assign branch** का इस्तेमाल करें। कीबोर्ड से किसी node पर फ़ोकस करें,
+  **Shift+F10** दबाएँ और **Assign branch** चुनें। विकल्प बंद हो तो चयन से नोट्स, कनेक्टर और कंट्रोल nodes हटाएँ।
+  **Branch** का नाम बदलने पर उसके सदस्यों और बॉक्स के लेबल भी बदल जाते हैं। किसी node को बॉक्स के अंदर या बाहर
+  खींचने से उसका असाइनमेंट नहीं बदलता।
+- **जोड़ी और उसके सदस्यों को लूप और दूसरी शाखाओं के बाहर रखें।** लूप के अंतिम आउटपुट लें या पहले **Collect** से
+  आइटम इकट्ठा करें। बैच और जनरेटर के कंट्रोल बाहर रखें। चक्र बनने से रोकने के लिए **Condition** को इनपुट देने वाले
+  और **Output** पढ़ने वाले nodes जोड़ी के बाहर रखें।
+- **कनेक्शन जाँचें।** बाहर के nodes सामान्य रूप से चलते हैं और किसी भी शाखा को डेटा दे सकते हैं। असाइन किया गया node
+  सिर्फ़ अपनी शाखा या उसके रिटर्न इनपुट को डेटा दे सकता है। नतीजा सिर्फ़ `Branch.value` से बाहर आता है। Canvas की किसी
+  लेयर के workflow में यह आउटपुट तभी चुनें जब दोनों शाखाएँ एक-एक इमेज लौटाती हों।
+- **दोनों रिटर्न इनपुट जाँचें**, भले ही शर्त तय हो। हर इनपुट पर ज़्यादा से ज़्यादा एक तार लगा सकते हैं। आगे के हर इनपुट को
+  सभी संभावित नतीजे स्वीकार करने चाहिए। रिटर्न इनपुट खाली होने पर शाखा अपना काम सफलतापूर्वक पूरा करके `None` लौटाती है।
+  अगर नतीजे का इस्तेमाल नहीं होता या आगे के सभी इनपुट
+  `None` स्वीकार करते हैं, तो कोई एक या दोनों रिटर्न इनपुट खाली छोड़ सकते हैं। मसलन, `Collect.item` इसे स्वीकार करता है,
+  लेकिन `Iterate.collection` को एक collection चाहिए।
+- **जोड़ी को कॉपी या डुप्लिकेट करने के लिए** **Branch** और **Branch Return** दोनों के साथ मनचाहे सदस्य चुनें।
+  सिर्फ़ सदस्य चुनने पर **Copy** और **Paste** से बनी कॉपियाँ सभी शाखाओं के बाहर रहती हैं और स्विच की दोनों स्थितियों में
+  चल सकती हैं। **Duplicate** से बनी कॉपियाँ अपनी मूल शाखा में ही रहती हैं।
+- **अधूरी जोड़ी को ठीक करें**, तभी workflow चल पाएगा। डिलीट करने का बदलाव Undo करें या बचे हुए सदस्य चुनकर
+  **Assign branch** में **Outside any branch** या किसी दूसरी जोड़ी की शाखा चुनें। अगर **Branch** या **Branch Return**
+  में से कोई अकेला बचा है तो उसे डिलीट करें और कनेक्शन जाँचें।
 
 ## If की शाखाएँ कब चलती हैं
 
@@ -329,4 +356,4 @@ collector या iterator connection तक जाएँ, फिर workflow क
 - `Cartesian Product of Collections` का उपयोग सावधानी से करें: बड़े inputs बहुत सारे pairs बना सकते हैं।
 
 इन connections के पीछे के execution और validation नियमों के लिए, contributor reference देखें:
-[`Loop Nodes Architecture`](/contributing/loop-nodes/)।
+[Loop and Branch Architecture](/contributing/loop-nodes/)।

@@ -36,6 +36,8 @@ import {
   getConnectorDeletionSpliceConnections,
   getConnectorInputEdgeIndexed,
   getConnectorOutputEdgesIndexed,
+  type ResolvedConnectorSource,
+  resolveWorkflowEdgeSourceIndexed,
 } from './connectors';
 import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs } from './fields';
 import { LOOP_LINKAGE_FIELD } from './forLoops';
@@ -165,21 +167,38 @@ const isLoopLinkageEdge = (edge: WorkflowEdge): boolean =>
 
 export const getWorkflowGraphSelection = (
   document: ProjectGraphState,
-  selectedIds: ReadonlySet<string>
+  selectedIds: ReadonlySet<string>,
+  mode: 'copy' | 'duplicate' = 'copy'
 ): WorkflowGraphSelection | null => {
   const index = createWorkflowGraphIndex(document.nodes, document.edges);
-  const copiedIds = new Set([...selectedIds, ...getBridgingConnectorIds(document.nodes, index, selectedIds)]);
-  const nodes = document.nodes.filter((node) => copiedIds.has(node.id));
+  const bridges = getBridgingConnectorIds(document.nodes, index, selectedIds);
+  const nodes = document.nodes.filter(({ id }) => selectedIds.has(id) || bridges.has(id));
+  const copiedIds = new Set(nodes.map(({ id }) => id));
   const branches = new Map<string, WorkflowBranches[string]>();
+  const pairedReturns = new Set<string>();
   for (const [owner, pair] of Object.entries(document.branches ?? {})) {
-    const bundle = [owner, pair.return_id, ...pair.true_members, ...pair.false_members];
-    if (!bundle.some((id) => copiedIds.has(id))) {
-      continue;
-    }
-    if (!bundle.every((id) => copiedIds.has(id) && index.nodesById.has(id))) {
+    const paired = copiedIds.has(owner);
+    if (paired !== copiedIds.has(pair.return_id)) {
       return null;
     }
-    branches.set(owner, pair);
+    if (!paired && mode === 'copy') {
+      continue;
+    }
+    const true_members = pair.true_members.filter((id) => copiedIds.has(id));
+    const false_members = pair.false_members.filter((id) => copiedIds.has(id));
+    if (paired || true_members.length || false_members.length) {
+      branches.set(owner, { return_id: pair.return_id, true_members, false_members });
+      pairedReturns.add(pair.return_id);
+    }
+  }
+  for (const node of nodes) {
+    if (
+      isInvocationNode(node) &&
+      ((node.data.type === 'branch' && !branches.has(node.id)) ||
+        (node.data.type === 'branch_return' && !pairedReturns.has(node.id)))
+    ) {
+      return null;
+    }
   }
   const edges: WorkflowEdge[] = [];
   const incomingEdges: WorkflowEdge[] = [];
@@ -191,7 +210,7 @@ export const getWorkflowGraphSelection = (
 
     if (copiedIds.has(edge.source)) {
       edges.push(edge);
-    } else if (!isLoopLinkageEdge(edge)) {
+    } else if (mode === 'copy' && !isLoopLinkageEdge(edge)) {
       // A For links to exactly one ForReturn, so a pasted ForReturn never takes the original's linkage.
       incomingEdges.push(edge);
     }
@@ -1132,8 +1151,8 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       }
 
       // Guards id collisions (a stale paste after undo): existing ids win; duplicates drop with their edges.
-      const existingNodeIds = new Set(document.nodes.map((node) => node.id));
-      const nodes = action.nodes.filter((node) => !existingNodeIds.has(node.id));
+      const index = createWorkflowGraphIndex(document.nodes, document.edges);
+      const nodes = action.nodes.filter((node) => !index.nodesById.has(node.id));
 
       if (nodes.length === 0) {
         return document;
@@ -1141,18 +1160,28 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
 
       const acceptedNodesById = new Map(nodes.map((node) => [node.id, node]));
       const droppedNodeIds = new Set(
-        action.nodes.filter((node) => existingNodeIds.has(node.id)).map((node) => node.id)
+        action.nodes.filter((node) => index.nodesById.has(node.id)).map((node) => node.id)
       );
       const existingEdgeIds = new Set(document.edges.map((edge) => edge.id));
+      const members = new Set(
+        Object.values(document.branches ?? {}).flatMap((pair) => [...pair.true_members, ...pair.false_members])
+      );
+      const sourceCache = new Map<string, ResolvedConnectorSource | null>();
       const filledInputs = new Set<string>();
       const edges = action.edges.filter((edge) => {
         const target = acceptedNodesById.get(edge.target);
-        // Pasted nodes may be fed by existing nodes, never by one that only shares a dropped duplicate's id or is gone.
-        const sourceExists =
-          acceptedNodesById.has(edge.source) || (existingNodeIds.has(edge.source) && !droppedNodeIds.has(edge.source));
-
-        if (!target || !sourceExists || existingEdgeIds.has(edge.id)) {
+        if (!target || existingEdgeIds.has(edge.id)) {
           return false;
+        }
+        if (!acceptedNodesById.has(edge.source)) {
+          if (!index.nodesById.has(edge.source) || droppedNodeIds.has(edge.source)) {
+            return false;
+          }
+          // A source may have joined an arm since Copy. Its private outputs cannot feed pasted nodes.
+          const source = members.size ? resolveWorkflowEdgeSourceIndexed(edge, index, undefined, sourceCache) : null;
+          if (source && members.has(source.nodeId)) {
+            return false;
+          }
         }
 
         // A non-collect input holds at most one connection, as in `addEdgeToDocument`.
@@ -1170,15 +1199,34 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
         return true;
       });
 
-      if (
-        action.branches &&
-        (droppedNodeIds.size || Object.keys(action.branches).some((id) => Object.hasOwn(document.branches ?? {}, id)))
-      ) {
-        return document;
+      let branches = document.branches;
+      if (action.branches) {
+        if (droppedNodeIds.size) {
+          return document;
+        }
+        branches = { ...document.branches, ...action.branches };
+        for (const [id, pair] of Object.entries(action.branches)) {
+          if (acceptedNodesById.has(id)) {
+            if (!acceptedNodesById.has(pair.return_id) || Object.hasOwn(document.branches ?? {}, id)) {
+              return document;
+            }
+            continue;
+          }
+          // A member duplicated in place still belongs to its source pair, including a broken one.
+          const existing = document.branches?.[id];
+          if (!existing || existing.return_id !== pair.return_id || acceptedNodesById.has(pair.return_id)) {
+            return document;
+          }
+          branches[id] = {
+            return_id: pair.return_id,
+            true_members: [...existing.true_members, ...pair.true_members],
+            false_members: [...existing.false_members, ...pair.false_members],
+          };
+        }
       }
       return {
         ...document,
-        ...(action.branches && { branches: { ...document.branches, ...action.branches } }),
+        ...(branches && { branches }),
         edges: [...document.edges, ...edges],
         nodes: [...document.nodes, ...nodes],
       };

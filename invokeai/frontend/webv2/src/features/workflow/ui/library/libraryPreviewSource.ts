@@ -2,8 +2,7 @@ import type { GraphPreviewSourceState, InvocationTemplates, ProjectGraphState } 
 import type * as GraphPreviewDialogModule from '@features/workflow/ui/graph-preview/GraphPreviewDialog';
 
 import { Center, Portal, Spinner } from '@chakra-ui/react';
-import { ForLoopGraphValidationError } from '@features/workflow/core/forLoops';
-import { compileProjectGraph } from '@features/workflow/graph';
+import { compileProjectGraph, getWorkflowCompileErrorReason } from '@features/workflow/graph';
 import { createDeferredModule } from '@platform/react/deferredModule';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { CloseButton } from '@platform/ui/Button';
@@ -136,13 +135,7 @@ const compileLibraryGraphPreviewSource = (
       destinationLabel: null,
       document,
       graph: null,
-      invalidReasons: [
-        error instanceof ForLoopGraphValidationError
-          ? error.reason
-          : error instanceof Error
-            ? error.message
-            : String(error),
-      ],
+      invalidReasons: [getWorkflowCompileErrorReason(error)],
       isLive: false,
       notices: [],
       summaryRows: [],

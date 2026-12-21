@@ -11,6 +11,8 @@ import { type ReactFlowState, useStore, ViewportPortal } from '@xyflow/react';
 import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { getBranchArmLabel, getBranchViews } from './flowAdapters';
+
 const BOUNDARY_PADDING = 24;
 
 interface BoundaryRect {
@@ -72,7 +74,7 @@ type BodyBoundary =
   | {
       arm: 'true' | 'false';
       bodyNodeIds: string[];
-      number: number;
+      branchName: number | string;
       ownerId: string;
     };
 
@@ -88,16 +90,16 @@ export const LoopBodyBoundaryOverlay = ({
       return loops;
     }
     const bodies: BodyBoundary[] = [...loops];
-    Object.entries(branches).forEach(([ownerId, pair], index) => {
+    for (const { ownerId, pair, branchName } of getBranchViews({ branches, edges, nodes })) {
       for (const arm of ['true', 'false'] as const) {
         const bodyNodeIds = pair[`${arm}_members`];
         if (bodyNodeIds.length) {
-          bodies.push({ arm, bodyNodeIds, number: index + 1, ownerId });
+          bodies.push({ arm, bodyNodeIds, branchName, ownerId });
         }
       }
-    });
+    }
     return bodies;
-  }, [branches, loops]);
+  }, [branches, edges, loops, nodes]);
 
   return boundaries.length > 0 ? <BodyBoundaries boundaries={boundaries} /> : null;
 };
@@ -132,7 +134,7 @@ const BodyBoundaries = memo(({ boundaries }: { boundaries: BodyBoundary[] }) => 
             ? { border: 'border.emphasized', text: 'fg.subtle' }
             : getStatusColor(boundary.status);
         const bodyLabel = isBranch
-          ? t(isFalse ? 'nodes.branchFalse' : 'nodes.branchTrue', { number: boundary.number })
+          ? getBranchArmLabel(t, boundary.branchName, boundary.arm)
           : t('nodes.forLoopBodyBoundary');
         const statusLabel =
           isBranch || isWorkflowImageExport || boundary.status === 'complete'
@@ -171,7 +173,7 @@ const BodyBoundaries = memo(({ boundaries }: { boundaries: BodyBoundary[] }) => 
               top={stacked ? -11 : -6}
               left={8}
               px={1}
-              bg={isBranch ? 'bg' : 'bg.canvas'}
+              bg="bg.canvas"
               color={colors.text}
               fontSize="md"
               lineHeight="short"

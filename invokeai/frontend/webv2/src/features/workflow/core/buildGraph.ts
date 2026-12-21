@@ -30,14 +30,14 @@ import {
 import { judgeWorkflowFields } from './fieldState';
 import {
   createForLoopValidationReason,
-  ForLoopGraphValidationError,
   getCanonicalWorkflowEdges,
-  getWorkflowExecutionOrder,
+  getWorkflowExecutionPlan,
   validateForLoopGraph,
 } from './forLoops';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
 import {
   createWorkflowIssue,
+  formatWorkflowReadinessReason,
   type WorkflowIssueReason,
   type WorkflowReadinessIssueKind,
   type WorkflowReadinessReason,
@@ -197,13 +197,20 @@ export const getProjectGraphReadiness = (
 
   const branchIssue = validateBranches(document, templates);
   if (branchIssue) {
-    const { nodeId, fieldName } = branchIssue.workflowIssue;
-    if (!nodeId || !fieldName || !judgement.nodes.get(nodeId)?.fields.get(fieldName)?.issue) {
+    const { nodeId, fieldName, messageKey } = branchIssue.workflowIssue;
+    const alreadyReported = reasons.some(
+      (reason) =>
+        'workflowIssue' in reason &&
+        reason.workflowIssue.nodeId === nodeId &&
+        reason.workflowIssue.fieldName === fieldName &&
+        (fieldName !== undefined || reason.workflowIssue.messageKey === messageKey)
+    );
+    if (!alreadyReported) {
       reasons.push(branchIssue);
     }
   }
 
-  if (!document.branches && getWorkflowExecutionOrder(document) === null) {
+  if (!document.branches && getWorkflowExecutionPlan(document).order === null) {
     reasons.push(createWorkflowIssue('cycle'));
   }
 
@@ -247,6 +254,20 @@ const toGraphInputValue = (
   return options.preserveBoardSentinel || (resolved !== 'auto' && resolved !== 'none') ? resolved : undefined;
 };
 
+class WorkflowGraphValidationError extends Error {
+  constructor(readonly reason: WorkflowReadinessReason) {
+    super(formatWorkflowReadinessReason(reason));
+    this.name = 'WorkflowGraphValidationError';
+  }
+}
+
+export const getWorkflowCompileErrorReason = (error: unknown): string | WorkflowReadinessReason => {
+  if (error instanceof WorkflowGraphValidationError) {
+    return error.reason;
+  }
+  return error instanceof Error ? error.message : String(error);
+};
+
 export const compileProjectGraph = (
   document: ProjectGraphState,
   templates: InvocationTemplates,
@@ -254,13 +275,13 @@ export const compileProjectGraph = (
 ): CompiledWorkflowGraph => {
   const branchIssue = validateBranches(document, templates);
   if (branchIssue) {
-    throw new Error(branchIssue.workflowIssue.message);
+    throw new WorkflowGraphValidationError(branchIssue);
   }
 
   const forLoopError = validateForLoopGraph(document);
 
   if (forLoopError) {
-    throw new ForLoopGraphValidationError(forLoopError);
+    throw new WorkflowGraphValidationError(createForLoopValidationReason(forLoopError));
   }
 
   const executableNodes = getExecutableNodes(document).filter((node) => templates[node.data.type] !== undefined);

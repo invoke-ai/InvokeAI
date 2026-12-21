@@ -45223,7 +45223,7 @@ export type components = {
              * Value
              * @description The value to substitute into the node/field.
              */
-            value: string | number | components["schemas"]["ImageField"] | components["schemas"]["VideoField"] | (string | number | components["schemas"]["ImageField"] | components["schemas"]["VideoField"])[];
+            value: string | number | components["schemas"]["ImageField"] | components["schemas"]["VideoField"] | (string | number | components["schemas"]["ImageField"] | components["schemas"]["VideoField"])[] | boolean;
         };
         /**
          * NodePackInfo

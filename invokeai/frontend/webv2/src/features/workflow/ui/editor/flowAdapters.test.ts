@@ -357,7 +357,7 @@ describe('flowAdapters identity preservation', () => {
     expect(afterDeletion.map(({ id }) => id)).toEqual(['output']);
   });
 
-  it('retains Branch link endpoints in compact mode without exposing the hidden selection output', () => {
+  it('retains Branch link endpoints in compact mode without exposing hidden outputs on either node', () => {
     const entry = createNode('a');
     entry.data.type = 'branch';
     const join = createNode('b');
@@ -370,12 +370,15 @@ describe('flowAdapters identity preservation', () => {
     const branch = { ...createTemplate(), type: 'branch' };
     branch.outputs.selected = { ...branch.outputs.value!, name: 'selected', uiHidden: true };
     branch.outputs.branch_linkage = { ...branch.outputs.value!, name: 'branch_linkage' };
-    const [source, target] = toFlowNodes(doc, [], { branch }, undefined, true);
+    const branch_return = { ...createTemplate(), type: 'branch_return' };
+    branch_return.outputs.value!.uiHidden = true;
+    const [source, target] = toFlowNodes(doc, [], { branch, branch_return }, undefined, true);
     expect(source?.type === 'invocation' && source.data.connectedSourceHandles).toEqual(['branch_linkage']);
     expect(target?.type === 'invocation' && target.data.connectedTargetHandles).toEqual(['branch_linkage']);
     expect(
       source?.type === 'invocation' && source.data.template?.outputTemplates.map(({ name }) => name)
     ).not.toContain('selected');
+    expect(target?.type === 'invocation' && target.data.template?.outputTemplates).toEqual([]);
   });
 
   it('renders direct loop linkage edges with their dedicated flow type and style', () => {

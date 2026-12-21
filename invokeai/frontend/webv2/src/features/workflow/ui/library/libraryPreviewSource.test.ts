@@ -119,6 +119,26 @@ describe('buildLibraryGraphPreviewSource', () => {
     expect(result.positionHints?.[sinkId]).toEqual({ x: 240, y: 80 });
   });
 
+  it('keeps the translation key and node label for a broken Branch in a cached preview', () => {
+    const branch = template('branch', {});
+    const node = buildInvocationNode(branch, { x: 0, y: 0 });
+    node.data.label = 'Upscale?';
+    const doc = { ...createProjectGraph('incomplete'), nodes: [node] };
+
+    const result = buildLibraryGraphPreviewSource(doc, { branch });
+
+    expect(result.graph).toBeNull();
+    expect(result.invalidReasons).toMatchObject([
+      {
+        workflowIssue: {
+          messageKey: 'nodes.readiness.branchPair',
+          messageValues: { node: 'Upscale?' },
+          nodeId: node.id,
+        },
+      },
+    ]);
+  });
+
   it('surfaces a compile failure as an invalid reason instead of throwing', () => {
     const { doc } = buildDocument();
     // Malformed cached node collections must exercise compilation failure rather than an empty successful graph.

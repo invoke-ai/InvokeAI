@@ -1,5 +1,5 @@
 import type { ProjectGraphAction } from '@features/workflow/core/document';
-import type { ForLoopValidationReason } from '@features/workflow/core/forLoops';
+import type { WorkflowReadinessReason } from '@features/workflow/core/readinessIssues';
 import type { ProjectGraphState, ProjectWorkflowSource, XYPosition } from '@features/workflow/core/types';
 import type { LogSource } from '@platform/logging/contracts';
 import type { ReactNode } from 'react';
@@ -137,7 +137,7 @@ export interface GraphPreviewSourceState {
   document?: ProjectGraphState;
   /** Human-readable result destination (e.g. "Gallery"), set for every source by the builder. */
   destinationLabel: string | null;
-  invalidReasons: Array<string | ForLoopValidationReason>;
+  invalidReasons: Array<string | WorkflowReadinessReason>;
   /** Recompiled from current project state, rather than a saved compiled graph replayed; sets the dialog subtitle. */
   isLive: boolean;
   notices: GraphPreviewNotice[];

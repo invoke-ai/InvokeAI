@@ -351,20 +351,6 @@
     "variant": "Variante"
   },
   "nodes": {
-    "assignBranch": "Zweig zuweisen",
-    "branchTrue": "Branch {{number}} · Wahr",
-    "branchFalse": "Branch {{number}} · Falsch",
-    "branchOutside": "Außerhalb aller Zweige",
-    "branchLinkage": "Branch-Verknüpfung",
-    "branchCopyWhole": "Wähle zum Kopieren oder Duplizieren beide Branch-Knoten und alle zugehörigen Knoten aus.",
-    "readiness": {
-      "branchPair": "Erstelle ein verknüpftes Paar aus Branch und Branch Return oder entferne das unvollständige Paar.",
-      "branchMember": "Weise „{{node}}“ nur einem Zweig zu. Verwende normale Knoten außerhalb von Schleifen und Stapeln.",
-      "branchWire": "Verbinde Ausgaben von „{{node}}“ nur innerhalb des Zweigs oder mit dem passenden Eingang von Branch Return.",
-      "branchResult": "Verbinde für jeden Zweig von „{{node}}“ höchstens einen Wert. Jeder Wert muss zu allen Zielen passen.",
-      "branchOutput": "Verbinde nachfolgende Knoten mit dem endgültigen Ausgang von Branch. Die Verknüpfung mit Branch Return überträgt keine Daten.",
-      "branchFrame": "Verschiebe „{{node}}“ aus der Schleife oder fasse die Eingaben zuerst mit Collect zusammen."
-    },
     "resetToDefault": "Auf Standardwert zurücksetzen",
     "useCache": "Benutze Cache",
     "saveToGallery": "In Galerie speichern",

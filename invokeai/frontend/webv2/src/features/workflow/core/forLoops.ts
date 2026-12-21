@@ -32,16 +32,6 @@ export interface ForLoopValidationReason {
 
 export const createForLoopValidationReason = (key: ForLoopGraphError): ForLoopValidationReason => ({ key });
 
-export class ForLoopGraphValidationError extends Error {
-  readonly reason: ForLoopValidationReason;
-
-  constructor(key: ForLoopGraphError) {
-    super(`For loop validation failed: ${key}.`);
-    this.name = 'ForLoopGraphValidationError';
-    this.reason = createForLoopValidationReason(key);
-  }
-}
-
 export const localizeForLoopValidationReason = (
   reason: string | ForLoopValidationReason,
   translate: (key: string) => string
@@ -186,10 +176,12 @@ const resolveCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes'
   ];
 };
 
+type WorkflowExecutionPlan = { order: readonly string[] } | { order: null; cycle: readonly string[] };
+
 interface WorkflowTopologyCacheEntry {
   canonicalEdges: readonly LoopEdge[];
   forLoopValidation?: ForLoopGraphError | null;
-  order?: string[] | null;
+  plan?: WorkflowExecutionPlan;
   orderBranches?: ProjectGraphState['branches'];
   loopBodyBoundaries?: LoopBodyBoundary[];
   nodes: WorkflowNode[];
@@ -222,13 +214,13 @@ export const getCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nod
   getTopologyCacheEntry(document).canonicalEdges;
 
 /** Branch ordering edges exist only for validation, never for compilation or input hydration. */
-export const getWorkflowExecutionOrder = (
+export const getWorkflowExecutionPlan = (
   document: Pick<ProjectGraphState, 'nodes' | 'edges' | 'branches'>
-): readonly string[] | null => {
+): WorkflowExecutionPlan => {
   const entry = getTopologyCacheEntry(document);
 
-  if (entry.order !== undefined && entry.orderBranches === document.branches) {
-    return entry.order;
+  if (entry.plan && entry.orderBranches === document.branches) {
+    return entry.plan;
   }
 
   const adjacency = new Map<string, string[]>();
@@ -269,44 +261,44 @@ export const getWorkflowExecutionOrder = (
   }
 
   const order: string[] = [];
-  const state = new Map<string, 'visiting' | 'done'>();
+  const visiting = new Set<string>();
+  const done = new Set<string>();
 
-  const visit = (nodeId: string): boolean => {
-    const nodeState = state.get(nodeId);
-
-    if (nodeState === 'visiting') {
-      return true;
+  const visit = (nodeId: string): string[] | undefined => {
+    if (visiting.has(nodeId)) {
+      const path = [...visiting];
+      return path.slice(path.indexOf(nodeId));
     }
 
-    if (nodeState === 'done') {
-      return false;
+    if (done.has(nodeId)) {
+      return;
     }
 
-    state.set(nodeId, 'visiting');
+    visiting.add(nodeId);
 
     for (const nextNodeId of adjacency.get(nodeId) ?? []) {
-      if (visit(nextNodeId)) {
-        return true;
+      const cycle = visit(nextNodeId);
+      if (cycle) {
+        return cycle;
       }
     }
 
-    state.set(nodeId, 'done');
+    visiting.delete(nodeId);
+    done.add(nodeId);
     order.push(nodeId);
-    return false;
   };
 
-  let cyclic = false;
-
+  let cycle: string[] | undefined;
   for (const nodeId of adjacency.keys()) {
-    if (visit(nodeId)) {
-      cyclic = true;
+    cycle = visit(nodeId);
+    if (cycle) {
       break;
     }
   }
 
   entry.orderBranches = document.branches;
-  entry.order = cyclic ? null : order.reverse();
-  return entry.order;
+  entry.plan = cycle ? { order: null, cycle } : { order: order.reverse() };
+  return entry.plan;
 };
 
 const walk = (startIds: Iterable<string>, adjacency: Map<string, string[]>): Set<string> => {

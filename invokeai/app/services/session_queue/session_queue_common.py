@@ -89,7 +89,7 @@ BatchDataType = Union[BatchScalarDataType, list[BatchScalarDataType]]
 class NodeFieldValue(BaseModel):
     node_path: str = Field(description="The node into which this batch data item will be substituted.")
     field_name: str = Field(description="The field into which this batch data item will be substituted.")
-    value: BatchDataType = Field(description="The value to substitute into the node/field.")
+    value: BatchDataType | StrictBool = Field(description="The value to substitute into the node/field.")
 
 
 class BatchDatum(BaseModel):

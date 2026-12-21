@@ -14,8 +14,7 @@ import type { TFunction } from 'i18next';
 
 import { compileGeneratePreviewGraph, getGenerateNodeProvenance } from '@features/generation/preview';
 import { getGenerationUiPolicy } from '@features/generation/settings';
-import { compileProjectGraph } from '@features/workflow/graph';
-import { ForLoopGraphValidationError } from '@features/workflow/utility';
+import { compileProjectGraph, getWorkflowCompileErrorReason } from '@features/workflow/graph';
 import { getDestinationLabel } from '@workbench/invocation';
 import { getActiveProjectGraph } from '@workbench/projectWorkflows';
 import { getProjectWidgetValues } from '@workbench/widgetState';
@@ -81,13 +80,7 @@ const buildWorkflowSource = (
       ...EMPTY_SOURCE_BASE,
       document,
       graph: null,
-      invalidReasons: [
-        error instanceof ForLoopGraphValidationError
-          ? error.reason
-          : error instanceof Error
-            ? error.message
-            : String(error),
-      ],
+      invalidReasons: [getWorkflowCompileErrorReason(error)],
       isLive: true,
     };
   }

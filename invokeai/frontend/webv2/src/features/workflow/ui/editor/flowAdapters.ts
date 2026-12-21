@@ -13,6 +13,7 @@ import type {
   WorkflowNotesNode,
 } from '@features/workflow/contracts';
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
+import type { TFunction } from 'i18next';
 import type { CSSProperties } from 'react';
 
 import { isExecutableInvocationType } from '@features/workflow/graph';
@@ -40,7 +41,7 @@ export type InvocationTemplateStatus = 'error' | 'loaded' | 'loading';
 
 export type InvocationFlowNode = FlowNode<
   {
-    branchNumber?: number;
+    branchName?: number | string;
     branchArm?: 'true' | 'false';
     canUseCache: boolean;
     documentNode: WorkflowInvocationNode;
@@ -94,7 +95,9 @@ const createInvocationNodeTemplateView = (
   hasImageOutput: hasImageOutput(template),
   inputTemplates: sortByUiOrder(inputs.filter((input) => !input.uiHidden)),
   isExecutable: isExecutableInvocationType(template.type),
-  outputTemplates: Object.values(template.outputs).filter((output) => template.type !== 'branch' || !output.uiHidden),
+  outputTemplates: Object.values(template.outputs).filter(
+    (output) => !output.uiHidden || (template.type !== 'branch' && template.type !== 'branch_return')
+  ),
   template,
 });
 
@@ -206,6 +209,30 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
 const reuseUnchanged = <T>(next: T[], previous: readonly T[]): T[] =>
   next.length === previous.length && next.every((item, index) => item === previous[index]) ? (previous as T[]) : next;
 
+export const getBranchViews = (
+  { branches, nodes, edges }: Pick<ProjectGraphState, 'branches' | 'nodes' | 'edges'>,
+  { nodesById } = createWorkflowGraphIndex(nodes, edges)
+) =>
+  Object.entries(branches ?? {}).map(([ownerId, pair], index) => {
+    const entry = nodesById.get(ownerId);
+    const join = nodesById.get(pair.return_id);
+    return {
+      ownerId,
+      pair,
+      branchName: entry?.data.label.trim() || index + 1,
+      complete:
+        entry?.type === 'invocation' &&
+        entry.data.type === 'branch' &&
+        join?.type === 'invocation' &&
+        join.data.type === 'branch_return',
+    };
+  });
+
+export const getBranchArmLabel = (t: TFunction, name: number | string, arm: 'true' | 'false') =>
+  t(arm === 'true' ? 'nodes.branchTrue' : 'nodes.branchFalse', {
+    branch: typeof name === 'string' ? name : t('nodes.branchNumber', { number: name }),
+  });
+
 export const toFlowNodes = (
   document: ProjectGraphState,
   previousNodes: WorkflowFlowNode[] = [],
@@ -221,18 +248,16 @@ export const toFlowNodes = (
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
-  const branchNodes = new Map<string, { branchNumber: number; branchArm?: 'true' | 'false' }>();
-  Object.entries(document.branches ?? {}).forEach(([ownerId, pair], index) => {
-    const branchNumber = index + 1;
-    branchNodes.set(ownerId, { branchNumber });
-    branchNodes.set(pair.return_id, { branchNumber });
-    for (const id of pair.true_members) {
-      branchNodes.set(id, { branchNumber, branchArm: 'true' });
+  const branchNodes = new Map<string, { branchName: number | string; branchArm?: 'true' | 'false' }>();
+  for (const { ownerId, pair, branchName } of getBranchViews(document, index)) {
+    branchNodes.set(ownerId, { branchName });
+    branchNodes.set(pair.return_id, { branchName });
+    for (const branchArm of ['true', 'false'] as const) {
+      for (const id of pair[`${branchArm}_members`]) {
+        branchNodes.set(id, { branchName, branchArm });
+      }
     }
-    for (const id of pair.false_members) {
-      branchNodes.set(id, { branchNumber, branchArm: 'false' });
-    }
-  });
+  }
 
   const nodes = document.nodes.map((documentNode): WorkflowFlowNode => {
     const previous = previousById.get(documentNode.id);
@@ -254,7 +279,7 @@ export const toFlowNodes = (
       const fieldStates = judgement.nodes.get(documentNode.id) ?? null;
       if (
         previous?.type === 'invocation' &&
-        previous.data.branchNumber === branch?.branchNumber &&
+        previous.data.branchName === branch?.branchName &&
         previous.data.branchArm === branch?.branchArm &&
         previous.data.canUseCache === canUseCache &&
         previous.data.documentNode === documentNode &&
@@ -676,15 +701,12 @@ export const toFlowEdges = (
   // The pair owns this wire. It has no independent data, selection or deletion in the document.
   if (document.branches) {
     const usedIds = new Set(edges.map(({ id }) => id));
-    for (const [source, { return_id: target }] of Object.entries(document.branches)) {
-      const entry = index.nodesById.get(source);
-      const join = index.nodesById.get(target);
-      if (
-        entry?.type !== 'invocation' ||
-        entry.data.type !== 'branch' ||
-        join?.type !== 'invocation' ||
-        join.data.type !== 'branch_return'
-      ) {
+    for (const {
+      ownerId: source,
+      pair: { return_id: target },
+      complete,
+    } of getBranchViews(document, index)) {
+      if (!complete) {
         continue;
       }
       let id = `branch:${source}`;

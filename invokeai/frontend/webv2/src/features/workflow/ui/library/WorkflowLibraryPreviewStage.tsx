@@ -2,7 +2,7 @@ import type { ProjectGraphState } from '@features/workflow/core/types';
 import type { WorkflowDocumentGraphHandle } from '@features/workflow/ui/graph-preview/WorkflowDocumentGraph';
 
 import { Box, Menu, Portal, Stack, type SystemStyleObject } from '@chakra-ui/react';
-import { localizeForLoopValidationReason } from '@features/workflow/core/forLoops';
+import { localizeWorkflowReadinessReason } from '@features/workflow/core/readinessIssues';
 import { hasMultipleWorkflowReturnNodes } from '@features/workflow/core/workflowJson';
 import {
   buildWorkflowPreviewModel,
@@ -291,7 +291,7 @@ export const WorkflowLibraryPreviewStage = ({
           ) : (
             <WorkflowPreviewStageMessage isAlert>
               {t('graphPreview.invalidTitle')}{' '}
-              {compiled.invalidReasons.map((reason) => localizeForLoopValidationReason(reason, t)).join(' ')}
+              {compiled.invalidReasons.map((reason) => localizeWorkflowReadinessReason(reason, t)).join(' ')}
             </WorkflowPreviewStageMessage>
           )
         ) : model?.nodes.size === 0 ? (

@@ -8,6 +8,8 @@ export interface FieldType {
   name: string;
   cardinality: FieldCardinality;
   batch: boolean;
+  /** A default permits omission, but only a nullable field accepts a connected None. */
+  nullable?: boolean;
   /** Set when a `ui_type` override replaced the parsed type; both sides count for connection equality. */
   originalType?: FieldType;
 }

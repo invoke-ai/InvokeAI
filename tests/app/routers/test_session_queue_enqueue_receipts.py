@@ -198,11 +198,18 @@ def test_enqueue_structured_branch_boolean_condition_batch(client: TestClient, b
     response = client.post(ENQUEUE_ROUTE, json={"batch": batch})
 
     assert response.status_code == 200, response.text
-    conditions = response.json()["batch"]["data"][0][0]["items"]
+    result = response.json()
+    conditions = result["batch"]["data"][0][0]["items"]
     assert conditions[0] is False and conditions[1] is True
-    first, second = [branch_queue.get_queue_item(item_id) for item_id in response.json()["item_ids"]]
+    first, second = [branch_queue.get_queue_item(item_id) for item_id in result["item_ids"]]
     assert first.session.graph.nodes["entry"].condition is False
     assert second.session.graph.nodes["entry"].condition is True
+
+    summaries = client.post("/api/v1/queue/default/item_summaries_by_ids", json={"item_ids": result["item_ids"]})
+    assert summaries.status_code == 200, summaries.text
+    off, on = summaries.json()
+    assert off["field_values"][0]["value"] is False
+    assert on["field_values"][0]["value"] is True
 
 
 def test_legacy_if_boolean_batch_replays_its_numeric_receipt(client: TestClient, branch_queue: SessionQueue) -> None:

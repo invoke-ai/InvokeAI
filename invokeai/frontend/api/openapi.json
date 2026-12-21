@@ -106499,6 +106499,9 @@
                   ]
                 },
                 "type": "array"
+              },
+              {
+                "type": "boolean"
               }
             ],
             "title": "Value",

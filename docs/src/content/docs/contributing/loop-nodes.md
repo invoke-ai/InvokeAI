@@ -1,5 +1,5 @@
 ---
-title: Loop Nodes Architecture
+title: Loop and Branch Architecture
 ---
 
 The workflow editor, saved workflow format, and graph executor share the following contracts for loops and conditional
@@ -49,8 +49,11 @@ and `join` are the source node IDs of a `branch` and its `branch_return`.
 
 The graph is sufficient for a graph-only batch. When submitting both graph and workflow, send identical `branches`
 metadata, including member order. Both lists are required even when empty. Their order does not schedule the members.
-The editor draws **Branch Linkage** from `return_id` and remaps IDs when duplicating the full pair. This association
-carries no data. Omit `branch_linkage` from graph edges and literal inputs.
+The editor draws **Branch Linkage** from `return_id`. This association carries no data. Omit `branch_linkage` from
+graph edges and literal inputs. A copy or duplicate that includes an endpoint must include its partner. The editor
+remaps the pair and only the selected members. Without the pair, pasted nodes lose their membership and in-place
+duplicates keep it. Deleting an endpoint leaves its members assigned until explicitly moved or removed, so an
+incomplete pair blocks execution instead of silently making conditional work unconditional.
 
 - `branch.condition` accepts a Boolean literal or a compatible wire. Batch substitution for `branch.condition`
   accepts only JSON Booleans such as `[false, true]`, and the wire-only return inputs cannot be batched.
@@ -61,7 +64,10 @@ carries no data. Omit `branch_linkage` from graph edges and literal inputs.
   A member may feed only its own arm or the matching return input. Each of `true_input` and `false_input` accepts
   zero or one wire and no literal. `branch_return` has no outgoing ports. Wire downstream nodes to `entry.value`,
   the final `BranchOutput.value` of type `Optional[Any]`. Every known wired source must match every destination,
-  including collection item types. A fixed condition or an unwired sibling cannot hide an incompatible source.
+  including collection item types. An unwired input adds `None` to the possible results even for a fixed condition.
+  Every destination must accept that possibility. For instance, `Collect.item` accepts `None` but
+  `Iterate.collection` requires a collection. A Canvas layer workflow can capture `entry.value` only when every
+  possible result is a single image. It cannot capture a member’s output directly.
 - The return waits for the selected source, if wired, and **all** selected members. For example, wiring
   `enhance.value` to `join.true_input` still requires the disconnected `call` to succeed on true. False skips both.
   Either or both inputs may be unwired. Selecting an unwired input produces `None` after the selected work succeeds.
@@ -72,20 +78,12 @@ The paired return result marks `entry.value` final, even when its value is `None
 Queue startup cancels interrupted active or waiting workflow-call chains. An explicit root retry starts a fresh
 execution and may repeat side effects, including work interrupted before its completion was recorded.
 
-In this variant, `false_members` includes **Keep original**. The disconnected **Call Saved Workflow** remains in
-`true_members` alongside **Text LLM**.
-
-![Branch links to Branch Return and sends its final output to Collect. Labeled outlines group the True and False nodes.](./assets/workflow-branch.png)
+See the user guide for [assigning nodes and wiring the pair](/users-guide/workflows/loop-nodes/#run-only-the-selected-branch).
 
 ### Return a prompt and a seed together
 
-Each arm chains two **Set Loop State Value** nodes to store a string under `prompt` and an integer under `seed`.
-Connect the second node’s **State** output to the matching **Branch Return** input. No loop is required.
-
-Connect `Branch.value` to the **State** inputs of two **Get Loop State Value** nodes. Read `prompt` from one
-and `seed` from the other. True yields `"sunrise"` and `42`. False yields `"sunset"` and `7`.
-
-![The True and False groups each build a state. Two nodes read the selected prompt and seed from the Branch output.](./assets/workflow-branch-values.png)
+Each return input accepts one value. The [prompt and seed example](/users-guide/workflows/loop-nodes/#return-a-prompt-and-a-seed-together)
+uses a `LoopState` with two keys, so both arms return the same type and downstream nodes can read each key separately.
 
 ## Core contract
 

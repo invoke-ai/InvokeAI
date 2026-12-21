@@ -200,8 +200,11 @@ Runs a sequence of checks:
 
 1. **Type compatibility** `get_output_field_type` vs `get_input_field_type` and `are_connection_types_compatible`.
 
-   - For `Branch.value`, resolve each wired arm of the paired return against every consumer, including inferred
-     collection item types. Either or both arms may have no wire. Each wired arm still has to pass the usual checks.
+   - For `Branch.value`, check every possible result against every consumer, including through another `Branch` or
+     `If`. Either or both return sockets may be unwired. An unwired result is `None`, so a consumer must accept
+     `None` at invocation time. Optional inputs, non-required `Any` inputs and `Collect.item` can accept it.
+     `Iterate.collection` and `Collect.collection` require lists. Collecting a nullable item preserves its
+     nullability for downstream typed collections and iterator item consumers.
    - For `IfInvocation.value`, resolve both branch inputs to their source ports, following nested `If` outputs and
      deduplicating shared sources. Check every resolved source against the destination using the existing compatibility
      hooks; the current condition value does not narrow the possible types.
@@ -216,8 +219,8 @@ Runs a sequence of checks:
    - Iterators over collectors validate their item consumers against the same inferred collector root type. Mixed
      `int` and `float` items therefore require consumers compatible with `float`.
    - If an `If` input is unresolved, retain the declared output compatibility behavior (`Any` for collector type
-     inference), and stop downstream incremental type revalidation at that unresolved `If`. The graph's separate DAG
-     check rejects cycles before projection.
+     inference) and stop downstream incremental type revalidation at that unresolved `If`. The separate unwired
+     `Branch` check still follows its connected input. The graph's DAG check rejects cycles before projection.
    - This widens compatibility: a direct collector with both `int` and `float` items, previously rejected, now resolves
      to `float`. Its downstream consumers must accept floats; unrelated mixed item types remain invalid.
    - Ordinary source ports use the direct compatibility path with already resolved nodes, without If traversal or

@@ -885,9 +885,40 @@ describe('structured branches', () => {
         doc.nodes.push(node('orphan', 'branch_return'));
       }
       expect.soft(readinessInEnglish(doc, snapshot).canInvoke).toBe(false);
-      expect(() => compileProjectGraph(doc, real)).toThrow(/linked Branch|one arm/);
+      expect(() => compileProjectGraph(doc, real)).toThrow(/unpaired|Outside any branch|one arm/);
     }
   );
+
+  it.each(['condition', 'output'])('identifies the member that creates an implicit %s cycle', (side) => {
+    const doc = specimen();
+    const flag = node('flag', side === 'condition' ? 'boolean' : 'string');
+    flag.data.label = 'Choose size';
+    doc.nodes.push(flag);
+    doc.edges.push(side === 'condition' ? wire('flag', 'entry', 'condition') : wire('entry', 'flag', 'value'));
+    expect(readinessInEnglish(doc, snapshot).canInvoke).toBe(true);
+    doc.branches = { entry: { ...doc.branches!.entry!, false_members: ['flag'] } };
+    expect(getProjectGraphReadiness(doc, snapshot, { hasAutoBoard: false }).reasons).toMatchObject([
+      {
+        workflowIssue: {
+          messageKey: 'nodes.readiness.branchCycle',
+          nodeId: 'flag',
+          messageValues: { node: 'Choose size' },
+        },
+      },
+    ]);
+    expect(() => compileProjectGraph(doc, real)).toThrow(/Choose size/);
+  });
+
+  it('leads from an incomplete pair to a surviving member, then its unpaired endpoint', () => {
+    const doc = specimen();
+    doc.nodes = doc.nodes.filter((candidate) => candidate.id !== 'entry');
+    const reasons = () => getProjectGraphReadiness(doc, snapshot, { hasAutoBoard: false }).reasons;
+    expect(reasons()).toMatchObject([
+      { workflowIssue: { messageKey: 'nodes.readiness.branchOrphanMember', nodeId: 'enhance' } },
+    ]);
+    doc.branches!.entry!.true_members = [];
+    expect(reasons()).toMatchObject([{ workflowIssue: { messageKey: 'nodes.readiness.branchPair', nodeId: 'join' } }]);
+  });
 
   it.each(['true_input', 'false_input', 'both'])('allows %s to be unwired, keeping owned side effects', (socket) => {
     const doc = specimen();
@@ -898,6 +929,53 @@ describe('structured branches', () => {
     const graph = compileProjectGraph(doc, real).backendGraph;
     expect(graph.branches).toEqual(branches);
     expect(graph.edges.filter((edge) => edge.destination.node_id === 'join')).toHaveLength(socket === 'both' ? 0 : 1);
+  });
+
+  it.each([
+    ['add', 'a', 'integer', 'value'],
+    ['iterate', 'collection', 'integer_collection', 'collection'],
+    ['img_resize', 'image', 'image', 'image'],
+    ['state_merge', 'values', null, ''],
+    ['add', 'b', null, ''],
+  ] as const)('rejects an unwired result at %s.%s before submission', (sink, field, source, output) => {
+    const doc = specimen();
+    doc.nodes.push(node('sink', sink));
+    doc.edges = [wire('entry', 'sink', field)];
+    if (source) {
+      doc.nodes.push(node('source', source, source === 'image' ? { image: { image_name: 'test.png' } } : {}));
+      doc.edges.push(wire('source', 'join', 'true_input', output));
+    }
+    expect(getProjectGraphReadiness(doc, snapshot, { hasAutoBoard: false }).reasons).toMatchObject([
+      { workflowIssue: { messageKey: 'nodes.readiness.branchMissingResult', nodeId: 'join' } },
+    ]);
+    expect(() => compileProjectGraph(doc, real)).toThrow(/Wire both arms/);
+  });
+
+  it('allows an unwired result at an explicitly nullable integer input', () => {
+    const doc = specimen();
+    doc.nodes.push(node('int', 'integer'), node('metadata', 'core_metadata'));
+    doc.edges = [wire('int', 'join', 'false_input'), wire('entry', 'metadata', 'width')];
+    expect(readinessInEnglish(doc, snapshot).reasons).toEqual([]);
+    expect(compileProjectGraph(doc, real).backendGraph.edges).toHaveLength(2);
+  });
+
+  it.each(['if', 'collect', 'iterate'])('tracks a missing value through %s to a typed destination', (via) => {
+    const doc = specimen();
+    doc.edges = doc.edges.filter((edge) => edge.targetHandle !== 'false_input' && edge.target !== 'observer');
+    if (via === 'if') {
+      doc.edges.push(wire('legacy', 'observer', 'value'));
+    } else if (via === 'collect') {
+      doc.nodes.push(node('strings', 'string_collection'));
+      doc.edges.push(wire('collect', 'strings', 'collection', 'collection'));
+    } else {
+      doc.nodes.push(node('iterator', 'iterate'));
+      doc.edges.push(
+        wire('collect', 'iterator', 'collection', 'collection'),
+        wire('iterator', 'observer', 'value', 'item')
+      );
+    }
+    expect.soft(readinessInEnglish(doc, snapshot).reasons.join(' ')).toContain('Wire both arms');
+    expect(() => compileProjectGraph(doc, real)).toThrow(/Wire both arms/);
   });
 
   it.each([
@@ -986,6 +1064,10 @@ describe('structured branches', () => {
 
   it('does not drop missing boundary types during direct compilation', () => {
     const { branch_return: _unavailable, ...remaining } = real;
-    expect(() => compileProjectGraph(specimen(), remaining)).toThrow(/linked Branch/);
+    const doc = specimen();
+    expect(
+      getProjectGraphReadiness(doc, { ...snapshot, templates: remaining }, { hasAutoBoard: false }).reasons
+    ).toMatchObject([{ workflowIssue: { messageKey: 'nodes.readiness.unknownNodeType', nodeId: 'join' } }]);
+    expect(() => compileProjectGraph(doc, remaining)).toThrow(/Unknown node type "branch_return"/);
   });
 });

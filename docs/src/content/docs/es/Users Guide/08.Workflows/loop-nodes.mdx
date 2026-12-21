@@ -1,5 +1,5 @@
 ---
-title: Nodos de bucle
+title: Bucles y ramas
 description: Repite pasos con For e Iterate o ejecuta solo los pasos elegidos con Branch y Branch Return.
 sidebar:
   order: 4
@@ -8,6 +8,7 @@ lastUpdated: 2026-12-19
 
 Los nodos de bucle permiten que un workflow repita el mismo grupo de pasos para cada elemento de una colección. Por ejemplo, un workflow puede
 procesar cada imagen encontrada por un detector, probar varias semillas o construir una colección de resultados elemento a elemento.
+Para decidir qué pasos se ejecutan, ve a [Ejecutar solo la rama elegida](#run-only-the-selected-branch).
 
 El bucle principal usa dos nodos:
 
@@ -227,54 +228,80 @@ de las iteraciones completadas siguen disponibles a través de las salidas final
 
 ## Ejecutar solo la rama elegida
 
-Usa **Branch** y **Branch Return** para decidir qué nodos se ejecutan. Por ejemplo, al activar **Mejorar prompt**,
-un modelo de lenguaje mejora el prompt. Si desactivas la opción, se conserva el texto original.
+Usa **Branch** y **Branch Return** para elegir entre mejorar un prompt con un modelo de lenguaje o conservar el
+texto original. El interruptor **Condition** de **Branch** elige qué rama se ejecuta.
 
-1. En **Añadir nodo**, busca **Branch** o **Branch Return**. Elige **Branch + Branch Return** para añadir el par
-   vinculado. El editor dibuja **Branch Linkage** automáticamente. Esta conexión identifica el par y no transmite
-   datos. Define `Branch.condition` directamente o conecta un **Boolean Primitive**.
-2. Añade dos nodos **String Primitive**, **Raw** con el valor `raw` y **Observer** para leer el original. Configura
-   **Text LLM** para mejorar el prompt. Añade **Call Saved Workflow** y elige un workflow guardado con
-   **Workflow Return** y sin entradas obligatorias. Deja la llamada sin conexiones.
-3. Selecciona **Text LLM** y **Call Saved Workflow** juntos o por separado. Abre **Asignar rama** en la parte inferior
-   del editor y elige **Branch 1 · Verdadero**. Comprueba la etiqueta de cada nodo. Deja ambos nodos de texto fuera
-   de las ramas y **Branch 1 · Falso** sin miembros.
-4. Conecta los nodos como se indica. **Branch Return** no tiene salidas. Conecta la salida final de **Branch**
-   a **Collect**.
+1. En **Add node**, busca **Branch** o **Branch Return** y elige **Branch + Branch Return**.
+   El editor dibuja **Branch Linkage** automáticamente. Esta conexión identifica el par y no transmite datos.
+   Define **Condition** directamente o conecta un **Boolean Primitive**.
+2. Añade dos nodos **String Primitive**. Llama **Original** al primero y asígnale el valor `raw`. Llama al segundo
+   **Keep original**. Añade **Text LLM**, elige un modelo y dale instrucciones para mejorar el prompt.
+3. Selecciona **Text LLM**. Abre **Assign branch** en la barra de herramientas inferior o en el menú contextual del
+   nodo y elige **Branch 1 · True**. Asigna **Keep original** a **Branch 1 · False**. Deja **Original** fuera de ambas ramas.
+4. Si quieres, añade **Call Saved Workflow** a **True**. Elige un workflow con **Workflow Return** y sin entradas
+   obligatorias. Deja la llamada sin conectar para ver cómo la asignación controla la ejecución.
+5. Conecta los nodos como se muestra en la imagen. **Branch Return** no tiene salidas. Conecta **Output** de
+   **Branch** a **Collection Item** de **Collect**.
 
 ```text
-Raw.value      -> Observer.value
-Raw.value      -> Text LLM.prompt
-Text LLM.value -> Branch Return.true_input
-Raw.value      -> Branch Return.false_input
-Branch.value   -> Collect.item
+Original.value      -> Text LLM.prompt
+Original.value      -> Keep original.value
+Text LLM.value      -> Branch Return.true_input
+Keep original.value -> Branch Return.false_input
+Branch.value        -> Collect.item
 ```
 
-Con la opción desactivada, **Collect** recibe `raw`. El modelo queda sin usar y la llamada no crea un workflow hijo.
-Con la opción activada, `Branch.value` entrega el texto mejorado cuando **Text LLM** y la llamada sin conexiones
-terminan correctamente. Un fallo o una cancelación antes del retorno bloquea los destinos. No se pasa a la otra rama.
+![La rama True contiene Text LLM y un Call Saved Workflow sin conectar. La rama False pasa el texto original a Branch Return. Branch envía el resultado a Collect.](../../contributing/assets/workflow-branch.png)
 
-Por compatibilidad con un **If** existente, también puedes conectar `Branch.value` a `If.true_input`. Establece su
-condición en verdadero y conecta un tercer **String Primitive** con el valor `other` a `If.false_input`.
+Con **Condition** desactivado, **Collect** recibe `raw`. El modelo y el workflow guardado no se ejecutan.
+Al activar **Condition**, `Branch.value` entrega el texto mejorado cuando **todos** los nodos de **True** terminan con
+éxito, incluida la llamada sin conectar. Si falla un paso o se cancela la ejecución, los nodos que esperan el resultado
+no se ejecutan. La otra rama sigue inactiva.
 
-- **La asignación controla la ejecución.** Los recuadros **Verdadero** y **Falso** siguen a los nodos asignados.
-  Las ramas vacías no tienen recuadro. Arrastrar un nodo al interior de un recuadro conserva su asignación.
-  La etiqueta del nodo indica a qué rama pertenece. Para cambiar o quitar la asignación, usa
-  **Asignar rama** y elige otra rama o **Fuera de las ramas**. Con el teclado, pulsa **Intro** para seleccionar el
-  nodo que tiene el foco. Usa **Tab** para ir a **Asignar rama**, pulsa **Intro**, elige con las flechas y confirma
-  con **Intro**.
-- **Los nodos externos se ejecutan con normalidad.** Pueden alimentar cualquiera de las ramas o conectarse
-  directamente a las entradas de retorno. La salida de un miembro solo puede ir a su propia rama o a la entrada de
-  retorno correspondiente. El resultado sale por `Branch.value`.
-- **Cada entrada de retorno admite como máximo una conexión.** Puedes dejar una o ambas sin conectar. Si la rama
-  elegida no tiene conexión de retorno, devuelve `None` al terminar correctamente. Usa destinos que admitan `None`.
-  Cada valor conectado debe ser compatible con todos los destinos, incluso con una condición fija.
-- **Mantén el par y sus miembros en el nivel superior.** Usa las salidas finales del bucle o reúne los elementos
-  con **Collect** primero. No se pueden anidar ramas en otra rama, en **For** ni en **Iterate**. Los controles de
-  lotes y generadores quedan fuera.
-- **Copia o duplica el grupo completo.** Selecciona ambos extremos y todos los miembros. Al borrar un miembro, se
-  elimina de su rama. Si falta un extremo, la ejecución queda bloqueada. Deshaz el borrado o elimina el otro
-  extremo y borra los miembros restantes o quítales la asignación.
+También puedes dejar **False** sin nodos y conectar **Original** directamente a la entrada **False** de **Branch Return**.
+Para usar el resultado con un **If** existente, conecta `Branch.value` a `If.true_input` y proporciona una alternativa
+en `If.false_input`.
+
+### Devolver un prompt y una semilla juntos
+
+Cada rama puede devolver un valor. Para mantener juntos el prompt y su semilla, guárdalos en un mismo estado.
+No necesitas un bucle.
+
+1. En cada rama, añade un **String Primitive**, un **Integer Primitive** y dos nodos **Set Loop State Value**.
+   Usa `sunrise` y `42` para **True**, `sunset` y `7` para **False**.
+2. En el primer **Set Loop State Value**, escribe `prompt` en **Key** y conecta la cadena a **Value**.
+   Conecta su salida **State** a la entrada **State** del segundo nodo. En este, escribe `seed` en **Key** y
+   conecta el entero a **Value**. Conecta la salida **State** del segundo nodo a la entrada correspondiente de
+   **Branch Return**.
+3. Fuera de ambas ramas, conecta `Branch.value` a la entrada **State** de dos nodos **Get Loop State Value**.
+   Lee `prompt` en uno y `seed` en el otro.
+
+![Cada rama crea un estado con el prompt y la semilla. Dos nodos Get Loop State Value leen sunrise y 42 de la rama True seleccionada.](../../contributing/assets/workflow-branch-values.png)
+
+### Cambiar la asignación de ramas
+
+- **Selecciona uno o varios nodos** y usa **Assign branch**. Con el teclado, sitúa el foco en un nodo, pulsa
+  **Shift+F10** y elige **Assign branch**. Si la opción está desactivada, quita de la selección las notas, los
+  conectores y los nodos de control. Al cambiar el nombre de **Branch**, se actualizan las etiquetas de los miembros
+  y de los contornos. Arrastrar un nodo fuera o dentro del contorno no cambia su asignación.
+- **Mantén el par y sus miembros fuera de los bucles y de otras ramas.** Usa las salidas finales de un bucle o reúne
+  los elementos con **Collect** primero. Deja fuera los controles de lotes y generadores. Para evitar ciclos, deja
+  fuera del par los nodos que alimentan **Condition** o leen **Output**.
+- **Revisa las conexiones.** Los nodos externos se ejecutan normalmente y pueden alimentar cualquiera de las ramas.
+  Un nodo asignado solo puede alimentar su propia rama o la entrada de retorno correspondiente. El resultado sale por
+  `Branch.value`. En un workflow de capa del lienzo, elige esta salida cuando ambas ramas devuelvan una sola imagen
+  cada una.
+- **Comprueba las dos entradas de retorno**, incluso si la condición es fija. Cada una acepta como máximo una
+  conexión. Cada destino debe aceptar todos los resultados posibles. Una rama sin conexión de retorno devuelve
+  `None` cuando termina con éxito. Puedes dejar una o ambas entradas sin conectar si no se usa el resultado o todos
+  los destinos aceptan `None`. Por ejemplo, `Collect.item`
+  lo acepta, pero `Iterate.collection` necesita una colección.
+- **Para copiar o duplicar un par**, selecciona **Branch** y **Branch Return** junto con los miembros que quieras
+  incluir. Si solo seleccionas miembros, **Copy** y **Paste** dejan las copias fuera de las ramas y se pueden
+  ejecutar con cualquiera de los dos valores de la condición. **Duplicate** las mantiene en su rama original.
+- **Repara los pares incompletos** antes de ejecutar el workflow. Deshaz la eliminación o selecciona los miembros
+  restantes y usa **Assign branch** para elegir **Outside any branch** o una rama de otro par. Elimina cualquier
+  **Branch** o **Branch Return** que se haya quedado sin pareja y revisa las conexiones.
 
 ## Ejecución de ramas If
 
@@ -334,4 +361,4 @@ la conexión del recopilador o del iterador y luego actualiza el workflow para q
 - Usa `Cartesian Product of Collections` con cuidado: las entradas grandes pueden producir muchos pares.
 
 Para conocer las reglas de ejecución y validación que hay detrás de estas conexiones, consulta la referencia para colaboradores:
-[`Loop Nodes Architecture`](/contributing/loop-nodes/).
+[Loop and Branch Architecture](/contributing/loop-nodes/).
