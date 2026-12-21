@@ -169,3 +169,52 @@ def test_a_corrupt_relative_position_index_is_refused_before_it_can_index_out_of
 
     with pytest.raises(ValueError, match="relative-position index"):
         _loader()._load_model(_config(path))
+
+
+@pytest.mark.parametrize("index_dtype", [torch.int16, torch.int32, torch.uint8], ids=["int16", "int32", "uint8"])
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_correct_position_indices_stored_in_a_narrower_integer_type_load_as_int64_and_run(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    index_dtype: torch.dtype,
+    layout: str,
+) -> None:
+    from safetensors.torch import save_file
+
+    reference_path = tmp_path / "reference.safetensors"
+    saved = write_real(reference_path, tiny_backbone, torch.float32)
+    narrow = {
+        name: tensor.to(index_dtype) if name.endswith("relative_position_index") else tensor
+        for name, tensor in saved.items()
+    }
+    if layout == "file":
+        path = tmp_path / "narrow.safetensors"
+        config = _config(path)
+    else:
+        path = tmp_path / "narrow" / "model.safetensors"
+        write_folder_config(path.parent)
+        config = _config(path.parent, BiRefNet_Diffusers_Config)
+    save_file(narrow, path)
+    x = torch.randn(1, 3, 64, 96, generator=torch.Generator().manual_seed(0))
+
+    model = _loader()._load_model(config)
+    reference = _loader()._load_model(_config(reference_path))
+
+    indices = {n: t.dtype for n, t in model.state_dict().items() if n.endswith("relative_position_index")}
+    assert indices and set(indices.values()) == {torch.int64}
+    with torch.no_grad():
+        # Two loads of the same weights may differ by rounding (2e-8 seen on Linux); flipped indices differ by 3.5e-5.
+        torch.testing.assert_close(model(x)[-1], reference(x)[-1], rtol=0, atol=1e-6)
+
+
+def test_a_position_index_stored_as_floats_is_refused(tmp_path: Path, tiny_backbone) -> None:  # noqa: F811
+    from safetensors.torch import save_file
+
+    path = tmp_path / "birefnet.safetensors"
+    saved = write_real(path, tiny_backbone, torch.float32)
+    key = "bb.layers.0.blocks.0.attn.relative_position_index"
+    saved[key] = saved[key].float()
+    save_file(saved, path)
+
+    with pytest.raises(ValueError, match="not as integers"):
+        _loader()._load_model(_config(path))

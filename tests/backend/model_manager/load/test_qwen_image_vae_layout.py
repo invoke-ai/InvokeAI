@@ -25,6 +25,7 @@ from invokeai.backend.model_manager.configs.vae import (
     VAE_Diffusers_Wan_Config,
 )
 from invokeai.backend.model_manager.load.model_loaders.vae import VAELoader
+from tests.fixtures.loader_seams import admission_cache
 
 # One key from each rule the Wan converter implements, so the assertion below is over a real
 # conversion rather than a renamed copy of its input.
@@ -55,7 +56,7 @@ def _loader(dtype: torch.dtype = torch.float16) -> VAELoader:
     """float16 by default: what `precision: auto` resolves to on CUDA, and what the Wan VAE is unstable in."""
     loader = VAELoader.__new__(VAELoader)
     loader._torch_dtype = dtype  # type: ignore[attr-defined]
-    loader._ram_cache = MagicMock()  # type: ignore[attr-defined]
+    loader._ram_cache = admission_cache()  # type: ignore[attr-defined]
     loader._logger = MagicMock()  # type: ignore[attr-defined]
     return loader
 
@@ -105,7 +106,9 @@ def test_the_original_layout_is_converted_and_float16_is_raised_to_bfloat16() ->
     assert {tensor.dtype for tensor in loaded.values()} == {torch.bfloat16}
 
     loader._ram_cache.make_room.assert_called_once_with(  # type: ignore[attr-defined]
-        sum(tensor.nelement() * tensor.element_size() for tensor in loaded.values())
+        sum(tensor.nelement() * tensor.element_size() for tensor in loaded.values()),
+        # Safetensors uses mmap-backed source storage, so the widened output is charged while those pages remain live.
+        host_bytes_needed=sum(tensor.nelement() * tensor.element_size() for tensor in loaded.values()),
     )
     assert result is wan.return_value
 

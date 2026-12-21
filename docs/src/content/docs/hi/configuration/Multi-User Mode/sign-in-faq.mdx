@@ -1,0 +1,80 @@
+---
+title: Sign-in FAQ
+description: एक local Invoke install आपसे sign in करने को क्यों कहता है, आपके email और password का क्या होता है, और क्या आपके कंप्यूटर पर ही रहता है।
+lastUpdated: 2026-12-16
+sidebar:
+  order: 2
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Invoke 7 से, नया या अपडेट किया गया install **Set up Invoke** पर खुलता है और एक username या email address, और password मांगता है। यह पेज उन सवालों के जवाब देता है जो यह स्क्रीन उठाती है। संक्षेप में: यह एक local account है। Invoke इसे अपने database में, उसी कंप्यूटर पर रखता है जिस पर Invoke चलता है, और इसके बारे में कुछ भी कहीं नहीं भेजता।
+
+## Invoke sign in करने को क्यों कहता है
+
+### एक local install email और password क्यों मांगता है?
+
+Sign-in डिफ़ॉल्ट रूप से चालू है। इससे कई लोग एक ही Invoke server साझा कर सकते हैं, हर व्यक्ति अपने projects, boards और workflows के साथ, और कोई भी जो network से server तक पहुंचता है, उस पर कब्ज़ा नहीं कर सकता। जो व्यक्ति सबसे पहले Invoke खोलता है, वह **Set up Invoke** पर administrator account बनाता है। अगर आप Invoke अकेले इस्तेमाल करते हैं, तो वह व्यक्ति आप हैं, और आपको बस यही एक account चाहिए।
+
+### क्या मैंने कोई बदला हुआ या हानिकारक version डाउनलोड कर लिया?
+
+इस स्क्रीन की वजह से नहीं: 7.0 से हर Invoke release इसे दिखाता है। Invoke को सिर्फ़ उसी तरह डाउनलोड करें जैसा [installation गाइड](/start-here/installation/) बताती है।
+
+### क्या Invoke बिक गया? क्या मुझे online account या subscription चाहिए?
+
+नहीं। Invoke Apache 2.0 license के तहत open source है, इसकी community इसे maintain करती है, और इसका कोई paid product नहीं है। Invoke का कोई online account नहीं होता: आप जो account बनाते हैं, वह सिर्फ़ आपके install में मौजूद होता है। आपके installed models से generate करना local और मुफ़्त रहता है। [External models](/users-guide/models/external-models/introduction/) वैकल्पिक हैं: आप उन्हें अपनी API key से इस्तेमाल करते हैं, और provider आपसे सीधे पैसे लेता है।
+
+### क्या मैं sign-in बंद कर सकता हूं?
+
+हां, `invokeai.yaml` में `multiuser: false` से, लेकिन यह single-user मोड deprecated है और हटा दिया जाएगा। तब जो भी server तक पहुंचता है, उसका उस पर पूरा नियंत्रण होता है। Sign in रहते हुए बनाया गया काम उसी account के पास रहता है, जब तक आप उसे single-user मोड को वापस नहीं देते। Administrator गाइड में [एक user का मोड](/configuration/multi-user-mode/admin-guide/#single-user-mode) देखें।
+
+## Email और password
+
+### Invoke email address क्यों मांगता है?
+
+भविष्य की login सुविधाओं के लिए, जैसे passkeys, आपके Google account से sign in करना और खोया हुआ password वापस पाना। फ़िलहाल यह sign in करने का सिर्फ़ एक दूसरा तरीका है, इसलिए आप इस field को खाली छोड़ सकते हैं। अगर आप बाद में इनमें से कोई सुविधा इस्तेमाल करना चाहें, तो **Account settings** में address जोड़ या बदल सकते हैं।
+
+### क्या मुझे अपना असली email address डालना होगा?
+
+नहीं। Email वैकल्पिक है: username और password काफ़ी हैं, और आप दोनों में से किसी से भी sign in कर सकते हैं। अगर आप email देते हैं, तो उसे email address जैसा दिखना चाहिए, लेकिन Invoke कभी जांच नहीं करता कि यह मौजूद है और इस पर कभी कुछ नहीं भेजता: `me@localhost` चलता है। आप इसे बाद में **Account settings** में बदल या हटा सकते हैं, जब तक account के पास username या email बना रहे।
+
+### अगर मैं अपना असली address इस्तेमाल करूं, तो क्या मुझे spam मिलेगा?
+
+नहीं। Address आपके कंप्यूटर पर Invoke के database में रहता है। Invoke के पास कोई mail server नहीं है और यह address कहीं नहीं भेजता।
+
+### अगर मैं इस्तेमाल किया गया email address भूल जाऊं तो?
+
+सभी accounts की सूची उनके username और email के साथ देखने के लिए `invoke-userlist` चलाएं। इसे, दूसरे account commands की तरह, Invoke environment में चलाएं: launcher में, `>` बटन से उसकी command line खोलें। आपके projects और images अपनी जगह पर रहते हैं।
+
+### अगर मैं अपना password भूल जाऊं तो?
+
+ऊपर की तरह Invoke environment में `invoke-usermod --user <your username or email> --password <new password>` से नया password सेट करें। यह Invoke चल रहा हो या नहीं, दोनों हालत में काम करता है। इस तरह सेट किए गए password में कम से कम 8 अक्षर होने चाहिए, जिनमें एक बड़ा अक्षर, एक छोटा अक्षर और एक अंक हो। आपके projects, images और models जैसे हैं वैसे ही रहते हैं।
+
+### क्या मुझे मज़बूत password या password manager चाहिए?
+
+ऐसे install के लिए नहीं जिस तक सिर्फ़ आपका कंप्यूटर पहुंच सकता है, जो डिफ़ॉल्ट है: एक साधारण password जो आपको याद रहे, काफ़ी है। Invoke कोई भी password स्वीकार करता है और दिखाता है कि वह कितना मज़बूत है। जैसे ही दूसरे लोग या devices आपके Invoke server तक पहुंच सकें, मज़बूत password इस्तेमाल करें। Administrators `strict_password_checking: true` से मज़बूत passwords ज़रूरी कर सकते हैं।
+
+### क्या मेरा password मेरी disk पर सेव होता है?
+
+सिर्फ़ Invoke के database में bcrypt hash के रूप में, password खुद कभी नहीं। आपका browser इसकी कॉपी तभी रखता है जब आप उसे password सेव करने दें। फिर भी database की कॉपियां निजी रखें: जिसके पास एक कॉपी है, वह किसी भी user के रूप में sign in कर सकता है ([Signing key](/configuration/multi-user-mode/admin-guide/#signing-key) देखें)।
+
+### क्या मुझे हर बार sign in करना होगा?
+
+आप अपने आख़िरी बदलाव के बाद 24 घंटे तक sign in रहते हैं, या **Keep me signed in** के साथ इससे ज़्यादा समय तक; checkbox दिखाता है कि कितने समय तक। अगर बिना किसी बदलाव के उससे ज़्यादा समय बीत जाए, तो आप फिर से sign in करेंगे। अपने browser को password सेव करने दें, तो यह जल्दी हो जाता है।
+
+## Privacy और network access
+
+### क्या मेरा Invoke install internet पर खुला है?
+
+नहीं। Invoke आपके कंप्यूटर पर चलता है और डिफ़ॉल्ट रूप से सिर्फ़ उसी कंप्यूटर से connections स्वीकार करता है (`host: 127.0.0.1`)। आपके network के दूसरे devices इस तक तभी पहुंच सकते हैं जब आप `invokeai.yaml` में `host` को `0.0.0.0` या कंप्यूटर के network address पर सेट करें; साथ दी गई Docker Compose file के साथ, सिर्फ़ तब जब आप `HOST_INVOKEAI_IP` सेट करें। Internet से यह तभी पहुंच में आता है जब आप अपने router पर port forward भी करें या कोई tunnel चलाएं। Sign-in पेज खुद आपका अपना Invoke server देता है।
+
+### क्या मेरे prompts या images ट्रैक होते हैं?
+
+नहीं। Invoke में कोई telemetry या usage tracking नहीं है। आपका account, prompts और images आपके कंप्यूटर पर रहते हैं। Invoke दूसरी services से सिर्फ़ models के लिए संपर्क करता है: आपके install किए गए model को डाउनलोड करने के लिए, वे files लाने के लिए जिनकी कुछ models को पहली बार load होने पर ज़रूरत होती है, और किसी external model से generate करने के लिए, जो वह prompt और उसकी input images आपके चुने हुए provider को भेजता है। इनमें से किसी भी request में आपका account नहीं होता।
+
+## और जानें
+
+<CardGrid>
+  <LinkCard title="Multi-User गाइड" href="/configuration/multi-user-mode/user-guide/" description="Sign in करना, boards और workflows साझा करना, और queue, हर user के लिए।" />
+  <LinkCard title="Multi-User Administrator गाइड" href="/configuration/multi-user-mode/admin-guide/" description="पहला administrator सेट करें, accounts manage करें, और साझा server को सुरक्षित रखें।" />
+</CardGrid>

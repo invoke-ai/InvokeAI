@@ -41,7 +41,7 @@ export const FieldDescriptionPopover = ({
   );
 
   return (
-    <Popover.Root ids={triggerIds} lazyMount positioning={POPOVER_POSITIONING}>
+    <Popover.Root ids={triggerIds} lazyMount positioning={POPOVER_POSITIONING} unmountOnExit>
       <Tooltip content={editLabel} ids={triggerIds}>
         <Popover.Trigger asChild>
           <IconButton

@@ -15,19 +15,25 @@ The weights cannot say which resolution the model was trained at (BiRefNet_HR wa
 
 import re
 from abc import ABC
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Self
 
 import torch
 from pydantic import BaseModel, Field
+from safetensors import SafetensorError
 
 from invokeai.backend.birefnet.checkpoint import (
+    ANCHOR_KEYS,
     BackboneSpec,
+    MalformedCheckpointError,
     UnsupportedBackboneError,
     backbone_from_state_dict,
+    clipped,
     has_birefnet_layout,
     normalize_keys,
     state_dict_problem,
+    strip_wrapper_prefixes,
 )
 from invokeai.backend.model_manager.configs.backbone_names import name_components
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base, Diffusers_Config_Base
@@ -40,8 +46,10 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_dir,
     raise_if_not_file,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.quantization.sdnq.detection import safetensors_have_sdnq_keys
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 
 ARCHITECTURE = "BiRefNet"
 DEFAULT_RESOLUTION = 1024
@@ -98,10 +106,10 @@ class BiRefNet_Diffusers_Config(Diffusers_Config_Base, BiRefNet_Config_Base, Con
             raise InvalidMatchError(
                 f"{weight_files[0].name} does not hold every part of a BiRefNet with a Swin backbone"
             )
-        spec = _raise_unless_loadable(weight_files[0], state_dict)
+        spec = _raise_unless_loadable(mod, weight_files[0], state_dict)
 
         override_fields = dict(override_fields)
-        resolution = override_fields.pop("resolution", None) or _resolution(mod, override_fields)
+        resolution = _resolution(mod, override_fields)
         override_fields["description"] = override_fields.get("description") or _description(
             mod, override_fields, resolution, spec.name
         )
@@ -124,34 +132,73 @@ class BiRefNet_Checkpoint_Config(Checkpoint_Config_Base, BiRefNet_Config_Base, C
         state_dict = _state_dict(mod, mod.path, claimed=False)
         if not has_birefnet_layout(state_dict):
             raise NotAMatchError("the file does not hold every part of a BiRefNet with a Swin backbone")
-        spec = _raise_unless_loadable(mod.path, state_dict)
+        spec = _raise_unless_loadable(mod, mod.path, state_dict)
 
         override_fields = dict(override_fields)
-        resolution = override_fields.pop("resolution", None) or _resolution(mod, override_fields)
+        resolution = _resolution(mod, override_fields)
         override_fields["description"] = override_fields.get("description") or _description(
             mod, override_fields, resolution, spec.name
         )
         return cls(**override_fields, resolution=resolution)
 
 
+_QUANTIZED = "has quantized weights or a stray '.scale' tensor, which are not supported"
+
+
+def _names_a_birefnet(names: Iterable[object]) -> bool:
+    """Whether the names, wrapper prefixes aside, include every part of a BiRefNet."""
+    return ANCHOR_KEYS <= {strip_wrapper_prefixes(name) for name in names}
+
+
+def _header_names(path: Path) -> Iterable[str]:
+    """The tensor names a safetensors header declares, or none if it is not a safetensors header."""
+    try:
+        return read_safetensors_header(path).keys()
+    except (OSError, ValueError):
+        return ()
+
+
 def _state_dict(mod: ModelOnDisk, path: Path, *, claimed: bool) -> dict[str, torch.Tensor]:
-    """The weights' tensors by name, without the prefixes of a wrapped module. Two names that become one cannot be a
-    BiRefNet: a refusal where the config has claimed the file, no match where it has not."""
-    state_dict = mod.load_state_dict(path)
+    """The weights' tensors by name, without the prefixes of a wrapped module.
+
+    A file that cannot be read, or in which two names become one, is refused where it is known to be a BiRefNet: by
+    the folder config (`claimed`) or by its tensor names. Otherwise nothing says it is one: the read error stands, and
+    a repeated name is no match."""
+    try:
+        state_dict = mod.load_state_dict(path)
+    except Exception as e:
+        # Any error, not a list of them: a `.scale` next to a `.weight` sends the file to the SDNQ reader, which also
+        # parses the `quantization_config.json` beside it and fails on a bad one with whatever its values lead to.
+        # An error that escaped here would install a file that cannot load as an unknown model.
+        if not claimed and not _names_a_birefnet(_header_names(path)):
+            raise
+        if safetensors_have_sdnq_keys([path]):
+            raise InvalidMatchError(f"{path.name} {_QUANTIZED}") from None
+        raise InvalidMatchError(f"{path.name} is damaged or incomplete and cannot be read: {clipped(e)}") from None
     try:
         return normalize_keys(state_dict)
     except ValueError as e:
-        if claimed:
+        if claimed or _names_a_birefnet(state_dict):
             raise InvalidMatchError(f"{path.name}: {e}") from None
         raise NotAMatchError(f"{path.name}: {e}") from None
 
 
-def _raise_unless_loadable(path: Path, state_dict: dict[str, torch.Tensor]) -> BackboneSpec:
+def _raise_unless_loadable(mod: ModelOnDisk, path: Path, state_dict: dict[str, torch.Tensor]) -> BackboneSpec:
     """Refuse weights that are not exactly a supported BiRefNet's state dict: the loader loads strictly."""
+    # The generic reader folds a `.scale` next to a `.weight` into one quantized tensor, which the exact-key check
+    # below would never see; the loader would then fail on the extra key.
+    if any(isinstance(tensor, SDNQTensor) for tensor in state_dict.values()):
+        raise InvalidMatchError(f"{path.name} {_QUANTIZED}")
+    try:
+        mod.raise_if_safetensors_incomplete(path)
+    except (SafetensorError, OSError) as e:
+        raise InvalidMatchError(f"{path.name} is incomplete, as a cut-short download is: {clipped(e)}") from None
     try:
         spec = backbone_from_state_dict(state_dict)
     except UnsupportedBackboneError as e:
         raise InvalidMatchError(f"{path.name} is a BiRefNet, but {e}") from None
+    except MalformedCheckpointError as e:
+        raise InvalidMatchError(f"{path.name} is not a complete BiRefNet: {e}") from None
     if problem := state_dict_problem(spec, state_dict):
         raise InvalidMatchError(f"{path.name} is not a complete {spec.name} BiRefNet: {problem}")
     return spec

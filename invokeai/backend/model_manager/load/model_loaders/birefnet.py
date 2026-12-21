@@ -13,8 +13,8 @@ from safetensors.torch import load_file
 from invokeai.backend.birefnet.checkpoint import (
     backbone_from_state_dict,
     build_birefnet,
+    checked_position_indices,
     normalize_keys,
-    raise_for_corrupt_position_indices,
 )
 from invokeai.backend.birefnet.frozen_batch_norm import freeze_batch_norms
 from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
@@ -69,7 +69,7 @@ class BiRefNetLoader(ModelLoader):
 
         state_dict = normalize_keys(load_file(path, device="cpu"))
         spec = backbone_from_state_dict(state_dict)
-        raise_for_corrupt_position_indices(spec, state_dict)
+        state_dict = checked_position_indices(spec, state_dict)
         with torch.device("meta"):
             model = build_birefnet(spec)
         model.load_state_dict(state_dict, strict=True, assign=True)

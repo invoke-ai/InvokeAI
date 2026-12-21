@@ -95,7 +95,7 @@ export const SeedModeMenu = ({ contentClassName, description, onChange, value }:
 export interface SeedSequencePreviewProps {
   /** Id the seed input names in `aria-describedby`. */
   id?: string;
-  plan: Pick<SeedSubmissionPlan, 'lastSeed' | 'sequenceLength' | 'startSeed'>;
+  plan: SeedSubmissionPlan;
 }
 
 /** Where the next submission's seeds start and end; the host resolves the run count it plans with. */

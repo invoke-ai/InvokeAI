@@ -117,7 +117,10 @@ Die folgenden Befehle unterscheiden sich je nach der zu installierenden Version 
 
         Zum Beispiel `invokeai[cuda]` für eine GPU der Serie 30xx oder neuer oder `invokeai[cuda,xformers]` für eine GPU der Serie 16xx oder 20xx.
       </SetupVariant>
-      <SetupVariant gpu="amd intel none apple arm64" label="Jedes Setup außer NVIDIA">
+      <SetupVariant os="windows" gpu="arm64">
+        Für RTX Spark verwenden Sie `invokeai[cuda]`, um NVIDIAs festgelegten PyTorch-2.14-/CUDA-13.4-Build und das passende Triton 3.8 zu installieren. Verwenden Sie kein Torch-Backend; verwenden Sie die NVIDIA-Index-Optionen in Schritt 7.
+      </SetupVariant>
+      <SetupVariant gpu="amd intel none apple" label="Jedes Setup außer NVIDIA">
         Verwenden Sie `invokeai` ohne Extras. Das Extra `cuda` ist nur für `--torch-backend=cu130` gedacht (Nvidia-GPU unter Windows x64 oder Linux x86_64): Es legt den CUDA-13-Build von PyTorch fest, den kein anderes Backend bereitstellt. Das Extra `xformers` ist nur für Nvidia-GPUs der Serien 16xx oder 20xx gedacht.
       </SetupVariant>
       </SetupSwitch>

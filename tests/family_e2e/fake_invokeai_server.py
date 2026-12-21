@@ -4,7 +4,7 @@ The flow test copies this file to `<code_dir>/scripts/invokeai-web.py`, so the r
 launch InvokeAI. It reads the scratch root's `invokeai.yaml` for its port and log file, logs in InvokeAI's plain
 format, and executes a queued graph by walking its nodes: the model loader logs a full load once per cache flush, the
 `fake_denoise` node sends preview frames, and the non-intermediate node returns a PNG of its width and height.
-When `<code_dir>/crash-at-enqueue` holds N, the server deletes the file and dies while running its N-th queue item.
+When `<code_dir>/crash-at-enqueue` holds N, the N-th item crashes the server once the test removes the file.
 The working-memory calibrate route enqueues like enqueue_batch and records one point per model node in a store file
 under the root's db_dir, as the real server does, and the request's `graph_models` with each run; a request without
 them is refused with 422, as the real server refuses it. `<code_dir>/calibration-refused` holds `{"at": N or null, "status":
@@ -86,7 +86,18 @@ class FakeInvoke:
         item.update(status="in_progress", started_at=str(datetime.now()))
         self.emit("queue_item_status_changed", {"item_id": item_id, "status": "in_progress"})
         if crash:
-            time.sleep(STEP_S)
+            deadline = time.monotonic() + 30
+            while CRASH_MARKER.exists():
+                if time.monotonic() >= deadline:
+                    item.update(
+                        status="failed",
+                        completed_at=str(datetime.now()),
+                        error_type="TimeoutError",
+                        error_message="Test did not signal the fake server to crash",
+                    )
+                    self.emit("queue_item_status_changed", {"item_id": item_id, "status": "failed"})
+                    return
+                time.sleep(STEP_S)
             os._exit(3)
         mapping, results = {}, {}
         for node_id, node in graph["nodes"].items():
@@ -139,8 +150,6 @@ class FakeInvoke:
             item_id = len(self.items) + 1
             self.items[item_id] = {"item_id": item_id, "status": "pending", "batch": batch, "session": {}}
             crash = CRASH_MARKER.exists() and CRASH_MARKER.read_text() == str(item_id)
-            if crash:
-                CRASH_MARKER.unlink()
         threading.Thread(target=self.execute, args=(item_id, crash), daemon=True).start()
         return item_id
 

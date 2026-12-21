@@ -1,5 +1,4 @@
 import torch
-from pydantic import field_validator
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation, invocation_output
 from invokeai.app.invocations.fields import (
@@ -19,7 +18,6 @@ from invokeai.backend.birefnet.preprocess import apply_matte, matte_from_probabi
 from invokeai.backend.birefnet.working_memory import estimate_birefnet_working_memory
 from invokeai.backend.model_manager.configs.birefnet import (
     MAX_RESOLUTION,
-    MIN_RESOLUTION,
     RESOLUTION_STEP,
     BiRefNet_Checkpoint_Config,
     BiRefNet_Diffusers_Config,
@@ -52,19 +50,12 @@ class BiRefNetRemoveBackgroundInvocation(BaseInvocation, WithMetadata, WithBoard
     )
     resolution: int = InputField(
         default=0,
-        description="The side, in pixels, the image is resized to for the model, from 256 to 4096 in steps of 32. 0 "
+        ge=0,
+        le=MAX_RESOLUTION,
+        multiple_of=RESOLUTION_STEP,
+        description="The side, in pixels, the image is resized to for the model, up to 4096 in steps of 32. 0 "
         "takes the one the model was trained at (1024, or 2048 for the HR releases).",
     )
-
-    @field_validator("resolution")
-    @classmethod
-    def _validate_resolution(cls, value: int) -> int:
-        if value != 0 and not (MIN_RESOLUTION <= value <= MAX_RESOLUTION and value % RESOLUTION_STEP == 0):
-            raise ValueError(
-                f"The resolution must be 0 (the model's own) or from {MIN_RESOLUTION} to {MAX_RESOLUTION} in steps "
-                f"of {RESOLUTION_STEP}, not {value}."
-            )
-        return value
 
     def invoke(self, context: InvocationContext) -> BiRefNetOutput:
         config = context.models.get_config(self.model)
@@ -95,11 +86,26 @@ class BiRefNetRemoveBackgroundInvocation(BaseInvocation, WithMetadata, WithBoard
 
         matte = matte_from_probabilities(probabilities, source.width, source.height)
         cutout, mask = apply_matte(source, matte)
-        image_dto = context.images.save(image=cutout)
+        # The pair is saved whole or not at all: the outputs of a node that failed are referenced by nothing, and a
+        # retry would add a second mask to the gallery's assets. The mask goes first, so that one whose removal fails
+        # too is left among the assets and not a cutout among the images.
         mask_dto = context.images.save(image=mask, image_category=ImageCategory.MASK)
+        try:
+            image_dto = context.images.save(image=cutout)
+        except Exception:
+            self._discard_mask(context, mask_dto.image_name)
+            raise
         return BiRefNetOutput(
             image=ImageField(image_name=image_dto.image_name),
             width=image_dto.width,
             height=image_dto.height,
             mask=ImageField(image_name=mask_dto.image_name),
         )
+
+    @staticmethod
+    def _discard_mask(context: InvocationContext, image_name: str) -> None:
+        """Delete the mask this run saved. A failure is logged, so that the error of the cutout is the one reported."""
+        try:
+            context._services.images.delete(image_name)
+        except Exception as e:
+            context.logger.warning(f"Could not delete the mask {image_name} of the failed background removal: {e}")

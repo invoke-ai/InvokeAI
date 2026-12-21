@@ -1,1 +1,276 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "אחורה"
+    },
+    "groups": {
+      "models": "מודלים",
+      "settings": "הגדרות",
+      "workflows": "צמתים"
+    },
+    "providers": {
+      "models": "מודלים",
+      "workflows": "צמתים"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "מקשים חמים"
+      },
+      "values": {
+        "language": "בחירת שפה"
+      }
+    }
+  },
+  "common": {
+    "active": "פעיל",
+    "searchOptions": "חיפוש",
+    "delete": "מחיקה",
+    "managerQueue": {
+      "name": "שם"
+    },
+    "name": "שם",
+    "seed": "זרע",
+    "settings": "הגדרות"
+  },
+  "notifications": {
+    "kind": {
+      "info": "פרטים"
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "שם"
+    }
+  },
+  "fonts": {
+    "uploadFailed": "העלאה נכשלה"
+  },
+  "graphPreview": {
+    "cfgScale": "סולם CFG",
+    "model": "מודל",
+    "seed": "זרע",
+    "steps": "צעדים"
+  },
+  "hotkeys": {
+    "categories": {
+      "workflows": "צמתים"
+    },
+    "title": "מקשים חמים"
+  },
+  "hints": {
+    "cfgScale": {
+      "heading": "סולם CFG"
+    },
+    "denoisingStrength": {
+      "heading": "חוזק מנטרל הרעש"
+    },
+    "height": {
+      "heading": "גובה"
+    },
+    "model": {
+      "heading": "מודל"
+    },
+    "seed": {
+      "heading": "זרע"
+    },
+    "steps": {
+      "heading": "צעדים"
+    },
+    "tileSize": {
+      "heading": "גודל אריח"
+    },
+    "upscaleScale": {
+      "heading": "סולם"
+    },
+    "width": {
+      "heading": "רוחב"
+    }
+  },
+  "models": {
+    "allModels": "כל המודלים",
+    "convert": "המרה",
+    "convertToDiffusers": "המרה למפזרים",
+    "defaultFields": {
+      "cfgScale": "סולם CFG",
+      "height": "גובה",
+      "steps": "צעדים",
+      "width": "רוחב"
+    },
+    "deleteModel": "מחיקת מודל",
+    "description": "תיאור",
+    "modelManager": "מנהל המודלים",
+    "modelUpdated": "מודל עודכן",
+    "externalModes": {
+      "img2img": "תמונה לתמונה"
+    },
+    "scopeModels": "מודלים",
+    "sort": {
+      "name": "שם",
+      "type": "סוג"
+    },
+    "title": "מודלים",
+    "type": "סוג"
+  },
+  "nodes": {
+    "generatorSeed": "זרע",
+    "sort": {
+      "name": "שם"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "מנותק"
+    },
+    "help": {
+      "discord": "דיסקורד",
+      "github": "גיטהאב"
+    },
+    "sections": {
+      "models": "מודלים"
+    }
+  },
+  "settings": {
+    "title": "הגדרות",
+    "language": "בחירת שפה",
+    "tabs": {
+      "hotkeys": "מקשים חמים"
+    },
+    "about": {
+      "github": "גיטהאב",
+      "discord": "דיסקורד"
+    },
+    "catalog": {
+      "language": {
+        "label": "בחירת שפה"
+      },
+      "options": {
+        "info": "פרטים"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "הגדרות"
+      }
+    },
+    "generate": {
+      "activeStepsShort": "צעדים",
+      "compositingOptions": {
+        "infillMethod": "שיטת מילוי"
+      },
+      "denoisingStrength": "חוזק מנטרל הרעש",
+      "dynamicPrompts": {
+        "wildcardName": "שם"
+      },
+      "height": "גובה",
+      "ideogram4Steps": "צעדים",
+      "dypePresetManual": "ידני",
+      "model": "מודל",
+      "systemPrompts": {
+        "name": "שם"
+      },
+      "promptTemplates": {
+        "name": "שם"
+      },
+      "steps": "צעדים",
+      "strength": "חוזק",
+      "upload": "העלאה",
+      "usePrompt": "שימוש בבקשה",
+      "width": "רוחב"
+    },
+    "upscale": {
+      "cfgScale": "סולם CFG",
+      "scale": "סולם",
+      "seed": "זרע",
+      "steps": "צעדים",
+      "tileSize": "גודל אריח"
+    },
+    "preview": {
+      "fields": {
+        "cfgScale": "סולם CFG",
+        "model": "מודל",
+        "seed": "זרע",
+        "steps": "צעדים"
+      },
+      "metadataLabels": {
+        "strength": "חוזק מנטרל הרעש",
+        "image_size": "גודל תמונה"
+      }
+    },
+    "queue": {
+      "cache": {
+        "models": "מודלים"
+      }
+    },
+    "workflow": {
+      "description": "תיאור",
+      "type": "סוג"
+    },
+    "layers": {
+      "control": {
+        "filterParams": {
+          "scale": "סולם",
+          "tile_size": "גודל אריח"
+        },
+        "model": "מודל",
+        "rows": {
+          "type": "סוג",
+          "steps": "צעדים"
+        },
+        "source": {
+          "upload": "העלאה"
+        }
+      },
+      "selectObject": {
+        "model": "מודל"
+      },
+      "regionalGuidance": {
+        "model": "מודל"
+      },
+      "vector": {
+        "delete": "מחיקה"
+      }
+    },
+    "gallery": {
+      "deleteConfirmLabel": "מחיקה",
+      "imageSize": "גודל תמונה",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "model": "מודל",
+            "seed": "זרע",
+            "steps": "צעדים"
+          },
+          "verbs": {
+            "prompts": "שימוש בבקשה",
+            "seed": "שימוש בזרע"
+          }
+        }
+      },
+      "picker": {
+        "upload": "העלאה"
+      },
+      "settings": "הגדרות גלריה"
+    },
+    "video": {
+      "mainModel": "מודל",
+      "seed": "זרע",
+      "steps": "צעדים"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "פעיל",
+    "delete": "מחיקה",
+    "title": "צמתים",
+    "sortName": "שם"
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "מחיקה"
+    },
+    "list": {
+      "delete": "מחיקה"
+    }
+  }
+}

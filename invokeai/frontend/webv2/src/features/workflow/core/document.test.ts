@@ -4,11 +4,13 @@ import type { InvocationTemplate, ProjectGraphState, WorkflowEdge, WorkflowInvoc
 
 import {
   buildInvocationNode,
+  buildNotesNode,
   createProjectGraph,
   getFormChildren,
   getProjectGraphUndoEntry,
   isFieldExposed,
   projectGraphReducer,
+  readPersistedProjectGraph,
   updateWorkflowNodes,
 } from './document';
 
@@ -147,6 +149,31 @@ describe('projectGraphReducer', () => {
     expect(next.edges[0]?.id).toBe('edge-replacement');
   });
 
+  it('moves only the dragged nodes, whatever their ids, and the saved document reopens intact', () => {
+    let doc = createProjectGraph('test-graph');
+
+    for (const [id, x] of [
+      ['constructor', 10],
+      ['__proto__', 20],
+      ['normal', 30],
+    ] as const) {
+      doc = projectGraphReducer(doc, { node: { ...buildNotesNode({ x, y: 5 }), id }, type: 'addNode' });
+    }
+
+    const moved = projectGraphReducer(doc, {
+      fromDrag: true,
+      positions: { normal: { x: 300, y: 350 } },
+      type: 'setNodePositions',
+    });
+    const reopened = readPersistedProjectGraph(JSON.parse(JSON.stringify(moved)));
+
+    expect(reopened?.nodes.map(({ id, position }) => [id, position])).toEqual([
+      ['constructor', { x: 10, y: 5 }],
+      ['__proto__', { x: 20, y: 5 }],
+      ['normal', { x: 300, y: 350 }],
+    ]);
+  });
+
   it('reparents form elements via moveFormElementTo with index adjustment and cycle guards', () => {
     const { doc, nodeAId, nodeBId } = createDocWithNodes();
     let next = projectGraphReducer(doc, { fieldIdentifier: { fieldName: 'a', nodeId: nodeAId }, type: 'exposeField' });
@@ -193,52 +220,6 @@ describe('projectGraphReducer', () => {
   });
 });
 
-describe('seed modes', () => {
-  it('advances only fields still holding the planned value under the planned mode', () => {
-    const { doc, nodeAId, nodeBId } = createDocWithNodes();
-    let next = projectGraphReducer(doc, {
-      fieldName: 'a',
-      nodeId: nodeAId,
-      seedMode: 'increment',
-      type: 'setFieldSeedMode',
-    });
-    next = projectGraphReducer(next, {
-      fieldName: 'a',
-      nodeId: nodeBId,
-      seedMode: 'increment',
-      type: 'setFieldSeedMode',
-    });
-    // B was edited after the plan was captured, so its advance is stale.
-    next = projectGraphReducer(next, { fieldName: 'a', nodeId: nodeBId, type: 'setFieldValue', value: 50 });
-
-    const advanced = projectGraphReducer(next, {
-      advances: [
-        { fieldName: 'a', fromSeed: 1, nodeId: nodeAId, seedMode: 'increment', toSeed: 4 },
-        { fieldName: 'a', fromSeed: 1, nodeId: nodeBId, seedMode: 'increment', toSeed: 4 },
-        { fieldName: 'a', fromSeed: 4, nodeId: 'missing', seedMode: 'increment', toSeed: 5 },
-      ],
-      type: 'advanceSeedFields',
-    });
-
-    expect(advanced.nodes[0]).toMatchObject({ data: { inputs: { a: { seedMode: 'increment', value: 4 } } } });
-    expect(advanced.nodes[1]).toMatchObject({ data: { inputs: { a: { seedMode: 'increment', value: 50 } } } });
-
-    // A mode switched since the plan keeps the value the user now expects to hold.
-    const refixed = projectGraphReducer(next, {
-      fieldName: 'a',
-      nodeId: nodeAId,
-      seedMode: 'fixed',
-      type: 'setFieldSeedMode',
-    });
-    const held = projectGraphReducer(refixed, {
-      advances: [{ fieldName: 'a', fromSeed: 1, nodeId: nodeAId, seedMode: 'increment', toSeed: 4 }],
-      type: 'advanceSeedFields',
-    });
-
-    expect(held).toBe(refixed);
-  });
-});
-
 describe('getProjectGraphUndoEntry', () => {
   it('keys streamed edits per field so a burst folds into one step, and leaves moves out of history', () => {
     expect(getProjectGraphUndoEntry({ fieldName: 'a', nodeId: 'n', type: 'setFieldValue', value: 1 })).toEqual({
@@ -277,6 +258,9 @@ describe('getProjectGraphUndoEntry', () => {
       label: 'Change workflow node caching',
     });
     expect(getProjectGraphUndoEntry({ nodeId: 'n', position: { x: 1, y: 1 }, type: 'setNodePosition' })).toBeNull();
+    expect(
+      getProjectGraphUndoEntry({ fromDrag: true, positions: { n: { x: 1, y: 1 } }, type: 'setNodePositions' })
+    ).toBeNull();
     expect(getProjectGraphUndoEntry({ isOpen: false, nodeId: 'n', type: 'setNodeIsOpen' })).toBeNull();
   });
 });

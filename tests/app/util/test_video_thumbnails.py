@@ -15,14 +15,17 @@ synthetic MP4 so the subprocess plumbing is actually validated end to end.
 import io
 import subprocess
 import sys
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
-from threading import Event
+from threading import Barrier, BoundedSemaphore, Event
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import imageio.v3 as iio
 import numpy as np
+import psutil
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
@@ -40,92 +43,74 @@ FRAMES = 12
 FPS = 8.0
 
 
-def test_decoder_worker_concurrency_is_globally_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    active = 0
-    maximum_active = 0
-    lock = threading.Lock()
-    release = threading.Event()
+@contextmanager
+def _check_capacity_wait(slots: BoundedSemaphore, budget: float):
+    # Charge only the requested waits on the occupied semaphore, independent of scheduling delays.
+    elapsed = 0.0
+    acquire = slots.acquire
 
-    class FakeProcess:
-        returncode = 0
+    def checked_acquire(*, timeout: float) -> bool:
+        nonlocal elapsed
+        assert 0 < timeout <= budget - elapsed
+        acquired = acquire(timeout=timeout)
+        elapsed += timeout
+        return acquired
 
-        def communicate(self, timeout: float | None = None):
-            del timeout
-            nonlocal active, maximum_active
-            with lock:
-                active += 1
-                maximum_active = max(maximum_active, active)
-            release.wait(timeout=1)
-            with lock:
-                active -= 1
-            return ("{}", "")
-
-    class FakeMonitor:
-        def join(self, timeout: float | None = None) -> None:
-            del timeout
-
-    monkeypatch.setattr(video_thumbnails, "_spawn_worker", lambda *_args, **_kwargs: FakeProcess())
-    monkeypatch.setattr(
-        video_thumbnails,
-        "_start_worker_memory_monitor",
-        lambda _proc: (threading.Event(), threading.Event(), FakeMonitor()),
-    )
-
-    threads = [
-        threading.Thread(target=video_thumbnails._run_worker, args=(["probe", f"{index}.mp4"], 1)) for index in range(4)
-    ]
-    for thread in threads:
-        thread.start()
-    time.sleep(0.1)
-    release.set()
-    for thread in threads:
-        thread.join(timeout=2)
-
-    assert all(not thread.is_alive() for thread in threads)
-    assert maximum_active <= 2
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(video_thumbnails, "time", SimpleNamespace(monotonic=lambda: elapsed))
+        patch.setattr(slots, "acquire", checked_acquire)
+        yield budget
+        assert elapsed > 0, "the request never waited for capacity"
 
 
-def test_streamed_decoders_leave_capacity_for_short_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    active_streams = 0
-    stream_lock = threading.Lock()
-    stream_started = threading.Event()
-    release = threading.Event()
-    one_shot_started = threading.Event()
+def test_probe_times_out_at_two_active_decoders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    both_started = Barrier(3, timeout=20)
+    release = Event()
 
-    def stream(*_args, **_kwargs):
-        nonlocal active_streams
-        with stream_lock:
-            active_streams += 1
-            stream_started.set()
-        release.wait(timeout=1)
-        return
-        yield  # pragma: no cover
-
-    def one_shot(*_args, **_kwargs):
-        one_shot_started.set()
+    def decode(args, *_args):
+        assert args[1] != str(tmp_path / "third.mp4"), "a third decoder started"
+        both_started.wait()
+        assert release.wait(timeout=20)
         return {}
 
+    monkeypatch.setattr(video_thumbnails, "_run_worker_unbounded", decode)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        active = [workers.submit(video_thumbnails._run_worker, ["probe", name], 30) for name in ("a.mp4", "b.mp4")]
+        try:
+            both_started.wait()
+            with (
+                _check_capacity_wait(video_thumbnails._VIDEO_DECODER_SLOTS, 0.01) as budget,
+                pytest.raises(FileNotFoundError),
+            ):
+                probe_video(tmp_path / "third.mp4", timeout=budget)
+        finally:
+            release.set()
+        for worker in active:
+            assert worker.result() == {}
+
+
+@pytest.mark.timeout(20)
+def test_an_open_stream_reserves_one_decoder_and_leaves_one_for_short_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stream(*_args, **_kwargs):
+        yield np.zeros((2, 2, 3), dtype=np.uint8)
+
     monkeypatch.setattr(video_thumbnails, "_iter_video_frames_unbounded", stream)
-    monkeypatch.setattr(video_thumbnails, "_run_worker_unbounded", one_shot)
+    monkeypatch.setattr(video_thumbnails, "_run_worker_unbounded", lambda *_args: {})
+    with closing(iter_video_frames(Path("first.mp4"))) as frames:
+        next(frames)
+        assert video_thumbnails._run_worker(["probe", "short.mp4"], timeout=0) == {}
+        with (
+            _check_capacity_wait(video_thumbnails._VIDEO_STREAM_SLOTS, 0.01) as budget,
+            pytest.raises(TimeoutError, match="Timed out waiting to decode"),
+        ):
+            next(iter_video_frames(Path("second.mp4"), timeout=budget))
 
-    stream_threads = [
-        threading.Thread(target=lambda path=Path(f"{index}.mp4"): list(video_thumbnails.iter_video_frames(path)))
-        for index in range(2)
-    ]
-    for thread in stream_threads:
-        thread.start()
-    assert stream_started.wait(timeout=1)
-    time.sleep(0.1)
+        def unexpected_wait(*args, **kwargs):
+            pytest.fail("a cancelled request waited for stream capacity")
 
-    worker_thread = threading.Thread(target=video_thumbnails._run_worker, args=(["probe", "short.mp4"], 1))
-    worker_thread.start()
-    try:
-        assert one_shot_started.wait(timeout=0.2)
-    finally:
-        release.set()
-        for thread in stream_threads:
-            thread.join(timeout=2)
-        worker_thread.join(timeout=2)
+        monkeypatch.setattr(video_thumbnails._VIDEO_STREAM_SLOTS, "acquire", unexpected_wait)
+        with pytest.raises(CanceledException):
+            next(iter_video_frames(Path("cancelled.mp4"), is_canceled=lambda: True))
 
 
 @pytest.fixture
@@ -209,28 +194,16 @@ class TestHungDecoderIsBounded:
 
 class TestStreamedDecoderIsBounded:
     @pytest.mark.ffmpeg
-    def test_streams_real_frames_through_worker(self, synthetic_mp4: Path) -> None:
-        frames = list(iter_video_frames(synthetic_mp4))
-        assert len(frames) == FRAMES
-        assert frames[0].shape == (32, 48, 3)
-
-    @pytest.mark.slow
-    def test_consumer_time_does_not_count_as_decoder_inactivity(self, synthetic_mp4: Path) -> None:
-        """Marked slow: this one only holds on a quiet machine.
-
-        The decoder has to deliver its first frame inside the same window the consumer then
-        sleeps past, so it fails whenever FFmpeg startup is starved -- observed at 16 and 24 xdist
-        workers, and still failing after the window was widened from 2s to 5s. Widening it further
-        is not the answer; running it where nothing competes for the cores is, until an injectable
-        clock makes the accounting observable without a real timer.
-        """
-        timeout = 5.0
-        frames = iter_video_frames(synthetic_mp4, timeout=timeout)
-        next(frames)
-        # Sleep past the inactivity timeout; this time belongs to the consumer and must not
-        # expire the decoder.
-        time.sleep(timeout + 0.5)
-        assert next(frames).shape == (32, 48, 3)
+    def test_streams_all_real_frames_despite_a_slow_consumer(
+        self, synthetic_mp4: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        offset = 0.0
+        monkeypatch.setattr(video_thumbnails, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + offset))
+        with closing(iter_video_frames(synthetic_mp4)) as frames:
+            assert next(frames).shape == (32, 48, 3)
+            offset += video_thumbnails.VIDEO_DECODE_TIMEOUT_SECONDS + 1
+            assert next(frames).shape == (32, 48, 3)
+            assert len(list(frames)) == FRAMES - 2
 
     def test_times_out_when_worker_stops_producing_frames(self, hanging_worker, tmp_path: Path) -> None:
         target = tmp_path / "malicious.mp4"
@@ -240,143 +213,48 @@ class TestStreamedDecoderIsBounded:
             next(iter_video_frames(target, timeout=0.2))
         assert time.monotonic() - started < 5
 
-    def test_cancellation_terminates_blocked_decoder(self, hanging_worker, tmp_path: Path) -> None:
-        target = tmp_path / "malicious.mp4"
-        target.write_bytes(b"pretend this hangs the decoder")
-        canceled = Event()
-        canceled.set()
+    @pytest.mark.timeout(20)
+    def test_cancellation_terminates_blocked_decoder(self, hanging_worker, tmp_path: Path, monkeypatch) -> None:
+        spawned = []
+        spawn = video_thumbnails._spawn_worker
+
+        def start(*args, **kwargs):
+            process = spawn(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        monkeypatch.setattr(video_thumbnails, "_spawn_worker", start)
         with pytest.raises(CanceledException):
-            next(iter_video_frames(target, timeout=5, is_canceled=canceled.is_set))
+            next(iter_video_frames(tmp_path / "blocked.mp4", is_canceled=lambda: bool(spawned)))
+        [process] = spawned
+        assert process.poll() is not None
 
-    def test_cancellation_does_not_wait_for_stream_capacity(self, tmp_path: Path) -> None:
-        target = tmp_path / "never-opened.mp4"
-        errors: list[BaseException] = []
-        finished = Event()
-        assert video_thumbnails._VIDEO_STREAM_SLOTS.acquire(timeout=1)
+    @pytest.mark.timeout(20)
+    def test_capacity_wait_and_first_frame_share_one_deadline(
+        self, hanging_worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Charge 1.5 seconds at the last semaphore, then 0.25 per poll of the hung worker.
+        elapsed = 0.0
+        slots = video_thumbnails._VIDEO_DECODER_SLOTS
+        acquire = slots.acquire
 
-        def consume() -> None:
-            try:
-                next(iter_video_frames(target, timeout=5, is_canceled=lambda: True))
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                finished.set()
+        def delayed_acquire(*args, **kwargs):
+            nonlocal elapsed
+            acquired = acquire(*args, **kwargs)
+            elapsed += 1.5
+            return acquired
 
-        thread = threading.Thread(target=consume)
-        thread.start()
-        try:
-            assert finished.wait(timeout=0.2), "canceled decoder waited for an occupied stream slot"
-        finally:
-            video_thumbnails._VIDEO_STREAM_SLOTS.release()
-            thread.join(timeout=2)
+        def poll() -> bool:
+            nonlocal elapsed
+            if elapsed:
+                elapsed += 0.25
+            return False
 
-        assert len(errors) == 1
-        assert isinstance(errors[0], CanceledException)
-
-    def test_timeout_includes_waiting_for_stream_capacity(self, tmp_path: Path) -> None:
-        target = tmp_path / "never-opened.mp4"
-        errors: list[BaseException] = []
-        finished = Event()
-        assert video_thumbnails._VIDEO_STREAM_SLOTS.acquire(timeout=1)
-
-        def consume() -> None:
-            try:
-                next(iter_video_frames(target, timeout=0.1))
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                finished.set()
-
-        thread = threading.Thread(target=consume)
-        thread.start()
-        try:
-            assert finished.wait(timeout=0.3), "decoder timeout did not include the wait for stream capacity"
-        finally:
-            video_thumbnails._VIDEO_STREAM_SLOTS.release()
-            thread.join(timeout=2)
-
-        assert len(errors) == 1
-        assert isinstance(errors[0], TimeoutError)
-
-    def test_capacity_wait_and_first_frame_share_one_deadline(self, hanging_worker, tmp_path: Path) -> None:
-        """Waiting for capacity and waiting for the first frame draw on ONE budget.
-
-        Each used to get a full ``timeout``: a caller that waited nearly the whole budget
-        for a stream slot then got a fresh full budget on the hung decoder, so the call
-        could take ~2x the bound it advertised. Later frames still get a full timeout
-        each — after the first frame the budget is an inactivity bound, not a queueing one.
-        """
-        target = tmp_path / "malicious.mp4"
-        target.write_bytes(b"pretend this hangs the decoder")
-        timeout = 2.0
-        # Occupy the single stream slot for most (but not all) of the budget, so the
-        # decode still starts and the two waits are distinguishable in the total.
-        hold = 1.6
-        errors: list[BaseException] = []
-        finished = Event()
-        assert video_thumbnails._VIDEO_STREAM_SLOTS.acquire(timeout=1)
-        released = False
-
-        def consume() -> None:
-            try:
-                next(iter_video_frames(target, timeout=timeout))
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                finished.set()
-
-        started = time.monotonic()
-        thread = threading.Thread(target=consume)
-        thread.start()
-        try:
-            time.sleep(hold)
-            video_thumbnails._VIDEO_STREAM_SLOTS.release()
-            released = True
-            assert finished.wait(timeout=10), "decoder never gave up"
-        finally:
-            if not released:
-                video_thumbnails._VIDEO_STREAM_SLOTS.release()
-            thread.join(timeout=10)
-        elapsed = time.monotonic() - started
-
-        assert len(errors) == 1
-        # "Timed out decoding" (not "Timed out waiting to decode") — the slot was acquired
-        # and the worker was spawned, so this is the first-frame wait expiring.
-        assert isinstance(errors[0], TimeoutError)
-        assert "Timed out decoding" in str(errors[0])
-        # Midway between the fixed behavior (~timeout) and the old one (hold + timeout),
-        # leaving room for worker-spawn and scheduling jitter on CI.
-        assert elapsed < timeout + hold / 2, f"first frame got a fresh timeout after the capacity wait ({elapsed:.2f}s)"
-
-    def test_probe_timeout_includes_waiting_for_decoder_capacity(self, tmp_path: Path) -> None:
-        target = tmp_path / "never-opened.mp4"
-        errors: list[BaseException] = []
-        finished = Event()
-        acquired = 0
-        for _ in range(video_thumbnails.MAX_CONCURRENT_VIDEO_DECODERS):
-            assert video_thumbnails._VIDEO_DECODER_SLOTS.acquire(timeout=1)
-            acquired += 1
-
-        def probe() -> None:
-            try:
-                probe_video(target, timeout=0.1)
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                finished.set()
-
-        thread = threading.Thread(target=probe)
-        thread.start()
-        try:
-            finished_within_timeout = finished.wait(timeout=0.3)
-        finally:
-            for _ in range(acquired):
-                video_thumbnails._VIDEO_DECODER_SLOTS.release()
-            thread.join(timeout=2)
-
-        assert finished_within_timeout, "probe timeout did not include the wait for decoder capacity"
-        assert len(errors) == 1
-        assert isinstance(errors[0], FileNotFoundError)
+        monkeypatch.setattr(video_thumbnails, "time", SimpleNamespace(monotonic=lambda: elapsed))
+        monkeypatch.setattr(slots, "acquire", delayed_acquire)
+        with pytest.raises(TimeoutError, match="Timed out decoding"):
+            next(iter_video_frames(tmp_path / "blocked.mp4", timeout=2, is_canceled=poll))
+        assert elapsed == 2
 
     def test_midstream_worker_failure_includes_stderr(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         target = tmp_path / "failed.mp4"
@@ -450,62 +328,63 @@ def test_timeout_kills_worker_descendants(monkeypatch: pytest.MonkeyPatch, tmp_p
     def _descendant_command(*args: str) -> list[str]:
         script = (
             "import pathlib, subprocess, sys, time; "
-            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)']); "
-            "pathlib.Path(sys.argv[1]).write_text(str(child.pid)); "
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], "
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+            "pid_file = pathlib.Path(sys.argv[1]); "
+            "temp = pid_file.with_suffix('.tmp'); temp.write_text(str(child.pid)); temp.replace(pid_file); "
             "time.sleep(600)"
         )
         return [sys.executable, "-c", script, str(child_pid_path)]
 
     monkeypatch.setattr(video_thumbnails, "_worker_command", _descendant_command)
-    # The timeout must comfortably cover interpreter startup + the child spawn on a
-    # loaded CI machine — if the worker is killed before it writes the pid file, the
-    # test can't observe the descendant and fails spuriously.
-    assert video_thumbnails._run_worker(["probe", "unused"], timeout=2.0) is None
-    child_pid = int(child_pid_path.read_text())
+    # Start the communication deadline only once the worker has spawned the child under test.
+    proc = video_thumbnails._spawn_worker("probe", "unused", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    child = None
+    try:
+        deadline = time.monotonic() + 30
+        while not child_pid_path.exists():
+            assert proc.poll() is None and time.monotonic() < deadline, "worker did not publish its child PID"
+            time.sleep(0.01)
+        child = psutil.Process(int(child_pid_path.read_text()))
+        monkeypatch.setattr(video_thumbnails, "_spawn_worker", lambda *args, **kwargs: proc)
+        assert video_thumbnails._run_worker(["probe", "unused"], timeout=0.1) is None
+        assert proc.poll() is not None
+        deadline = time.monotonic() + 5
+        with suppress(psutil.NoSuchProcess):
+            while child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
+                assert time.monotonic() < deadline, "decoder child survived the worker timeout"
+                time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            video_thumbnails._terminate_process_tree(proc)
+        if child is not None:
+            with suppress(psutil.NoSuchProcess):
+                if child.is_running() and child.status() != psutil.STATUS_ZOMBIE:
+                    child.kill()
+                    psutil.wait_procs([child], timeout=5)
+        proc.communicate(timeout=5)
 
-    deadline = time.monotonic() + 5
-    while video_thumbnails._is_process_running(child_pid) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not video_thumbnails._is_process_running(child_pid)
 
+@pytest.mark.parametrize("over_limit", [False, True])
+def test_memory_monitor_terminates_only_above_the_worker_limit(monkeypatch: pytest.MonkeyPatch, over_limit: bool):
+    proc = MagicMock()
+    proc.poll.return_value = None
+    sampled, terminated = Event(), Event()
 
-class TestWorkerMemoryMonitor:
-    def test_terminates_worker_over_memory_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        proc = MagicMock()
-        proc.poll.return_value = None
-        terminated = Event()
-        monkeypatch.setattr(
-            video_thumbnails,
-            "_worker_tree_rss",
-            lambda worker: video_thumbnails.MAX_VIDEO_DECODE_WORKER_RSS_BYTES + 1,
-        )
-        monkeypatch.setattr(video_thumbnails, "_terminate_process_tree", lambda worker: terminated.set())
+    def measure(worker):
+        sampled.set()
+        return video_thumbnails.MAX_VIDEO_DECODE_WORKER_RSS_BYTES + int(over_limit)
 
-        stop, exceeded, monitor = video_thumbnails._start_worker_memory_monitor(proc)
-        assert terminated.wait(timeout=1)
+    monkeypatch.setattr(video_thumbnails, "_worker_tree_rss", measure)
+    monkeypatch.setattr(video_thumbnails, "_terminate_process_tree", lambda worker: terminated.set())
+    stop, exceeded, monitor = video_thumbnails._start_worker_memory_monitor(proc)
+    try:
+        assert sampled.wait(timeout=20)
+    finally:
         stop.set()
-        monitor.join(timeout=1)
-
-        assert exceeded.is_set()
-
-    def test_leaves_worker_within_memory_limit_running(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        proc = MagicMock()
-        proc.poll.return_value = None
-        terminated = Event()
-        monkeypatch.setattr(
-            video_thumbnails,
-            "_worker_tree_rss",
-            lambda worker: video_thumbnails.MAX_VIDEO_DECODE_WORKER_RSS_BYTES,
-        )
-        monkeypatch.setattr(video_thumbnails, "_terminate_process_tree", lambda worker: terminated.set())
-
-        stop, exceeded, monitor = video_thumbnails._start_worker_memory_monitor(proc)
-        time.sleep(video_thumbnails.WORKER_MEMORY_POLL_SECONDS * 2)
-        stop.set()
-        monitor.join(timeout=1)
-
-        assert not exceeded.is_set()
-        assert not terminated.is_set()
+        monitor.join(timeout=20)
+    assert not monitor.is_alive()
+    assert exceeded.is_set() == terminated.is_set() == over_limit
 
 
 class TestRunWorkerUnexpectedFailureCleanup:
@@ -1010,7 +889,7 @@ class TestRepresentativeThumbnailFrame:
             clock[0] += 25.0
             return None
 
-        monkeypatch.setattr(video_thumbnails.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(video_thumbnails, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         monkeypatch.setattr(video_thumbnails, "extract_video_frame", slow_failure)
         if raise_on_timeout:
             with pytest.raises(video_thumbnails.VideoDecodeTimeoutError):
@@ -1080,7 +959,7 @@ class TestRepresentativeThumbnailFrame:
             clock[0] += 15.0
             return dark
 
-        monkeypatch.setattr(video_thumbnails.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(video_thumbnails, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         monkeypatch.setattr(video_thumbnails, "extract_video_frame", slow_extract)
         frame = video_thumbnails.extract_representative_video_frame(
             tmp_path / "v.mp4", duration=10.0, fps=24.0, timeout=10.0

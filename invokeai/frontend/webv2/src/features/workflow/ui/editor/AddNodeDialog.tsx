@@ -21,6 +21,7 @@ import { ChevronDownIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, HammerIcon } f
 import {
   startTransition,
   useCallback,
+  useDeferredValue,
   useMemo,
   useRef,
   useState,
@@ -194,6 +195,52 @@ interface CategoryGroup {
 type ResultRow =
   | { group: CategoryGroup; id: string; isExpanded: boolean; kind: 'category' }
   | { id: string; kind: 'node'; level: 1 | 2; row: NodeRow };
+
+const toResultRows = (
+  groups: CategoryGroup[],
+  isSearching: boolean,
+  groupByCategory: boolean,
+  expandedCategories: ReadonlySet<string>
+): ResultRow[] => {
+  const rows: ResultRow[] = [];
+
+  if (!groupByCategory) {
+    return (groups[0]?.rows ?? []).map((row) => ({ id: row.key, kind: 'node', level: 1, row }));
+  }
+
+  for (const group of groups) {
+    const isExpanded = isSearching || expandedCategories.has(group.label);
+    rows.push({ group, id: `category:${group.label}`, isExpanded, kind: 'category' });
+
+    if (isExpanded) {
+      for (const row of group.rows) {
+        rows.push({ id: row.key, kind: 'node', level: 2, row });
+      }
+    }
+  }
+
+  return rows;
+};
+
+// While searching, Enter adds the best match rather than toggling the category header above it.
+const getDefaultActiveIndex = (resultRows: ResultRow[], isSearching: boolean): number =>
+  isSearching
+    ? Math.max(
+        0,
+        resultRows.findIndex((row) => row.kind === 'node')
+      )
+    : 0;
+
+const getEffectiveActiveIndex = (
+  resultRows: ResultRow[],
+  activeIndex: number | null,
+  defaultActiveIndex: number
+): number | null =>
+  resultRows.length === 0
+    ? null
+    : activeIndex === null
+      ? defaultActiveIndex
+      : Math.min(activeIndex, resultRows.length - 1);
 
 const getResultRowId = (index: number): string => `${RESULT_LIST_ID}-${index}`;
 
@@ -400,183 +447,167 @@ const AddNodeDialogContent = ({
   const searchRef = useRef<HTMLInputElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement | null>(null);
   const groupByCategory = useWorkflowPreferencesSelector((preferences) => preferences.workflowGroupNodesByCategory);
-  const isSearching = searchTerm.trim().length > 0;
+  // Results follow typing at transition priority, so a keystroke paints before every template is ranked again.
+  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const isSearching = deferredSearchTerm.trim().length > 0;
 
   // Each open mounts fresh content, so the search needs no reset here; clearing it would reflow the closing list.
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
 
-  const groups = useMemo<CategoryGroup[]>(() => {
-    const query = parseSearchQuery(searchTerm);
-    const projectGraph = getProjectGraph();
-    const shouldPromoteForReturn = isForIterationOutputConnection(
-      connectionFilter,
-      projectGraph.nodes,
-      projectGraph.edges,
-      templates
-    );
-    const utilityRows: NodeRow[] = [
-      {
-        description: t('widgets.workflow.addNodeDialog.connectorDescription'),
-        isBeta: false,
-        key: 'utility:connector',
-        nodePack: 'invokeai',
-        onAdd: () => {
-          onAddConnector();
-          close();
+  const buildGroups = useCallback(
+    (term: string): CategoryGroup[] => {
+      const query = parseSearchQuery(term);
+      const projectGraph = getProjectGraph();
+      const shouldPromoteForReturn = isForIterationOutputConnection(
+        connectionFilter,
+        projectGraph.nodes,
+        projectGraph.edges,
+        templates
+      );
+      const utilityRows: NodeRow[] = [
+        {
+          description: t('widgets.workflow.addNodeDialog.connectorDescription'),
+          isBeta: false,
+          key: 'utility:connector',
+          nodePack: 'invokeai',
+          onAdd: () => {
+            onAddConnector();
+            close();
+          },
+          title: t('widgets.workflow.addNodeDialog.connectorTitle'),
         },
-        title: t('widgets.workflow.addNodeDialog.connectorTitle'),
-      },
-      ...(connectionFilter
-        ? []
-        : [
-            {
-              description: t('widgets.workflow.addNodeDialog.notesDescription'),
-              isBeta: false,
-              key: 'utility:notes',
-              nodePack: 'invokeai',
-              onAdd: () => {
-                onAddNote();
-                close();
+        ...(connectionFilter
+          ? []
+          : [
+              {
+                description: t('widgets.workflow.addNodeDialog.notesDescription'),
+                isBeta: false,
+                key: 'utility:notes',
+                nodePack: 'invokeai',
+                onAdd: () => {
+                  onAddNote();
+                  close();
+                },
+                title: t('widgets.workflow.addNodeDialog.notesTitle'),
               },
-              title: t('widgets.workflow.addNodeDialog.notesTitle'),
-            },
-            {
-              description: t('widgets.workflow.addNodeDialog.currentImageDescription'),
-              isBeta: false,
-              key: 'utility:current_image',
-              nodePack: 'invokeai',
-              onAdd: () => {
-                onAddCurrentImage();
-                close();
+              {
+                description: t('widgets.workflow.addNodeDialog.currentImageDescription'),
+                isBeta: false,
+                key: 'utility:current_image',
+                nodePack: 'invokeai',
+                onAdd: () => {
+                  onAddCurrentImage();
+                  close();
+                },
+                title: t('widgets.workflow.addNodeDialog.currentImageTitle'),
               },
-              title: t('widgets.workflow.addNodeDialog.currentImageTitle'),
-            },
-          ]),
-    ].flatMap((row) => {
-      const rank = getSearchRank(query, row.title, '');
+            ]),
+      ].flatMap((row) => {
+        const rank = getSearchRank(query, row.title, '');
 
-      return rank === null ? [] : [{ ...row, isUtility: true, rank }];
-    });
+        return rank === null ? [] : [{ ...row, isUtility: true, rank }];
+      });
 
-    const byCategory = new Map<string, NodeRow[]>();
+      const byCategory = new Map<string, NodeRow[]>();
 
-    for (const template of Object.values(templates)) {
-      if (template.classification === 'internal' || !isCompatibleConnectionTemplate(template, connectionFilter)) {
-        continue;
+      for (const template of Object.values(templates)) {
+        if (template.classification === 'internal' || !isCompatibleConnectionTemplate(template, connectionFilter)) {
+          continue;
+        }
+
+        const rank = getTemplateSearchRank(template, query);
+
+        if (rank === null) {
+          continue;
+        }
+
+        const label = toCategoryLabel(template.category || 'other');
+        const row: NodeRow = {
+          description: template.description,
+          isBeta: template.classification === 'beta',
+          isUtility: false,
+          key: `template:${template.type}`,
+          nodePack: template.nodePack,
+          onAdd: () => {
+            onAddNode(template);
+            close();
+          },
+          rank,
+          title: template.title,
+        };
+
+        const categoryRows = byCategory.get(label);
+
+        if (categoryRows) {
+          categoryRows.push(row);
+        } else {
+          byCategory.set(label, [row]);
+        }
       }
 
-      const rank = getTemplateSearchRank(template, query);
-
-      if (rank === null) {
-        continue;
-      }
-
-      const label = toCategoryLabel(template.category || 'other');
-      const row: NodeRow = {
-        description: template.description,
-        isBeta: template.classification === 'beta',
+      const groupsByLabel = [...byCategory.entries()].map(([label, rows]) => ({
         isUtility: false,
-        key: `template:${template.type}`,
-        nodePack: template.nodePack,
-        onAdd: () => {
-          onAddNode(template);
-          close();
-        },
-        rank,
-        title: template.title,
-      };
+        label,
+        rows: rows.sort((a, b) => compareRows(a, b, shouldPromoteForReturn)),
+      }));
+      const allGroups =
+        utilityRows.length > 0
+          ? [
+              { isUtility: true, label: t('widgets.workflow.addNodeDialog.utilityCategory'), rows: utilityRows },
+              ...groupsByLabel,
+            ]
+          : groupsByLabel;
 
-      byCategory.set(label, [...(byCategory.get(label) ?? []), row]);
-    }
+      if (!groupByCategory) {
+        const rows = allGroups.flatMap((group) => group.rows).sort((a, b) => compareRows(a, b, shouldPromoteForReturn));
 
-    const groupsByLabel = [...byCategory.entries()].map(([label, rows]) => ({
-      isUtility: false,
-      label,
-      rows: rows.sort((a, b) => compareRows(a, b, shouldPromoteForReturn)),
-    }));
-    const allGroups =
-      utilityRows.length > 0
-        ? [
-            { isUtility: true, label: t('widgets.workflow.addNodeDialog.utilityCategory'), rows: utilityRows },
-            ...groupsByLabel,
-          ]
-        : groupsByLabel;
-
-    if (!groupByCategory) {
-      const rows = allGroups.flatMap((group) => group.rows).sort((a, b) => compareRows(a, b, shouldPromoteForReturn));
-
-      return rows.length > 0 ? [{ isUtility: false, label: '', rows }] : [];
-    }
-
-    // Rows are sorted, so each group lists by its best row; Utility leads among equals.
-    return allGroups.sort((a, b) => {
-      const bestA = a.rows[0]!;
-      const bestB = b.rows[0]!;
-
-      if (shouldPromoteForReturn && (bestA.key === FOR_RETURN_KEY) !== (bestB.key === FOR_RETURN_KEY)) {
-        return bestA.key === FOR_RETURN_KEY ? -1 : 1;
+        return rows.length > 0 ? [{ isUtility: false, label: '', rows }] : [];
       }
 
-      if (bestA.rank !== bestB.rank) {
-        return bestA.rank - bestB.rank;
-      }
+      // Rows are sorted, so each group lists by its best row; Utility leads among equals.
+      return allGroups.sort((a, b) => {
+        const bestA = a.rows[0]!;
+        const bestB = b.rows[0]!;
 
-      if (a.isUtility !== b.isUtility) {
-        return a.isUtility ? -1 : 1;
-      }
+        if (shouldPromoteForReturn && (bestA.key === FOR_RETURN_KEY) !== (bestB.key === FOR_RETURN_KEY)) {
+          return bestA.key === FOR_RETURN_KEY ? -1 : 1;
+        }
 
-      return a.label.localeCompare(b.label);
-    });
-  }, [
-    close,
-    connectionFilter,
-    getProjectGraph,
-    groupByCategory,
-    onAddConnector,
-    onAddCurrentImage,
-    onAddNode,
-    onAddNote,
-    searchTerm,
-    t,
-    templates,
-  ]);
+        if (bestA.rank !== bestB.rank) {
+          return bestA.rank - bestB.rank;
+        }
+
+        if (a.isUtility !== b.isUtility) {
+          return a.isUtility ? -1 : 1;
+        }
+
+        return a.label.localeCompare(b.label);
+      });
+    },
+    [
+      close,
+      connectionFilter,
+      getProjectGraph,
+      groupByCategory,
+      onAddConnector,
+      onAddCurrentImage,
+      onAddNode,
+      onAddNote,
+      t,
+      templates,
+    ]
+  );
+  const groups = useMemo(() => buildGroups(deferredSearchTerm), [buildGroups, deferredSearchTerm]);
 
   const totalCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const isAllExpanded = groups.length > 0 && groups.every((group) => expandedCategories.has(group.label));
 
-  const resultRows = useMemo<ResultRow[]>(() => {
-    const rows: ResultRow[] = [];
-
-    if (!groupByCategory) {
-      return (groups[0]?.rows ?? []).map((row) => ({ id: row.key, kind: 'node', level: 1, row }));
-    }
-
-    for (const group of groups) {
-      const isExpanded = isSearching || expandedCategories.has(group.label);
-      rows.push({ group, id: `category:${group.label}`, isExpanded, kind: 'category' });
-
-      if (isExpanded) {
-        for (const row of group.rows) {
-          rows.push({ id: row.key, kind: 'node', level: 2, row });
-        }
-      }
-    }
-
-    return rows;
-  }, [expandedCategories, groupByCategory, groups, isSearching]);
-  // While searching, Enter adds the best match rather than toggling the category header above it.
-  const defaultActiveIndex = isSearching
-    ? Math.max(
-        0,
-        resultRows.findIndex((row) => row.kind === 'node')
-      )
-    : 0;
-  const effectiveActiveIndex =
-    resultRows.length === 0
-      ? null
-      : activeIndex === null
-        ? defaultActiveIndex
-        : Math.min(activeIndex, resultRows.length - 1);
+  const resultRows = useMemo(
+    () => toResultRows(groups, isSearching, groupByCategory, expandedCategories),
+    [expandedCategories, groupByCategory, groups, isSearching]
+  );
+  const defaultActiveIndex = getDefaultActiveIndex(resultRows, isSearching);
+  const effectiveActiveIndex = getEffectiveActiveIndex(resultRows, activeIndex, defaultActiveIndex);
   const estimateVirtualRowSize = useCallback(
     (index: number) => (resultRows[index]?.kind === 'category' ? CATEGORY_ROW_HEIGHT_PX : NODE_ROW_HEIGHT_PX),
     [resultRows]
@@ -673,10 +704,32 @@ const AddNodeDialogContent = ({
 
       if (event.key === 'Enter') {
         event.preventDefault();
+
+        // Results not yet caught up with the typed text: Enter acts on that text's rows, not on stale ones.
+        if (searchTerm !== deferredSearchTerm) {
+          const isTermSearching = searchTerm.trim().length > 0;
+          const rows = toResultRows(buildGroups(searchTerm), isTermSearching, groupByCategory, expandedCategories);
+          const index = getEffectiveActiveIndex(rows, activeIndex, getDefaultActiveIndex(rows, isTermSearching));
+
+          activateResultRow(index === null ? undefined : rows[index]);
+          return;
+        }
+
         activateResultRow(effectiveActiveIndex === null ? undefined : resultRows[effectiveActiveIndex]);
       }
     },
-    [activateResultRow, effectiveActiveIndex, moveActiveIndex, resultRows]
+    [
+      activateResultRow,
+      activeIndex,
+      buildGroups,
+      deferredSearchTerm,
+      effectiveActiveIndex,
+      expandedCategories,
+      groupByCategory,
+      moveActiveIndex,
+      resultRows,
+      searchTerm,
+    ]
   );
   const onSearchChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setSearchTerm(event.currentTarget.value);
@@ -879,6 +932,7 @@ const VirtualResultRow = ({
 }) => {
   const row = resultRows[virtualIndex];
   const onActive = useCallback(() => onActiveIndexChange(virtualIndex), [onActiveIndexChange, virtualIndex]);
+  const rowStyle = useMemo(() => ({ transform: `translateY(${virtualStart}px)` }), [virtualStart]);
 
   if (!row) {
     return null;
@@ -893,8 +947,9 @@ const VirtualResultRow = ({
       data-index={virtualIndex}
       left="0"
       position="absolute"
+      // Inline, so scrolling the results generates no class per row offset.
+      style={rowStyle}
       top="0"
-      transform={`translateY(${virtualStart}px)`}
       w="full"
     >
       {row.kind === 'category' ? (
