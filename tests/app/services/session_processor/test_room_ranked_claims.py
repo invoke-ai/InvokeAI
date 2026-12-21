@@ -193,8 +193,9 @@ def gpus(monkeypatch: pytest.MonkeyPatch) -> _Gpus:
 
     monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", cuda_mem_get_info)
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: gpus.reserved.get(str(device), 0))
+    # As ROCm reports an AMD APU; any other answer is unknown (None), which ranks as a discrete GPU.
     monkeypatch.setattr(
-        processor_module, "device_has_dedicated_vram", lambda device: str(device) not in gpus.integrated
+        processor_module, "device_is_integrated", lambda device: True if str(device) in gpus.integrated else None
     )
     return gpus
 
@@ -328,24 +329,44 @@ def test_worker_claims_on_its_next_pass_when_the_roomier_gpu_never_claims(gpus: 
 
 def test_worker_stands_aside_again_for_a_later_item(gpus: _Gpus) -> None:
     gpus.free.update({"cuda:0": 4 * GiB, "cuda:1": 20 * GiB})
-    harness = _Harness(_Queue(items=1), _POLLING_INTERVAL_S)
-    worker = harness.run_worker(GPU0, _resumed())
+    # A short poll: the stuck peer never claims, so each stand-aside times out and the next pass claims.
+    harness = _Harness(_Queue(items=1), polling_interval=0.01)
+    harness.run_worker(GPU0, _resumed())
     harness.idle_peer(GPU1)
-    poll = worker.poll_now_event
     try:
-        worker.thread.start()  # type: ignore[union-attr]
-        _wait_until(lambda: poll.entered == 1)  # type: ignore[attr-defined]
-        assert harness.queue.claims == [] and len(harness.stood_aside()) == 1
-
-        poll.set()  # the stuck peer never claims; this pass claims
-        _wait_until(lambda: poll.entered == 2)  # type: ignore[attr-defined]  # parked on the empty queue
-        assert harness.queue.claims == ["cuda:0"]
+        harness.processor._workers[0].thread.start()  # type: ignore[union-attr]
+        _wait_until(lambda: harness.queue.claims == ["cuda:0"])
+        assert len(harness.stood_aside()) == 1
 
         harness.queue.add()
-        poll.set()
-        _wait_until(lambda: poll.entered == 3)  # type: ignore[attr-defined]
-        assert harness.queue.claims == ["cuda:0"]
+        _wait_until(lambda: harness.queue.claims == ["cuda:0", "cuda:0"])
         assert len(harness.stood_aside()) == 2
+    finally:
+        harness.stop()
+
+
+def test_unrelated_wake_after_standing_aside_ranks_again(gpus: _Gpus) -> None:
+    gpus.free.update({"cuda:0": 4 * GiB, "cuda:1": 20 * GiB})
+    harness = _Harness(_Queue(items=1), _POLLING_INTERVAL_S)
+    roomy_resume = _ObservedPollEvent()
+    crowded = harness.run_worker(GPU0, _resumed())
+    roomy = harness.run_worker(GPU1, roomy_resume)
+    roomy.runner.workflow_call_queue_lifecycle.run_queue_item.side_effect = lambda _item: harness.ran.set()
+    poll = crowded.poll_now_event
+    try:
+        roomy.thread.start()  # type: ignore[union-attr]
+        assert roomy_resume.waiting.wait(_DEADLINE_S)  # still measuring, as far as the crowded worker can tell
+        crowded.thread.start()  # type: ignore[union-attr]
+        _wait_until(lambda: poll.entered == 1)  # type: ignore[attr-defined]
+
+        harness.processor._poll_now()  # an enqueue, completion, or borrow release elsewhere
+        _wait_until(lambda: poll.entered == 2)  # type: ignore[attr-defined]
+        assert harness.queue.claims == []
+        assert len(harness.stood_aside()) == 2
+
+        roomy_resume.set()
+        assert harness.ran.wait(_DEADLINE_S)
+        assert harness.queue.claims == ["cuda:1"]
     finally:
         harness.stop()
 
@@ -492,5 +513,23 @@ def test_of_two_workers_that_stood_aside_for_one_gpu_the_roomier_takes_the_next_
         # C's claim wakes both; they rank again, so the crowded A leaves item 2 to B.
         assert harness.ran.wait(_DEADLINE_S)
         assert harness.queue.claims == ["cuda:2", "cuda:1"]
+    finally:
+        harness.stop()
+
+
+def test_xpu_workers_claim_without_ranking(gpus: _Gpus, monkeypatch: pytest.MonkeyPatch) -> None:
+    # XPU's last-resort free figure ignores other processes, so its room would only say which card is bigger.
+    xpu_measured: list[str] = []
+    monkeypatch.setattr(TorchDevice, "xpu_mem_get_info", lambda device: xpu_measured.append(str(device)) or (0, 0))
+    monkeypatch.setattr(torch.xpu, "set_device", lambda _device: None, raising=False)
+    harness = _Harness(_Queue(items=1), _POLLING_INTERVAL_S)
+    worker = harness.run_worker(torch.device("xpu:0"), _resumed())
+    harness.idle_peer(torch.device("xpu:1"))
+    try:
+        worker.thread.start()  # type: ignore[union-attr]
+        assert harness.ran.wait(_DEADLINE_S)
+        assert harness.queue.claims == ["xpu:0"]
+        assert xpu_measured == [] and gpus.measured == []
+        assert harness.stood_aside() == []
     finally:
         harness.stop()

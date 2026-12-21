@@ -56,7 +56,7 @@ from invokeai.backend.util.device_pool import (
     GENERATION_DEVICE_POOL,
     idle_device_borrowed,
 )
-from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, disable_conv_benchmark_empty_cache
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated, disable_conv_benchmark_empty_cache
 from invokeai.backend.util.wddm import paged_bytes
 from invokeai.backend.working_memory import probe
 
@@ -71,15 +71,13 @@ ROOM_DEFERRAL_MARGIN_FRACTION = 0.1
 
 
 def _vram_room(device: torch.device) -> tuple[int, int]:
-    """``(room, total)`` in bytes of a GPU with dedicated VRAM: driver-free plus all this process reserves there.
+    """``(room, total)`` in bytes of a discrete CUDA/ROCm GPU: driver-free plus all this process reserves there.
 
     Every reserved byte counts, allocator cache included, unlike the model cache's fit check: ranking asks which VRAM
     is foreign, not whether an allocation fits.
     """
-    free, total = (
-        TorchDevice.cuda_mem_get_info(device) if device.type == "cuda" else TorchDevice.xpu_mem_get_info(device)
-    )
-    return free + getattr(torch, device.type).memory_reserved(device), total
+    free, total = TorchDevice.cuda_mem_get_info(device)
+    return free + torch.cuda.memory_reserved(device), total
 
 
 # A failed owner lookup is retried before the item is refused, so that a transient error
@@ -1391,10 +1389,11 @@ class DefaultSessionProcessor(SessionProcessorBase):
         """An idle peer worker whose GPU has clearly more room than this worker's, to claim the next item instead.
 
         Room (`_vram_room`) counts VRAM other processes hold against a GPU, and what this process holds there (its
-        cached models, its allocator cache) for it.
+        cached models, its allocator cache) for it. Only CUDA/ROCm GPUs are ranked: XPU's free-memory fallback ignores
+        other processes, which would make the larger card win regardless.
         """
         device = worker.device
-        if device is None or device.type not in ("cuda", "xpu"):
+        if device is None or device.type != "cuda":
             return None
         peers = [
             peer
@@ -1409,20 +1408,21 @@ class DefaultSessionProcessor(SessionProcessorBase):
         ]
         if not peers:
             return None
-        # Measuring creates a CUDA/SYCL context on this GPU and every idle candidate GPU the first time an item is
+        # Measuring creates a CUDA context on this GPU and every idle candidate GPU the first time an item is
         # pending with two or more idle workers, and it stays for the life of the process (#9413). Hence measure only
         # with an item pending.
         try:
             if not self._invoker.services.session_queue.has_pending_queue_items():
                 return None
-            # An integrated GPU reports shared system RAM as its room and would win every comparison.
-            if not device_has_dedicated_vram(device):
+            # An integrated GPU (NVIDIA or an AMD APU) shares system RAM and would win every comparison. An unknown
+            # answer (None) counts as discrete.
+            if device_is_integrated(device) is True:
                 return None
             room, total = _vram_room(device)
             peer_rooms = [
                 (_vram_room(peer.device)[0], peer)  # type: ignore[arg-type]
                 for peer in peers
-                if device_has_dedicated_vram(peer.device)  # type: ignore[arg-type]
+                if device_is_integrated(peer.device) is not True  # type: ignore[arg-type]
             ]
         except Exception as e:
             self._invoker.services.logger.debug(f"{worker.label} could not rank idle GPUs by room: {e!r}")
@@ -1513,15 +1513,18 @@ class DefaultSessionProcessor(SessionProcessorBase):
                         worker.poll_now_event.wait(self._polling_interval)
                         continue
 
-                    # Stand aside at most once in a row, so a roomier worker that never claims cannot starve this one.
+                    # After standing aside, only a wait that timed out (the target never claimed) skips ranking, so a
+                    # roomier worker that never claims cannot starve this one. Any wake (the target's claim, an
+                    # enqueue, a borrow release) ranks again: the target may still be measuring.
                     if worker.stood_aside_for is None:
                         roomier = self._roomier_idle_worker(worker)
                         if roomier is not None:
                             # Recorded before the wake. A target that claims before this write does not wake this
-                            # worker, which then waits out one polling interval.
+                            # worker, which then waits out one polling interval and claims.
                             worker.stood_aside_for = roomier
                             roomier.poll_now_event.set()
-                            worker.poll_now_event.wait(self._polling_interval)
+                            if worker.poll_now_event.wait(self._polling_interval):
+                                worker.stood_aside_for = None
                             continue
                     worker.stood_aside_for = None
 
