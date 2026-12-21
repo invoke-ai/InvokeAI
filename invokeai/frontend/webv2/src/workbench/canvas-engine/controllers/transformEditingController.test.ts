@@ -152,7 +152,6 @@ const createHarness = (
     hasFloatingSelection: () => state.floating,
     getFloatingSelection: () => state.float,
     setFloatingTransform: calls.setFloatingTransform,
-    invalidate: vi.fn(),
     isGestureActive: () => state.gesture,
     peekCacheRect: (layerId) => caches.peek(layerId)?.rect,
     pending: { get: () => pending, set: (value) => (pending = value) },

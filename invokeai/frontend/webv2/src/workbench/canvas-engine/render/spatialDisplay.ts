@@ -162,19 +162,7 @@ export const paintAdjustedRegion = (
   origin: AdjustmentOrigin
 ): void => {
   const ctx = resetContext(surface);
-  ctx.clearRect(region.x, region.y, region.width, region.height);
-  ctx.drawImage(
-    source.canvas,
-    region.x,
-    region.y,
-    region.width,
-    region.height,
-    region.x,
-    region.y,
-    region.width,
-    region.height
-  );
-  const imageData = ctx.getImageData(region.x, region.y, region.width, region.height);
+  const imageData = source.ctx.getImageData(region.x, region.y, region.width, region.height);
   applyAdjustments(imageData, adjustments, { x: origin.x + region.x, y: origin.y + region.y });
   ctx.putImageData(imageData, region.x, region.y);
 };
@@ -308,8 +296,14 @@ export const createSpatialDisplay = (options: SpatialDisplayOptions, slotKeyPref
       return false;
     }
     const ctx = resetContext(surface);
-    const image = ctx.createImageData(width, height);
-    image.data.set(pixels);
+    const image =
+      typeof ImageData !== 'undefined' && pixels.buffer instanceof ArrayBuffer
+        ? new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, width, height)
+        : (() => {
+            const fallback = ctx.createImageData(width, height);
+            fallback.data.set(pixels);
+            return fallback;
+          })();
     ctx.putImageData(image, 0, 0);
     if (patch !== 'none') {
       paintAdjustedRegion(surface, target.source, patch, perPixelAdjustments(target.adjustments), target.origin);

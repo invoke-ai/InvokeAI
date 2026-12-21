@@ -1,7 +1,7 @@
 import type { SettingFieldProps } from '@platform/ui/settings/contracts';
 
 import { Box } from '@chakra-ui/react';
-import { useAuthSession, useCapabilities } from '@features/identity';
+import { getUserLabel, useAuthSession, useCapabilities } from '@features/identity';
 import { useIntermediatesFocusRequest } from '@features/intermediates/data/focus';
 
 import { IntermediatesManager } from './IntermediatesManager';
@@ -20,7 +20,7 @@ export const IntermediatesSettingsField = (_props: SettingFieldProps) => {
         key={focusRequest}
         canClearOthersIntermediates={canClearOthersIntermediates}
         currentUserId={user?.user_id ?? null}
-        currentUserLabel={user ? user.display_name || user.email : null}
+        currentUserLabel={user ? getUserLabel(user) : null}
       />
     </Box>
   );

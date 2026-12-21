@@ -53,23 +53,6 @@ export const useVectorEditSession = (
   return useSyncExternalStore(subscribe, read, read);
 };
 
-/**
- * Subscribe only to one layer's thumbnail version; null engines return undefined without subscribing for fallback
- * rendering.
- */
-export const useLayerThumbnailVersion = (
-  engine: CanvasCoreStoreCapability | null,
-  layerId: string
-): number | undefined => {
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      engine?.interaction.subscribeLayerThumbnailVersion(layerId, onStoreChange) ?? (() => {}),
-    [engine, layerId]
-  );
-  const getSnapshot = useCallback(() => engine?.interaction.getLayerThumbnailVersion(layerId), [engine, layerId]);
-  return useSyncExternalStore(subscribe, getSnapshot);
-};
-
 /** Render-time engine reads: the React Compiler would memoize a plain call on its args and go stale. */
 export const useCanvasEngineRead = <T extends boolean | number | string | null>(
   engine: CanvasCoreStoreCapability | null,

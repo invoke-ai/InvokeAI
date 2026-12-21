@@ -171,9 +171,9 @@ def _save_image(mock_invoker: Invoker, image_name: str, user_id: str) -> None:
     )
 
 
-def _create_user(mock_invoker: Invoker, email: str, display_name: str, is_admin: bool = False) -> str:
+def _create_user(mock_invoker: Invoker, email: str, username: str, is_admin: bool = False) -> str:
     user = mock_invoker.services.users.create(
-        UserCreateRequest(email=email, display_name=display_name, password="TestPass123", is_admin=is_admin)
+        UserCreateRequest(email=email, username=username, password="TestPass123", is_admin=is_admin)
     )
     return user.user_id
 
@@ -1067,8 +1067,8 @@ class TestImageReadAuth:
         _save_image(mock_invoker, "owned-image", user1.user_id)
         media_path = tmp_path / ("image.webp" if thumbnail else "image.png")
         media_path.write_bytes(b"media")
-        get_path = MagicMock(return_value=media_path)
-        monkeypatch.setattr(mock_invoker.services.images, "get_path", get_path)
+        get_served_path = MagicMock(return_value=str(media_path))
+        monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
         client.cookies.clear()
         login = client.post(
             "/api/v1/auth/login",
@@ -1081,9 +1081,9 @@ class TestImageReadAuth:
         assert r.status_code == status.HTTP_200_OK
         assert r.headers["cache-control"] == "private, no-store"
         if thumbnail:
-            get_path.assert_called_once_with("owned-image", thumbnail=True)
+            get_served_path.assert_called_once_with("owned-image", thumbnail=True)
         else:
-            get_path.assert_called_once_with("owned-image")
+            get_served_path.assert_called_once_with("owned-image")
 
     def test_non_owner_cannot_load_private_image_media(
         self,
@@ -1096,13 +1096,13 @@ class TestImageReadAuth:
         user1 = mock_invoker.services.users.get_by_email("user1@test.com")
         assert user1 is not None
         _save_image(mock_invoker, "private-image", user1.user_id)
-        get_path = MagicMock()
-        monkeypatch.setattr(mock_invoker.services.images, "get_path", get_path)
+        get_served_path = MagicMock()
+        monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
 
         r = client.get("/api/v1/images/i/private-image/full", headers=_auth(user2_token))
 
         assert r.status_code == status.HTTP_403_FORBIDDEN
-        get_path.assert_not_called()
+        get_served_path.assert_not_called()
 
     def test_get_image_urls_requires_auth(self, enable_multiuser: Any, client: TestClient):
         r = client.get("/api/v1/images/i/some-image/urls")
@@ -2069,7 +2069,7 @@ class TestSessionQueueSanitization:
             queue_id="default",
             user_id="owner-user",
             project_id="owner-project",
-            user_display_name="Owner Display",
+            user_username="Owner Display",
             user_email="owner@test.com",
             field_values=None,
             workflow=None,
@@ -2080,7 +2080,7 @@ class TestSessionQueueSanitization:
 
         result = sanitize_queue_item_for_user(_sample_queue_item, "owner-user", is_admin=False)
         assert result.user_id == "owner-user"
-        assert result.user_display_name == "Owner Display"
+        assert result.user_username == "Owner Display"
         assert result.user_email == "owner@test.com"
         assert result.batch_id == "batch-abc"
         assert result.origin == "workflows"
@@ -2093,7 +2093,7 @@ class TestSessionQueueSanitization:
 
         result = sanitize_queue_item_for_user(_sample_queue_item, "admin-user", is_admin=True)
         assert result.user_id == "owner-user"
-        assert result.user_display_name == "Owner Display"
+        assert result.user_username == "Owner Display"
         assert result.user_email == "owner@test.com"
         assert result.batch_id == "batch-abc"
 
@@ -2118,7 +2118,7 @@ class TestSessionQueueSanitization:
 
         # Stripped: user identity
         assert result.user_id == "redacted"
-        assert result.user_display_name is None
+        assert result.user_username is None
         assert result.user_email is None
         assert result.project_id is None
 
@@ -2919,7 +2919,7 @@ class TestWebSocketAuth:
 
         # Create the user in the database so the active-user check passes
         user = mock_invoker.services.users.create(
-            UserCreateRequest(email="real@test.com", display_name="Real User", password="Test1234!@#$")
+            UserCreateRequest(email="real@test.com", username="Real User", password="Test1234!@#$")
         )
         token = create_access_token(TokenData(user_id=user.user_id, email=user.email, is_admin=False))
 
@@ -2959,7 +2959,7 @@ class TestWebSocketAuth:
 
         # Create a real user, then deactivate them
         user = mock_invoker.services.users.create(
-            UserCreateRequest(email="inactive@test.com", display_name="Inactive", password="Test1234!@#$")
+            UserCreateRequest(email="inactive@test.com", username="Inactive", password="Test1234!@#$")
         )
         token = create_access_token(TokenData(user_id=user.user_id, email=user.email, is_admin=False))
 

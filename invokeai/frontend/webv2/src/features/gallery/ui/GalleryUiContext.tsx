@@ -28,7 +28,9 @@ import {
 export interface GalleryItemActions {
   /**
    * `returnFocus` is resolved on close: the deletion can remove the opener. `targetsOffScreen` makes the deletion ask
-   * even with routine confirmations off, as any multi-item deletion does.
+   * even with routine confirmations off, as any multi-item deletion does. A single image the gallery shows as "File
+   * not found" is asked about again, deleted only while it is still missing, and always confirmed with the user,
+   * whatever the preference says, as the file may exist after all.
    */
   deleteItems(
     items: GalleryItemRef[],
@@ -134,14 +136,14 @@ export interface GalleryWidgetProps {
 
 /** Gallery cannot import Workbench. */
 export interface GalleryUiAdapter {
-  ItemActionsProvider: ComponentType<GalleryItemActionsOptions & { children: ReactNode }>;
+  /** The host supplies Generate's values itself, so Generate edits do not rebuild this adapter. */
+  ItemActionsProvider: ComponentType<Omit<GalleryItemActionsOptions, 'generateValues'> & { children: ReactNode }>;
   ImageContextMenu: ComponentType<GalleryItemContextMenuProps>;
   antialiasProgressImages: boolean;
   /** The server has more than one account. */
   boardSharing?: boolean;
   gallery: GalleryCommandsPort;
   galleryValues: ResolvedValues;
-  generateValues: Record<string, unknown>;
   /** The host narrows the server's check with its projects' own scans; rejects when the check cannot run. */
   getBoardMediaUsage(boardId: string, signal: AbortSignal): Promise<GalleryMediaUsageReport>;
   /** Null once the project is closed. */
@@ -155,6 +157,8 @@ export interface GalleryUiAdapter {
    * media surfaces read it alone, so adapter rebuilds do not re-render them.
    */
   openItemContextMenu(request: GalleryItemContextMenuRequest): void;
+  /** Opens the settings page that holds Gallery maintenance; null unless the caller is an administrator. */
+  openGalleryMaintenance?: (() => void) | null;
   projectId: string;
   projectName: string;
   /** The open project need not be among them. */

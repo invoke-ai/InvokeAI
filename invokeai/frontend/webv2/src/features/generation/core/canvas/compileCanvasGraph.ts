@@ -63,8 +63,11 @@ const canvasDenoisingStart = (model: GenerateModelConfig, strength: number): num
   if (isFluxFillModel(model)) {
     return 0;
   }
-  const usesOptimizedCurve = getDenoisingStartClipping(model)?.kind === 'sigma';
-  return 1 - strength ** (usesOptimizedCurve ? 0.2 : 1);
+  const clipping = getDenoisingStartClipping(model);
+  if (clipping?.kind === 'sigma') {
+    return 1 - strength ** 0.2;
+  }
+  return Math.min(1 - strength, clipping?.maxStart ?? 1);
 };
 
 /** Re-derives the base denoise range from the strength; the refiner hand-over rule stays with its owner. */
@@ -361,14 +364,26 @@ const recordCanvasInputs = (graph: BackendGraphContract, input: CompileCanvasGra
   }
 };
 
-/** Sets the metadata `generation_mode` variant + strength (legacy parity). */
-const setMetadataMode = (graph: BackendGraphContract, mode: string, strength: number): void => {
+const setMetadataMode = (
+  { denoise, graph }: FamilyGraph,
+  mode: Exclude<CompileCanvasGraphInput['mode'], 'txt2img'>,
+  strength: number
+): void => {
   const metadata = findMetadataNode(graph);
   if (metadata) {
     if (typeof metadata.generation_mode === 'string') {
       metadata.generation_mode = metadata.generation_mode.replace('txt2img', mode);
     }
     metadata.strength = strength;
+
+    if (denoise.type === 'flux2_denoise') {
+      const start = denoise.denoising_start;
+      // The FLUX.2 invocation takes the manual Euler path for a mask or a start above this tolerance.
+      if (mode !== 'img2img' || (typeof start === 'number' && start > 1e-5)) {
+        denoise.scheduler = 'euler';
+      }
+      metadata.scheduler = denoise.scheduler;
+    }
   }
 };
 
@@ -458,7 +473,7 @@ const graftImageToImage = (
   connectEncode(family, latents, encode);
   setCanvasDenoisingRange(family.denoise, model, settings, strength);
 
-  setMetadataMode(graph, 'img2img', strength);
+  setMetadataMode(family, 'img2img', strength);
 };
 
 /** The backend infill node for the selected method (legacy `getInfill`). */
@@ -796,7 +811,7 @@ const graftFluxFill = (
     processingSize,
   });
 
-  setMetadataMode(graph, mode, input.strength);
+  setMetadataMode(family, mode, input.strength);
   return { image: { image_name: initialImageName }, mask };
 };
 
@@ -858,7 +873,7 @@ const graftInpaint = (
     settings: input.settings,
   });
 
-  setMetadataMode(graph, 'inpaint', strength);
+  setMetadataMode(family, 'inpaint', strength);
   return inpaint;
 };
 
@@ -927,7 +942,7 @@ const graftOutpaint = (
     settings: input.settings,
   });
 
-  setMetadataMode(graph, 'outpaint', strength);
+  setMetadataMode(family, 'outpaint', strength);
   return inpaint;
 };
 
@@ -1139,7 +1154,7 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
     throw new Error(`Canvas generation is not supported for ${model.name}.`);
   }
 
-  const family = builder(settings, model, outputIsIntermediate, runtimeProjectSettings);
+  const family = builder(settings, model, outputIsIntermediate, runtimeProjectSettings, { sizeIsFinal: true });
   const backendGraph = family.graph;
   const { compositing } = input;
 

@@ -87,6 +87,7 @@ export interface WorkbenchPreferences {
   enableInformationalPopovers: boolean;
   enableModelDescriptions: boolean;
   notifyOnEnqueue: boolean;
+  notifyOnSuccess: boolean;
   exportIncludesWorkspace: boolean;
   installInPlace: boolean;
   preferNumericAttentionStyle: boolean;
