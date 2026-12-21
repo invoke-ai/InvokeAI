@@ -366,13 +366,102 @@ class TestBulk:
     ) -> None:
         alices = [_item(database, status="in_progress"), _item(database)]
         bobs = _item(database, user_id="bob", status="in_progress")
+        bob_pending = _item(database, user_id="bob")
 
         result = queue.clear(QUEUE, user_id="alice")
 
         assert result.deleted == 2
         assert [_row(database, item_id) for item_id in alices] == [None, None]
         assert (_row(database, bobs) or {})["status"] == "in_progress"
-        assert _status_events(events) == [(alices[0], "canceled")]
+        assert (_row(database, bob_pending) or {})["status"] == "pending"
+        assert _status_events(events) == []
+        bulk = [event for event in events.events if isinstance(event, QueueItemsCanceledEvent)]
+        assert [event.canceled_item_ids_by_user for event in bulk] == [{"alice": alices}]
+
+    def test_clear_prevents_pending_items_from_being_claimed_after_cancellation(
+        self,
+        database: Database,
+        queue: SessionQueue,
+        events: TestEventService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        running = _item(database, status="in_progress")
+        pending = [_item(database), _item(database)]
+        claims: list[int | None] = []
+        dispatch = events.dispatch
+
+        def dispatch_and_claim(event: Any) -> None:
+            dispatch(event)
+            if (isinstance(event, QueueItemsCanceledEvent) and running in event.canceled_item_ids) or (
+                isinstance(event, QueueItemStatusChangedEvent)
+                and event.item_id == running
+                and event.status == "canceled"
+            ):
+                claimed = queue.dequeue()
+                claims.append(claimed.item_id if claimed is not None else None)
+
+        monkeypatch.setattr(events, "dispatch", dispatch_and_claim)
+
+        result = queue.clear(QUEUE)
+
+        assert result.deleted == 3
+        assert all(_row(database, item_id) is None for item_id in [running, *pending])
+        assert claims == [None]
+
+    def test_failed_clear_preserves_queue_items(
+        self,
+        database: Database,
+        queue: SessionQueue,
+        events: TestEventService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        running = _item(database, status="in_progress")
+        pending = _item(database)
+        delete = queue_queries._delete
+
+        def fail_after_delete(*args: Any, **kwargs: Any) -> int:
+            delete(*args, **kwargs)
+            raise RuntimeError("simulated deletion failure")
+
+        monkeypatch.setattr(queue_queries, "_delete", fail_after_delete)
+
+        with pytest.raises(RuntimeError, match="simulated deletion failure"):
+            queue.clear(QUEUE)
+
+        assert (_row(database, running) or {})["status"] == "in_progress"
+        assert (_row(database, pending) or {})["status"] == "pending"
+        assert events.events == []
+
+    def test_clear_notifies_after_deletion_and_preserves_subsequent_enqueue(
+        self,
+        database: Database,
+        queue: SessionQueue,
+        events: TestEventService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        running = _item(database, status="in_progress")
+        pending = _item(database)
+        admitted: list[int] = []
+        dispatch = events.dispatch
+
+        def dispatch_and_enqueue(event: Any) -> None:
+            dispatch(event)
+            if not admitted and (
+                isinstance(event, QueueItemsCanceledEvent)
+                or (isinstance(event, QueueItemStatusChangedEvent) and event.status == "canceled")
+            ):
+                result = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice"))
+                admitted.extend(result.item_ids)
+
+        monkeypatch.setattr(events, "dispatch", dispatch_and_enqueue)
+
+        result = queue.clear(QUEUE)
+
+        assert result.deleted == 2
+        assert _row(database, running) is None
+        assert _row(database, pending) is None
+        assert len(admitted) == 1
+        assert (_row(database, admitted[0]) or {})["status"] == "pending"
 
     def test_prune_keeps_history_an_active_workflow_call_still_needs(
         self, database: Database, queue: SessionQueue
@@ -489,6 +578,74 @@ def _pending_values(parent: Optional[int] = None) -> dict[str, Any]:
 
 class TestRaces:
     """What a write does while another transaction is in flight; on SQLite the other one has to wait anyway."""
+
+    @pytest.mark.parametrize("workflow", [False, True], ids=["normal", "workflow-children"])
+    def test_clear_waits_for_admission_and_deletes_committed_items(
+        self,
+        database: Database,
+        queue: SessionQueue,
+        events: TestEventService,
+        workflow: bool,
+    ) -> None:
+        parent = _item(database, status="in_progress")
+        admitted: list[int] = []
+        outcomes: list[Any] = []
+
+        def admit(q: Queries) -> None:
+            q.locks.acquire(DatabaseLock.SESSION_QUEUE_ADMISSION)
+            values = _pending_values(parent if workflow else None)
+            values["user_id"] = "alice"
+            admitted.append(q.session_queue.insert_item(values))
+            if workflow:
+                q.session_queue.transition(parent, "waiting")
+
+        errors = while_in_flight(
+            database,
+            admit,
+            lambda: outcomes.append(queue.clear(QUEUE)),
+        )
+
+        assert errors == []
+        assert len(outcomes) == 1
+        assert outcomes[0].deleted == 2
+        assert _row(database, parent) is None
+        assert _row(database, admitted[0]) is None
+
+        canceled_ids = {
+            item_id
+            for event in events.events
+            if isinstance(event, QueueItemsCanceledEvent)
+            for item_id in event.canceled_item_ids
+        }
+        canceled_ids.update(
+            event.item_id
+            for event in events.events
+            if isinstance(event, QueueItemStatusChangedEvent) and event.status == "canceled"
+        )
+        assert canceled_ids == {parent, admitted[0]}
+
+    def test_a_claim_waits_for_clear_and_cannot_claim_the_deleted_item(
+        self,
+        database: Database,
+        queue: SessionQueue,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        pending = _item(database)
+        claims: list[Any] = []
+
+        ended = when_called(
+            monkeypatch,
+            SessionQueueQueries,
+            "delete_scope",
+            lambda: claims.append(database.queries.session_queue.claim(pending, "gpu")),
+        )
+
+        result = queue.clear(QUEUE)
+
+        assert ended() == []
+        assert result.deleted == 1
+        assert claims == [None]
+        assert _row(database, pending) is None
 
     def test_capacity_is_recounted_after_admission_waits(
         self, database: Database, events: TestEventService, accounts: None

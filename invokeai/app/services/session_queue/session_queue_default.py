@@ -627,14 +627,15 @@ class SessionQueue(SessionQueueBase):
             self.__invoker.services.events.emit_queue_items_canceled(queue_id, item_ids_by_user)
 
     def clear(self, queue_id: str, user_id: Optional[str] = None) -> ClearResult:
-        # Cancel every in-progress item in scope BEFORE deleting rows, so each running worker is
-        # signaled to stop via its item's own status-changed event. With multiple workers (multi-GPU)
-        # more than one item can be in_progress at once, and a user-scoped clear must cancel all of
-        # that user's running items — and ONLY that user's: other users' rows are out of scope and
-        # their workers must keep running. See delete_by_destination for the same pattern.
         scope = Scope(queue_id, user_id=user_id)
-        self._cancel_in_progress(scope)
-        deleted = self._queries.session_queue.delete_scope(scope)
+
+        def clear_scope(q: Queries) -> dict[str, list[int]]:
+            # Serialize deletion with normal and workflow child admission.
+            q.locks.acquire(*_ADMISSION)
+            return q.session_queue.delete_scope(scope)
+
+        deleted = self._queries.run(clear_scope)
+        self._emit_queue_items_canceled(queue_id, deleted)
         self.__invoker.services.events.emit_queue_cleared(queue_id, user_id)
         return ClearResult(deleted=sum(len(item_ids) for item_ids in deleted.values()))
 
