@@ -10,8 +10,6 @@ from cv2.typing import MatLike
 from tqdm import tqdm
 
 from invokeai.backend.image_util.basicsr.rrdbnet_arch import RRDBNet
-from invokeai.backend.model_manager.taxonomy import AnyModel
-from invokeai.backend.util.devices import TorchDevice
 
 """
 Adapted from https://github.com/xinntao/Real-ESRGAN/blob/master/realesrgan/utils.py
@@ -36,56 +34,37 @@ class RealESRGAN:
     """A helper class for upsampling images with RealESRGAN.
 
     Args:
-        scale (int): Upsampling scale factor used in the networks. It is usually 2 or 4.
-        model_path (str): The path to the pretrained model. It can be urls (will first download it automatically).
-        model (nn.Module): The defined network. Default: None.
+        model (RRDBNet): The loaded network, held on its compute device by the caller.
+        device (torch.device): The network's compute device, including when weights are streamed.
         tile (int): As too large images result in the out of GPU memory issue, so this tile option will first crop
             input images into tiles, and then process each of them. Finally, they will be merged into one image.
             0 denotes for do not use tile. Default: 0.
         tile_pad (int): The pad size for each tile, to remove border artifacts. Default: 10.
         pre_pad (int): Pad the input images to avoid border artifacts. Default: 10.
-        half (float): Whether to use half precision during inference. Default: False.
     """
 
     output: torch.Tensor
 
     def __init__(
         self,
-        scale: int,
-        loadnet: AnyModel,
         model: RRDBNet,
+        device: torch.device,
         tile: int = 0,
         tile_pad: int = 10,
         pre_pad: int = 10,
-        half: bool = False,
     ) -> None:
-        self.scale = scale
+        self.model = model
+        self.device = device
+        self.scale = model.scale
         self.tile_size = tile
         self.tile_pad = tile_pad
         self.pre_pad = pre_pad
         self.mod_scale: Optional[int] = None
-        self.half = half
-        self.device = TorchDevice.choose_torch_device()
-
-        # prefer to use params_ema
-        if "params_ema" in loadnet:
-            keyname = "params_ema"
-        else:
-            keyname = "params"
-
-        model.load_state_dict(loadnet[keyname], strict=True)
-        model.eval()
-        self.model = model.to(self.device)
-
-        if self.half:
-            self.model = self.model.half()
 
     def pre_process(self, img: MatLike) -> None:
         """Pre-process, such as pre-pad and mod pad, so that the images can be divisible"""
         img_tensor: torch.Tensor = torch.from_numpy(np.transpose(img, (2, 0, 1))).float()
         self.img = img_tensor.unsqueeze(0).to(self.device)
-        if self.half:
-            self.img = self.img.half()
 
         # pre_pad
         if self.pre_pad != 0:

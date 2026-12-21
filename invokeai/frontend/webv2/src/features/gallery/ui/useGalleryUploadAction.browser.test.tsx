@@ -100,7 +100,6 @@ const adapter: GalleryUiAdapter = {
     updateSettings: noop,
   },
   galleryValues: resolvedValues(),
-  generateValues: {},
   getItemLabel: () => Promise.resolve(null),
   liveFollowEnabled: false,
   progressSessions: [],

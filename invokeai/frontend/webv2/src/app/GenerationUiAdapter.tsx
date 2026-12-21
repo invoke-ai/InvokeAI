@@ -50,6 +50,7 @@ import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchInternalSto
 import { lazy, useCallback, useMemo } from 'react';
 
 export const getGenerationSelectedGalleryImage = getSelectedGalleryImageFromValues;
+type GalleryItemSelection = ReturnType<typeof getSelectedGalleryImageFromValues>;
 
 const ModelSelect = lazy(() => import('@features/models/react').then((module) => ({ default: module.ModelSelect })));
 const loadCanvasGenerateSlots = () => import('@workbench/widgets/canvas/GenerateCanvasSections');
@@ -236,8 +237,15 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
     [projectState, showPromptSyntaxHighlighting]
   );
   const promptHistoryItems = useActiveProjectSelector((activeProject) => activeProject.promptHistory);
-  const selectedGalleryImage = useActiveProjectSelector((activeProject) =>
-    getGenerationSelectedGalleryImage(getProjectWidgetValues(activeProject, 'gallery'))
+  const selectedGalleryImageStore = useMemo(
+    () =>
+      createProjectedExternalStore({
+        isEqual: shallowEqual<GalleryItemSelection>,
+        select: (snapshot) =>
+          getGenerationSelectedGalleryImage(getProjectWidgetValues(snapshot.activeProject, 'gallery')),
+        source: store,
+      }),
+    [store]
   );
   const modelsCatalog = useModelsSelector((snapshot) => snapshot.models);
   const modelsError = useModelsSelector((snapshot) => snapshot.error);
@@ -279,10 +287,10 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
     () => ({
       findImage,
       getUploadBoardId,
-      selectedImage: selectedGalleryImage,
+      selectedImageStore: selectedGalleryImageStore,
       touchImages: () => void invalidateGallery(queryClient),
     }),
-    [findImage, getUploadBoardId, queryClient, selectedGalleryImage]
+    [findImage, getUploadBoardId, queryClient, selectedGalleryImageStore]
   );
   const openInModelManager = useOpenModelInManager();
   const modelsGroup = useMemo<GenerationUiAdapter['models']>(

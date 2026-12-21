@@ -13,6 +13,7 @@ import type { TFunction } from 'i18next';
 import {
   clampAnimaInpaintAdapterWeight,
   clampDimension,
+  fitDimensions,
   clampPidSteps,
   DEFAULT_COMPONENT_SLOTS,
   type DefaultComponentSlot,
@@ -24,6 +25,7 @@ import {
   getComponentSlotsSuppliedByRecord,
   getSourceSuppliableSlots,
   getDimensionGrid,
+  getDimensionMax,
   getEffectivePrompts,
   getExternalProviderOptionKeys,
   getExternalResolutionPresets,
@@ -252,16 +254,10 @@ export const getSeed = (metadata: unknown): number | null => {
   return seed !== null && seed >= 0 && seed <= SEED_MAX ? seed : null;
 };
 
-const getDimension = (metadata: unknown, key: 'height' | 'width', grid: number): number | null => {
+const getDimension = (metadata: unknown, key: 'height' | 'width'): number | null => {
   const dimension = getNumber(metadata, key);
 
-  return dimension !== null && dimension >= 64 ? clampDimension(dimension, grid) : null;
-};
-
-const getImageDimension = (image: GalleryImage, key: 'height' | 'width', grid: number): number | null => {
-  const dimension = image[key];
-
-  return Number.isFinite(dimension) && dimension >= 64 ? clampDimension(dimension, grid) : null;
+  return dimension !== null && dimension >= 64 ? dimension : null;
 };
 
 export const getSteps = (metadata: unknown): number | null => {
@@ -378,10 +374,10 @@ const getImageSize = (
     return null;
   }
 
-  const width = getImageDimension(image, 'width', grid);
-  const height = getImageDimension(image, 'height', grid);
+  const max = getDimensionMax(model.base, model.variant);
+  const isUsable = [image.width, image.height].every((side) => Number.isFinite(side) && side >= 64);
 
-  return width !== null && height !== null ? { height, width } : null;
+  return isUsable ? fitDimensions(image, grid, max) : null;
 };
 
 export const getMetadataSize = (
@@ -394,12 +390,17 @@ export const getMetadataSize = (
     return {};
   }
 
-  const width = getDimension(metadata, 'width', grid);
-  const height = getDimension(metadata, 'height', grid);
+  const max = getDimensionMax(model.base, model.variant);
+  const width = getDimension(metadata, 'width');
+  const height = getDimension(metadata, 'height');
+
+  if (width !== null && height !== null) {
+    return fitDimensions({ height, width }, grid, max);
+  }
 
   return {
-    ...(width !== null ? { width } : {}),
-    ...(height !== null ? { height } : {}),
+    ...(width !== null ? { width: clampDimension(width, grid, max) } : {}),
+    ...(height !== null ? { height: clampDimension(height, grid, max) } : {}),
   };
 };
 
@@ -1010,6 +1011,7 @@ const RECALLED_COMPONENTS: readonly RecalledComponent[] = DEFAULT_COMPONENT_SLOT
  */
 const SETTINGS_RECORDED_WHEN_LOADED: Partial<Record<string, readonly RecalledComponentSetting[]>> = {
   'krea-2': ['qwen3VLVisionTowerModel'],
+  'minimax-h3-image': ['componentSourceModel'],
   'qwen-image': ['componentSourceModel'],
   'qwen-image-2-1': ['qwen3VLVisionTowerModel'],
   wan: ['componentSourceModel', 'wanLowNoiseModel'],

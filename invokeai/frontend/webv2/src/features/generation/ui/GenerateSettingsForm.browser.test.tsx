@@ -183,7 +183,12 @@ const createStableGroups = () => ({
   account: { currentUserId: null, multiuserEnabled: false },
   aspectRatioPresets: { isFull: false, presets: [], remove: noop, save: () => null, update: noop },
   capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-  gallery: { findImage: noop, getUploadBoardId: () => Promise.resolve('none'), selectedImage: null, touchImages: noop },
+  gallery: {
+    findImage: noop,
+    getUploadBoardId: () => Promise.resolve('none'),
+    selectedImageStore: { getSnapshot: () => null, subscribe: () => noop },
+    touchImages: noop,
+  },
   models: {
     ModelSelect: MainModelPicker,
     catalog: CATALOG,

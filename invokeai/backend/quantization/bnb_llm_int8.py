@@ -25,17 +25,16 @@ class InvokeInt8Params(bnb.nn.Int8Params):
         if self.has_fp16_weights:
             return super().cuda(device)
         elif self.CB is not None and self.SCB is not None:
-            self.data = self.data.cuda()
-            self.CB = self.data
-            self.SCB = self.SCB.cuda()
+            CB = self.data.cuda(device)
+            SCB = self.SCB.cuda(device)
         else:
             # We quantize the weight and store in 8bit row-major
             B = self.data.contiguous().half().cuda(device)
             CB, SCB, _ = bnb.functional.int8_vectorwise_quant(B)
-            self.data = CB
-            self.CB = CB
-            self.SCB = SCB
 
+        self.data = CB
+        self.CB = CB
+        self.SCB = SCB
         return self
 
 

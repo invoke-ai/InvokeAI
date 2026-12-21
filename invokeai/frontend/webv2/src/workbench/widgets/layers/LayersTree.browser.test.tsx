@@ -477,6 +477,13 @@ describe('LayersTree virtualization', () => {
     });
     await settle();
     expect(getLayerRowCommits()).toEqual({});
+    const pinnedHeader = () => host!.querySelector('[data-testid="stack-header"][aria-hidden="true"]');
+    expect(pinnedHeader()).not.toBeNull();
+    await act(() => {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(pinnedHeader()).toBeNull();
   });
 });
 
