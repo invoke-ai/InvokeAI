@@ -83,10 +83,10 @@ Qwen Image needs three components:
   free system RAM, because it is widened to bf16 before FP8 Storage casts it back.
 
 Four Qwen2.5-VL encoder builds are available as starter models: **fp8 scaled** (~9.4 GB, the one the
-bundle installs), **NVFP4** (~5.7 GB download, about 6.7 GB once loaded), **GGUF Q4_K_M** (~4.7 GB, text
+bundle installs), **NVFP4** (~5.7 GB download, about 6.1 GB once loaded), **GGUF Q4_K_M** (~4.7 GB, text
 only) and **Diffusers** (~16 GB, full precision). The single-file and GGUF encoders ship with their
 tokenizer and config inside InvokeAI. The fp8 scaled encoder stays fp8 in memory on a GPU that can hold it, about
-the size of the file instead of the about 16.6 GB it takes widened to bf16; on a CPU it is widened.
+8.3 GB instead of the about 15.5 GB it takes widened to bf16; on a CPU it is widened.
 
 The **GGUF** encoders are llama.cpp builds of Qwen2.5-VL-7B-Instruct (e.g. from
 `unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) and hold only the language model. They encode text prompts, but cannot
@@ -106,6 +106,11 @@ model needs neither.
 For single-file and GGUF installs, the Edit variant is recognized from a marker tensor in the file, or
 from the word "edit" in the filename for converters that don't write the marker. Keep the published
 filenames when installing a converted Edit checkpoint.
+
+The same marker tells Edit 2511 from the older 2508 and 2509, which condition the reference image
+differently. A 2511 file without it (several fp8 and Lightning exports) is recognized by `2511` in its
+filename or model name. An Edit model with neither runs as 2508/2509 and logs a line saying so; rename a
+2511 model to include `2511`.
 :::
 
 ## Generation settings
@@ -185,7 +190,7 @@ layer is applied. In the plain dotted layout (`transformer_blocks.` or `transfor
 in the Kohya layout (`lora_unet_transformer_blocks_`), LoHA files and LoKR files with factorized matrices
 (`lokr_w1_a`, `lokr_w2_a`) are recognized under that condition too, while LoRAs and LoKR files with whole matrices
 (`lokr_w1`, `lokr_w2`) are recognized as before. A LoHA or LoKR that also carries DoRA magnitudes
-(`dora_scale`) applies without them, as a plain LoHA or LoKR, so it can look different from the trainer's samples.
+(`dora_scale`) applies them, on the same weight formats as DoRA.
 A raw PEFT adapter's strength is set in
 its `adapter_config.json`, which is not read, so an adapter trained with `lora_alpha` different from `r`, or
 with rsLoRA, applies at a different strength.

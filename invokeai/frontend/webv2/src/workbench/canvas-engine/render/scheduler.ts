@@ -144,7 +144,8 @@ export const createRenderScheduler = (deps: RenderSchedulerDeps): RenderSchedule
       pending.damage = FULL_DAMAGE;
     }
     if (payload.overlay) {
-      // The overlay is its own canvas, redrawn whole every frame — it neither needs nor invalidates composite damage.
+      // The overlay is its own canvas, redrawn whole on any frame that flags it; it neither needs nor invalidates
+      // composite damage.
       pending.overlay = true;
     }
     if (payload.layers) {

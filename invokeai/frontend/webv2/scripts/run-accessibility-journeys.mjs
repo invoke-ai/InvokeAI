@@ -7,7 +7,12 @@ import { chromium } from 'playwright';
 
 import { assertNoAxeViolations } from './accessibility/axe.mjs';
 import { startAssetFaultProxy } from './asset-fault-proxy.mjs';
-import { observeBrowserDiagnostics, waitForRenderedMedia, withBrowserNavigation } from './browser-validation.mjs';
+import {
+  observeBrowserDiagnostics,
+  waitForEmptyProjectInbox,
+  waitForRenderedMedia,
+  withBrowserNavigation,
+} from './browser-validation.mjs';
 import { MOCK_BACKEND_REPRESENTATIVE_VIDEO_NAME } from './mock-backend-fixtures.mjs';
 import { startMockBackend } from './mock-backend.mjs';
 import { killPreview, spawnPreview } from './preview-server.mjs';
@@ -83,7 +88,7 @@ const openRepresentativePage = async (browser, path, viewport = { height: 1_000,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(JSON.stringify({ betaNoticeAcknowledged: true, whatsNewSeenVersion: 'fixture', themeId })),
+        body: JSON.stringify(JSON.stringify({ whatsNewSeenVersion: 'fixture', themeId })),
       }
     );
     assert.ok(response.ok, `Could not set ${themeId} accessibility fixture theme.`);
@@ -238,6 +243,34 @@ const surfaces = [
       await waitForRenderedMedia(page, { canvas: true });
       await page.getByRole('tab', { exact: true, name: 'Properties', selected: true }).waitFor();
       await page.getByRole('tabpanel').getByRole('group', { exact: true, name: 'Layer' }).waitFor();
+    },
+  },
+  {
+    id: 'workbench-canvas-first-spline-focus',
+    path: representativeProjectPath,
+    ready: async (page) => {
+      await waitForWorkbench(page);
+      await selectLayoutPreset(page, 'Edit', 'Canvas');
+      await waitForRenderedMedia(page, { canvas: true });
+      const spline = page.getByRole('button', { exact: true, name: 'Spline Edit' });
+      await spline.waitFor();
+      assert.equal(await spline.getAttribute('aria-pressed'), 'false');
+
+      const surface = page.locator('[data-canvas-surface]');
+      await surface.focus();
+      const original = await surface.elementHandle();
+      try {
+        assert.equal(await original.evaluate((element) => document.activeElement === element), true);
+        await page.keyboard.press('s');
+        await page.getByRole('button', { exact: true, name: 'Spline Edit', pressed: true }).waitFor();
+        assert.equal(
+          await original.evaluate((element) => element.isConnected && document.activeElement === element),
+          true,
+          'The first Spline shortcut must preserve the original focused Canvas surface.'
+        );
+      } finally {
+        await original.dispose();
+      }
     },
   },
   {
@@ -880,6 +913,7 @@ const runTopbarMenuJourney = async (browser) => {
     await projectSwitcher.click();
     await page.getByRole('menuitem', { exact: true, name: 'New project' }).click();
     await page.getByRole('main', { name: /^Project Name #\d+$/ }).waitFor();
+    await waitForEmptyProjectInbox(page);
 
     await projectSwitcher.click();
     const openProjects = page.getByRole('menuitemradio');
@@ -1784,7 +1818,7 @@ const runNativeUsersRecoveryJourney = async (browser) => {
   });
   try {
     await page.goto(origin);
-    await page.getByLabel('Email', { exact: true }).fill('fixture-admin@example.com');
+    await page.getByLabel('Username or email', { exact: true }).fill('fixture-admin@example.com');
     await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('link', { name: 'Users', exact: true }).waitFor();

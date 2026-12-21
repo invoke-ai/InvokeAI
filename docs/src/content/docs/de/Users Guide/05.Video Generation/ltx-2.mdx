@@ -1,0 +1,150 @@
+---
+title: LTX-2
+lastUpdated: 2026-11-02
+alsoListedIn:
+  - users-guide/models/local-models
+sidebar:
+   order: 3
+---
+
+LTX-2 ist der 22B-**Dual-Stream**-Transformer von Lightricks: Bild und Tonspur werden bei jedem Denoising-Schritt *gemeinsam* vom selben Modell generiert – nicht nachträglich vertont. Er wird in zwei Builds ausgeliefert, die alle anderen Komponenten gemeinsam nutzen:
+
+* **Dev** – der Build mit Guidance. Er sampelt einen Ablauf mit 30 Schritten und bietet vier Guidance-Steuerelemente (siehe unten).
+* **Distilled** – auf einen festen Ablauf mit **acht Schritten** destilliert, ohne Guidance. Pro Schritt ist eine Modellauswertung nötig, beim Dev-Build sind es bis zu vier. Pro Clip benötigt Distilled etwa ein Fünfzehntel des Rechenaufwands von Dev. Guidance hat auf ihn keine Wirkung, daher blendet das Panel diese Steuerelemente aus und zeigt die Schrittzahl als fest an.
+
+Beide Builds unterstützen jeden LTX-2-Modus – Text, erstes Frame, letztes Frame, erstes bis letztes Frame, Verlängerung, Audio-zu-Video und Video-zu-Audio – sowie Ihre eigenen LTX-2-LoRAs.
+
+Was Sie in der Praxis wissen sollten:
+
+* **Frames sind 8·n + 1** (das Video-VAE kodiert das erste Frame allein, dann Gruppen von acht): 9 bis 481, Standard 121 – fünf Sekunden bei den standardmäßigen 24 fps, bis zu zwanzig. Zeit und Speicher wachsen ungefähr linear mit der Frame-Anzahl, daher kostet ein Clip mit 481 Frames etwa viermal so viel wie ein Standard-Clip.
+* **Die Bildrate legen Sie fest** (1–60 fps). Sie ändert die Dauer des Clips und damit, wie viel Audio generiert wird – die beiden Streams teilen sich eine Uhr.
+* **Canvas-Presets legen die kurze Kante fest**, die lange Kante folgt Ihrem Seitenverhältnis: 512p, 704p (Standard) und 768p rendern in einem Durchlauf und rasten auf ein Vielfaches von 32 ein; 1024p und 1536p sind [zweistufig](#two-stage-presets) und rasten auf 64 ein, weil der erste Durchlauf mit der Hälfte davon läuft.
+* **Bild-zu-Video komprimiert Ihr Frame neu** als einzelnes H.264-Frame, bevor es kodiert wird. Das ist beabsichtigt: Das Modell wurde mit Frames trainiert, die einen Video-Codec durchlaufen hatten, und ein makelloses PNG liegt so weit außerhalb dieser Verteilung, dass der Clip in der ersten Sekunde sichtbar davon wegdriftet.
+* **Der negative Prompt** erreicht das Modell nur über Classifier-Free Guidance, daher ist er bei Dev verfügbar und bei Distilled ausgeblendet. Er ist mit dem eigenen Standard des Releases vorausgefüllt, einer langen Liste von Begriffen für Artefakte und Audiofehler.
+
+## Erweiterte Guidance (nur Dev)
+
+Über die übliche **CFG** hinaus bietet LTX-2 drei weitere Terme in einem eingeklappten Abschnitt **Advanced guidance**. Jeder kostet pro Schritt eine zusätzliche Modellauswertung, daher ist das Ausschalten eines Terms eine echte Ersparnis:
+
+* **Audio CFG** (Standard 7) – wie stark die Tonspur dem Prompt folgt. Das Release steuert Audio weit stärker als das Bild.
+* **STG** (Standard 1) – räumlich-zeitliche Guidance. Lenkt weg von einem Durchlauf, bei dem ein Attention-Block übersprungen wird, was Bewegungen schärft. 0 schaltet sie aus.
+* **Modality guidance** (Standard 3) – lenkt weg von einem Durchlauf mit deaktivierter Audio/Video-Cross-Attention und verbessert so, wie gut die beiden Streams übereinstimmen. 1 schaltet sie aus.
+
+## Zweistufige Presets
+
+Die Zielauflösungen **1024p** und **1536p** sind *zweistufig*. LTX-2 generiert mit dem halben Canvas, verdoppelt das Latent mit einem eigenen x2-Upscaler und führt dann einen zweiten, kürzeren Denoise-Durchlauf darüber aus. Der Upscaler allein erzeugt ein weiches Latent; erst der Verfeinerungsdurchlauf arbeitet die Details heraus, sodass die Ausgabe größer wird, ohne unscharf zu werden. Die Tonspur überspringt den Upscaler, da sie keine räumliche Ausdehnung hat, wird aber durch den zweiten Durchlauf mitgeführt, damit die beiden Streams auf einer Trajektorie bleiben.
+
+Der Verfeinerungsdurchlauf ist die teure Hälfte: Er läuft mit der vierfachen Token-Anzahl des Basisdurchlaufs. Dev wertet das Modell pro Schritt viermal aus, daher kostet ein Verfeinerungsschritt bei Dev viermal so viel wie einer bei Distilled – weshalb die Dev-Verfeinerung mit einem kleineren Schrittbudget läuft als ihr Basisdurchlauf statt mit demselben. Rechnen Sie mit Minuten für Distilled bei 1024p und Stunden für Dev bei 1536p.
+
+Ein erstes Frame wird in beiden Durchläufen verankert und für jeden Canvas einmal kodiert. Der Verfeinerungsdurchlauf verrauscht jedes Frame neu, auch das erste, daher würde ein Anker, der nur im Basisdurchlauf angewendet wurde, nicht bis in die Ausgabe erhalten bleiben. Dasselbe gilt für den Anfang einer Verlängerung. Ein [Conditioning Clip](#conditioning-clip), der einen ganzen Stream festhält, kann überhaupt nicht zweistufig laufen.
+
+## Die Distilled LoRA (schneller Weg bei Dev)
+
+Die **LTX-2.5 Distilled LoRA** macht aus dem Dev-Transformer ein Modell mit acht Schritten ohne Guidance, wie den Distilled-Build. Ist sie installiert, ist der Schalter **Distilled** des Dev-Modells standardmäßig eingeschaltet: Er fügt die LoRA hinzu, setzt acht Schritte und schaltet jede Guidance-Skala aus, sodass jeder Schritt eine Modellauswertung statt vier ist. Schalten Sie ihn aus, um zum Ablauf mit Guidance und 30 Schritten zurückzukehren.
+
+Warum sie statt des Distilled-Transformers verwenden? Sie behalten so einen einzigen Transformer von ~19 GB auf der Festplatte, der auf beide Arten laufen kann. Die LoRA ist für eine LoRA groß (~8,9 GB), weil die Destillation das ganze Netz verändert. Der Schalter wird nur bei Dev angeboten: Der Distilled-Build ist bereits dieses Modell.
+
+## Letzte Frames und Keyframes
+
+Ein **Last Frame** funktioniert allein oder mit einem ersten Frame, wie bei MiniMax H3. Anders als ein erstes Frame, das den Anfang des Clips direkt ersetzt, wird ein letztes Frame der Eingabe des Modells als zusätzlicher *Keyframe* hinzugefügt, der am letzten Frame des Clips positioniert ist, und die generierten Frames werden darauf zugesteuert. Ein letztes Frame kann auch mit einem **Initial Video** kombiniert werden, um zu steuern, wo eine Verlängerung endet.
+
+## Conditioning Clip
+
+Ist ein LTX-2-Modell ausgewählt, bietet das Panel einen Slot **Conditioning Clip**. Legen Sie einen Clip ab und wählen Sie unter **Use from this clip**, welche Hälfte davon das Modell erhält – es generiert die andere Hälfte:
+
+* **Its soundtrack — generate the picture** (Audio-zu-Video). Die Tonspur des Clips wird festgehalten, und LTX-2 generiert ein passendes Video bis hin zu den Lippenbewegungen. Die Ausgabe enthält die **Originalaufnahme**, keine Neusynthese davon.
+* **Its picture — generate the soundtrack** (Video-zu-Audio). Die Frames des Clips werden festgehalten, und LTX-2 generiert eine Tonspur dazu.
+
+Der Clip bestimmt die Länge des Durchlaufs: In der Tonspur-Rolle rastet das Steuerelement Frames auf so viele Frames ein, wie das Audio bei der FPS des Panels abdeckt; in der Bild-Rolle stammen sowohl Frames als auch FPS aus dem Clip (FPS bleibt die des Panels, wenn die Galerie die Bildrate des Clips nicht kennt). Die Anzahlen rasten *abwärts* auf das 8·n + 1-Raster von LTX-2 ein, daher werden bis zu sieben Frames am Ende eines Clips verworfen. Kürzen Sie den Clip vorher, wenn Sie nur einen Teil davon möchten.
+
+Aus der Funktionsweise ergeben sich einige Regeln:
+
+* In der Tonspur-Rolle können ein **First Frame** und ein **Last Frame** mit dem Clip kombiniert werden: Das für das Audio generierte Bild beginnt oder endet mit Ihren Bildern. So animieren Sie eine bestimmte Figur, die die Tonspur spricht oder singt – setzen Sie ihr Porträt als erstes Frame. Das Seitenverhältnis ergibt sich dann aus dem ersten Frame oder, wenn nur das gesetzt ist, aus dem letzten Frame.
+* Die Bild-Rolle liefert bereits jedes Frame, daher lässt sie sich nicht mit einem ersten oder letzten Frame kombinieren. Solange eines davon gesetzt ist, ist diese Rolle nicht verfügbar, und ein abgelegter Clip landet in der Tonspur-Rolle; das Setzen eines Frames, während ein Clip für sein Bild gehalten wird, entfernt den Clip, und die Frame-Felder weisen vorher darauf hin. Keine der beiden Rollen lässt sich mit einem Initial Video kombinieren.
+* Nur die einstufigen Auflösungen (512p, 704p, 768p) können laufen; ist 1024p oder 1536p ausgewählt, fordert die Schaltfläche Invoke dazu auf, eine andere zu wählen. Ein [zweistufiger](#two-stage-presets) Verfeinerungsdurchlauf verrauscht alles neu, was den festgehaltenen Stream zunichtemachen würde.
+* In der Bild-Rolle enthält die Ausgabe **Ihr Originalmaterial** in seiner eigenen Auflösung mit der neuen Tonspur. Das Modell selbst sieht den Clip auf den Generierungs-Canvas skaliert, dessen Seitenverhältnis das Panel aus dem Clip übernimmt, sodass die Tonspur für das gesamte Bild generiert wird.
+* Um LTX-2 eine reine Tonspur zu geben – ein Lied, eine Sprachaufnahme –, laden Sie die Audiodatei in die Galerie hoch. Sie wird zu einem Clip, dessen Frames die Wellenform zeichnen, und wenn Sie ihn hier ablegen, wird automatisch die Tonspur-Rolle gewählt.
+
+Beschreiben Sie in jedem Fall die gewünschte Szene im Prompt; bei Audio-zu-Video ermöglicht die Angabe, wer oder was das Geräusch erzeugt („a woman singing to the camera“), dem Modell, Bild und Audio zu verknüpfen.
+
+## Prompt-Verbesserung
+
+InvokeAI liefert ein optionales Modell zur Prompt-Verbesserung für LTX-2,
+das speziell dafür entwickelt wurde, mit diesem Videomodell bessere
+Ergebnisse zu erzielen. Es ist nicht im Bundle enthalten, kann aber aus den Starter-Modellen
+installiert werden, indem Sie nach „LTX-2.5 Prompt Enhancer (Gemma-4 E2B)“ suchen. Geben Sie nach der
+Installation Ihren Prompt ein und klicken Sie auf das „Funkelstift“-Symbol oberhalb
+und rechts des Prompt-Textfelds. Wählen Sie das LTX-Modell zur
+Prompt-Verbesserung und den System-Prompt „LTX-2.5
+Text-to-Video“. Dadurch wird der Prompt um filmische
+Anweisungen und farbige Details erweitert. Sie können den resultierenden Prompt
+nach Belieben bearbeiten.
+
+## Automatische Dauer
+
+LTX-2.5 wird mit einem kleinen **Duration Head** ausgeliefert, der Ihren Prompt so liest, wie das Modell ihn sehen wird, und vorhersagt, wie lange die beschriebene Einstellung dauern sollte. Mit einem Duration Head im Slot **Duration head** unter **Model components** erscheint über Frames ein Schalter **Auto duration**:
+
+* Ist er eingeschaltet, wählt der Head die Länge des Clips, und **Frames wird zu Max frames** – dem längsten Clip, den er wählen darf. Diese Zahl bestimmt weiterhin den Speicherbedarf des Durchlaufs, daher bleibt sie bearbeitbar, und ihr Hilfetext zeigt den Bereich in Sekunden. Erhöhen Sie sie, um längere Einstellungen zu erlauben.
+* Der Head wählt zwischen einer Sekunde (oder dem kürzesten Clip, den LTX-2 erzeugt) und Max frames, bei der Bildrate des Clips (der FPS des Panels oder bei einer Verlängerung der der Quelle), und landet auf dem 8·n + 1-Frame-Raster. Ist Max frames zu kurz, um ihm eine Wahl zu lassen, läuft der Clip einfach mit dieser Länge.
+* Bei einer [Verlängerung](#extending-with-ltx-2) beschreibt der Prompt die Fortsetzung, daher wählt der Head die Länge des neuen Materials bei der Bildrate des Quellclips, und die Context Frames werden davor gesetzt. Max frames zählt weiterhin den gesamten generierten Clip, einschließlich Kontext.
+* Bei Audio-zu-Video und Video-zu-Audio ist er ausgeschaltet, da dort der Conditioning Clip die Länge bestimmt.
+* Die tatsächlich gelaufene Länge wird im Video gespeichert, daher reproduziert ein Abruf genau diesen Clip; aus diesem Grund schaltet ein Abruf Auto duration aus.
+
+Der Duration Head ist eine separate, optionale Installation von 3,6 MB (**LTX-2.5 Duration Head** in den Starter-Modellen). Er wird aus dem eigenen Repository von Lightricks geladen, das lizenzbeschränkt ist: Die Installation benötigt ein Hugging-Face-Token von einem Konto, das die LTX-2.5-Lizenz akzeptiert hat. Nach der Installation wird er automatisch ausgewählt; der Schalter bleibt aus, bis Sie ihn einschalten.
+
+## Verlängern mit LTX-2
+
+LTX-2 setzt einen Clip anhand seiner **letzten Frames und seines letzten Tons** fort, nicht anhand eines einzelnen Standbilds. Die letzten *Context Frames* der gekürzten Quelle (Standard **17**, etwa 0,7 s bei 24 fps) werden am Anfang des neuen Clips festgehalten, Bild und Audio zusammen, sodass das Modell die Bewegung und den Klang sieht, die es fortsetzt. Derselbe Abschnitt wird dann überblendet, um den neuen Clip mit der Quelle zu verbinden, sodass der Übergang zwei Kopien desselben Moments mischt statt zwei verschiedener.
+
+Der Kontext geht vom Frame-Budget ab: Die Verlängerung fügt **Frames − Context Frames** neue Frames hinzu, und der Hilfetext von Context Frames zeigt diese Zahl. Unter [Auto duration](#auto-duration) ist das das Maximum, das sie hinzufügen kann; der Head kann weniger wählen. Abwägungen bei der Wahl:
+
+* **Längerer Kontext überträgt mehr von der Quelle.** 17 Frames reichen für Bewegung und den *Ton* eines Klangs, aber nur für etwa eine Silbe davon: Wird ein Lied mit 17 verlängert, verflacht die Fortsetzung oft zu einem gehaltenen Ton. Ein Kontext von 33–49 stellt Rhythmus und Kadenz wieder her.
+* **Erhöhen Sie Frames mit.** Bei 121 Frames fügt Kontext 17 104 neue Frames hinzu; Kontext 49 nur 72.
+* **Die Obergrenze hängt von der Quelle ab.** Der Übergang muss die Überlappung in der eigenen Auflösung der Quelle in den Speicher bekommen, daher begrenzen große Quellen Context Frames niedriger. Das Maximum des Steuerelements berücksichtigt das bereits.
+
+Context Frames bewegt sich auf demselben 8·n + 1-Raster wie Frames (9, 17, 25, 33 …).
+
+## Audio-zu-Video und Video-zu-Audio
+
+LTX-2 generiert Bild und Tonspur als eine Sequenz, daher kann es einen der beiden Streams festhalten und nur den anderen generieren – derselbe Mechanismus, mit dem ein erstes Frame ein Bild festhält, angewendet auf einen ganzen Stream. Das Panel bietet dies als [Conditioning Clip](#conditioning-clip) an:
+
+* **Audio-zu-Video** kodiert die Tonspur des Clips und hält sie bei jedem Schritt fest. Weil das Modell Bild und Ton immer gemeinsam gelernt hat, richtet es das Video am Audio aus – ein Gesicht, das in die Kamera spricht oder singt, erhält passende Lippenbewegungen. Die Ausgabe enthält die Originalaufnahme, sodass vom Audio nichts verloren geht. Die beiden Modi sind Spiegelbilder: Jeder gibt den Stream, den Sie geliefert haben, unverändert zurück. Ein erstes oder letztes Frame hält einen Teil des *Bild*-Streams fest, daher lässt es sich mit einer festgehaltenen Tonspur genauso kombinieren wie mit einer generierten.
+* **Video-zu-Audio** hält die Frames des Clips fest und generiert eine Tonspur. Die Ausgabe ist Ihr Originalmaterial, Frame für Frame, mit der generierten Tonspur hineingemischt.
+
+Beide laufen nur auf den einstufigen Canvas-Größen. Guidance wirkt bei Dev wie gewohnt; insbesondere ist **Audio CFG** diejenige, die eine Video-zu-Audio-Tonspur in Richtung des Prompts lenkt.
+
+## LTX-2 installieren
+
+Das Starter-Bundle **LTX 2.5** installiert den Arbeitssatz:
+
+* **LTX-2.5 Dev Transformer (int8)** und **LTX-2.5 Distilled Transformer (int8)** (je ~18 GiB) – Einzeldatei-Transformer-Builds. **Einer davon ist das Modell, das Sie im Video-Panel auswählen**, und welchen Sie wählen, bestimmt den Ablauf.
+* **LTX-2.5 Components** – das Video-VAE, das Audio-VAE, der Vocoder, die Text-Connectoren und der x2-Latent-Upscaler, die in den Slot **Model components** des Panels gehören. Den Upscaler benötigen die zweistufigen Presets; ein von Hand zusammengestellter Komponentenordner ohne ihn schlägt fehl, wenn der Verfeinerungsdurchlauf beginnt, nachdem der erste Durchlauf bereits gelaufen ist.
+* **LTX-2.5 Text Encoder (Gemma-4 12B, int8)** – der von Lightricks angepasste Gemma-4-Text-Tower, der in den Slot **Gemma-4 encoder** gehört. Kein LTX-2-Modell enthält Text-Encoder-Gewichte, daher ist dieser erforderlich und keine Überschreibung.
+
+Separat in der Liste der Starter-Modelle verfügbar:
+
+* **LTX-2.5 Distilled LoRA** (~8,9 GB) – der [schnelle Weg](#the-distilled-lora-fast-path-on-dev) für den Dev-Transformer. Nicht nötig, wenn Sie den Distilled-Transformer verwenden.
+* **LTX-2.5 Dev Transformer (bf16)** (~38 GB) und **LTX-2.5 Text Encoder (Gemma-4 12B, bf16)** (~24 GB) – unquantisierte Builds für eine Karte ab 48 GB oder partielles Laden.
+* **LTX-2.5 Dev Transformer (GGUF Q4_K_M)** und **LTX-2.5 Distilled Transformer (GGUF Q4_K_M)** (je ~15,7 GB) – Community-[GGUF-Builds](#installing-ltx-2), die auf der Karte ~12,5 GiB belegen gegenüber ~18 GiB bei int8.
+* **LTX-2.5 Text Encoder (Gemma-4 12B, GGUF Q4_K_M)** (~9,2 GB) – ein Community-GGUF-Build des Encoders für den Slot **Gemma-4 encoder**, leichter als int8 und weiter vom unquantisierten Encoder entfernt (siehe den Hinweis zu GGUF-Text-Encodern unten).
+* **LTX-2.5 Distilled Transformer (NVFP4)** (~18,7 GB) – der offizielle 4-Bit-Build des Distilled-Transformers von Lightricks, eine Alternative zum int8-Build mit demselben Ablauf von acht Schritten. Er ist auf der Festplatte kaum kleiner als der int8-Build (die letzten sechs Transformer-Blöcke und einige Projektionen bleiben in bf16), daher läuft er auf einer 16-GB-Karte weiterhin teilweise geladen – aber ein größerer Anteil davon passt auf die Karte, was ihn dort zur schnelleren Wahl macht: Auf einer RTX 5060 Ti (16 GB) lief er bei 512×512×161 Frames mit 6,5 s/Schritt gegenüber 9,8 s/Schritt beim int8-Build. Die 4-Bit-Gewichte werden Schicht für Schicht entpackt, daher kann ihn jede GPU ausführen; mit genug VRAM, um einen der beiden Builds vollständig zu halten, ist kein Geschwindigkeitsvorteil zu erwarten. Lizenzbeschränkt: benötigt ein Hugging-Face-Token, dessen Konto die LTX-2.5-Lizenz akzeptiert hat. Es gibt keinen NVFP4-Build des Dev-Transformers.
+* **LTX-2.5 Duration Head** (3,6 MB) – aktiviert [Auto duration](#auto-duration). Lizenzbeschränkt: benötigt ein Hugging-Face-Token, dessen Konto die LTX-2.5-Lizenz akzeptiert hat.
+* **LTX-2.5 Prompt Enhancer (Gemma-4 E2B)** (~10 GB) – aktiviert die [Prompt-Verbesserung](#prompt-enhancement).
+
+**GGUF-Builds.** Community-GGUF-Konvertierungen des LTX-2.5-Transformers, etwa `vantagewithai/LTX-2.5-GGUF` (Dev und Distilled; seine Q4_K_M-Builds sind in der Liste der Starter-Modelle), `Abiray/LTX-2.5-Distilled-GGUF` oder `realrebelai/LTX-2.5_GGUFs`, laufen wie die int8-Einzeldateien: Wählen Sie eine im Video-Panel aus, mit den LTX-2.5 Components im Slot **Model components** und dem Gemma-4-Encoder in seinem Slot. Die Text-Connectoren, die jeder Build neben dem Transformer mitbringt, werden nicht verwendet; der Komponentenordner liefert sie. Dev oder Distilled wird aus dem Dateinamen gelesen, behalten Sie daher die veröffentlichten Namen bei oder setzen Sie nach dem Umbenennen einer Datei die **Variant** in der **Edit**-Ansicht des Modells.
+
+Auf der Karte belegt ein Q4_K_M-Build ~12,5 GiB gegenüber ~18 GiB bei int8, und Q8_0 ~19,2 GiB. Auf einer RTX 4090 bei 1248×704×121 Frames (Distilled, 8 Schritte) blieb Q4_K_M vollständig resident und lief mit 6,1 s/Schritt gegenüber 5,8–6,0 s/Schritt bei int8, das zu 94 % resident lief; Q8_0 lief mit 5,45 s/Schritt. Bei kleinen Größen wird der Abstand größer, weil das Entpacken der 4- bis 6-Bit-Gewichte bei jedem Schritt gleich viel kostet, egal wie kurz der Clip ist: Bei 896×512×49 Frames lief Q4_K_M mit 1,87 s/Schritt, int8 mit 1,64 und Q8_0 mit 1,28. Beim selben Seed rendert Q8_0 fast dasselbe Video wie int8; Q4_K_M kann die Szene anders kadrieren.
+
+Zwei Arten von GGUF werden bei der Installation abgelehnt: LTX-2.3-Builds (`unsloth/LTX-2.3-GGUF`, `QuantStack/LTX-2.3-GGUF`), wie jede LTX-2.3-Datei, und ComfyUI-GGUF-`Q8_CR`-Builds; verwenden Sie stattdessen einen Q8_0-Build oder die int8-Einzeldatei. Ein GGUF, das mit einer früheren Version von Invoke installiert wurde, wurde als unbekanntes Modell registriert: Wählen Sie es im Model Manager aus und verwenden Sie **Re-identify model**. Die Installation eines GGUF liest die gesamte Datei einmal in den RAM, daher benötigt sie kurzzeitig etwa ihre eigene Größe an freiem RAM.
+
+**GGUF-Text-Encoder.** GGUF-Konvertierungen des LTX-2.5-Gemma-4-Encoders, die Tokenizer und Konfiguration mitbringen, gehören wie der int8-Ordner in den Slot **Gemma-4 encoder**: `Rootport/Nz-Gemma4-12B-LTX25` (die Datei in seinem Ordner `TextEncoder`; sein Q4_K_M-Build ist in der Liste der Starter-Modelle) und `elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF` (lizenzbeschränkt: Akzeptieren Sie die Bedingungen des Repositorys auf Hugging Face und installieren Sie mit einem Token). Nur der Gemma-Tower wird gelesen; die Textprojektion, die diese Dateien ebenfalls enthalten, stammt aus dem Komponentenordner. Auf der Karte belegt der Tower ~7,6 GiB als Q4_K_M und ~9,2 GiB als Q5_K_M, gegenüber ~12 GiB bei int8 und ~22 GiB bei bf16, und jeder kodiert einen Prompt auf einer RTX 4090 in etwa einer Sekunde. Gemessen am bf16-Encoder über acht Prompts weichen die Connector-Ausgaben mit dem Q5_K_M von elix3r um 4,1 % (Video) und 1,6 % (Audio) ab, nahe an den 2,0 % und 0,6 % von int8, und mit dem Q4_K_M von Rootport um 5,6 % und 3,4 %. Beim selben Seed rendern alle dieselbe Szene; Q4_K_M kadriert sie etwas anders. Das Standard-Gemma-4-12B-GGUF von Google wird bei der Installation abgelehnt: LTX-2 benötigt die von Lightricks angepassten Gewichte.
+
+LTX-2 konditioniert nicht wie die meisten Modelle auf den letzten Hidden State seines Text-Encoders: Es stapelt die Hidden States *jeder* Gemma-Schicht und führt sie durch ein separates Connector-Modell. Deshalb ist der Encoder ein großer, separater Download.
+
+Gemessen auf einer 48-GB-Karte bei 1248×704×121 Frames ist der int8-Dev-Transformer mit ~18 GiB resident, und der VRAM für das Denoising erreicht in der Spitze ~2,8 GiB, wobei alle vier Guidance-Durchläufe laufen. Der Distilled-Build braucht bei derselben Größe denselben Speicher und etwa ein Fünfzehntel der Zeit.
+
+## Lizenz
+
+LTX-2.5 wird unter der **LTX-2.x Community License** veröffentlicht: kostenlos für kommerzielle und produktive Nutzung durch Organisationen mit weniger als 10 Mio. $ Jahresumsatz, darüber ist eine kostenpflichtige kommerzielle Vereinbarung nötig. Der optionale Duration Head und der NVFP4-Distilled-Transformer stammen aus den zugangsbeschränkten Repositories von Lightricks (siehe [LTX-2 installieren](#installing-ltx-2)). Der Gemma-4-E2B-Prompt-Enhancer steht unter Apache 2.0.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der Hugging-Face-Seite des Modells, [huggingface.co/Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5), bevor Sie ein Modell kommerziell nutzen.

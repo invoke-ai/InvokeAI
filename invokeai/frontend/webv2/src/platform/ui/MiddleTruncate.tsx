@@ -10,7 +10,8 @@ const MIN_HEAD_GRAPHEMES = 4;
 
 /** Split by grapheme to preserve emoji; short strings stay entirely in the head to avoid an unshrinkable tail. */
 export const splitTextForMiddleTruncation = (text: string, tailGraphemes: number): { head: string; tail: string } => {
-  if (tailGraphemes <= 0) {
+  // A grapheme spans at least one code unit, so a string this short cannot outgrow the tail; skip segmenting it.
+  if (tailGraphemes <= 0 || text.length <= tailGraphemes) {
     return { head: text, tail: '' };
   }
 

@@ -43,8 +43,8 @@ const contextOf = (overrides: Partial<CanvasHeaderCommandContext> = {}): CanvasH
   document: documentOf(),
   editingLocked: false,
   engine: createEngine().engine,
-  fitLayersRect: FIT_LAYERS,
-  fitMasksRect: FIT_MASKS,
+  fitLayersRect: () => FIT_LAYERS,
+  fitMasksRect: () => FIT_MASKS,
   openNewCanvas: vi.fn(),
   saveToGallery: vi.fn(),
   t: (key) => key,
@@ -134,7 +134,7 @@ describe('executeCanvasHeaderCommand', () => {
 
   it('fit commands are inert with no rect to fit to', () => {
     const { engine } = createEngine();
-    const ctx = contextOf({ engine, fitLayersRect: null, fitMasksRect: null });
+    const ctx = contextOf({ engine, fitLayersRect: () => null, fitMasksRect: () => null });
     executeCanvasHeaderCommand('canvas.fitBboxToLayers', ctx);
     executeCanvasHeaderCommand('canvas.fitBboxToMasks', ctx);
     expect(engine.layers.commitStructural).not.toHaveBeenCalled();

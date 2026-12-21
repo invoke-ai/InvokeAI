@@ -280,6 +280,21 @@ describe('compileVideoGraph — Wan 2.2', () => {
 describe('compileVideoGraph — MiniMax H3', () => {
   const model = h3Model();
 
+  it.each(['480p', '544p'] as const)('wires %s into text, keyframe, denoise, and metadata', (targetResolution) => {
+    const settings = settingsFor(model, { firstFrameImage: FIRST_FRAME, targetResolution });
+    const { backendGraph } = compileVideoGraph(settings, model);
+    const size = targetResolution === '480p' ? { width: 864, height: 480 } : { width: 960, height: 544 };
+
+    for (const type of [
+      'minimax_h3_text_encoder',
+      'minimax_h3_frame_conditioning',
+      'minimax_h3_denoise',
+      'core_metadata',
+    ]) {
+      expect(nodeOfType(backendGraph, type)).toMatchObject(size);
+    }
+  });
+
   it('builds a text-to-video graph with audio, no negative prompt, and string frame counts', () => {
     const settings = settingsFor(model, { aspectRatioId: '16:9' });
     const { backendGraph } = compileVideoGraph(settings, model);
@@ -358,6 +373,18 @@ describe('compileVideoGraph — MiniMax H3 Ref2VA', () => {
     ],
   });
 
+  it('uses the draft canvas for reference conditioning, text, denoise, and metadata', () => {
+    const { backendGraph } = compileVideoGraph({ ...referenceSettings, targetResolution: '544p' }, model);
+    for (const type of [
+      'minimax_h3_text_encoder',
+      'minimax_h3_reference_conditioning',
+      'minimax_h3_denoise',
+      'core_metadata',
+    ]) {
+      expect(nodeOfType(backendGraph, type)).toMatchObject({ width: 960, height: 544 });
+    }
+  });
+
   it('passes an explicit override only for an overridden job', () => {
     const catalogModel = { ...model, variant: 'fl2va' };
     const { backendGraph } = compileVideoGraph({ ...referenceSettings, h3TaskOverride: 'ref2va' }, catalogModel);
@@ -365,6 +392,78 @@ describe('compileVideoGraph — MiniMax H3 Ref2VA', () => {
     expect(nodeOfType(backendGraph, 'minimax_h3_model_loader').task_variant_override).toBe('ref2va');
     const baseline = compileVideoGraph(referenceSettings, model);
     expect(nodeOfType(baseline.backendGraph, 'minimax_h3_model_loader').task_variant_override).toBeUndefined();
+  });
+
+  it('wires first/last frames beside the references into the prompt, frame and denoise nodes', () => {
+    const first = { height: 480, image_name: 'first.png', width: 832 };
+    const last = { height: 480, image_name: 'last.png', width: 832 };
+    const { backendGraph } = compileVideoGraph(
+      { ...referenceSettings, firstFrameImage: first, lastFrameImage: last },
+      model
+    );
+    const literals = { first_image: { image_name: 'first.png' }, last_image: { image_name: 'last.png' } };
+
+    expect(nodeOfType(backendGraph, 'minimax_h3_text_encoder')).toMatchObject({
+      ...literals,
+      width: 1344,
+      height: 768,
+    });
+    expect(nodeOfType(backendGraph, 'minimax_h3_frame_conditioning')).toMatchObject(literals);
+    expect(
+      hasEdge(backendGraph, 'frame_conditioning', 'frame_conditioning', 'denoise_latents', 'frame_conditioning')
+    ).toBe(true);
+    expect(hasEdge(backendGraph, 'reference_collect_2', 'collection', 'pos_cond', 'references')).toBe(true);
+    expect(
+      hasEdge(
+        backendGraph,
+        'reference_conditioning',
+        'reference_conditioning',
+        'denoise_latents',
+        'reference_conditioning'
+      )
+    ).toBe(true);
+    expect(nodeOfType(backendGraph, 'core_metadata')).toMatchObject({
+      first_frame_image: { image_name: 'first.png' },
+      generation_mode: 'minimax_h3_ref2v_frames',
+      last_frame_image: { image_name: 'last.png' },
+    });
+  });
+
+  it.each([
+    ['first', { firstFrameImage: { height: 480, image_name: 'first.png', width: 832 } }, 'first_image', 'last_image'],
+    ['last', { lastFrameImage: { height: 480, image_name: 'last.png', width: 832 } }, 'last_image', 'first_image'],
+  ])('conditions a %s frame alone beside the references', (_label, frames, present, absent) => {
+    const { backendGraph } = compileVideoGraph({ ...referenceSettings, ...frames }, model);
+
+    for (const type of ['minimax_h3_text_encoder', 'minimax_h3_frame_conditioning']) {
+      const node = nodeOfType(backendGraph, type);
+
+      expect(node).toHaveProperty(present);
+      expect(node).not.toHaveProperty(absent);
+    }
+    expect(
+      hasEdge(backendGraph, 'frame_conditioning', 'frame_conditioning', 'denoise_latents', 'frame_conditioning')
+    ).toBe(true);
+    expect(nodeOfType(backendGraph, 'core_metadata').generation_mode).toBe('minimax_h3_ref2v_frames');
+  });
+
+  it('refuses frames beside reference extension instead of conditioning them', () => {
+    const sourceVideo = {
+      endFrame: 47,
+      fps: 24,
+      height: 480,
+      numFrames: 48,
+      startFrame: 0,
+      video_name: 'source.mp4',
+      width: 832,
+    };
+
+    expect(() =>
+      compileVideoGraph(
+        { ...referenceSettings, lastFrameImage: { height: 480, image_name: 'last.png', width: 832 }, sourceVideo },
+        model
+      )
+    ).toThrow('First/last frames cannot be combined with an initial video');
   });
 
   it('builds the reference graph: ordered chained collect into conditioning AND prompt, no frame conditioning', () => {

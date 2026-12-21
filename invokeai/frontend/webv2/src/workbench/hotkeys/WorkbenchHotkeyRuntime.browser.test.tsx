@@ -250,6 +250,7 @@ describe('WorkbenchHotkeyRuntime and selected-image shortcuts', () => {
       'viewer.recallPrompts',
       'viewer.useSize',
       'viewer.loadWorkflow',
+      'viewer.toggleMetadata',
       'viewer.remix',
       'gallery.remix',
     ]) {
@@ -257,7 +258,7 @@ describe('WorkbenchHotkeyRuntime and selected-image shortcuts', () => {
     }
   });
 
-  it('recalls from the gallery selection with focus in Gallery or Preview', async () => {
+  it('acts on the gallery selection with focus in Gallery or Preview', async () => {
     const gallery = mountWidget('gallery', 'right');
     const preview = mountWidget('preview', 'center');
 
@@ -266,7 +267,9 @@ describe('WorkbenchHotkeyRuntime and selected-image shortcuts', () => {
     await pressKey('p', gallery);
     await pressKey('d', gallery);
     await pressKey('w', gallery);
+    await pressKey('i', gallery);
     await pressKey('s', preview);
+    await pressKey('i', preview);
 
     expect(ran).toEqual([
       'viewer.recallAll',
@@ -274,7 +277,9 @@ describe('WorkbenchHotkeyRuntime and selected-image shortcuts', () => {
       'viewer.recallPrompts',
       'viewer.useSize',
       'viewer.loadWorkflow',
+      'viewer.toggleMetadata',
       'viewer.recallSeed',
+      'viewer.toggleMetadata',
     ]);
   });
 

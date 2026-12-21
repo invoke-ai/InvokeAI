@@ -8,6 +8,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 8,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -67,6 +68,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 8,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -126,6 +128,7 @@
         "usage": "always"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -168,6 +171,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -217,6 +221,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -262,6 +267,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -307,6 +313,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -352,6 +359,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": 20.0,
@@ -396,6 +404,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": 20.0,
@@ -440,6 +449,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": 20.0,
@@ -484,6 +494,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": 20.0,
@@ -528,6 +539,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -577,6 +589,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -626,6 +639,7 @@
         "usage": "never"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -675,12 +689,15 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
       "scheduler_set": "flow",
       "scheduler_applies_to_graph": false,
-      "control_kinds": [],
+      "control_kinds": [
+        "control_lora"
+      ],
       "max_reference_images": 3,
       "reference_images_require_variant": null,
       "reference_images_require_vision_tower": false,
@@ -715,6 +732,10 @@
         {
           "base": "qwen-image",
           "latent_channels": null
+        },
+        {
+          "base": "wan",
+          "latent_channels": 16
         }
       ]
     }
@@ -728,12 +749,15 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
       "scheduler_set": "flow",
       "scheduler_applies_to_graph": false,
-      "control_kinds": [],
+      "control_kinds": [
+        "control_lora"
+      ],
       "max_reference_images": 3,
       "reference_images_require_variant": null,
       "reference_images_require_vision_tower": false,
@@ -768,6 +792,10 @@
         {
           "base": "qwen-image",
           "latent_channels": null
+        },
+        {
+          "base": "wan",
+          "latent_channels": 16
         }
       ]
     }
@@ -781,6 +809,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -823,6 +852,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -865,6 +895,7 @@
         "usage": "never"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -899,6 +930,49 @@
     "vae": null
   },
   {
+    "base": "minimax-h3-image",
+    "variant": null,
+    "features": {
+      "negative_prompt": {
+        "visible": false,
+        "usage": "never"
+      },
+      "dimension_grid": 32,
+      "max_dimension": 6272,
+      "guidance_label": "CFG",
+      "guidance_min": 1.0,
+      "guidance_max": null,
+      "scheduler_set": null,
+      "scheduler_applies_to_graph": false,
+      "control_kinds": [],
+      "max_reference_images": 16,
+      "reference_images_require_variant": null,
+      "reference_images_require_vision_tower": false,
+      "supports_regional_guidance": false,
+      "regional_negative": false,
+      "clip_skip_max": null,
+      "supports_seamless": false,
+      "supports_cfg_rescale": false,
+      "sd_vae_override": false,
+      "color_compensation": false,
+      "vae_precision": false
+    },
+    "defaults": {
+      "vae": null,
+      "vae_precision": null,
+      "scheduler": null,
+      "steps": 6,
+      "cfg_scale": 1.0,
+      "cfg_rescale_multiplier": null,
+      "width": 2048,
+      "height": 2048,
+      "guidance": null,
+      "cpu_only": null,
+      "fp8_storage": null
+    },
+    "vae": null
+  },
+  {
     "base": "moss-image",
     "variant": null,
     "features": {
@@ -907,6 +981,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -956,6 +1031,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -998,6 +1074,10 @@
         {
           "base": "qwen-image",
           "latent_channels": null
+        },
+        {
+          "base": "wan",
+          "latent_channels": 16
         }
       ]
     }
@@ -1011,6 +1091,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1053,6 +1134,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1095,6 +1177,7 @@
         "usage": "always"
       },
       "dimension_grid": 8,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1140,6 +1223,7 @@
         "usage": "always"
       },
       "dimension_grid": 8,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1182,6 +1266,7 @@
         "usage": "always"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1224,6 +1309,7 @@
         "usage": "always"
       },
       "dimension_grid": 8,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1269,6 +1355,7 @@
         "usage": "always"
       },
       "dimension_grid": 8,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1311,6 +1398,7 @@
         "usage": "always"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1360,6 +1448,7 @@
         "usage": "always"
       },
       "dimension_grid": 32,
+      "max_dimension": 4096,
       "guidance_label": "Guidance",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1409,6 +1498,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,
@@ -1460,6 +1550,7 @@
         "usage": "cfg-gated"
       },
       "dimension_grid": 16,
+      "max_dimension": 4096,
       "guidance_label": "CFG",
       "guidance_min": 1.0,
       "guidance_max": null,

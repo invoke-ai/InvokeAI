@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import pytest
 import torch
+import torch.nn.functional as F
 from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchEulerDiscreteScheduler
 
 from invokeai.app.invocations.fields import (
@@ -16,6 +17,7 @@ from invokeai.app.invocations.fields import (
     LatentsField,
     TensorField,
 )
+from invokeai.app.invocations.krea2.krea2_control_lora import Krea2ControlLoRAField
 from invokeai.app.invocations.krea2.krea2_denoise import (
     KREA2_LATENT_CHANNELS,
     Krea2DenoiseInvocation,
@@ -23,9 +25,12 @@ from invokeai.app.invocations.krea2.krea2_denoise import (
 )
 from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, TransformerField
 from invokeai.backend.krea2 import denoise_working_memory as _ESTIMATOR_MODULE
+from invokeai.backend.krea2.control_lora import Krea2ControlLoRAPatch
 from invokeai.backend.krea2.sampling_utils import build_sigmas, pack_latents, unpack_latents
 from invokeai.backend.krea2.style_reference import Krea2StyleReferenceMode, capture_style_reference
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType, ModelFormat, ModelType
+from invokeai.backend.patches.layers.full_layer import FullLayer
+from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
@@ -360,7 +365,15 @@ class _Transformer:
         processor = self.installed_processors["transformer_blocks.0.attn.processor"]
         attention_mask = processor.regional_prompting_state.attention_mask
         self.regional_attention_masks.append(attention_mask.clone() if attention_mask is not None else None)
-        style_state = processor.style_reference_state
+        # Whichever block is styled: the stub's two main blocks are 0 (masked) and 1 (not).
+        style_state = next(
+            (
+                block_processor.style_reference_state
+                for name, block_processor in self.installed_processors.items()
+                if name.startswith("transformer_blocks.") and block_processor.style_reference_state is not None
+            ),
+            None,
+        )
         self.style_modes.append(style_state.mode if style_state is not None else None)
         if style_state is not None and style_state.mode is Krea2StyleReferenceMode.CAPTURE:
             # Stand in for the styled block: the real processor stashes the reference's image-token K/V
@@ -454,7 +467,8 @@ def _runtime_context(
         "negative-region": torch.zeros(1, 16, 16),
         # width=height=16 -> a 2x2 latent; the Qwen-Image VAE emits a frame dim.
         "style-ref": torch.zeros(1, KREA2_LATENT_CHANNELS, 1, 2, 2),
-        "style-ref-wrong-size": torch.zeros(1, KREA2_LATENT_CHANNELS, 1, 4, 4),
+        # A 4x4 latent: wrong for the 16 px (2x2 latent) targets, the right size for a 32 px one.
+        "style-ref-4x4": torch.zeros(1, KREA2_LATENT_CHANNELS, 1, 4, 4),
     }
     config = SimpleNamespace(format=model_format, variant=Krea2VariantType.Turbo)
     return SimpleNamespace(
@@ -1065,16 +1079,18 @@ def test_the_lock_prices_the_longer_cfg_caption(monkeypatch, tmp_path, negative_
     assert (without_cfg.features["text_tokens"], without_cfg.features["cfg"]) == (2, False)
 
 
-def test_the_lock_prices_the_loras_at_their_file_size(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize(("second_weight", "count"), [(1.0, 2), (0.0, 1)])
+def test_the_lock_prices_active_loras_at_their_file_size(monkeypatch, tmp_path, second_weight, count) -> None:
     """A patched LoRA adds about its own size: 0.03 GiB measured +0.02 GiB, 0.21 GiB +0.22 GiB on an RTX 4090."""
     sizes = {"lora-a": 30 * 2**20, "lora-b": 210 * 2**20}
+    weights = {"lora-a": -0.5, "lora-b": second_weight}
     invocation = _runtime_invocation(cfg_scale=1.0)
     invocation.transformer = TransformerField(
         transformer=_model_identifier(),
         loras=[
             LoRAField(
                 lora=ModelIdentifierField(key=key, hash=key, name=key, base=BaseModelType.Krea2, type=ModelType.LoRA),
-                weight=1.0,
+                weight=weights[key],
             )
             for key in sizes
         ],
@@ -1086,8 +1102,9 @@ def test_the_lock_prices_the_loras_at_their_file_size(monkeypatch, tmp_path) -> 
 
     estimate = _working_memory(monkeypatch, tmp_path, invocation, models=patches)
 
-    assert (estimate.features["lora_count"], estimate.features["lora_bytes"]) == (2, sum(sizes.values()))
-    assert {term.name: term.bytes for term in estimate.terms}["lora_patches"] == sum(sizes.values())
+    active_bytes = sizes["lora-a"] + (sizes["lora-b"] if second_weight else 0)
+    assert (estimate.features["lora_count"], estimate.features["lora_bytes"]) == (count, active_bytes)
+    assert {term.name: term.bytes for term in estimate.terms}["lora_patches"] == active_bytes
 
 
 class _LoRAInfo:
@@ -1176,8 +1193,7 @@ def _style_reference_field(
         reference_latents_name=latents_name,
         width=width,
         height=height,
-        blocks="0-1",
-        **overrides,
+        **{"blocks": "0-1", **overrides},
     )
 
 
@@ -1284,7 +1300,7 @@ def test_run_diffusion_rejects_style_reference_latents_of_the_wrong_shape(monkey
     # The recorded dims agree but the tensor itself does not -- catch it before it reaches attention.
     _patch_runtime(monkeypatch)
     invocation = _runtime_invocation(cfg_scale=1.0)
-    invocation.style_reference = _style_reference_field(latents_name="style-ref-wrong-size")
+    invocation.style_reference = _style_reference_field(latents_name="style-ref-4x4")
 
     with pytest.raises(ValueError, match=r"latents are \(4, 4\) but denoise expects \(2, 2\)"):
         invocation._run_diffusion(_runtime_context(tmp_path, _Transformer()))
@@ -1373,12 +1389,65 @@ def test_the_lock_prices_the_style_references_captured_kv(monkeypatch, tmp_path)
 
 
 def test_regional_attention_memory_includes_masks_build_scratch_and_dtype_sized_attention_bias() -> None:
-    positive = SimpleNamespace(attention_mask_numel=120, attention_mask_build_scratch_numel=40)
-    negative = SimpleNamespace(attention_mask_numel=100, attention_mask_build_scratch_numel=40)
+    positive = SimpleNamespace(attention_mask_numel=144, attention_mask_rows=12, attention_mask_build_scratch_numel=40)
+    negative = SimpleNamespace(attention_mask_numel=100, attention_mask_rows=10, attention_mask_build_scratch_numel=40)
 
-    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.bfloat16) == 500
-    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.float32) == 740
-    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, None, torch.bfloat16) == 400
+    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.bfloat16) == 572
+    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.float32) == 860
+    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, None, torch.bfloat16) == 472
+
+
+def test_a_style_reference_widens_the_padded_regional_masks_and_the_attention_bias_to_the_reference_keys() -> None:
+    """A 12-token sequence (mask 144) with 5 reference tokens: each mask is cached padded to 12 x 17 = 204 booleans,
+    and the bf16 bias is 204 elements. Without a reference nothing is padded."""
+    positive = SimpleNamespace(attention_mask_numel=144, attention_mask_rows=12, attention_mask_build_scratch_numel=40)
+    negative = SimpleNamespace(attention_mask_numel=100, attention_mask_rows=10, attention_mask_build_scratch_numel=40)
+    no_mask = SimpleNamespace(attention_mask_numel=0, attention_mask_rows=0, attention_mask_build_scratch_numel=0)
+    padded_positive, padded_negative = 12 * 17, 10 * 15
+
+    both = Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.bfloat16, 5)
+    assert both == (144 + 100) + (padded_positive + padded_negative) + 40 + padded_positive * 2
+    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, None, torch.float32, 5) == (
+        144 + 12 * 17 + 0 + 40 + 12 * 17 * 4
+    )
+    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(no_mask, None, torch.bfloat16, 5) == 0
+    unstyled = Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.bfloat16)
+    assert unstyled == (144 + 100) + 40 + 144 * 2
+    assert Krea2DenoiseInvocation._regional_attention_mask_bytes(positive, negative, torch.bfloat16, 0) == unstyled
+
+
+@pytest.mark.parametrize(
+    ("style_blocks", "expected"),
+    [
+        # Masks of 6 x 6 and 7 x 7 booleans (4 image tokens, a 2- and a 3-token caption), 4 B bias elements (fp32),
+        # build scratch 4 x 4. Styled: the reference's 4 tokens widen each row, so the cached copies are 6 x 10 and
+        # 7 x 11 and the bias is the larger, 77 elements.
+        pytest.param("0-1", (36 + 49) + (60 + 77) + 16 + 77 * 4, id="styled"),
+        pytest.param(None, (36 + 49) + 16 + 49 * 4, id="plain"),
+        # Regional masks reach only even blocks, so a reference injected into odd blocks alone pads nothing.
+        pytest.param("1", (36 + 49) + 16 + 49 * 4, id="styled-odd-blocks-only"),
+    ],
+)
+def test_the_lock_prices_the_padded_regional_masks_and_their_bias_only_where_a_styled_block_gets_a_mask(
+    monkeypatch, tmp_path, style_blocks, expected
+) -> None:
+    invocation = _runtime_invocation(cfg_scale=2.0)
+    invocation.width = invocation.height = 32
+    invocation.positive_conditioning = Krea2ConditioningField(
+        conditioning_name="positive", mask=TensorField(tensor_name="positive-region")
+    )
+    invocation.negative_conditioning = Krea2ConditioningField(
+        conditioning_name="negative", mask=TensorField(tensor_name="negative-region")
+    )
+    if style_blocks is not None:
+        invocation.style_reference = _style_reference_field(
+            latents_name="style-ref-4x4", width=32, height=32, blocks=style_blocks
+        )
+    context = _runtime_context(tmp_path, _Transformer(), negative_text_seq_len=3)
+
+    estimate = _working_memory(monkeypatch, tmp_path, invocation, context=context)
+
+    assert estimate.features["regional_mask_bytes"] == expected
 
 
 class TestRequiresSidecarPatching:
@@ -1469,6 +1538,21 @@ class TestTheAttentionScoreMatrixReachesTheReservation:
         assert (asked[0]["num_heads"], asked[0]["head_dim"]) == (48, 128)
         assert asked[0]["seq_len"] == transformer.combined_sequence_lengths[0]
         assert asked[0]["has_attn_mask"] is False
+
+    def test_a_style_reference_adds_its_tokens_to_the_keys_of_the_priced_score_matrix(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        """A 32 px target has 4 image tokens and the 2-token caption: its step attends 6 tokens. The reference is
+        encoded at the target's size, so its 4 image tokens (not its 2-token caption, not the whole step) join the
+        keys of every injected block: 6 x 10 = 60 scores, priced as the 8 x 8 square that holds them. The capture pass
+        (6 x 6) is smaller."""
+        invocation = _runtime_invocation(cfg_scale=1.0)
+        invocation.width = invocation.height = 32
+        invocation.style_reference = _style_reference_field(latents_name="style-ref-4x4", width=32, height=32)
+
+        _, asked, _ = self._reservation_for(monkeypatch, tmp_path, score_bytes=1, invocation=invocation)
+
+        assert [call["seq_len"] for call in asked] == [8]
 
     def test_the_longer_of_the_cfg_passes_and_the_regional_mask_are_priced(self, monkeypatch, tmp_path) -> None:
         invocation = _runtime_invocation(cfg_scale=2.0)
@@ -2057,3 +2141,187 @@ def test_the_reference_kv_cache_reserves_its_cache_instead_of_per_step_tokens(mo
     # the smallest square that holds it.
     step, references = 2 + 1, _REFERENCE_TOKENS
     assert asked_seq_lens == [step, math.ceil(math.sqrt(max(step * (step + references), references**2)))]
+
+
+def _control_lora_field(weight: float = 0.75, latents_name: str = "control") -> Krea2ControlLoRAField:
+    return Krea2ControlLoRAField(
+        lora=ModelIdentifierField(
+            key="control", hash="control", name="control", base=BaseModelType.Krea2, type=ModelType.ControlLoRa
+        ),
+        weight=weight,
+        control_latents=LatentsField(latents_name=latents_name),
+    )
+
+
+def _with_control_lora_record(context, base: BaseModelType = BaseModelType.Krea2, type=ModelType.ControlLoRa):
+    """`context` with the record of the `control` model, as `_runtime_context` answers only for the transformer."""
+    transformer_config = context.models.get_config
+    record = SimpleNamespace(name="Some Model", base=base, type=type)
+    context.models.get_config = (
+        lambda identifier: record if identifier.key == "control" else transformer_config(identifier)
+    )
+    return context
+
+
+@pytest.mark.parametrize(
+    ("record", "weight", "shape", "message"),
+    [
+        (
+            (BaseModelType.Krea2, ModelType.ControlLoRa),
+            0.75,
+            (1, KREA2_LATENT_CHANNELS, 1, 4, 4),
+            r"at the generation width and height \(16x16\)",
+        ),
+        (
+            (BaseModelType.Krea2, ModelType.ControlLoRa),
+            0.75,
+            (1, 8, 2, 2),
+            r"at the generation width and height \(16x16\)",
+        ),
+        (
+            (BaseModelType.Flux, ModelType.ControlLoRa),
+            0.75,
+            (1, KREA2_LATENT_CHANNELS, 1, 2, 2),
+            "'Some Model' is a flux control_lora model, not a Krea-2 Control LoRA",
+        ),
+        (
+            (BaseModelType.Flux, ModelType.ControlLoRa),
+            0.0,
+            (1, KREA2_LATENT_CHANNELS, 1, 2, 2),
+            "'Some Model' is a flux control_lora model, not a Krea-2 Control LoRA",
+        ),
+        (
+            (BaseModelType.Krea2, ModelType.LoRA),
+            0.75,
+            (1, KREA2_LATENT_CHANNELS, 1, 2, 2),
+            "'Some Model' is a krea-2 lora model, not a Krea-2 Control LoRA",
+        ),
+    ],
+    ids=["other-size", "other-channels", "flux-control-lora", "flux-control-lora-at-weight-zero", "plain-krea2-lora"],
+)
+def test_an_unusable_control_lora_is_refused_before_the_transformer_loads(
+    monkeypatch, tmp_path, record, weight, shape, message
+) -> None:
+    _patch_runtime(monkeypatch)
+    invocation = _runtime_invocation(cfg_scale=1.0)
+    invocation.control_lora = _control_lora_field(weight=weight)
+    context = _with_control_lora_record(_refusing_context(tmp_path), *record)
+    tensors = context.tensors.load
+    context.tensors.load = lambda name: torch.zeros(shape) if name == "control" else tensors(name)
+
+    with pytest.raises(ValueError, match=message):
+        invocation._run_diffusion(context)
+
+
+class _ImgInTransformer(_Transformer):
+    """Runs a real `img_in` on every pass and records whether something replaced its projection."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.img_in = torch.nn.Linear(KREA2_LATENT_CHANNELS * 4, 4)
+        self.reprojected: list[bool] = []
+        self.projections: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+    def __call__(self, *, hidden_states, **kwargs):
+        stock = F.linear(hidden_states, self.img_in.weight, self.img_in.bias)
+        projected = self.img_in(hidden_states)
+        self.reprojected.append(not torch.allclose(projected, stock))
+        self.projections.append((hidden_states, projected))
+        return super().__call__(hidden_states=hidden_states, **kwargs)
+
+
+@pytest.mark.parametrize("regular_weight", [0.5, -0.5])
+@torch.no_grad()
+def test_a_control_lora_projects_both_cfg_passes_with_active_img_in_loras(
+    monkeypatch, tmp_path, regular_weight
+) -> None:
+    _patch_runtime(monkeypatch)
+    transformer = _ImgInTransformer()
+    control_weight, control_bias = torch.randn(4, 128), torch.randn(4)
+    control_info = _LoRAInfo()
+    control_info.model = Krea2ControlLoRAPatch(
+        layers={}, input_projection_weight=control_weight, input_projection_bias=control_bias
+    )
+    img_in_delta, img_in_bias_delta = torch.randn(4, 64), torch.randn(4)
+    regular_info = _LoRAInfo()
+    regular_info.model = ModelPatchRaw(
+        layers={f"{KREA2_LORA_TRANSFORMER_PREFIX}img_in": FullLayer(img_in_delta, img_in_bias_delta)}
+    )
+    inactive_info = _LoRAInfo()
+    # Composing the disabled layer would propagate NaNs even when its residual is multiplied by zero.
+    inactive_info.model = ModelPatchRaw(
+        layers={f"{KREA2_LORA_TRANSFORMER_PREFIX}img_in": FullLayer(torch.full_like(img_in_delta, torch.nan), None)}
+    )
+    applied: list[tuple[object, float]] = []
+
+    @contextmanager
+    def patcher(*, patches, **_kwargs):
+        applied.extend((patch, weight) for patch, weight, _in_ram in patches)
+        yield
+
+    monkeypatch.setattr("invokeai.app.invocations.krea2.krea2_denoise.LayerPatcher.apply_smart_model_patches", patcher)
+    invocation = _runtime_invocation(cfg_scale=4.0)
+    invocation.transformer = TransformerField(
+        transformer=_model_identifier(),
+        loras=[
+            LoRAField(
+                lora=ModelIdentifierField(key=key, hash=key, name=key, base=BaseModelType.Krea2, type=ModelType.LoRA),
+                weight=weight,
+            )
+            for key, weight in [("regular", regular_weight), ("inactive", 0.0)]
+        ],
+    )
+    invocation.style_reference = _style_reference_field()
+    invocation.control_lora = _control_lora_field(weight=0.75)
+    context = _with_control_lora_record(_runtime_context(tmp_path, transformer))
+    tensors = context.tensors.load
+    context.tensors.load = (
+        lambda name: torch.ones(1, KREA2_LATENT_CHANNELS, 1, 2, 2) if name == "control" else tensors(name)
+    )
+    transformer_info = _TransformerInfo(transformer)
+    loras = {"control": control_info, "regular": regular_info, "inactive": inactive_info}
+    loads: list[str] = []
+
+    def load(identifier):
+        loads.append(identifier.key)
+        return loras.get(identifier.key, transformer_info)
+
+    context.models.load = load
+
+    invocation._run_diffusion(context)
+
+    # Per step: the style capture pass, then the conditional and unconditional target passes.
+    assert transformer.reprojected == [False, True, True] * 2
+    # The regular LoRA's img_in layer, at its own weight, adds to the projection's latent half.
+    latents, projected = transformer.projections[1]
+    expected_weight = torch.cat([control_weight[:, :64] + regular_weight * img_in_delta, control_weight[:, 64:]], dim=1)
+    expected_bias = control_bias + regular_weight * img_in_bias_delta
+    torch.testing.assert_close(
+        projected, F.linear(torch.cat([latents, torch.ones_like(latents)], dim=-1), expected_weight, expected_bias)
+    )
+    assert "inactive" not in loads
+    assert applied == [(regular_info.model, regular_weight), (control_info.model, 0.75)]
+    assert transformer_info.working_memory.features["lora_count"] == 2
+    assert not transformer.img_in._forward_hooks
+
+
+def test_a_control_lora_at_weight_zero_is_ignored(monkeypatch, tmp_path) -> None:
+    _patch_runtime(monkeypatch)
+    transformer = _ImgInTransformer()
+    invocation = _runtime_invocation(cfg_scale=4.0)
+    invocation.control_lora = _control_lora_field(weight=0.0, latents_name="never-loaded")
+    context = _with_control_lora_record(_runtime_context(tmp_path, transformer))
+    transformer_info = _TransformerInfo(transformer)
+    loads: list[str] = []
+
+    def load(identifier):
+        loads.append(identifier.key)
+        return transformer_info
+
+    context.models.load = load
+
+    invocation._run_diffusion(context)
+
+    assert "control" not in loads
+    assert transformer_info.working_memory.features["lora_count"] == 0
+    assert transformer.reprojected == [False, False] * 2

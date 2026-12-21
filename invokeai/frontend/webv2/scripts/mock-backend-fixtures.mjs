@@ -392,7 +392,7 @@ const createQueueItems = (count) =>
       started_at: status === 'pending' || status === 'waiting' ? null : createdAt,
       status,
       updated_at: createdAt,
-      user_display_name: 'Fixture User',
+      user_username: 'Fixture User',
       user_email: 'fixture@example.test',
       user_id: 'fixture-user',
     };
@@ -567,6 +567,10 @@ const createLocalModels = (count) =>
       source: `fixtures/models/fixture-model-${id}.safetensors`,
       source_type: 'path',
       source_url: null,
+      source_urls:
+        index === 0
+          ? ['https://example.invalid/models/fixture-model', 'https://example.invalid/models/fixture-model-quantized']
+          : [],
       ...(type === 'lora' ? { trigger_phrases: [`fixture-style-${id}`] } : {}),
       ...(type === 'main' ? { trigger_phrases: null } : {}),
       type,
@@ -692,6 +696,25 @@ export const MODEL_SEED_SETS = Object.freeze({
       type: 'control_lora',
     }),
     controlSeed('flux-controlnet-union-pro', 'flux', null),
+  ],
+  // A Krea-2 Turbo main with a depth Control LoRA, Krea-2's only control kind.
+  'control-krea2': [
+    {
+      record: seedModel({
+        base: 'krea-2',
+        format: 'diffusers',
+        key: 'seed-krea2-turbo',
+        name: 'Krea-2 Turbo',
+        trigger_phrases: null,
+        type: 'main',
+        variant: 'krea2_turbo',
+      }),
+    },
+    controlSeed('krea2-depth-control-lora', 'krea-2', 'depth_anything_image_processor', {
+      format: 'lycoris',
+      trigger_phrases: null,
+      type: 'control_lora',
+    }),
   ],
   // Models whose files also serve as another type: single-file MOSS-Image and Z-Image mains with their VAEs, a Text
   // LLM that is also the Qwen3.5 9B encoder, a Qwen3.5 encoder that is also a Text LLM, and a Qwen3 4B causal-LM
@@ -1125,7 +1148,7 @@ export const createLargeWorkflowLibraryFixture = () =>
 const createIntermediates = () => [
   {
     user_id: 'fixture-user',
-    user_display_name: 'Fixture User',
+    user_username: 'Fixture User',
     user_email: 'fixture@example.com',
     project_id: 'fixture-project-001',
     project_name: 'Fixture Project 001',
@@ -1138,7 +1161,7 @@ const createIntermediates = () => [
   },
   {
     user_id: 'fixture-user',
-    user_display_name: 'Fixture User',
+    user_username: 'Fixture User',
     user_email: 'fixture@example.com',
     project_id: 'fixture-project-002',
     project_name: 'Fixture Project 002',
@@ -1151,7 +1174,7 @@ const createIntermediates = () => [
   },
   {
     user_id: 'fixture-user',
-    user_display_name: 'Fixture User',
+    user_username: 'Fixture User',
     user_email: 'fixture@example.com',
     project_id: null,
     project_name: null,

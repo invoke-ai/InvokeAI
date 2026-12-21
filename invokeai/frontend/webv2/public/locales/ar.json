@@ -1,1 +1,261 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "الى الخلف"
+    },
+    "groups": {
+      "models": "موديلات",
+      "settings": "إعدادات",
+      "workflows": "عقد"
+    },
+    "providers": {
+      "models": "موديلات",
+      "workflows": "عقد"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "مفاتيح الأختصار"
+      },
+      "values": {
+        "language": "منتقي اللغة"
+      }
+    }
+  },
+  "common": {
+    "active": "نشط",
+    "searchOptions": "بحث",
+    "delete": "حذف",
+    "managerQueue": {
+      "name": "الاسم"
+    },
+    "name": "الاسم",
+    "seed": "بذرة",
+    "settings": "إعدادات"
+  },
+  "notifications": {
+    "kind": {
+      "info": "معلومات"
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "الاسم"
+    }
+  },
+  "fonts": {
+    "uploadFailed": "فشل التحميل"
+  },
+  "graphPreview": {
+    "cfgScale": "مقياس الإعداد الذاتي للجملة",
+    "model": "نموذج",
+    "seed": "بذرة",
+    "steps": "الخطوات"
+  },
+  "hotkeys": {
+    "categories": {
+      "workflows": "عقد"
+    },
+    "title": "مفاتيح الأختصار"
+  },
+  "hints": {
+    "cfgScale": {
+      "heading": "مقياس الإعداد الذاتي للجملة"
+    },
+    "height": {
+      "heading": "ارتفاع"
+    },
+    "model": {
+      "heading": "نموذج"
+    },
+    "seed": {
+      "heading": "بذرة"
+    },
+    "steps": {
+      "heading": "الخطوات"
+    },
+    "tileSize": {
+      "heading": "حجم البلاطة"
+    },
+    "upscaleScale": {
+      "heading": "مقياس"
+    },
+    "width": {
+      "heading": "عرض"
+    }
+  },
+  "models": {
+    "allModels": "جميع النماذج",
+    "defaultFields": {
+      "cfgScale": "مقياس الإعداد الذاتي للجملة",
+      "height": "ارتفاع",
+      "steps": "الخطوات",
+      "width": "عرض"
+    },
+    "deleteModel": "حذف النموذج",
+    "description": "الوصف",
+    "modelManager": "مدير النموذج",
+    "modelUpdated": "تم تحديث النموذج",
+    "externalModes": {
+      "img2img": "صورة إلى صورة"
+    },
+    "scopeModels": "موديلات",
+    "sort": {
+      "name": "الاسم",
+      "type": "نوع"
+    },
+    "title": "موديلات",
+    "type": "نوع"
+  },
+  "nodes": {
+    "generatorSeed": "بذرة",
+    "sort": {
+      "name": "الاسم"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "غير متصل"
+    },
+    "sections": {
+      "models": "موديلات"
+    }
+  },
+  "settings": {
+    "title": "إعدادات",
+    "language": "منتقي اللغة",
+    "tabs": {
+      "hotkeys": "مفاتيح الأختصار"
+    },
+    "catalog": {
+      "language": {
+        "label": "منتقي اللغة"
+      },
+      "options": {
+        "info": "معلومات"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "إعدادات"
+      }
+    },
+    "generate": {
+      "activeStepsShort": "الخطوات",
+      "compositingOptions": {
+        "infillMethod": "طريقة التعبئة"
+      },
+      "dynamicPrompts": {
+        "wildcardName": "الاسم"
+      },
+      "height": "ارتفاع",
+      "ideogram4Steps": "الخطوات",
+      "dypePresetManual": "يدوي",
+      "model": "نموذج",
+      "systemPrompts": {
+        "name": "الاسم"
+      },
+      "promptTemplates": {
+        "name": "الاسم"
+      },
+      "steps": "الخطوات",
+      "strength": "قوة",
+      "upload": "رفع",
+      "usePrompt": "استخدم المحث",
+      "width": "عرض"
+    },
+    "upscale": {
+      "cfgScale": "مقياس الإعداد الذاتي للجملة",
+      "scale": "مقياس",
+      "seed": "بذرة",
+      "steps": "الخطوات",
+      "tileSize": "حجم البلاطة"
+    },
+    "preview": {
+      "fields": {
+        "cfgScale": "مقياس الإعداد الذاتي للجملة",
+        "model": "نموذج",
+        "seed": "بذرة",
+        "steps": "الخطوات"
+      },
+      "metadataLabels": {
+        "image_size": "حجم الصورة"
+      }
+    },
+    "queue": {
+      "cache": {
+        "models": "موديلات"
+      }
+    },
+    "workflow": {
+      "description": "الوصف",
+      "type": "نوع"
+    },
+    "layers": {
+      "control": {
+        "filterParams": {
+          "scale": "مقياس",
+          "tile_size": "حجم البلاطة"
+        },
+        "model": "نموذج",
+        "rows": {
+          "type": "نوع",
+          "steps": "الخطوات"
+        },
+        "source": {
+          "upload": "رفع"
+        }
+      },
+      "selectObject": {
+        "model": "نموذج"
+      },
+      "regionalGuidance": {
+        "model": "نموذج"
+      },
+      "vector": {
+        "delete": "حذف"
+      }
+    },
+    "gallery": {
+      "deleteConfirmLabel": "حذف",
+      "imageSize": "حجم الصورة",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "model": "نموذج",
+            "seed": "بذرة",
+            "steps": "الخطوات"
+          },
+          "verbs": {
+            "prompts": "استخدم المحث",
+            "seed": "استخدام البذور"
+          }
+        }
+      },
+      "picker": {
+        "upload": "رفع"
+      },
+      "settings": "إعدادات المعرض"
+    },
+    "video": {
+      "mainModel": "نموذج",
+      "seed": "بذرة",
+      "steps": "الخطوات"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "نشط",
+    "delete": "حذف",
+    "title": "عقد",
+    "sortName": "الاسم"
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "حذف"
+    },
+    "list": {
+      "delete": "حذف"
+    }
+  }
+}

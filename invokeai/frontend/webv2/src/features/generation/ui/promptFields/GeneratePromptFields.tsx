@@ -168,9 +168,11 @@ export const GeneratePromptFields = ({
         return;
       }
 
+      // Read after the flush: the negative prompt's draft may hold typing this render has not seen.
+      flushGenerateDrafts();
       commitWithUndo(
         flattenPromptTemplateExpansion({
-          authoredNegativePrompt: promptValues.negativePrompt,
+          authoredNegativePrompt: getPromptValues(ui.settings.readGenerateValues(projectId) ?? {}).negativePrompt,
           selectedPositivePrompt: positivePrompt,
           template: settings.promptTemplate,
         }),
@@ -179,7 +181,7 @@ export const GeneratePromptFields = ({
         true
       );
     },
-    [commitWithUndo, onCommitImmediate, promptValues.negativePrompt, settings.promptTemplate, t]
+    [commitWithUndo, onCommitImmediate, projectId, settings.promptTemplate, t, ui]
   );
 
   const handleDynamicPromptsChange = useCallback(

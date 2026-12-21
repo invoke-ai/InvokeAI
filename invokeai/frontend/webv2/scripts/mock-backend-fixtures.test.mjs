@@ -28,6 +28,39 @@ test('empty and representative fixtures have exact, distinct workloads', () => {
   assert.notDeepEqual(createMockBackendFixture('empty'), createMockBackendFixture('representative'));
 });
 
+test('missingImageFiles makes an image answer 410 for its files while its record stays listed, until reset', async () => {
+  const backend = await startMockBackend(0, { profile: 'representative' });
+
+  try {
+    const name = 'fixture-image-0010.png';
+    const status = async (path, method = 'GET') => (await fetch(`${backend.origin}${path}`, { method })).status;
+    const setMissing = (missingImageFiles) =>
+      fetch(`${backend.origin}/__faults`, {
+        body: JSON.stringify({ missingImageFiles }),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+      });
+
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 200);
+
+    assert.equal((await setMissing([name])).status, 200);
+    assert.equal(await status(`/api/v1/images/i/${name}`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`, 'HEAD'), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 410);
+    assert.equal(await status('/api/v1/images/i/fixture-image-0001.png/full'), 200);
+
+    assert.equal((await setMissing(['unknown.png'])).status, 400);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+
+    await fetch(`${backend.origin}/__reset`, { method: 'POST' });
+    assert.equal(await status(`/api/v1/images/i/${name}/full`, 'HEAD'), 200);
+  } finally {
+    await backend.close();
+  }
+});
+
 test('video fixtures are additive without changing the profile-count contract', () => {
   const empty = createMockBackendFixture('empty');
   const representative = createMockBackendFixture('representative');
@@ -476,6 +509,20 @@ test('video DTO, Details, poster, full media, HEAD, and Range routes use the che
       assert.equal(unsatisfiable.headers.get('content-range'), `bytes */${String(length)}`);
       assert.equal((await unsatisfiable.arrayBuffer()).byteLength, 0);
     }
+  });
+});
+
+test('an upload that states a creation time is stored and returned under it', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const form = new FormData();
+    form.append('file', new Blob(['fixture upload'], { type: 'image/webp' }), 'dated.webp');
+    const response = await fetch(
+      `${backend.origin}/api/v1/images/upload?image_category=general&is_intermediate=false&created_at=2020-05-06T08:00:00.123Z`,
+      { body: form, method: 'POST' }
+    );
+
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).created_at, '2020-05-06T08:00:00.123Z');
   });
 });
 
@@ -987,6 +1034,31 @@ test('the image map serves videos only on request and keeps its two endpoints co
   });
 });
 
+test('image metadata is empty until the test seam seeds it, and a reset clears it', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const name = 'fixture-image-0001.png';
+    const metadata = { model: { key: 'm', name: 'Seeded model' }, steps: 12 };
+    const post = (path, body) =>
+      fetch(`${backend.origin}${path}`, {
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      });
+    const served = (imageName) => getJson(backend, `/api/v1/images/i/${imageName}/metadata`);
+
+    assert.deepEqual(await served(name), {});
+    assert.equal((await post('/__image-metadata', { image_name: 'missing.png', metadata })).status, 404);
+    assert.equal((await post('/__image-metadata', { image_name: name, metadata: [] })).status, 400);
+    assert.equal((await post('/__image-metadata', { image_name: name, metadata })).status, 200);
+
+    assert.deepEqual(await served(name), metadata);
+    assert.deepEqual(await served('fixture-image-0002.png'), {});
+
+    await getJson(backend, '/__reset', { method: 'POST' });
+    assert.deepEqual(await served(name), {});
+  });
+});
+
 test('board_id=all lists unboarded items and those on active readable boards, alike in items, names and location', async () => {
   await withRepresentativeBackend(async (backend) => {
     const query = 'categories=general&is_intermediate=false';
@@ -1025,6 +1097,60 @@ test('board_id=all lists unboarded items and those on active readable boards, al
   });
 });
 
+test('workflow names and search fold case the way the server does, beyond ASCII', async () => {
+  const backend = await startMockBackend(0, { profile: 'empty' });
+
+  try {
+    const create = (name, tags = '') =>
+      getJson(backend, '/api/v1/workflows/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          workflow: {
+            name,
+            author: '',
+            description: '',
+            version: '1.0.0',
+            contact: '',
+            tags,
+            notes: '',
+            exposedFields: [],
+            meta: { version: '3.0.0', category: 'user' },
+            nodes: [],
+            edges: [],
+          },
+        }),
+      });
+    const first = await create('zebra');
+    const second = await create('Åland', 'KITCHEN');
+    const third = await create('Ångström');
+    const fourth = await create('åland');
+    const list = (query) => getJson(backend, `/api/v1/workflows/?categories=user&${query}`);
+
+    // `å` sorts after `z`; `Åland` and `åland` are one name, so their ids order them.
+    const ascending = await list('order_by=name&direction=ASC');
+    const tied = [second.workflow_id, fourth.workflow_id].sort();
+    assert.deepEqual(
+      ascending.items.map((item) => item.workflow_id),
+      [first.workflow_id, ...tied, third.workflow_id]
+    );
+    const descending = await list('order_by=name&direction=DESC');
+    assert.deepEqual(
+      descending.items.map((item) => item.workflow_id),
+      ascending.items.map((item) => item.workflow_id).reverse()
+    );
+    // Search folds both sides, and looks in the tags too.
+    const found = await list('query=%C3%85LAND');
+    assert.deepEqual(found.items.map((item) => item.workflow_id).sort(), tied);
+    assert.deepEqual(
+      (await list('query=kitchen')).items.map((item) => item.workflow_id),
+      [second.workflow_id]
+    );
+  } finally {
+    await backend.close();
+  }
+});
+
 test('image PATCH adopts an intermediate as hidden durable Canvas pixels on every read', async () => {
   await withRepresentativeBackend(async (backend) => {
     const form = new FormData();
@@ -1058,4 +1184,62 @@ test('image PATCH adopts an intermediate as hidden durable Canvas pixels on ever
     });
     assert.equal(missing.status, 404);
   });
+});
+
+test('active IDs retain required waiting roots only for origin-scoped reads', async () => {
+  const backend = await startMockBackend(0, { profile: 'empty' });
+  try {
+    const readJson = async (path, init) => {
+      const response = await fetch(`${backend.origin}${path}`, init);
+      assert.equal(response.ok, true, `${path} returned ${response.status}`);
+      return response.json();
+    };
+    const originPrefix = 'webv2:p:project-a:q:';
+    const route = '/api/v1/queue/default/active_ids';
+    const scopedRoute = `${route}?origin_prefix=${encodeURIComponent(originPrefix)}`;
+    assert.deepEqual(await readJson(route), { executing_root_item_ids: null, item_ids: [], total_count: 0 });
+    assert.deepEqual(await readJson(scopedRoute), { executing_root_item_ids: [], item_ids: [], total_count: 0 });
+
+    for (const requiredCount of [1, 55]) {
+      await readJson('/__reset', { method: 'POST' });
+      const parents = Array.from({ length: 60 }, (_, index) => index + 1);
+      const roots = parents.slice(0, requiredCount);
+      const children = roots.map((id) => id + 60);
+      await readJson('/__queue_items', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          items: [
+            ...parents.map((id) => ({ item_id: id, origin: `${originPrefix}run`, status: 'waiting' })),
+            ...roots.map((id) => ({
+              item_id: id + 60,
+              origin: `${originPrefix}run`,
+              parent_item_id: id,
+              root_item_id: id,
+              status: 'in_progress',
+            })),
+            { item_id: 200, origin: `${originPrefix}run`, status: 'pending' },
+          ],
+        }),
+      });
+      const ordinary = parents
+        .slice(requiredCount)
+        .reverse()
+        .slice(0, Math.max(0, 50 - requiredCount));
+      const scopedIds = [...[...children].reverse(), ...[...roots, ...ordinary].sort((a, b) => b - a)];
+      const unscopedIds = [...[...children].reverse(), ...parents.slice(-50).reverse()];
+      assert.deepEqual(await readJson(scopedRoute), {
+        executing_root_item_ids: roots,
+        item_ids: scopedIds,
+        total_count: scopedIds.length,
+      });
+      assert.deepEqual(await readJson(route), {
+        executing_root_item_ids: null,
+        item_ids: unscopedIds,
+        total_count: unscopedIds.length,
+      });
+    }
+  } finally {
+    await backend.close();
+  }
 });

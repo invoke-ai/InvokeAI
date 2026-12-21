@@ -18,6 +18,7 @@ import safetensors.torch
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Wan_Config, MainModelDefaultSettings
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
@@ -27,9 +28,10 @@ from invokeai.backend.model_manager.load.model_loaders.wan import (
     WanCheckpointModel,
     _build_wan_transformer_config,
 )
-from invokeai.backend.model_manager.taxonomy import SubModelType, WanVariantType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType, WanVariantType
 from invokeai.backend.quantization.fp8_scaled import is_scale_metadata_key, set_full_precision_hints_respected
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined, logged_info
 from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     mxfp8_tensors,
@@ -103,7 +105,8 @@ def _recording_model() -> tuple[MagicMock, dict[str, torch.Tensor]]:
 
 def _make_loader() -> WanCheckpointModel:
     loader = object.__new__(WanCheckpointModel)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
+    loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     return loader
 
@@ -113,10 +116,14 @@ def _load(
     variant: WanVariantType = WanVariantType.T2V_A14B,
     loader: WanCheckpointModel | None = None,
     dtype: torch.dtype = torch.bfloat16,
+    config=None,
 ):
-    config = MagicMock()
-    config.path = str(path)
-    config.variant = variant
+    if config is None:
+        config = MagicMock()
+        config.path = str(path)
+        config.variant = variant
+        config.base, config.type, config.format = BaseModelType.Wan, ModelType.Main, ModelFormat.Checkpoint
+        config.default_settings.fp8_storage = getattr(loader, "_test_fp8_storage", False)
 
     with (
         patch("invokeai.backend.model_manager.load.model_loaders.wan.TorchDevice.choose_torch_device"),
@@ -435,7 +442,7 @@ class TestHeaderFirstRead:
                 yield Handle(handle)
 
         loader = loader or _make_loader()
-        loader._ram_cache.make_room.side_effect = lambda size: events.append(("reserve", size))
+        loader._ram_cache.make_room.side_effect = lambda size, **_kwargs: events.append(("reserve", size))
         dtype = torch.float32 if "int8" in path.name else torch.bfloat16
         with patch.object(safetensors, "safe_open", safe_open), patch.object(safetensors.torch, "safe_open", safe_open):
             model = _load(path, loader=loader, dtype=dtype)
@@ -481,6 +488,29 @@ class TestHeaderFirstRead:
         assert [event for event in events if event[0] == "reserve"] == [("reserve", bf16_size)]
         assert all(t.dtype == torch.bfloat16 for t in model.state_dict().values())
 
+    @pytest.mark.parametrize("enough_room", [False, True])
+    def test_final_raw_fp8_cast_needs_room_for_its_source(self, tmp_path: Path, enough_room: bool) -> None:
+        reference = _tiny_model().to(torch.bfloat16)
+        sd = reference.state_dict()
+        # Safetensors writes this single FP8 tensor after all the BF16 tensors; the destination and its source
+        # must fit together even though the finished model occupies only the BF16 bytes.
+        key = "proj_out.weight"
+        sd[key] = sd[key].to(torch.float8_e4m3fn)
+        path = tmp_path / "wan22-raw-fp8.safetensors"
+        save_file(sd, path)
+        held_bytes = sum(t.numel() * torch.bfloat16.itemsize for t in sd.values())
+        headroom = held_bytes + sd[key].nbytes - (0 if enough_room else 1)
+        loader = _make_loader()
+        loader._ram_cache.make_room.side_effect = lambda _size, *, host_bytes_needed: SimpleNamespace(
+            ram_headroom_satisfied=host_bytes_needed <= headroom
+        )
+        if enough_room:
+            model = _load(path, loader=loader)
+            torch.testing.assert_close(model.proj_out.weight, sd[key].to(torch.bfloat16))
+        else:
+            with pytest.raises(MemoryError, match="Insufficient host memory"):
+                _load(path, loader=loader)
+
     def test_each_tensor_is_cast_before_the_next_is_read(self, tmp_path: Path) -> None:
         """The peak stays the finished state dict plus the tensor in flight, never the whole fp16 source."""
         _, path = self._all_in_one(tmp_path)
@@ -491,7 +521,7 @@ class TestHeaderFirstRead:
         assert not set().union(*alive_at_read)
 
     def test_scaled_fp8_room_is_the_folded_size_and_its_metadata_is_never_read(self, tmp_path: Path) -> None:
-        reference = _tiny_model()
+        reference = _tiny_model().to(torch.bfloat16)
         sd = {k: v.clone() for k, v in reference.state_dict().items()}
         target = "blocks.0.attn1.to_q.weight"
         sd[target] = torch.full_like(sd[target], 0.5).to(torch.float8_e4m3fn)
@@ -501,11 +531,17 @@ class TestHeaderFirstRead:
         path = tmp_path / "Wan2.2-A14B-HighNoise-fp8_scaled.safetensors"
         save_file(sd, path)
 
-        model, events, alive_at_read = self._load_recording(path)
+        loader = _make_loader()
+        model, events, alive_at_read = self._load_recording(path, loader=loader)
 
         # The folded size, plus the one fold in flight: the weight's float32 copy and product, and its float32 scale.
         in_flight = 2 * 128 * 128 * torch.float32.itemsize + 128 * torch.float32.itemsize
-        assert events[0] == ("reserve", sum(v.numel() for v in reference.state_dict().values()) * 2 + in_flight)
+        planned_bytes = sum(v.numel() * torch.bfloat16.itemsize for v in reference.state_dict().values())
+        assert events[0] == ("reserve", planned_bytes + in_flight)
+        # The pread FP8 codes are still live during the last fold, alongside the result and scratch.
+        assert loader._ram_cache.make_room.call_args.kwargs["host_bytes_needed"] == (
+            planned_bytes + sd[target].nbytes + in_flight
+        )
         read = {key for kind, key in events if kind == "read"}
         assert read == set(reference.state_dict()) | {"blocks.0.attn1.to_q.scale_weight"}
         # Only the fp8 weight is still alive while its scale is read; it is folded right after.
@@ -770,30 +806,42 @@ class TestInt8Convrot:
                 expected += tensor.numel() * 1 + tensor.shape[0] * torch.float32.itemsize
             else:
                 expected += tensor.numel() * torch.bfloat16.itemsize
-        loader._ram_cache.make_room.assert_called_once_with(expected)
+        loader._ram_cache.make_room.assert_called_once()
+        assert loader._ram_cache.make_room.call_args.args == (expected,)
 
-    def test_fp8_storage_leaves_the_int8_buffers_alone(self, tmp_path: Path) -> None:
-        """The loader ends in the FP8 Storage pass for every path. It walks parameters and an ``Int8ConvrotLinear``
-        holds buffers, so the codes and their fp32 scales must come out untouched while the dense remainder is
-        cast."""
+    def test_fp8_storage_leaves_an_int8_build_as_loaded(self, tmp_path: Path) -> None:
+        """The loader ends in the FP8 Storage pass for every path. An int8 build is declined whole: the codes and
+        their fp32 scales stay, and so does a block Linear the checkpoint left dense -- every tensor equals the load
+        without FP8 Storage."""
         dense_layer = BLOCK_LAYERS[-1]
         quantized = BLOCK_LAYERS[:-1]
         _, sd = _int8_checkpoint(quantized)
         path = _write(tmp_path, sd)
-        loader = _make_loader()
-        loader._should_use_fp8 = lambda *_args: True
-        loader._torch_dtype = torch.bfloat16
-        loader._logger = MagicMock()
 
-        model = _load(path, loader=loader)
+        def load(fp8_storage: bool):
+            config = Main_Checkpoint_Wan_Config.model_construct(
+                path=str(path),
+                name="wan_int8",
+                variant=WanVariantType.T2V_A14B,
+                default_settings=MainModelDefaultSettings(fp8_storage=fp8_storage),
+            )
+            loader = _make_loader()
+            loader._torch_dtype = torch.bfloat16
+            loader._torch_device = torch.device("cpu")
+            loader._logger = MagicMock()
+            with patch.object(load_default, "_device_supports_fp8_storage", return_value=True):
+                return _load(path, loader=loader, config=config), loader
+
+        plain, _ = load(False)
+        model, loader = load(True)
 
         for name in quantized:
             layer = model.get_submodule(name)
             assert isinstance(layer, Int8ConvrotLinear), name
             assert layer.weight.dtype is torch.int8, name
             assert layer.weight_scale.dtype is torch.float32, name
-        # The pass really ran: a block Linear the checkpoint left dense is now stored as fp8.
-        assert model.get_submodule(dense_layer).weight.dtype is torch.float8_e4m3fn
+        assert model.get_submodule(dense_layer).weight.dtype is torch.bfloat16
+        assert_fp8_storage_declined(model, plain, logged_info(loader._logger), "wan_int8")
 
     def test_an_int8_weight_without_a_marker_is_refused(self, tmp_path: Path) -> None:
         """Cast as raw codes it would be a model of small integers that loads without complaint."""
@@ -903,8 +951,9 @@ def _mxfp8_checkpoint(layers: list[str]) -> tuple[torch.nn.Module, dict[str, tor
 def _storage_loader(monkeypatch: pytest.MonkeyPatch, *, storage: bool, fp8_matmul: bool = False) -> WanCheckpointModel:
     """A loader whose settings are as given and whose FP8 Storage cast is the real one."""
     loader = _make_loader()
-    loader._should_use_fp8 = lambda *_args: storage
+    loader._test_fp8_storage = storage
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: fp8_matmul)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: storage)
     return loader
 
 
@@ -1132,7 +1181,8 @@ class TestScaledFp8:
                 expected += tensor.numel() * 1 + torch.float32.itemsize
             else:
                 expected += tensor.numel() * torch.float32.itemsize
-        loader._ram_cache.make_room.assert_called_once_with(expected)
+        loader._ram_cache.make_room.assert_called_once()
+        assert loader._ram_cache.make_room.call_args.args == (expected,)
 
     def test_kept_layers_are_read_after_the_one_reservation_and_stay_as_stored(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1275,4 +1325,5 @@ class TestScaledFp8:
         grid = 128 * (128 // MX_BLOCK) * torch.float32.itemsize
         rows = 128 if slab_rows is None else slab_rows
         fold = 3 * rows * 128 * torch.float32.itemsize + (0 if slab_rows is None else rows * torch.int64.itemsize)
-        loader._ram_cache.make_room.assert_called_once_with(held + grid + fold)
+        loader._ram_cache.make_room.assert_called_once()
+        assert loader._ram_cache.make_room.call_args.args == (held + grid + fold,)

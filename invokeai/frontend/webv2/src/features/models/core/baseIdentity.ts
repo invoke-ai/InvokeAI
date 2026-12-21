@@ -21,6 +21,7 @@ export type ModelBaseColorPalette =
   | 'lime'
   | 'mint'
   | 'orange'
+  | 'peach'
   | 'periwinkle'
   | 'pink'
   | 'purple'
@@ -137,6 +138,11 @@ export const MODEL_BASES = {
     label: 'MOSS-Image',
     colorPalette: 'lime',
   },
+  'minimax-h3-image': {
+    base: 'minimax-h3-image',
+    label: 'MiniMax-H3-Image',
+    colorPalette: 'peach',
+  },
   wan: {
     base: 'wan',
     label: 'Wan 2.2',
@@ -199,3 +205,7 @@ export const isConvertibleToDiffusers = (model: Pick<ModelConfig, 'base' | 'form
   model.format === 'checkpoint' &&
   model.type === 'main' &&
   Boolean(getModelBaseInfo(model.base).supportsDiffusersConversion);
+
+/** FLUX.1 Fill edits an image under a mask: it needs fill conditioning, so it cannot text-to-image, upscale or take a Control LoRA. */
+export const isFluxFillModel = (model: { base: string; variant?: unknown }): boolean =>
+  model.base === 'flux' && model.variant === 'dev_fill';

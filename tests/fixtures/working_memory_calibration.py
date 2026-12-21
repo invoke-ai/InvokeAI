@@ -27,7 +27,7 @@ from invokeai.backend.working_memory.probe import MeasuredWindow, Reason
 
 GPU = torch.device("cuda:0")
 GPU_CLASS = DeviceClass(vendor="nvidia", name="Test GPU 24GB", total_mib=24564, backend="cuda", arch="sm_89")
-GPU_VAE_DTYPES = VaeDtypes(standalone_flux="bf16", z_image_pipeline="bf16", sdnq_quantized_vae=lambda config: False)
+GPU_VAE_DTYPES = VaeDtypes(standalone_flux="bf16", z_image_pipeline="bf16")
 OTHER_CLASS = DeviceClass(vendor="amd", name="Test GPU 16GB", total_mib=16304, backend="hip", arch="gfx1200")
 
 
@@ -62,11 +62,13 @@ def calibration_service(
     untiled_decode_reservation: Optional[Callable[[str, int, int, str, torch.device], int]] = None,
     device_memory: Optional[Callable[[torch.device], DeviceMemory]] | Literal["whole card"] = "whole card",
     vae_dtypes: VaeDtypes = GPU_VAE_DTYPES,
+    is_model_missing: Callable[[Any, Path], bool] = lambda model, models_path: False,
 ) -> WorkingMemoryCalibrationService:
     """A service storing under `root`; not started (call `start(invoker)`, and `stop(invoker)` once it registered
     the user-fit provider estimates ask). What the cache can give a calibration's lock defaults to the whole card, with
     nothing outside torch; None asks the model cache of the invoker's model manager, as the service does. The VAE
-    dtypes default to those of a GPU with bf16 under `precision: auto`."""
+    dtypes default to those of a GPU with bf16 under `precision: auto`. Models are present unless `is_model_missing` says
+    otherwise: the fakes carry no files."""
     extra = {} if untiled_decode_reservation is None else {"untiled_decode_reservation": untiled_decode_reservation}
     return WorkingMemoryCalibrationService(
         CalibrationStore(root / "working_memory"),
@@ -76,7 +78,8 @@ def calibration_service(
         device_memory=(lambda device: DeviceMemory(device_class.total_mib * 2**20, 0))
         if device_memory == "whole card"
         else device_memory,
-        vae_dtypes=lambda device, models_path: vae_dtypes,
+        vae_dtypes=lambda device: vae_dtypes,
+        is_model_missing=is_model_missing,
         **extra,
     )
 

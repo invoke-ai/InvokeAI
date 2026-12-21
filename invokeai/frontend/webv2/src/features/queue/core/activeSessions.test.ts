@@ -197,27 +197,33 @@ describe('Auto-switch policy', () => {
     },
   ])('under each mode, $situation', ({ expected, lives, pinHeld, pinned }) => {
     for (const mode of modes) {
-      expect(getAutoSwitchFollowedLive(mode, lives, pinned)?.id ?? null).toBe(mode === 'progress' ? expected : null);
+      expect(getAutoSwitchFollowedLive(mode, false, lives, pinned)?.id ?? null).toBe(
+        mode === 'progress' ? expected : null
+      );
+      expect(getAutoSwitchFollowedLive(mode, true, lives, pinned)).toBeNull();
     }
     expect(isAutoSwitchPinHeld(lives, pinned)).toBe(pinHeld);
   });
 
   it.each([
-    { hasSelectedResult: true, mode: 'off', selects: false },
-    { hasSelectedResult: false, mode: 'off', selects: true },
-    { hasSelectedResult: true, mode: 'latest', selects: true },
-    { hasSelectedResult: false, mode: 'latest', selects: true },
-    { hasSelectedResult: true, mode: 'progress', selects: true },
-    { hasSelectedResult: false, mode: 'progress', selects: true },
+    { hasSelectedResult: true, held: false, mode: 'off', selects: false },
+    { hasSelectedResult: false, held: false, mode: 'off', selects: true },
+    { hasSelectedResult: true, held: false, mode: 'latest', selects: true },
+    { hasSelectedResult: true, held: true, mode: 'latest', selects: false },
+    { hasSelectedResult: false, held: true, mode: 'latest', selects: true },
+    { hasSelectedResult: true, held: false, mode: 'progress', selects: true },
+    { hasSelectedResult: true, held: true, mode: 'progress', selects: false },
   ] as const)(
-    'a landed result under $mode, with a result selected: $hasSelectedResult, is selected: $selects',
-    ({ hasSelectedResult, mode, selects }) => {
-      expect(selectsLandedResult(mode, hasSelectedResult)).toBe(selects);
+    'a landed result under $mode (held: $held), with a result selected: $hasSelectedResult, is selected: $selects',
+    ({ hasSelectedResult, held, mode, selects }) => {
+      expect(selectsLandedResult(mode, held, hasSelectedResult)).toBe(selects);
     }
   );
 
-  it('picking a result pauses Auto-switch, and picking a generating slot follows and pins it, from any mode', () => {
-    expect(pickAutoSwitch({ kind: 'result' })).toEqual({ mode: 'off', pinnedId: null });
-    expect(pickAutoSwitch({ id: 'b', kind: 'live' })).toEqual({ mode: 'progress', pinnedId: 'b' });
+  it('picking a result holds without changing the mode; picking a generating slot follows and pins it', () => {
+    expect(pickAutoSwitch('latest', { kind: 'result' })).toEqual({ held: true, mode: 'latest', pinnedId: null });
+    expect(pickAutoSwitch('progress', { kind: 'result' })).toEqual({ held: true, mode: 'progress', pinnedId: null });
+    expect(pickAutoSwitch('off', { kind: 'result' })).toEqual({ held: false, mode: 'off', pinnedId: null });
+    expect(pickAutoSwitch('off', { id: 'b', kind: 'live' })).toEqual({ held: false, mode: 'progress', pinnedId: 'b' });
   });
 });

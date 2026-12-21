@@ -173,7 +173,7 @@ const layoutComponent = (
     pushTo(parents, edge.targetNodeId, edge.sourceNodeId);
   }
 
-  const positions: Record<string, { x: number; y: number }> = {};
+  const positions = Object.create(null) as Record<string, { x: number; y: number }>;
   const rowOf = new Map<string, number>();
   let x = 0;
   let height = 0;
@@ -230,7 +230,7 @@ export const getSizedLayeredPositions = (
   const perRow = Math.ceil(Math.sqrt(components.length));
   const meanWidth = components.reduce((sum, component) => sum + component.width, 0) / components.length;
   const rowBudget = Math.max(...components.map((component) => component.width), perRow * (meanWidth + gap) - gap);
-  const positions: Record<string, { x: number; y: number }> = {};
+  const positions = Object.create(null) as Record<string, { x: number; y: number }>;
   let x = 0;
   let y = 0;
   let rowHeight = 0;

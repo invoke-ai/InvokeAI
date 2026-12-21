@@ -82,6 +82,7 @@ gemini_flash_image = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img"],
         supports_seed=True,
         supports_reference_images=True,
@@ -123,6 +124,7 @@ gemini_pro_image_preview = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img"],
         supports_seed=True,
         supports_reference_images=True,
@@ -144,6 +146,7 @@ gemini_3_1_flash_image_preview = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img"],
         supports_seed=True,
         supports_reference_images=True,
@@ -596,6 +599,40 @@ atlascloud_nano_banana_2 = StarterModel(
     panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
 )
 
+MINIMAX_MAX_INPUT_IMAGES = 16
+
+
+minimax_api_h3_image = StarterModel(
+    name="MiniMax H3-Image",
+    base=BaseModelType.External,
+    source="external://minimax/MiniMax-H3-Image",
+    description="MiniMax H3-Image text-to-image generation and reference-guided editing. "
+    "Requires a configured MiniMax API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        modes=["txt2img", "img2img"],
+        supports_negative_prompt=False,
+        supports_reference_images=True,
+        max_reference_images=MINIMAX_MAX_INPUT_IMAGES,
+        max_images_per_request=10,
+        # Match the shared Invoke dimension limit used by Generate and Canvas.
+        max_image_size=ExternalImageSize(width=4096, height=4096),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}]),
+)
+
+minimax_api_h3_image_highspeed = minimax_api_h3_image.model_copy(
+    deep=True,
+    update={
+        "name": "MiniMax H3-Image Highspeed",
+        "source": "external://minimax/MiniMax-H3-Image-Highspeed",
+        "description": "Highspeed variant of MiniMax H3-Image for text-to-image generation and reference-guided "
+        "editing. Requires a configured MiniMax API key and may incur provider usage costs.",
+    },
+)
+
 openai_gpt_image_2 = StarterModel(
     name="GPT Image 2",
     base=BaseModelType.External,
@@ -604,6 +641,7 @@ openai_gpt_image_2 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_images_per_request=10,
@@ -622,6 +660,7 @@ openai_gpt_image_1_5 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_images_per_request=10,
@@ -640,6 +679,7 @@ openai_gpt_image_1 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_images_per_request=10,
@@ -658,6 +698,7 @@ openai_gpt_image_1_mini = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_images_per_request=10,
@@ -676,6 +717,7 @@ openai_dall_e_3 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img"],
         max_images_per_request=1,
         allowed_aspect_ratios=["1:1", "7:4", "4:7"],
@@ -723,6 +765,7 @@ seedream_5_0 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_reference_images=14,
@@ -742,6 +785,7 @@ seedream_5_0_lite = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_reference_images=14,
@@ -761,6 +805,7 @@ seedream_4_5 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_reference_images=14,
@@ -780,6 +825,7 @@ seedream_4_0 = StarterModel(
     type=ModelType.ExternalImageGenerator,
     format=ModelFormat.ExternalApi,
     capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
         modes=["txt2img", "img2img"],
         supports_reference_images=True,
         max_reference_images=14,

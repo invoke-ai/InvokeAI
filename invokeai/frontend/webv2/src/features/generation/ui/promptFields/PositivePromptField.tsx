@@ -170,18 +170,14 @@ export const PositivePromptField = ({
     selectedModel,
   });
 
-  const insertTrigger = useCallback(
-    (trigger: string) => {
-      insertPromptText({
-        onChange: commitPromptChange,
-        textarea: textareaRef.current,
-        text: trigger,
-        value: draftValue,
-      });
+  // Inserts read the draft as of the latest edit, so the actions row holds its memo between keystrokes.
+  const insertTextAtCaret = useCallback(
+    (text: string) => {
+      insertPromptText({ onChange: commitPromptChange, textarea: textareaRef.current, text, value: readDraftValue() });
     },
-    [commitPromptChange, draftValue]
+    [commitPromptChange, readDraftValue]
   );
-  const triggerPicker = usePromptTriggerPicker({ insert: insertTrigger });
+  const triggerPicker = usePromptTriggerPicker({ insert: insertTextAtCaret });
 
   const handlePromptKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -213,13 +209,6 @@ export const PositivePromptField = ({
     [focusOwner]
   );
 
-  const insertTextAtCaret = useCallback(
-    (text: string) => {
-      insertPromptText({ onChange: commitPromptChange, textarea: textareaRef.current, text, value: draftValue });
-    },
-    [commitPromptChange, draftValue]
-  );
-
   // Merge against the live draft so expansion counts do not lag behind debounce.
   const effectivePositivePrompt = useMemo(
     () => getEffectivePositivePrompt(draftValue, promptTemplate),
@@ -234,6 +223,10 @@ export const PositivePromptField = ({
     },
     [flushDraftValue, onFlattenPromptTemplate, writePrompt]
   );
+  const mergePromptTemplate = useCallback(
+    () => flattenPromptTemplate(getEffectivePositivePrompt(readDraftValue(), promptTemplate)),
+    [flattenPromptTemplate, promptTemplate, readDraftValue]
+  );
   const expansion = useDynamicPrompts(effectivePositivePrompt, dynamicPrompts);
 
   const templateState = useMemo(
@@ -242,12 +235,14 @@ export const PositivePromptField = ({
       isViewMode: isViewingMerged,
       onApply: onApplyPromptTemplate,
       onFlatten: flattenPromptTemplate,
+      onMerge: mergePromptTemplate,
       onViewModeChange: onTemplateViewModeChange,
       takesPendingDraft: takesPendingTemplateDraft,
     }),
     [
       flattenPromptTemplate,
       isViewingMerged,
+      mergePromptTemplate,
       onApplyPromptTemplate,
       onTemplateViewModeChange,
       promptTemplate,
@@ -255,6 +250,8 @@ export const PositivePromptField = ({
     ]
   );
 
+  const hasPositivePrompt = draftValue.trim() !== '';
+  const { isOpen: isTriggerPickerOpen, open: openTriggerPicker } = triggerPicker;
   const labelEnd = useMemo(
     () => (
       <PositivePromptActions
@@ -264,30 +261,32 @@ export const PositivePromptField = ({
         dynamicPrompts={dynamicPrompts}
         expandPromptSuggestion={expandPromptSuggestion}
         expansion={expansion}
-        isPromptTriggerPickerOpen={triggerPicker.isOpen}
+        hasPositivePrompt={hasPositivePrompt}
+        isPromptTriggerPickerOpen={isTriggerPickerOpen}
         showSyntaxHighlighting={showSyntaxHighlighting}
         onInsertText={insertTextAtCaret}
         loras={loras}
-        positivePrompt={draftValue}
         promptEditor={promptEditor}
         template={templateState}
         projectId={projectId}
         savedPromptModels={savedPromptModels}
         selectedModel={selectedModel}
-        onOpenPromptTriggerPicker={triggerPicker.open}
+        onOpenPromptTriggerPicker={openTriggerPicker}
         onUsePrompt={handleUsePrompt}
       />
     ),
     [
       batchCount,
-      draftValue,
       dynamicPrompts,
       expandPromptSuggestion,
       expansion,
       handleUsePrompt,
+      hasPositivePrompt,
       droppedImage,
       insertTextAtCaret,
+      isTriggerPickerOpen,
       loras,
+      openTriggerPicker,
       projectId,
       promptEditor,
       readsAttentionSyntax,
@@ -295,7 +294,6 @@ export const PositivePromptField = ({
       selectedModel,
       showSyntaxHighlighting,
       templateState,
-      triggerPicker,
     ]
   );
 
@@ -315,7 +313,6 @@ export const PositivePromptField = ({
     [draftValue, isViewingMerged, promptTemplate]
   );
 
-  /** Clicking the merged text is the way back to editing, as it is in legacy. */
   const exitViewMode = useCallback(() => onTemplateViewModeChange?.(false), [onTemplateViewModeChange]);
 
   return (
@@ -339,7 +336,8 @@ export const PositivePromptField = ({
           value={isViewingMerged ? effectivePositivePrompt : draftValue}
           onBlur={autocomplete.close}
           onChange={handlePromptChange}
-          onClick={isViewingMerged ? exitViewMode : handlePromptClick}
+          onClick={handlePromptClick}
+          onExitMergedView={exitViewMode}
           onKeyDown={handlePromptKeyDown}
           onResizeEnd={onResizeEnd}
         />

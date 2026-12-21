@@ -35,6 +35,7 @@ import {
 } from '@features/video';
 import { SEED_MAX } from '@platform/core/seed';
 
+import { withRemixSeedMode } from './imageRecall';
 import {
   mergeOpposingWanLoraTargets,
   readMetadataLoraTarget,
@@ -65,6 +66,7 @@ const VIDEO_GENERATION_MODE_IDS: ReadonlySet<string> = new Set([
   'minimax_h3_flf2v',
   'minimax_h3_extend_video',
   'minimax_h3_ref2v',
+  'minimax_h3_ref2v_frames',
   'ltx2_t2v',
   'ltx2_i2v',
   'ltx2_a2v',
@@ -448,23 +450,25 @@ export const getVideoSizeRecalls = (
   return recalls;
 };
 
-/** The one target resolution at which `media` size the canvas to exactly `width` x `height`; null when none or several do. */
+/** Resolve equivalent canvas presets without changing the recorded size; retain the current choice when it fits. */
 const getMediaSizedResolution = (
   model: MainModelConfig,
   media: Pick<
     VideoWidgetValues,
-    'aspectRatioId' | 'conditioningClip' | 'firstFrameImage' | 'lastFrameImage' | 'sourceVideo'
+    'aspectRatioId' | 'conditioningClip' | 'firstFrameImage' | 'lastFrameImage' | 'sourceVideo' | 'targetResolution'
   >,
   width: number,
   height: number
 ): Pick<VideoSizePreset, 'targetResolution'> | null => {
-  const [match, ...others] = getVideoTargetResolutionOptions(model).filter((option) => {
+  const matches = getVideoTargetResolutionOptions(model).filter((option) => {
     const canvas = getVideoDimensions(model, { ...media, targetResolution: option.id });
 
     return canvas?.width === width && canvas.height === height;
   });
 
-  return match && others.length === 0 ? { targetResolution: match.id } : null;
+  const match = matches.find((option) => option.id === media.targetResolution) ?? matches[0];
+
+  return match ? { targetResolution: match.id } : null;
 };
 
 const isCanvasFromRecordedMedia = ({ conditioningClip, media }: VideoRecallRecord): boolean =>
@@ -607,8 +611,11 @@ export const getVideoRecallMediaNames = (record: VideoRecallRecord): VideoRecall
       mediaNames.lastFrameName = media.lastFrameName;
     }
   } else if (references.length > 0) {
-    // References replace frame slots, but a recorded source video rides ALONGSIDE: reference-extend appends to it.
+    // Frames are recorded only by a combined references-and-frames run; a recorded source video rides ALONGSIDE:
+    // reference-extend appends to it.
     mediaNames.references = [...references];
+    mediaNames.firstFrameName = media.firstFrameName;
+    mediaNames.lastFrameName = media.lastFrameName;
     if (media.sourceVideoName) {
       mediaNames.sourceVideoName = media.sourceVideoName;
       mediaNames.sourceVideoTrim = record.sourceVideoTrim;
@@ -680,6 +687,8 @@ export const buildVideoRecallSettings = ({
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
     }
+  } else if (kind === 'remix') {
+    values = withRemixSeedMode(values);
   }
 
   if (kind === 'seed') {
@@ -726,7 +735,7 @@ export const buildVideoRecallSettings = ({
     recalledModel &&
     recordedMode?.startsWith('minimax_h3_')
   ) {
-    const task = recordedMode === 'minimax_h3_ref2v' ? 'ref2va' : 'fl2va';
+    const task = recordedMode === 'minimax_h3_ref2v' || recordedMode === 'minimax_h3_ref2v_frames' ? 'ref2va' : 'fl2va';
     const h3TaskOverride = task !== getEffectiveVideoModel(recalledModel, {}).variant ? task : undefined;
     values = { ...values, model: recalledModel, h3TaskOverride };
   }

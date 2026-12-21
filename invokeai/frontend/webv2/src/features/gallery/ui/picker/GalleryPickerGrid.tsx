@@ -1,13 +1,14 @@
 import type { SystemStyleObject } from '@chakra-ui/react';
 import type { GalleryItem, GalleryItemKey } from '@features/gallery/core/items';
 import type { GallerySparsePageState } from '@features/gallery/ui/useGalleryData';
-import type { CSSProperties, MouseEvent } from 'react';
+import type { ComponentProps, CSSProperties, MouseEvent } from 'react';
 
 import { Box, Icon, Skeleton, Stack, Text } from '@chakra-ui/react';
 import { toGalleryItemKey } from '@features/gallery/core/items';
 import { GALLERY_PAGE_SIZE } from '@features/gallery/data/queries';
 import { getGalleryColumnCountForCell } from '@features/gallery/ui/galleryGridLayout';
 import { GalleryTileFrame, GalleryTileMedia } from '@features/gallery/ui/GalleryTileFrame';
+import { useGalleryItemContextMenu } from '@features/gallery/ui/GalleryUiContext';
 import { Button } from '@platform/ui/Button';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { CheckIcon } from 'lucide-react';
@@ -53,20 +54,45 @@ const getTileCss = (state: GalleryPickerTileState, isActive: boolean): SystemSty
 
 export const galleryPickerOptionId = (idBase: string, index: number): string => `${idBase}-slot-${index}`;
 
+const VIEWPORT_PROPS: ComponentProps<typeof Scrollable>['viewportProps'] & { 'data-gallery-picker-viewport': '' } = {
+  'data-gallery-picker-viewport': '',
+};
+
+/** The option's tile while its bottom edge, where a menu anchors, is in view; overscan keeps hidden rows mounted. */
+export const getShownGalleryPickerOption = (idBase: string, index: number): HTMLElement | null => {
+  const tile = document.getElementById(galleryPickerOptionId(idBase, index));
+  const viewport = tile?.closest('[data-gallery-picker-viewport]')?.getBoundingClientRect();
+
+  if (!tile || !viewport) {
+    return null;
+  }
+
+  const rect = tile.getBoundingClientRect();
+
+  return rect.bottom > viewport.top && rect.bottom <= viewport.bottom ? tile : null;
+};
+
+const getRowStyle = (columnCount: number, heightPx: number, offsetPx: number): CSSProperties => ({
+  gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+  height: heightPx,
+  transform: `translateY(${offsetPx}px)`,
+});
+
 const GalleryPickerTile = memo(function GalleryPickerTile({
-  activeIndex,
   currentKey,
   idBase,
   index,
+  isActive,
   isMultiple,
   item,
   state,
   total,
 }: {
-  activeIndex: number;
   currentKey: GalleryItemKey | null;
   idBase: string;
   index: number;
+  /** A boolean, not the active index, so moving the active option re-renders only the two tiles it changes. */
+  isActive: boolean;
   isMultiple: boolean;
   item: GalleryItem;
   state: GalleryPickerTileState;
@@ -74,7 +100,8 @@ const GalleryPickerTile = memo(function GalleryPickerTile({
 }) {
   const { t } = useTranslation();
   const key = toGalleryItemKey(item);
-  const css = useMemo(() => getTileCss(state, index === activeIndex), [activeIndex, index, state]);
+  const css = useMemo(() => getTileCss(state, isActive), [isActive, state]);
+  const onContextMenu = useGalleryItemContextMenu(item);
   const unsupportedLabel =
     state === 'unsupported'
       ? t(item.kind === 'video' ? 'widgets.gallery.picker.unsupportedVideo' : 'widgets.gallery.picker.unsupportedImage')
@@ -85,7 +112,7 @@ const GalleryPickerTile = memo(function GalleryPickerTile({
       aria-disabled={state === 'pickable' ? undefined : true}
       aria-label={state === 'added' ? t('widgets.gallery.picker.addedItem', { name: item.name }) : item.name}
       aria-posinset={index + 1}
-      aria-selected={isMultiple ? state === 'added' : index === activeIndex}
+      aria-selected={isMultiple ? state === 'added' : isActive}
       aria-setsize={total}
       css={css}
       data-item-index={index}
@@ -94,6 +121,7 @@ const GalleryPickerTile = memo(function GalleryPickerTile({
       item={item}
       role="option"
       title={unsupportedLabel}
+      onContextMenu={onContextMenu}
     >
       <GalleryTileMedia
         fit="square"
@@ -314,6 +342,7 @@ export const GalleryPickerGrid = ({
     useFlushSync: false,
   });
   const { measure, scrollToIndex, totalSize, virtualItems } = virtualizer;
+  const listboxStyle = useMemo(() => ({ height: totalSize + GRID_PADDING_PX * 2 }), [totalSize]);
   const isInitialPageFailed = pageStates.get(0)?.error !== null && pageStates.get(0)?.error !== undefined;
   const isAnyPageLoading = [...pageStates.values()].some((pageState) => pageState.isLoading);
 
@@ -351,7 +380,7 @@ export const GalleryPickerGrid = ({
   );
 
   return (
-    <Scrollable flex="1" minH="0" viewportRef={viewportRef}>
+    <Scrollable flex="1" minH="0" viewportProps={VIEWPORT_PROPS} viewportRef={viewportRef}>
       <Box
         ref={measureRef}
         aria-busy={isStale || (total === null && !isInitialPageFailed) || isAnyPageLoading || undefined}
@@ -364,8 +393,8 @@ export const GalleryPickerGrid = ({
         role="listbox"
         transition="opacity var(--wb-motion-duration-fast) ease"
         w="full"
+        style={listboxStyle}
         onClick={handleClick}
-        h={`${totalSize + GRID_PADDING_PX * 2}px`}
       >
         {virtualItems.map((virtualRow) => {
           const startIndex = virtualRow.index * columnCount;
@@ -377,15 +406,14 @@ export const GalleryPickerGrid = ({
               key={virtualRow.key}
               display="grid"
               gap={`${GRID_GAP_PX}px`}
-              gridTemplateColumns={`repeat(${columnCount}, minmax(0, 1fr))`}
-              h={`${rowPitch}px`}
               left="0"
               position="absolute"
               px={`${GRID_PADDING_PX}px`}
               pb={`${GRID_GAP_PX}px`}
               boxSizing="border-box"
+              // Inline: each distinct style-prop value would leave a CSS rule behind as rows scroll.
+              style={getRowStyle(columnCount, rowPitch, virtualRow.start + GRID_PADDING_PX)}
               top="0"
-              transform={`translateY(${virtualRow.start + GRID_PADDING_PX}px)`}
               w="full"
             >
               {cells.map((index) => {
@@ -395,8 +423,8 @@ export const GalleryPickerGrid = ({
                   return (
                     <GalleryPickerTile
                       key={index}
-                      activeIndex={activeIndex}
                       currentKey={currentKey}
+                      isActive={index === activeIndex}
                       idBase={idBase}
                       index={index}
                       isMultiple={isMultiple}

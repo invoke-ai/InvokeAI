@@ -42,6 +42,7 @@ from invokeai.app.services.model_records import (
     ModelRecordOrderBy,
     UnknownModelException,
 )
+from invokeai.app.services.model_records.missing_models import find_missing_models
 from invokeai.app.services.orphaned_models import CONVERSION_SCRATCH_DIRNAME, OrphanedModelInfo
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.util.path_safety import is_plain_filename
@@ -372,14 +373,7 @@ def list_missing_models(current_user: CurrentUserOrDefault) -> ModelsList:
     record_store = ApiDependencies.invoker.services.model_manager.store
     models_path = ApiDependencies.invoker.services.configuration.models_path
 
-    missing_models: list[AnyModelConfig] = []
-    for model_config in record_store.all_models():
-        if model_config.base == BaseModelType.External or model_config.format == ModelFormat.ExternalApi:
-            continue
-        if not (models_path / model_config.path).resolve().exists():
-            missing_models.append(model_config)
-
-    return ModelsList(models=missing_models)
+    return ModelsList(models=find_missing_models(record_store.all_models(), models_path))
 
 
 @model_manager_router.get(
@@ -1445,6 +1439,7 @@ def _convert_model(key: str, user_id: str) -> AnyModelConfig:
                             description=model_config.description,
                             hash=model_config.hash,
                             source=model_config.source,
+                            source_urls=model_config.source_urls,
                         ),
                     )
                 )
@@ -1613,13 +1608,12 @@ def get_stats(current_admin: AdminUserOrDefault) -> Optional[CacheStats]:
 )
 def empty_model_cache(current_admin: AdminUserOrDefault) -> EmptyModelCacheResponse:
     """Drop all models from the model cache to free RAM/VRAM. 'Locked' models that are in active use will not be dropped."""
-    # Request 1000GB of room in order to force each per-device cache to drop all models.
     ApiDependencies.invoker.services.logger.info("Emptying model cache.")
     models_cleared = 0
     bytes_freed = 0
     vram_release_refused = False
     for cache in distinct_caches(ApiDependencies.invoker.services.model_manager.load.ram_caches.values()):
-        result = cache.make_room(1000 * 2**30)
+        result = cache.clear_unlocked()
         models_cleared += result.models_cleared
         bytes_freed += result.bytes_freed
         vram_release_refused = vram_release_refused or result.vram_release_refused

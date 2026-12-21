@@ -48,8 +48,53 @@ const hasSubmodels = (model: GenerateComponentCandidate, required: readonly stri
 export const isSelfContainedSDNQPipeline = (model: GenerateComponentCandidate): boolean =>
   hasSubmodels(model, SDNQ_PIPELINE_COMPONENTS);
 
+const WAN_SINGLE_FILE_FORMATS: readonly (string | undefined)[] = ['gguf_quantized', 'checkpoint'];
+
+/** Whether the Wan loader reads a low-noise expert beside `model`: a single-file A14B model, not TI2V-5B. */
+export const hasWanLowNoiseSlot = (model: GenerateModelConfig): boolean =>
+  model.type === 'main' &&
+  model.base === 'wan' &&
+  WAN_SINGLE_FILE_FORMATS.includes(model.format) &&
+  model.variant !== 'ti2v_5b';
+
+const isSameWanExpertTag = (first: unknown, second: unknown): boolean =>
+  (first === 'high' || first === 'low') && first === second;
+
+/** The probe's filename tag of a single-file Wan expert; `none` or absent when the name says nothing. */
+const getWanExpertTag = (model: object): unknown => (model as { expert?: unknown }).expert;
+
+/**
+ * What `wan_model_loader` accepts as the low-noise expert of `model`: another single-file Wan model of the same
+ * variant, never the main model itself, no Diffusers pipeline, and not tagged for the role `model` is tagged for.
+ */
+export const isWanLowNoiseExpertFor =
+  (model: GenerateModelConfig): GenerateComponentFilter =>
+  (candidate) =>
+    hasWanLowNoiseSlot(model) &&
+    candidate.type === 'main' &&
+    candidate.base === 'wan' &&
+    candidate.key !== (model as { key?: string }).key &&
+    WAN_SINGLE_FILE_FORMATS.includes(candidate.format) &&
+    (candidate.variant ?? null) === (model.variant ?? null) &&
+    !isSameWanExpertTag(getWanExpertTag(model), getWanExpertTag(candidate));
+
+/**
+ * Whether the Wan loader takes the VAE from a Diffusers `source` beside `model`: TI2V-5B decodes with the 48-channel
+ * VAE and the A14B variants with the 16-channel one, so both must be on the same side. The source may still supply just
+ * the text encoder beside a standalone VAE.
+ */
+export const doesWanSourceSupplyVae = (model: GenerateModelConfig, source: GenerateComponentCandidate): boolean =>
+  (model.variant === 'ti2v_5b') === (source.variant === 'ti2v_5b');
+
 export const isSelfContainedSDNQFlux1Pipeline = (model: GenerateComponentCandidate): boolean =>
   hasSubmodels(model, SDNQ_FLUX1_COMPONENTS);
+
+/**
+ * Whether `flux_model_loader` refuses this FLUX.1 main. It runs checkpoint, GGUF, BnB NF4 and SDNQ (single-file or the
+ * `sdnq_quantized` pipeline), but not a plain Diffusers folder.
+ */
+export const isFlux1MainUnsupportedByLoader = (model: Pick<GenerateComponentCandidate, 'base' | 'format'>): boolean =>
+  model.base === 'flux' && model.format === 'diffusers';
 
 export const isBundledMainForBase =
   (base: string): GenerateComponentFilter =>
@@ -136,6 +181,18 @@ export const isQwen3Vl8bVisionTower: GenerateComponentFilter = (model) =>
 
 export const isQwen3Vl4bVisionTower: GenerateComponentFilter = (model) =>
   model.type === 'qwen3_vl_vision_tower' && model.variant === 'qwen3_vl_4b';
+
+/** MiniMax-H3-Image conditions on the 32B encoder installed with the MiniMax H3 video base. */
+export const isMiniMaxH3ImageEncoder: GenerateComponentFilter = (model) =>
+  model.type === 'qwen3_vl_encoder' && model.base === 'minimax-h3';
+
+/** A Diffusers main records `submodels.text_encoder` only where its folder holds encoder weights. */
+export const bundlesMiniMaxH3ImageEncoder: GenerateComponentFilter = (model) =>
+  model.type === 'main' && model.base === 'minimax-h3-image' && Boolean(model.submodels?.text_encoder);
+
+/** A components-only folder holds no transformer; it serves as a component source alone. */
+export const isComponentsOnlyMain = (model: GenerateComponentCandidate): boolean =>
+  model.type === 'main' && (model as { components_only?: unknown }).components_only === true;
 
 /** A GGUF encoder keeps no vision tower (llama.cpp splits it into an mmproj file), so references need the tower model. */
 export const isGgufQwen3Vl8bEncoder: GenerateComponentFilter = (model) =>

@@ -9,6 +9,7 @@ import torch
 from diffusers import AutoencoderKLQwenImage21
 from PIL import Image
 
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.qwen_image_2_1 import vae as vae_module
 from invokeai.backend.qwen_image_2_1.vae import (
     MIN_TILE_SIZE,
@@ -337,6 +338,30 @@ def test_the_default_tile_is_the_largest_whose_working_memory_fits_half_the_devi
     assert default_tile_size("encode", GPU, 4) == 1024
 
 
+def test_an_integrated_cuda_default_tile_uses_current_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
+    _pin(monkeypatch, "cudnn")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(MemoryManager, "integrated_cuda_free", lambda _: 16 * GIB)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=64 * GIB, is_integrated=True)
+    )
+
+    assert default_tile_size("decode", torch.device("cuda:1"), 2) == 768
+
+
+@pytest.mark.parametrize("device", ["cpu", "mps"])
+def test_the_largest_tile_is_default_without_a_device_limit(device: str) -> None:
+    assert default_tile_size("decode", torch.device(device), 2) == 1024
+
+
+def test_an_unreported_card_size_uses_the_smallest_default_tile(monkeypatch: pytest.MonkeyPatch) -> None:
+    _pin(monkeypatch, "cudnn")
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=0, is_integrated=False)
+    )
+    assert default_tile_size("decode", torch.device("cuda:1"), 2) == 512
+
+
 def test_an_encode_takes_its_own_default_tile(monkeypatch: pytest.MonkeyPatch) -> None:
     _pin(monkeypatch, "miopen", "expandable", "windows")
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=16 * GIB))
@@ -641,7 +666,7 @@ def test_a_tiled_stand_in_on_cudnn_prices_at_least_two_rgba_copies_of_the_frame_
 
 @pytest.mark.parametrize(("dedicated", "expected"), [(True, 512), (False, 1024)], ids=["discrete", "integrated"])
 def test_a_discrete_xpu_picks_its_tile_from_its_memory(dedicated: bool, expected: int, monkeypatch) -> None:
-    monkeypatch.setattr(vae_module, "device_has_dedicated_vram", lambda device: dedicated)
+    monkeypatch.setattr("invokeai.backend.util.devices.xpu_device_is_integrated", lambda _: not dedicated)
     monkeypatch.setattr(torch.xpu, "get_device_properties", lambda device: SimpleNamespace(total_memory=8 * GIB))
     # Priced as cuDNN: on 8 GiB only a 512px bf16 decode tile (2.93 GiB) fits in half. An integrated XPU shares system
     # RAM and keeps the largest tile.

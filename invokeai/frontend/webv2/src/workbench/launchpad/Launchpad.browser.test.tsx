@@ -249,6 +249,7 @@ describe('Launchpad shell', () => {
     auth.session = {
       accountEpoch: 1,
       expiredUserId: null,
+      hasSingleUserWork: false,
       multiuserEnabled: true,
       phase: 'ready',
       sessionExpired: false,
@@ -257,7 +258,7 @@ describe('Launchpad shell', () => {
       switchingAccount: false,
       user: {
         created_at: '2026-01-01T00:00:00Z',
-        display_name: name,
+        username: name,
         email: 'max@example.com',
         is_active: true,
         is_admin: true,
