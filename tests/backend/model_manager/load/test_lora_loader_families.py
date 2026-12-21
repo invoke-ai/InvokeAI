@@ -89,6 +89,7 @@ _DISPATCH = [
     ("flux3_lora_aitoolkit", _LORA, B.Flux3, {"flux3"}),
     ("flux_lora_kohya", _LORA, B.Flux, {"flux-kohya"}),
     ("flux_lora_diffusers", _LORA, B.Flux, {"flux-diffusers"}),
+    ("flux_lora_diffusers_attention_only", _LORA, B.Flux, {"flux-diffusers"}),
     ("flux2-klein-diffusers", _LORA, B.Flux2, {"flux2-diffusers"}),
     ("flux_lora_aitoolkit", _LORA, B.Flux, {"flux-aitoolkit"}),
     ("flux_lora_xlabs", _LORA, B.Flux, {"flux-xlabs"}),

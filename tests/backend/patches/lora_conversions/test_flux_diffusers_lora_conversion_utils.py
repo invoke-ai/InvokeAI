@@ -16,6 +16,9 @@ from invokeai.backend.patches.lora_conversions.flux_lora_constants import (
 from tests.backend.patches.lora_conversions.lora_state_dicts.flux_dora_onetrainer_format import (
     state_dict_keys as flux_onetrainer_state_dict_keys,
 )
+from tests.backend.patches.lora_conversions.lora_state_dicts.flux_lora_diffusers_attention_only_format import (
+    state_dict_keys as flux_diffusers_attention_only_state_dict_keys,
+)
 from tests.backend.patches.lora_conversions.lora_state_dicts.flux_lora_diffusers_base_model_format import (
     state_dict_keys as flux_diffusers_base_model_state_dict_keys,
 )
@@ -37,6 +40,7 @@ from tests.backend.patches.lora_conversions.lora_state_dicts.utils import keys_t
         flux_diffusers_state_dict_keys,
         flux_diffusers_no_proj_mlp_state_dict_keys,
         flux_diffusers_base_model_state_dict_keys,
+        flux_diffusers_attention_only_state_dict_keys,
     ],
 )
 def test_is_state_dict_likely_in_flux_diffusers_format_true(sd_keys: dict[str, list[int]]):
@@ -64,6 +68,7 @@ def test_is_state_dict_likely_in_flux_diffusers_format_false(sd_keys: dict[str, 
         flux_diffusers_state_dict_keys,
         flux_diffusers_no_proj_mlp_state_dict_keys,
         flux_diffusers_base_model_state_dict_keys,
+        flux_diffusers_attention_only_state_dict_keys,
     ],
 )
 def test_lora_model_from_flux_diffusers_state_dict(sd_keys: dict[str, list[int]]):

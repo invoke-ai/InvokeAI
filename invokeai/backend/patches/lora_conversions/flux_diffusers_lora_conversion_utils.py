@@ -31,26 +31,21 @@ def is_state_dict_likely_in_flux_diffusers_format(state_dict: dict[str | int, to
         return False
 
     # --- Flux.1 diffusers key patterns (separate Q/K/V, ff.net.0.proj) ---
-    # Check if keys use transformer prefix
-    flux1_transformer_keys = [
-        "transformer.single_transformer_blocks.0.attn.to_q.lora_A.weight",
-        "transformer.single_transformer_blocks.0.attn.to_q.lora_B.weight",
-        "transformer.transformer_blocks.0.attn.add_q_proj.lora_A.weight",
-        "transformer.transformer_blocks.0.attn.add_q_proj.lora_B.weight",
-    ]
-    flux1_transformer_present = all(k in state_dict for k in flux1_transformer_keys)
-
-    # Check if keys use base_model.model prefix
-    flux1_base_model_keys = [
-        "base_model.model.single_transformer_blocks.0.attn.to_q.lora_A.weight",
-        "base_model.model.single_transformer_blocks.0.attn.to_q.lora_B.weight",
-        "base_model.model.transformer_blocks.0.attn.add_q_proj.lora_A.weight",
-        "base_model.model.transformer_blocks.0.attn.add_q_proj.lora_B.weight",
-    ]
-    flux1_base_model_present = all(k in state_dict for k in flux1_base_model_keys)
-
-    if flux1_transformer_present or flux1_base_model_present:
-        return True
+    # A single-stream block with separate attn.to_q, and a double-stream block (`transformer_blocks`) whose attention
+    # is trained on either stream: attn.add_q_proj (text) or attn.to_q (image). The DreamBooth script's default targets
+    # (to_k, to_q, to_v, to_out.0) leave the text-stream add_* projections untrained, so only to_q is present. The
+    # single-stream requirement keeps this apart from the families that also name transformer_blocks.N.attn.to_q
+    # (FLUX.2, Qwen-Image, SD 3) and from AuraFlow/FLUX.3, whose double blocks are not called transformer_blocks.
+    for prefix in ("transformer.", "base_model.model."):
+        single_present = all(
+            f"{prefix}single_transformer_blocks.0.attn.to_q.{ab}.weight" in state_dict for ab in ("lora_A", "lora_B")
+        )
+        double_present = any(
+            all(f"{prefix}transformer_blocks.0.attn.{q}.{ab}.weight" in state_dict for ab in ("lora_A", "lora_B"))
+            for q in ("add_q_proj", "to_q")
+        )
+        if single_present and double_present:
+            return True
 
     # --- Flux2 Klein diffusers key patterns (fused QKV+MLP, ff.linear_in) ---
     # These use Flux2Transformer2DModel naming which differs from Flux.1.
