@@ -1,6 +1,7 @@
 """The BiRefNet background removal node, run with a fake model: what it does to the image, not what the model sees."""
 
 from contextlib import contextmanager
+from itertools import count
 from types import SimpleNamespace
 
 import numpy as np
@@ -42,11 +43,14 @@ class _Context:
         canceled: list[bool] | None = None,
         config: object | None = None,
         failing_save: ImageCategory | None = None,
+        failing_delete: bool = False,
     ) -> None:
         self.model = _FakeBiRefNet()
-        self.saved: list[tuple[Image.Image, ImageCategory]] = []
+        self.images_by_name: dict[str, tuple[Image.Image, ImageCategory]] = {}
         self.working_memory = None
         self.failing_save = failing_save
+        self.warnings: list[str] = []
+        names = (f"saved{number}" for number in count(1))
         cancels = iter(canceled or [])
         outer = self
 
@@ -58,8 +62,14 @@ class _Context:
                 if image_category == outer.failing_save:
                     outer.failing_save = None  # a transient failure: the retry's save works
                     raise OSError("disk full")
-                outer.saved.append((image, image_category))
-                return SimpleNamespace(image_name=f"saved{len(outer.saved)}", width=image.width, height=image.height)
+                name = next(names)
+                outer.images_by_name[name] = (image, image_category)
+                return SimpleNamespace(image_name=name, width=image.width, height=image.height)
+
+        def delete(image_name: str) -> None:
+            if failing_delete:
+                raise OSError("disk gone")
+            del outer.images_by_name[image_name]
 
         class _Loaded:
             model = outer.model
@@ -77,6 +87,13 @@ class _Context:
             load=lambda _identifier: _Loaded(),
         )
         self.util = SimpleNamespace(is_canceled=lambda: next(cancels, False))
+        self.logger = SimpleNamespace(warning=self.warnings.append)
+        self._services = SimpleNamespace(images=SimpleNamespace(delete=delete))
+
+    @property
+    def saved(self) -> list[tuple[Image.Image, ImageCategory]]:
+        """The images that exist, in the order they were saved."""
+        return list(self.images_by_name.values())
 
 
 def _node(**kwargs) -> BiRefNetRemoveBackgroundInvocation:
@@ -191,26 +208,29 @@ def test_a_model_that_is_not_a_birefnet_is_refused_by_name() -> None:
         _node().invoke(_Context(_rgba((10, 10)), config=config))  # type: ignore[arg-type]
 
 
-def test_a_failed_mask_save_leaves_no_cutout_and_the_retry_saves_exactly_one() -> None:
-    context = _Context(_rgba((32, 32)), resolution=256, failing_save=ImageCategory.MASK)
+@pytest.mark.parametrize("failing_save", [ImageCategory.MASK, ImageCategory.GENERAL], ids=["mask", "cutout"])
+def test_a_failed_save_leaves_nothing_and_the_retry_leaves_exactly_one_pair(failing_save: ImageCategory) -> None:
+    context = _Context(_rgba((32, 32)), resolution=256, failing_save=failing_save)
 
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="disk full"):
         _node().invoke(context)  # type: ignore[arg-type]
-    assert [category for _, category in context.saved] == []
+    assert context.saved == []
 
     output = _node().invoke(context)  # type: ignore[arg-type]
 
-    assert [category for _, category in context.saved].count(ImageCategory.GENERAL) == 1
-    assert output.image.image_name == "saved2" and output.mask.image_name == "saved1"
+    assert {name: category for name, (_, category) in context.images_by_name.items()} == {
+        output.mask.image_name: ImageCategory.MASK,
+        output.image.image_name: ImageCategory.GENERAL,
+    }
 
 
-def test_a_failed_cutout_save_propagates_and_saves_no_cutout() -> None:
-    context = _Context(_rgba((32, 32)), resolution=256, failing_save=ImageCategory.GENERAL)
+def test_a_mask_that_cannot_be_deleted_does_not_hide_why_the_cutout_was_not_saved() -> None:
+    context = _Context(_rgba((32, 32)), resolution=256, failing_save=ImageCategory.GENERAL, failing_delete=True)
 
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="disk full"):
         _node().invoke(context)  # type: ignore[arg-type]
 
-    assert [category for _, category in context.saved] == [ImageCategory.MASK]
+    assert len(context.warnings) == 1 and "saved1" in context.warnings[0]
 
 
 @pytest.mark.parametrize("canceled", [[True], [False, True]], ids=["before the forward", "after the forward"])

@@ -86,14 +86,26 @@ class BiRefNetRemoveBackgroundInvocation(BaseInvocation, WithMetadata, WithBoard
 
         matte = matte_from_probabilities(probabilities, source.width, source.height)
         cutout, mask = apply_matte(source, matte)
-        # The mask goes first. The gallery's image view lists general images only, so a mask left behind when the
-        # cutout then fails is not among the images a retry would duplicate; it stays in the Assets view, where masks
-        # are listed. The other order would leave a cutout in the image view.
+        # The pair is saved whole or not at all: the outputs of a node that failed are referenced by nothing, and a
+        # retry would add a second mask to the gallery's assets. The mask goes first, so that one whose removal fails
+        # too is left among the assets and not a cutout among the images.
         mask_dto = context.images.save(image=mask, image_category=ImageCategory.MASK)
-        image_dto = context.images.save(image=cutout)
+        try:
+            image_dto = context.images.save(image=cutout)
+        except Exception:
+            self._discard_mask(context, mask_dto.image_name)
+            raise
         return BiRefNetOutput(
             image=ImageField(image_name=image_dto.image_name),
             width=image_dto.width,
             height=image_dto.height,
             mask=ImageField(image_name=mask_dto.image_name),
         )
+
+    @staticmethod
+    def _discard_mask(context: InvocationContext, image_name: str) -> None:
+        """Delete the mask this run saved. A failure is logged, so that the error of the cutout is the one reported."""
+        try:
+            context._services.images.delete(image_name)
+        except Exception as e:
+            context.logger.warning(f"Could not delete the mask {image_name} of the failed background removal: {e}")
