@@ -92,13 +92,14 @@ const setup = async () => {
     }
     return masked;
   };
-  return { engine, gesture, thumbnailCoverage };
+  return { engine, gesture, thumbnailCanvas: () => host.querySelector('canvas'), thumbnailCoverage };
 };
 
 describe('LayerThumbnail', () => {
-  it('redraws the mask thumbnail after a shape, a brush stroke, and their undo and redo', async () => {
-    const { engine, gesture, thumbnailCoverage } = await setup();
+  it('redraws the mask thumbnail in place after a shape, a brush stroke, and their undo and redo', async () => {
+    const { engine, gesture, thumbnailCanvas, thumbnailCoverage } = await setup();
     expect(thumbnailCoverage()).toBe(0);
+    const canvas = thumbnailCanvas();
 
     engine.tools.setTool('shape');
     await gesture([
@@ -129,5 +130,6 @@ describe('LayerThumbnail', () => {
       await engine.history.redo();
     });
     await vi.waitFor(() => expect(thumbnailCoverage()).toBe(afterStroke));
+    expect(thumbnailCanvas()).toBe(canvas);
   });
 });

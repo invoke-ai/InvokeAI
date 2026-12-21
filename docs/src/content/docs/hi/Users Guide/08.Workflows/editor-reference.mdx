@@ -1,0 +1,129 @@
+---
+title: Workflow editor संदर्भ
+description: Workflow editor का विवरण — nodes जोड़ना और कनेक्ट करना, connectors, कौन से नतीजे Gallery तक पहुँचते हैं, workflows और library मैनेज करना, आम node patterns, community nodes और keyboard shortcuts।
+lastUpdated: 2026-09-30
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import nodePicker from './assets/workflow-node-picker.webp';
+
+यह पेज workflow editor में काम करने का विस्तार से वर्णन करता है। Workflows के परिचय, editor के टूर और चरण-दर-चरण गाइड के लिए, [Workflows से ऑटोमेशन](/users-guide/workflows/introduction/) देखें।
+
+## Editor में काम करना
+
+### Nodes जोड़ना और कनेक्ट करना
+
+Node जोड़ने के लिए, editor में **Shift+A** या **Space** दबाएँ, या editor के हेडर में **+** (**Add node**) पर क्लिक करें। सर्च करने के लिए टाइप करें: आपका टाइप किया हर शब्द node के नाम, type, tags या category में होना चाहिए। Nodes, category के अनुसार समूहित होते हैं, हर एक के साथ एक छोटा विवरण और वह node pack जिससे वह आता है; जो nodes अभी development में हैं, वे हथौड़े के आइकन (*Beta*) से चिह्नित होते हैं। किसी node को view के बीच के पास जोड़ने के लिए उस पर क्लिक करें।
+
+<Image src={nodePicker} alt="Node picker में &quot;compositor&quot; की सर्च, जो Image category में Image Compositor node दिखा रहा है।" width={420} />
+
+पहले से कनेक्ट किया हुआ node जोड़ने का एक तेज़ तरीका: किसी connection point से खींचें और उसे खाली जगह पर छोड़ें। Picker केवल उन nodes के साथ खुलता है जो उस point से कनेक्ट हो सकते हैं, और नया node आपके लिए जुड़ जाता है।
+
+दो nodes को कनेक्ट करने के लिए, एक node के दाईं ओर के किसी आउटपुट से दूसरे node के बाईं ओर के किसी इनपुट तक खींचें। केवल संगत connection points ही कनेक्शन स्वीकार करते हैं। एक इनपुट एक ही कनेक्शन लेता है, लेकिन एक आउटपुट जितने चाहें उतने इनपुट को फ़ीड कर सकता है। फिर से कनेक्ट करने के लिए, कनेक्शन के सिरे को किसी दूसरे point पर खींचें; डिस्कनेक्ट करने के लिए, उसे दूर खींचकर खाली जगह पर छोड़ें, या कनेक्शन चुनकर **Delete** दबाएँ।
+
+किसी node को **Copy**, **Paste**, **Duplicate**, **Collapse** या **Delete** करने के लिए उस पर राइट-क्लिक करें, और उसका नाम बदलने के लिए उसके टाइटल पर डबल-क्लिक करें। बड़े graph को साफ़-सुथरा रखने के लिए node के टाइटल बार का chevron उसे collapse करता है: collapse किया गया node हर तरफ़ एक port दिखाता है, और उसके कनेक्शन उन्हीं ports से चलते हैं। दो collapse किए गए nodes के बीच के कनेक्शन एक गिनती के साथ एक ही रेखा के रूप में बनते हैं; उसे चुनने या डिलीट करने से उन सभी पर असर होता है। Collapse किए गए node से या उस तक नया कनेक्शन बनाने के लिए, पहले उसे expand करें। पेस्ट किए गए nodes, editor पर focus होने और pointer उसके ऊपर होने पर pointer की जगह आते हैं, खाली जगह पर राइट-क्लिक करके **Paste** चुनने पर क्लिक वाली जगह आते हैं, और नहीं तो दिखाई दे रहे view के बीच में आते हैं।
+
+किसी बिना चुने node को फ़्रेम करने के लिए उस पर राइट-क्लिक करें और **Fit selection** चुनें। कई nodes को फ़्रेम करने के लिए, उन्हें चुनें, फिर किसी चुने हुए node या selection outline पर राइट-क्लिक करके **Fit selection** चुनें। पूरे workflow को फ़्रेम करने के लिए editor toolbar में **Fit view** का उपयोग करें।
+
+Picker के **Utility** समूह में तीन खास nodes हैं:
+
+* **Notes** — दूसरों को, या बाद में खुद को, workflow समझाने के लिए एक sticky note।
+* **Current Image** — जनरेट हो रही इमेज और सबसे नया नतीजा दिखाता है, लंबे workflows पर नज़र रखने के लिए।
+* **Connector** — कनेक्शनों का रास्ता बदलने के लिए एक छोटा बिंदु (नीचे देखें)।
+
+#### Connectors
+
+Connectors बड़े graph की wiring को साफ़-सुथरा बनाते हैं। वे किसी मान को सीधे आगे भेजते हैं और workflow चलने से पहले हटा दिए जाते हैं, इसलिए वे यह नहीं बदल सकते कि workflow क्या करता है। एक जोड़ने के लिए, editor में खाली जगह पर राइट-क्लिक करें और **Add connector** चुनें, फिर उससे और उस तक कनेक्ट करें। आप connector का आउटपुट पहले और उसका इनपुट बाद में जोड़ सकते हैं; यह केवल ऐसा source स्वीकार करता है जिसका type उससे मेल खाता हो जिसे यह फ़ीड करता है। Connector को डिलीट करने से उसका आने वाला कनेक्शन सीधे उन सभी से जुड़ जाता है जिन्हें वह फ़ीड करता था।
+
+Node अपनी स्थिति अपने टाइटल बार में दिखाता है। लाल outline और टाइटल बार का मतलब है कि node जैसा है वैसे नहीं चल सकता, क्योंकि कोई मान गायब या अमान्य है, या उसका पिछला run विफल रहा; गलती वाले फ़ील्ड का नाम लाल होता है और उसके control पर लाल border होती है। Amber outline और टाइटल बार का मतलब है कि node का वर्ज़न इस इंस्टॉलेशन से मेल नहीं खाता: node का नया वर्ज़न उपलब्ध है, node इस इंस्टॉलेशन के सपोर्ट से नया है, या उसका वर्ज़न उसी जगह अपडेट नहीं किया जा सकता (status बटन बताता है कि कौन सा मामला है, और क्या करना है)। टाइटल के बगल में, status बटन node के चलने के दौरान एक progress ring दिखाता है (और node चमकता है), पूरा होने पर एक चेक, या एक चेतावनी चिह्न; इसका मतलब देखने के लिए उस पर point करें या कीबोर्ड focus उस पर ले जाएँ, जैसे *Model is required. Pick a model.* या किसी विफल run की error। उसके बगल का info बटन node का type, node pack, वर्ज़न, विवरण और notes दिखाता है। जो nodes अभी स्थिर नहीं हैं, उनके टाइटल से पहले एक आइकन होता है (beta, prototype, internal या special), जो hover करने पर अपना मतलब बताता है।
+
+हर फ़ील्ड पंक्ति अपने actions तब दिखाती है जब आप उस पर point करते हैं या कीबोर्ड focus उसमें ले जाते हैं: फ़ील्ड का विवरण एडिट करें, उसे उसके डिफ़ॉल्ट पर रीसेट करें और उसे form में जोड़ें या form से हटाएँ। Form में मौजूद फ़ील्ड का नाम नीला होता है और उसके साथ लिंक का चिह्न होता है, और तारांकन ज़रूरी फ़ील्ड को चिह्नित करता है। हर connection point अपने बिंदु से थोड़ा आगे तक पकड़ता है, इसलिए कनेक्शन शुरू करना आसान है।
+
+किसी node को चुनने से उसके अपने कनेक्शन हाइलाइट होते हैं और बाकी धुंधले हो जाते हैं; कुछ भी न चुना होने पर, हर कनेक्शन एक जैसा दिखता है। Minimap चालू होने पर, जो nodes नहीं चल सकते या जो विफल हुए, वे उस पर लाल दिखते हैं और चल रहा node accent रंग में दिखता है।
+
+Run के बाद, इमेज node पर **Latest output** उसका नतीजा दिखाता है। ऐसा node जिसका type इस इंस्टॉलेशन में नहीं है, आमतौर पर किसी ऐसे node pack से जो इंस्टॉल नहीं है, यह बताता है; **Open Nodes Manager** के लिए उसे चुनें, जहाँ आप pack इंस्टॉल कर सकते हैं (multi-user इंस्टॉलेशन पर केवल administrators; बाकी लोगों से किसी administrator से संपर्क करने को कहा जाता है)।
+
+जब workflow नहीं चल सकता, तो **Invoke** पर hover या क्लिक करने से उसके कारण सूचीबद्ध होते हैं। किसी node की समस्याएँ, जैसे कोई ज़रूरी इनपुट गायब होना, node और इनपुट का नाम बताती हैं, और किसी एक को चुनने से वह node चुना जाता है और editor उस पर zoom करता है।
+
+### नतीजे कहाँ जाते हैं
+
+केवल वही nodes अपनी इमेज Gallery में भेजते हैं जिनका **Save to Gallery** बॉक्स चेक किया गया है, जो इमेज बनाने वाले nodes के नीचे होता है। दूसरे nodes की इमेज बीच के नतीजे होती हैं जिनका उपयोग करके उन्हें हटा दिया जाता है। नए nodes **Save to Gallery** बंद रखकर शुरू होते हैं, इसलिए अपनी अंतिम इमेज बनाने वाले node पर इसे चेक करें।
+
+Image node का **Board** फ़ील्ड चुनता है कि उसकी सहेजी गई इमेज कहाँ जाएँ। **Auto**, जो डिफ़ॉल्ट है, Gallery के destination का उपयोग करता है, यानी **Saving to** के तहत बताया गया board ([नए media की जगह चुनना](/users-guide/gallery/introduction/#choosing-where-new-media-goes) देखें)। **None**, Uncategorized में सहेजता है, और आप कोई खास board भी चुन सकते हैं। जिन nodes में Board फ़ील्ड नहीं है, उनकी इमेज Uncategorized में जाती हैं।
+
+उसके बगल में, **Use cache** InvokeAI को किसी node का पिछला नतीजा दोबारा उपयोग करने देता है जब उसके इनपुट नहीं बदले हों, जिससे बार-बार के runs तेज़ होते हैं। Multi-user इंस्टॉलेशन पर, केवल administrators को यह विकल्प दिखता है।
+
+### आपके workflows
+
+हर project अपने workflows रखता है, और उनमें से एक **सक्रिय** होता है: वह जो editor में दिखता है और Invoke द्वारा चलाया जाता है। बदलाव अपने-आप project के साथ सहेजे जाते हैं। स्विच करने के लिए workflow के नाम पर क्लिक करें: उसका मेनू project के workflows को project के क्रम में सूचीबद्ध करता है, सक्रिय वाला चेक किया हुआ, और किसी दूसरे को चुनने से वह सक्रिय हो जाता है। सूची के नीचे, **New workflow** एक खाली workflow जोड़कर उसे सक्रिय बनाता है, और **Workflow library…**, **In this project** पर **Workflows** library खोलता है। इसकी बाईं rail देखने की जगहें सूचीबद्ध करती है:
+
+* **In this project** — project के workflows। किसी एक को सक्रिय बनाने के लिए उसे खोलें, या toolbar से **New workflow** शुरू करें।
+* **Recent** — आपके सहेजे गए workflows जिन्हें आपने खोला है, सबसे हाल में खोला गया सबसे पहले। Bundled template खोलना दर्ज नहीं होता। Multi-user servers पर, किसी administrator द्वारा पहले खोले गए templates अब भी सबके लिए दिख सकते हैं; किसी non-administrator द्वारा खोले गए templates, Recent में नहीं आते।
+* **My library** — वे workflows जिन्हें आपने दूसरे projects में उपयोग करने के लिए **Save to library…** से सहेजा है।
+* **Templates** — वे workflows जो InvokeAI के साथ आते हैं, जैसे *Text to Image - SDXL*, *Flux Text to Image* और वीडियो workflows। किसी एक को खोलने से उसकी एक कॉपी आपके project में जुड़ जाती है।
+* **Shared with me** — multi-user server पर public workflows, आपके अपने भी शामिल।
+
+जगहों के नीचे, **Tags** मौजूदा जगह में उपयोग किए गए tags सूचीबद्ध करता है, हर एक के साथ यह कि कितने workflows में वह है। उनमें से किसी भी tag वाले workflows देखने के लिए कई चेक करें; **Clear** सभी को अनचेक करता है।
+
+Cards के ऊपर का toolbar हर जगह एक जैसा है। सर्च हर जगह नाम, विवरण और tags से मिलान करता है। **Sort** मेनू मौजूदा क्रम का नाम बताता है और key तथा उसकी दिशा दोनों तय करता है, जैसे **Newest first** या **A to Z**: **My library** और **Shared with me**, **Last opened**, **Last updated**, **Last run**, **Date created** या **Name** के अनुसार sort होते हैं; **In this project**, **Project order**, **Name**, **Last updated** या **Last run** के अनुसार sort होता है; **Templates** हमेशा नाम के अनुसार सूचीबद्ध होते हैं; **Recent** हमेशा सबसे हाल में खोले गए को पहले सूचीबद्ध करता है। **Last run** या **Last opened** के अनुसार sort करने पर, कभी न चलाए गए या कभी न खोले गए workflows दोनों दिशाओं में आखिर में आते हैं। Library template का **Last run** आपके projects में उसकी जुड़ी हुई कॉपियों के runs का पालन करता है। उसके बगल का view मेनू, जिसका glyph मौजूदा layout दिखाता है, workflows को cards के **Grid** के रूप में या **List** के रूप में दिखाता है; grid के लिए यह छोटे और बड़े cards के बीच भी स्विच करता है और चुनता है कि thumbnails अपने cards को **Fill** करें, किनारों पर कटे हुए, या पूरे **Fit** हों। List की पंक्ति thumbnail, नाम, base model, तैयारी और मौजूदा क्रम की तारीख (आखिरी बार कब खोला, चलाया, बनाया या अपडेट किया गया) दिखाती है, और उसके अंत में एक **…** मेनू होता है। पंक्ति पर point करने पर उसके बगल में **Open** और **Preview** दिखते हैं; **…** मेनू हमेशा **Open** देता है, और detail rail **Preview** देती है। Detail rail में दिख रहे workflow को बदले बिना उस workflow के actions के लिए किसी card या पंक्ति पर राइट-क्लिक करें, या उसके **…** मेनू का उपयोग करें। **In this project** पर, **New workflow** toolbar के अंत में होता है। Toolbar के नीचे की पंक्ति मेल खाने वाले workflows की गिनती बताती है और चेक किए गए tags के नाम बताती है।
+
+हर card या पंक्ति की जानकारी के बगल का एक बिंदु बताता है कि workflow यहाँ चल सकता है या नहीं: तैयार होने पर हरा, ऐसे models की ज़रूरत होने पर amber जो आपने इंस्टॉल नहीं किए, और ऐसे node types का उपयोग करने पर लाल जो इस इंस्टॉलेशन में नहीं हैं। दाईं ओर की detail rail ज़रूरतें सूचीबद्ध करती है और इंस्टॉल का विकल्प देती है, और गायब node packs के नाम बताती है।
+
+Detail rail चुने गए workflow को खोलने से पहले उसका वर्णन करती है: वह कहाँ से आता है (कोई template, आपकी library, कोई साझा workflow या यह project), उसका लेखक और वर्ज़न, उसमें कितने nodes और इनपुट हैं, **You set** (वे इनपुट जो उसका form दिखाता है, form के हेडिंग के तहत समूहित) और लेखक के notes, जो **Read all notes** तक तीन पंक्तियों तक कटे रहते हैं।
+
+किसी card या पंक्ति पर <kbd>Space</kbd> या <kbd>Enter</kbd> दबाने से वह चुना जाता है। **Preview**, किसी card या पंक्ति का **Preview** action, या rail के thumbnail पर दबाना, जगहों और cards की जगह workflow दिखाता है; detail rail, **Open**, इंस्टॉल और अपने **…** मेनू के साथ, उसके बगल में बनी रहती है। उसके ऊपर के बार की शुरुआत में तीन टैब बदलते हैं कि वह क्या दिखाए। **Nodes** workflow को सहेजे गए रूप में बनाता है, हर node का नाम editor की तरह, तब भी जब वह यहाँ नहीं चलेगा। यह सरल रूप में खुलता है: prompt या steps जैसे छोटे value nodes उन nodes पर labels में सिमट जाते हैं जिन्हें वे फ़ीड करते हैं, और collect तथा metadata nodes छिपे रहते हैं; **Show all** हर node को वहीं बनाता है जहाँ उसके लेखक ने उसे रखा था। Markers उन nodes को दिखाते हैं जिनके मान आप सेट करते हैं, जिन्हें ऐसे model की ज़रूरत है जो आपने इंस्टॉल नहीं किया, और नतीजा। किसी node को चुनें, या उस पर <kbd>Enter</kbd> दबाएँ, ताकि उसके note, उसके मानों और उससे जुड़े nodes वाला एक card दिखे; **Find a node**, जो **Nodes** दिखने के दौरान बार के अंत में होता है, nodes को नाम से हाइलाइट करता है, और <kbd>Enter</kbd> मिलानों के बीच ले जाता है। पूरे आकार में पढ़ने के लिए बहुत बड़ा workflow अपनी शुरुआत से पढ़ने लायक आकार में, एक minimap के साथ खुलता है। **Inputs** workflow का form वैसे दिखाता है जैसे उसके लेखक ने व्यवस्थित किया था, सहेजे गए मानों और अभी इंस्टॉल किए जाने वाले models के साथ; हर इनपुट उस node से लिंक होता है जिसे वह सेट करता है। **Graph** वह graph दिखाता है जिसमें workflow compile होता है, यानी चलने पर server को भेजा जाने वाला JSON, या बताता है कि वह compile क्यों नहीं होगा। बार के अंत का **…** मेनू workflow का अपना JSON कॉपी या डाउनलोड करता है, यानी वह फ़ाइल जिसे editor import करता है। Preview के दौरान, detail rail के ऊपर मौजूदा नतीजों में workflow की जगह की गिनती होती है, पिछले और अगले पर जाने के तीरों के साथ (उन पर <kbd>↑</kbd> और <kbd>↓</kbd> भी आगे-पीछे जाते हैं)। Back बटन या <kbd>Esc</kbd> cards पर वैसे लौटाता है जैसे आपने उन्हें छोड़ा था; अगला <kbd>Esc</kbd> library बंद करता है।
+
+जब कोई project workflow किसी library template से आया हो, तो उसकी detail rail जुड़ा हुआ template और उसका revision दिखाती है, और बताती है जब template कॉपी से नया हो। **Update from template** कॉपी को template के मौजूदा वर्ज़न से बदल देता है (Undo आपके edits वापस लाता है), और **Update library template** कॉपी को template के ऊपर लिख देता है।
+
+संकरी विंडो में जगहें toolbar की शुरुआत में एक मेनू बन जाती हैं, जिसके बगल में एक **Tags** बटन होता है जो चेक किए गए tags गिनता है, और चुने गए workflow का विवरण cards के नीचे के एक बार से खुलता है। Preview उस बार के ऊपर की विंडो भरता है, **Find a node** के बिना, और तीर बार में workflow के नाम के बगल में होते हैं।
+
+Library जगह और **In this project** क्रम को तब तक याद रखती है जब तक आप ऐप नहीं छोड़ते, और **Nodes**, **Inputs** या **Graph** को तब तक जब तक आप उसे बंद नहीं करते, और बाकी जगहों का क्रम, layout, card का आकार और thumbnail का चुनाव आपके अकाउंट के लिए। इसे बंद करने से सर्च और चेक किए गए tags साफ़ हो जाते हैं।
+
+Library workflow खोलने से project में एक स्वतंत्र कॉपी जुड़ती है; library का वर्ज़न अछूता रहता है। अगर project में पहले से कोई कॉपी है, तो template खोलने पर पूछा जाता है कि क्या करना है: **Open copy** मौजूदा कॉपी पर स्विच करता है, **Add new copy** एक और बनाता है, और **Replace copy** कॉपी का नाम बनाए रखते हुए उसके graph को library वर्ज़न से बदल देता है। Replace को एक step में undo किया जा सकता है।
+
+Project के workflows में बदलाव अपने-आप library को कभी नहीं बदलते। Editor के हेडर में **Save to library…** workflow को आपके दिए नाम के साथ एक नए library template के रूप में सहेजता है, जिसमें उसका form और उसकी मौजूदा सेटिंग्स defaults के रूप में शामिल होती हैं। Owners अपने जुड़े हुए सहेजे गए workflow templates अपडेट कर सकते हैं, और multi-user administrators किसी भी user का सहेजा गया non-bundled template अपडेट कर सकते हैं; bundled templates केवल-पढ़ने योग्य रहते हैं। अगर आपके खोलने के बाद template बदल गया है, तो आप इसके बजाय एक नए template के रूप में सहेज सकते हैं, या मौजूदा template की समीक्षा करके उसे सोच-समझकर बदल सकते हैं। Template बदलने से वे workflows भी प्रभावित होते हैं जो **Call Saved Workflow** node के ज़रिए उसका उपयोग करते हैं।
+
+Workflow के **Details** में `portrait, SDXL, upscaling` जैसे कॉमा से अलग किए गए tags जोड़ें; वे library में **Tags** के तहत दिखते हैं। Project खुले रहने के दौरान हर workflow अपना undo इतिहास भी रखता है।
+
+:::note[v6 से बदला हुआ]
+InvokeAI 6 में, library से खोले गए workflow को एडिट करने पर हर बदलाव सीधे library में वापस सहेज दिया जाता था। Workflows अब अपने project के होते हैं और वहीं autosave होते हैं; library केवल तब बदलती है जब आप **Save to library…** या **Update library template** चुनते हैं।
+:::
+
+किसी workflow को साझा करने के लिए, **⋯** मेनू से **Export** → **Export JSON** का उपयोग करें, या उसके बगल में **Copy JSON** का; दूसरे लोग इसे **Import from JSON…** से लोड कर सकते हैं। अगर किसी फ़ाइल के हिस्से लोड नहीं हो सकते, जैसे किसी अज्ञात प्रकार के nodes, तो एक सूचना छोड़ी गई हर चीज़ सूचीबद्ध करती है। किसी workflow से बनी इमेज अपने metadata में भी workflow रखती है: इमेज पर राइट-क्लिक करें और **Load Workflow** चुनें। Editor toolbar में **Download workflow as PNG**, या **⋯** मेनू में **Export** → **Download as PNG**, दस्तावेज़ीकरण या साझा करने के लिए पूरे graph की एक तस्वीर सहेजता है, स्क्रीन resolution के दोगुने तक। बड़ा graph कम resolution पर सहेजा जाता है, और जब वह स्क्रीन resolution से नीचे जाता है तो एक सूचना दिखती है; तस्वीर के रूप में पढ़ने लायक बने रहने के लिए बहुत बड़ा graph export नहीं होता, इसलिए इसके बजाय उसका JSON साझा करें। तस्वीर तैयार होने के दौरान workflow editor बंद करने से export रद्द हो जाता है।
+
+## आम node patterns
+
+nodes के कुछ समूह लगभग हर इमेज workflow में दिखते हैं। यह जानने से कि वे क्या करते हैं, bundled workflows पढ़ना और अपने workflows बनाना आसान हो जाता है।
+
+* **Model, prompts और denoising।** कोई model loader, जैसे **Main Model - SDXL**, model के हिस्से देता है: denoise करने वाला UNet या transformer, text encoders (CLIP) और VAE। Prompt nodes, text encoders का उपयोग करके टेक्स्ट को *conditioning* में बदलते हैं। Denoise node को positive और negative दोनों conditioning चाहिए, भले ही negative prompt खाली हो।
+* **Noise और seeds।** Text-to-image रैंडम noise से शुरू होता है, जिसे **Create Latent Noise** एक **Seed**, **Width** और **Height** से बनाता है। इसका **Noise Type**, model परिवार से मेल खाना चाहिए: SD 1.5 और SDXL के लिए **SD**, या FLUX, FLUX.2, SD3, CogView4, Z-Image या Anima के लिए मेल खाने वाला परिवार। दोहराए जा सकने वाले नतीजों के लिए एक seed टाइप करें, या हर run पर नए seed के लिए seed से एक **Random Integer** node जोड़ें।
+* **इमेज और latents।** Models, pixels पर नहीं, बल्कि compressed *latents* पर काम करते हैं। **Image to Latents**, image-to-image के लिए, VAE से इमेज को encode करता है; **Latents to Image** नतीजे को वापस pixels में decode करता है।
+* **Scaling।** **Scale Image** और **Resize Image**, pixels का आकार बदलते हैं, **Scale Latents** और **Resize Latents**, latents का आकार बदलते हैं, और **Image-to-Image** एक upscaling model चलाता है। Latents पहले से compressed होते हैं, इसलिए इमेज को बड़ा करके फिर refine करना अक्सर latents को बड़ा करने से ज़्यादा डिटेल देता है।
+* **Control और LoRAs।** **ControlNet** node एक control इमेज को, जो आमतौर पर **Canny Edge Detection** या **Depth Anything Depth Estimation** जैसे processing node से तैयार की जाती है, denoise node के लिए control इनपुट में बदलता है। **Apply LoRA** nodes (हर model परिवार के लिए एक, जैसे **Apply LoRA - SDXL**) model के UNet और text encoders में एक LoRA जोड़ते हैं।
+* **Iteration और batches।** **Iterate** किसी collection के हर आइटम के लिए graph के बाकी हिस्से को एक बार चलाता है, और **Collect** कई मानों को एक collection में इकट्ठा करता है। उदाहरण के लिए, **Random Range** seeds की एक सूची बनाता है और **Iterate** उन्हें एक-एक करके noise node को देता है, जिससे हर seed के लिए एक इमेज बनती है। ज़्यादा जटिल दोहराव के लिए, [Loop Nodes](/users-guide/workflows/loop-nodes/) देखें।
+
+## Community nodes जोड़ना
+
+Community ने इमेज effects से लेकर prompt tools तक, कई और nodes लिखे हैं। Node pack इंस्टॉल करने का सबसे आसान तरीका [Custom Node Manager](/users-guide/workflows/custom-node-manager/) है: pack का Git URL पेस्ट करें और वह बिना रीस्टार्ट किए डाउनलोड और लोड हो जाता है। किसी एक को हाथ से इंस्टॉल करने के लिए, उसे अपने InvokeAI root के `nodes` फ़ोल्डर में clone या डाउनलोड करें, फिर Custom Node Manager में **Reload** पर क्लिक करें या InvokeAI को रीस्टार्ट करें। `git clone` बेहतर विकल्प है, क्योंकि तब `git pull` से pack अपडेट होता है। [Community Nodes](/users-guide/workflows/community-nodes/) पेज उपलब्ध packs सूचीबद्ध करता है।
+
+## कीबोर्ड शॉर्टकट
+
+Workflow graph editor या बाएँ Workflow पैनल में focus होने पर, focus को दूसरे view पर ले जाने के लिए **Shift+Z** दबाएँ। Shortcut बदलने के लिए, **Settings → Hotkeys** में **Switch workflow view** ढूँढें।
+
+नीचे दिए गए shortcuts तब काम करते हैं जब workflow editor पर focus हो। macOS पर, **Ctrl** की जगह **Cmd** का उपयोग करें।
+
+| Shortcut | Action |
+|---|---|
+| **Shift+A** या **Space** | एक node जोड़ें |
+| **Ctrl+C** / **Ctrl+V** | Nodes को उनके बीच के कनेक्शनों के साथ कॉपी / पेस्ट करें |
+| **Ctrl+Shift+V** | Nodes पेस्ट करें, graph के बाकी हिस्से से उन्हें फ़ीड करने वाले कनेक्शन बनाए रखते हुए |
+| **Ctrl+D** | चुने गए nodes को duplicate करें |
+| **Ctrl+A** | सभी nodes चुनें |
+| **Delete** / **Backspace** | चुने गए nodes डिलीट करें |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo |
+| **Shift**-drag | Nodes को box से चुनें |
+| Middle- या right-drag | Box select, lasso या eraser टूल सक्रिय होने पर view को pan करें (pan टूल के साथ, खाली जगह को खींचें) |
+| खींचते समय **Ctrl** दबाए रखें | Grid पर snap करें |
+| **Ctrl+Enter** | Invoke |

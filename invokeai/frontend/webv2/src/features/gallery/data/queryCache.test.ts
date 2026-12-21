@@ -32,6 +32,7 @@ import {
   invalidateGalleryItems,
   patchGalleryBoardCaches,
   patchGalleryItemCaches,
+  subscribeGalleryBoardListings,
 } from './queryCache';
 
 vi.mock('./backend', async (importOriginal) => ({
@@ -519,6 +520,36 @@ describe('patchGalleryBoardCaches', () => {
     expect(canAddToCachedGalleryBoard('revoked', client)).toBe(false);
     expect(canAddToCachedGalleryBoard('never-listed', client)).toBe(false);
     expect(getGalleryBoardDestinationIds(client)).toEqual(['own']);
+  });
+
+  it('scans the listings once per board-listing change, and hears each change with the new answer', () => {
+    const client = createClient();
+    const findAll = vi.spyOn(client.getQueryCache(), 'findAll');
+    const heard: boolean[] = [];
+    const unsubscribe = subscribeGalleryBoardListings(
+      () => heard.push(canAddToCachedGalleryBoard('own', client)),
+      client
+    );
+
+    client.setQueryData(getBoardsKey(), [createBoard('other')]);
+    findAll.mockClear();
+
+    // The listener's read already ordered the listings; later reads reuse that order.
+    expect(canAddToCachedGalleryBoard('other', client)).toBe(true);
+    expect(getGalleryBoardDestinationIds(client)).toEqual(['other']);
+    expect(findAll).not.toHaveBeenCalled();
+
+    heard.length = 0;
+    client.setQueryData(getBoardsKey(), [createBoard('other'), createBoard('own')]);
+
+    expect(heard).toEqual([true]);
+    expect(getGalleryBoardDestinationIds(client)).toEqual(['other', 'own']);
+    expect(findAll).toHaveBeenCalledOnce();
+
+    // Another account's reads never answer from this one's listings.
+    accountLifecycle.activate('gallery-query-cache-other-account');
+    expect(canAddToCachedGalleryBoard('own', client)).toBe(false);
+    unsubscribe();
   });
 
   const getArchivedBoardsKey = (orderBy: 'board_name' | 'created_at' = 'created_at') =>

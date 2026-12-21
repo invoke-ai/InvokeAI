@@ -234,7 +234,7 @@ export const createQueueItemsProvider = ({
       .filter(
         ({ item, meta }) =>
           matchesQuery(
-            `${meta.positivePrompt ?? ''} ${meta.negativePrompt ?? ''} ${t(`commandPalette.queueStatuses.${item.status}`)} ${item.userDisplayName ?? ''}`
+            `${meta.positivePrompt ?? ''} ${meta.negativePrompt ?? ''} ${t(`commandPalette.queueStatuses.${item.status}`)} ${item.userUsername ?? ''}`
           ) &&
           (query.range === undefined || isTimestampInRange(item.createdAt, query.range))
       )

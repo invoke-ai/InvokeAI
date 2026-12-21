@@ -1,0 +1,58 @@
+---
+title: Konzepte und Begriffe
+description: Ein kurzes Glossar der Ideen und Begriffe, die Ihnen beim Generieren von Bildern begegnen — Modelle, Prompts, Schritte, CFG, Scheduler, Seeds, Latents, LoRAs, ControlNets und mehr — mit Links zu den Anleitungen, die sie behandeln.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 6
+---
+
+Neu in der KI-Bildgenerierung? Diese Seite erklärt die Begriffe, die Ihnen in InvokeAI begegnen, in einfacher Sprache und verweist auf die Anleitungen, die jeden davon ausführlich behandeln. Um sofort mit dem Generieren zu beginnen, lesen Sie [Standbilder generieren und bearbeiten](/users-guide/image-generation/introduction/).
+
+## Wie ein Bild entsteht
+
+Die meisten Bildmodelle in InvokeAI sind **Diffusionsmodelle**. Ein Diffusionsmodell beginnt mit zufälligem Rauschen und entfernt das Rauschen über eine Reihe von **Schritten** nach und nach, bis ein Bild übrig bleibt, wobei es in jedem Schritt von Ihrem Prompt gelenkt wird. Die Arbeit erfolgt an einer komprimierten Version des Bildes, den **Latents**, die am Ende in Pixel dekodiert werden. Die [Diffusions-Übersicht](/users-guide/image-generation/advanced-topics/diffusion/) erklärt den Prozess genauer.
+
+## Glossar
+
+**Modell.** Das trainierte Netz, das Bilder generiert. Modelle gibt es in Familien wie SD 1.5, SDXL, FLUX und Z-Image, die sich in Größe, Geschwindigkeit, Qualität und den unterstützten Add-ons unterscheiden. Siehe [Modelle für die Mediengenerierung verwalten](/users-guide/models/introduction/).
+
+**Prompt.** Der Text, der das gewünschte Bild beschreibt. Viele Modelle akzeptieren außerdem einen **Negative Prompt**, der auflistet, was Sie nicht möchten. Siehe den [Prompting-Leitfaden](/users-guide/image-generation/prompting-guide/).
+
+**Schritte (Steps).** Wie viele Denoising-Durchgänge das Modell macht. Mehr Schritte verfeinern Details bis zu einem gewissen Punkt, danach ändern sie nur noch wenig. Standardmodelle verwenden typischerweise 25 bis 50 Schritte; destillierte „Turbo“- und „Lightning“-Modelle sind für 4 bis 9 ausgelegt.
+
+**CFG (Classifier-Free Guidance) oder Guidance.** Wie streng das Modell dem Prompt folgt. Höhere Werte folgen ihm wörtlicher; zu hohe Werte wirken hart oder übersättigt. Destillierte Modelle laufen meist mit einem CFG von 1.
+
+**Scheduler.** Das Verfahren, das festlegt, wie viel Rauschen in jedem Schritt entfernt wird. Verschiedene Scheduler wägen Geschwindigkeit, Schrittzahl und Charakter des Ergebnisses unterschiedlich ab. Manche Modellfamilien verwenden einen festen Zeitplan.
+
+**Seed.** Die Zahl, die das Startrauschen festlegt. Dasselbe Modell mit demselben Prompt, Seed und denselben Einstellungen reproduziert dasselbe Bild, sodass sich leicht erkennen lässt, was eine einzelne Änderung bewirkt.
+
+**Latents.** Die komprimierte Form eines Bildes, mit der Diffusionsmodelle arbeiten. Das **VAE** (Variational Autoencoder) wandelt zwischen Latents und Pixeln um.
+
+**Text-Encoder.** Der Teil eines Modells, der den Prompt in Zahlen umwandelt, die das Modell versteht. Ältere Modelle verwenden CLIP; neuere verwenden große Sprachmodelle, die lange, detaillierte Prompts verstehen.
+
+**Bild-zu-Bild.** Generieren aus einem vorhandenen Bild statt aus reinem Rauschen. **Denoising Strength** legt fest, wie viel vom Original erhalten bleibt.
+
+**Inpainting und Outpainting.** Einen Teil eines Bildes neu generieren (Inpainting) oder es über seine Ränder hinaus erweitern (Outpainting), was auf dem [Canvas](/users-guide/canvas/introduction/) geschieht.
+
+**LoRA (Concept).** Ein kleines Zusatzmodell, das dem Hauptmodell einen Stil, eine Figur oder ein Objekt beibringt. Wird im Abschnitt Guidance des Generate-Panels hinzugefügt. Siehe [Concepts hinzufügen](/users-guide/image-generation/generate-panel/#adding-concepts).
+
+**Embedding (Textual Inversion).** Ein trainiertes Wort, das für einen Stil oder ein Konzept steht und als `<name>` in den Prompt eingefügt wird.
+
+**Trigger-Phrase.** Ein Wort oder eine Phrase, die eine LoRA oder ein Modell im Prompt benötigt, um die gewünschte Wirkung zu entfalten. Siehe [Prompt-Werkzeuge](/users-guide/image-generation/prompt-tools/#prompt-triggers).
+
+**ControlNet und Control-Layer.** Zusatzmodelle, die die Komposition anhand eines Bildes wie Kanten, Tiefe oder einer Pose lenken. Siehe [Control-Layer](/users-guide/canvas/introduction/#control-layers).
+
+**Referenzbild (IP-Adapter, Redux).** Ein Bild, das das Ergebnis durch ein Beispiel lenkt, etwa hinsichtlich Stil, Komposition oder Inhalt. Siehe [Referenzbilder hinzufügen](/users-guide/image-generation/generate-panel/#adding-reference-images).
+
+**Destilliertes Modell.** Ein Modell, das darauf trainiert ist, mit sehr wenigen Schritten gute Ergebnisse zu liefern, meist bei einem CFG von 1, und dafür etwas Flexibilität gegen Geschwindigkeit eintauscht. Oft *Turbo*, *Lightning* oder *Schnell* genannt.
+
+**Quantisiertes Modell.** Ein Modell, das mit reduzierter Präzision gespeichert ist, etwa als GGUF, fp8, int8 oder nf4, um Speicher und Festplattenplatz bei geringen Qualitätseinbußen zu sparen. Siehe [Checkpoints vs. Diffusers-Formate](/users-guide/models/model-families/#checkpoints-vs-diffusers-formats).
+
+**Workflow.** Ein Graph aus Verarbeitungsschritten, den Sie selbst im Workflow-Editor aufbauen. Siehe [Mit Workflows automatisieren](/users-guide/workflows/introduction/).
+
+## Mehr erfahren
+
+- [Standbilder generieren und bearbeiten](/users-guide/image-generation/introduction/) — das Generate-Panel Schritt für Schritt.
+- [Prompting-Leitfaden](/users-guide/image-generation/prompting-guide/) — Prompts schreiben, die funktionieren, und die Werkzeuge, die sie erweitern.
+- [Leitfaden zur Parameterwahl](/users-guide/image-generation/parameters/) — Schritte, CFG, Scheduler und Seeds wählen.
+- [Diese Präsentation](https://docs.google.com/presentation/d/1IO78i8oEXFTZ5peuHHYkVF-Y3e2M6iM5tCnc-YBfcCM/edit?usp=sharing) eines der Maintainer (@lstein) führt in die Ideen hinter der KI-Bildgenerierung ein.

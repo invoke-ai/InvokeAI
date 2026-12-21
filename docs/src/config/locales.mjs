@@ -1,7 +1,6 @@
 // The docs locales. English is the root locale, served without a prefix; each translated locale is served under
-// `/<locale>/`. Crowdin adds translated pages to `src/content/docs/<locale>/`, mirroring the English tree, and
-// Starlight serves the English page wherever a translation is missing. Plain JavaScript so plugins, scripts and tests
-// can import it.
+// `/<locale>/`. Translated pages live in `src/content/docs/<locale>/`, mirroring the English tree, and Starlight serves
+// the English page wherever a translation is missing. Plain JavaScript so plugins, scripts and tests can import it.
 
 /** Starlight's `locales` option. Keys are lowercase, as the URL segments they become. */
 export const locales = {
@@ -12,6 +11,14 @@ export const locales = {
 };
 
 export const translatedLocales = Object.keys(locales).filter((locale) => locale !== 'root');
+
+/**
+ * The English docs every translated locale has, relative to `src/content/docs/`: the home page and the user-facing
+ * trees, with each tree's pages. `development/` and `contributing/` stay English and show as fallbacks in every locale.
+ * The UI strings, `src/content/i18n/en.json`, are translated too. `src/lib/translation-checks.mjs` requires every
+ * translation and `scripts/check-translations.mjs` tracks which are out of date.
+ */
+export const TRANSLATED_DOCS = ['index.mdx', 'start-here', 'Users Guide', 'configuration', 'troubleshooting'];
 
 /**
  * Paths, without the base path, that only exist at the site root: pages that are not docs and so have no locale
@@ -27,9 +34,6 @@ export const ROOT_ONLY_PATHS = [
   '/settings-search.json',
   '/app-search.json',
 ];
-
-/** Translators work in the Crowdin project, which opens pull requests with their translations. */
-export const CROWDIN_PROJECT_URL = 'https://crowdin.com/project/invoke';
 
 /**
  * The translated locale a path without the base path, or a docs entry id, starts with; `undefined` for the root

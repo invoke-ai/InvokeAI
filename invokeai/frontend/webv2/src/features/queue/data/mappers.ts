@@ -16,6 +16,7 @@ import type { QueueItemStatusChange } from './queries';
 import type {
   QueueAndProcessorStatusDTO,
   QueueItemIdsResultDTO,
+  QueueItemSummaryDTO,
   QueueNodeFieldValueDTO,
   QueueServerItemDTO,
   QueueStatusCountsDTO,
@@ -48,6 +49,7 @@ export const mapQueueItemDTO = (dto: QueueServerItemDTO): QueueItemReadModel => 
     dto.field_values === null || dto.field_values === undefined
       ? dto.field_values
       : dto.field_values.map(mapNodeFieldValue),
+  hydration: 'full',
   id: dto.item_id,
   origin: dto.origin,
   parentItemId: dto.parent_item_id,
@@ -59,10 +61,16 @@ export const mapQueueItemDTO = (dto: QueueServerItemDTO): QueueItemReadModel => 
   status: dto.status,
   statusSequence: dto.status_sequence,
   updatedAt: normalizeServerTimestamp(dto.updated_at),
-  userDisplayName: dto.user_display_name,
+  userUsername: dto.user_username,
   userEmail: dto.user_email,
   userId: dto.user_id,
   workflowName: typeof dto.workflow?.name === 'string' ? dto.workflow.name : undefined,
+});
+
+/** A row from the list columns alone: no results, error, workflow name or priority until the item is read in full. */
+export const mapQueueItemSummaryDTO = (dto: QueueItemSummaryDTO): QueueItemReadModel => ({
+  ...mapQueueItemDTO({ ...dto, session_id: '', updated_at: dto.created_at }),
+  hydration: 'summary',
 });
 
 /** The saved execution data alone; the live row keeps its own narrower mapping. */

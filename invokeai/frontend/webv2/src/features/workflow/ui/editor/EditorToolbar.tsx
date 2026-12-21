@@ -159,7 +159,7 @@ export const EditorToolbar = ({
           </>
         ) : null}
         <ToolbarSeparator />
-        <Popover.Root ids={opacityIds} positioning={POPOVER_POSITIONING}>
+        <Popover.Root ids={opacityIds} lazyMount positioning={POPOVER_POSITIONING} unmountOnExit>
           <Tooltip
             content={t('widgets.workflow.toolbar.nodeOpacity')}
             ids={opacityIds}

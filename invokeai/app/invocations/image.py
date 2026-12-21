@@ -181,7 +181,7 @@ class CenterPadCropInvocation(BaseInvocation):
     title="Paste Image",
     tags=["image", "paste"],
     category="image",
-    version="1.2.2",
+    version="1.2.3",
 )
 class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Pastes an image into another image."""
@@ -202,6 +202,9 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
         mask = None
         if self.mask is not None:
             mask = context.images.get_pil(self.mask.image_name, mode="L")
+            # ImageChops.multiply crops to the overlap instead of failing, so check the size up front.
+            if mask.size != image.size:
+                raise ValueError(f"Mask size {mask.size} does not match image size {image.size}")
             mask = ImageOps.invert(mask)
         # TODO: probably shouldn't invert mask here... should user be required to do it?
 
@@ -213,9 +216,14 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
         new_image = Image.new(mode="RGBA", size=(max_x - min_x, max_y - min_y), color=(0, 0, 0, 0))
         new_image.paste(base_image, (abs(min_x), abs(min_y)))
 
+        if mask is not None:
+            # Scale only the alpha: pasting through the mask would also scale the color toward the transparent
+            # black of temp_image, darkening every partially masked pixel.
+            image.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
+
         # Create a temporary image to paste the image with transparency
         temp_image = Image.new("RGBA", new_image.size)
-        temp_image.paste(image, (max(0, self.x), max(0, self.y)), mask=mask)
+        temp_image.paste(image, (max(0, self.x), max(0, self.y)))
         new_image = Image.alpha_composite(new_image, temp_image)
 
         if self.crop:
@@ -644,7 +652,7 @@ class ImageNSFWBlurInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         logger = context.logger
         logger.debug("Running NSFW checker")
-        image = SafetyChecker.blur_if_nsfw(image)
+        image = SafetyChecker.blur_if_nsfw(image, models=context.models)
 
         image_dto = context.images.save(image=image)
 
@@ -865,7 +873,7 @@ class ColorCorrectInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Adjust Image Hue",
     tags=["image", "hue"],
     category="image",
-    version="1.2.2",
+    version="1.2.3",
 )
 class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Adjusts the Hue of an image."""
@@ -875,6 +883,7 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
 
     def invoke(self, context: InvocationContext) -> ImageOutput:
         pil_image = context.images.get_pil(self.image.image_name)
+        alpha_channel = _extract_alpha_channel(pil_image)
 
         # Convert image to HSV color space
         hsv_image = numpy.array(pil_image.convert("HSV"))
@@ -882,11 +891,16 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
         # Convert hue from 0..360 to 0..256
         hue = int(256 * ((self.hue % 360) / 360))
 
-        # Increment each hue and wrap around at 255
-        hsv_image[:, :, 0] = (hsv_image[:, :, 0] + hue) % 256
+        # Increment each hue and wrap around at 255. The shift is 0..255, so it fits in uint8 and the
+        # in-place addition wraps at 256 on both numpy 1 and 2.
+        hsv_image[:, :, 0] += hue
 
         # Convert back to PIL format and to original color mode
         pil_image = Image.fromarray(hsv_image, mode="HSV").convert("RGBA")
+
+        # HSV has no alpha channel, so restore the original one
+        if alpha_channel is not None:
+            pil_image.putalpha(alpha_channel)
 
         image_dto = context.images.save(image=pil_image)
 
