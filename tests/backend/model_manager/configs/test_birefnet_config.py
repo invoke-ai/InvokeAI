@@ -374,28 +374,78 @@ def test_a_birefnet_whose_payload_is_incomplete_is_refused_and_not_installed_as_
     assert "incomplete" in str(result.invalid_matches[0])
 
 
+# What `quantization_config.json` next to the weights may hold. The generic reader parses it for a file with a `.scale`,
+# and each bad one fails there with another error.
+_QUANTIZATION_CONFIGS = {
+    "no config": None,
+    "malformed JSON": "{not json",
+    "unsupported quant_type": '{"quant_type": "nf4"}',
+    "not an object": "[]",
+    "wrong value type": '{"group_size": "x"}',
+}
+
+
+@pytest.mark.parametrize("quantization_config", _QUANTIZATION_CONFIGS.values(), ids=_QUANTIZATION_CONFIGS.keys())
+@pytest.mark.parametrize("wrapper", ["", "module."], ids=["plain names", "wrapped names"])
 @pytest.mark.parametrize("layout", ["file", "folder"])
 def test_a_stray_scale_tensor_next_to_a_float_weight_is_refused_and_not_installed_as_unknown(
     tmp_path: Path,
     tiny_backbone,  # noqa: F811
     layout: str,
+    wrapper: str,
+    quantization_config: str | None,
 ) -> None:
     """The generic reader folds the pair into one quantized tensor, so the exact-key check would not see the extra."""
-    reference = tmp_path / "reference.safetensors"
-    saved = write_real(reference, tiny_backbone, torch.float16)
+    saved = write_real(tmp_path / "reference" / "model.safetensors", tiny_backbone, torch.float16)
     saved["decoder.conv_out1.0.scale"] = torch.zeros(1)
-    if layout == "file":
-        path = tmp_path / "birefnet.safetensors"
-        save_file(saved, path)
-    else:
-        path = tmp_path / "birefnet"
-        write_folder_config(path)
-        save_file(saved, path / "model.safetensors")
+    saved = {f"{wrapper}{name}": tensor for name, tensor in saved.items()}
+    folder = tmp_path / "birefnet"
+    folder.mkdir()
+    if layout == "folder":
+        write_folder_config(folder)
+    save_file(saved, folder / "model.safetensors")
+    if quantization_config is not None:
+        (folder / "quantization_config.json").write_text(quantization_config)
 
-    result = _identify_installing_unknown(ModelOnDisk(path))
+    result = _identify_installing_unknown(ModelOnDisk(folder if layout == "folder" else folder / "model.safetensors"))
 
     assert result.config is None and len(result.invalid_matches) == 1
     assert "quantized" in str(result.invalid_matches[0])
+
+
+@pytest.mark.parametrize(
+    "entry", [{"dtype": "F6_E2M3"}, {"dtype": "F512"}, {"shape": [-1]}], ids=["sub-byte", "no such dtype", "bad shape"]
+)
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_birefnet_with_a_tensor_nothing_can_read_is_refused_and_not_installed_as_unknown(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    entry: dict,
+    layout: str,
+) -> None:
+    """The names in the header say what the file is, also where its tensors cannot be read."""
+    raw = _real_bytes(tmp_path / "reference.safetensors", tiny_backbone)
+    raw = _with_header(raw, lambda header: header["decoder.conv_out1.0.weight"].update(entry))
+    folder = tmp_path / "birefnet"
+    folder.mkdir()
+    if layout == "folder":
+        write_folder_config(folder)
+    (folder / "model.safetensors").write_bytes(raw)
+
+    result = _identify_installing_unknown(ModelOnDisk(folder if layout == "folder" else folder / "model.safetensors"))
+
+    assert result.config is None and len(result.invalid_matches) == 1
+    assert "cannot be read" in str(result.invalid_matches[0])
+
+
+def test_an_unreadable_file_that_does_not_name_a_birefnet_is_not_refused_as_one(tmp_path: Path) -> None:
+    path = tmp_path / "other.safetensors"
+    save_file({"bb.norm3.weight": torch.zeros(1), "bb.norm3.scale": torch.zeros(1)}, path)
+    (tmp_path / "quantization_config.json").write_text("{not json")
+
+    result = _identify_installing_unknown(ModelOnDisk(path))
+
+    assert result.config is not None and result.config.type == ModelType.Unknown
 
 
 @pytest.mark.parametrize("layout", ["file", "folder"])

@@ -15,6 +15,7 @@ The weights cannot say which resolution the model was trained at (BiRefNet_HR wa
 
 import re
 from abc import ABC
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -45,8 +46,9 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_dir,
     raise_if_not_file,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.quantization.sdnq.detection import safetensors_have_sdnq_keys
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 
 ARCHITECTURE = "BiRefNet"
@@ -140,21 +142,43 @@ class BiRefNet_Checkpoint_Config(Checkpoint_Config_Base, BiRefNet_Config_Base, C
         return cls(**override_fields, resolution=resolution)
 
 
+_QUANTIZED = "has quantized weights or a stray '.scale' tensor, which are not supported"
+
+
+def _names_a_birefnet(names: Iterable[object]) -> bool:
+    """Whether the names, wrapper prefixes aside, include every part of a BiRefNet."""
+    return ANCHOR_KEYS <= {strip_wrapper_prefixes(name) for name in names}
+
+
+def _header_names(path: Path) -> Iterable[str]:
+    """The tensor names a safetensors header declares, or none if it is not a safetensors header."""
+    try:
+        return read_safetensors_header(path).keys()
+    except (OSError, ValueError):
+        return ()
+
+
 def _state_dict(mod: ModelOnDisk, path: Path, *, claimed: bool) -> dict[str, torch.Tensor]:
-    """The weights' tensors by name, without the prefixes of a wrapped module. Two names that become one cannot be a
-    BiRefNet: a refusal where the config has claimed the file, no match where it has not. A file that cannot be read
-    is refused where the config has claimed it; otherwise nothing says it is a BiRefNet, and the error stands."""
+    """The weights' tensors by name, without the prefixes of a wrapped module.
+
+    A file that cannot be read, or in which two names become one, is refused where it is known to be a BiRefNet: by
+    the folder config (`claimed`) or by its tensor names. Otherwise nothing says it is one: the read error stands, and
+    a repeated name is no match."""
     try:
         state_dict = mod.load_state_dict(path)
-    except (SafetensorError, OSError) as e:
-        if claimed:
-            raise InvalidMatchError(f"{path.name} is damaged or incomplete and cannot be read: {clipped(e)}") from None
-        raise
+    except Exception as e:
+        # Any error, not a list of them: a `.scale` next to a `.weight` sends the file to the SDNQ reader, which also
+        # parses the `quantization_config.json` beside it and fails on a bad one with whatever its values lead to.
+        # An error that escaped here would install a file that cannot load as an unknown model.
+        if not claimed and not _names_a_birefnet(_header_names(path)):
+            raise
+        if safetensors_have_sdnq_keys([path]):
+            raise InvalidMatchError(f"{path.name} {_QUANTIZED}") from None
+        raise InvalidMatchError(f"{path.name} is damaged or incomplete and cannot be read: {clipped(e)}") from None
     try:
         return normalize_keys(state_dict)
     except ValueError as e:
-        # A file is a BiRefNet once its names, wrapper prefixes aside, include every part of one.
-        if claimed or ANCHOR_KEYS <= {strip_wrapper_prefixes(name) for name in state_dict}:
+        if claimed or _names_a_birefnet(state_dict):
             raise InvalidMatchError(f"{path.name}: {e}") from None
         raise NotAMatchError(f"{path.name}: {e}") from None
 
@@ -164,9 +188,7 @@ def _raise_unless_loadable(mod: ModelOnDisk, path: Path, state_dict: dict[str, t
     # The generic reader folds a `.scale` next to a `.weight` into one quantized tensor, which the exact-key check
     # below would never see; the loader would then fail on the extra key.
     if any(isinstance(tensor, SDNQTensor) for tensor in state_dict.values()):
-        raise InvalidMatchError(
-            f"{path.name} has quantized weights or a stray '.scale' tensor, which are not supported"
-        )
+        raise InvalidMatchError(f"{path.name} {_QUANTIZED}")
     try:
         mod.raise_if_safetensors_incomplete(path)
     except (SafetensorError, OSError) as e:
