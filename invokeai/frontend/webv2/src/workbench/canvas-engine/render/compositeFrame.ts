@@ -60,7 +60,25 @@ export interface CreateCompositeFrameDeps {
    * again with its raster layer, under the preview. The frame after the edit ends hides them again.
    */
   readonly isEditingStagingHiddenStack: () => boolean;
+  readonly requestFullRepaint: () => void;
 }
+
+// Below half device scale bilinear sampling skips source pixels; above it mipmaps only blur.
+const MIPMAP_MAX_SCALE = 0.5;
+export const SMOOTHING_SETTLE_MS = 150;
+const MIPMAP_DROP_MS = 8;
+const MIPMAP_RESUME_MS = 4;
+
+// `medium` mipmaps: Chromium's `high` downscales to identical pixels, WebKit's `high` to worse ones.
+const screenSmoothingQuality = (
+  deviceScale: number,
+  mipmapAffordable: boolean,
+  settled: boolean
+): ImageSmoothingQuality | undefined =>
+  deviceScale < MIPMAP_MAX_SCALE && (mipmapAffordable || settled) ? 'medium' : undefined;
+
+const isMipmapAffordable = (wasAffordable: boolean, frameMs: number): boolean =>
+  frameMs <= (wasAffordable ? MIPMAP_DROP_MS : MIPMAP_RESUME_MS);
 
 /**
  * While a staged or progress preview shows, or the user toggled the staged result off to compare, the screen draws
@@ -110,6 +128,7 @@ export interface CompositeFrame {
     /** What must be repainted; absent repaints everything. */
     damage?: FrameDamage
   ): void;
+  dispose(): void;
 }
 
 interface LeafBoundsMemo {
@@ -182,6 +201,16 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
   // repaint so artifacts it skipped are not evicted as unused.
   let fullFrameUsage: ReturnType<typeof raster.beginFrame> | null = null;
   let boundsMemo = new Map<string, LeafBoundsMemo>();
+  let mipmapAffordable = true;
+  let settled = false;
+  let shownQuality: ImageSmoothingQuality | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelSettle = (): void => {
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+  };
 
   const describeFrame = (
     doc: CanvasDocumentContractV3,
@@ -274,13 +303,25 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
         activeFrameLayerIds.add(hiddenSelected.id);
         ensureLayerCache(doc, hiddenSelected.layer);
       }
-      const frameDamage = isolatedGuard ? FULL_DAMAGE : (damage ?? FULL_DAMAGE);
+      const zoom = viewport.getZoom();
+      const deviceScale = zoom * viewport.getDpr();
+      const requested = isolatedGuard ? FULL_DAMAGE : (damage ?? FULL_DAMAGE);
+      // Nothing visible repaints, so the filter, the settle timer and the cost estimate stay as they are.
+      const unchanged = requested.kind === 'none';
+      const qualitySupported = 'imageSmoothingQuality' in screen.ctx;
+      const quality =
+        !qualitySupported || unchanged ? shownQuality : screenSmoothingQuality(deviceScale, mipmapAffordable, settled);
+      settled &&= unchanged;
+      // A filter change repaints the whole view, so no bounded repaint mixes filters.
+      const frameDamage = quality !== shownQuality ? FULL_DAMAGE : requested;
+      shownQuality = quality;
       const usage = raster.beginFrame();
       if (frameDamage.kind === 'full' || !fullFrameUsage) {
         fullFrameUsage = usage;
       }
 
       let usedMaskScratch = false;
+      const started = quality && !unchanged ? performance.now() : 0;
       compositeDocument(screen, doc, layerCache, view, {
         damage: frameDamage,
         adjustedSurface: deps.getAdjustedSurface,
@@ -293,7 +334,8 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
         derivedSurfaces: derivedSurfaceCache,
         diagnostics,
         floatingSelection: isolatedGuard ? null : (floatFrame?.composite ?? null),
-        imageSmoothing: shouldSmoothAtZoom(viewport.getZoom()),
+        imageSmoothing: shouldSmoothAtZoom(zoom),
+        imageSmoothingQuality: quality,
         isolationLayerId: isolatedGuard?.layerId ?? null,
         layerPreviews,
         maskPatternTile: deps.getMaskPatternTile,
@@ -325,6 +367,19 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
         skipLayerId: stores.textEditSession.get()?.layerId ?? null,
         transformOverrides: overrides,
       });
+      if (!unchanged) {
+        if (quality) {
+          mipmapAffordable = isMipmapAffordable(mipmapAffordable, performance.now() - started);
+        }
+        cancelSettle();
+        if (qualitySupported && !quality && deviceScale < MIPMAP_MAX_SCALE) {
+          settleTimer = setTimeout(() => {
+            settleTimer = null;
+            settled = true;
+            deps.requestFullRepaint();
+          }, SMOOTHING_SETTLE_MS);
+        }
+      }
 
       // A bounded repaint can miss a pattern that is still on screen.
       if (frameDamage.kind === 'full' && !usedMaskScratch) {
@@ -332,5 +387,6 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
       }
       enforceBudget(activeFrameLayerIds, fullFrameUsage);
     },
+    dispose: cancelSettle,
   };
 };

@@ -1588,6 +1588,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         void getOrStartLayerRasterization(layer, doc);
       }
     },
+    requestFullRepaint: () => scheduler.invalidate({ all: true }),
     stores,
     transformOverrides,
     viewport,
@@ -2687,6 +2688,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => rasterExportController.dispose());
     cleanup.run(cancelAllLayerRasterizations);
     cleanup.run(detach);
+    cleanup.run(() => compositeFrame.dispose());
     cleanup.run(() => stores.textEditSession.set(null));
     cleanup.run(() => antsAnimator.stop());
     cleanup.run(() => colorSamples.dispose());
