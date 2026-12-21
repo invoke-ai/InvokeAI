@@ -1,7 +1,7 @@
 ---
 title: Layers पैनल गाइड
-description: Canvas के Layers पैनल की विस्तृत गाइड — color picker, layers मैनेज करना, history, layer मेनू, और Properties pane में हर layer type की सेटिंग्स।
-lastUpdated: 2026-11-02
+description: Canvas के Layers पैनल की विस्तृत गाइड — color picker, layers मैनेज करना, history, layer मेनू, और Layer pane में हर layer type की सेटिंग्स।
+lastUpdated: 2026-12-20
 ---
 
 import { Image } from 'astro:assets';
@@ -13,11 +13,11 @@ import history from '../assets/layers-history.webp';
 
 1. **Color** — painting टूल्स द्वारा उपयोग किया जाने वाला color picker और swatches।
 2. **Layers** और **History** — canvas की layers, या उसका undo इतिहास।
-3. **Properties**, **Transform** और **Overview** — सक्रिय टूल और चुनी गई layer की सेटिंग्स।
+3. **Layer**, **Tool**, **Transform** और **Overview** — चुनी गई layer और सक्रिय टूल की सेटिंग्स।
 
-हिस्सों का आकार बदलने के लिए उनके बीच के dividers को खींचें, और Color तथा Properties टैब को collapse करने के लिए उनके दाईं ओर के chevron का उपयोग करें। आकार project के साथ सहेजे जाते हैं।
+हिस्सों का आकार बदलने के लिए उनके बीच के dividers को खींचें, और Color तथा Layer टैब को collapse करने के लिए उनके दाईं ओर के chevron का उपयोग करें। आकार project के साथ सहेजे जाते हैं।
 
-<Image src={layersPanel} alt="Layers पैनल: ऊपर color wheel; Inpaint Masks, Regional Guidance, Control Layers और Raster Layers वाली layer सूची, जिसमें mask, regional guidance और control पंक्तियों के अंत में एक बिंदु, एक आँख और एक ताला है और raster पंक्तियों के अंत में एक आँख और एक ताला, आँखें और ताले अपने-अपने एक कॉलम में; City raster layer के नीचे child पंक्ति के रूप में एक Exposure adjustment, जो एक connector रेखा से उससे जुड़ा है, उसकी आँख उसी कॉलम में; और Properties pane, जो चुनी गई depth control layer की सेटिंग्स दिखा रहा है।" width={420} />
+<Image src={layersPanel} alt="Layers पैनल: ऊपर color wheel; Inpaint Masks, Regional Guidance, Control Layers और Raster Layers वाली layer सूची, जिसमें mask, regional guidance और control पंक्तियों के अंत में एक बिंदु, एक आँख और एक ताला है और raster पंक्तियों के अंत में एक आँख और एक ताला, आँखें और ताले अपने-अपने एक कॉलम में; City raster layer के नीचे child पंक्ति के रूप में एक Exposure adjustment, जो एक connector रेखा से उससे जुड़ा है, उसकी आँख उसी कॉलम में; और Layer pane, जो चुनी गई depth control layer की सेटिंग्स दिखा रहा है।" width={420} />
 
 Layer types के परिचय के लिए, [Canvas से इमेज बनाना](/users-guide/canvas/introduction/#canvas-concepts) देखें।
 
@@ -27,7 +27,7 @@ Layer types के परिचय के लिए, [Canvas से इमेज
 
 * Color wheel, या **Switch to box picker** के ज़रिए एक box picker, और hex मान, जो हमेशा दिखता है। उसके बगल का format बटन केवल hex, RGB, HSB और HSL के बीच बदलता है, हर channel के लिए एक फ़ील्ड जोड़ते हुए।
 * **Swap foreground and background colors** (**X**) और **Reset colors to black and white** (**D**)।
-* **Pick a color from the canvas** — eyedropper। आप Brush, Eraser, Gradient, Text या Pan टूल के साथ canvas पर **Alt** दबाए भी रख सकते हैं। एक magnifying loupe pointer के नीचे इमेज का रंग और उसके RGB मान दिखाता है, Inpaint Mask और Regional Guidance overlays को अनदेखा करते हुए। Mask के अपने रंग तक पहुँचने के लिए mask की Properties में **Fill color** का उपयोग करें। [Canvas गाइड](/users-guide/canvas/canvas-guide/#tools) देखें।
+* **Pick a color from the canvas** — eyedropper। आप Brush, Eraser, Gradient, Text या Pan टूल के साथ canvas पर **Alt** दबाए भी रख सकते हैं। एक magnifying loupe pointer के नीचे इमेज का रंग और उसके RGB मान दिखाता है, Inpaint Mask और Regional Guidance overlays को अनदेखा करते हुए। Mask के अपने रंग तक पहुँचने के लिए Layer pane में mask की सेटिंग्स के **Fill color** का उपयोग करें। [Canvas गाइड](/users-guide/canvas/canvas-guide/#tools) देखें।
 * जब कोई inpaint mask या regional guidance layer चुनी होती है, तो एक तीसरा chip, **Mask tint**, उसके overlay का रंग एडिट करता है।
 
 Canvas पर **Alt** से रंग उठाने पर वह उसमें लिखा जाता है जिसे आप एडिट कर रहे हैं: **Mask tint** चुना होने पर mask tint, चुनी गई shape layer का fill (foreground chip) या stroke (background chip), चुनी गई text layer का रंग, और अन्यथा सक्रिय foreground या background रंग। रंग उठाने से कभी ऐसा fill या stroke चालू नहीं होता जो shape में नहीं है: ऐसी shape पर यह इसके बजाय सक्रिय foreground या background रंग सेट करता है। Layer बदलने वाला रंग उठाना एक undo योग्य step है। Eyedropper बटन **Mask tint** चुना होने पर mask tint सेट करता है, और अन्यथा सक्रिय foreground या background रंग।
@@ -52,7 +52,7 @@ Layers चार stacks में समूहित होती हैं: **I
 * Raster layers पर, एक आँख बटन (**Show or hide layer**)। छिपी हुई raster layer canvas से बाहर होती है और जनरेशन में कोई हिस्सा नहीं लेती।
 * एक ताला बटन (**Toggle lock**), जो editing को रोकता है। Lock की गई layer पर paint करना, उसे ले जाना या transform करना एक सूचना के साथ अस्वीकार कर दिया जाता है जो यह बताती है।
 
-पंक्तियों की child पंक्तियाँ हो सकती हैं, जो एक chevron के साथ दिखती हैं: raster layers पर adjustments और regenerate regions, inpaint masks पर noise और denoise limits, और regional guidance layers पर reference इमेज। Child पंक्ति अपना आइकन (या reference इमेज), अपना नाम, जहाँ हो वहाँ अपना मान, और अपना आँख बटन (**Enable/disable**) दिखाती है, जो उसे हटाए बिना बंद कर देता है। जब उसकी layer जनरेशन में हिस्सा नहीं लेती, तो child पंक्ति की आँख धुंधली होती है और child का कोई असर नहीं होता। Properties में child पंक्ति को एडिट करने के लिए उसे चुनें। हर खुली हुई layer या group से उसकी child पंक्तियों और उसके अंदर की layers तक पतली रेखाएँ जाती हैं, ताकि आप देख सकें कि क्या कहाँ का है।
+पंक्तियों की child पंक्तियाँ हो सकती हैं, जो एक chevron के साथ दिखती हैं: raster layers पर adjustments और regenerate regions, inpaint masks पर noise और denoise limits, और regional guidance layers पर reference इमेज। Child पंक्ति अपना आइकन (या reference इमेज), अपना नाम, जहाँ हो वहाँ अपना मान, और अपना आँख बटन (**Enable/disable**) दिखाती है, जो उसे हटाए बिना बंद कर देता है। जब उसकी layer जनरेशन में हिस्सा नहीं लेती, तो child पंक्ति की आँख धुंधली होती है और child का कोई असर नहीं होता। Layer pane में child पंक्ति को एडिट करने के लिए उसे चुनें। हर खुली हुई layer या group से उसकी child पंक्तियों और उसके अंदर की layers तक पतली रेखाएँ जाती हैं, ताकि आप देख सकें कि क्या कहाँ का है।
 
 Layers और child पंक्तियों के आँख बटन सूची के दाएँ किनारे पर एक कॉलम में होते हैं, उनके बगल में एक कॉलम में ताला बटन, और उनसे पहले एक कॉलम में mask, regional guidance और control पंक्तियों के बिंदु, चाहे कोई layer groups में कितनी भी गहराई में हो।
 
@@ -88,10 +88,10 @@ Steps के नीचे, **Restore points** उन canvases को सूच�
 ऊपर के आइकन layer को **Arrange** करते हैं (उसे सबसे आगे, आगे, पीछे या सबसे पीछे ले जाते हैं), **Duplicate layer** और **Group layers**। उनके नीचे:
 
 * **हर layer के लिए:**
-  * **Layer properties**, **Properties** टैब खोलता है और उसे layer के **Layer** सेक्शन तक scroll करता है।
+  * **Layer properties**, **Layer** टैब पर layer की सेटिंग्स खोलता है।
   * **Rename layer** और **Fit to frame** (layer को जनरेशन frame के अंदर फ़िट होने के लिए scale करता है)।
   * **Merge down** — layer को उसके नीचे वाली layer के साथ मिलाता है। हर layer के adjustments मिले हुए pixels में bake हो जाते हैं; undo दोनों layers को उनके adjustments के साथ वापस लाता है।
-  * **Copy to** — **Copy layer to clipboard** सहित, और दूसरे layer types में कॉपी।
+  * **Copy to** — **Copy layer to clipboard** सहित, और दूसरे layer types में कॉपी। Raster layer पर, **Copy to control layer** उसके pixels को एक नई control layer में कॉपी करता है, जिसकी सेटिंग्स फिर उसका **Type** पूछती हैं।
   * **Crop layer to frame** — layer का केवल वह हिस्सा रखता है जो जनरेशन frame के अंदर है। यह, कारण बताते हुए, ऐसी layer को अस्वीकार करता है जो lock है या किसी lock किए गए group के अंदर है, ऐसी layer जो पूरी तरह frame के बाहर है (crop करने से वह खाली रह जाएगी), और ऐसी layer जिसकी इमेज पढ़ी नहीं जा सकी, उदाहरण के लिए क्योंकि उसे Gallery से डिलीट कर दिया गया था। Crop की गई control layer अपना **Type** बनाए रखती है, लेकिन उसका crop किया गया map उसकी इमेज बन जाता है: जिस मूल इमेज से उसे detect किया गया था वह अब नहीं रखी जाती, और **Detection** बदलकर **None** हो जाता है।
   * **Save layer to board** — layer को Gallery में एक अपलोड के रूप में सहेजता है, Uncategorized में या उसके submenu से चुने गए किसी board में।
   * **Hide layer** (inpaint masks, regional guidance और control layers पर, **Exclude from generation**, पंक्ति के बिंदु की तरह; दोनों तरह की layers चुनी होने पर, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** और **Color label**। Bookmark की गई layer वह है जहाँ canvas पर **Q** स्विच करता है; वापस आने के लिए **Q** फिर से दबाएँ। Bookmark project में सहेजा नहीं जाता: यह तब तक रहता है जब तक project आपके browser में खुला है और reload पर रीसेट हो जाता है।
@@ -103,30 +103,23 @@ Steps के नीचे, **Restore points** उन canvases को सूच�
   * **Add adjustment** — Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze या Noise। Adjustments non-destructive होते हैं और child पंक्तियों के रूप में दिखते हैं। Texture, Clarity और Dehaze डिटेल और contrast बदलते हैं; Noise, film grain जोड़ता है।
   * **Add regenerate region** — जहाँ layer में सामग्री है वहाँ दोबारा जनरेट करता है, एक live inpaint mask की तरह: layer पर मौजूद हर चीज़ दोबारा जनरेट होने वाले क्षेत्र को चिह्नित करती है, और जैसे-जैसे आप layer को एडिट करते रहते हैं, यह उसका पालन करता है। मेनू आइटम के नीचे इसे "Inpaint where this layer has content." के रूप में संक्षेप में बताता है।
   * **Filter**, **Select object** और **Run workflow** — layer को process करते हैं; [Canvas गाइड](/users-guide/canvas/canvas-guide/#filters-and-object-selection) देखें।
-  * **Use as control layer** — layer के pixels को एक नई control layer में कॉपी करता है, जिसकी Properties फिर उसका **Type** पूछती हैं।
   * **Boolean operations** — layer को उसके नीचे वाली layer के साथ मिलाते हैं: intersect, cut out, cut away या exclude।
-  * **Convert to** — इसे control layer, inpaint mask या regional guidance layer बनाता है। Text, shape और gradient layers को सामान्य pixels में rasterize भी किया जा सकता है। Control layers में adjustments नहीं होते, इसलिए adjustments वाली layer को control layer में बदलने, या उसे control layer के रूप में उपयोग करने से, वे layer के scaling और rotation के साथ उसके pixels में bake हो जाते हैं; undo raster layer को उसके adjustments के साथ वापस लाता है।
-* **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, और **Hide on canvas**, पंक्ति की आँख की तरह। Control layer का map, Properties में उसकी **Detection** पंक्ति से आता है, इसलिए उसमें **Filter** नहीं होता।
+  * **Convert to** — इसे control layer, inpaint mask या regional guidance layer बनाता है। Text, shape और gradient layers को सामान्य pixels में rasterize भी किया जा सकता है। Control layers में adjustments नहीं होते, इसलिए adjustments वाली layer को control layer में बदलने, या उसे control layer में कॉपी करने से, वे layer के scaling और rotation के साथ उसके pixels में bake हो जाते हैं; undo raster layer को उसके adjustments के साथ वापस लाता है।
+* **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, और **Hide on canvas**, पंक्ति की आँख की तरह। Control layer का map, Layer pane में उसकी **Detection** पंक्ति से आता है, इसलिए उसमें **Filter** नहीं होता।
 * **Inpaint masks:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (इमेज के mask किए गए हिस्से को एक नई layer में कॉपी करता है), और **Hide on canvas**।
 * **Regional guidance:** **Transform**, **Enable auto-negative**, **Add reference image**, और **Hide on canvas**।
 
 जब कई layers चुनी होती हैं, तो मेनू **Merge selected layers** भी देता है। जब केवल inpaint masks चुने होते हैं, तो यह इसके बजाय **Merge masks** देता है: masks को एक नए inpaint mask में मिला दिया जाता है, जिसका नाम सबसे ऊपर वाले mask के नाम के साथ "merged" जोड़कर रखा जाता है। यह हर उस जगह को कवर करता है जिसे किसी भी mask ने कवर किया था, हर mask की opacity चाहे जो हो, पूरी strength पर, और सबसे ऊपर वाले mask का fill रंग और style लेता है। नया mask वहाँ रखा जाता है जहाँ सबसे ऊपर वाला था, भले ही masks अलग-अलग groups में हों, और उनकी जगह ले लेता है। Merge masks के लिए सामग्री वाले दो या अधिक सक्षम, बिना lock के inpaint masks चाहिए, जिनकी noise और denoise limit सेटिंग्स मेल खाती हों, क्योंकि नया mask अपने पूरे क्षेत्र पर एक ही सेटिंग लागू करता है। जब आइटम उपलब्ध नहीं होता, तो उसे हाइलाइट करने पर कारण दिखता है। एक undo मूल masks को वापस लाता है।
 
-## Properties
+## Layer और Tool panes
 
-**Properties** टैब के ऊपर एक हेडिंग बताती है कि वह क्या एडिट कर रहा है: **Layer:** या **Group:** के बाद चुनी गई layer या group का नाम, Filter या Select Object ऑपरेशन चलने के दौरान **Operation:** के बाद ऑपरेशन का नाम, या *No layer selected*। scroll करते समय यह नज़र में रहती है, ताकि आप हमेशा बता सकें कि नीचे की सेटिंग्स किस layer की हैं।
+**Layer** टैब में चुनी गई layer की, या चुनी गई child पंक्ति की, सेटिंग्स होती हैं; उसके सेक्शन का हेडर layer का नाम बताता है। **Tool** टैब में सक्रिय canvas टूल के विकल्प होते हैं; [Canvas गाइड](/users-guide/canvas/canvas-guide/#tool-options) देखें।
 
-हेडिंग के नीचे, टैब अधिकतम तीन सेक्शन दिखाता है, इस क्रम में:
+जिस टैब में दिखाने को कुछ नहीं होता, वह उपलब्ध नहीं रहता: **Layer** तब, जब कोई layer चुनी न हो, **Transform** तब, जब कोई layer चुनी न हो और कोई transform चल न रहा हो, और **Tool** तब, जब सक्रिय टूल के कोई विकल्प न हों, जैसे Pan। तब पैनल कोई दूसरा टैब दिखाता है, और आपके टैब में फिर से दिखाने को कुछ होते ही उस पर लौट आता है।
 
-1. चल रहे ऑपरेशन की सेटिंग्स — जब कोई **Filter** या **Select Object** ऑपरेशन चल रहा हो। किसी layer के मेनू से इनमें से कोई भी शुरू करने पर Layers पैनल इसी टैब पर खुलता है। काम करते समय सेक्शन का हेडर दिखाता है कि ऑपरेशन क्या कर रहा है, और ऑपरेशन के नाम पर hover करने से वह layer दिखती है जिस पर वह चलता है। इसके बटन इसकी सेटिंग्स के बाद आते हैं, और उनके नीचे कोई error दिखती है।
-2. **Tool** — सक्रिय canvas टूल के विकल्प; [Canvas गाइड](/users-guide/canvas/canvas-guide/#tool-options) देखें।
-3. **Layer** — चुनी गई layer की सेटिंग्स।
+विकल्पों वाला कोई टूल चुनने पर Tool टैब सामने आ जाता है, सिवाय तब जब Transform टैब दिख रहा हो और आप Transform चुनें। जिन टूल्स को आप केवल दबाए रखते हैं, जैसे pan करने के लिए **Space** या रंग उठाने के लिए **Alt**, वे ऐसा नहीं करते। Layer चुनने से टैब कभी नहीं बदलता, और किसी layer की सेटिंग्स खोलने का हर तरीका, जैसे उसके मेनू में **Layer properties** या layer जोड़ना, Layer टैब खोलता है।
 
-:::tip[Layer की सेटिंग्स के लिए नीचे scroll करें]
-**Layer** सेक्शन tool विकल्पों के बाद आता है, इसलिए ज़्यादातर स्क्रीन पर यह pane के दिखाई देने वाले हिस्से के नीचे शुरू होता है। उस पर जाने के लिए layer पर राइट-क्लिक करें और **Layer properties** चुनें, Properties pane को नीचे scroll करें, या pane के ऊपर के divider को ऊपर खींचकर उसे लंबा करें।
-:::
-
-Filter या Select Object चलने के दौरान Layer सेक्शन धुंधला रहता है।
+जब कोई **Filter** या **Select Object** ऑपरेशन चल रहा हो, तो उसकी सेटिंग्स Layer और Tool दोनों टैब पर सबसे पहले आती हैं, और उसके खत्म होने तक टैब का बाकी हिस्सा धुंधला रहता है। किसी layer के मेनू से इनमें से कोई भी शुरू करने पर Layer टैब खुलता है। काम करते समय सेक्शन का हेडर दिखाता है कि ऑपरेशन क्या कर रहा है, और ऑपरेशन के नाम पर hover करने से वह layer दिखती है जिस पर वह चलता है। इसके बटन इसकी सेटिंग्स के बाद आते हैं, और उनके नीचे कोई error दिखती है।
 
 ### Raster layer
 
@@ -169,7 +162,7 @@ Noise के बारे में जानने योग्य बाते
 Texture, Clarity और Dehaze के बारे में जानने योग्य बातें:
 
 * **इनकी गणना बैकग्राउंड में होती है।** हर एक पूरी layer को देखता है, इसलिए canvas इसकी गणना बैकग्राउंड में करता है और responsive बना रहता है। इस बीच, canvas पिछला नतीजा दिखाता है, या उस पर paint करने के बाद इनके बिना layer। जब काम में थोड़ा ज़्यादा समय लगता है, तो layer की पंक्ति पर एक छोटा spinner दिखता है।
-* **साइज़ सीमा।** ये 4096 × 4096 px (16.8 megapixels, जिसे layer की दिखाई देने वाली सामग्री के फैलाव वाले क्षेत्र पर मापा जाता है, layer के अपने pixels में किसी भी scaling से पहले; group के लिए, document resolution पर) से बड़ी सामग्री पर नहीं चल सकते। तब layer या group की पंक्ति पर एक चेतावनी आइकन दिखता है, canvas इन्हें छोड़ देता है, और ऐसी कोई भी चीज़ जो इनके साथ layer के pixels का उपयोग करती है — जनरेट करना, export करना, merge करना, rasterize करना, filter करना, control layer में बदलना या उसके रूप में उपयोग करना, frame तक crop करना (एक layer, या सभी layers जब यह layer frame से आगे जाती है), PSD में सहेजना, इमेज layer पर paint करना — layer या group का नाम बताने वाले एक संदेश के साथ अस्वीकार कर दी जाती है। इन्हें निष्क्रिय करें या हटाएँ, या सामग्री को crop करें। जब canvas memory पर्याप्त न हो या गणना विफल हो जाए, तब भी यही चेतावनी दिखती है; क्या करना है जानने के लिए उस पर hover करें, या Properties में इसे पढ़ने के लिए adjustment चुनें।
+* **साइज़ सीमा।** ये 4096 × 4096 px (16.8 megapixels, जिसे layer की दिखाई देने वाली सामग्री के फैलाव वाले क्षेत्र पर मापा जाता है, layer के अपने pixels में किसी भी scaling से पहले; group के लिए, document resolution पर) से बड़ी सामग्री पर नहीं चल सकते। तब layer या group की पंक्ति पर एक चेतावनी आइकन दिखता है, canvas इन्हें छोड़ देता है, और ऐसी कोई भी चीज़ जो इनके साथ layer के pixels का उपयोग करती है — जनरेट करना, export करना, merge करना, rasterize करना, filter करना, control layer में बदलना या कॉपी करना, frame तक crop करना (एक layer, या सभी layers जब यह layer frame से आगे जाती है), PSD में सहेजना, इमेज layer पर paint करना — layer या group का नाम बताने वाले एक संदेश के साथ अस्वीकार कर दी जाती है। इन्हें निष्क्रिय करें या हटाएँ, या सामग्री को crop करें। जब canvas memory पर्याप्त न हो या गणना विफल हो जाए, तब भी यही चेतावनी दिखती है; क्या करना है जानने के लिए उस पर hover करें, या Layer pane में इसे पढ़ने के लिए adjustment चुनें।
 * **जो आप देखते हैं, वही मिलता है।** जनरेट करना, export करना, merge करना, rasterize करना और PSD में सहेजना canvas वाले नतीजे का ही उपयोग करते हैं, और अगर canvas अभी उस पर काम कर रहा है तो पहले उसकी गणना करते हैं। एक अपवाद: PSD में group adjustments नहीं होते, इसलिए किसी group के Texture, Clarity और Dehaze उसकी हर layer पर अलग से लागू होते हैं, और PSD, canvas से अलग दिख सकता है।
 * **Selection खींचते समय**, खींचे गए pixels इनके बिना दिखते हैं; रखे जाने के बाद, layer की गणना इनके साथ फिर से होती है।
 * उन layers के **Thumbnails**, जिन्हें canvas ने अभी तक नहीं दिखाया है, इन्हें छोड़ सकते हैं।
@@ -200,7 +193,7 @@ Invoke के पुराने वर्ज़न में बनाई ग�
 
 ### Inpaint mask
 
-नया Canvas एक coral inpaint mask (`#e07575`) के साथ शुरू होता है। सेशन में आपके द्वारा जोड़ा गया पहला mask हरे (`#83d683`) से शुरू होता है। जोड़े गए masks दस रंगों के बीच बारी-बारी से बदलते हैं। जब तक अप्रयुक्त रंग बचे हों, यह चक्र मौजूदा Canvas पर उस mask type द्वारा पहले से उपयोग किए गए रंगों को छोड़ देता है। Regional Guidance उसी palette को एक अलग चक्र में उपयोग करता है, जो भी हरे से शुरू होता है। आप Properties में किसी भी layer का fill रंग बदल सकते हैं।
+नया Canvas एक coral inpaint mask (`#e07575`) के साथ शुरू होता है। सेशन में आपके द्वारा जोड़ा गया पहला mask हरे (`#83d683`) से शुरू होता है। जोड़े गए masks दस रंगों के बीच बारी-बारी से बदलते हैं। जब तक अप्रयुक्त रंग बचे हों, यह चक्र मौजूदा Canvas पर उस mask type द्वारा पहले से उपयोग किए गए रंगों को छोड़ देता है। Regional Guidance उसी palette को एक अलग चक्र में उपयोग करता है, जो भी हरे से शुरू होता है। आप Layer pane में किसी भी layer का fill रंग बदल सकते हैं।
 
 * **Fill color** और **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal या Vertical) — mask स्क्रीन पर कैसे बनाया जाता है। Canvas को zoom करने पर रेखाएँ अपनी दूरी बनाए रखती हैं।
 * **Invert mask** — mask किए गए और बिना mask वाले हिस्सों की अदला-बदली करें।
