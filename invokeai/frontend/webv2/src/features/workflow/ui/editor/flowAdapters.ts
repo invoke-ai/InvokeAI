@@ -15,7 +15,6 @@ import type {
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
 import type { CSSProperties } from 'react';
 
-import { isExecutableInvocationType } from '@features/workflow/graph';
 import { LOOP_LINKAGE_STROKE } from '@features/workflow/ui/loopLinkage';
 import {
   CONNECTOR_INPUT_HANDLE,
@@ -71,9 +70,7 @@ const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, i) => name === b[i]);
 
 export interface InvocationNodeTemplateView {
-  hasImageOutput: boolean;
   inputTemplates: FieldInputTemplate[];
-  isExecutable: boolean;
   outputTemplates: FieldOutputTemplate[];
   template: InvocationTemplate;
 }
@@ -81,16 +78,11 @@ export interface InvocationNodeTemplateView {
 const sortByUiOrder = <T extends { uiOrder?: number | null }>(templates: T[]): T[] =>
   [...templates].sort((a, b) => (a.uiOrder ?? Number.MAX_SAFE_INTEGER) - (b.uiOrder ?? Number.MAX_SAFE_INTEGER));
 
-const hasImageOutput = (template: InvocationTemplate): boolean =>
-  template.type !== 'image' && Object.values(template.outputs).some((output) => output.type.name === 'ImageField');
-
 const createInvocationNodeTemplateView = (
   template: InvocationTemplate,
   inputs: FieldInputTemplate[] = Object.values(template.inputs)
 ): InvocationNodeTemplateView => ({
-  hasImageOutput: hasImageOutput(template),
   inputTemplates: sortByUiOrder(inputs.filter((input) => !input.uiHidden)),
-  isExecutable: isExecutableInvocationType(template.type),
   outputTemplates: Object.values(template.outputs),
   template,
 });

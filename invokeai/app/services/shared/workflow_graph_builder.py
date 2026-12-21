@@ -9,6 +9,7 @@ from invokeai.app.invocations.call_saved_workflow import (
 )
 from invokeai.app.invocations.loops import LOOP_LINKAGE_FIELD
 from invokeai.app.services.shared.graph import Edge, EdgeConnection, Graph
+from invokeai.app.services.shared.graph_models import NODE_SETTING_FIELDS
 
 CONNECTOR_INPUT_HANDLE = "in"
 CONNECTOR_OUTPUT_HANDLE = "out"
@@ -63,6 +64,11 @@ def _get_form_elements(workflow: Mapping[str, Any]) -> tuple[Mapping[str, Any], 
     return elements, root_element_id
 
 
+def _is_callable_input(field_name: str) -> bool:
+    # A form entry for Use cache or Save to Gallery sets the node's own attribute; a caller cannot pass it in.
+    return field_name not in NODE_SETTING_FIELDS
+
+
 def _collect_exposed_inputs_from_form(workflow: Mapping[str, Any]) -> set[str]:
     elements, root_element_id = _get_form_elements(workflow)
     if not elements or root_element_id is None:
@@ -89,7 +95,7 @@ def _collect_exposed_inputs_from_form(workflow: Mapping[str, Any]) -> set[str]:
                 if _is_mapping(field_identifier):
                     node_id = field_identifier.get("nodeId")
                     field_name = field_identifier.get("fieldName")
-                    if isinstance(node_id, str) and isinstance(field_name, str):
+                    if isinstance(node_id, str) and isinstance(field_name, str) and _is_callable_input(field_name):
                         exposed_inputs.add(_build_dynamic_input_name(node_id, field_name))
 
         data = element.get("data")
@@ -118,7 +124,7 @@ def get_exposed_workflow_input_names(workflow: Mapping[str, Any]) -> set[str]:
             continue
         node_id = field.get("nodeId")
         field_name = field.get("fieldName")
-        if isinstance(node_id, str) and isinstance(field_name, str):
+        if isinstance(node_id, str) and isinstance(field_name, str) and _is_callable_input(field_name):
             fallback_inputs.add(_build_dynamic_input_name(node_id, field_name))
 
     return fallback_inputs

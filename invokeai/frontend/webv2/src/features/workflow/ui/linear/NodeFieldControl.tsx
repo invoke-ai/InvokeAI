@@ -1,24 +1,35 @@
 import type { SeedMode } from '@platform/core/seed';
 
 import { Alert, Box, Field, HStack, Icon, Input, Stack, Text } from '@chakra-ui/react';
-import { isInvocationNode, type NodeFieldFormElement, type ProjectGraphState } from '@features/workflow/contracts';
+import {
+  isInvocationNode,
+  type NodeFieldFormElement,
+  type ProjectGraphState,
+  type WorkflowInvocationNode,
+} from '@features/workflow/contracts';
 import { getWorkflowFieldSeedMode, isSeedInputField } from '@features/workflow/graph';
 import { useInvocationTemplatesSelector } from '@features/workflow/react';
 import { getFieldIssueReason } from '@features/workflow/ui/editor/nodeStatusText';
 import { WorkflowFieldInput } from '@features/workflow/ui/fields/WorkflowFieldInput';
+import { getNodeSettingConnectionHint, getNodeSettingLabel } from '@features/workflow/ui/nodeSettingText';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
-import { useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
+import { useWorkflowCapabilitiesSelector, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import {
   cloneWorkflowFieldDefault,
   getEffectiveWorkflowFieldDescription,
   getNodeFieldFormSettings,
+  getNodeSettingChecked,
+  getNodeSettingTemplate,
   getRandomWorkflowFieldValue,
   isDirectInputField,
   isNamedAutoBoard,
   isWorkflowFieldValueDefault,
+  nodeOffersSetting,
+  USE_CACHE_SETTING,
   getWorkflowBatchGroupId,
   isWorkflowBatchNodeType,
   judgeWorkflowFields,
+  type NodeSettingName,
 } from '@features/workflow/utility';
 import { FieldLabel, IconButton, Tooltip } from '@platform/ui';
 import { DicesIcon, RotateCcwIcon } from 'lucide-react';
@@ -54,7 +65,128 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
     ? `${invocationNode.data.label || templates[invocationNode.data.type]?.title || invocationNode.data.type}${groupSuffix}`
     : '';
 
-  return { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, projectId, template };
+  // A node setting has no field instance or judged state; it is bound while its node still offers it.
+  const setting =
+    invocationNode && nodeOffersSetting(templates[invocationNode.data.type], fieldName) ? fieldName : null;
+
+  return {
+    fieldName,
+    fieldState,
+    formSettings,
+    instance,
+    invocationNode,
+    nodeContext,
+    nodeId,
+    projectId,
+    setting,
+    template,
+  };
+};
+
+/** A form entry for Use cache or Save to Gallery: the node's own switch, its label held by the element. */
+const NodeSettingFieldControl = ({
+  element,
+  invocationNode,
+  isLabelEditable,
+  nodeContext,
+  setting,
+  isConnected,
+}: {
+  element: NodeFieldFormElement;
+  invocationNode: WorkflowInvocationNode;
+  isLabelEditable: boolean;
+  isConnected: boolean;
+  nodeContext: string;
+  setting: NodeSettingName;
+}) => {
+  const { t } = useTranslation();
+  const { editGraph } = useProjectGraphCommands();
+  const canUseCache = useWorkflowCapabilitiesSelector((capabilities) => capabilities.canUseCache);
+  const [draftLabel, setDraftLabel] = useState<string | null>(null);
+  const defaultLabel = getNodeSettingLabel(t, setting);
+  const label = element.data.label || defaultLabel;
+  const isRestricted = setting === USE_CACHE_SETTING && !canUseCache;
+  const hint = getNodeSettingConnectionHint(t, setting);
+  const checked = getNodeSettingChecked(invocationNode, setting);
+  // The switch is named by its template's title: the label shown beside it, renamed or translated.
+  const template = useMemo(() => ({ ...getNodeSettingTemplate(setting), title: label }), [label, setting]);
+  const onChange = useCallback(
+    (value: unknown) =>
+      editGraph(
+        setting === USE_CACHE_SETTING
+          ? { nodeId: invocationNode.id, type: 'setNodeUseCache', useCache: value === true }
+          : { isIntermediate: value !== true, nodeId: invocationNode.id, type: 'setNodeIsIntermediate' }
+      ),
+    [editGraph, invocationNode.id, setting]
+  );
+  const onLabelChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      setDraftLabel(event.currentTarget.value);
+      // The default label is the unset one, so typing it back follows the translation again.
+      const next = event.currentTarget.value;
+
+      editGraph({ elementId: element.id, label: next === defaultLabel ? '' : next, type: 'setNodeFieldLabel' });
+    },
+    [defaultLabel, editGraph, element.id]
+  );
+  const onLabelBlur = useCallback(() => setDraftLabel(null), []);
+  const onLabelFocus = useCallback(() => setDraftLabel(label), [label]);
+
+  // Only administrators see the cache switch in the form; the builder keeps the card so it can still move or go.
+  if (isRestricted && !isLabelEditable) {
+    return null;
+  }
+
+  return (
+    <Field.Root minW="0" w="full">
+      <Stack gap="1" minW="0" w="full">
+        <HStack gap="1" minH="6" minW="0" w="full">
+          {isLabelEditable ? (
+            <Input
+              aria-label={t('nodes.fieldLabel')}
+              color="fg.muted"
+              fontSize="xs"
+              fontWeight="600"
+              h="5"
+              placeholder={defaultLabel}
+              value={draftLabel ?? label}
+              variant="flushed"
+              w="full"
+              onBlur={onLabelBlur}
+              onChange={onLabelChange}
+              onFocus={onLabelFocus}
+            />
+          ) : (
+            <Tooltip content={`${nodeContext} → ${defaultLabel}`}>
+              <Stack flex="1" gap="0" minW="0">
+                <FieldLabel>{label}</FieldLabel>
+              </Stack>
+            </Tooltip>
+          )}
+        </HStack>
+        {isConnected ? (
+          <Text color="fg.subtle" fontSize="xs">
+            {t('nodes.providedByConnection')}
+            {hint ? ` ${hint}` : null}
+          </Text>
+        ) : (
+          <WorkflowFieldInput
+            disabled={isRestricted}
+            id={`${element.id}-value`}
+            nodeId={invocationNode.id}
+            template={template}
+            value={checked}
+            onChange={onChange}
+          />
+        )}
+        {isRestricted ? (
+          <Text color="fg.subtle" fontSize="xs">
+            {t('nodes.useCacheAdminOnly')}
+          </Text>
+        ) : null}
+      </Stack>
+    </Field.Root>
+  );
 };
 
 export const NodeFieldControl = ({
@@ -69,8 +201,18 @@ export const NodeFieldControl = ({
 }) => {
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
-  const { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, projectId, template } =
-    useNodeFieldBinding(element, projectGraph);
+  const {
+    fieldName,
+    fieldState,
+    formSettings,
+    instance,
+    invocationNode,
+    nodeContext,
+    nodeId,
+    projectId,
+    setting,
+    template,
+  } = useNodeFieldBinding(element, projectGraph);
   // The form stays mounted across a workflow switch; a value that arrives later (an upload) must still land in the
   // workflow this control rendered.
   const target = useMemo(() => ({ projectId, workflowId: projectGraph.id }), [projectId, projectGraph.id]);
@@ -129,6 +271,19 @@ export const NodeFieldControl = ({
       editGraph({ fieldName, nodeId, type: 'setFieldValue', value: getRandomWorkflowFieldValue(effectiveTemplate) });
     }
   }, [editGraph, effectiveTemplate, fieldName, nodeId]);
+
+  if (invocationNode && setting) {
+    return (
+      <NodeSettingFieldControl
+        element={element}
+        invocationNode={invocationNode}
+        isConnected={projectGraph.edges.some((edge) => edge.target === nodeId && edge.targetHandle === setting)}
+        isLabelEditable={isLabelEditable}
+        nodeContext={nodeContext}
+        setting={setting}
+      />
+    );
+  }
 
   if (!invocationNode || !template || !fieldState) {
     return (

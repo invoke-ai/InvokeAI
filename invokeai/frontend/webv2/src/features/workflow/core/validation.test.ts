@@ -423,3 +423,97 @@ describe('validateConnection', () => {
     ).toMatch(/StringField cannot connect to IntegerField/);
   });
 });
+
+describe('validateConnection into node settings', () => {
+  const makeFlag = (id: string) => makeNode(id, 'boolean');
+  const document: Pick<ProjectGraphState, 'edges' | 'nodes'> = {
+    edges: [],
+    nodes: [makeFlag('flag'), makeFlag('other'), makeNode('image', 'blank_image'), makeNode('text', 'string')],
+  };
+  const connect = (
+    targetHandle: string,
+    options?: Parameters<typeof validateConnection>[3],
+    sourceNodeId = 'flag',
+    targetNodeId = 'image',
+    from: Pick<ProjectGraphState, 'edges' | 'nodes'> = document
+  ) =>
+    validateConnection(
+      { sourceHandle: 'value', sourceNodeId, targetHandle, targetNodeId },
+      from,
+      loopTemplates,
+      options
+    );
+
+  it('accepts a boolean into either setting of a node that offers them', () => {
+    expect(connect('use_cache')).toBeNull();
+    expect(connect('is_intermediate')).toBeNull();
+    expect(getWorkflowTargetFieldType(document, loopTemplates, 'image', 'is_intermediate')).toEqual(
+      single('BooleanField')
+    );
+  });
+
+  it('refuses a node without an image output, and a source that is not boolean', () => {
+    expect(connect('use_cache', undefined, 'flag', 'other')).toMatch(/no known definition/);
+    expect(connect('is_intermediate', undefined, 'text')).toMatch(/StringField cannot connect to BooleanField/);
+  });
+
+  it('resolves the type a connector must carry to feed a setting', () => {
+    const throughConnector = {
+      edges: [
+        {
+          id: 'c-out',
+          source: 'conn',
+          sourceHandle: 'out',
+          target: 'image',
+          targetHandle: 'is_intermediate',
+          type: 'default' as const,
+        },
+      ],
+      nodes: [...document.nodes, makeConnector('conn')],
+    };
+
+    expect(getWorkflowTargetFieldType(throughConnector, loopTemplates, 'conn', 'in')).toEqual(single('BooleanField'));
+    expect(connect('in', undefined, 'text', 'conn', throughConnector)).toMatch(
+      /StringField cannot connect to BooleanField/
+    );
+  });
+
+  it('keeps one inbound edge per setting', () => {
+    const connected = {
+      ...document,
+      edges: [
+        {
+          id: 'e1',
+          source: 'flag',
+          sourceHandle: 'value',
+          target: 'image',
+          targetHandle: 'is_intermediate',
+          type: 'default' as const,
+        },
+      ],
+    };
+
+    expect(connect('is_intermediate', undefined, 'other', 'image', connected)).toMatch(/already has a connection/);
+    expect(connect('use_cache', undefined, 'other', 'image', connected)).toBeNull();
+  });
+
+  it('refuses a new connection into Use cache without the right, but keeps an existing edge reconnectable', () => {
+    const connected = {
+      ...document,
+      edges: [
+        {
+          id: 'e1',
+          source: 'flag',
+          sourceHandle: 'value',
+          target: 'image',
+          targetHandle: 'use_cache',
+          type: 'default' as const,
+        },
+      ],
+    };
+
+    expect(connect('use_cache', { canUseCache: false })).toMatch(/administrator/);
+    expect(connect('is_intermediate', { canUseCache: false })).toBeNull();
+    expect(connect('use_cache', { canUseCache: false, ignoredEdgeId: 'e1' }, 'other', 'image', connected)).toBeNull();
+  });
+});

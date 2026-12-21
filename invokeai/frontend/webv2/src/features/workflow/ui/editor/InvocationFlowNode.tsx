@@ -30,6 +30,7 @@ import {
   type WorkflowNodeChromeState,
   type WorkflowNodeStatus,
 } from '@features/workflow/ui/nodeChrome';
+import { getNodeSettingConnectionHint, getNodeSettingLabel } from '@features/workflow/ui/nodeSettingText';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import {
   useOpenNodesManager,
@@ -45,12 +46,17 @@ import {
   getFieldTypeLabel,
   getNodeUpdateStatus,
   getOutputFieldNamesByScope,
+  getNodeSettingChecked,
+  getNodeSettingTemplate,
+  getShownNodeSettingNames,
   getWorkflowBatchGroupId,
   isWorkflowBatchNodeType,
   getOutputFieldRows,
   isDirectInputField,
   isExposableField,
   isWorkflowFieldValueDefault,
+  USE_CACHE_SETTING,
+  type NodeSettingName,
   type WorkflowFieldState,
   type WorkflowNodeFieldStates,
   type WorkflowNodeUpdateStatus,
@@ -587,53 +593,39 @@ const NodeInfoButton = ({
   );
 };
 
-const NodeFooter = ({ canUseCache, node }: { canUseCache: boolean; node: WorkflowInvocationNode }) => {
+const FormToggleButton = ({
+  fieldName,
+  isExposed,
+  label,
+  nodeId,
+}: {
+  fieldName: string;
+  isExposed: boolean;
+  label: string;
+  nodeId: string;
+}) => {
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
+  const formLabel = isExposed ? t('nodes.removeFieldFromForm', { label }) : t('nodes.addFieldToForm', { label });
 
   return (
-    <Flex
-      align="center"
-      bg="bg.subtle"
-      borderBottomRadius="lg"
-      borderColor="border.subtle"
-      borderTopWidth="1px"
-      className="nodrag"
-      gap="3"
-      justify="space-between"
-      minH="8"
-      px="2.5"
-      py={WORKFLOW_NODE_DENSITY.rowPaddingY}
-    >
-      <HStack gap="4">
-        {canUseCache ? (
-          <Checkbox.Root
-            checked={node.data.useCache}
-            colorPalette="accent"
-            size="sm"
-            onCheckedChange={(event) =>
-              editGraph({ nodeId: node.id, type: 'setNodeUseCache', useCache: event.checked === true })
-            }
-          >
-            <Checkbox.HiddenInput />
-            <Checkbox.Control />
-            <Checkbox.Label fontSize="xs">{t('nodes.useCache')}</Checkbox.Label>
-          </Checkbox.Root>
-        ) : null}
-        <Checkbox.Root
-          checked={!node.data.isIntermediate}
-          colorPalette="accent"
-          size="sm"
-          onCheckedChange={(event) =>
-            editGraph({ isIntermediate: event.checked !== true, nodeId: node.id, type: 'setNodeIsIntermediate' })
-          }
-        >
-          <Checkbox.HiddenInput />
-          <Checkbox.Control />
-          <Checkbox.Label fontSize="xs">{t('nodes.saveToGallery')}</Checkbox.Label>
-        </Checkbox.Root>
-      </HStack>
-    </Flex>
+    <Tooltip content={formLabel}>
+      <IconButton
+        aria-label={formLabel}
+        className="nodrag"
+        color="fg.subtle"
+        size="xs"
+        variant="ghost"
+        onClick={() =>
+          editGraph({
+            fieldIdentifier: { fieldName, nodeId },
+            type: isExposed ? 'unexposeField' : 'exposeField',
+          })
+        }
+      >
+        <Icon as={isExposed ? MinusIcon : PlusIcon} boxSize="3" />
+      </IconButton>
+    </Tooltip>
   );
 };
 
@@ -690,7 +682,6 @@ const InputFieldActions = ({
 }) => {
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
-  const formLabel = isExposed ? t('nodes.removeFieldFromForm', { label }) : t('nodes.addFieldToForm', { label });
   const isResetDisabled = isLocked || (showsControl && isWorkflowFieldValueDefault(template, instance?.value));
 
   return (
@@ -726,23 +717,7 @@ const InputFieldActions = ({
         </Tooltip>
       ) : null}
       {showsControl && isExposableField(template) ? (
-        <Tooltip content={formLabel}>
-          <IconButton
-            aria-label={formLabel}
-            className="nodrag"
-            color="fg.subtle"
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              editGraph({
-                fieldIdentifier: { fieldName, nodeId },
-                type: isExposed ? 'unexposeField' : 'exposeField',
-              })
-            }
-          >
-            <Icon as={isExposed ? MinusIcon : PlusIcon} boxSize="3" />
-          </IconButton>
-        </Tooltip>
+        <FormToggleButton fieldName={fieldName} isExposed={isExposed} label={label} nodeId={nodeId} />
       ) : null}
     </HStack>
   );
@@ -952,6 +927,173 @@ const InputFieldRow = memo(function InputFieldRow({
     </Box>
   );
 });
+
+/** A footer setting as a field row: its handle sits on the label, and it joins the form like any input. */
+const NodeSettingRow = memo(function NodeSettingRow({
+  canUseCache,
+  checked,
+  isConnected,
+  isExposed,
+  isPointerArmed,
+  isSkeleton,
+  name,
+  nodeId,
+}: {
+  canUseCache: boolean;
+  checked: boolean;
+  isConnected: boolean;
+  isExposed: boolean;
+  isPointerArmed: boolean;
+  isSkeleton: boolean;
+  name: NodeSettingName;
+  nodeId: string;
+}) {
+  const { t } = useTranslation();
+  const { editGraph } = useProjectGraphCommands();
+  const template = getNodeSettingTemplate(name);
+  const label = getNodeSettingLabel(t, name);
+  const hint = getNodeSettingConnectionHint(t, name);
+  const isAdminOnly = name === USE_CACHE_SETTING;
+  const canEdit = !isAdminOnly || canUseCache;
+  const handleTooltip = [getHandleTypeTooltip(template.type, t('nodes.any'), t), hint].filter(Boolean).join(' · ');
+  const handle = (
+    <Tooltip
+      content={handleTooltip}
+      disabled={!isPointerArmed}
+      positioning={INPUT_HANDLE_TOOLTIP_POSITIONING}
+      showArrow
+    >
+      <Handle
+        id={name}
+        isConnectable={canEdit}
+        position={Position.Left}
+        style={{ ...getWorkflowNodeHandleStyle(template.type, 'left'), left: -ROW_PADDING_X, top: PORT_TOP }}
+        type="target"
+      />
+    </Tooltip>
+  );
+
+  if (isSkeleton) {
+    return (
+      <Box px={WORKFLOW_NODE_DENSITY.rowPaddingX} py={WORKFLOW_NODE_DENSITY.rowPaddingY}>
+        <HStack gap="1.5" h={WORKFLOW_NODE_DENSITY.labelLine} position="relative">
+          {handle}
+          <SkeletonBar w="40%" />
+        </HStack>
+      </Box>
+    );
+  }
+
+  return (
+    <Box
+      css={INPUT_ROW_CSS}
+      {...{ [WORKFLOW_NODE_FIELD_ROW_ATTRIBUTE]: '' }}
+      data-node-setting={name}
+      px={WORKFLOW_NODE_DENSITY.rowPaddingX}
+      py={WORKFLOW_NODE_DENSITY.rowPaddingY}
+      w="full"
+    >
+      <HStack gap="1.5" h={WORKFLOW_NODE_DENSITY.labelLine} minW="0" position="relative" w="full">
+        {handle}
+        {isConnected ? (
+          <Text
+            color={isExposed ? 'accent.fg' : 'fg.muted'}
+            css={WORKFLOW_NODE_LABEL_TEXT_CSS}
+            data-node-input-field-title="true"
+            fontSize="xs"
+          >
+            {label}
+          </Text>
+        ) : (
+          <Checkbox.Root
+            checked={checked}
+            colorPalette="accent"
+            minW="0"
+            size="sm"
+            onCheckedChange={(event) =>
+              editGraph(
+                isAdminOnly
+                  ? { nodeId, type: 'setNodeUseCache', useCache: event.checked === true }
+                  : { isIntermediate: event.checked !== true, nodeId, type: 'setNodeIsIntermediate' }
+              )
+            }
+          >
+            <Checkbox.HiddenInput />
+            <Checkbox.Control />
+            <Checkbox.Label
+              color={isExposed ? 'accent.fg' : undefined}
+              css={WORKFLOW_NODE_LABEL_TEXT_CSS}
+              fontSize="xs"
+            >
+              {label}
+            </Checkbox.Label>
+          </Checkbox.Root>
+        )}
+        {/* Beside the checkbox, not in its label: the mark would join the checkbox's accessible name. */}
+        {isExposed ? (
+          <Icon aria-label={t('nodes.inForm')} as={LinkIcon} boxSize="3" color="accent.fg" flexShrink={0} role="img" />
+        ) : null}
+        {isPointerArmed && canEdit && (!isConnected || isExposed) ? (
+          <HStack data-node-field-actions="true" flexShrink={0} gap="0" ml="auto">
+            <FormToggleButton fieldName={name} isExposed={isExposed} label={label} nodeId={nodeId} />
+          </HStack>
+        ) : null}
+      </HStack>
+      {isConnected ? (
+        <>
+          <ProvidedByConnectionNote />
+          {hint ? (
+            <Text color="fg.subtle" fontSize="xs">
+              {hint}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+    </Box>
+  );
+});
+
+const NodeFooter = ({
+  canUseCache,
+  connectedNames,
+  exposedNames,
+  isPointerArmed,
+  isSkeleton,
+  names,
+  node,
+}: {
+  canUseCache: boolean;
+  connectedNames: ReadonlySet<string>;
+  exposedNames: ReadonlySet<string>;
+  isPointerArmed: boolean;
+  isSkeleton: boolean;
+  names: readonly NodeSettingName[];
+  node: WorkflowInvocationNode;
+}) => (
+  <Box
+    bg="bg.subtle"
+    borderBottomRadius="lg"
+    borderColor="border.subtle"
+    borderTopWidth="1px"
+    className="nodrag"
+    data-node-footer="true"
+    py="0.5"
+  >
+    {names.map((name) => (
+      <NodeSettingRow
+        key={name}
+        canUseCache={canUseCache}
+        checked={getNodeSettingChecked(node, name)}
+        isConnected={connectedNames.has(name)}
+        isExposed={exposedNames.has(name)}
+        isPointerArmed={isPointerArmed}
+        isSkeleton={isSkeleton}
+        name={name}
+        nodeId={node.id}
+      />
+    ))}
+  </Box>
+);
 
 const OutputFieldRow = memo(function OutputFieldRow({
   isPointerArmed,
@@ -1248,6 +1390,11 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
   const executionStatus = useWorkflowNodeExecutionSelector(node.id, selectExecutionStatus);
   const inputTemplates = templateView?.inputTemplates ?? [];
   const outputTemplates = templateView?.outputTemplates ?? [];
+  const settingTemplates = getShownNodeSettingNames(
+    templateView?.template,
+    data.canUseCache,
+    data.connectedTargetHandles
+  ).map(getNodeSettingTemplate);
   const title = node.data.label || templateView?.template.title || node.data.type;
   const fieldIssues = toNodeFieldIssues(node, data.fieldStates);
   const { chrome, status } = getInvocationNodeState({
@@ -1280,7 +1427,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
       {isCollapsed ? (
         <CollapsedPorts
           connected={{ sources: data.connectedSourceHandles, targets: data.connectedTargetHandles }}
-          inputTemplates={inputTemplates}
+          inputTemplates={[...inputTemplates, ...settingTemplates]}
           outputTemplates={outputTemplates}
         />
       ) : (
@@ -1295,7 +1442,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
           <CompactHiddenHandles
             connectedSourceHandles={data.connectedSourceHandles}
             connectedTargetHandles={data.connectedTargetHandles}
-            inputTemplates={inputTemplates}
+            inputTemplates={[...inputTemplates, ...settingTemplates]}
             outputTemplates={outputTemplates}
           />
         </>
@@ -1371,7 +1518,10 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
       });
   const { tone } = getWorkflowNodeAppearance({ ...chrome, selected: false });
   const isCompact = data.isCompact && !selected && !isWorkflowImageExport;
-  const withFooter = !isWorkflowImageExport && !isZoomedOut && templateView.isExecutable && templateView.hasImageOutput;
+  const settingNames = getShownNodeSettingNames(template, data.canUseCache, data.connectedTargetHandles);
+  const settingTemplates = settingNames.map(getNodeSettingTemplate);
+  const connectedNames = new Set(data.connectedTargetHandles);
+  const withFooter = !isWorkflowImageExport && settingNames.length > 0;
   const latestResult = isWorkflowImageExport ? undefined : latestOutput;
   const title = node.data.label || template.title;
   const isRowPointerArmed = isPointerArmed && !isWorkflowImageExport;
@@ -1424,7 +1574,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
       {isOpen && isCompact ? (
         <>
           <CompactNodeBody inputCount={inputTemplates.length} outputCount={outputTemplates.length} />
-          <HiddenHandles inputTemplates={inputTemplates} outputTemplates={outputTemplates} />
+          <HiddenHandles inputTemplates={[...inputTemplates, ...settingTemplates]} outputTemplates={outputTemplates} />
         </>
       ) : isOpen ? (
         <Box {...getWorkflowNodeBodyProps({ roundedBottom: !withFooter })}>
@@ -1465,9 +1615,26 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
           ) : null}
         </Box>
       ) : (
-        <CollapsedPorts inputTemplates={inputTemplates} outputTemplates={outputTemplates} />
+        <CollapsedPorts inputTemplates={[...inputTemplates, ...settingTemplates]} outputTemplates={outputTemplates} />
       )}
-      {isOpen && withFooter ? <NodeFooter canUseCache={data.canUseCache} node={node} /> : null}
+      {isOpen && !isCompact && withFooter ? (
+        <NodeFooter
+          canUseCache={data.canUseCache}
+          connectedNames={connectedNames}
+          exposedNames={exposedFieldNames}
+          isPointerArmed={isRowPointerArmed}
+          isSkeleton={isZoomedOut}
+          names={settingNames}
+          node={node}
+        />
+      ) : null}
+      {/* The export draws no footer, yet an edge into a setting still needs its anchor. */}
+      {isWorkflowImageExport ? (
+        <HiddenHandles
+          inputTemplates={settingTemplates.filter((setting) => connectedNames.has(setting.name))}
+          outputTemplates={[]}
+        />
+      ) : null}
     </NodeShell>
   );
 };

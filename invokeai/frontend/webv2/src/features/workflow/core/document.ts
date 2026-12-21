@@ -711,6 +711,8 @@ export type ProjectGraphAction =
   | { type: 'setFormElementContent'; elementId: string; content: string }
   | { type: 'setNodeFieldShowDescription'; elementId: string; showDescription: boolean }
   | { type: 'setNodeFieldShowShuffle'; elementId: string; showShuffle: boolean }
+  /** Labels a form entry for a node setting; empty restores the default label. */
+  | { type: 'setNodeFieldLabel'; elementId: string; label: string }
   /** Replaces the element's control settings bag, already serialized in the legacy shape by the caller. */
   | { type: 'setNodeFieldSettings'; elementId: string; settings: Record<string, unknown> }
   | { type: 'setContainerLayout'; elementId: string; layout: 'row' | 'column' }
@@ -739,6 +741,7 @@ const undoLabels: Partial<Record<ProjectGraphAction['type'], string>> = {
   setFieldValue: 'Edit workflow field value',
   setFormElementContent: 'Edit workflow form',
   setMetadata: 'Edit workflow details',
+  setNodeFieldLabel: 'Rename workflow form field',
   setNodeFieldShowDescription: 'Edit workflow form',
   setNodeFieldSettings: 'Edit workflow form',
   setNodeFieldShowShuffle: 'Edit workflow form',
@@ -788,6 +791,7 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
     case 'setNodeNotes':
       return `${action.type}:${action.nodeId}`;
     case 'setFormElementContent':
+    case 'setNodeFieldLabel':
     case 'setNodeFieldSettings':
       return `${action.type}:${action.elementId}`;
     case 'setMetadata':
@@ -1213,6 +1217,26 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
           elements: {
             ...document.form.elements,
             [element.id]: { ...element, data: { ...element.data, layout: action.layout } },
+          },
+        },
+      };
+    }
+    case 'setNodeFieldLabel': {
+      const element = document.form.elements[action.elementId];
+
+      if (!element || element.type !== 'node-field') {
+        return document;
+      }
+
+      const { label: _label, ...data } = element.data;
+
+      return {
+        ...document,
+        form: {
+          ...document.form,
+          elements: {
+            ...document.form.elements,
+            [element.id]: { ...element, data: action.label ? { ...data, label: action.label } : data },
           },
         },
       };

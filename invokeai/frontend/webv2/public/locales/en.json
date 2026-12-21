@@ -2086,6 +2086,8 @@
     "showNodeDetails": "Show details for {{title}}",
     "useCache": "Use cache",
     "saveToGallery": "Save to Gallery",
+    "saveToGalleryInverted": "Intermediate: true keeps the image out of the Gallery.",
+    "useCacheAdminOnly": "Only administrators can change Use cache.",
     "inputCount_one": "{{count}} input",
     "inputCount_other": "{{count}} inputs",
     "outputCount_one": "{{count}} output",

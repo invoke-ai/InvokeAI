@@ -55,6 +55,8 @@ An image node's **Board** field chooses where its saved images go. **Auto**, the
 
 Beside it, **Use cache** lets InvokeAI reuse a node's previous result when its inputs have not changed, which speeds up repeated runs. On a multi-user installation, only administrators see this option.
 
+Both options are rows like any other input. Point at one and click **+** to add it to the workflow's form, or connect a boolean output to the dot at its left edge to let another node decide. A connected option has no checkbox. **Save to Gallery** is stored the other way round, as *intermediate*: a connected **true** keeps the image *out* of the Gallery, and the row says so. On a multi-user installation, only administrators can connect **Use cache** or see it in the form; an existing connection stays in place.
+
 ### Your workflows
 
 Each project keeps its own workflows, and one of them is **active**: the one shown in the editor and run by Invoke. Changes are saved with the project automatically. Click the workflow's name to switch: its menu lists the project's workflows in project order, the active one checked, and choosing another makes it active. Below the list, **New workflow** adds a blank workflow and makes it active, and **Workflow library…** opens the **Workflows** library on **In this project**. Its left rail lists the places to look:

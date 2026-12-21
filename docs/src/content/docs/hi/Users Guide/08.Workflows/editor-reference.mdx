@@ -51,9 +51,11 @@ Run के बाद, इमेज node पर **Latest output** उसका �
 
 केवल वही nodes अपनी इमेज Gallery में भेजते हैं जिनका **Save to Gallery** बॉक्स चेक किया गया है, जो इमेज बनाने वाले nodes के नीचे होता है। दूसरे nodes की इमेज बीच के नतीजे होती हैं जिनका उपयोग करके उन्हें हटा दिया जाता है। नए nodes **Save to Gallery** बंद रखकर शुरू होते हैं, इसलिए अपनी अंतिम इमेज बनाने वाले node पर इसे चेक करें।
 
-Image node का **Board** फ़ील्ड चुनता है कि उसकी सहेजी गई इमेज कहाँ जाएँ। **Auto**, जो डिफ़ॉल्ट है, Gallery के destination का उपयोग करता है, यानी **Saving to** के तहत बताया गया board ([नए media की जगह चुनना](/users-guide/gallery/introduction/#choosing-where-new-media-goes) देखें)। **None**, Uncategorized में सहेजता है, और आप कोई खास board भी चुन सकते हैं। जिन nodes में Board फ़ील्ड नहीं है, उनकी इमेज Uncategorized में जाती हैं।
+Image node का **Board** फ़ील्ड चुनता है कि उसकी सहेजी गई इमेज कहाँ जाएँ। **Auto**, जो डिफ़ॉल्ट है, Gallery के destination का उपयोग करता है, यानी **Saving to** के तहत बताया गया board ([नए media की जगह चुनना](/users-guide/gallery/introduction/#choosing-where-new-media-goes) देखें)। **None**, Uncategorized में सहेजता है, और आप कोई खास board भी चुन सकते हैं। जिस node को board चाहिए, वह Uncategorized में नहीं सहेज सकता: कोई board चुनें, या जब **Saving to** में किसी board का नाम हो तब **Auto** का उपयोग करें। जिन nodes में Board फ़ील्ड नहीं है, उनकी इमेज Uncategorized में जाती हैं।
 
 उसके बगल में, **Use cache** InvokeAI को किसी node का पिछला नतीजा दोबारा उपयोग करने देता है जब उसके इनपुट नहीं बदले हों, जिससे बार-बार के runs तेज़ होते हैं। Multi-user इंस्टॉलेशन पर, केवल administrators को यह विकल्प दिखता है।
+
+दोनों विकल्प किसी भी दूसरे इनपुट की तरह rows हैं। किसी एक पर pointer ले जाकर **+** पर क्लिक करें ताकि वह workflow के form में जुड़ जाए, या किसी boolean output को उसके बाएँ किनारे के बिंदु से जोड़ें ताकि कोई दूसरा node तय करे। जुड़े हुए विकल्प में checkbox नहीं होता। **Save to Gallery** उल्टे रूप में, *intermediate* के तौर पर सहेजा जाता है: जुड़ा हुआ **true** इमेज को Gallery से *बाहर* रखता है, और row यह बताती है। Multi-user इंस्टॉलेशन पर, केवल administrators **Use cache** को जोड़ सकते हैं या form में देख सकते हैं; मौजूदा connection बना रहता है।
 
 ### आपके workflows
 

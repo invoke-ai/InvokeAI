@@ -16,13 +16,14 @@ from invokeai.app.invocations.fields import BoardField
 from invokeai.app.invocations.image import BlankImageInvocation
 from invokeai.app.invocations.math import AddInvocation
 from invokeai.app.invocations.model import LoRACollectionLoader, LoRAField, ModelIdentifierField
+from invokeai.app.invocations.primitives import BooleanInvocation
 from invokeai.app.invocations.sd.sdxl import SDXLModelLoaderInvocation
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.app.services.session_queue.session_queue_common import Batch
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
-from invokeai.app.services.shared.graph import Graph
+from invokeai.app.services.shared.graph import Edge, EdgeConnection, Graph
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import (
     CALIBRATION_DESTINATION,
     CalibrationStoreLockTimeoutError,
@@ -191,6 +192,27 @@ def test_calibrate_rejects_unknown_models_workflow_calls_and_server_owned_fields
     assert _calibrate(client, admin_token, {"graph": _graph(), "data": use_cache_data}).status_code == 422
     assert _calibrate(client, admin_token, {"graph": _graph(), "data": intermediate_data}).status_code == 422
     assert _calibrate(client, admin_token, {"graph": _graph(), "origin": "canvas"}).status_code == 422
+    assert queue.get_queue_item_ids("default").item_ids == []
+    assert service.get_status().device_classes[0].runs == []
+
+
+@pytest.mark.parametrize("field", ["use_cache", "is_intermediate"])
+def test_calibrate_rejects_an_edge_into_a_node_setting(
+    client: TestClient, admin_token: str, calibration, field: str
+) -> None:
+    queue, service = calibration
+    graph = Graph()
+    graph.add_node(BooleanInvocation(id="flag", value=True))
+    graph.add_node(AddInvocation(id="add", a=1, b=2))
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="flag", field="value"), destination=EdgeConnection(node_id="add", field=field)
+        )
+    )
+
+    response = _calibrate(client, admin_token, {"graph": graph.model_dump(mode="json")})
+
+    assert response.status_code == 422 and field in response.text
     assert queue.get_queue_item_ids("default").item_ids == []
     assert service.get_status().device_classes[0].runs == []
 

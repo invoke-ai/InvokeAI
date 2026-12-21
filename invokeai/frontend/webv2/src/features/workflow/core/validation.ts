@@ -18,6 +18,7 @@ import {
 } from './connectors';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate } from './inputTemplates';
+import { USE_CACHE_SETTING } from './nodeSettings';
 import { isConnectorNode, isInvocationNode } from './types';
 
 export const LOOP_LINKAGE_FIELD = 'loop_linkage';
@@ -561,6 +562,8 @@ const getEdgesWithoutIgnored = (edges: WorkflowEdge[], ignoredEdgeId: string): W
 
 export interface ValidateConnectionOptions {
   ignoredEdgeId?: string;
+  /** False when the account may not use the cache switch: no new connection into a node's `use_cache`. */
+  canUseCache?: boolean;
 }
 
 /** Returns a human-readable rejection reason, or null when the connection is valid. */
@@ -667,6 +670,16 @@ export const validateConnection = (
 
   if (targetField.input === 'direct') {
     return `${targetField.title} only accepts direct values, not connections.`;
+  }
+
+  if (targetHandle === USE_CACHE_SETTING && options?.canUseCache === false) {
+    const keepsExistingEdge = document.edges.some(
+      (edge) => edge.id === ignoredEdgeId && edge.target === targetNodeId && edge.targetHandle === targetHandle
+    );
+
+    if (!keepsExistingEdge) {
+      return `${targetField.title} can only be connected by an administrator.`;
+    }
   }
 
   const isDuplicate = index.edgesBySource

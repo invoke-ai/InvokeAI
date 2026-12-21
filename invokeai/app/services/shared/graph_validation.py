@@ -44,7 +44,7 @@ from invokeai.app.invocations.loops import (
     ForInvocation,
     ForReturnInvocation,
 )
-from invokeai.app.services.shared.graph_models import Edge, EdgeConnection
+from invokeai.app.services.shared.graph_models import NODE_SETTING_FIELDS, Edge, EdgeConnection
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.misc import uuid_string
 
@@ -1127,6 +1127,10 @@ class Graph(BaseModel):
             raise InvalidEdgeError(f"Field types are incompatible ({edge})")
 
     def _validate_edge_not_to_direct_input(self, edge: Edge, destination_node: BaseInvocation) -> None:
+        # `is_intermediate` is a direct input only so the node's form shows no connector for it; the workflow editor
+        # connects a boolean output to it like it does to `use_cache`, so the settings are the one exception.
+        if edge.destination.field in NODE_SETTING_FIELDS:
+            return
         destination_field = type(destination_node).model_fields.get(edge.destination.field)
         if destination_field is not None:
             json_schema_extra = destination_field.json_schema_extra

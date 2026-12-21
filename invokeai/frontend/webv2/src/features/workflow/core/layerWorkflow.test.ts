@@ -405,6 +405,50 @@ describe('buildLayerWorkflowGraph', () => {
     expect(Object.values(built.graph.nodes).every((graphNode) => graphNode.is_intermediate === true)).toBe(true);
   });
 
+  it('drops an edge into Save to Gallery, which would put the layer run in the Gallery', () => {
+    const flagTemplate = template(
+      'flag',
+      {},
+      { value: output('value', { type: { batch: false, cardinality: 'SINGLE', name: 'BooleanField' } }) }
+    );
+    const processorTemplate = template(
+      'processor',
+      { image: input('image', { input: 'direct', required: true, title: 'Layer image' }) },
+      { result: output('result', { title: 'Result image' }) }
+    );
+    const processor = node('processor', processorTemplate);
+    delete processor.data.inputs.image;
+    const edges: WorkflowEdge[] = [
+      {
+        id: 'to-gallery',
+        source: 'flag',
+        sourceHandle: 'value',
+        target: 'processor',
+        targetHandle: 'is_intermediate',
+        type: 'default',
+      },
+      {
+        id: 'to-cache',
+        source: 'flag',
+        sourceHandle: 'value',
+        target: 'processor',
+        targetHandle: 'use_cache',
+        type: 'default',
+      },
+    ];
+    const built = buildLayerWorkflowGraph({
+      document: document([node('flag', flagTemplate), processor], edges),
+      imageName: 'layer.png',
+      input: binding('processor', 'image'),
+      output: binding('processor', 'result'),
+      templatesSnapshot: loaded({ flag: flagTemplate, processor: processorTemplate }),
+    });
+
+    expect(built.graph.edges.map((edge) => edge.destination.field)).not.toContain('is_intermediate');
+    expect(built.graph.edges.map((edge) => edge.destination.field)).toContain('use_cache');
+    expect(built.graph.nodes.processor?.is_intermediate).toBe(true);
+  });
+
   it('writes planned seeds into the built graph without touching the document', () => {
     const seededTemplate = template(
       'seeded',

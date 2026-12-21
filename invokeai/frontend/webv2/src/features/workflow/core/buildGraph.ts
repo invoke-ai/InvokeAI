@@ -12,8 +12,6 @@ import type {
 
 import {
   getWorkflowBatchCollectionField,
-  isWorkflowBatchNodeType,
-  isWorkflowGeneratorNodeType,
   planWorkflowBatch,
   WORKFLOW_BATCH_MAX_ITEMS,
   type WorkflowBatchDatum,
@@ -37,6 +35,8 @@ import {
   validateForLoopGraph,
 } from './forLoops';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
+import { isNodeSettingName } from './nodeSettings';
+import { isExecutableInvocationType } from './nodeTypes';
 import {
   createWorkflowIssue,
   type WorkflowIssueReason,
@@ -44,11 +44,6 @@ import {
   type WorkflowReadinessReason,
 } from './readinessIssues';
 import { isInvocationNode } from './types';
-
-/** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
-
-export const isExecutableInvocationType = (type: string): boolean =>
-  !isWorkflowBatchNodeType(type) && !isWorkflowGeneratorNodeType(type);
 
 const getExecutableNodes = (document: ProjectGraphState): WorkflowInvocationNode[] =>
   document.nodes.filter(
@@ -275,12 +270,18 @@ export const compileProjectGraph = (
       .map(({ name }) => ({ name, value: undefined }));
 
     for (const instance of [...Object.values(node.data.inputs), ...absentBoards]) {
+      // The node's own settings are the attributes above; a stray instance of that name must not override them.
+      if (isNodeSettingName(instance.name)) {
+        continue;
+      }
+
       const inputTemplate = getNodeInputTemplate(node, template, instance.name);
 
       if (
         !inputTemplate &&
         nodeAcceptsExtraInputs(node.data.type) &&
-        !['id', 'type', 'is_intermediate', 'use_cache'].includes(instance.name) &&
+        instance.name !== 'id' &&
+        instance.name !== 'type' &&
         instance.value !== undefined
       ) {
         Object.defineProperty(graphNode, instance.name, {

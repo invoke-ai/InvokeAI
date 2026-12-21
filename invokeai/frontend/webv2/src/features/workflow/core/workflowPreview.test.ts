@@ -232,6 +232,41 @@ describe('buildWorkflowPreviewModel', () => {
     expect(model.nodes.get('denoise')!.modelRequirements).toEqual([]);
   });
 
+  it('shows the node settings a form holds with their labels and values, Save to Gallery un-inverted', () => {
+    const picture = {
+      ...template('picture', 'Picture', []),
+      outputs: { image: { description: '', name: 'image', title: 'Image', type: type('ImageField') } },
+    };
+    const templates = { ...TEMPLATES, picture };
+    const form = exposed(['save', 'use_cache'], ['save', 'is_intermediate'], ['plain', 'use_cache']);
+    const relabelled = form.elements['field-0'];
+
+    if (relabelled?.type === 'node-field') {
+      relabelled.data.label = 'Reuse results';
+    }
+
+    const save = { ...node('save', 'picture'), data: { ...node('save', 'picture').data, isIntermediate: true } };
+    const document = graph([save, node('plain', 'integer', { value: 1 })], [], form);
+    const model = buildWorkflowPreviewModel(document, templates);
+
+    // The node without an image output no longer offers the setting, so its entry drops out like a missing node's.
+    expect(model.inputs.map(({ fieldName, label, value }) => ({ fieldName, label, value }))).toEqual([
+      { fieldName: 'use_cache', label: 'Reuse results', value: { kind: 'boolean', value: true } },
+      { fieldName: 'is_intermediate', label: 'Save to Gallery', value: { kind: 'boolean', value: false } },
+    ]);
+    expect(model.nodes.get('save')!.fields).toEqual([
+      { isExposed: true, label: 'Reuse results', name: 'use_cache', value: { kind: 'boolean', value: true } },
+      { isExposed: true, label: 'Save to Gallery', name: 'is_intermediate', value: { kind: 'boolean', value: false } },
+    ]);
+
+    // An edge feeds the flag, so it has no value of its own to show.
+    const fed = graph([save, node('flag', 'integer', { value: 1 })], [edge('flag', 'save', 'is_intermediate')], form);
+    const fedModel = buildWorkflowPreviewModel(fed, templates);
+
+    expect(fedModel.inputs.find(({ fieldName }) => fieldName === 'is_intermediate')?.value).toBeNull();
+    expect(fedModel.nodes.get('save')!.fields.map(({ name }) => name)).toEqual(['use_cache']);
+  });
+
   it('folds value-only primitives into pills on their consumers and hides plumbing, rerouting through a collect', () => {
     const { nodes, simplified } = build(TEXT_TO_IMAGE);
 

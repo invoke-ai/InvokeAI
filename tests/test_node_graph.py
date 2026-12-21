@@ -23,6 +23,7 @@ from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation
 from invokeai.app.invocations.math import AddInvocation
 from invokeai.app.invocations.metadata import MetadataInvocation, MetadataItemInvocation
 from invokeai.app.invocations.primitives import (
+    BooleanInvocation,
     ColorInvocation,
     FloatCollectionInvocation,
     FloatInvocation,
@@ -235,6 +236,28 @@ def test_graph_rejects_duplicate_loop_linkage():
     )
     with pytest.raises(InvalidEdgeError, match="exactly one loop linkage"):
         g.validate_self()
+
+
+@pytest.mark.parametrize("field", ["use_cache", "is_intermediate"])
+def test_graph_accepts_an_edge_into_a_node_setting(field: str):
+    # The workflow editor drives Use cache and Save to Gallery with a boolean output; `is_intermediate` is a direct
+    # input otherwise, so its edge is the one exception to the direct-input rule.
+    g = Graph()
+    g.add_node(BooleanInvocation(id="1", value=True))
+    g.add_node(ESRGANInvocation(id="2"))
+    g.add_edge(create_edge("1", "value", "2", field))
+
+    assert g.is_valid() is True
+
+
+@pytest.mark.parametrize("field", ["use_cache", "is_intermediate"])
+def test_graph_rejects_a_string_edge_into_a_node_setting(field: str):
+    g = Graph()
+    g.add_node(StringInvocation(id="1", value="yes"))
+    g.add_node(ESRGANInvocation(id="2"))
+
+    with pytest.raises(InvalidEdgeError):
+        g.add_edge(create_edge("1", "value", "2", field))
 
 
 def test_graph_rejects_edge_to_for_scheduler_index():

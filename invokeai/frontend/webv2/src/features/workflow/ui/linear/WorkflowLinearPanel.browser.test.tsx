@@ -84,10 +84,25 @@ const entryTemplate: InvocationTemplate = {
   version: '1.0.0',
 };
 
+const pictureTemplate: InvocationTemplate = {
+  ...entryTemplate,
+  inputs: {},
+  outputs: {
+    image: {
+      description: '',
+      name: 'image',
+      title: 'Image',
+      type: { batch: false, cardinality: 'SINGLE', name: 'ImageField' },
+    },
+  },
+  title: 'Picture',
+  type: 'picture',
+};
+
 vi.mock('@features/workflow/react', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useInvocationTemplatesSelector: (selector: (snapshot: unknown) => unknown) =>
-    selector({ error: null, status: 'loaded', templates: { entry: entryTemplate } }),
+    selector({ error: null, status: 'loaded', templates: { entry: entryTemplate, picture: pictureTemplate } }),
 }));
 
 const i18n = createInstance();
@@ -926,5 +941,184 @@ describe('Form builder field settings', () => {
         (item) => item.textContent
       )
     ).toEqual(['Slow']);
+  });
+});
+
+describe('Node settings in the form', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    host.style.width = '480px';
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    host.remove();
+  });
+
+  const render = async ({
+    canUseCache = true,
+    connected = [],
+    exposed = ['use_cache', 'is_intermediate'],
+    mode = 'view',
+    nodeTemplate = pictureTemplate,
+  }: {
+    canUseCache?: boolean;
+    connected?: string[];
+    exposed?: string[];
+    mode?: 'builder' | 'view';
+    nodeTemplate?: InvocationTemplate;
+  } = {}) => {
+    const node = { ...buildInvocationNode(nodeTemplate, { x: 0, y: 0 }), id: 'picture-node' };
+    const flag = { ...buildInvocationNode(pictureTemplate, { x: 0, y: 0 }), id: 'flag' };
+
+    node.data.isIntermediate = true;
+
+    let latest = createProjectGraph('node-settings-form');
+
+    for (const added of [flag, node]) {
+      latest = projectGraphReducer(latest, { node: added, type: 'addNode' });
+    }
+
+    for (const targetHandle of connected) {
+      latest = projectGraphReducer(latest, {
+        edge: {
+          id: `e-${targetHandle}`,
+          source: 'flag',
+          sourceHandle: 'value',
+          target: node.id,
+          targetHandle,
+          type: 'default',
+        },
+        type: 'addEdge',
+      });
+    }
+
+    for (const fieldName of exposed) {
+      latest = projectGraphReducer(latest, { fieldIdentifier: { fieldName, nodeId: node.id }, type: 'exposeField' });
+    }
+
+    const capabilities = { getSnapshot: () => ({ canUseCache }), subscribe: () => () => undefined };
+    const Harness = () => {
+      const [projectGraph, setProjectGraph] = useState(latest);
+      const editGraph = useCallback((action: ProjectGraphAction) => {
+        setProjectGraph((current) => {
+          latest = projectGraphReducer(current, action);
+
+          return latest;
+        });
+      }, []);
+      const adapter = useMemo(
+        () =>
+          ({
+            capabilities,
+            commands: { editGraph, redo: vi.fn(), undo: vi.fn() },
+            project: TEST_PROJECT_PORT,
+            widgets: { open: vi.fn(), patchValues: vi.fn() },
+          }) as unknown as WorkflowUiAdapter,
+        [editGraph]
+      );
+
+      return (
+        <I18nextProvider i18n={i18n}>
+          <WorkflowUiProvider adapter={adapter}>
+            {mode === 'view' ? (
+              <LinearFormView projectGraph={projectGraph} />
+            ) : (
+              <FormBuilderTab projectGraph={projectGraph} />
+            )}
+          </WorkflowUiProvider>
+        </I18nextProvider>
+      );
+    };
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <Harness />
+        </ChakraProvider>
+      );
+    });
+
+    const nodeData = () => {
+      const stored = latest.nodes.find((candidate) => candidate.id === node.id);
+
+      return stored?.type === 'invocation' ? stored.data : undefined;
+    };
+    const switchFor = (name: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
+
+    return { getLatest: () => latest, nodeData, switchFor };
+  };
+
+  it('drives the node with the control a boolean field has, Save to Gallery shown as the inverse of the stored flag', async () => {
+    const { nodeData, switchFor } = await render();
+
+    expect(switchFor('Use cache')).toHaveProperty('checked', true);
+    expect(switchFor('Save to Gallery')).toHaveProperty('checked', false);
+
+    await act(() => switchFor('Save to Gallery')!.click());
+    expect(nodeData()?.isIntermediate).toBe(false);
+    await act(() => switchFor('Use cache')!.click());
+    expect(nodeData()?.useCache).toBe(false);
+    // Nothing is connected, so the connection hint would contradict the switch.
+    expect(host.textContent).not.toContain('Intermediate: true');
+  });
+
+  it('says a connected setting comes from its connection, and what true does to Save to Gallery', async () => {
+    await render({ connected: ['is_intermediate'] });
+
+    expect(host.querySelector('input[aria-label="Save to Gallery"]')).toBeNull();
+    expect(host.textContent).toContain('Provided by connection.');
+    expect(host.textContent).toContain('Intermediate: true keeps the image out of the Gallery.');
+    expect(host.querySelector('input[aria-label="Use cache"]')).not.toBeNull();
+  });
+
+  it('shows the unavailable alert once the node no longer offers the setting', async () => {
+    await render({ exposed: ['use_cache'], nodeTemplate: entryTemplate });
+
+    expect(host.textContent).toContain('This field is no longer available.');
+  });
+
+  it('hides Use cache from a user without the right, and keeps its card in the builder, disabled and removable', async () => {
+    const view = await render({ canUseCache: false });
+
+    expect(view.switchFor('Use cache')).toBeNull();
+    expect(view.switchFor('Save to Gallery')).not.toBeNull();
+
+    await act(() => root.unmount());
+    root = createRoot(host);
+
+    const builder = await render({ canUseCache: false, exposed: ['use_cache'], mode: 'builder' });
+
+    expect(builder.switchFor('Use cache')).toHaveProperty('disabled', true);
+    expect(host.textContent).toContain('Only administrators can change Use cache.');
+
+    await act(() => host.querySelector<HTMLElement>('button[aria-label="Remove from form"]')!.click());
+    expect(Object.values(builder.getLatest().form.elements).some((element) => element.type === 'node-field')).toBe(
+      false
+    );
+  });
+
+  it('labels an entry on the element in the builder, offering none of the actions that mean nothing for a setting', async () => {
+    const { getLatest, switchFor } = await render({ exposed: ['is_intermediate'], mode: 'builder' });
+    const label = host.querySelector<HTMLInputElement>('input[aria-label="Field label"]')!;
+
+    expect(label.placeholder).toBe('Save to Gallery');
+    expect(host.querySelector('[aria-label="Show description"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Edit field description"]')).toBeNull();
+
+    await act(() => userEvent.fill(label, 'Keep in gallery'));
+
+    const element = Object.values(getLatest().form.elements).find((candidate) => candidate.type === 'node-field');
+
+    expect(element?.type === 'node-field' && element.data.label).toBe('Keep in gallery');
+    expect(switchFor('Keep in gallery')).not.toBeNull();
+    expect(
+      getLatest().nodes.some((candidate) => candidate.type === 'invocation' && candidate.data.inputs.is_intermediate)
+    ).toBe(false);
   });
 });

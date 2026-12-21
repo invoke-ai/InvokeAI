@@ -37,6 +37,10 @@ class Edge(BaseModel):
         return f"{self.source.node_id}.{self.source.field} -> {self.destination.node_id}.{self.destination.field}"
 
 
+# Node attributes an edge may feed: the workflow editor connects a boolean output to them. Everything else that is
+# direct-only stays a literal.
+NODE_SETTING_FIELDS = frozenset({"use_cache", "is_intermediate"})
+
 PreparedExecState = Literal["pending", "ready", "executed", "skipped"]
 WorkflowCallStatus = Literal["waiting_for_child", "running_child", "completed", "failed"]
 

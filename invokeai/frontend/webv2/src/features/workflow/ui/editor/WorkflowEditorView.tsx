@@ -1007,11 +1007,11 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           },
           projectGraph,
           templates,
-          { ignoredEdgeId: reconnectingEdgeRef.current?.edgeId }
+          { canUseCache, ignoredEdgeId: reconnectingEdgeRef.current?.edgeId }
         ) === null
       );
     },
-    [projectGraph, templates, workflowValidateConnections]
+    [canUseCache, projectGraph, templates, workflowValidateConnections]
   );
 
   const onConnect = useCallback(

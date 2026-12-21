@@ -751,3 +751,48 @@ describe('batch nodes', () => {
     expect(planWorkflowSubmission(doc, batchTemplates, { batchCount: 6_000 })).toBeNull();
   });
 });
+
+describe('node settings in a compiled graph', () => {
+  const real = parseOpenApiToTemplates(openapi);
+  const edge = (id: string, source: string, targetHandle: string) => ({
+    id,
+    source,
+    sourceHandle: 'value',
+    target: 'image',
+    targetHandle,
+    type: 'default' as const,
+  });
+  const buildSettingsDocument = (edges: ProjectGraphState['edges']): ProjectGraphState => {
+    const flag = { ...buildInvocationNode(real.boolean, { x: 0, y: 0 }), id: 'flag' };
+    const image = { ...buildInvocationNode(real.blank_image, { x: 10, y: 0 }), id: 'image' };
+
+    image.data.isIntermediate = false;
+    // A document edited by hand can hold an instance of the same name; the node's own attribute stays authoritative.
+    image.data.inputs.use_cache = { label: '', name: 'use_cache', value: false };
+
+    return { ...createProjectGraph('settings'), edges, nodes: [flag, image] };
+  };
+
+  it('sends a connected setting as an edge and drops the literal beside it', () => {
+    const document = buildSettingsDocument([edge('e1', 'flag', 'use_cache'), edge('e2', 'flag', 'is_intermediate')]);
+    const compiled = compileProjectGraph(document, real);
+    const image = compiled.backendGraph?.nodes.image;
+
+    expect(image).not.toHaveProperty('use_cache');
+    expect(image).not.toHaveProperty('is_intermediate');
+    expect(compiled.backendGraph?.edges.map(({ destination }) => destination.field).sort()).toEqual([
+      'is_intermediate',
+      'use_cache',
+    ]);
+    expect(
+      getProjectGraphReadiness(document, { error: null, status: 'loaded', templates: real }, { hasAutoBoard: false })
+        .canInvoke
+    ).toBe(true);
+  });
+
+  it('sends the node attribute when no edge feeds it, whatever a stray instance holds', () => {
+    const compiled = compileProjectGraph(buildSettingsDocument([]), real);
+
+    expect(compiled.backendGraph?.nodes.image).toMatchObject({ is_intermediate: false, use_cache: true });
+  });
+});

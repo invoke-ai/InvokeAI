@@ -15,6 +15,7 @@ import { getCanonicalWorkflowEdges } from './forLoops';
 import { getNodeDepths, getTopologicalOrder } from './graphLayout';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
 import { extractNodeModelRequirements } from './modelRequirements';
+import { getNodeSettingChecked, getNodeSettingNames, isNodeSettingName, nodeOffersSetting } from './nodeSettings';
 import { isInvocationNode } from './types';
 
 /**
@@ -265,7 +266,9 @@ const getTemplate = (templates: InvocationTemplates, type: string) =>
   Object.hasOwn(templates, type) ? templates[type] : undefined;
 
 const getFieldLabel = (node: WorkflowInvocationNode, template: InvocationTemplate | undefined, name: string) =>
-  node.data.inputs[name]?.label || getNodeInputTemplate(node, template, name)?.title || name;
+  (isNodeSettingName(name) ? undefined : node.data.inputs[name]?.label) ||
+  getNodeInputTemplate(node, template, name)?.title ||
+  name;
 
 /** Template order (`uiOrder`, then declaration), then any instance the template no longer lists. */
 const getOrderedFieldNames = (node: WorkflowInvocationNode, template: InvocationTemplate | undefined): string[] => {
@@ -457,10 +460,18 @@ const buildModel = (
     canonicalEdges.map((edge) => fieldKey(edge.destination.node_id, edge.destination.field))
   );
   const exposedFields = new Set<string>();
+  /** A node setting has no field instance, so its custom label is the form element's. */
+  const settingLabels = new Map<string, string>();
 
   for (const element of Object.values(document.form.elements)) {
     if (element.type === 'node-field' && nodeIds.has(element.data.fieldIdentifier.nodeId)) {
-      exposedFields.add(fieldKey(element.data.fieldIdentifier.nodeId, element.data.fieldIdentifier.fieldName));
+      const key = fieldKey(element.data.fieldIdentifier.nodeId, element.data.fieldIdentifier.fieldName);
+
+      exposedFields.add(key);
+
+      if (element.data.label) {
+        settingLabels.set(key, element.data.label);
+      }
     }
   }
 
@@ -506,12 +517,16 @@ const buildModel = (
     const template = getTemplate(templates, node.data.type);
     const values: Record<string, unknown> = {};
     const fields: WorkflowPreviewField[] = [];
+    const getLabel = (name: string) =>
+      (isNodeSettingName(name) ? settingLabels.get(fieldKey(id, name)) : undefined) ||
+      getFieldLabel(node, template, name);
 
     for (const name of getOrderedFieldNames(node, template)) {
       const instance = node.data.inputs[name];
       const fieldTemplate = getNodeInputTemplate(node, template, name);
 
-      if (!instance || connectedInputs.has(fieldKey(id, name)) || fieldTemplate?.uiHidden) {
+      // A setting's value is the node's own, shown below; an instance of that name is stray.
+      if (!instance || isNodeSettingName(name) || connectedInputs.has(fieldKey(id, name)) || fieldTemplate?.uiHidden) {
         continue;
       }
 
@@ -521,10 +536,21 @@ const buildModel = (
         values[name] = instance.value;
         fields.push({
           isExposed: exposedFields.has(fieldKey(id, name)),
-          label: getFieldLabel(node, template, name),
+          label: getLabel(name),
           name,
           value,
         });
+      }
+    }
+
+    for (const name of getNodeSettingNames(template)) {
+      const key = fieldKey(id, name);
+
+      if (exposedFields.has(key) && !connectedInputs.has(key)) {
+        const checked = getNodeSettingChecked(node, name);
+
+        values[name] = checked;
+        fields.push({ isExposed: true, label: getLabel(name), name, value: { kind: 'boolean', value: checked } });
       }
     }
 
@@ -555,6 +581,12 @@ const buildModel = (
 
     const template = getTemplate(templates, node.data.type);
     const fieldTemplate = getNodeInputTemplate(node, template, fieldName);
+    const isSetting = isNodeSettingName(fieldName);
+
+    // A setting the node no longer offers is skipped like an element naming a missing node.
+    if (isSetting && !nodeOffersSetting(template, fieldName)) {
+      return null;
+    }
 
     return {
       fieldName,
@@ -562,13 +594,19 @@ const buildModel = (
       isModelField: fieldTemplate
         ? isModelFieldType(fieldTemplate.type) || fieldTemplate.type.name === 'LoRAField'
         : false,
-      label: getFieldLabel(node, template, fieldName),
+      label:
+        (isSetting ? settingLabels.get(fieldKey(nodeId, fieldName)) : undefined) ||
+        getFieldLabel(node, template, fieldName),
       modelRequirements: (requirements.get(nodeId) ?? [])
         .filter((entry) => entry.fieldName === fieldName)
         .map(({ requirement }) => requirement),
       nodeId,
       nodeTitle: nodes.get(nodeId)!.title,
-      value: describeValue(node.data.inputs[fieldName]?.value, fieldTemplate),
+      value: isSetting
+        ? connectedInputs.has(fieldKey(nodeId, fieldName))
+          ? null
+          : { kind: 'boolean', value: getNodeSettingChecked(node, fieldName) }
+        : describeValue(node.data.inputs[fieldName]?.value, fieldTemplate),
     };
   });
 
@@ -792,7 +830,7 @@ export const findWorkflowPreviewNodes = (
   });
 };
 
-const COMPILED_META_INPUTS = new Set(['id', 'type', 'is_intermediate', 'use_cache']);
+const isCompiledMetaInput = (name: string): boolean => name === 'id' || name === 'type' || isNodeSettingName(name);
 
 /**
  * A compiled graph as a preview document. `overrides` gives the text for values that differ at run time (a fresh seed);
@@ -837,7 +875,7 @@ export const compiledGraphToPreviewDocument = (
     const inputs: WorkflowInvocationNode['data']['inputs'] = {};
 
     for (const [name, value] of Object.entries(node.inputs)) {
-      if (COMPILED_META_INPUTS.has(name)) {
+      if (isCompiledMetaInput(name)) {
         continue;
       }
 

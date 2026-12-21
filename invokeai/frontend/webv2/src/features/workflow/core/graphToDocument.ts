@@ -12,6 +12,7 @@ import {
 } from './document';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
+import { IS_INTERMEDIATE_SETTING, isNodeSettingName, nodeOffersSetting, USE_CACHE_SETTING } from './nodeSettings';
 import { isInvocationNode } from './types';
 
 /** Use a structural preview shape so core does not import UI contracts. */
@@ -62,20 +63,20 @@ export const previewGraphToDocument = (
 
     node.id = graphNode.id;
 
-    const isIntermediate = graphNode.inputs.is_intermediate;
+    const isIntermediate = graphNode.inputs[IS_INTERMEDIATE_SETTING];
 
     if (typeof isIntermediate === 'boolean') {
       node.data.isIntermediate = isIntermediate;
     }
 
-    const useCache = graphNode.inputs.use_cache;
+    const useCache = graphNode.inputs[USE_CACHE_SETTING];
 
     if (typeof useCache === 'boolean') {
       node.data.useCache = useCache;
     }
 
     for (const [key, value] of Object.entries(graphNode.inputs)) {
-      if (key === 'id' || key === 'type' || key === 'is_intermediate' || key === 'use_cache') {
+      if (key === 'id' || key === 'type' || isNodeSettingName(key)) {
         continue;
       }
 
@@ -120,7 +121,9 @@ export const previewGraphToDocument = (
 
     if (
       !targetTemplate ||
-      (!Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) && !nodeAcceptsExtraInputs(targetTemplate.type))
+      (!Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) &&
+        !nodeOffersSetting(targetTemplate, graphEdge.targetField) &&
+        !nodeAcceptsExtraInputs(targetTemplate.type))
     ) {
       continue;
     }

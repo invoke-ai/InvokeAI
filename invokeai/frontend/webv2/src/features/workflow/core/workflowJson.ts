@@ -145,11 +145,13 @@ const zFormElement = z.discriminatedUnion('type', [
         fieldIdentifier: zFieldIdentifier,
         showDescription: z.boolean().catch(false),
         showShuffle: z.boolean().optional(),
+        label: z.string().optional().catch(undefined),
         // The legacy editor's per-element settings, carried untouched so a webv2 save still opens the same there.
         settings: z.looseObject({ showShuffle: z.boolean().optional() }).optional(),
       })
-      .transform(({ settings, showShuffle, ...data }) => ({
+      .transform(({ label, settings, showShuffle, ...data }) => ({
         ...data,
+        ...(label ? { label } : {}),
         ...(settings ? { settings } : {}),
         showShuffle: showShuffle ?? settings?.showShuffle ?? false,
       })),
