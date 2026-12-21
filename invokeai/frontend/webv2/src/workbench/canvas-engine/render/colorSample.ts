@@ -20,7 +20,10 @@ export interface RgbaSample {
   a: number;
 }
 
-export type ColorSampleProviders = Pick<CompositeOptions, 'adjustedSurface' | 'derivedSurfaces' | 'groupSurface'>;
+export type ColorSampleProviders = Pick<
+  CompositeOptions,
+  'adjustedSurface' | 'derivedSurfaces' | 'groupSurface' | 'showOverlayStacks'
+>;
 
 const RAW_PIXELS: ColorSampleProviders = {};
 
@@ -101,7 +104,7 @@ export const createColorSampler = (backend: RasterBackend): ColorSampler => {
 
     let scratch = scratches.get(size);
     if (!scratch) {
-      scratch = backend.createSurface(size, size);
+      scratch = backend.createSurface(size, size, { willReadFrequently: true });
       scratches.set(size, scratch);
     }
     const half = (size - 1) / 2;

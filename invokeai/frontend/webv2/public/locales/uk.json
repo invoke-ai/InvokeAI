@@ -1,1 +1,1698 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Назад",
+      "close": "Закрити"
+    },
+    "date": {
+      "date": "Дата"
+    },
+    "groups": {
+      "app": "Додаток",
+      "boards": "Папки",
+      "canvas": "Canvas",
+      "date": "Дата",
+      "gallery": "Галерея",
+      "generation": "Генерація",
+      "images": "Зображення",
+      "layout": "Макет",
+      "models": "Моделі",
+      "promptHistory": "Історія промтів",
+      "queue": "Черга",
+      "settings": "Налаштування",
+      "viewer": "Переглядач",
+      "workflows": "Робочі процеси"
+    },
+    "providers": {
+      "images": "Зображення",
+      "models": "Моделі",
+      "promptHistory": "Історія промтів",
+      "uncategorized": "Без категорії",
+      "workflow": "Робочий процес",
+      "workflows": "Робочі процеси"
+    },
+    "queueStatuses": {
+      "canceled": "Скасовано",
+      "completed": "Завершено",
+      "failed": "Не вдалося",
+      "in_progress": "У процесі",
+      "pending": "У процесі"
+    },
+    "settings": {
+      "current": "Поточний",
+      "off": "Вимкнено",
+      "on": "Вкл",
+      "sections": {
+        "behavior": "Поведінка",
+        "developer": "Розробник",
+        "hotkeys": "Гарячi клавіші",
+        "project": "Проект",
+        "queue": "Черга",
+        "workflow": "Робочий процес"
+      },
+      "values": {
+        "language": "Мова"
+      }
+    }
+  },
+  "common": {
+    "actions": "Дії",
+    "active": "Активний",
+    "add": "Додати",
+    "apply": "Застосувати",
+    "archived": "Архівовано",
+    "auto": "Авто",
+    "cancel": "Скасувати",
+    "canceled": "Скасовано",
+    "clear": "Очистити",
+    "clearSearch": "Очистити пошук",
+    "dontShowMeThese": "Більше не показувати",
+    "learnMore": "Дізнатися більше",
+    "noOptionsFound": "Немає збігів",
+    "searchOptions": "Пошук...",
+    "undo": "Скасувати",
+    "close": "Закрити",
+    "colorPicker": {
+      "hue": "Відтінок"
+    },
+    "copy": "Копіювати",
+    "crop": "Обрізати",
+    "created": "Створено",
+    "delete": "Видалити",
+    "discard": "Відхилити",
+    "discardAll": "Відхилити все",
+    "duplicate": "Дублікат",
+    "edit": "Редагувати",
+    "error": "Помилка",
+    "failed": "Не вдалося",
+    "generating": "Генерація",
+    "graph": "Графік",
+    "item": "Елемент",
+    "json": "JSON",
+    "managerQueue": {
+      "actions": "Дії",
+      "maximize": "Розгорнути",
+      "name": "Назва",
+      "status": "Статус"
+    },
+    "name": "Назва",
+    "none": "Немає",
+    "previousPage": "Попередня сторінка",
+    "prompt": "Промт",
+    "project": "Проект",
+    "reload": "Оновити",
+    "reset": "Скинути",
+    "save": "Зберегти",
+    "seed": "Сід",
+    "settings": "Налаштування",
+    "nextPage": "Наступна сторінка",
+    "somethingWentWrong": "Сталася помилка",
+    "status": {
+      "canceled": "Скасовано",
+      "completed": "Завершено",
+      "failed": "Не вдалося",
+      "pending": "У процесі"
+    },
+    "unknownError": "Невідома помилка",
+    "view": "Переглянути",
+    "loading": "Завантаження",
+    "seedMode": {
+      "random": "Випадкове"
+    },
+    "shuffle": "Перемішати",
+    "on": "Увімкнено",
+    "off": "Вимкнено",
+    "videoPlayer": {
+      "pause": "Пауза"
+    }
+  },
+  "app": {
+    "name": "Згенерувати"
+  },
+  "errorScreen": {
+    "title": "Сталася помилка"
+  },
+  "auth": {
+    "administrator": "Адміністратор",
+    "changePassword": "Змінити пароль",
+    "confirmNewPassword": "Підтвердіть новий пароль",
+    "confirmPassword": "Підтвердити пароль",
+    "createAdminAccount": "Створити обліковий запис адміністратора",
+    "currentPassword": "Поточний пароль",
+    "hidePassword": "Приховати пароль",
+    "password": "Пароль",
+    "showPassword": "Показати пароль",
+    "signIn": "Увійти"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Помилка",
+      "info": "Метадані"
+    },
+    "run": {
+      "completedImagesUnlabeled_one": "{{count}} Зображення",
+      "completedImagesUnlabeled_few": "{{count}} Зображення",
+      "completedImagesUnlabeled_many": "{{count}} Зображень"
+    }
+  },
+  "topbar": {
+    "appMenu": {
+      "launchpad": "Стартовий майданчик"
+    },
+    "invoke": {
+      "actions": {
+        "openModelManager": "Відкрити «Менеджер моделей»",
+        "sendToGallery": "Надіслати до галереї"
+      },
+      "addToQueue": "Додати до черги",
+      "invoke": "Згенерувати",
+      "unableToQueue": "Неможливо додати до черги"
+    },
+    "iterations": {
+      "label": "Ітерації"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "Робочий процес",
+        "edit": "Редагувати"
+      },
+      "saveChanges": "Зберегти зміни"
+    },
+    "routing": {
+      "source": "Джерело"
+    }
+  },
+  "projects": {
+    "importFailed": "Імпорт не вдався",
+    "renameProjectNameLabel": "Назва проєкту",
+    "sort": {
+      "name": "Назва"
+    },
+    "unpin": "Відкріпити"
+  },
+  "users": {
+    "admin": "Адміністратор",
+    "administrator": "Адміністратор",
+    "cannotDeactivateSelf": "Ви не можете деактивувати власний обліковий запис",
+    "cannotDeleteSelf": "Ви не можете видалити власний обліковий запис",
+    "createUser": "Створити користувача",
+    "deleteUser": "Видалити користувача",
+    "displayName": "Ім'я, що відображається",
+    "editUser": "Редагувати користувача",
+    "email": "Електронна пошта",
+    "generate": "Генерувати",
+    "management": "Управління користувачами",
+    "newPassword": "Новий пароль",
+    "password": "Пароль",
+    "role": "Роль",
+    "saveChanges": "Зберегти зміни",
+    "user": "Користувач",
+    "you": "Ви"
+  },
+  "fonts": {
+    "filters": {
+      "shared": "Поділитися"
+    },
+    "scope": {
+      "shared": "Поділитися"
+    },
+    "uploadFailed": "Не вдалося завантажити",
+    "details": "Деталі"
+  },
+  "graphPreview": {
+    "cfgScale": "Рівень CFG",
+    "editInEditor": "Редагувати в редакторі робочих процесів",
+    "loras": "LoRAs",
+    "model": "Модель",
+    "scheduler": "Планувальник",
+    "seed": "Сід",
+    "seedRandomValue": "Випадкове",
+    "size": "Розмір",
+    "steps": "Кроки"
+  },
+  "hotkeys": {
+    "addHotkey": "Додати гарячу клавішу",
+    "categories": {
+      "app": "Додаток",
+      "canvas": "Canvas",
+      "gallery": "Галерея",
+      "queue": "Черга",
+      "viewer": "Переглядач",
+      "workflows": "Робочі процеси"
+    },
+    "disable": "Вимкнути",
+    "disabled": "Вимкнено",
+    "pressKeys": "Натисніть клавіші...",
+    "searchPlaceholder": "Пошук гарячих клавіш",
+    "title": "Гарячi клавіші"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "Множник перемасштабування CFG"
+    },
+    "cfgScale": {
+      "heading": "Рівень CFG"
+    },
+    "clipSkip": {
+      "heading": "CLIP Пропустити"
+    },
+    "colorCompensation": {
+      "heading": "Колірна компенсація"
+    },
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "conditioningRebalance": {
+      "heading": "Ребалансування кондиціонування"
+    },
+    "creativity": {
+      "heading": "Креативність"
+    },
+    "denoisingStrength": {
+      "heading": "Сила шумоподавлення"
+    },
+    "guidance": {
+      "heading": "Спрямування"
+    },
+    "height": {
+      "heading": "Висота"
+    },
+    "dypePreset": {
+      "heading": "DyPE (висока роздільна здатність)"
+    },
+    "encoderQuantization": {
+      "heading": "Квантування енкодера"
+    },
+    "imageInfluence": {
+      "heading": "Вплив зображення"
+    },
+    "hidiffusion": {
+      "heading": "HiDiffusion"
+    },
+    "hidiffusionRauNet": {
+      "heading": "HiDiffusion: RAU-Net"
+    },
+    "hidiffusionT1Ratio": {
+      "heading": "HiDiffusion: T1 Ratio"
+    },
+    "hidiffusionT2Ratio": {
+      "heading": "HiDiffusion: T2 Ratio"
+    },
+    "hidiffusionWindowAttn": {
+      "heading": "HiDiffusion: Window Attention"
+    },
+    "seedVarianceStrength": {
+      "heading": "Сила варіації"
+    },
+    "layerStackRegionalGuidance": {
+      "heading": "Регіональне спрямування"
+    },
+    "mistralEncoder": {
+      "heading": "Енкодер Mistral"
+    },
+    "model": {
+      "heading": "Модель"
+    },
+    "negativePrompt": {
+      "heading": "Негативний промт"
+    },
+    "pidMode": {
+      "heading": "Декодування PiD (декодер високої роздільної здатності)"
+    },
+    "positivePrompt": {
+      "heading": "Позитивний промпт"
+    },
+    "qwen3Encoder": {
+      "heading": "Енкодер Qwen3"
+    },
+    "qwen3VlEncoder": {
+      "heading": "Енкодер Qwen3-VL"
+    },
+    "referenceImage": {
+      "heading": "Глобальне референсне зображення"
+    },
+    "scheduler": {
+      "heading": "Планувальник"
+    },
+    "seed": {
+      "heading": "Сід"
+    },
+    "stepRange": {
+      "heading": "Відсоток початку / кінця кроку"
+    },
+    "steps": {
+      "heading": "Кроки"
+    },
+    "structure": {
+      "heading": "Структура"
+    },
+    "clipEmbed": {
+      "heading": "CLIP Embed"
+    },
+    "t5Encoder": {
+      "heading": "Енкодер T5"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileOverlap": {
+      "heading": "Перекриття плиток"
+    },
+    "tileSize": {
+      "heading": "Розмір області"
+    },
+    "upscaleModel": {
+      "heading": "Модель «збільшення роздільної здатності»"
+    },
+    "upscaleScale": {
+      "heading": "Масштаб"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "Точність VAE"
+    },
+    "width": {
+      "heading": "Ширина"
+    },
+    "refinerModel": {
+      "heading": "Модель допрацювач"
+    },
+    "refinerSteps": {
+      "heading": "Кроки допрацьовувача"
+    },
+    "refinerStart": {
+      "heading": "Запуск допрацьовувача"
+    }
+  },
+  "models": {
+    "addModels": "Додати моделі",
+    "allModels": "Усі моделі",
+    "apiKey": "API ключ",
+    "apiKeyConfigured": "API ключ налаштовано",
+    "base": "Базова модель",
+    "currentPath": "Поточний шлях",
+    "cancelAllWithEllipsis": "Скасувати все",
+    "clearSelection": "Очистити вибір",
+    "convert": "Конвертувати",
+    "convertToDiffusers": "Конвертувати в Diffusers",
+    "starterModelsList": "Початкові моделі",
+    "countToInstall": "{{count}} встановлюються",
+    "defaultFields": {
+      "cfgScale": "Рівень CFG",
+      "fp8Storage": "Збереження у FP8",
+      "guidance": "Спрямування",
+      "height": "Висота",
+      "scheduler": "Планувальник",
+      "steps": "Кроки",
+      "vae": "VAE",
+      "vaePrecision": "Точність VAE",
+      "weight": "Вага",
+      "width": "Ширина"
+    },
+    "defaultSettings": "Налаштування за замовчуванням",
+    "defaultVae": "VAE за замовчуванням",
+    "defaultSettingsSaved": "Налаштування за замовчуванням збережено",
+    "deleteModel": "Видалити модель",
+    "description": "Опис",
+    "exportSettings": "Експорт налаштувань",
+    "fileCount_one": "{{count}} файл",
+    "fileCount_few": "{{count}} файла",
+    "fileCount_many": "{{count}} файлів",
+    "fileSize": "Розмір файлу",
+    "format": "Формат",
+    "hash": "Хеш",
+    "install": "Встановити",
+    "installFp8Storage": "Збереження у FP8",
+    "installQueue": "Черга на встановлення",
+    "installed": "Встановлено",
+    "installing": "Встановлення",
+    "importSettings": "Імпорт налаштувань",
+    "keyStatus": {
+      "configured": "Налаштовано"
+    },
+    "launchpad": {
+      "openQueue": "Відкрити чергу",
+      "starterBundles": "Стартові набори"
+    },
+    "manageModels": "Управління моделями",
+    "modelCount_one": "{{count}} модель",
+    "modelCount_few": "{{count}} моделі",
+    "modelCount_many": "{{count}} моделів",
+    "modelDeleted": "Модель видалено",
+    "modelImageUpdated": "Оновлено зображення моделі",
+    "modelManager": "Менеджер моделей",
+    "modelType": "Тип моделі",
+    "modelUpdated": "Модель оновлена",
+    "newPath": "Новий шлях",
+    "noneInstalled": "Немає встановлених моделей",
+    "overrideBaseUrl": "Перезаписати базову URL-адресу",
+    "path": "Шлях",
+    "pauseAll": "Призупинити все",
+    "predictionType": "Тип прогнозу",
+    "providerModelId": "ID моделі провайдера",
+    "externalProvider": "Зовнішний провайдер",
+    "externalModes": {
+      "txt2img": "Текст в зображення (txt2img)",
+      "img2img": "Зображення в зображення (img2img)",
+      "inpaint": "зафарбувати"
+    },
+    "externalFields": {
+      "supportedModes": "Підтримувані режими",
+      "maxReferenceImages": "Максимальна кількість референсних зображень"
+    },
+    "repoVariant": "Варіант репозиторію",
+    "relatedModels": "Пов'язані моделі",
+    "resumeAll": "Відновити все",
+    "scopeConcepts": "Концепції",
+    "scopeModels": "Моделі",
+    "selectAll": "Вибрати все",
+    "selectModel": "Виберіть модель",
+    "someCouldNotBeDeleted": "Деякі моделі не вдалося видалити",
+    "sort": {
+      "added": "Дата додавання",
+      "base": "Базова модель",
+      "default": "За замовчуванням",
+      "format": "Формат",
+      "name": "Назва",
+      "path": "Шлях",
+      "size": "Розмір",
+      "type": "Тип"
+    },
+    "source": "Джерело",
+    "sourceUrl": "URL джерела",
+    "statusPaused": "Призупинено",
+    "title": "Моделі",
+    "triggerPhrases": "Фрази-тригери",
+    "type": "Тип",
+    "updatePath": "Змінити шлях",
+    "variant": "Варіант",
+    "workingMemory": {
+      "columnSize": "Розмір"
+    }
+  },
+  "nodes": {
+    "resetToDefault": "Скинути до значень за замовчуванням",
+    "useCache": "Використовувати кеш",
+    "saveToGallery": "Зберегти в галереї",
+    "batch": "Партія",
+    "input": "Вхід",
+    "install": "Встановити",
+    "installComplete": "Пакет Node встановлено",
+    "installQueue": "Черга на встановлення",
+    "installed": "Встановлено",
+    "installing": "Встановлення",
+    "nodeCount_one": "{{count}} вузол",
+    "nodeCount_few": "{{count}} вузла",
+    "nodeCount_many": "{{count}} вузлів",
+    "nodePack": "Набір вузлів",
+    "savedWorkflowUnsupported": "Не підтримується",
+    "savedWorkflowDefaultBadge": "За замовчуванням",
+    "savedWorkflowShared": "Поділитися",
+    "executionCompleted": "Завершено",
+    "executionFailed": "Не вдалося",
+    "imageCollectionCount_one": "{{count}} Зображення",
+    "imageCollectionCount_few": "{{count}} Зображення",
+    "imageCollectionCount_many": "{{count}} Зображень",
+    "addItem": "Добавити елемент",
+    "recordListLoading": "Завантаження...",
+    "updateNode": "Оновити вузол",
+    "contextPaste": "Вставити",
+    "contextCollapse": "Згорнути",
+    "contextExpand": "Розгорнути",
+    "contextAddConnector": "Додати з’єднувач",
+    "arithmeticSequence": "Арифметична послідовність",
+    "linearDistribution": "Лінійний розподіл",
+    "uniformRandomDistribution": "Рівномірний випадковий розподіл",
+    "parseString": "Проаналізувати рядок",
+    "splitOn": "Розділено на",
+    "dynamicPromptsRandom": "Динамічні промти (Випадкові)",
+    "dynamicPromptsCombinatorial": "Динамічні промти (комбінаторні)",
+    "generatorImagesFromBoard": "Зображення з папки",
+    "generatorImagesCategory": "Категорія",
+    "generatorCategoryImages": "Зображення",
+    "generatorImages_one": "{{count}} зображення",
+    "generatorImages_few": "{{count}} зображення",
+    "generatorImages_many": "{{count}} зображень",
+    "generatorNRandomValues_one": "{{count}} випадкове значення",
+    "generatorNRandomValues_few": "{{count}} випадкові значення",
+    "generatorNRandomValues_many": "{{count}} випадкових значень",
+    "generatorNoValues": "порожньо",
+    "generatorLoading": "завантаження",
+    "generatorLoadFromFile": "Завантажити з файлу",
+    "generatorStart": "Почати",
+    "generatorStep": "Крок",
+    "generatorEnd": "Кінець",
+    "generatorCount": "Кількість",
+    "generatorMin": "Мінімум",
+    "generatorMax": "Максимум",
+    "generatorSeed": "Сід",
+    "generatorMaxPrompts": "Макс. Промтів",
+    "generatorInput": "Вхід",
+    "generatorBoard": "Папка",
+    "generatorSelectBoard": "Вибрати папку",
+    "noBatchGroup": "без групи",
+    "nodesDirectory": "Каталог вузлів",
+    "reloading": "Оновлення...",
+    "sort": {
+      "name": "Назва",
+      "path": "Шлях"
+    },
+    "uninstall": "Видалити",
+    "uninstalled": "Видалено"
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Відключено"
+    },
+    "help": {
+      "community": "Спільнота",
+      "discord": "Discord",
+      "github": "Github"
+    },
+    "home": {
+      "intents": {
+        "generate": "Генерувати з тексту"
+      },
+      "resumeAction": "Продовжити"
+    },
+    "openProjects": {
+      "current": "Поточний"
+    },
+    "sections": {
+      "models": "Моделі",
+      "nodes": "Вузли"
+    }
+  },
+  "settings": {
+    "informationalPopoversDisabled": "Інформаційні спливаючі вікна вимкнено",
+    "title": "Налаштування",
+    "language": "Мова",
+    "tabs": {
+      "about": "Про програму",
+      "behavior": "Поведінка",
+      "developer": "Розробник",
+      "hotkeys": "Гарячi клавіші",
+      "project": "Проект",
+      "queue": "Черга",
+      "workflow": "Робочий процес"
+    },
+    "about": {
+      "github": "Github",
+      "discord": "Discord",
+      "systemInformation": "Інформація про систему"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "planned": "Заплановано",
+        "moving": "Переміщення",
+        "moved": "Переміщено",
+        "committed": "Завершено",
+        "error": "Не вдалося"
+      },
+      "startMove": "Почати переміщення",
+      "recover": "Відновити"
+    },
+    "catalog": {
+      "showFocusRegionHighlight": {
+        "label": "Виділяти фокусні області"
+      },
+      "enableInformationalPopovers": {
+        "label": "Увімкнути інформаційні спливаючі вікна"
+      },
+      "preferNumericAttentionStyle": {
+        "label": "Віддати перевагу числовому стилю уваги"
+      },
+      "useCpuNoise": {
+        "label": "Використовувати шум процесора(CPU)"
+      },
+      "antialiasProgressImages": {
+        "label": "Згладжування процесу(прев'ю) під час генерації"
+      },
+      "workflowShowMinimap": {
+        "label": "Показати міні-карту"
+      },
+      "developerLogNamespaces": {
+        "label": "Простори імен журналів"
+      },
+      "generationDevices": {
+        "label": "Пристрої для генерації"
+      },
+      "language": {
+        "label": "Мова"
+      },
+      "options": {
+        "small": "Маленький",
+        "default": "За замовчуванням",
+        "large": "Великий",
+        "launchpad": "Стартовий майданчик",
+        "trace": "Трасування",
+        "debug": "Налагодження",
+        "info": "Метадані",
+        "warn": "Попередження",
+        "error": "Помилка",
+        "fatal": "Фатальні"
+      },
+      "developerLogLevel": {
+        "label": "Рівень журналу"
+      },
+      "sections": {
+        "behavior": "Поведінка",
+        "gallery": "Галерея",
+        "preview": "Попередній перегляд",
+        "workflow": "Робочий процес",
+        "queue": "Черга",
+        "developer": "Розробник",
+        "about": "Про програму"
+      },
+      "resetLoggingDefaults": "Скинути до заводських налаштувань"
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "Додати"
+    },
+    "queueRecovery": {
+      "next": "Наступний",
+      "previous": "Попередній"
+    },
+    "pasteMedia": {
+      "reference": "Використати як референсне зображення"
+    }
+  },
+  "widgets": {
+    "floating": {
+      "shade": "Згорнути",
+      "unshade": "Розгорнути"
+    },
+    "properties": {
+      "groups": {
+        "settings": "Налаштування",
+        "input": "Вхід",
+        "gradient": "Градієнт",
+        "font": "Шрифт"
+      },
+      "rows": {
+        "color": "Колір",
+        "size": "Розмір",
+        "weight": "Вага",
+        "aspect": "Співвідношення",
+        "mode": "Режим"
+      },
+      "sections": {
+        "layer": "Шар"
+      }
+    },
+    "transform": {
+      "smoothing": "Згладжування",
+      "resampleMode": "Режим ресемплінгу",
+      "fitMode": "Режим підганяння",
+      "contain": "Вмістити",
+      "cover": "Заповнити",
+      "fill": "Заповнити",
+      "anchors": {
+        "topLeft": "Угорі ліворуч",
+        "topRight": "Угорі праворуч",
+        "right": "Право",
+        "bottomLeft": "Внизу ліворуч",
+        "bottomRight": "Внизу праворуч"
+      },
+      "title": "Трансформувати"
+    },
+    "labels": {
+      "canvas": "Canvas",
+      "gallery": "Галерея",
+      "generate": "Генерувати",
+      "transform": "Трансформувати",
+      "notifications": "Сповіщення",
+      "preview": "Попередній перегляд",
+      "queue": "Черга",
+      "upscale": "Масштабування",
+      "workflow": "Робочий процес",
+      "color": "Колір"
+    },
+    "generate": {
+      "activeStepsShort": "Кроки",
+      "addPromptTrigger": "Додати тригер в промт",
+      "advanced": "Розширені",
+      "aspectRatio": "Співвідношення сторін",
+      "aspectRatioFree": "Безкоштовно",
+      "clipSkip": "CLIP Пропустити",
+      "colorCompensation": "Колірна компенсація",
+      "compatibleEmbeddings": "Сумісні вбудовування",
+      "compositing": "Композиція",
+      "compositingOptions": {
+        "infillMethod": "Метод заповнення",
+        "coherenceModes": {
+          "Gaussian Blur": "Гаусове розмиття",
+          "Box Blur": "Прямокутне розмиття (Box Blur)",
+          "Staged": "Staged"
+        },
+        "maskBlur": "Розмиття маски"
+      },
+      "conceptMenu": {
+        "disable": "Вимкнути",
+        "enable": "Увімкнути"
+      },
+      "concepts": "Концепції",
+      "cropAspectRatioFree": "Безкоштовно",
+      "cropZoomIn": "Збільшити масштаб",
+      "cropZoomOut": "Зменшити масштаб",
+      "denoisingStrength": "Сила шумоподавлення",
+      "dynamicPrompts": {
+        "clearWildcardSelection": "Очистити вибір",
+        "selectAllWildcards": "Вибрати все",
+        "title": "Динамічні промти",
+        "showPrompts": "Показати динамічні промти",
+        "maxPrompts": "Макс. Промтів",
+        "promptsPreview": "Попередній перегляд промтів",
+        "preview": "Попередній перегляд",
+        "wildcardName": "Назва",
+        "wildcardValues": "Значення",
+        "mode": "Режим",
+        "importReplace": "Замінити",
+        "off": "Вимкнено"
+      },
+      "enabled": "Увімкнено",
+      "expand": "Розгорнути",
+      "expandPrompt": "Розгорнути промт",
+      "generatePrompt": "Створити підказку",
+      "guidance": "Спрямування",
+      "height": "Висота",
+      "hiDiffusion": "HiDiffusion",
+      "hiDiffusionRauNet": "HiDiffusion: RAU-Net",
+      "hiDiffusionT1Ratio": "HiDiffusion: T1 Ratio",
+      "hiDiffusionT2Ratio": "HiDiffusion: T2 Ratio",
+      "hiDiffusionWindowAttn": "HiDiffusion: Window Attention",
+      "ideogram4ColorPalette": "Колірна палітра",
+      "ideogram4GuidanceScale": "Спрямування",
+      "ideogram4SamplerPreset": "Пресет семплера",
+      "ideogram4Steps": "Кроки",
+      "imageInfluence": "Вплив зображення",
+      "imageToPrompt": "Зображення в промпт",
+      "krea2Rebalance": "Ребалансування кондиціонування",
+      "krea2RebalancePresetSaveAction": "Зберегти",
+      "dypePreset": "DyPE",
+      "dypePresetOff": "Вимкнено",
+      "dypePresetManual": "Ручне",
+      "dypeScale": "Шкала DyPE (λs)",
+      "dypeExponent": "Експонента DyPE (λt)",
+      "encoderQuantization": "Квантування енкодера",
+      "encoderQuantizationNone": "Немає (bf16)",
+      "encoderQuantizationInt8": "8-bit (int8)",
+      "encoderQuantizationNf4": "4-bit (nf4)",
+      "timestepShift": "Зсув (Shift)",
+      "seedVarianceStrength": "Сила варіації",
+      "llmTaskGenerating": "Генерація",
+      "llmTaskLoadingModel": "Завантаження моделі",
+      "lockAspectRatio": "Зафіксувати співвідношення сторін",
+      "mode": "Режим",
+      "modeBoth": "Обидва",
+      "modeEdit": "Редагувати",
+      "model": "Модель",
+      "negativePrompt": "Негативний промт",
+      "negativePromptAdd": "Негативний промт",
+      "noMatchingTriggers": "Не знайдено відповідних тригерів",
+      "openModelManager": "Відкрити «Менеджер моделей»",
+      "positivePrompt": "Позитивний промпт",
+      "promptHistory": "Історія промтів",
+      "resetToDefault": "Відновити налаштування за замовчуванням",
+      "savePresetAction": "Зберегти",
+      "sectionMenu": {
+        "expandAll": "Розгорнути все"
+      },
+      "systemPrompts": {
+        "title": "Системний промт",
+        "manage": "Керування системними промтами",
+        "new": "Новий",
+        "edit": "Редагувати системний промт",
+        "name": "Назва",
+        "shared": "Поділитися",
+        "duplicate": "Дублікат",
+        "deleteTitle": "Видалити системний промпт"
+      },
+      "promptTemplates": {
+        "editTemplate": "Редагувати шаблон",
+        "sharedTemplates": "Спільні шаблони",
+        "noMatches": "Немає відповідних шаблонів",
+        "clear": "Очистити",
+        "name": "Назва",
+        "deleteTitle": "Видалити шаблон",
+        "preview": "Попередній перегляд"
+      },
+      "referenceImageMenu": {
+        "crop": "Обрізати"
+      },
+      "scheduler": "Планувальник",
+      "selectModel": "Виберіть модель",
+      "selectTextLlm": "Виберіть текстову мовну модель(LLM)...",
+      "selectVisionModel": "Виберіть Vision модель...",
+      "size": "Розмір",
+      "steps": "Кроки",
+      "strength": "Сила",
+      "styleVariantPreciseDesc": "Застосовує точний візуальний стиль, усуваючи вплив об'єкта зйомки.",
+      "styleVariantStandardDesc": "Застосовує візуальний стиль (кольори, текстури) без урахування його макета. Раніше називалося «Тільки стиль».",
+      "styleVariantStrongDesc": "Застосовує сильний візуальний стиль з дещо зменшеним впливом композиції.",
+      "upload": "Завантажити",
+      "usePrompt": "Використати промт",
+      "useSize": "Використати розмір",
+      "vae": "VAE",
+      "vaePrecision": "Точність VAE",
+      "weight": "Вага",
+      "width": "Ширина",
+      "pid": "Декодування PiD",
+      "pidOff": "Вимкнено",
+      "pidSteps": "Кроки PiD",
+      "providerOptions": {
+        "openaiQuality": "Якість",
+        "openaiQualityOptions": {
+          "auto": "Авто",
+          "high": "Високий",
+          "medium": "Середній",
+          "low": "Низький"
+        },
+        "openaiBackground": "Фон/Задній план",
+        "openaiBackgroundOptions": {
+          "auto": "Авто",
+          "transparent": "Прозорість",
+          "opaque": "Непрозорий"
+        },
+        "openaiInputFidelity": "Точність введення даних",
+        "openaiInputFidelityOptions": {
+          "low": "Низький",
+          "high": "Високий"
+        },
+        "geminiTemperature": "Температура",
+        "geminiThinkingLevel": "Рівень мислення",
+        "geminiThinkingLevelOptions": {
+          "minimal": "Мінімальний",
+          "high": "Високий"
+        },
+        "seedreamWatermark": "Водяний знак",
+        "seedreamOptimizePrompt": "Оптимізувати промт"
+      },
+      "refiner": "Допрацювач",
+      "refinerModel": "Модель допрацювач",
+      "refinerNone": "Немає",
+      "refinerSteps": "Кроки допрацьовувача",
+      "refinerStart": "Запуск допрацьовувача",
+      "refinerPositiveAestheticScore": "Позитивна естетична оцінка",
+      "refinerNegativeAestheticScore": "Негативна естетична оцінка",
+      "issueFixes": {
+        "clear": "Очистити"
+      },
+      "switchSubjects": {
+        "animaInpaintAdapterModel": "Адаптер інпейнтингу",
+        "clipEmbedModel": "CLIP Embed",
+        "clipSkip": "CLIP Пропустити",
+        "colorCompensation": "Колірна компенсація",
+        "gemma2EncoderModel": "Енкодер Gemma-2",
+        "guidance": "Спрямування",
+        "hiDiffusion": "HiDiffusion",
+        "mistralEncoderModel": "Енкодер Mistral",
+        "pidDecoderModel": "Енкодер PiD",
+        "qwen3EncoderModel": "Енкодер Qwen3",
+        "qwen3VLEncoderModel": "Енкодер Qwen3-VL",
+        "t5EncoderModel": "Енкодер T5",
+        "vae": "VAE",
+        "vaePrecision": "Точність VAE"
+      }
+    },
+    "upscale": {
+      "concepts": "Концепції",
+      "advanced": "Розширені",
+      "cfgScale": "Рівень CFG",
+      "clipSkip": "CLIP Пропустити",
+      "creativity": "Креативність",
+      "generation": "Генерація",
+      "inputSize": "Вхід",
+      "negativePrompt": "Негативний промт",
+      "negativePromptAdd": "Негативний промт",
+      "positivePrompt": "Позитивний промпт",
+      "presets": {
+        "artistic": "Художній",
+        "balanced": "Збалансований",
+        "conservative": "Консервативний",
+        "creative": "Креативний"
+      },
+      "scale": "Масштаб",
+      "mode": "Режим",
+      "scheduler": "Планувальник",
+      "seed": "Сід",
+      "shared": "Поділитися",
+      "steps": "Кроки",
+      "structure": "Структура",
+      "clipEmbed": "CLIP Embed",
+      "t5Encoder": "Енкодер T5",
+      "qwen3Encoder": "Енкодер Qwen3",
+      "qwen3VlEncoder": "Енкодер Qwen3-VL",
+      "mistralEncoder": "Енкодер Mistral",
+      "tileOverlap": "Перекриття плиток",
+      "tileSize": "Розмір області",
+      "upscale": "Масштабування",
+      "vae": "VAE",
+      "vaePrecision": "Точність VAE"
+    },
+    "preview": {
+      "commands": {
+        "nextComparisonMode": "Наступний режим порівняння",
+        "swapComparisonImages": "Поміняти місцями зображення для порівняння"
+      },
+      "details": "Деталі",
+      "fields": {
+        "cfgScale": "Рівень CFG",
+        "clipSkip": "CLIP Пропустити",
+        "guidance": "Спрямування",
+        "model": "Модель",
+        "negativePrompt": "Негативний промт",
+        "prompt": "Промт",
+        "scheduler": "Планувальник",
+        "seed": "Сід",
+        "size": "Розмір",
+        "steps": "Кроки"
+      },
+      "graph": "Графік",
+      "exitCompare": "Вийти з порівняння",
+      "imageCount_one": "{{count}} Зображення",
+      "imageCount_few": "{{count}} Зображення",
+      "imageCount_many": "{{count}} Зображень",
+      "loadingMetadata": "Завантаження метаданих...",
+      "metadata": "Метадані",
+      "slider": "Слайдер",
+      "hover": "При наведенні курсора миші",
+      "workflow": "Робочий процес",
+      "selectForCompare": "Вибрати для порівняння",
+      "imageActions": "Дії з зображеннями",
+      "starVideo": "Додати до обраного відео",
+      "metadataLabels": {
+        "app_version": "Створено автором",
+        "generation_mode": "Режим генерації",
+        "cfg_rescale_multiplier": "Множник перемасштабування CFG",
+        "color_compensation": "Колірна компенсація",
+        "pid_steps": "Кроки PiD",
+        "strength": "Сила шумоподавлення",
+        "refiner_steps": "Кроки допрацьовувача",
+        "refiner_start": "Запуск допрацьовувача",
+        "image_size": "Розмір зображення",
+        "gemini_temperature": "Температура Gemini",
+        "gemini_thinking_level": "Рівень мислення Gemini",
+        "openai_quality": "OpenAI Якість",
+        "openai_background": "OpenAI Фон",
+        "openai_input_fidelity": "OpenAI Точність введення даних",
+        "seedream_watermark": "Водяний знак Seedream",
+        "seedream_optimize_prompt": "Оптимізація промту Seedream",
+        "duration": "Тривалість",
+        "resolution": "Роздільна здатність",
+        "aspect_ratio": "Співвідношення сторін",
+        "vae": "VAE",
+        "refiner_model": "Модель допрацювач",
+        "t5_encoder": "Енкодер T5",
+        "qwen3_encoder": "Енкодер Qwen3",
+        "qwen3_source": "Джерело Qwen3",
+        "mistral_encoder": "Енкодер Mistral",
+        "pid_decoder": "Енкодер PiD",
+        "loras": "LoRAs",
+        "canvas_layers": "Шари Canvas"
+      }
+    },
+    "queue": {
+      "batch": "Партія",
+      "cancelAllExceptCurrent": "Скасувати все, крім поточного елемента",
+      "cancelBatch": "Скасувати пакетну обробку",
+      "cache": {
+        "clear": "Очистити",
+        "clearModels": "Очистити кеш моделей",
+        "disable": "Вимкнути",
+        "enable": "Увімкнути",
+        "loading": "Завантаження...",
+        "models": "Моделі"
+      },
+      "cancelCurrentItem": "Скасувати поточний елемент",
+      "detailViews": {
+        "error": "Помилка",
+        "graph": "Графік",
+        "item": "Елемент",
+        "workflow": "Робочий процес"
+      },
+      "invocationCache": {
+        "clearDone": "Кеш викликів очищено",
+        "disableDone": "Кеш викликів вимкнено",
+        "enableDone": "Кеш викликів увімкнено",
+        "off": "Вимкнено"
+      },
+      "modelCache": {
+        "cleared": "Кеш моделі очищено"
+      },
+      "openQueue": "Відкрити чергу",
+      "pauseProcessor": "Зупинити процес",
+      "processorPaused": "Процес призупинено",
+      "processorResumed": "Процес відновлено",
+      "queueCleared": "Черга очищена",
+      "resumeProcessor": "Відновити процес"
+    },
+    "autosaveStatus": {
+      "error": "Не вдалося"
+    },
+    "canvas": {
+      "commands": {
+        "newRasterLayer": "Новий растровий шар",
+        "invertSelection": "Інвертувати виділення",
+        "mergeDown": "Об'єднати нижній шар",
+        "selectAll": "Вибрати все",
+        "zoomTo100": "Збільшити до 100%",
+        "zoomTo200": "Збільшити до 200%",
+        "zoomTo400": "Збільшити до 400%",
+        "zoomTo800": "Збільшити до 800%"
+      },
+      "contextMenu": {
+        "newControlLayer": "Новий шар керування",
+        "newGlobalReferenceImage": "Нове глобальне референсне зображення",
+        "newRasterLayer": "Новий растровий шар",
+        "newRegionalReferenceImage": "Нове регіональне референсне зображення",
+        "saveCanvasToGallery": "Зберегти Canvas в галерею",
+        "saveToGallery": "Зберегти в галереї",
+        "saved": "Збережено в галереї"
+      },
+      "controls": {
+        "redo": "Повторити",
+        "undo": "Скасувати"
+      },
+      "import": {
+        "control": "Контрольний шар",
+        "inpaintMask": "Маска для фарбування",
+        "raster": "Растровий шар",
+        "regionalGuidance": "Регіональне спрямування",
+        "regionalReference": "Область референсного зображення"
+      },
+      "settings": {
+        "clearCaches": "Очистити кеш",
+        "invertBrushScroll": "Інвертувати прокрутку для розміру пензля",
+        "logDebugInfo": "Записувати налагоджувальну інформацію в журнал",
+        "outputOnlyMaskedRegions": "Виводити лише згенеровані області",
+        "sections": {
+          "behavior": "Поведінка",
+          "debug": "Налагодження",
+          "display": "Дисплей",
+          "grid": "Сітка"
+        },
+        "showProgressOnCanvas": "Показати прогрес на Canvas",
+        "snapToGrid": "Прив'язка до сітки"
+      },
+      "staging": {
+        "autoSwitchOff": "Вимкнено",
+        "autoSwitchProgress": "У процесі",
+        "generating": "Генерація…",
+        "saveToGallery": "Зберегти в галереї",
+        "saved": "Збережено в галереї"
+      },
+      "toolOptions": {
+        "eraseSelection": "Стерти",
+        "gradientLinear": "Лінійний",
+        "gradientRadial": "Радіальний",
+        "lassoFreehand": "Довільне малювання (від руки)",
+        "lassoPolygon": "Багатокутник",
+        "opacity": "Непрозорість",
+        "selectAll": "Вибрати все",
+        "selectionActions": "Дії",
+        "selectionAdd": "Додати",
+        "selectionIntersect": "Перетин",
+        "selectionReplace": "Замінити",
+        "shapeFreehand": "Довільне малювання (від руки)",
+        "shapePolygon": "Багатокутник",
+        "shapeRect": "Прямокутник",
+        "textAlignCenter": "Вирівняти по центру",
+        "textAlignLeft": "Вирівняти по лівому краю",
+        "textAlignRight": "Вирівняти по правому краю",
+        "textFontDefaultPreset": "За замовчуванням",
+        "textFontStyleItalic": "Курсив",
+        "textWeight": "Вага"
+      },
+      "tools": {
+        "brush": "Пензель",
+        "colorPicker": "Піпетка",
+        "eraser": "Гумка",
+        "gradient": "Градієнт",
+        "move": "Перемістити",
+        "sam": "Вибрати об’єкт",
+        "text": "Текст",
+        "transform": "Трансформувати",
+        "view": "Панорамування"
+      },
+      "controlView": {
+        "overlay": "Накладка"
+      }
+    },
+    "workflow": {
+      "about": "Про програму",
+      "addNode": "Додати вузол",
+      "addNodeDialog": {
+        "collapseAll": "Згорнути все",
+        "currentImageTitle": "Поточне зображення",
+        "expandAll": "Розгорнути все",
+        "loading": "Завантаження вузлів...",
+        "notesTitle": "Примітки",
+        "search": "Пошук вузлів",
+        "searchPlaceholder": "Пошук вузлів"
+      },
+      "author": "Автор",
+      "contact": "Контакти",
+      "description": "Опис",
+      "details": "Деталі",
+      "detailsWithEllipsis": "Деталі",
+      "formBuilder": {
+        "addOption": "Додати опцію",
+        "control": "Контроль",
+        "controlDropdown": "Випадаюче меню",
+        "controlNumberInput": "Вхід",
+        "controlSlider": "Слайдер",
+        "controlTextInput": "Вхід",
+        "maximum": "Максимум",
+        "minimum": "Мінімум",
+        "optionLabelPlaceholder": "Мітка",
+        "optionValuePlaceholder": "Значення",
+        "step": "Крок",
+        "elements": {
+          "divider": "Роздільник",
+          "heading": "Заголовок",
+          "nodeField": "Поле вузла",
+          "text": "Текст"
+        },
+        "headingPlaceholder": "Заголовок",
+        "remove": "Видалити з форми",
+        "textPlaceholder": "Текст"
+      },
+      "generating": "Генерація…",
+      "inspectorTabs": {
+        "data": "Дані",
+        "details": "Деталі",
+        "outputs": "Виходи",
+        "template": "Шаблон"
+      },
+      "library": "Бібліотека робочих процесів",
+      "libraryWithEllipsis": "Бібліотека робочих процесів",
+      "newWorkflow": "Новий робочий процес",
+      "nodeData": "Дані вузла",
+      "nodeTemplate": "Шаблон вузла",
+      "notes": "Примітки",
+      "runStatus": {
+        "completed": "Завершено",
+        "failed": "Не вдалося"
+      },
+      "status": "Статус",
+      "tags": "Теги",
+      "toolbar": {
+        "fitView": "Вмістити у вікно",
+        "nodeOpacity": "Непрозорість вузла",
+        "redo": "Повторити",
+        "zoomIn": "Збільшити масштаб",
+        "zoomOut": "Зменшити масштаб",
+        "undo": "Скасувати"
+      },
+      "type": "Тип",
+      "version": "Версія"
+    },
+    "layers": {
+      "actions": {
+        "addControlLayer": "Контрольний шар",
+        "addInpaintMask": "Маска для фарбування",
+        "addRasterLayer": "Растровий шар",
+        "addRegionalGuidance": "Регіональне спрямування",
+        "addRegionalReferenceImage": "Область референсного зображення",
+        "blendMode": "Режим змішування",
+        "bookmarkForQuickSwitch": "Закладка для швидкого перемикання",
+        "delete": "Видалити шар",
+        "mergeDown": "Об'єднати з нижнім",
+        "moveBackward": "Перемістити назад",
+        "moveForward": "Перемістити вперед",
+        "moveToBack": "Перемістити на задній план",
+        "moveToFront": "Перемістити на передній план",
+        "opacity": "Непрозорість",
+        "runWorkflow": "Запустити робочий процес",
+        "selectObject": "Вибрати об’єкт",
+        "transform": "Трансформувати"
+      },
+      "control": {
+        "apply": "Застосувати",
+        "applyFilter": "Застосувати фільтр",
+        "cancel": "Скасувати",
+        "filter": "Фільтр",
+        "filterParams": {
+          "amount": "Інтенсивність",
+          "blur_type": "Тип розмиття",
+          "channel": "Канал",
+          "coarse": "Грубий",
+          "distance_threshold": "Поріг відстані",
+          "draw_body": "Малювати тіло",
+          "draw_face": "Малювати обличчя",
+          "draw_hands": "Промальовувати кисті рук",
+          "high_threshold": "Високий поріг",
+          "low_threshold": "Низький поріг",
+          "max_faces": "Максимум облич",
+          "min_confidence": "Мінімальна впевненість",
+          "model": "Модель img2img",
+          "model_size": "Розмір моделі",
+          "quantize_edges": "Квантування контурів",
+          "scale_factor": "Коефіцієнт масштабування",
+          "scale": "Масштаб",
+          "score_threshold": "Поріг балів",
+          "scribble": "Начерк (Scribble)",
+          "tile_size": "Розмір області",
+          "noise_type": "Тип шуму",
+          "radius": "Радіус",
+          "size": "Розмір",
+          "value": "Значення"
+        },
+        "filterOptions": {
+          "blur_type": {
+            "box": "Прямокутний",
+            "gaussian": "Гаусівський"
+          },
+          "channel": {
+            "alpha": "Альфа (RGBA)",
+            "black": "Чорний (CMYK)",
+            "blue": "Синій (RGBA)",
+            "cb": "Cb (YCbCr)",
+            "cr": "Cr (YCbCr)",
+            "cyan": "Блакитний (CMYK)",
+            "green": "Зелений (RGBA)",
+            "hue": "Тон (HSV)",
+            "lab_a": "A (LAB)",
+            "lab_b": "B (LAB)",
+            "luminosity": "Світлота (LAB)",
+            "magenta": "Пурпуровий (CMYK)",
+            "red": "Червоний (RGBA)",
+            "saturation": "Насиченість (HSV)",
+            "value": "Яскравість (HSV)",
+            "y": "Y (YCbCr)",
+            "yellow": "Жовтий (CMYK)"
+          },
+          "model_size": {
+            "base": "Базова модель",
+            "large": "Великий",
+            "small": "Маленький",
+            "small_v2": "Маленький v2"
+          },
+          "noise_type": {
+            "gaussian": "Гаусівський",
+            "salt_and_pepper": "Сіль та перець"
+          }
+        },
+        "filters": {
+          "adjust_image": "Корекція зображення",
+          "color_map": "Колірна карта",
+          "content_shuffle": "Перемішування вмісту",
+          "depth_anything_depth_estimation": "Карта глибини (Depth Anything)",
+          "normal_map": "Карта нормалей",
+          "scribble_edge_detection": "Начерк (Scribble)"
+        },
+        "kinds": {
+          "control_lora": "Управління LoRA",
+          "controlnet": "ControlNet",
+          "t2i_adapter": "T2I Adapter"
+        },
+        "model": "Модель",
+        "validation": {
+          "flux_fill_control_lora": "Control LoRA не сумісний з FLUX Fill"
+        },
+        "weight": "Вага",
+        "families": {
+          "normal": "Карта нормалей",
+          "scribble": "Начерк (Scribble)",
+          "color": "Колірна карта",
+          "shuffle": "Перемішування вмісту"
+        },
+        "modelAction": {
+          "reset": "Скинути"
+        },
+        "priorityModes": {
+          "more_prompt": "Промт",
+          "balanced": "Збалансований",
+          "more_control": "Контроль"
+        },
+        "rows": {
+          "image": "Зображення",
+          "type": "Тип",
+          "steps": "Кроки"
+        },
+        "source": {
+          "upload": "Завантажити",
+          "replace": "Замінити"
+        },
+        "typeHint": {
+          "models_one": "{{count}} модель",
+          "models_few": "{{count}} моделі",
+          "models_many": "{{count}} моделів"
+        },
+        "typeNouns": {
+          "color": "Колір"
+        },
+        "types": {
+          "color": "Колір"
+        }
+      },
+      "rasterFilter": {
+        "categories": {
+          "upscale": "Масштабування"
+        },
+        "cancel": "Скасувати",
+        "copy": "Копіювати",
+        "preview": "Попередній перегляд",
+        "process": "Процес",
+        "replace": "Замінити",
+        "title": "Фільтр"
+      },
+      "selectObject": {
+        "exclude": "Виключити",
+        "include": "Враховувати",
+        "model": "Модель",
+        "prompt": "Промт",
+        "promptMode": "Промт",
+        "saveAs": "Зберегти як",
+        "saveAs_control": "Контрольний шар",
+        "saveAs_inpaint_mask": "Маска для фарбування",
+        "saveAs_raster": "Растровий шар",
+        "saveAs_regional_guidance": "Регіональне спрямування",
+        "title": "Вибрати об’єкт"
+      },
+      "runWorkflow": {
+        "cancel": "Скасувати",
+        "gallery": "Галерея",
+        "replace": "Замінити шар"
+      },
+      "addLayer": "Додати шар",
+      "adjustments": {
+        "amount": "Інтенсивність",
+        "brightness": "Яскравість",
+        "channel": "Канал",
+        "channels": {
+          "r": "Червоний",
+          "g": "Зелений",
+          "b": "Синій"
+        },
+        "contrast": "Контраст",
+        "curves": "Криві",
+        "hue": "Відтінок",
+        "noiseAmount": "Інтенсивність",
+        "noiseDistributions": {
+          "gaussian": "Гаусівський"
+        },
+        "noiseGrains": {
+          "color": "Колір"
+        },
+        "noiseSize": "Розмір",
+        "saturation": "Насиченість",
+        "size": "Розмір"
+      },
+      "blendModes": {
+        "color": "Колір",
+        "color-burn": "Затемнення кольору",
+        "color-dodge": "Освітлення кольору",
+        "darken": "Зтемнити",
+        "difference": "Різниця",
+        "hard-light": "Жорстке світло",
+        "hue": "Відтінок",
+        "lighten": "Освітлити",
+        "luminosity": "Світність",
+        "multiply": "Помножити",
+        "normal": "Звичайний",
+        "overlay": "Накладка",
+        "saturation": "Насиченість",
+        "screen": "Екран",
+        "soft-light": "М'яке світло"
+      },
+      "groupActions": {
+        "mergeVisible": "Об'єднати видиме"
+      },
+      "groups": {
+        "regional_guidance": "Регіональне спрямування"
+      },
+      "maskFill": {
+        "color": "Колір заповнення",
+        "denoiseLimit": "Ліміт шумозаглушення",
+        "invert": "Інвертувати маску",
+        "style": "Стиль заливки",
+        "styles": {
+          "crosshatch": "Штрихування",
+          "grid": "Сітка",
+          "horizontal": "Горизонтальний",
+          "solid": "Суцільний",
+          "vertical": "Вертикальний"
+        }
+      },
+      "menuGroups": {
+        "regional": "Регіональний"
+      },
+      "menu": {
+        "booleanOperations": "Булеві операції"
+      },
+      "labels": {
+        "none": "Немає",
+        "red": "Червоний",
+        "green": "Зелений",
+        "blue": "Синій"
+      },
+      "regionalGuidance": {
+        "addNegativePrompt": "Додати негативний промт",
+        "layoutKinds": {
+          "text": "Текст"
+        },
+        "methods": {
+          "style_precise": "Стиль (Точний)",
+          "style_strong": "Стиль (Сильний)"
+        },
+        "model": "Модель",
+        "negativePrompt": "Негативний промт",
+        "negativePromptAdd": "Негативний промт",
+        "positivePrompt": "Позитивний промпт",
+        "referenceImage": "Референсне зображення",
+        "removeNegativePrompt": "Видалити негативний промт",
+        "selectModel": "Виберіть модель",
+        "weight": "Вага"
+      },
+      "types": {
+        "control": "Контроль",
+        "image": "Зображення",
+        "inpaint_mask": "зафарбувати",
+        "gradient": "Градієнт",
+        "text": "Текст"
+      },
+      "vector": {
+        "fillColor": "Колір заповнення",
+        "edit": "Редагувати",
+        "apply": "Застосувати",
+        "cancel": "Скасувати",
+        "reset": "Скинути",
+        "undo": "Скасувати",
+        "redo": "Повторити",
+        "delete": "Видалити",
+        "discard": "Відхилити"
+      },
+      "colorPane": {
+        "background": "Колір фону",
+        "channels": {
+          "blue": "Синій",
+          "brightness": "Яскравість",
+          "green": "Зелений",
+          "hue": "Відтінок",
+          "red": "Червоний",
+          "saturation": "Насиченість"
+        },
+        "foreground": "Колір переднього плану"
+      },
+      "historyPane": {
+        "start": "Почати",
+        "clear": "Очистити історію",
+        "pointCanvas": "Canvas"
+      },
+      "modifiers": {
+        "disable": "Вимкнути",
+        "enable": "Увімкнути",
+        "denoise": "Ліміт шумозаглушення"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "Архівувати папку",
+      "boardGroups": {
+        "byDate": "По даті"
+      },
+      "deleteBoard": "Видалити папку",
+      "deleteConfirmLabel": "Видалити",
+      "deleteSelection": "Видалити виділене",
+      "downloadReady": "Готово до завантаження",
+      "downloadSelection": "Завантажити вибране",
+      "imageCount_one": "{{count}} Зображення",
+      "imageCount_few": "{{count}} Зображення",
+      "imageCount_many": "{{count}} Зображень",
+      "imageSize": "Розмір зображення",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "Завантажити робочий процес"
+        },
+        "download": {
+          "success": "Готово до завантаження"
+        },
+        "recall": {
+          "fields": {
+            "loras": "Концепції",
+            "model": "Модель",
+            "seed": "Сід",
+            "size": "Розмір",
+            "steps": "Кроки"
+          },
+          "verbs": {
+            "clipSkip": "Використовувати CLIP Skip",
+            "dimensions": "Викостати розмір",
+            "prompts": "Використовувати промт",
+            "remix": "Ремікс зображення",
+            "seed": "Використати сід"
+          }
+        },
+        "upscale": {
+          "label": "Масштабування",
+          "sendTo": "Надіслати до «Підвищення роздільної здатності»"
+        }
+      },
+      "picker": {
+        "boardsLabel": "Папки",
+        "replaceMedia": "Замінити",
+        "upload": "Завантажити"
+      },
+      "preparingDownload": "Підготовка до завантаження",
+      "missingFile": {
+        "remove": "Видалити зображення"
+      },
+      "settings": "Налаштування галереї",
+      "settingsGridSize": "Сітка",
+      "mediaFilterAll": "Обидва",
+      "statusChipUnknown": "Галерея",
+      "thumbnailFitAspect": "Співвідношення",
+      "unarchiveBoard": "Розархівувати папку",
+      "uncategorized": "Без категорії",
+      "videoCount_one": "{{count}} відео",
+      "videoCount_few": "{{count}} відео",
+      "videoCount_many": "{{count}} відео",
+      "inProgress": "У процесі",
+      "destinationDefault": "За замовчуванням",
+      "itemMenu": {
+        "copyToClipboard": "Копіювати в буфер обміну",
+        "deleteImage": "Видалити зображення",
+        "deleteVideo": "Видалити відео",
+        "downloadImage": "Завантажити зображення",
+        "downloadVideo": "Завантажити відео",
+        "openInNewTab": "Відкрити в новій вкладці",
+        "useAsReferenceImage": "Використати як референсне зображення"
+      }
+    },
+    "serverStatus": {
+      "connected": "Підключено до сервера"
+    },
+    "video": {
+      "aspectRatio": "Співвідношення сторін",
+      "mainModel": "Модель",
+      "seed": "Сід",
+      "steps": "Кроки",
+      "trimEndShort": "Кінець",
+      "trimStartShort": "Почати",
+      "uploadImageReference": "Завантажити зображення",
+      "clearStaleMedia": "Очистити",
+      "concepts": "Концепції"
+    },
+    "diagnostics": {
+      "details": "Деталі"
+    },
+    "imageMap": {
+      "updating": "Оновлення..."
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "Активний",
+    "clearTags": "Очистити",
+    "layoutGrid": "Сітка",
+    "delete": "Видалити",
+    "deleteConfirmTitle": "Видалити робочий процес",
+    "duplicate": "Дублікат",
+    "preview": {
+      "action": "Попередній перегляд",
+      "actionHint": "Попередній перегляд",
+      "downloadJson": "Завантажити JSON-файл робочого процесу",
+      "emptyValue": "порожньо",
+      "findNone": "Немає збігів",
+      "graph": "Графік",
+      "inputs": "Входи",
+      "kindShared": "Поділитися",
+      "kindTemplate": "Шаблон",
+      "unknownNodeMarker": "Невідомий тип вузла",
+      "valueOff": "Вимкнено",
+      "valueOn": "Увімкнено",
+      "zoomIn": "Збільшити масштаб",
+      "zoomOut": "Зменшити масштаб",
+      "nodes": "Вузли"
+    },
+    "loading": "Завантаження робочих процесів...",
+    "newWorkflow": "Новий робочий процес",
+    "copyChoice": {
+      "copy": "Копіювати"
+    },
+    "private": "Приватне",
+    "public": "Публічна",
+    "requirementInstalled": "Встановлено",
+    "requirementInstalling": "Встановлення",
+    "retryDiscard": "Відхилити",
+    "saveToLibraryConfirm": "Зберегти",
+    "saved": "Робочий процес збережено",
+    "sortNewestFirst": "Спочатку найновіші",
+    "sortOldestFirst": "Спочатку найстаріші",
+    "tags": "Теги",
+    "title": "Робочі процеси",
+    "workflowName": "Назва робочого процесу",
+    "sortName": "Назва",
+    "thumbnailFitCover": "Заповнити",
+    "callable": "Відкликається",
+    "factCreated": "Створено",
+    "factUpdated": "Оновлено",
+    "projectCopiesNone": "Немає",
+    "sortDirectionGroup": "Напрямок"
+  },
+  "settingsDialog": {
+    "clearSearch": "Очистити пошук",
+    "groups": {
+      "system": "Система"
+    },
+    "fields": {
+      "clusterStrengthAuto": "Авто"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Видалити"
+    },
+    "operation": {
+      "failed": "Не вдалося"
+    },
+    "list": {
+      "selectAll": "Вибрати все",
+      "delete": "Видалити"
+    }
+  },
+  "whatsNew": {
+    "readReleaseNotes": "Переглянути примітки до релізу",
+    "readTheDocs": "Читати документацію",
+    "whatsNewInInvoke": "Що нового в Invoke"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "pan": "Панорамування",
+        "apply": "Застосувати перетворення",
+        "scaleCenter": "Масштаб від центру",
+        "undo": "Скасувати",
+        "nextImage": "Наступне зображення",
+        "selectAll": "Вибрати все",
+        "addNode": "Додати вузол",
+        "swapImages": "Поміняти місцями",
+        "invoke": "Згенерувати"
+      }
+    }
+  }
+}

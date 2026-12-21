@@ -1,5 +1,5 @@
 import type { SelectValueChangeDetails } from '@chakra-ui/react';
-import type { ArchitectureCapabilitiesSnapshot } from '@features/generation/runtime';
+import type { ArchitectureCapabilitiesSnapshot } from '@features/models/architecturesStore';
 import type {
   CanvasMaskContract,
   CanvasMaskFillContract,
@@ -27,7 +27,10 @@ import {
   getRegionalGuidanceSupport,
   supportsPromptAttentionSyntax,
 } from '@features/generation/graph';
-import { getArchitectureCapabilitiesSnapshot, subscribeArchitectureCapabilities } from '@features/generation/runtime';
+import {
+  getArchitectureCapabilitiesSnapshot,
+  subscribeArchitectureCapabilities,
+} from '@features/models/architecturesStore';
 import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Button, ColorPicker, Field, Select, Tooltip } from '@platform/ui';
@@ -44,6 +47,7 @@ import {
   reportMaskEdit,
   useStructuralPreview,
 } from '@workbench/widgets/canvas/useStructuralCommit';
+import { MASK_FILL_STYLES } from '@workbench/widgets/layers/layerOps';
 import { PaletteIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -58,16 +62,6 @@ interface RegionalConfigPatch {
   autoNegative?: boolean;
   layout?: CanvasRegionalLayoutContract | null;
 }
-
-/** The six mask fill styles, matching `CanvasMaskFillContract['style']` / legacy `zFillStyle`. */
-const MASK_FILL_STYLES: readonly CanvasMaskFillContract['style'][] = [
-  'solid',
-  'grid',
-  'crosshatch',
-  'diagonal',
-  'horizontal',
-  'vertical',
-];
 
 const SELECT_POSITIONING = { placement: 'bottom-end', sameWidth: true } as const;
 

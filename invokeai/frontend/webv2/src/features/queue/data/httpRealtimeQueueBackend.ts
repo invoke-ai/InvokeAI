@@ -10,6 +10,7 @@ import {
   mapQueueItemDetailDTO,
   mapQueueItemDTO,
   mapQueueItemIdsDTO,
+  mapQueueItemSummaryDTO,
   mapQueueStatusDTO,
 } from './mappers';
 import {
@@ -21,12 +22,14 @@ import {
   clearFailedQueueItems,
   clearFinishedQueueItems,
   clearScopedQueue,
+  getActiveQueueItemIds,
   getCurrentQueueItem,
   getNextQueueItem,
   getProgressPreviews,
   getQueueItem,
   getQueueItemIds,
   getQueueItemsByIds,
+  getQueueItemSummariesByIds,
   getQueueStatus,
   listAllQueueItems,
   pauseQueueProcessor,
@@ -111,7 +114,10 @@ export const queueBackend: QueueBackendPort = {
   },
   readItemIds: async (order, scope, signal, limit) =>
     mapQueueItemIdsDTO(await getQueueItemIds(order, scope, signal, limit)),
+  readActiveItemIds: async (scope, signal) => mapQueueItemIdsDTO(await getActiveQueueItemIds(scope, signal)),
   readItemsById: async (itemIds, signal) => (await getQueueItemsByIds(itemIds, signal)).map(mapQueueItemDTO),
+  readItemSummaries: async (itemIds, signal) =>
+    (await getQueueItemSummariesByIds(itemIds, signal)).map(mapQueueItemSummaryDTO),
   readProgressPreviews: getProgressPreviews,
   readNext: async (scope, signal) => {
     const item = await getNextQueueItem(scope, signal);

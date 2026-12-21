@@ -1,13 +1,62 @@
+from __future__ import annotations
+
+import itertools
 import queue
 import threading
+import weakref
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import torch
 
-from invokeai.backend.model_manager.load.model_cache.tensor_aliases import analyze_state_dict
+from invokeai.backend.model_manager.load.model_cache.tensor_aliases import analyze_state_dict, storage_key
 
 
-@dataclass
+class SharedCpuWeightsLease:
+    """Own one cached model's reference to a canonical state dict."""
+
+    def __init__(
+        self,
+        owner: object,
+        store: SharedCpuWeightsStore,
+        key: str,
+        state_dict: dict[str, torch.Tensor],
+    ) -> None:
+        self._store: SharedCpuWeightsStore | None = store
+        self._key: str | None = key
+        self._state_dict: dict[str, torch.Tensor] | None = store.acquire(key, state_dict)
+        self._finalizer: weakref.finalize | None = None
+        try:
+            # GC callbacks only enqueue because the store lock is non-reentrant.
+            self._finalizer = weakref.finalize(owner, store.release_deferred, key, self._state_dict)
+            self._finalizer.atexit = False
+        except BaseException:
+            self.release()
+            raise
+
+    @property
+    def state_dict(self) -> dict[str, torch.Tensor]:
+        assert self._state_dict is not None
+        return self._state_dict
+
+    @property
+    def uses_shared_weights(self) -> bool:
+        return self._store is not None
+
+    def release(self) -> int:
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
+        if self._store is None or self._key is None:
+            return 0
+        released = self._store.release(self._key, self._state_dict)
+        self._store = self._key = None
+        self._state_dict = None
+        return released
+
+
+@dataclass(eq=False)
 class _SharedWeightsEntry:
     """A single canonical CPU state dict shared across per-device caches."""
 
@@ -21,6 +70,23 @@ class _SharedWeightsEntry:
     # for entries whose model isn't an nn.Module). Holds ~no real RAM: its weights are on `meta`.
     shell: object | None = None
     _key_bytes: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(eq=False)
+class SharedCpuWeightsPin:
+    """Temporary custody of the entry while its shell is cloned and admitted."""
+
+    _entry: _SharedWeightsEntry | None
+
+    @property
+    def state_dict(self) -> dict[str, torch.Tensor]:
+        assert self._entry is not None
+        return self._entry.state_dict
+
+    @property
+    def shell(self) -> torch.nn.Module:
+        assert self._entry is not None and isinstance(self._entry.shell, torch.nn.Module)
+        return self._entry.shell
 
 
 class SharedCpuWeightsStore:
@@ -46,7 +112,9 @@ class SharedCpuWeightsStore:
     Thread-safety: `acquire()`/`release()` are guarded by an internal lock. Note that model
     construction (where `acquire()` is normally called) is already serialized process-globally by
     `MODEL_LOAD_LOCK.write_lock()`; the internal lock here additionally protects `release()`, which
-    runs under a per-cache lock off the global construction lock.
+    runs under a per-cache lock off the global construction lock. Callers must serialize an entire
+    load/admission against invalidation with that write lock; the store lock protects individual
+    operations, not the transaction across cloning, admission and invalidation.
     """
 
     def __init__(self) -> None:
@@ -97,18 +165,88 @@ class SharedCpuWeightsStore:
             entry.refcount += 1
             return entry.state_dict
 
+    @contextmanager
+    def pin_for_adoption(self, key: str) -> Iterator[SharedCpuWeightsPin | None]:
+        """Select and pin the canonical and shell together for cloning and admission."""
+        adoption = None
+        with self._lock:
+            self._drain_deferred_locked()
+            entry = self._entries.get(key)
+            if entry is not None and isinstance(entry.shell, torch.nn.Module):
+                adoption = SharedCpuWeightsPin(entry)
+                entry.refcount += 1
+        del entry  # The pin must not retain the shell after custody is dropped.
+        try:
+            yield adoption
+        finally:
+            if adoption is not None:
+                with self._lock:
+                    self._release_adoption_pin_locked(key, adoption)
+
+    def _release_adoption_pin_locked(self, key: str, adoption: SharedCpuWeightsPin) -> None:
+        if (entry := adoption._entry) is not None:
+            adoption._entry = None
+            self._release_entry_locked(key, entry)
+
     def peek(self, key: str) -> dict[str, torch.Tensor] | None:
         """Return the canonical state dict for `key` WITHOUT changing its refcount, or None if absent.
 
-        Used by the loader to adopt already-resident weights at construction time (skipping the disk
-        read) when another device has already loaded this model. The reference is taken later, in the
-        cached-model wrapper's `acquire()`, exactly as for a normal load — so this peek must not
-        itself increment the count.
+        For inspection. Use pin_for_adoption() to select the shell and weights together.
         """
         with self._lock:
             self._drain_deferred_locked()
             entry = self._entries.get(key)
             return entry.state_dict if entry is not None else None
+
+    @contextmanager
+    def pin_for_admission(
+        self,
+        key: str,
+        model: torch.nn.Module | None,
+        total_bytes: int,
+        adoption: SharedCpuWeightsPin | None,
+    ) -> Iterator[bool]:
+        """Keep custody only when the conservative matcher allows zero reservation.
+
+        The cache supplies a module only when it keeps a CPU copy and its budget counts this store.
+        An adoption that needs the full reservation releases its pin before eviction starts.
+        Zero reservation requires the complete module to alias the canonical state, with matching
+        keys and size. Packed tensors, tied weights, private or non-persistent buffers, and data
+        outside the module can prevent a match and therefore still require a full reservation.
+        """
+        state_dict = None
+        if model is not None:
+            candidate = model.state_dict()
+            model_tensors = {storage_key(t) for t in itertools.chain(model.parameters(), model.buffers())}
+            if model_tensors == {storage_key(t) for t in candidate.values()}:
+                state_dict = candidate
+
+        with self._lock:
+            self._drain_deferred_locked()
+            pinned = self._entries.get(key)
+            if (
+                pinned is None
+                or (adoption is not None and pinned is not adoption._entry)
+                or state_dict is None
+                or pinned.total_bytes != total_bytes
+                or pinned.state_dict.keys() != state_dict.keys()
+                or any(
+                    tensor.device.type != "cpu" or storage_key(tensor) != storage_key(pinned.state_dict[name])
+                    for name, tensor in state_dict.items()
+                )
+            ):
+                pinned = None
+                if adoption is not None:
+                    self._release_adoption_pin_locked(key, adoption)
+            elif adoption is None:
+                pinned.refcount += 1
+
+        try:
+            yield pinned is not None
+        finally:
+            if pinned is not None and adoption is None:
+                with self._lock:
+                    self._release_entry_locked(key, pinned)
 
     def set_shell(self, key: str, shell: object) -> None:
         """Register the empty (meta-weight) structural clone for `key`, if an entry exists and none
@@ -126,8 +264,8 @@ class SharedCpuWeightsStore:
             entry = self._entries.get(key)
             return entry.shell if entry is not None else None
 
-    def release(self, key: str, state_dict: dict[str, torch.Tensor] | None = None) -> None:
-        """Release one reference to `key`'s canonical state dict, freeing it when the count hits 0.
+    def release(self, key: str, state_dict: dict[str, torch.Tensor] | None = None) -> int:
+        """Release a reference and return the canonical bytes freed by this release, zero until the last holder.
 
         A `release()` for a key that is not present is a no-op (e.g. a cached model that never
         acquired shared weights, or a double eviction guard).
@@ -142,7 +280,7 @@ class SharedCpuWeightsStore:
         """
         with self._lock:
             self._drain_deferred_locked()
-            self._release_locked(key, state_dict)
+            return self._release_locked(key, state_dict)
 
     def release_deferred(self, key: str, state_dict: dict[str, torch.Tensor] | None = None) -> None:
         """Post a release to be applied by the next store operation, WITHOUT taking the store lock.
@@ -165,23 +303,28 @@ class SharedCpuWeightsStore:
                 return
             self._release_locked(key, state_dict)
 
-    def _release_locked(self, key: str, state_dict: dict[str, torch.Tensor] | None) -> None:
+    def _release_locked(self, key: str, state_dict: dict[str, torch.Tensor] | None) -> int:
         """The body of release(). Caller must hold self._lock."""
         entry = self._entries.get(key)
         if entry is not None and (state_dict is None or entry.state_dict is state_dict):
-            entry.refcount -= 1
-            if entry.refcount <= 0:
-                del self._entries[key]
-            return
+            return self._release_entry_locked(key, entry)
         # Not the live canonical for `key` — it may be a retired (invalidated) entry whose
         # tensors are still being counted against the RAM budget.
         if state_dict is not None:
-            for i, retired in enumerate(self._retired):
+            for retired in self._retired:
                 if retired.state_dict is state_dict:
-                    retired.refcount -= 1
-                    if retired.refcount <= 0:
-                        del self._retired[i]
-                    return
+                    return self._release_entry_locked(key, retired)
+        return 0
+
+    def _release_entry_locked(self, key: str, entry: _SharedWeightsEntry) -> int:
+        entry.refcount -= 1
+        if entry.refcount == 0:
+            if self._entries.get(key) is entry:
+                del self._entries[key]
+            else:
+                self._retired.remove(entry)
+            return entry.total_bytes
+        return 0
 
     def invalidate(self, model_key: str) -> int:
         """Forget the canonical entries (and shells) for `model_key` and all of its submodels, so no

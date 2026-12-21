@@ -1,23 +1,23 @@
 import type { BackendGraphContract } from '@features/generation/core/contracts';
 
-import { seedArchitectureCapabilities } from '@features/generation/core/architectureCapabilities.testing';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
-import type { GenerateComponentValueKey, SupportedGenerateBase } from './baseGenerationPolicies';
+import type { SupportedGenerateBase } from './baseGenerationPolicies';
+import type { GenerateComponentValueKey } from './componentSlots';
 import type { MainModelConfig, ModelIdentifierConfig, VaeModelConfig } from './types';
 
 import {
+  addReferenceImages,
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getGenerationValidationReasons,
   isLoraSupported,
-  isReferenceImageSupported,
   SUPPORTED_GENERATE_BASES,
-  withAddedReferenceImages,
 } from './baseGenerationPolicies';
 import { compileCanvasGraph } from './canvas/compileCanvasGraph';
 import { compileGenerateGraph, GRAPH_BUILDERS } from './graph';
 import {
-  buildContext,
   candidatesForSlot,
   generateGraphCases,
   type ModelShape,
@@ -43,22 +43,22 @@ const compileForShape = (
         ...satisfiedSettingsFor(base, shape),
         projectSettings: { useCpuNoise: true, useNsfwChecker: false, useWatermark: false },
       };
-  const settings = isReferenceImageSupported(model, satisfied)
-    ? {
-        ...satisfied,
-        referenceImages: withAddedReferenceImages(
-          model,
-          [{ base, key: `${base}-ip-adapter`, name: `${base} IP Adapter`, type: 'ip_adapter' }],
-          [],
-          [
-            {
-              id: 'coverage-reference',
-              image: { original: { image: { height: 512, image_name: 'reference.png', width: 512 } } },
-            },
-          ]
-        ),
-      }
-    : satisfied;
+  const settings = {
+    ...satisfied,
+    referenceImages: addReferenceImages({
+      additions: [
+        {
+          id: 'coverage-reference',
+          image: { original: { image: { height: 512, image_name: 'reference.png', width: 512 } } },
+        },
+      ],
+      components: satisfied,
+      mode: 'strict',
+      model,
+      models: [{ base, key: `${base}-ip-adapter`, name: `${base} IP Adapter`, type: 'ip_adapter' }],
+      referenceImages: satisfied.referenceImages,
+    }).referenceImages,
+  };
 
   expect(getGenerationValidationReasons(model, settings), `${base}/${shape.label} is not satisfiable`).toEqual([]);
 
@@ -144,6 +144,38 @@ const sdxlCanvasCase = (colorCompensation: boolean) => {
   });
 
   return { base: 'sdxl' as const, filled, graph, shape };
+};
+
+const fluxFillCanvasCase = () => {
+  const shape: ModelShape = {
+    label: 'canvas-fill-outpaint-masked',
+    overrides: { format: 'checkpoint', variant: 'dev_fill' },
+  };
+  const { filled, model, settings } = satisfiedSettingsFor('flux', shape);
+  const { backendGraph: graph } = compileCanvasGraph({
+    bbox: { height: 1024, width: 1024, x: 0, y: 0 },
+    compositeImageName: 'canvas-input.png',
+    compositing: {
+      coherenceEdgeSize: 16,
+      coherenceMinDenoise: 0,
+      coherenceMode: 'Gaussian Blur',
+      infillColorValue: { a: 1, b: 0, g: 0, r: 0 },
+      infillMethod: 'lama',
+      infillPatchmatchDownscaleSize: 1,
+      infillTileSize: 32,
+      maskBlur: 16,
+      outputOnlyMaskedRegions: false,
+    },
+    destination: 'canvas',
+    maskImageName: 'canvas-mask.png',
+    mode: 'outpaint',
+    model,
+    projectSettings: { useCpuNoise: true, useNsfwChecker: false, useWatermark: false },
+    settings,
+    strength: 1,
+  });
+
+  return { base: 'flux' as const, filled, graph, shape };
 };
 
 const krea2EditCase = () => {
@@ -249,7 +281,7 @@ describe('generate graph coverage', () => {
 
       const { slots } = getComponentSectionPolicy(model, settings);
       const vaeSlot = slots.find((slot) => slot.key === 'vae')!;
-      const context = buildContext(model, settings, slots);
+      const context = getComponentPolicyContext(model, settings);
       const offered = new Map<string, ModelIdentifierConfig>();
 
       for (const candidate of candidatesForSlot(vaeSlot)) {
@@ -339,6 +371,7 @@ describe('generate graph coverage', () => {
       refinerCase(),
       sdxlCanvasCase(false),
       sdxlCanvasCase(true),
+      fluxFillCanvasCase(),
       krea2EditCase(),
     ];
 

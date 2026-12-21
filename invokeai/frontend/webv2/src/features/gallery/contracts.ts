@@ -89,6 +89,7 @@ export {
   getGalleryView,
   settleGallerySearchScope,
   settleGalleryValues,
+  withoutGalleryItemsLeavingView,
   type GallerySelectedImageQuery,
 } from './ui/galleryStateView';
 export {
@@ -96,6 +97,7 @@ export {
   claimGalleryNavigationSequence,
   getGalleryDeletionSuccessor,
   getGalleryNavigationStep,
+  getGallerySelectionIntent,
   getGallerySessionNavigationKey,
   getPersistedSelectedGalleryItemKeys,
   getSelectedGalleryImageFromValues,
@@ -105,8 +107,11 @@ export {
   isGalleryNavigationCurrent,
   isGalleryNavigationStateUnchanged,
   requestGalleryItemReveal,
+  resolveGalleryNavigationPlace,
+  subscribeGallerySelectionIntents,
   type GalleryNavigationSnapshot,
   type GalleryRevealAnnouncement,
   type GalleryNavigationDirection,
   type GalleryNavigationEntry,
+  type GalleryNavigationPlace,
 } from './core/selection';

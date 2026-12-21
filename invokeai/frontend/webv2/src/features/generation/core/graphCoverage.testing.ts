@@ -1,12 +1,7 @@
 /** Settings fixtures that satisfy every base's required components, shared by graph and recall coverage. */
 
-import type {
-  ComponentPolicyContext,
-  ComponentSlotPolicy,
-  GenerateComponentValueKey,
-  ReferenceVisionComponents,
-  SupportedGenerateBase,
-} from './baseGenerationPolicies';
+import type { ComponentSlotPolicy, ReferenceVisionComponents, SupportedGenerateBase } from './baseGenerationPolicies';
+import type { GenerateComponentValueKey } from './componentSlots';
 import type {
   ComponentModelConfig,
   ExternalImageGeneratorModelConfig,
@@ -17,10 +12,12 @@ import type {
   GenerateSettings,
   MainModelConfig,
   ModelIdentifierConfig,
+  VaeModelConfig,
 } from './types';
 
 import {
-  GENERATE_COMPONENT_VALUE_KEYS,
+  addReferenceImages,
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getDefaultGenerateSettings,
   getGenerationDimensions,
@@ -29,8 +26,9 @@ import {
   isLoraSupported,
   isReferenceImageSupported,
   SUPPORTED_GENERATE_BASES,
-  withAddedReferenceImages,
 } from './baseGenerationPolicies';
+import { isVaeCompatibleWithGenerateModel } from './componentCompatibility';
+import { GENERATE_COMPONENT_VALUE_KEYS } from './componentSlots';
 import { getIsPidSupportedBase } from './pid';
 import { clampDimension, deriveAspectRatioId } from './settings';
 
@@ -56,6 +54,11 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     { label: 'diffusers', overrides: { format: 'diffusers' } },
     { label: 'standalone-components', overrides: { branch: 'conditional', format: 'checkpoint' } },
   ],
+  // FLUX.1 loads from a single file or a quantized transformer; Generate refuses a plain Diffusers folder.
+  flux: [
+    { label: 'checkpoint', overrides: { format: 'checkpoint' } },
+    { label: 'standalone-components', overrides: { format: 'gguf_quantized' } },
+  ],
   flux2: [
     { label: 'dev-diffusers', overrides: { format: 'diffusers', variant: 'dev' } },
     { label: 'dev-standalone', overrides: { format: 'gguf_quantized', variant: 'dev' } },
@@ -70,6 +73,12 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     ...DEFAULT_SHAPES,
     { ggufEncoder: true, label: 'standalone-gguf-encoder', overrides: { format: 'gguf_quantized' } },
   ],
+  // The encoder comes from the model's own folder, from the Qwen3-VL slot, or (single file) beside a component source.
+  'minimax-h3-image': [
+    { label: 'diffusers-bundled-encoder', overrides: { format: 'diffusers', submodels: { text_encoder: {} } } },
+    { label: 'diffusers-standalone-encoder', overrides: { format: 'diffusers' } },
+    { label: 'single-file', overrides: { format: 'checkpoint' } },
+  ],
   flux3: [
     { label: 'klein-diffusers', overrides: { format: 'diffusers', variant: 'flux3_klein' } },
     { label: 'klein-standalone', overrides: { format: 'gguf_quantized', variant: 'flux3_klein' } },
@@ -80,7 +89,8 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
 const shapesForBase = (base: SupportedGenerateBase): readonly ModelShape[] => SHAPE_OVERRIDES[base] ?? DEFAULT_SHAPES;
 
 /** Search component candidates through policy rather than copy compatibility rules. */
-const CANDIDATE_BASES = ['any', ...SUPPORTED_GENERATE_BASES] as const;
+// `minimax-h3`: MiniMax-H3-Image's encoder is installed under the video base.
+const CANDIDATE_BASES = ['any', 'minimax-h3', ...SUPPORTED_GENERATE_BASES] as const;
 const CANDIDATE_VARIANTS = [
   undefined,
   'qwen3_06b',
@@ -129,22 +139,6 @@ export const candidatesForSlot = (slot: ComponentSlotPolicy): ModelIdentifierCon
   return candidates;
 };
 
-export const buildContext = (
-  model: MainModelConfig,
-  settings: GenerateSettings,
-  slots: readonly ComponentSlotPolicy[]
-): ComponentPolicyContext => {
-  // Derive keys from slots so new slots enter coverage automatically.
-  const keys = new Set<GenerateComponentValueKey>(slots.map((slot) => slot.key));
-  const selectedComponents = {} as ComponentPolicyContext['selectedComponents'];
-
-  for (const key of keys) {
-    selectedComponents[key] = settings[key] as never;
-  }
-
-  return { model, settings, selectedComponents };
-};
-
 /** Fill to a fixed point: selecting a component source can change required slots. */
 const satisfyRequiredComponents = (
   model: MainModelConfig,
@@ -155,7 +149,7 @@ const satisfyRequiredComponents = (
 
   for (let pass = 0; pass < 5; pass++) {
     const { slots } = getComponentSectionPolicy(model, settings);
-    const context = buildContext(model, settings, slots);
+    const context = getComponentPolicyContext(model, settings);
     let changed = false;
 
     for (const slot of slots) {
@@ -209,7 +203,8 @@ export const satisfiedSettingsFor = (base: SupportedGenerateBase, shape: ModelSh
   const slot = getComponentSectionPolicy(model, settings).slots.find(
     (candidate) => candidate.key === 'qwen3VLVisionTowerModel'
   );
-  const tower = slot && candidatesForSlot(slot).find((c) => slot.filter?.(c, buildContext(model, settings, [slot])));
+  const tower =
+    slot && candidatesForSlot(slot).find((c) => slot.filter?.(c, getComponentPolicyContext(model, settings)));
 
   return tower
     ? {
@@ -231,7 +226,7 @@ export const fullyFilledSettingsFor = (base: SupportedGenerateBase, shape: Model
 
   for (let pass = 0; pass < 5; pass++) {
     const { slots } = getComponentSectionPolicy(model, settings);
-    const context = buildContext(model, settings, slots);
+    const context = getComponentPolicyContext(model, settings);
     let changed = false;
 
     for (const slot of slots) {
@@ -269,6 +264,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'qwen_image_2_1_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'minimax-h3-image') {
+    return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   return undefined;
 };
 
@@ -283,7 +282,7 @@ export const tunedSettingsFor = (base: SupportedGenerateBase, shape: ModelShape)
   const upsamplerModel =
     upsamplerSlot &&
     candidatesForSlot(upsamplerSlot).find((c) =>
-      upsamplerSlot.filter?.(c, buildContext(model, upsamplerOn, [upsamplerSlot]))
+      upsamplerSlot.filter?.(c, getComponentPolicyContext(model, upsamplerOn))
     );
 
   return {
@@ -314,6 +313,18 @@ const RECALL_REFERENCE_IMAGE: GenerateReferenceImageAsset = {
   original: { image: { height: 512, image_name: 'recall-reference.png', width: 512 } },
 };
 
+/** The VAE override an SD panel offers beside the model's own, which the graph loads through a `vae_loader`. */
+const sdVaeOverrideFor = (model: GenerateModelConfig): VaeModelConfig | null => {
+  const vae: VaeModelConfig = {
+    base: model.base,
+    key: `${model.base}-vae-override`,
+    name: `${model.base} VAE`,
+    type: 'vae',
+  };
+
+  return getGenerationUiPolicy(model).sdVaeVisible && isVaeCompatibleWithGenerateModel(model, vae) ? vae : null;
+};
+
 /** Every recalled setting off its default, so a round trip that drops one shows. */
 const withRecallTuning = (
   model: GenerateModelConfig,
@@ -334,6 +345,8 @@ const withRecallTuning = (
         ? defaults.cfgScale
         : Math.min(policy.guidanceMax ?? Number.POSITIVE_INFINITY, defaults.cfgScale + 0.5),
     clipSkip: policy.clipSkipMax === null ? defaults.clipSkip : 2,
+    // The Canvas encode reads it where the panel shows the switch.
+    colorCompensation: policy.colorCompensationVisible,
     fluxDypeExponent: 1,
     fluxDypePreset: 'manual',
     fluxDypeScale: 3,
@@ -351,7 +364,7 @@ const withRecallTuning = (
     ideogram4GuidanceScale: 5,
     ideogram4Mu: 1,
     ideogram4SamplerPreset: 'V4_TURBO_12',
-    ideogram4Steps: 30,
+    ideogram4Steps: 31,
     krea2RebalanceEnabled: true,
     krea2RebalanceMultiplier: 3,
     krea2RebalanceWeights: '1.0,1.0,1.0,1.0,1.0,1.0,1.0,2.0,4.0,1.0,3.0,1.0',
@@ -376,6 +389,9 @@ const withRecallTuning = (
     seamlessXAxis: policy.seamlessVisible,
     seamlessYAxis: policy.seamlessVisible,
     steps: defaults.steps + 1,
+    vae: sdVaeOverrideFor(model) ?? settings.vae,
+    // Recall restores it only where the panel shows the control.
+    vaePrecision: policy.vaePrecisionVisible ? 'fp16' : defaults.vaePrecision,
     wanGuidanceScaleLowNoise: 3.5,
     width: size.width,
     zImageSeedVarianceEnabled: true,
@@ -396,14 +412,16 @@ const recallReferenceImagesFor = (model: MainModelConfig, settings: GenerateSett
     ];
   }
 
-  return isReferenceImageSupported(model, settings)
-    ? withAddedReferenceImages(
-        model,
-        [{ base: model.base, key: `${model.base}-ip-adapter`, name: `${model.base} IP Adapter`, type: 'ip_adapter' }],
-        [],
-        [{ id: 'reference', image: RECALL_REFERENCE_IMAGE }]
-      )
-    : [];
+  return addReferenceImages({
+    additions: [{ id: 'reference', image: RECALL_REFERENCE_IMAGE }],
+    components: settings,
+    mode: 'strict',
+    model,
+    models: [
+      { base: model.base, key: `${model.base}-ip-adapter`, name: `${model.base} IP Adapter`, type: 'ip_adapter' },
+    ],
+    referenceImages: [],
+  }).referenceImages;
 };
 
 /** Everything filled and tuned; the size is off default and not square (Z-Image PiD is native, others fit). */
@@ -412,10 +430,10 @@ export const recallTunedSettingsFor = (base: SupportedGenerateBase, shape: Model
   const filled: GenerateSettings =
     base === 'z-image' && fullyFilled.pidMode === 'fit' ? { ...fullyFilled, pidMode: 'native' } : fullyFilled;
   const defaults = getDefaultGenerateSettings(model);
-  const { grid } = getGenerationDimensions(model, filled.pidMode);
+  const { grid, max } = getGenerationDimensions(model, filled.pidMode);
   const settings = withRecallTuning(model, filled, {
-    height: clampDimension(defaults.height * 0.75, grid),
-    width: clampDimension(defaults.width + grid, grid),
+    height: clampDimension(defaults.height * 0.75, grid, max),
+    width: clampDimension(defaults.width + grid, grid, max),
   });
 
   return {
@@ -467,15 +485,60 @@ export const sdxlRefinerRecallCase = () => {
   };
 };
 
+/**
+ * FLUX.2 dev with a standalone encoder and a FLUX.2 pipeline for the VAE: no VAE of its own, so the loader takes a
+ * source.
+ */
+export const flux2DevSourceRecallCase = () => {
+  const { model, settings } = recallTunedSettingsFor('flux2', {
+    label: 'dev-standalone',
+    overrides: { format: 'gguf_quantized', variant: 'dev' },
+  });
+  const source: MainModelConfig = {
+    base: 'flux2',
+    format: 'diffusers',
+    key: 'flux2-dev-source',
+    name: 'FLUX.2 dev pipeline',
+    type: 'main',
+    variant: 'dev',
+  };
+
+  // Another installed pipeline the model selection would pick first, were the stored source not kept.
+  const otherSource: MainModelConfig = { ...source, key: 'flux2-dev-first-source', name: 'FLUX.2 dev first pipeline' };
+
+  return {
+    label: 'flux2 / dev-standalone-with-source',
+    model,
+    otherModels: [otherSource],
+    settings: { ...settings, componentSourceModel: source, vae: null },
+  };
+};
+
+/** FLUX.3 with the prompt upsampler on, which only then adds its node and records the model. */
+export const flux3UpsamplerRecallCase = () => {
+  const shape = SHAPE_OVERRIDES.flux3![0]!;
+  const { model, settings } = recallTunedSettingsFor('flux3', shape);
+
+  return {
+    label: 'flux3 / klein-diffusers-with-upsampler',
+    model,
+    settings: {
+      ...settings,
+      flux3PromptUpsamplerEnabled: true,
+      flux3PromptUpsamplerModel: tunedSettingsFor('flux3', shape).settings.flux3PromptUpsamplerModel,
+    },
+  };
+};
+
 export const fluxReduxRecallCase = () => {
   const { model, settings } = recallTunedSettingsFor('flux', {
-    label: 'diffusers-with-redux',
-    overrides: { format: 'diffusers' },
+    label: 'checkpoint-with-redux',
+    overrides: { format: 'checkpoint' },
   });
   const redux: ComponentModelConfig = { base: 'flux', key: 'flux-redux', name: 'FLUX Redux', type: 'flux_redux' };
 
   return {
-    label: 'flux / diffusers-with-redux',
+    label: 'flux / checkpoint-with-redux',
     model,
     settings: {
       ...settings,

@@ -271,6 +271,12 @@ export const createPaintTool = (spec: PaintToolSpec): Tool => {
       return !!leaf && editsPixelsInPlace(leaf.layer) && !predictsRefusal(leaf, spec.id);
     },
     id: spec.id,
+    pressRasterWrite: (ctx) => {
+      const doc = ctx.getDocument();
+      const leaf = doc?.selectedLayerId ? lookupDocumentLeaf(doc, doc.selectedLayerId) : null;
+      // Without a selected leaf the brush paints a new raster layer.
+      return !predictsRefusal(leaf, spec.id) && (leaf?.stack ?? 'raster') === 'raster' ? 'press' : null;
+    },
     onDeactivate: (ctx, opts) => {
       try {
         if ((session || target) && !opts?.temporary) {

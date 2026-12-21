@@ -150,8 +150,6 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/app/GalleryUiAdapter.tsx',
   '/features/generation/core/prompt/ast.ts',
   '/features/generation/core/prompt/attention.ts',
-  '/features/generation/data/architectureCapabilitiesApi.ts',
-  '/features/generation/data/architectureCapabilitiesStore.ts',
   '/features/generation/data/dynamicPromptsQueries.ts',
   '/features/generation/data/promptTemplates.ts',
   '/features/generation/data/promptUtilities.ts',
@@ -192,9 +190,9 @@ const EDITOR_BOOT_SHARED_MODULES = [
 
 // Editor runtime the workbench store reaches; ungrouped, Rolldown splits it by importer set into extra boot requests.
 const WORKBENCH_RUNTIME_SHARED_MODULES = [
-  // Layer factories are shared with lazy vector creation; keep the adapter helper in the existing boot request.
+  // Layer factories and engine actions share the adapter helper; keep it in the existing boot request.
   '/workbench/controlAdapters.ts',
-  // The boot document model and lazy vector runtime share these already-eager primitives.
+  // The document model and engine actions share these boot primitives.
   '/workbench/canvas-engine/contracts.ts',
   '/workbench/canvas-engine/document-model/documentModel.ts',
   '/workbench/canvas-engine/document-model/postconditions.ts',
@@ -217,6 +215,12 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/platform/react/draftRegistry.ts',
   '/features/generation/core/projectPromptDraft.ts',
   '/features/generation/core/prompt/compel.ts',
+  // The editor boot and the lazy Model Manager (both routes, which already loads this chunk) read the architecture
+  // table's store. `editor-boot-shared` would drag the editor shell into the manager; split out, the store and its
+  // entry cost the editor boot requests.
+  '/features/models/architecturesStore.ts',
+  '/features/models/data/architectureCapabilitiesApi.ts',
+  '/features/models/data/architectureCapabilitiesStore.ts',
   '/features/queue/core/deviceLabels.ts',
   '/features/queue/devices.ts',
   '/features/queue/core/graphInputMedia.ts',
@@ -239,6 +243,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/video/core/widgetValues.ts',
   '/features/video/ui/VideoUiContext.tsx',
   '/features/workflow/core/buildGraph.ts',
+  '/features/workflow/core/fieldState.ts',
   '/features/workflow/core/formFieldSettings.ts',
   '/platform/react/useDebouncedValue.ts',
 ] as const;
@@ -252,6 +257,7 @@ const WORKFLOW_CORE_MODULES = [
   '/features/workflow/core/fields.ts',
   '/features/workflow/core/forLoops.ts',
   '/features/workflow/core/graphIndex.ts',
+  '/features/workflow/core/inputTemplates.ts',
   '/features/workflow/core/readinessIssues.ts',
   '/features/workflow/core/types.ts',
   '/features/workflow/core/validation.ts',
@@ -263,15 +269,28 @@ const WORKFLOW_CORE_MODULES = [
   '/features/workflow/ui/workflowUiStore.ts',
   '/features/workflow/utility.ts',
   '/workbench/projectWorkflows.ts',
+  // Workflow's model requirements and Generation's policies read Models' pure architecture entry, and Related Models
+  // (in the lazy Model Manager) the table registry behind it. The editor boot and the lazy Model and Node Managers all
+  // load this chunk already; split out, the two modules cost the editor boot and each manager requests.
+  '/features/models/architectures.ts',
+  '/features/models/core/architectureCapabilities.ts',
 ] as const;
 
-// The editor's boot hosts and the lazy library dialog share the transport; split out, it costs every boot a request.
-const WORKFLOW_QUERIES_MODULES = [
+// The Workflow widget, its library dialog and the graph preview all load the workflow transport and graph helpers.
+// Split by importer set, they cost Workflow activation four requests. The palette and run persistence read the queries.
+const WORKFLOW_SHARED_MODULES = [
+  '/features/workflow/core/graphLayout.ts',
+  '/features/workflow/core/modelRequirements.ts',
   '/features/workflow/data/api.ts',
   '/features/workflow/data/libraryCache.ts',
   '/features/workflow/data/publication.ts',
   '/features/workflow/data/savedWorkflowQueries.ts',
   '/features/workflow/queries.ts',
+  '/features/workflow/ui/graph-preview/flowTheme.ts',
+  '/features/workflow/ui/library/useWorkflowPublication.ts',
+  '/features/workflow/ui/loopLinkage.ts',
+  '/features/workflow/ui/nodeChrome.tsx',
+  '/platform/react/deferredModule.tsx',
 ] as const;
 
 // Keep widget metadata separate so Launchpad settings cannot import editor boot UI.
@@ -342,6 +361,7 @@ const GALLERY_STATE_MODULES = [
   '/features/gallery/core/settings.ts',
   '/features/gallery/react.ts',
   '/features/gallery/ui/GalleryUiContext.tsx',
+  '/platform/react/contextMenuPoint.ts',
   '/features/gallery/ui/GalleryMediaUsagePanel.tsx',
   '/features/gallery/ui/galleryStateView.ts',
   '/features/queue/contracts.ts',
@@ -354,15 +374,16 @@ const GALLERY_STATE_MODULES = [
   '/features/queue/core/historySnapshot.ts',
   '/features/queue/core/historySummary.ts',
   '/features/queue/core/progressRail.ts',
+  '/features/queue/core/submissionRetry.ts',
   '/features/queue/core/submissionRules.ts',
   '/features/queue/data/events.ts',
 ] as const;
 
-// Group boot-mounted widget hosts and their shared helpers; Launchpad must not load this chunk.
+// Group the hosts every editor mounts; Launchpad must not load this chunk. The workflow host loads on demand, so its
+// editor dialogs and transport stay out of boot.
 const WIDGET_HOST_MODULES = [
   '/platform/react/focusIfUnclaimed.ts',
   '/features/queue/ui/QueueDataRuntime.tsx',
-  '/features/workflow/ui/WorkflowWidgetChrome.tsx',
   '/workbench/widgets/image-map/ImageMapDataRuntime.tsx',
 ] as const;
 
@@ -376,6 +397,9 @@ const IMAGE_ACTIONS_MODULES = [
   '/workbench/image-actions/appendReferenceImage.ts',
   '/workbench/image-actions/canvasImportError.ts',
   '/workbench/image-actions/executeVideoRecall.ts',
+  '/workbench/image-actions/executeImageRecall.ts',
+  '/workbench/image-actions/imageRecall.ts',
+  '/workbench/image-actions/recordedModel.ts',
   '/workbench/image-actions/galleryOptimisticRollback.ts',
   '/workbench/image-actions/index.ts',
   '/workbench/image-actions/pbrMapsGraph.ts',
@@ -394,6 +418,18 @@ const IMAGE_MAP_DATA_MODULES = [
 
 // Group Canvas/Layer interaction dependencies to avoid extra text-tool activation requests.
 const CANVAS_LAYER_SHARED_MODULES = [
+  '/workbench/canvas-operations/ControlDetectionCoordinator.ts',
+  '/workbench/canvas-operations/FilterOperationCoordinator.ts',
+  '/workbench/canvas-operations/SelectObjectCoordinator.ts',
+  '/workbench/canvas-operations/applicationPort.ts',
+  '/workbench/canvas-operations/controlDetectionRunner.ts',
+  '/workbench/canvas-operations/controlLayerIntents.ts',
+  '/workbench/canvas-operations/createCanvasEngine.ts',
+  '/workbench/canvas-operations/filterOperationSession.ts',
+  '/workbench/canvas-operations/layerFilterRunner.ts',
+  '/workbench/canvas-operations/operationController.ts',
+  '/workbench/canvas-operations/operationStores.ts',
+  '/workbench/canvas-operations/toolMemory.ts',
   '/features/workflow/core/layerWorkflow.ts',
   '/workbench/canvas-operations/react.ts',
   '/workbench/canvas-operations/useCanvasEngine.ts',
@@ -420,6 +456,8 @@ const CANVAS_LAYER_SHARED_MODULES = [
   '/workbench/widgets/layers/colorLabels.ts',
   '/workbench/widgets/layers/layerCommands.ts',
   '/workbench/widgets/layers/layerActionSession.ts',
+  '/workbench/widgets/layers/layerChildRows.ts',
+  '/workbench/widgets/layers/layerChildSelection.ts',
   '/workbench/widgets/layers/layerContextActions.ts',
   '/workbench/widgets/layers/layerContextMenuLayout.ts',
   '/workbench/widgets/layers/layerExportActions.ts',
@@ -428,11 +466,35 @@ const CANVAS_LAYER_SHARED_MODULES = [
   '/workbench/widgets/layers/useSelectedModelBase.ts',
 ];
 
+// These engine primitives also serve document hydration or image actions before Canvas opens.
+const CANVAS_ENGINE_BOOT_MODULES = [
+  '/workbench/canvas-engine/api.ts',
+  '/workbench/canvas-engine/capabilities.ts',
+  '/workbench/canvas-engine/document-model/screenComposition.ts',
+  '/workbench/canvas-engine/document/controlDerivation.ts',
+  '/workbench/canvas-engine/document/layerFactories.ts',
+  '/workbench/canvas-engine/document/mergeVisible.ts',
+  '/workbench/canvas-engine/engineStores.ts',
+  '/workbench/canvas-engine/render/adjustments.ts',
+  '/workbench/canvas-engine/render/alphaBounds.ts',
+  '/workbench/canvas-engine/render/compositor.ts',
+  '/workbench/canvas-engine/render/controlTransparency.ts',
+  '/workbench/canvas-engine/render/exactAdjustments.ts',
+  '/workbench/canvas-engine/render/groupCompositeScopes.ts',
+  '/workbench/canvas-engine/render/maskFill.ts',
+  '/workbench/canvas-engine/render/raster.ts',
+  '/workbench/canvas-engine/render/rasterComposite.ts',
+  '/workbench/canvas-engine/samCoordinates.ts',
+];
+
 /** The public entry only re-exports the policy, so it rides in the policy's chunk; alone it costs a request. */
 const CANVAS_PROCESSING_SIZE_MODULES = [
   '/features/generation/canvasProcessingSize.ts',
   '/features/generation/core/canvas/canvasProcessingSize.ts',
 ];
+
+const LAZY_CHAKRA_COMPONENT =
+  /\/node_modules\/(?:@chakra-ui\/react\/dist\/[^/]+\/components\/(?:native-select|radio-group|table|tag|tags-input)|@ark-ui\/react\/dist\/components\/(?:radio-group|tags-input)|@zag-js\/tags-input\/dist)\//;
 
 const matchesAnySuffix = (id: string, suffixes: readonly string[]) => suffixes.some((suffix) => id.endsWith(suffix));
 
@@ -498,7 +560,7 @@ const getLegacyChunkName = (id: string): string | null => {
     return 'workflow-vendor';
   }
 
-  if (id.includes('/node_modules/perfect-freehand/') || id.includes('/node_modules/@dnd-kit/')) {
+  if (id.includes('/node_modules/@dnd-kit/')) {
     return 'editor-interactions';
   }
 
@@ -527,7 +589,13 @@ export default defineConfig({
               includeDependenciesRecursively: false,
               name: 'canvas-layer-shared',
               priority: 30,
-              test: (id) => matchesAnySuffix(id, CANVAS_LAYER_SHARED_MODULES),
+              // Strokes need perfect-freehand only once Canvas opens; legacy Canvas recall loads it on demand.
+              test: (id) =>
+                id.includes('/node_modules/perfect-freehand/') ||
+                matchesAnySuffix(id, CANVAS_LAYER_SHARED_MODULES) ||
+                (id.includes('/src/workbench/canvas-engine/') &&
+                  !matchesAnySuffix(id, WORKBENCH_RUNTIME_SHARED_MODULES) &&
+                  !matchesAnySuffix(id, CANVAS_ENGINE_BOOT_MODULES)),
             },
             {
               includeDependenciesRecursively: false,
@@ -579,9 +647,9 @@ export default defineConfig({
             },
             {
               includeDependenciesRecursively: false,
-              name: 'workflow-queries',
+              name: 'workflow-shared',
               priority: 30,
-              test: (id) => matchesAnySuffix(id, WORKFLOW_QUERIES_MODULES),
+              test: (id) => matchesAnySuffix(id, WORKFLOW_SHARED_MODULES),
             },
             {
               includeDependenciesRecursively: false,
@@ -624,6 +692,15 @@ export default defineConfig({
               name: 'chakra-command',
               priority: 30,
               test: (id) => /\/node_modules\/@chakra-ui\/react\/dist\/[^/]+\/components\/command\//.test(id),
+            },
+            {
+              // Components only lazy surfaces render (settings, model details, user management, project deletion). The
+              // `chakra` and `vendor` groups would load them and their state machines at startup. Barrels and anatomies
+              // stay behind: Chakra's eager anatomy module imports them.
+              includeDependenciesRecursively: false,
+              name: 'chakra-lazy',
+              priority: 30,
+              test: (id) => LAZY_CHAKRA_COMPONENT.test(id) && !/\/(index|namespace|[^/]*anatomy)\.m?js$/.test(id),
             },
             {
               // ~1 MB, only the lazy Image Map plot needs it.

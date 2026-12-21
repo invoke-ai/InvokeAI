@@ -41,7 +41,6 @@ export {
 } from './core/historySummary';
 export {
   BACKEND_SUBMITTABLE_SOURCE_IDS,
-  boundSubmissionRetryMessage,
   getQueueSourceResultSelection,
   isBackendSubmittableSourceId,
   shouldSubmitPendingQueueItem,
@@ -62,6 +61,7 @@ export {
   type InvocationStartedEvent,
   type QueueItemStatusChangedEvent,
 } from './data/events';
+export { removeDeletedQueueResultImages } from './data/queries';
 export {
   createProductionQueueRuntime,
   createProductionQueueReceiptAcknowledgements,

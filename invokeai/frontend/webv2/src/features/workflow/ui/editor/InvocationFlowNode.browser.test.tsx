@@ -12,6 +12,7 @@ import openapi from '@api/openapi.json';
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- each render mounts a fresh flow on purpose */
 import { Box, ChakraProvider } from '@chakra-ui/react';
 import { DndContext, type DragStartEvent } from '@dnd-kit/core';
+import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';
 import { galleryImageUrls } from '@features/gallery/utility';
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { flowThemeCss } from '@features/workflow/ui/graph-preview/flowTheme';
@@ -1246,7 +1247,7 @@ describe('InvocationFlowNode header, states and field rows', () => {
       .querySelector<HTMLElement>('[data-node-field-actions]')!;
   const opacity = (element: HTMLElement) => getComputedStyle(element).opacity;
 
-  it('shows a row’s actions in legacy order on hover and on keyboard focus, and keeps them operable by keyboard', async () => {
+  it('mounts a row’s actions on the first focus or hover, in legacy order, shown on hover and focus, operable by keyboard', async () => {
     const adapter = createAdapter(createExecutionMap({}));
     await act(() =>
       root.render(
@@ -1262,7 +1263,25 @@ describe('InvocationFlowNode header, states and field rows', () => {
       )
     );
 
+    // A node stays `visibility: hidden`, so unfocusable, until xyflow measures it.
+    await vi.waitFor(() => expect(getComputedStyle(node('row-node')).visibility).toBe('visible'));
+
+    // Pointer-only parts wait for the node's first pointer or focus arrival.
+    expect(node('row-node').querySelector('[data-node-field-actions]')).toBeNull();
+
+    // Focus reaching the node mounts them before the keyboard can move back to them.
+    const control = node('row-node').querySelector<HTMLInputElement>('input[aria-label="A"]')!;
+    await act(() => control.focus());
+    await act(() => userEvent.keyboard('{Shift>}{Tab}{/Shift}'));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Add A to the form');
     const actions = rowActions('A');
+    await vi.waitFor(() => expect(opacity(actions)).toBe('1'));
+    await act(() => userEvent.keyboard('{Enter}'));
+    expect(adapter.commands.editGraph).toHaveBeenCalledWith({
+      fieldIdentifier: { fieldName: 'a', nodeId: 'row-node' },
+      type: 'exposeField',
+    });
+
     expect([...actions.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
       'Edit field description',
       'Reset A to default value',
@@ -1271,26 +1290,14 @@ describe('InvocationFlowNode header, states and field rows', () => {
     expect([...rowActions('B').querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
       'Edit field description',
     ]);
-    expect(opacity(actions)).toBe('0');
 
+    await act(() => (document.activeElement as HTMLElement).blur());
+    await vi.waitFor(() => expect(opacity(actions)).toBe('0'));
     await act(() => userEvent.hover(fieldTitle('A')));
     await vi.waitFor(() => expect(opacity(actions)).toBe('1'));
     expect(opacity(rowActions('B'))).toBe('0');
     await act(() => userEvent.unhover(fieldTitle('A')));
     await vi.waitFor(() => expect(opacity(actions)).toBe('0'));
-
-    const control = node('row-node').querySelector<HTMLInputElement>('input[aria-label="A"]')!;
-    await act(async () => {
-      control.focus();
-      await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
-    });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Add A to the form');
-    await vi.waitFor(() => expect(opacity(actions)).toBe('1'));
-    await act(() => userEvent.keyboard('{Enter}'));
-    expect(adapter.commands.editGraph).toHaveBeenCalledWith({
-      fieldIdentifier: { fieldName: 'a', nodeId: 'row-node' },
-      type: 'exposeField',
-    });
   });
 });
 
@@ -1413,8 +1420,11 @@ describe('InvocationFlowNode collapsed ports', () => {
 describe('CurrentImageFlowNode', () => {
   let host: HTMLDivElement;
   let root: Root;
+  const openItemContextMenu = vi.fn();
+  const galleryAdapter = { openItemContextMenu } as unknown as GalleryUiAdapter;
 
   beforeEach(() => {
+    openItemContextMenu.mockClear();
     host = document.createElement('div');
     host.style.cssText = 'width: 480px; height: 520px;';
     document.body.append(host);
@@ -1468,10 +1478,12 @@ describe('CurrentImageFlowNode', () => {
               { ...createAdapter(createExecutionPort().port), project: project.port } as unknown as WorkflowUiAdapter
             }
           >
-            {/* Stands in for the shell's drag context, where gallery items are dragged. */}
-            <DndContext onDragStart={onDragStart}>
-              <ReactFlow edges={[]} nodes={currentImageNodes} nodeTypes={nodeTypes} />
-            </DndContext>
+            <GalleryUiProvider adapter={galleryAdapter}>
+              {/* Stands in for the shell's drag context, where gallery items are dragged. */}
+              <DndContext onDragStart={onDragStart}>
+                <ReactFlow edges={[]} nodes={currentImageNodes} nodeTypes={nodeTypes} />
+              </DndContext>
+            </GalleryUiProvider>
           </WorkflowUiProvider>
         </ChakraProvider>
       )
@@ -1512,15 +1524,58 @@ describe('CurrentImageFlowNode', () => {
     expect(source!.getAttribute('role')).toBeNull();
   });
 
+  it("opens the shown image's menu from a header button the keyboard reaches, only while an image is shown", async () => {
+    const project = createGalleryProject({ recentImages: [recent] });
+    const menuButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Image actions"]');
+    await render(project);
+    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+
+    const flowNode = host.querySelector<HTMLElement>('.react-flow__node')!;
+    // The flow keeps a node hidden, so unfocusable, until it has measured it.
+    await vi.waitFor(() => {
+      flowNode.focus();
+      expect(document.activeElement).toBe(flowNode);
+    });
+    await act(() => userEvent.keyboard('{Tab}'));
+    expect(document.activeElement).toBe(menuButton());
+    await act(() => userEvent.keyboard('{Enter}'));
+
+    const button = menuButton()!.getBoundingClientRect();
+    expect(openItemContextMenu).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ref: { kind: 'image', name: 'recent.png' }, x: button.left, y: button.bottom })
+    );
+    expect(openItemContextMenu.mock.lastCall![0].returnFocus()).toBe(menuButton());
+
+    // A pointer press opens it below the button too, not at the pointer.
+    await act(() => userEvent.click(menuButton()!));
+    expect(openItemContextMenu.mock.lastCall![0]).toMatchObject({ x: button.left, y: button.bottom });
+
+    exportMocks.progressImage = { dataUrl: outputImage(1, 1), height: 1, width: 1 };
+    await act(() => project.setGalleryValues({ recentImages: [chosen] }));
+    expect(host.textContent).toContain('Generating');
+    expect(menuButton()).toBeNull();
+
+    exportMocks.progressImage = null;
+    await act(() => project.setGalleryValues({}));
+    expect(menuButton()).toBeNull();
+  });
+
   it('does not render again for gallery changes that leave the shown image alone', async () => {
-    const renders = vi.spyOn(exportMocks, 'progressImage', 'get');
     const project = createGalleryProject({ recentImages: [recent], selectedBoardId: 'a' });
     await render(project);
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-    const settled = renders.mock.calls.length;
+    // React Flow renders the node again once its initial measurement is available.
+    await expect.element(host.querySelector<HTMLElement>('.react-flow__node')!).toBeVisible();
 
-    await act(() => project.setGalleryValues({ recentImages: [recent], selectedBoardId: 'b', galleryPage: 3 }));
-    expect(renders.mock.calls.length).toBe(settled);
-    renders.mockRestore();
+    const renders = vi.spyOn(exportMocks, 'progressImage', 'get');
+    try {
+      await act(() => project.setGalleryValues({ recentImages: [recent], selectedBoardId: 'b', galleryPage: 3 }));
+      expect(renders).not.toHaveBeenCalled();
+
+      await act(() => project.setGalleryValues({ recentImages: [chosen] }));
+      expect(renders).toHaveBeenCalled();
+    } finally {
+      renders.mockRestore();
+    }
   });
 });

@@ -3,7 +3,7 @@ import type { ModelConfig } from '@features/models';
 import { ChakraProvider } from '@chakra-ui/react';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { setRelationshipsSnapshotForTests } from '@features/models/data/relationshipsStore';
-import { ModelsUiProvider, NO_SCHEDULER_POLICY } from '@features/models/ui/ModelsUiContext';
+import { ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
 import { Field } from '@platform/ui/Field';
 import { system } from '@theme/system';
 import { act } from 'react';
@@ -48,11 +48,13 @@ const MODELS_UI_ADAPTER = {
   installInPlace: true,
   isProjectActive: () => true,
   managerProjectId: null,
-  schedulerPolicy: NO_SCHEDULER_POLICY,
+  defaultsRules: NO_DEFAULTS_RULES,
   setInstallInPlace: () => undefined,
 };
 const MAIN_MODEL_TYPES: ['main'] = ['main'];
 const CROSS_TYPE_MODEL_TYPES: ['main', 'lora'] = ['main', 'lora'];
+const CONTROLNET_TYPES = ['controlnet'] as const;
+
 describe('ModelSelect loading states', () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -88,6 +90,78 @@ describe('ModelSelect loading states', () => {
     await expect.poll(() => document.querySelector('[role="option"]')?.textContent).toContain('SDXL Main');
   });
 
+  it('shows the label of a slot whose empty value is meaningful, and still opens to say why nothing is offered', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect
+              emptyLabel="From Some pipeline"
+              modelTypes={CONTROLNET_TYPES}
+              showManagerButton={false}
+              value={null}
+              onChange={vi.fn()}
+            />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!;
+    expect(trigger.disabled).toBe(false);
+    expect(trigger.textContent).toContain('From Some pipeline');
+    expect(trigger.textContent).not.toContain('scopeNoCompatibleInstalled');
+
+    await act(() => trigger.click());
+
+    await expect
+      .poll(() => document.querySelector('[data-scope="popover"][data-part="content"]')?.textContent)
+      .toContain('scopeNoCompatibleInstalled');
+  });
+
+  it('disables a required picker with no compatible model installed', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect modelTypes={CONTROLNET_TYPES} showManagerButton={false} value={null} onChange={vi.fn()} />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    expect(host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!.disabled).toBe(true);
+  });
+
+  it('gives the placeholder it truncates as hover text, with compatible models installed', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect
+              modelTypes={MAIN_MODEL_TYPES}
+              placeholder="From Some pipeline"
+              showManagerButton={false}
+              value={null}
+              onChange={vi.fn()}
+            />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    const shown = [...host.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"] span')].find(
+      (element) => element.textContent === 'From Some pipeline'
+    );
+    expect(shown?.title).toBe('From Some pipeline');
+  });
+
   const renderPicker = async (props: Partial<Parameters<typeof ModelSelect>[0]> = {}) => {
     await act(() => {
       root.render(
@@ -108,6 +182,56 @@ describe('ModelSelect loading states', () => {
     await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')?.click());
     await expect.poll(() => document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
   };
+
+  const optionTexts = (): string[] =>
+    [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent ?? '');
+
+  it('offers a Text LLM that serves a role in a picker of that type, without a type badge, and shows the role type in a mixed picker', async () => {
+    const textLlm = {
+      ...model,
+      base: 'any',
+      key: 'text-llm',
+      name: 'Qwen3.5 VLM',
+      roles: [{ type: 'qwen3_5_encoder', variant: 'qwen3_5_9b' }],
+      type: 'text_llm',
+    } as ModelConfig;
+    const encoder = {
+      ...model,
+      base: 'any',
+      key: 'encoder',
+      name: 'Plain Encoder',
+      type: 'qwen3_5_encoder',
+    } as ModelConfig;
+
+    setModelsSnapshotForTests({ error: null, models: [textLlm, model], status: 'loaded' });
+    await renderPicker({ id: 'test-role-only', modelTypes: ['qwen3_5_encoder'] });
+
+    // Only the role-serving model qualifies; a single-type picker shows no type badge at all.
+    expect(optionTexts()).toHaveLength(1);
+    expect(optionTexts()[0]).toContain('Qwen3.5 VLM');
+    expect(optionTexts()[0]).not.toContain('Text LLM');
+    expect(optionTexts()[0]).not.toContain('Qwen3.5 Encoder');
+
+    await act(() => root.unmount());
+    root = createRoot(host);
+    document.querySelectorAll('[data-scope="popover"]').forEach((element) => element.remove());
+    setModelsSnapshotForTests({ error: null, models: [textLlm, encoder], status: 'loaded' });
+    await renderPicker({ id: 'test-role-and-primary', modelTypes: ['qwen3_5_encoder'] });
+
+    expect(optionTexts().join(' ')).not.toContain('Qwen3.5 Encoder');
+    expect(optionTexts().join(' ')).not.toContain('Text LLM');
+
+    await act(() => root.unmount());
+    root = createRoot(host);
+    document.querySelectorAll('[data-scope="popover"]').forEach((element) => element.remove());
+    setModelsSnapshotForTests({ error: null, models: [textLlm, model], status: 'loaded' });
+    await renderPicker({ id: 'test-role-mixed', modelTypes: ['main', 'qwen3_5_encoder'] });
+
+    // In a mixed picker the role candidate shows the type it qualifies as, never its primary type.
+    expect(optionTexts().find((text) => text.includes('Qwen3.5 VLM'))).toContain('Qwen3.5 Encoder');
+    expect(optionTexts().find((text) => text.includes('Qwen3.5 VLM'))).not.toContain('Text LLM');
+    expect(optionTexts().find((text) => text.includes('SDXL Main'))).toContain('Main');
+  });
 
   it('moves the active row across a group boundary and selects with Enter', async () => {
     const onChange = vi.fn();

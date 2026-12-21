@@ -15,13 +15,13 @@ import type { ReactNode } from 'react';
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
 import { PositivePromptField } from '@features/generation/components';
+import { promptTemplatesQueryOptions } from '@features/generation/queries';
+import { GenerationUiProvider } from '@features/generation/ui/GenerationUiContext';
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities';
-import { architectureCapabilitiesFixture } from '@features/generation/core/architectureCapabilities.testing';
-import { promptTemplatesQueryOptions } from '@features/generation/queries';
-import { GenerationUiProvider } from '@features/generation/ui/GenerationUiContext';
+} from '@features/models/core/architectureCapabilities';
+import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { UpscaleWidgetView } from '@features/upscale/ui/UpscaleWidgetView';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
@@ -78,7 +78,11 @@ const noop = () => undefined;
 const generationAdapterBase = {
   account: { currentUserId: null, multiuserEnabled: false },
   capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-  gallery: { findImage: noop, selectedImage: null, touchImages: noop },
+  gallery: {
+    findImage: noop,
+    selectedImageStore: { getSnapshot: () => null, subscribe: () => noop },
+    touchImages: noop,
+  },
   models: { catalog: [], ensureLoaded: noop, openManager: noop, status: 'loaded' },
   notifications: { error: noop, info: noop, reportError: noop, undoable: noop },
   project: { activeProjectId: 'project', invocationSourceId: 'upscale', showPromptSyntaxHighlighting: false },
@@ -211,6 +215,20 @@ const upscalePrompt = () =>
   host.querySelector<HTMLTextAreaElement>(
     '[data-testid="upscale"] textarea[aria-label="widgets.generate.positivePrompt"]'
   )!;
+
+/** Opens Templates and picks an action of the applied template. */
+const templateAction = async (label: string) => {
+  await act(async () => {
+    await userEvent.click(button('widgets.generate.promptTemplates.title')!);
+  });
+  await act(async () => {
+    await userEvent.click(
+      [...document.querySelectorAll<HTMLButtonElement>('[data-scope="popover"][data-part="content"] button')].find(
+        (candidate) => candidate.textContent === label
+      )!
+    );
+  });
+};
 
 const render = async ({
   openDetailGuidance = true,
@@ -364,9 +382,7 @@ describe("Upscale's prompt templates and dynamic prompts", () => {
       )
     );
 
-    await act(async () => {
-      await userEvent.click(button('widgets.generate.promptTemplates.viewMerged')!);
-    });
+    await templateAction('widgets.generate.promptTemplates.preview');
 
     const prompt = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="widgets.generate.positivePrompt"]')!;
 
@@ -374,12 +390,45 @@ describe("Upscale's prompt templates and dynamic prompts", () => {
     expect(prompt.readOnly).toBe(true);
     expect(prompt.value).toBe('fine detail, film grain');
 
-    await act(async () => {
-      await userEvent.click(button('widgets.generate.promptTemplates.editAuthored')!);
-    });
+    await templateAction('widgets.generate.promptTemplates.stopPreview');
 
     expect(prompt.readOnly).toBe(false);
     expect(prompt.value).toBe('fine detail');
+  });
+
+  it('merges the template into both prompts, hands the prompt focus, and undoes as a whole', async () => {
+    await render();
+    act(() =>
+      store.commands.generation.patchPromptDraft(
+        { promptTemplate: { ...CINEMATIC }, promptTemplateViewMode: true },
+        'upscale',
+        store.getSnapshot().activeProject.id
+      )
+    );
+
+    await templateAction('widgets.generate.promptTemplates.mergeIntoPrompt');
+
+    expect(generateValues()).toMatchObject({
+      negativePrompt: 'blur, lowres',
+      positivePrompt: 'fine detail, film grain',
+      promptTemplate: null,
+      promptTemplateViewMode: false,
+    });
+    await expect.poll(() => document.activeElement).toBe(upscalePrompt());
+
+    const undo = store
+      .getSnapshot()
+      .notifications.flatMap((notification) => notification.actions ?? [])
+      .find((action) => action.kind === 'undo') as { undoId: string } | undefined;
+
+    act(() => runNotificationUndo(undo!.undoId));
+
+    expect(generateValues()).toMatchObject({
+      negativePrompt: 'blur',
+      positivePrompt: 'fine detail',
+      promptTemplate: { id: 'cinematic' },
+      promptTemplateViewMode: true,
+    });
   });
 
   it('turns dynamic prompts off for the shared prompt, which then queues as typed', async () => {

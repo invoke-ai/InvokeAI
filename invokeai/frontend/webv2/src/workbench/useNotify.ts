@@ -118,6 +118,8 @@ export const useNotify = (): Notify => {
         actions: [{ label: undoLabel ?? i18next.t('common.undo'), onClick: () => runNotificationUndo(undoId) }],
         description: message,
         duration: ACTION_TOAST_DURATION_MS,
+        // Without a center record this toast is the only way to Undo.
+        essential: true,
         onStatusChange: ({ status }) => {
           if (status === 'unmounted') {
             releaseNotificationUndo(undoId);

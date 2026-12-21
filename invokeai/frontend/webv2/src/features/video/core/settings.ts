@@ -4,7 +4,7 @@ import {
   DEFAULT_DYNAMIC_PROMPTS_SETTINGS,
   DEFAULT_NEGATIVE_PROMPT_HEIGHT_PX,
   DEFAULT_POSITIVE_PROMPT_HEIGHT_PX,
-  isLoraModelConfig,
+  isGenerateLora,
   isMainModelConfig,
   isModelIdentifierConfig,
   isVaeModelConfig,
@@ -13,6 +13,7 @@ import {
   MIN_NEGATIVE_PROMPT_HEIGHT_PX,
   MIN_POSITIVE_PROMPT_HEIGHT_PX,
   normalizeDynamicPromptsSettings,
+  normalizeGenerateLora,
   sanitizeBatchCount,
 } from '@features/generation/settings';
 import { isSeedMode } from '@platform/core/seed';
@@ -64,7 +65,12 @@ export const isVideoAspectRatioId = (value: unknown): value is VideoAspectRatioI
   typeof value === 'string' && (VIDEO_ASPECT_RATIO_IDS as readonly string[]).includes(value);
 
 export const WAN_TARGET_RESOLUTIONS: readonly WanTargetResolution[] = ['480p', '720p', '1080p'];
-export const MINIMAX_H3_TARGET_RESOLUTIONS: readonly MiniMaxH3TargetResolution[] = ['768 highres', '768 lowres'];
+export const MINIMAX_H3_TARGET_RESOLUTIONS: readonly MiniMaxH3TargetResolution[] = [
+  '768 highres',
+  '768 lowres',
+  '480p',
+  '544p',
+];
 export const LTX2_TARGET_RESOLUTIONS: readonly Ltx2TargetResolution[] = ['512p', '704p', '768p', '1024p', '1536p'];
 
 export const isVideoTargetResolution = (value: unknown): value is VideoTargetResolution =>
@@ -237,11 +243,7 @@ const sanitizeVideoReferences = (value: unknown, sourceVideoName?: string): Vide
   return result;
 };
 
-const isVideoLora = (value: unknown): value is GenerateLora =>
-  isRecord(value) &&
-  isLoraModelConfig(value.model) &&
-  hasFiniteNumber(value, 'weight') &&
-  typeof value.isEnabled === 'boolean';
+const isVideoLora = isGenerateLora;
 
 const getStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
@@ -249,7 +251,7 @@ const getStringArray = (value: unknown): string[] =>
 const areAcceleratorLorasPresent = (keys: readonly string[], loras: readonly GenerateLora[]): boolean =>
   keys.length > 0 && keys.every((key) => loras.some((lora) => lora.model.key === key && lora.isEnabled));
 
-/** First frame and source are exclusive; references win and may coexist with a source video for reference extension. */
+/** First frame and source are exclusive; references win and may coexist with a source video or, on Ref2VA, frames. */
 export const resolveVideoMode = (
   settings: Pick<
     VideoSettings,
@@ -311,13 +313,15 @@ export const normalizeVideoSettings = (values: unknown): VideoSettings | null =>
     return null;
   }
 
-  // References override stale frame slots; source video may coexist, with model support enforced by validation.
+  // Frames and source video may coexist with references; model support is enforced by validation.
   const references = sanitizeVideoReferences(
     values.references,
     isVideoSourceClip(values.sourceVideo) ? values.sourceVideo.video_name : undefined
   );
-  const hasReferences = references.length > 0;
-  const firstFrameImage = !hasReferences && isImageWithDims(values.firstFrameImage) ? values.firstFrameImage : null;
+  // Reference extension continues from its source video; frames never ride beside it, so a stale pair keeps the source.
+  const referenceExtension = references.length > 0 && isVideoSourceClip(values.sourceVideo);
+  const firstFrameImage =
+    !referenceExtension && isImageWithDims(values.firstFrameImage) ? values.firstFrameImage : null;
   // A stale project holding both a first frame and a source video keeps the first frame.
   const sourceVideo = !firstFrameImage && isVideoSourceClip(values.sourceVideo) ? values.sourceVideo : null;
   // One conditioning clip, never beside an initial video; a first frame excludes it only in the picture role.
@@ -327,7 +331,7 @@ export const normalizeVideoSettings = (values: unknown): VideoSettings | null =>
     (!firstFrameImage || !isConditioningClipExcludingFrames(values.conditioningClip))
       ? values.conditioningClip
       : null;
-  const loras = Array.isArray(values.loras) ? values.loras.filter(isVideoLora) : [];
+  const loras = Array.isArray(values.loras) ? values.loras.flatMap((entry) => normalizeGenerateLora(entry) ?? []) : [];
   const acceleratorLoraKeys = getStringArray(values.acceleratorLoraKeys);
   // Clear acceleration when any required accelerator LoRA disappears instead of claiming an inactive fast path.
   const acceleratorEnabled =
@@ -372,7 +376,7 @@ export const normalizeVideoSettings = (values: unknown): VideoSettings | null =>
     autoDuration,
     acceleratorEnabled,
     acceleratorLoraKeys: acceleratorEnabled ? acceleratorLoraKeys : [],
-    lastFrameImage: !hasReferences && isImageWithDims(values.lastFrameImage) ? values.lastFrameImage : null,
+    lastFrameImage: !referenceExtension && isImageWithDims(values.lastFrameImage) ? values.lastFrameImage : null,
     loras,
     modelKey: typeof values.modelKey === 'string' ? values.modelKey : '',
     negativePrompt: typeof values.negativePrompt === 'string' ? values.negativePrompt : '',
@@ -460,6 +464,7 @@ export const isVideoSettings = (values: unknown): values is VideoSettings => {
     values.references.every(isVideoReferenceItem) &&
     !(
       (values.references as unknown[]).length > 0 &&
+      values.sourceVideo !== null &&
       (values.firstFrameImage !== null || values.lastFrameImage !== null)
     ) &&
     Array.isArray(values.loras) &&
@@ -866,16 +871,21 @@ export const getInitialVideoPatch = ({
   maxVideos,
   numFrames,
   referenceExtend,
+  referenceFrames = false,
   references,
   sourceVideo,
 }: {
   maxVideos: number;
   numFrames: number;
   referenceExtend: boolean;
+  /** Frames beside references never sit under an Initial Video (the panel hides them), so placing one clears the last frame. */
+  referenceFrames?: boolean;
   references: VideoReferenceItem[];
   sourceVideo: VideoSourceClip | null;
 }): Partial<VideoWidgetValues> | null => {
-  const displaced = sourceVideo ? { conditioningClip: null, firstFrameImage: null } : {};
+  const displaced = sourceVideo
+    ? { conditioningClip: null, firstFrameImage: null, ...(referenceFrames ? { lastFrameImage: null } : {}) }
+    : {};
 
   if (!referenceExtend) {
     return { sourceVideo, ...displaced };
@@ -937,12 +947,17 @@ export const getConditioningClipPatch = (
   ...(isConditioningClipExcludingFrames(conditioningClip) ? { firstFrameImage: null, lastFrameImage: null } : {}),
 });
 
-/** References displace frames, a conditioning clip, and the initial video unless the panel extends from it. */
+/**
+ * References displace a conditioning clip, the initial video unless the panel extends from it, and frames unless the
+ * model takes them alongside references.
+ */
 export const getReferencesPatch = ({
   referenceExtend,
+  referenceFrames,
   references,
 }: {
   referenceExtend: boolean;
+  referenceFrames: boolean;
   references: VideoReferenceItem[];
 }): Partial<VideoWidgetValues> => {
   const next = referenceExtend ? pinReferenceExtendAnchor(references) : references;
@@ -952,8 +967,7 @@ export const getReferencesPatch = ({
     ...(next.length > 0
       ? {
           conditioningClip: null,
-          firstFrameImage: null,
-          lastFrameImage: null,
+          ...(referenceFrames ? {} : { firstFrameImage: null, lastFrameImage: null }),
           ...(referenceExtend ? {} : { sourceVideo: null }),
         }
       : {}),

@@ -23,6 +23,8 @@ export interface RasterizationJob {
   promise: Promise<'published' | 'stale' | 'error' | 'unavailable' | 'aborted'>;
 }
 
+import { getDocumentLayer } from '@workbench/canvas-engine/document/documentIndex';
+import { isMaskLayer } from '@workbench/canvas-engine/document/sources';
 import {
   createAdjustedSurfaceCache,
   type AdjustedSurfaceCache,
@@ -74,6 +76,10 @@ export interface RasterBudgetResult {
   readonly overageBytes: number;
 }
 
+/** Strokes, trims and persistence read paint and mask pixels back; an unknown layer is about to be painted. */
+const layerReadsBack = (layer: CanvasLayerContract | null): boolean =>
+  !layer || isMaskLayer(layer) || ('source' in layer && layer.source.type === 'paint');
+
 /** Owns every raster allocation class, their accounting, residency pins, and working-set eviction. */
 export class RasterController {
   readonly layers: LayerCacheStore;
@@ -107,6 +113,7 @@ export class RasterController {
     this.layers = createLayerCacheStore(options.backend, {
       onBytesChange: (bytes) => memory.setCategoryBytes('base', bytes),
       onVersionChange: options.onVersionChange,
+      readsBack: (layerId) => layerReadsBack(getDocumentLayer(this.getDocument(), layerId)),
     });
     this.getDocument = options.getDocument ?? (() => null);
     this.imageResolver = options.imageResolver ?? null;

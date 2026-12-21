@@ -1,3 +1,5 @@
+import type { components } from '@api/schema';
+
 import { apiFetch, apiFetchJson, REFRESHED_TOKEN_HEADER } from '@platform/transport/http';
 
 /** Keep auth transport DTO field names unchanged; session state and components own reshaping. */
@@ -6,8 +8,8 @@ const AUTH_BASE = '/api/v1/auth';
 
 export interface UserDTO {
   user_id: string;
-  email: string;
-  display_name: string | null;
+  email: string | null;
+  username: string | null;
   is_admin: boolean;
   is_active: boolean;
   created_at: string;
@@ -20,10 +22,12 @@ export interface AuthStatus {
   multiuser_enabled: boolean;
   strict_password_checking: boolean;
   admin_email: string | null;
+  has_single_user_work: boolean;
 }
 
 export interface LoginRequest {
-  email: string;
+  /** A username, or an email: the backend takes one with an `@` as an email. */
+  identifier: string;
   password: string;
   remember_me: boolean;
 }
@@ -34,27 +38,31 @@ export interface LoginResult {
   expires_in: number;
 }
 
+/** An account needs a username, an email, or both. */
 export interface SetupRequest {
-  email: string;
-  display_name: string | null;
+  email: string | null;
+  username: string | null;
   password: string;
 }
 
+/** A field left out stays as it is; `null` clears a username or email while the account keeps the other. */
 export interface ProfileUpdateRequest {
-  display_name?: string;
+  username?: string | null;
+  email?: string | null;
   current_password?: string;
   new_password?: string;
 }
 
 export interface UserCreateRequest {
-  email: string;
-  display_name: string | null;
+  email: string | null;
+  username: string | null;
   password: string;
   is_admin: boolean;
 }
 
 export interface UserUpdateRequest {
-  display_name?: string;
+  username?: string | null;
+  email?: string | null;
   password?: string;
   is_admin?: boolean;
   is_active?: boolean;
@@ -124,3 +132,15 @@ export const generatePassword = async (): Promise<string> => {
 
   return body.password;
 };
+
+/** Work the internal `system` account owns from single-user mode, by kind. Administrators only. */
+export type SingleUserWork = components['schemas']['SingleUserWork'];
+
+export const getSingleUserWork = (signal?: AbortSignal): Promise<SingleUserWork> =>
+  apiFetchJson<SingleUserWork>(`${AUTH_BASE}/single-user-work`, { signal });
+
+/** What a transfer moved, and what stayed with `system` because the administrator already uses its key. */
+export type SingleUserWorkTransfer = components['schemas']['SingleUserWorkTransfer'];
+
+export const transferSingleUserWork = (): Promise<SingleUserWorkTransfer> =>
+  apiFetchJson<SingleUserWorkTransfer>(`${AUTH_BASE}/single-user-work/transfer`, { method: 'POST' });

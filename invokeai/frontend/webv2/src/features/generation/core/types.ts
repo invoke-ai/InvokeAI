@@ -1,6 +1,8 @@
+import type { ComponentSlotDefinition } from '@features/generation/core/componentSlots';
 import type { BackendGraphContract, GraphContract } from '@features/generation/core/contracts';
 import type { DynamicPromptsSeedBehaviour } from '@features/generation/core/dynamicPrompts';
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
+import type { ModelRole } from '@features/models';
 import type { SeedMode } from '@platform/core/seed';
 
 export type ModelIdentifierConfig = {
@@ -10,7 +12,10 @@ export type ModelIdentifierConfig = {
   type: string;
   format?: string;
   variant?: string | null;
+  roles?: readonly ModelRole[];
   hash?: string;
+  /** Registered, but its files are gone: listed in the library, never loadable. */
+  is_missing?: boolean;
   submodel_type?: string;
   [key: string]: unknown;
 };
@@ -27,6 +32,7 @@ export type MainModelConfig = ModelIdentifierConfig & {
     height?: number | null;
     vae?: string | null;
     vae_precision?: string | null;
+    components?: Record<string, string> | null;
   } | null;
 };
 
@@ -87,14 +93,20 @@ export type LoraModelConfig = ModelIdentifierConfig & {
   trigger_phrases?: string[] | null;
   default_settings?: {
     weight?: number | null;
+    weight_max?: number | null;
+    weight_min?: number | null;
   } | null;
   variant?: string | null;
 };
+
+export type WanLoraTarget = 'high' | 'low' | 'both';
 
 export interface GenerateLora {
   isEnabled: boolean;
   model: LoraModelConfig;
   weight: number;
+  target?: WanLoraTarget;
+  lowNoiseWeight?: number;
 }
 
 export interface ImageWithDims {
@@ -166,6 +178,7 @@ export type GenerateReferenceImageConfig =
   /** For ai-toolkit edit LoRAs: up to three, in list order, never beside a style reference. */
   | { type: 'krea2_edit_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'qwen_image_2_1_reference_image'; image: GenerateReferenceImageAsset | null }
+  | { type: 'minimax_h3_image_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'external_reference_image'; image: GenerateReferenceImageAsset | null };
 
 export interface GenerateReferenceImage {
@@ -196,8 +209,19 @@ export type AspectRatioId =
   | '9:21'
   | '1:8';
 
+export interface ComponentSlotModels {
+  component: ComponentModelConfig;
+  main: MainModelConfig;
+  vae: VaeModelConfig;
+}
+
+/** Each component slot (`COMPONENT_SLOTS`) holds a model of its kind, or null for none. */
+export type ComponentSlotSettings = {
+  [Slot in ComponentSlotDefinition as Slot['setting']]: ComponentSlotModels[Slot['holds']] | null;
+};
+
 /** GENERATE_UI_STATE_KEYS defines the UI-only keys; this module owns their types. */
-export interface GenerateSettings {
+export interface GenerateSettings extends ComponentSlotSettings {
   batchCount: number;
   modelKey: string;
   positivePrompt: string;
@@ -244,40 +268,14 @@ export interface GenerateSettings {
   seedMode: SeedMode;
   seamlessXAxis: boolean;
   seamlessYAxis: boolean;
-  /** Optional VAE override; null uses the VAE bundled with the main model. */
-  vae: VaeModelConfig | null;
   vaePrecision: VaePrecision;
   loras: GenerateLora[];
   referenceImages: GenerateReferenceImage[];
-  t5EncoderModel: ComponentModelConfig | null;
-  clipEmbedModel: ComponentModelConfig | null;
-  clipLEmbedModel: ComponentModelConfig | null;
-  clipGEmbedModel: ComponentModelConfig | null;
-  qwen3EncoderModel: ComponentModelConfig | null;
-  mistralEncoderModel: ComponentModelConfig | null;
-  qwenVLEncoderModel: ComponentModelConfig | null;
-  /** Krea-2's text encoder. Distinct from `qwenVLEncoderModel` (Qwen2.5-VL). */
-  qwen3VLEncoderModel: ComponentModelConfig | null;
-  /** The mmproj file that lets a GGUF Qwen3-VL 8B encoder read Qwen-Image-2.1 reference images. */
-  qwen3VLVisionTowerModel: ComponentModelConfig | null;
-  /** Anima-3.8B's second text encoder, read by its bundled semantic connector. */
-  qwen35EncoderModel: ComponentModelConfig | null;
-  /** Anima's optional LLLite inpaint adapter; only canvas inpaint/outpaint read it. */
-  animaInpaintAdapterModel: ComponentModelConfig | null;
   /** Off skips the adapter on the canvas and keeps the selected model and weight. */
   animaInpaintAdapterEnabled: boolean;
   animaInpaintAdapterWeight: number;
   /** FLUX.3 prompt upsampling before every generation; off keeps the selected model. */
   flux3PromptUpsamplerEnabled: boolean;
-  /** A Text LLM that can read images; required while `flux3PromptUpsamplerEnabled` is on. */
-  flux3PromptUpsamplerModel: ComponentModelConfig | null;
-  wanT5EncoderModel: ComponentModelConfig | null;
-  /** The low-noise expert is optional; the selected expert can span the full schedule. */
-  wanLowNoiseModel: MainModelConfig | null;
-  /** Required with a single-file main (conditional branch only); null for a diffusers pipeline. */
-  ideogram4UnconditionalModel: MainModelConfig | null;
-  /** Optional Diffusers main model used as a component source for split/quantized model families. */
-  componentSourceModel: MainModelConfig | null;
   /** Guidance for the low-noise half of a Wan A14B schedule; null reuses `cfgScale`. */
   wanGuidanceScaleLowNoise: number | null;
   ideogram4SamplerPreset: Ideogram4SamplerPreset;
@@ -313,9 +311,6 @@ export interface GenerateSettings {
   mossImageUncondSkipLayers: number[];
   /** PiD replaces VAE decode with caption-conditioned 4× output; requires a PiD decoder and Gemma-2 encoder. */
   pidMode: PidMode;
-  /** PiD decoder checkpoint. Trained per backbone, so it must match the main model's base. */
-  pidDecoderModel: ComponentModelConfig | null;
-  gemma2EncoderModel: ComponentModelConfig | null;
   pidSteps: number;
   /** A provider's named size (e.g. `1K`); sent only when the selected model lists it in a resolution preset. */
   externalImageSize: string | null;

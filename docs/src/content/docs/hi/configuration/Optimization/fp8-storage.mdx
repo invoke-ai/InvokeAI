@@ -1,0 +1,247 @@
+---
+title: FP8 Storage
+description: Model Manager से, हर model के लिए अलग से, उसके weights को GPU पर FP8 में रखकर full-precision model का VRAM आधा करें।
+lastUpdated: 2026-11-27
+sidebar:
+  order: 3
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+FP8 Storage किसी model के weights को GPU पर 8-bit floating point (`float8_e4m3fn`) में रखकर उसका VRAM लगभग आधा कर देता है।
+हर layer के चलने से पहले, उसके weights को compute precision (FP16 या BF16) तक cast किया जाता है, और
+स्टोर किए गए FP8 weights बाद में वापस रख दिए जाते हैं, इसलिए quality काफ़ी हद तक बनी रहती है। Wan 2.2 TI2V-5B (fp16 single
+file, 512², 20 steps, RTX 4090) पर मापने पर, transformer VRAM में 9.5GB से घटकर 4.9GB रह जाता है, और हर वीडियो 18.4s के बजाय
+21.4s में बनता है।
+
+यह full-precision models के लिए हर model की अलग सेटिंग है, और यह [Low-VRAM मोड](/configuration/optimization/low-vram-mode/) के साथ मिलकर काम करती है:
+low-VRAM मोड layers को RAM और VRAM के बीच stream करता है, जबकि FP8 Storage खुद layers को छोटा करता है। Quantized डाउनलोड से इसकी तुलना
+[फ़ॉर्मैट तुलना](/configuration/optimization/memory-options/#format-comparison) में दी गई है।
+गणना को भी GPU के FP8 हार्डवेयर पर FP8 में चलाने के लिए, [FP8 Compute](/configuration/optimization/fp8-compute/) देखें।
+
+:::caution[MXFP8 checkpoints]
+जिस फ़ाइल के सभी fp8 weights MXFP8 हैं, उसके लिए यह opt-in है, full precision की तरह: इंस्टॉल करने से उसके लिए FP8 Storage
+चालू नहीं होता, और इसे चालू करने से quality घटती है। जिस फ़ाइल में scaled fp8 layers भी हैं, उसमें डिफ़ॉल्ट चालू रहता है, क्योंकि वहाँ इसकी
+कोई कीमत नहीं है। देखें [फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format)।
+Wan 2.2 इसका अपवाद है: इसका loader अपने scale के साथ unpack किए गए हर layer को compute dtype पर ही छोड़ता है, इसलिए MXFP8 Wan फ़ाइल पर यह सेटिंग सिर्फ़ उन layers को fp8 के रूप में स्टोर करती है जो बिना scale के आए थे, जैसा यह किसी भी दूसरे checkpoint के लिए करती है।
+:::
+
+## यह किन पर लागू होता है
+
+Model Manager, **FP8 storage** सेटिंग सिर्फ़ उन models के लिए दिखाता है जहाँ इससे कुछ बदलता है, उन अपवादों के साथ जो
+[फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format) और [इंस्टॉल करते समय](#when-installing) में दिए गए हैं। इस नियम से पहले इंस्टॉल किए गए किसी model में यह अब भी चालू के रूप में स्टोर हो सकता है; तब यह
+कुछ नहीं करता, और model लोड होने पर log एक बार यही बताता है:
+`FP8 Storage is set for '<model>' but does nothing here: <reason>`।
+
+### फ़ाइल फ़ॉर्मैट के अनुसार
+
+| Model फ़ाइल | FP8 Storage |
+| --- | --- |
+| Full precision (FP16, BF16, FP32) | **हाँ**: यह इसी के लिए है। |
+| fp8 या scaled fp8 checkpoint | **इंस्टॉल के बाद चालू।** Weights अपने scale के साथ fp8 में रहते हैं; इस सेटिंग के बिना वे दोगुने आकार में BF16 में unpack हो जाते। देखें [ऐसे checkpoints जो पहले से FP8 हैं](#checkpoints-that-are-already-fp8)। |
+| MXFP8 checkpoint (हर fp8 weight MXFP8 है) | **इंस्टॉल के बाद बंद; इसे चालू करने से quality घटती है।** यह 32 weights के हर block के लिए एक scale स्टोर करता है, जिसे InvokeAI किसी भी GPU पर नहीं रखता: layers लोड होते समय unpack होते हैं, और फिर FP8 Storage उन्हें scale के *बिना* fp8 के रूप में दोबारा encode करता है: जिन blocks का scale 1 से बहुत कम है, उनके weights underflow में खो जाते हैं। Wan 2.2, unpack किए गए layers को दोबारा encode नहीं करता, इसलिए वहाँ इसे चालू करने से quality नहीं घटती, और यह इंस्टॉल के बाद चालू रहता है। |
+| Scaled fp8 layers के साथ MXFP8 layers | **इंस्टॉल के बाद चालू; इसे चालू रखें।** Scaled layers अपने scale के साथ fp8 में रहते हैं, इसलिए model में पहले से fp8 weights होते हैं और MXFP8 layers को दोबारा encode करने वाला cast छोड़ दिया जाता है। इसे बंद करने पर (और FP8 Compute बंद होने पर) scaled layers दोगुने आकार में BF16 में unpack होते हैं। |
+| int8 और int4 single files | **नहीं।** इनके quantized layers जैसे स्टोर हैं वैसे ही रहते हैं और इनके दूसरे layers उसी precision में रहते हैं जिसमें build आता है। ये वे layers हैं जिन्हें build dense छोड़ता है (timestep, input और output layers, modulations, text paths), और FP8 Storage उन्हें बिना scale के दोबारा encode कर देता। प्रकाशित फ़ाइलों पर मापने पर, इससे Krea-2 Turbo के output layer के 43% और MOSS-Image int8 के timestep layer के 95% weights शून्य हो जाते हैं, और बचत model के आकार की सिर्फ़ 0–7% होती है। इन फ़ाइलों के लिए सेटिंग फिर भी दिख सकती है, क्योंकि ये full-precision फ़ाइल जैसी ही फ़ाइल हैं, लेकिन वहाँ यह कुछ नहीं करती। |
+| nvfp4 single files | **इंस्टॉल के बाद बंद; आपकी मर्ज़ी।** इनके nvfp4 layers जैसे स्टोर हैं वैसे ही रहते हैं। चालू करने पर, FP8 Storage उन layers को FP8 में स्टोर करता है जिन्हें build full precision में देता है, जिससे model के आकार का 4–16% बचता है (Krea-2 पर लगभग 4%, Z-Image पर 16%)। वहाँ छोटे weights round होकर शून्य हो सकते हैं, लेकिन InvokeAI के मापों में nvfp4 इमेज में कोई दिखने वाला बदलाव नहीं आया। FLUX.3 और LTX-2 nvfp4 फ़ाइलें इस सेटिंग को अनदेखा करती हैं। |
+| Scaled fp8 layers वाली nvfp4 फ़ाइल (Qwen-Image का nvfp4 build) | **इंस्टॉल के बाद चालू; इसे चालू रखें।** इसके fp8 layers अपने scale के साथ fp8 में रहते हैं; BF16 में unpack होने पर वे लगभग 10.5 GiB जोड़ देते। Qwen-Image की दूसरी scaled fp8 फ़ाइलों की तरह, इसके बाकी full-precision layers भी FP8 में स्टोर होते हैं। |
+| GGUF, NF4 और [SDNQ](/configuration/optimization/sdnq-quantization/) | **नहीं**: पहले से quantized हैं। सेटिंग नहीं दिखाई जाती। |
+
+अगर आपका model quantized है, तो उसके full-precision variant को FP8 Storage का पूरा फ़ायदा मिलता है।
+
+<details>
+<summary>Quantized single files के लिए log क्या दिखाता है</summary>
+
+FP8 test पास करने वाले GPU पर, Anima, Krea-2, Qwen-Image, Z-Image, Wan और MOSS-Image, int8 या int4 build के लिए
+हर लोड पर एक बार यह log करते हैं:
+`FP8 Storage skipped for <model> - this quantized build keeps its quantized layers as stored and its other layers in the precision the build chose.`
+FLUX.1, FLUX.2 और FLUX.3, सेटिंग चालू होने पर हर बार अपनी अलग लाइन log करते हैं
+(`FLUX: the model's fp8_storage setting was skipped - …`, `FLUX.2: …`,
+`FLUX.3: FP8 Storage skipped - this int8 or nvfp4 build …`), CPU पर भी। LTX-2,
+Qwen-Image-2.1 और Ideogram 4 अपने quantized builds के लिए कुछ log नहीं करते। Krea-2, Qwen-Image या Z-Image का nvfp4 build,
+full-precision फ़ाइल की तरह, `FP8 layerwise casting enabled for <model> …` log करता है।
+
+</details>
+
+### Model के अनुसार
+
+ये rows full-precision फ़ाइलों के बारे में हैं, जब तक कोई row कुछ और न कहे। Quantized single files [फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format) का पालन करती हैं।
+
+| Model | FP8 Storage |
+| --- | --- |
+| Main models: SD1, SD2, SDXL, SDXL Refiner, SD3, CogView4 | हाँ |
+| FLUX.1, FLUX.2 (सभी variants) | हाँ |
+| FLUX.3 | हाँ |
+| Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, ERNIE-Image, MOSS-Image | हाँ |
+| Ideogram 4, single-file safetensors | हाँ, हर transformer branch की फ़ाइल के लिए |
+| LTX-2 | हाँ |
+| Wan (checkpoint और Diffusers) | हाँ |
+| ControlNet (SD1, SD2, SDXL), T2I-Adapter | हाँ |
+| VAE | नहीं: decode quality में दिखने वाली गिरावट |
+| Text encoders, tokenizers | नहीं: छोटे models हैं, और FP8 rounding से text quality घटती है। Scaled fp8 single-file encoders (T5-XXL, Qwen3, Qwen3-VL, Qwen2.5-VL, और FLUX.2 Mistral encoder), FP8 test पास करने वाले GPU पर, बिना किसी सेटिंग के, अपने fp8 Linear weights को उनके scales के साथ packed रखते हैं। सिर्फ़-CPU लोड उन्हें CPU की dtype policy से unpack करते हैं (देखें [डिवाइसों में साझा करना और CPU encoders](#sharing-across-devices-and-cpu-encoders))। |
+| Anima ControlNet-LLLite | नहीं: adapter सिर्फ़ कुछ दसियों MB का है |
+| FLUX.1, FLUX.2, Z-Image और Qwen-Image ControlNets | नहीं: अभी लागू नहीं किया गया |
+| MiniMax H3 | नहीं: अभी लागू नहीं किया गया |
+| Ideogram 4, Diffusers फ़ोल्डर | नहीं: सिर्फ़ nf4 या fp8 के रूप में प्रकाशित |
+| LoRA, ControlLoRA | नहीं: base model में patch किए जाते हैं, अकेले नहीं चलते |
+
+<details>
+<summary>Model के अंदर कौन-से layers full precision पर रहते हैं</summary>
+
+**Norm layers, position और patch embeddings, और `proj_in`/`proj_out` छोड़ दिए जाते हैं**, ताकि precision के प्रति संवेदनशील छोटे
+learned scalars (जैसे FLUX का `RMSNorm.scale`) FP8 में न कुचले जाएँ। यह diffusers की डिफ़ॉल्ट skip list जैसा ही है।
+
+**हर model की अपनी घोषित exclusions का भी पालन किया जाता है।** Architectures अपने precision-संवेदनशील modules
+खुद सूचीबद्ध करते हैं (diffusers इन्हें `_skip_layerwise_casting_patterns` और `_keep_in_fp32_modules` कहता है), और वे layers
+compute precision पर रहते हैं। यह वहाँ मायने रखता है जहाँ सामान्य patterns, architecture के नामकरण से मेल नहीं खाते: Z-Image और
+Anima दोनों अपने timestep-embedding MLP को `t_embedder` नाम देते हैं, जिससे कोई सामान्य pattern मेल नहीं खाता। FP8 में cast करने पर, Z-Image
+सीधे विफल हो जाता है और Anima बिना बारीक detail वाली, भारी dithering वाली इमेज बनाता है।
+
+इसकी कीमत यह है कि जो models बहुत कुछ घोषित करते हैं, उन पर बचत थोड़ी कम होती है। सिर्फ़ सामान्य डिफ़ॉल्ट्स की तुलना में मापने पर:
+
+| Model | Compute precision पर रखे गए weights | छोड़ी गई बचत |
+| --- | --- | --- |
+| Krea-2 | 39 M (`time_embed`) | ~38 MiB |
+| Anima | 19 M (`t_embedder`, `x_embedder`, `final_layer`) | ~18 MiB |
+| Wan 14B | 232 M (`condition_embedder`, `patch_embedding`) | ~221 MiB |
+| MOSS-Image | 486 M (हर block का `proj.q`, embedders, modulations और output head) | ~464 MiB |
+| FLUX.1, Qwen-Image | 0 | 0 |
+
+MOSS-Image हर block के query projection को compute precision पर रखता है, क्योंकि उसका forward pass block के input को
+उस layer के dtype में cast करता है; block का बाकी हिस्सा FP8 में स्टोर होता है। RTX 4090 पर मापने पर, इसका transformer FP8 Storage के साथ
+10.2GB के बजाय 5.3GB लेता है।
+
+InvokeAI, diffusers के `apply_layerwise_casting` के बजाय अपने खुद के forward hooks से cast लागू करता है, हर
+`nn.Module` पर, जिनमें diffusers `ModelMixin` subclasses भी शामिल हैं, इसलिए यह InvokeAI के `CustomLinear` layers और
+partial loading के साथ काम करता है। FP8 cast, weights के VRAM में जाने से पहले CPU पर होता है।
+
+</details>
+
+## GPU के अनुसार
+
+FP8 Storage के लिए FP8 हार्डवेयर की ज़रूरत नहीं है: गणना अब भी FP16 या BF16 में चलती है। आपका GPU जो जोड़ता है वह है गति, अलग
+[FP8 Compute](/configuration/optimization/fp8-compute/) के ज़रिए।
+
+<Tabs>
+<TabItem label="RTX 20 और 30">
+सिर्फ़ VRAM का फ़ायदा। Transformer या UNet, VRAM में लगभग 50% घट जाता है। हर step की गति वही रहती है या थोड़ी धीमी होती है,
+क्योंकि हर layer शुरू होते समय अपने FP8 weights को ऊपर cast करता है; बाहर निकलते समय स्टोर किए गए weights वापस रखने में कोई लागत नहीं आती। इसमें
+RTX 30 series और Ampere workstation cards, और RTX 20 तथा GTX 16 series जैसे पुराने CUDA cards शामिल हैं:
+`float8_e4m3fn` एक शुद्ध storage type है जिसे कोई भी CUDA डिवाइस रख सकता है। FLUX को 24GB में फ़िट करने वाले RTX 3090 users को सबसे ज़्यादा
+फ़ायदा होता है।
+</TabItem>
+<TabItem label="RTX 40, RTX 50 और Hopper">
+वही ~50% VRAM का फ़ायदा। इन GPUs में FP8 tensor cores होते हैं, लेकिन सिर्फ़ FP8 Storage उनका उपयोग नहीं करता: weights हर layer से पहले
+BF16 तक cast किए जाते हैं। FP8 में प्रकाशित checkpoints के लिए उनका उपयोग करने के लिए,
+[FP8 Compute](/configuration/optimization/fp8-compute/) चालू करें।
+</TabItem>
+<TabItem label="AMD और Intel">
+PyTorch का ROCm build AMD GPU को CUDA डिवाइस के रूप में दिखाता है, इसलिए FP8 Storage, AMD पर वैसे ही काम करता है जैसे NVIDIA पर। Intel
+GPUs (XPU) भी सपोर्ट हैं। किसी डिवाइस पर पहली बार उपयोग से पहले, InvokeAI उस पर एक छोटा FP8 test चलाता है; अगर डिवाइस,
+driver या PyTorch build, `float8_e4m3fn` को स्टोर और upcast नहीं कर सकता (उदाहरण के लिए कुछ पुराने AMD GPUs), तो model
+FP8 के बिना लोड होता है और log एक बार चेतावनी देता है: `FP8 storage probe failed on <device> (…); not using FP8.`
+</TabItem>
+<TabItem label="CPU और Apple silicon">
+उपयोग नहीं होता। PyTorch, CPU पर FP8 रख सकता है, लेकिन casting software में emulate होती है और memory की बचत से ज़्यादा महँगी पड़ती है।
+सेटिंग चालू होने पर, loader model को बिना बदले लौटा देता है, बिना किसी log लाइन के (FLUX.1 और FLUX.2 फिर भी int8 builds के लिए अपनी skip लाइन
+log करते हैं, और FLUX.3, int8 और nvfp4 builds के लिए)। जो checkpoints FP8 weights स्टोर करते हैं, वे डिवाइस की dtype policy से unpack होते हैं: जहाँ सपोर्ट हो वहाँ BF16, वरना FP32। देखें
+[डिवाइसों में साझा करना और CPU encoders](#sharing-across-devices-and-cpu-encoders)।
+</TabItem>
+</Tabs>
+
+## डिवाइसों में साझा करना और CPU encoders
+
+FP8-aware checkpoint और encoder loaders के लिए, device caches उन policies में फ़र्क करते हैं जो FP8 weights को बनाए रखती हैं और जो उन्हें unpack करती हैं, और उनके compute dtypes में भी फ़र्क करते हैं। ERNIE-Image और SD3 GGUF transformer loaders भी compute dtypes में फ़र्क करते हैं। जब PyTorch, BF16 को अस्वीकार करता है, तो BF16-safe policy वाले loaders CUDA पर FP16 और दूसरे डिवाइसों पर FP32 पर लौट जाते हैं। मेल खाने वाली policies, checkpoint को दोबारा पढ़े बिना एक ही CPU allocation दोबारा इस्तेमाल कर सकती हैं।
+
+FP8 Storage को अस्वीकार करने वाले int8 और int4 builds के लिए, अलग-अलग क्षमता वाले डिवाइस अलग-अलग CPU कॉपियाँ भी रख सकते हैं, भले ही नतीजे में मिलने वाले weights एक जैसे हों।
+
+यह चुनाव checkpoint पढ़ने से पहले होता है। इसलिए `fp8_compute` चालू होने पर (डिफ़ॉल्ट रूप से बंद), अलग-अलग क्षमता वाला सेटअप दो CPU कॉपियाँ रख सकता है और किसी checkpoint को दो बार पढ़ सकता है, भले ही उस फ़ाइल में सिर्फ़ BF16 weights हों। FP8 Storage भी, जब उसका डिवाइस सपोर्ट अलग हो, device caches को अलग कर सकता है। यह सतर्क policy सिर्फ़ यह तय करने के लिए बड़ी फ़ाइलें पढ़ने से बचाती है कि उनके cached weights साझा किए जा सकते हैं या नहीं। FP8 probe की अस्थायी विफलता उस लोड के लिए unpacked policy का उपयोग करती है; बाद में सफल probe होने पर दोनों कॉपियाँ सामान्य eviction तक memory में रह सकती हैं।
+
+**सिर्फ़-CPU Mistral और Qwen3-VL encoders, FP8 weights को CPU की dtype policy से unpack करते हैं**, FP8-सक्षम GPU वाली मशीन पर भी। इससे VRAM बचता है लेकिन packed weights रखने की तुलना में system RAM बढ़ता है: BF16 में unpack करने पर scaled-FP8 Mistral 24B encoder के लिए लगभग 16.8 से 32.3 GiB, और Qwen3-VL 4B के लिए 4.4 से 8.9 GiB। जहाँ BF16 सपोर्ट नहीं है और FP32 ज़रूरी है, वहाँ ज़्यादा RAM रखें। सिर्फ़-CPU encoder अपनी unpacked CPU कॉपी को उसी policy वाले किसी दूसरे लोड के साथ साझा कर सकता है; GPU की packed कॉपी अलग रहती है।
+
+## इसे चालू करना
+
+<Steps>
+1. **Model Manager** खोलें।
+2. कोई model चुनें (Main, ControlNet या T2I-Adapter)। सेटिंग सिर्फ़ वहीं दिखती है जहाँ उसका असर होता है, कुछ अपवादों के साथ ([फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format))।
+3. **Default Settings** के नीचे, **FP8 storage** चालू करें।
+4. **Save Defaults** पर क्लिक करें।
+</Steps>
+
+यह अगले लोड पर लागू होता है। अगर model पहले से cache में है, तो InvokeAI cached कॉपी को हटा देता है ताकि नई सेटिंग
+लागू हो; अगर कोई जनरेशन उस model का उपयोग कर रही है, तो हटाना उसके पूरा होने तक इंतज़ार करता है।
+
+इसे उन बड़े models पर चालू करें जो VRAM में आराम से फ़िट नहीं होते: FLUX dev या Klein, बड़े SDXL checkpoints, ControlNet-XL
+adapters। छोटे SD1 और SD2 models के लिए बचत नगण्य है और precision के छोटे समझौते के लायक नहीं है।
+
+### इंस्टॉल करते समय
+
+| आप क्या इंस्टॉल करते हैं | FP8 Storage |
+| --- | --- |
+| ऐसा checkpoint जिसका transformer या UNet FP8 weights स्टोर करता है | **अपने-आप चालू।** InvokeAI weight types फ़ाइल से पढ़ता है, उसके नाम से नहीं, इसलिए नाम में "fp8" वाली full-precision फ़ाइल पर कोई असर नहीं होता। सिर्फ़ denoiser गिना जाता है: full-precision UNet या transformer के साथ FP8 text encoder वाला all-in-one checkpoint वैसा ही छोड़ दिया जाता है। Log में `denoiser weights are stored in float8, enabling FP8 Storage by default` आता है। |
+| Scaled fp8 checkpoint | **अपने-आप चालू**, और इससे precision में कोई कमी नहीं आती: weights अपने scale के साथ ठीक वैसे ही रहते हैं जैसे प्रकाशित हुए थे। |
+| nvfp4 checkpoint | **बंद, जब तक denoiser float8 weights भी स्टोर न करे**, जैसा scaled fp8 layers वाली Qwen-Image की nvfp4 फ़ाइल करती है। सिर्फ़ nvfp4 फ़ॉर्मैट के fp8 block scales इसे चालू नहीं करते; full-precision layers को FP8 में स्टोर करने के लिए इसे खुद चालू करें (FLUX.3 और LTX-2 इसे अनदेखा करते हैं)। अगर किसी nvfp4 model के लिए यह पहले से चालू है, तो यह उन layers को तब तक FP8 में स्टोर करता है जब तक आप इसे बंद न करें। |
+| ऐसा MXFP8 checkpoint जिसके सभी fp8 weights MXFP8 हैं | **बंद**, full-precision फ़ाइल की तरह: इसे चालू करने से quality घटती है (देखें [फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format))। इस नियम से पहले इंस्टॉल किए गए model में यह चालू के रूप में स्टोर हो सकता है; इसे **Default Settings** के नीचे बंद करें। Wan 2.2 अपवाद है, ऊपर देखें। जिस फ़ाइल में scaled fp8 layers भी हैं, वह किसी भी scaled fp8 फ़ाइल की तरह अपने-आप चालू होती है। |
+| कुछ और, किसी फ़ाइल path, URL या Hugging Face repo से, या फ़ोल्डर स्कैन के नतीजों से | इंस्टॉल source के बगल में **FP8 storage पर टिक करें**। यह वहाँ से आने वाले उन models पर लागू होता है जो इसे सपोर्ट करते हैं; बाकी के लिए request हटा दिया जाता है, ताकि कोई model ऐसी सेटिंग के साथ रिकॉर्ड न हो जो कुछ नहीं करती, सिवाय सेटिंग को अनदेखा करने वाली quantized single file के ([फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format)), जिसमें request रिकॉर्ड रहता है। Starter models यह विकल्प नहीं देते। |
+
+किसी भी तरह, सेटिंग **Default Settings** के नीचे एडिट की जा सकती है, और किसी model को दोबारा identify करने पर यह बनी रहती है।
+
+## ऐसे checkpoints जो पहले से FP8 हैं
+
+इनके लिए, FP8 Storage कुछ भी दोबारा encode नहीं करता: यह InvokeAI को उन्हें unpack करने से रोकता है। यह मायने रखता है, क्योंकि फ़ाइल
+हर weight के साथ एक scale स्टोर करती है, और unpack किए गए नतीजे को दोबारा encode करने से वह scale खो जाता: FLUX.2 Klein 4B पर लगभग
+3% weights round होकर शून्य हो जाते, ऐसी फ़ाइल के लिए जो पहले से ही प्रति weight एक byte थी। इसकी कीमत थोड़ी गति है,
+क्योंकि हर layer उपयोग के समय unpack होता है। Black Forest Labs का FLUX.3 `fp8r` build भी एक scaled fp8 फ़ाइल है, इसलिए सेटिंग इसे fp8 में रखती है। RTX 4090 पर मापने पर, Ideogram 4 fp8 जोड़ी 1024px 40.6s में जनरेट करती है,
+जबकि [FP8 Compute](/configuration/optimization/fp8-compute/) के साथ 35.6s में, और हर branch के लिए 8.7GB रखती है, जबकि unpack किए गए
+weights को 17.3GB चाहिए: यही 24GB card पर फ़िट होने और पहले step में memory खत्म हो जाने के बीच का फ़र्क है।
+
+Model के छोटे, precision-संवेदनशील हिस्से हमेशा unpack किए जाते हैं। वे weights का बहुत छोटा हिस्सा हैं, इसलिए आपको
+फिर भी लगभग पूरी बचत मिलती है।
+
+<details>
+<summary>इनके लिए log क्या दिखाता है</summary>
+
+Loader बताता है कि उसने क्या रखा और किस सेटिंग ने उसे रखा, उदाहरण के लिए
+`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for FP8 Storage, dequantized per forward)`।
+FLUX.1, FLUX.2, FLUX.3, Z-Image और Anima पर, model फिर layer cast में जाता है, जो इसे
+`FP8 storage skipped for <model>: … weight(s) are already fp8, …` के साथ अस्वीकार करता है, इसलिए आपको एक ही model के लिए दोनों लाइनें दिखती हैं। दोनों
+अपेक्षित नतीजे हैं, विफलता नहीं। Qwen-Image और Wan 2.2 पहली लाइन के बिना अपने fp8 layers रखते हैं; वे इसके बजाय अपने scale के साथ रखे गए scaled fp8 layers की संख्या के साथ `FP8 layerwise casting enabled for <model> …` log करते हैं।
+
+</details>
+
+## गुणवत्ता
+
+ज़्यादातर कामों के लिए FP8 Storage लगभग lossless है:
+
+- Norms और embeddings, यानी precision-संवेदनशील layers, छोड़ दिए जाते हैं।
+- गणना अब भी FP16 या BF16 में चलती है; FP8 सिर्फ़ यह है कि weights GPU पर कैसे स्टोर होते हैं।
+- पहले से FP8 वाले checkpoint पर, weights बिल्कुल भी दोबारा encode नहीं होते।
+
+VAEs कभी cast नहीं होते। बहुत precision-संवेदनशील LoRAs थोड़ा भटक सकते हैं: patching हमेशा की तरह काम करती है, लेकिन अगर आपका workflow
+LoRA के बारीक व्यवहार पर निर्भर है, तो दोनों को साथ-साथ रखकर तुलना करें। अगर आपको गिरावट दिखे, तो उस model के लिए FP8 Storage बंद करें और
+उसे फिर से चलाएँ।
+
+FP8 Storage और partial loading साथ काम करते हैं: जब VRAM कम हो, तो दोनों का उपयोग करें। Partial loading के साथ [FP8 Compute](/configuration/optimization/fp8-compute/)
+भी काम करता है, लेकिन इससे गति और reproducibility की कीमत चुकानी पड़ती है।
+
+## समस्या निवारण
+
+| लक्षण | क्या करें |
+| --- | --- |
+| इसे चालू करने के बाद VRAM नहीं घटा | उपयोग में चल रहा model सिर्फ़ तब हटाया जाता है जब उसकी जनरेशन पूरी हो जाए: एक नई जनरेशन शुरू करें। अगर अब भी नहीं घटा, तो log में `FP8 layerwise casting enabled for <model>` देखें। इसके बिना, model या तो ऐसा है जिसे FP8 Storage छोड़ देता है ([यह किन पर लागू होता है](#what-it-applies-to)), पहले से FP8 है (`FP8 storage skipped … already fp8`: कुछ भी दोबारा encode करने की ज़रूरत नहीं थी), या ऐसी quantized single file है जो सेटिंग को अनदेखा करती है ([फ़ाइल फ़ॉर्मैट के अनुसार](#by-file-format))। |
+| Log में `FP8 storage probe failed` | आपका GPU, driver या PyTorch build, FP8 स्टोर नहीं कर सकता; model इसके बिना लोड होता है। CPU या Apple silicon पर FP8 Storage का कभी उपयोग नहीं होता। |
+| किसी एक model पर quality में गिरावट | उस model के लिए FP8 Storage बंद करें और रीलोड करें। अगर quality लौट आती है, तो model में skip list के बाहर FP8-संवेदनशील layers हैं: कृपया इसकी रिपोर्ट करें (नीचे)। |
+| `RuntimeError: … float8_e4m3fn …` | आपका PyTorch, FP8 सपोर्ट (2.1 में जोड़ा गया) से पुराना है। आधिकारिक launcher से दोबारा इंस्टॉल करें, जिसका PyTorch इसे सपोर्ट करता है। |
+
+### समस्या की रिपोर्ट करना
+
+अगर FP8 Storage गलत व्यवहार करता है (crash, quality में गिरावट, ऐसी out-of-memory error जो नहीं होनी चाहिए),
+तो इनके साथ [GitHub issue खोलें](https://github.com/invoke-ai/InvokeAI/issues/new/choose):
+
+- **आपने क्या किया**: workflow या जनरेशन step, और क्या यह हर बार होता है।
+- **Model**: सटीक नाम और variant (जैसे "FLUX.2 Klein 9B Diffusers" या "SDXL Base 1.0 single-file"), और फ़ाइल full precision है या quantized (GGUF, NF4, SDNQ, int8, nvfp4, scaled fp8, MXFP8)।
+- **LoRAs**: क्या उस पर कोई LoRAs या ControlLoRAs लगे हैं, और कितने।
+- **दूसरी सेटिंग्स**: low-VRAM मोड चालू या बंद, कोई `cpu_only` text encoder, कोई कॉन्फ़िगर की गई VRAM सीमा।
+- **GPU**: मॉडल और VRAM (जैसे "RTX 3090 24GB")।
+- **OS**: Windows या Linux, और अगर पता हो तो driver या CUDA संस्करण।
+- **Logs**: विफलता के आसपास का InvokeAI log, खासकर `FP8 layerwise casting enabled for <model>` लाइन (या उसका न होना) और कोई भी traceback।
+- Quality में गिरावट के लिए: एक ही seed के साथ, FP8 Storage चालू और बंद, दोनों की इमेज साथ-साथ।

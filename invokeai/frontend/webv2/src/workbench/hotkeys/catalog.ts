@@ -13,7 +13,7 @@ const categoryScopes = {
   workflows: { kind: 'widget', typeIds: ['workflow'] },
 } as const satisfies Record<HotkeyCategory, HotkeyScope>;
 
-/** Recall and workflow loading act on the gallery selection, so they answer in both Gallery and Preview. */
+/** Recall, workflow loading and details act on the gallery selection, so they answer in both Gallery and Preview. */
 const selectedImageScope: HotkeyScope = { kind: 'widget', typeIds: ['preview', 'gallery'] };
 
 /** Keep invocation shortcuts available inside text and numeric fields so prompt editing does not swallow submission. */
@@ -200,6 +200,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'nudgeRightLarge', ['shift+arrowright']),
   hotkey('canvas', 'nudgeUpLarge', ['shift+arrowup']),
   hotkey('canvas', 'nudgeDownLarge', ['shift+arrowdown']),
+  hotkey('canvas', 'newRasterLayer', [], { ignoreRepeat: true }),
   hotkey('canvas', 'duplicateLayer', ['mod+j']),
   hotkey('canvas', 'groupLayers', ['mod+g']),
   hotkey('canvas', 'ungroupLayers', ['mod+shift+g']),
@@ -209,6 +210,8 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'layerToFront', ['mod+shift+]']),
   hotkey('canvas', 'layerToBack', ['mod+shift+[']),
   hotkey('canvas', 'cropAllLayersToFrame', []),
+  hotkey('canvas', 'flipHorizontal', []),
+  hotkey('canvas', 'flipVertical', []),
   hotkey('canvas', 'fitBboxToLayers', ['shift+n'], { title: 'Fit Frame To Layers' }),
   hotkey('canvas', 'fitBboxToMasks', ['shift+b'], { title: 'Fit Frame To Masks' }),
   // The gallery saves have no default keys; they are assignable through the hotkeys settings.
@@ -240,14 +243,14 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('viewer', 'recallPrompts', ['p'], { ignoreRepeat: true, scope: selectedImageScope }),
   hotkey('viewer', 'remix', ['r'], { ignoreRepeat: true }),
   hotkey('viewer', 'useSize', ['d'], { ignoreRepeat: true, scope: selectedImageScope }),
-  hotkey('viewer', 'toggleMetadata', ['i'], { title: 'Toggle Details' }),
+  hotkey('viewer', 'toggleMetadata', ['i'], { scope: selectedImageScope, title: 'Toggle Details' }),
   // Preview registers these while it shows an item; the arrows step saved items outside comparison.
   hotkey('viewer', 'toggleFilmstrip', ['t']),
   hotkey('viewer', 'previousItem', ['arrowleft']),
   hotkey('viewer', 'nextItem', ['arrowright']),
   hotkey('viewer', 'zoomToActual', ['1'], { title: 'Zoom to Actual Size' }),
   hotkey('viewer', 'zoomToFit', ['f'], { title: 'Zoom to Fit' }),
-  hotkey('gallery', 'selectAllOnPage', ['mod+a']),
+  hotkey('gallery', 'selectAllOnPage', ['mod+a'], { title: 'Select All' }),
   // No default key: Esc in the Gallery is left to Preview interactions, and the Preview label's clear button deselects.
   hotkey('gallery', 'clearSelection', []),
   hotkey('gallery', 'galleryNavUp', ['up']),

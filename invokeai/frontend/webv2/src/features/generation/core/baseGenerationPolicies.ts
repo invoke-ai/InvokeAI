@@ -3,23 +3,26 @@ import type {
   GenerationModelTaxonomyType as ModelTaxonomyType,
   PromptHistoryItem,
 } from '@features/generation/core/contracts';
-import type { BaseGenerationConfig, GuidanceLabel } from '@features/generation/core/generationConfig';
+import type {
+  BaseGenerationConfig,
+  GuidanceLabel,
+  NegativePromptUsage,
+} from '@features/generation/core/generationConfig';
 
-import {
-  getArchitectureFeatures,
-  getArchitectureGenerationConfig,
-  hasArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities';
+import { getArchitectureGenerationConfig } from '@features/generation/core/architectureGenerationConfig';
 import {
   isSupportedGenerateBase,
   SUPPORTED_GENERATE_BASES,
   type SupportedGenerateBase,
 } from '@features/generation/core/supportedBases';
+import { getArchitectureFeatures, hasArchitectureCapabilities, isFluxFillModel } from '@features/models/architectures';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { SEED_MAX } from '@platform/core/seed';
 
 import type {
   ExpandPromptSuggestion,
+  ComponentModelConfig,
+  ComponentSlotSettings,
   ExternalGenerationMode,
   GenerateLora,
   GenerateModelConfig,
@@ -54,21 +57,41 @@ import {
   isQwen3Vl8bEncoder,
   isQwen3Vl8bVisionTower,
   isIdeogram4UnconditionalBranch,
+  bundlesMiniMaxH3ImageEncoder,
+  isComponentsOnlyMain,
+  isMiniMaxH3ImageEncoder,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
+  doesWanSourceSupplyVae,
+  hasWanLowNoiseSlot,
+  isFlux1MainUnsupportedByLoader,
   isSelfContainedSDNQFlux1Pipeline,
   isVaeAcceptedByBase,
+  isWanLowNoiseExpertFor,
   isVaeCompatibleWithGenerateModel,
   isZImageQwen3Encoder,
+  servesAsType,
   type GenerateComponentFilter,
 } from './componentCompatibility';
-import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
+import {
+  DEFAULT_COMPONENT_SLOTS,
+  type DefaultComponentSlot,
+  GENERATE_COMPONENT_VALUE_KEYS,
+  type GenerateComponentValueKey,
+  getComponentSlot,
+  getDefaultComponentSlot,
+} from './componentSlots';
+import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
 import {
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
   getExternalResolutionPresets,
+  isMiniMaxImageModel,
   isSeedreamBatchModel,
+  MINIMAX_H3_IMAGE_MAX_ASPECT,
+  MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES,
+  MINIMAX_H3_IMAGE_MIN_PIXELS,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
   SEEDREAM_BATCH_MAX_TOTAL_IMAGES,
@@ -94,6 +117,7 @@ import {
 } from './sdxlRefiner';
 import {
   clampDimension,
+  fitDimensions,
   DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
   DEFAULT_HIDIFFUSION_T1_RATIO,
   DEFAULT_HIDIFFUSION_T2_RATIO,
@@ -121,6 +145,9 @@ import {
   isGenerateSettings,
   isLoraCompatibleWithModel,
   isSameInstalledModel,
+  isMainModelConfig,
+  isModelIdentifierConfig,
+  isVaeModelConfig,
   isValidKrea2RebalanceWeights,
   isValidMossImageSkipLayers,
   KREA2_REBALANCE_WEIGHT_COUNT,
@@ -214,7 +241,7 @@ export const isKnownScheduler = (value: string): boolean => KNOWN_SCHEDULERS.has
 export { isSupportedGenerateBase, SUPPORTED_GENERATE_BASES, type SupportedGenerateBase };
 
 const FALLBACK_GENERATION_CONFIG: BaseGenerationConfig = {
-  dimensions: { grid: 8, optimalSide: 1024 },
+  dimensions: { grid: 8, max: DEFAULT_MAX_DIMENSION, optimalSide: 1024 },
   defaults: { steps: 30, cfgScale: 7, scheduler: 'euler_a' },
   schedulerSet: 'standard',
   schedulerAppliesToGraph: false,
@@ -243,6 +270,12 @@ const EXTERNAL_DIMENSION_GRID = 1;
 export const getDimensionGrid = (base: string, variant?: unknown): number | null =>
   base === 'external' ? EXTERNAL_DIMENSION_GRID : (getArchitectureFeatures(base, variant)?.dimension_grid ?? null);
 
+/** Variant-aware largest side the architecture's denoise node accepts; the default cap where none is served. */
+export const getDimensionMax = (base: string, variant?: unknown): number =>
+  base === 'external'
+    ? DEFAULT_MAX_DIMENSION
+    : (getArchitectureFeatures(base, variant)?.max_dimension ?? DEFAULT_MAX_DIMENSION);
+
 /** A served architecture row does not imply frontend graph support. */
 export const isArchitectureDescribed = (model: Pick<GenerateModelConfig, 'base' | 'type'>): boolean =>
   model.type === 'external_image_generator' || getArchitectureFeatures(model.base) !== undefined;
@@ -269,7 +302,7 @@ export const getGenerationDimensions = (
   return {
     grid,
     min: MIN_DIMENSION,
-    max: MAX_DIMENSION,
+    max: config.dimensions.max,
     optimal: optimalSide,
   };
 };
@@ -349,6 +382,10 @@ export const coerceSchedulerForGraph = (
       return KNOWN_SCHEDULERS.has(scheduler) ? scheduler : config.defaults.scheduler;
   }
 };
+
+/** Whether a local model's denoise reads a negative prompt: always, only above CFG 1, or never. */
+export const getNegativePromptUsage = (model: GenerateModelConfig | undefined): NegativePromptUsage =>
+  getBaseGenerationConfig(model).negativePrompt.usage;
 
 export const getPromptPolicy = (
   model: GenerateModelConfig | undefined,
@@ -468,6 +505,8 @@ export const getGenerationUiPolicy = (model: GenerateModelConfig | undefined) =>
     guidanceMin: config.guidance.min,
     guidanceMax: config.guidance.max,
     schedulerVisible: config.schedulerAppliesToGraph,
+    // MiniMax-H3-Image runs a fixed six-step schedule with guidance distilled in: no steps or guidance to set.
+    samplingFixed: model?.type === 'main' && model.base === 'minimax-h3-image',
     clipSkipMax: config.ui.clipSkipMax ?? null,
     cfgRescaleVisible: config.ui.cfgRescale,
     colorCompensationVisible: config.ui.colorCompensation,
@@ -491,9 +530,33 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
   (model.type === 'main' && isSupportedGenerateBase(model.base)) ||
   (model.type === 'external_image_generator' && model.base === 'external');
 
-/** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
+/** Wan I2V-A14B denoises only from a reference frame, which Generate has no input for. */
+const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
+
+/**
+ * Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. A
+ * components-only MiniMax-H3-Image folder has no transformer, so it serves as a component source alone.
+ */
 export const isGenerateModelSelectable = <T extends ModelConfig>(model: T): model is T & GenerateModelConfig =>
-  isSupportedGenerateModel(model) && !isIdeogram4UnconditionalBranch(model);
+  isSupportedGenerateModel(model) &&
+  !isIdeogram4UnconditionalBranch(model) &&
+  !(model.base === 'minimax-h3-image' && isComponentsOnlyMain(model));
+
+/**
+ * The model a fresh project starts on, or the Generate form falls back to when none is chosen: the first one Generate
+ * can select as a main model (so no standalone Ideogram 4 branch) whose files are present, preferring one that can run
+ * without a reference frame, else the first. Where a model is stored or chosen, that one stays: an I2V model stays
+ * selectable and is blocked with a readiness issue, so a saved selection is never swapped silently.
+ */
+export const pickFallbackGenerateModel = <T extends ModelConfig>(
+  models: readonly T[]
+): (T & GenerateModelConfig) | undefined => {
+  const selectable = models.filter(isGenerateModelSelectable);
+
+  const present = selectable.filter((model) => !model.is_missing);
+
+  return present.find((model) => !needsReferenceFrame(model)) ?? present[0] ?? selectable[0];
+};
 
 export const getPromptHistoryRecallPatch = ({
   item,
@@ -526,6 +589,7 @@ export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
   alibabacloud: 'alibabacloud_image_generation',
   atlascloud: 'atlascloud_image_generation',
   gemini: 'gemini_image_generation',
+  minimax: 'minimax_image_generation',
   openai: 'openai_image_generation',
   seedream: 'seedream_image_generation',
 };
@@ -533,12 +597,20 @@ export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
 export const getExternalProviderNodeType = (providerId: unknown): string | null =>
   typeof providerId === 'string' ? (EXTERNAL_PROVIDER_NODE_TYPES[providerId] ?? null) : null;
 
+const EMPTY_COMPONENT_SLOTS = Object.fromEntries(
+  GENERATE_COMPONENT_VALUE_KEYS.map((setting) => [setting, null])
+) as ComponentSlotSettings;
+
 export const getDefaultGenerateSettings = (model?: GenerateModelConfig): GenerateSettings => {
   const defaults = getGenerationDefaults(model);
   const dimensions = getGenerationDimensions(model);
   const defaultSettings = model?.default_settings as GenerateDefaultSettings;
-  const width = clampDimension(getNumber(defaultSettings?.width, dimensions.optimal), dimensions.grid);
-  const height = clampDimension(getNumber(defaultSettings?.height, dimensions.optimal), dimensions.grid);
+  const width = clampDimension(getNumber(defaultSettings?.width, dimensions.optimal), dimensions.grid, dimensions.max);
+  const height = clampDimension(
+    getNumber(defaultSettings?.height, dimensions.optimal),
+    dimensions.grid,
+    dimensions.max
+  );
 
   return {
     aspectRatioId: deriveAspectRatioId(width, height),
@@ -555,13 +627,9 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     hiDiffusionT1Ratio: DEFAULT_HIDIFFUSION_T1_RATIO,
     hiDiffusionT2Ratio: DEFAULT_HIDIFFUSION_T2_RATIO,
     ...DEFAULT_DYNAMIC_PROMPTS_SETTINGS,
-    clipEmbedModel: null,
-    clipGEmbedModel: null,
-    clipLEmbedModel: null,
-    componentSourceModel: null,
+    ...EMPTY_COMPONENT_SLOTS,
     height,
     loras: [],
-    mistralEncoderModel: null,
     modelKey: model?.key ?? '',
     negativePromptEnabled: true,
     negativePrompt: '',
@@ -572,19 +640,9 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     imageToPromptModelKey: null,
     promptTemplate: null,
     promptTemplateViewMode: false,
-    qwen3EncoderModel: null,
-    qwenVLEncoderModel: null,
-    qwen3VLEncoderModel: null,
-    qwen3VLVisionTowerModel: null,
-    qwen35EncoderModel: null,
-    animaInpaintAdapterModel: null,
     animaInpaintAdapterEnabled: true,
     animaInpaintAdapterWeight: DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
     flux3PromptUpsamplerEnabled: false,
-    flux3PromptUpsamplerModel: null,
-    wanT5EncoderModel: null,
-    ideogram4UnconditionalModel: null,
-    wanLowNoiseModel: null,
     wanGuidanceScaleLowNoise: null,
     ideogram4SamplerPreset: DEFAULT_IDEOGRAM4_SAMPLER_PRESET,
     ideogram4Steps: null,
@@ -609,8 +667,6 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],
     pidMode: 'off',
-    pidDecoderModel: null,
-    gemma2EncoderModel: null,
     pidSteps: DEFAULT_PID_STEPS,
     externalImageSize: null,
     openaiQuality: 'auto',
@@ -634,8 +690,6 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     seed: Math.floor(Math.random() * SEED_MAX),
     seedMode: 'random',
     steps: defaults.steps,
-    t5EncoderModel: null,
-    vae: null,
     vaePrecision: defaults.vaePrecision,
     width,
   };
@@ -691,6 +745,13 @@ export const resolveModelDefaultVae = (
     return { kind: 'none' };
   }
 
+  // A graph that loads no VAE pick (a self-contained pipeline's own decodes) takes no default either.
+  const vaeSlot = getComponentSectionPolicy(model, settings).slots.find((slotPolicy) => slotPolicy.key === 'vae');
+
+  if (vaeSlot?.neverLoaded?.(getComponentPolicyContext(model, settings))) {
+    return { kind: 'none' };
+  }
+
   const hasBundledVae = !isVaeComponentRequired(model, settings);
 
   if (key === '' || key === 'default') {
@@ -698,7 +759,7 @@ export const resolveModelDefaultVae = (
   }
 
   const vae = vaeModels.find(
-    (candidate) => candidate.key === key && isVaeCompatibleWithGenerateModel(model, candidate)
+    (candidate) => candidate.key === key && !candidate.is_missing && isVaeCompatibleWithGenerateModel(model, candidate)
   );
 
   return vae ? { kind: 'apply', vae } : { kind: 'missing', hasBundledVae };
@@ -712,27 +773,6 @@ export const getRecallDefaultVae = (defaultVae: ModelDefaultVae): VaeModelConfig
       ? null
       : undefined;
 
-export type GenerateComponentValueKey =
-  | 't5EncoderModel'
-  | 'clipEmbedModel'
-  | 'clipLEmbedModel'
-  | 'clipGEmbedModel'
-  | 'mistralEncoderModel'
-  | 'qwen3EncoderModel'
-  | 'qwenVLEncoderModel'
-  | 'qwen3VLEncoderModel'
-  | 'qwen3VLVisionTowerModel'
-  | 'qwen35EncoderModel'
-  | 'animaInpaintAdapterModel'
-  | 'flux3PromptUpsamplerModel'
-  | 'wanT5EncoderModel'
-  | 'wanLowNoiseModel'
-  | 'ideogram4UnconditionalModel'
-  | 'componentSourceModel'
-  | 'pidDecoderModel'
-  | 'gemma2EncoderModel'
-  | 'vae';
-
 export type ComponentPolicySettings = Pick<
   GenerateSettings,
   | 'animaInpaintAdapterEnabled'
@@ -745,7 +785,7 @@ export type ComponentPolicySettings = Pick<
 export interface ComponentPolicyContext {
   model: GenerateModelConfig;
   settings: ComponentPolicySettings;
-  selectedComponents: Pick<GenerateSettings, GenerateComponentValueKey>;
+  selectedComponents: ComponentSlotSettings;
 }
 
 export interface ComponentSlotPolicy {
@@ -761,6 +801,11 @@ export interface ComponentSlotPolicy {
   required?: (ctx: ComponentPolicyContext) => boolean;
   /** False while the slot's switch is off: nothing loads a kept selection, so an uninstalled one does not block. */
   inUse?: (ctx: ComponentPolicyContext) => boolean;
+  /**
+   * The model's graph loads no pick for the slot whatever the switches (a self-contained pipeline takes its bundled
+   * components), so a default stored for it would do nothing and the Model Manager does not offer it.
+   */
+  neverLoaded?: (ctx: ComponentPolicyContext) => boolean;
   missingMessage?: string;
   /** Reported even when optional, so a saved unusable selection blocks Invoke by name instead of silently dropping. */
   incompatibleMessage?: string;
@@ -835,6 +880,7 @@ const componentSourceSlot = (
     modelTypes: TYPE_MAIN,
     valueKind: 'main',
     helpText,
+    placeholder: 'None',
     filter,
   });
 
@@ -942,6 +988,7 @@ const pidDecoderSlot = (): ComponentSlotPolicy =>
     modelTypes: TYPE_PID_DECODER,
     valueKind: 'component',
     helpText: 'Required while PiD is on. Must match the main model’s base.',
+    placeholder: 'None',
     filter: (candidate, ctx) =>
       candidate.type === 'pid_decoder' && candidate.base === getPidDecoderBaseForMainBase(ctx.model.base),
     required: isPidOn,
@@ -956,6 +1003,7 @@ const gemma2EncoderSlot = (): ComponentSlotPolicy =>
     modelTypes: TYPE_GEMMA2,
     valueKind: 'component',
     helpText: 'Required while PiD is on. Shared by every PiD decoder.',
+    placeholder: 'None',
     filter: (candidate) => candidate.type === 'gemma2_encoder',
     required: isPidOn,
     inUse: isPidOn,
@@ -982,7 +1030,12 @@ const wanLowNoiseSlot = (helpText: string): ComponentSlotPolicy =>
     modelTypes: TYPE_MAIN,
     valueKind: 'main',
     helpText,
-    filter: (candidate) => candidate.type === 'main' && candidate.base === 'wan',
+    placeholder: 'None',
+    // The loader pairs a single-file A14B model with a different single-file expert of its variant.
+    filter: (candidate, ctx) =>
+      ctx.model.type !== 'external_image_generator' && isWanLowNoiseExpertFor(ctx.model)(candidate),
+    incompatibleMessage:
+      'The selected low-noise expert is not a different single-file model of this variant. Select one or clear it.',
   });
 
 const ideogram4UnconditionalSlot = (helpText: string): ComponentSlotPolicy =>
@@ -1003,8 +1056,8 @@ const qwen3EncoderSlot = (helpText: string, filter?: GenerateComponentFilter): C
     valueKind: 'component',
     helpText,
     filter: filter
-      ? (candidate) => candidate.type === 'qwen3_encoder' && filter(candidate)
-      : (candidate) => candidate.type === 'qwen3_encoder',
+      ? (candidate) => servesAsType(candidate, 'qwen3_encoder') && filter(candidate)
+      : (candidate) => servesAsType(candidate, 'qwen3_encoder'),
   });
 
 const mistralEncoderSlot = (
@@ -1044,6 +1097,7 @@ const hasCompatibleComponentSource = (ctx: ComponentPolicyContext): boolean =>
 
 type ComponentSourceCandidate = {
   base: string;
+  is_missing?: boolean;
   key: string;
   name: string;
   type: string;
@@ -1069,10 +1123,21 @@ const hasFlux2EncoderSource = (ctx: ComponentPolicyContext): boolean =>
       ctx.settings.componentSourceModel && isFlux2EncoderSourceForModel(ctx.model)(ctx.settings.componentSourceModel)
     ));
 
+/** The standalone encoder the FLUX.2 builder sends: a pick its loader would reject (a wrong-size Qwen3) counts as none. */
+export const getFlux2StandaloneEncoder = (
+  model: MainModelConfig,
+  settings: Pick<GenerateSettings, 'mistralEncoderModel' | 'qwen3EncoderModel'>
+): NonNullable<GenerateSettings['mistralEncoderModel' | 'qwen3EncoderModel']> | null => {
+  const encoder = model.variant === 'dev' ? settings.mistralEncoderModel : settings.qwen3EncoderModel;
+  const accepts = model.variant === 'dev' ? isFlux2MistralEncoder : isFlux2Qwen3EncoderForModel(model);
+
+  return encoder && accepts(encoder) ? encoder : null;
+};
+
 /** The saved component source the FLUX.2 loader can use: its VAE always, its encoder unless a standalone one is set. */
 export const getFlux2ComponentSource = (
   model: MainModelConfig,
-  settings: GenerateSettings
+  settings: Pick<GenerateSettings, 'componentSourceModel' | 'mistralEncoderModel' | 'qwen3EncoderModel'>
 ): MainModelConfig | undefined => {
   const source = settings.componentSourceModel;
 
@@ -1080,32 +1145,187 @@ export const getFlux2ComponentSource = (
     return undefined;
   }
 
-  const hasStandaloneEncoder = model.variant === 'dev' ? settings.mistralEncoderModel : settings.qwen3EncoderModel;
-
-  if (hasStandaloneEncoder) {
+  if (getFlux2StandaloneEncoder(model, settings)) {
     return source;
   }
 
   return isFlux2EncoderSourceForModel(model)(source) ? source : undefined;
 };
 
+/** Slots a bundled main fills while they are empty, by base. FLUX.2 and the sourced bases have their own rules below. */
+const BUNDLED_MAIN_SLOTS: Partial<Record<string, readonly GenerateComponentValueKey[]>> = {
+  'ernie-image': ['mistralEncoderModel', 'vae'],
+  flux: ['t5EncoderModel', 'clipEmbedModel', 'vae'],
+  flux3: ['qwen3VLEncoderModel', 'vae'],
+  'ideogram-4': ['ideogram4UnconditionalModel', 'qwen3VLEncoderModel', 'vae'],
+  'krea-2': ['qwen3VLEncoderModel', 'vae'],
+  'moss-image': ['qwen35EncoderModel', 'vae'],
+  'qwen-image-2-1': ['qwen3VLEncoderModel', 'vae'],
+};
+
+/** Slots a compatible Diffusers component source can fill while they are empty; which wins is `SOURCE_FIRST_BASES`. */
+const SOURCED_SLOTS: Partial<Record<string, readonly GenerateComponentValueKey[]>> = {
+  'qwen-image': ['qwenVLEncoderModel', 'vae'],
+  wan: ['wanT5EncoderModel', 'vae'],
+  'z-image': ['qwen3EncoderModel', 'vae'],
+};
+
+/**
+ * Where the loader looks first, after a standalone model, per base (invokeai/app/invocations):
+ * - Z-Image (`z_image_model_loader.py`): the component source, then the main when it is a self-contained pipeline.
+ * - Qwen-Image (`qwen_image/qwen_image_model_loader.py`), Wan (`wan/wan_model_loader.py`) and both FLUX.2 loaders
+ *   (`flux2/flux2_dev_model_loader.py`, `flux2/flux2_klein_model_loader.py`): the main when it bundles its components,
+ *   the component source only otherwise.
+ */
+const SOURCE_FIRST_BASES: ReadonlySet<string> = new Set(['z-image']);
+
+/** The slots a component source can fill for a `base` model while they are empty. */
+export const getSourceSuppliableSlots = (base: string): readonly GenerateComponentValueKey[] =>
+  SOURCED_SLOTS[base] ?? [];
+
+/** SD 3's loader takes any component left out from the main model itself, when that is a Diffusers pipeline. */
+const SD3_MAIN_SLOTS: readonly GenerateComponentValueKey[] = [
+  'clipGEmbedModel',
+  'clipLEmbedModel',
+  't5EncoderModel',
+  'vae',
+];
+
+/** The loader's order for the encoder: the main's own, then the component source's. */
+const getMiniMaxH3ImageEncoderSupplier = (
+  model: MainModelConfig,
+  source: MainModelConfig | null | undefined
+): MainModelConfig | null => {
+  if (bundlesMiniMaxH3ImageEncoder(model)) {
+    return model;
+  }
+
+  const compatibleSource = getCompatibleDiffusersComponentSource(model, source);
+
+  return compatibleSource && bundlesMiniMaxH3ImageEncoder(compatibleSource) ? compatibleSource : null;
+};
+
+/**
+ * The model the loader takes component `key` from while its slot is empty, or null where that is not one model for
+ * certain (a slot that means "none", a PiD component, a component the family cannot do without). It repeats no
+ * compatibility rule: each case asks the predicate the graph builder uses to pick its source. Which of main and source wins follows the Python
+ * loader per base (`SOURCE_FIRST_BASES`, FLUX.2: the bundled main first).
+ */
+export const getEmptyComponentSupplier = (
+  model: GenerateModelConfig | undefined,
+  components: Partial<Pick<GenerateSettings, 'componentSourceModel' | 'mistralEncoderModel' | 'qwen3EncoderModel'>>,
+  key: GenerateComponentValueKey
+): MainModelConfig | null => {
+  if (!model || model.type === 'external_image_generator') {
+    return null;
+  }
+
+  if (key === 'vae' && getGenerationUiPolicy(model).sdVaeVisible) {
+    return model;
+  }
+
+  if (model.base === 'flux2') {
+    const encoderKey = model.variant === 'dev' ? 'mistralEncoderModel' : 'qwen3EncoderModel';
+
+    if (key !== encoderKey && key !== 'vae') {
+      return null;
+    }
+
+    if (isBundledFlux2Main(model)) {
+      return model;
+    }
+
+    // A selection of this very slot is not empty, so the source is judged without it.
+    return (
+      getFlux2ComponentSource(model, {
+        componentSourceModel: components.componentSourceModel ?? null,
+        mistralEncoderModel: components.mistralEncoderModel ?? null,
+        qwen3EncoderModel: components.qwen3EncoderModel ?? null,
+        ...(key === 'vae' ? {} : { [key]: null }),
+      }) ?? null
+    );
+  }
+
+  if (model.base === 'minimax-h3-image') {
+    return key === 'qwen3VLEncoderModel'
+      ? getMiniMaxH3ImageEncoderSupplier(model, components.componentSourceModel)
+      : null;
+  }
+
+  if (model.base === 'sd-3') {
+    return SD3_MAIN_SLOTS.includes(key) && isBundledMainForBase(model.base)(model) ? model : null;
+  }
+
+  if (SOURCED_SLOTS[model.base]?.includes(key)) {
+    const compatibleSource = getCompatibleDiffusersComponentSource(model, components.componentSourceModel);
+    // The Wan loader rejects a source whose VAE is not the width the main decodes with (`doesWanSourceSupplyVae`), so
+    // such a source can still supply the encoder but never the VAE.
+    const source =
+      compatibleSource && key === 'vae' && model.base === 'wan' && !doesWanSourceSupplyVae(model, compatibleSource)
+        ? null
+        : compatibleSource;
+    const main = isBundledMainForBase(model.base)(model) ? model : null;
+
+    return SOURCE_FIRST_BASES.has(model.base) ? (source ?? main) : (main ?? source ?? null);
+  }
+
+  if (BUNDLED_MAIN_SLOTS[model.base]?.includes(key)) {
+    // A Diffusers FLUX.1 install still needs its encoders and VAE: only the self-contained SDNQ pipeline holds them.
+    const bundles =
+      model.base === 'flux' ? isSelfContainedSDNQFlux1Pipeline(model) : isBundledMainForBase(model.base)(model);
+
+    return bundles ? model : null;
+  }
+
+  return null;
+};
+
+/**
+ * The slots a record left out because the loader filled them itself while they were empty: from the main, or from the
+ * recorded `source` (null when the record names none), in the loader's order (`getEmptyComponentSupplier`). A graph
+ * run's record names a slot's standalone pick whenever the graph loaded one, so these are what an absent key means;
+ * records written by older UIs never named a standalone SD 3 T5 or CLIP encoder. For a source recall could not
+ * resolve, only the slots the main fills ahead of any source are certain. `components` holds the standalone encoders
+ * that stay after recall, which decide what a FLUX.2 source supplies.
+ */
+export const getComponentSlotsSuppliedByRecord = (
+  model: GenerateModelConfig,
+  source: MainModelConfig | null | 'unresolved',
+  components: Partial<Pick<GenerateSettings, 'mistralEncoderModel' | 'qwen3EncoderModel'>>
+): GenerateComponentValueKey[] =>
+  GENERATE_COMPONENT_VALUE_KEYS.filter((key) =>
+    source === 'unresolved'
+      ? !SOURCE_FIRST_BASES.has(model.base) &&
+        getEmptyComponentSupplier(model, { ...components, componentSourceModel: null }, key)?.key === model.key
+      : getEmptyComponentSupplier(model, { ...components, componentSourceModel: source }, key) !== null
+  );
+
 export const getAutoFlux2ComponentSourceModel = (
   model: GenerateModelConfig | undefined,
-  settings: Pick<GenerateSettings, 'mistralEncoderModel' | 'qwen3EncoderModel' | 'vae'>,
+  settings: Pick<GenerateSettings, 'mistralEncoderModel' | 'qwen3EncoderModel' | 'vae'> &
+    Partial<Pick<GenerateSettings, 'componentSourceModel'>>,
   models: readonly ComponentSourceCandidate[]
 ): MainModelConfig | null | undefined => {
   if (!model || model.type === 'external_image_generator' || model.base !== 'flux2') {
     return undefined;
   }
 
-  const encoderModel = model.variant === 'dev' ? settings.mistralEncoderModel : settings.qwen3EncoderModel;
+  const encoderModel = getFlux2StandaloneEncoder(model, settings);
 
   if (isBundledFlux2Main(model) || (encoderModel && settings.vae)) {
     return null;
   }
 
-  const pipelines = models.filter(isFlux2SourceFor(model));
+  // A registered pipeline whose files are gone is listed but cannot be loaded.
+  const pipelines = models.filter((candidate) => !candidate.is_missing).filter(isFlux2SourceFor(model));
   const encoderSource = pipelines.find(isFlux2EncoderSourceForModel(model));
+  // A stored source stays while it is installed and still supplies what the model lacks: the encoder where no
+  // standalone one is set, otherwise the VAE any FLUX.2 pipeline gives.
+  const stored = pipelines.find(({ key }) => key === settings.componentSourceModel?.key);
+
+  if (stored && (encoderModel || isFlux2EncoderSourceForModel(model)(stored))) {
+    return stored;
+  }
 
   if (!encoderModel && settings.vae) {
     return encoderSource ?? null;
@@ -1119,6 +1339,15 @@ export const getAutoFlux2ComponentSourceModel = (
 const isBundledOrDiffusersSourceSatisfied = (ctx: ComponentPolicyContext): boolean =>
   ctx.model.type !== 'external_image_generator' &&
   (isBundledMainForBase(ctx.model.base)(ctx.model) || hasCompatibleComponentSource(ctx));
+
+/** A Diffusers pipeline loads its own components, so the loader reads no component source or second transformer. */
+const isDiffusersPipeline = (ctx: ComponentPolicyContext): boolean => ctx.model.format === 'diffusers';
+
+/** Whether a Diffusers component source of a single-file Wan model supplies the VAE: the loader needs its width to fit. */
+const hasWanSourceVae = (ctx: ComponentPolicyContext): boolean =>
+  ctx.model.type !== 'external_image_generator' &&
+  hasCompatibleComponentSource(ctx) &&
+  doesWanSourceSupplyVae(ctx.model, ctx.settings.componentSourceModel!);
 
 /** Shared by the picker, invocation readiness and graph preflight so their requirements cannot drift. */
 export const getComponentSlotIssue = (slotPolicy: ComponentSlotPolicy, ctx: ComponentPolicyContext): string | null => {
@@ -1135,6 +1364,10 @@ export const getComponentSlotIssue = (slotPolicy: ComponentSlotPolicy, ctx: Comp
 
   return isValid ? null : (slotPolicy.missingMessage ?? `Generate needs a ${slotPolicy.label} for this model.`);
 };
+
+/** A self-contained SDNQ FLUX.1 pipeline always loads its own encoders and VAE (`buildFluxGraph` sends none). */
+const hasBundledFlux1Components = (ctx: ComponentPolicyContext): boolean =>
+  ctx.model.type !== 'external_image_generator' && isSelfContainedSDNQFlux1Pipeline(ctx.model);
 
 const createPolicy = (defaultOpen: boolean, slots: readonly ComponentSlotPolicy[]): ComponentSectionPolicy => ({
   defaultOpen,
@@ -1160,24 +1393,23 @@ const getBaseComponentSectionPolicy = (
         ...createPolicy(!isSelfContainedSDNQFlux1Pipeline(model), [
           {
             ...t5EncoderSlot('Required for FLUX.1 models.'),
-            required: (ctx) => !isSelfContainedSDNQFlux1Pipeline(ctx.model),
+            neverLoaded: hasBundledFlux1Components,
+            required: (ctx) => !hasBundledFlux1Components(ctx),
             missingMessage: 'Generate needs a T5 Encoder for FLUX models.',
           },
           {
             ...clipEmbedSlot('Required for FLUX.1 models.'),
-            required: (ctx) => !isSelfContainedSDNQFlux1Pipeline(ctx.model),
+            neverLoaded: hasBundledFlux1Components,
+            required: (ctx) => !hasBundledFlux1Components(ctx),
             missingMessage: 'Generate needs a CLIP Embed model for FLUX models.',
           },
           {
             ...vaeSlot('Required for FLUX.1 models.', isAcceptedVae),
-            required: (ctx) => !isSelfContainedSDNQFlux1Pipeline(ctx.model),
+            neverLoaded: hasBundledFlux1Components,
+            required: (ctx) => !hasBundledFlux1Components(ctx),
             missingMessage: 'Generate needs a VAE for FLUX models.',
           },
         ]),
-        rules: (ctx) =>
-          ctx.model.type !== 'external_image_generator' && ctx.model.variant === 'dev_fill'
-            ? ['FLUX Fill models do not support text-to-image generation.']
-            : [],
       };
     case 'flux2': {
       const isDev = model.variant === 'dev';
@@ -1276,10 +1508,13 @@ const getBaseComponentSectionPolicy = (
     }
     case 'qwen-image':
       return createPolicy(model.format !== 'diffusers', [
-        componentSourceSlot(
-          (candidate) => isDiffusersMainForBase('qwen-image')(candidate),
-          'For non-Diffusers Qwen Image models, select this or provide separate VAE and Qwen VL models.'
-        ),
+        {
+          ...componentSourceSlot(
+            (candidate) => isDiffusersMainForBase('qwen-image')(candidate),
+            'For non-Diffusers Qwen Image models, select this or provide separate VAE and Qwen VL models.'
+          ),
+          neverLoaded: isDiffusersPipeline,
+        },
         {
           ...qwenVlEncoderSlot('Optional override, or required with a non-Diffusers model and no component source.'),
           required: (ctx) => !isBundledOrDiffusersSourceSatisfied(ctx),
@@ -1406,6 +1641,7 @@ const getBaseComponentSectionPolicy = (
             'ERNIE-Image conditions on Ministral 3B, a different architecture from the Mistral Small 3 encoder FLUX.2 uses. Required for non-Diffusers ERNIE-Image models.',
             isErnieImageMistralEncoder
           ),
+          neverLoaded: isDiffusersPipeline,
           required: (ctx) => ctx.model.format !== 'diffusers',
           missingMessage: 'Generate needs a Ministral 3B encoder for non-Diffusers ERNIE-Image models.',
         },
@@ -1414,6 +1650,7 @@ const getBaseComponentSectionPolicy = (
             'ERNIE-Image decodes with the FLUX.2 32-channel VAE, which is the base it installs under. Required for non-Diffusers ERNIE-Image models.',
             isAcceptedVae
           ),
+          neverLoaded: isDiffusersPipeline,
           required: (ctx) => ctx.model.format !== 'diffusers',
           missingMessage: 'Generate needs a VAE for non-Diffusers ERNIE-Image models.',
         },
@@ -1439,6 +1676,34 @@ const getBaseComponentSectionPolicy = (
           missingMessage: 'Generate needs a VAE for non-Diffusers MOSS-Image models.',
         },
       ]);
+    case 'minimax-h3-image': {
+      const isDiffusers = model.format === 'diffusers';
+
+      return createPolicy(!isDiffusers || !bundlesMiniMaxH3ImageEncoder(model), [
+        {
+          ...componentSourceSlot(
+            (candidate) => isDiffusersMainForBase('minimax-h3-image')(candidate),
+            'A Diffusers MiniMax-H3-Image install (the Components starter is enough) that supplies the VAE, tokenizer ' +
+              'and processor of a single-file model, and the encoder when the model and the Qwen3-VL Encoder below ' +
+              'provide none. Required for single-file MiniMax-H3-Image models.'
+          ),
+          required: (ctx) => ctx.model.format !== 'diffusers',
+          missingMessage: 'Generate needs a component source for single-file MiniMax-H3-Image models.',
+        },
+        {
+          ...qwen3VlEncoderSlot(
+            'The 32B Qwen3-VL encoder, installed with the MiniMax H3 base ("MiniMax H3 Text Encoder" starter). ' +
+              'Optional when the model or the component source bundles one.',
+            isMiniMaxH3ImageEncoder
+          ),
+          required: (ctx) =>
+            ctx.model.type !== 'external_image_generator' &&
+            getMiniMaxH3ImageEncoderSupplier(ctx.model as MainModelConfig, ctx.settings.componentSourceModel) === null,
+          missingMessage:
+            'Generate needs a Qwen3-VL Encoder for this MiniMax-H3-Image model: install the MiniMax H3 text encoder, or select a component source that bundles one.',
+        },
+      ]);
+    }
     case 'ideogram-4':
       return createPolicy(model.format !== 'diffusers', [
         {
@@ -1446,6 +1711,7 @@ const getBaseComponentSectionPolicy = (
             'The second transformer branch. Required for single-file Ideogram 4 models, which hold ' +
               'only the conditional branch.'
           ),
+          neverLoaded: isDiffusersPipeline,
           required: (ctx) => ctx.model.format !== 'diffusers',
           missingMessage: 'Generate needs the unconditional transformer for single-file Ideogram 4 models.',
         },
@@ -1470,21 +1736,29 @@ const getBaseComponentSectionPolicy = (
       ]);
     case 'wan':
       return createPolicy(model.format !== 'diffusers', [
-        componentSourceSlot(
-          (candidate) => isDiffusersMainForBase('wan')(candidate),
-          'Select a Diffusers Wan model to provide VAE and text-encoder components.'
-        ),
         {
-          ...vaeSlot('Required unless a Diffusers component source is available.', isAcceptedVae),
-          required: (ctx) => !isBundledOrDiffusersSourceSatisfied(ctx),
-          missingMessage: 'Generate needs a VAE for Wan models.',
+          ...componentSourceSlot(
+            (candidate) => isDiffusersMainForBase('wan')(candidate),
+            'Select a Diffusers Wan model to provide VAE and text-encoder components. Its VAE is used only when it ' +
+              'is a TI2V-5B pipeline for a TI2V-5B model, or an A14B one for an A14B model.'
+          ),
+          neverLoaded: isDiffusersPipeline,
+        },
+        {
+          ...vaeSlot('Required unless a matching Diffusers component source is available.', isAcceptedVae),
+          required: (ctx) => !(isBundledMainForBase('wan')(ctx.model) || hasWanSourceVae(ctx)),
+          missingMessage:
+            'Generate needs a VAE for Wan models: a component source supplies one only when it is the same variant family.',
         },
         {
           ...wanT5EncoderSlot('Required unless a Diffusers component source is available.'),
           required: (ctx) => !isBundledOrDiffusersSourceSatisfied(ctx),
           missingMessage: 'Generate needs a Wan T5 Encoder for Wan models.',
         },
-        wanLowNoiseSlot('Optional second A14B expert. Without it the high-noise expert runs the whole schedule.'),
+        // Only a single-file A14B model reads it; the loader ignores it for the others, so it is not offered there.
+        ...(hasWanLowNoiseSlot(model)
+          ? [wanLowNoiseSlot('Optional second A14B expert. Without it the high-noise expert runs the whole schedule.')]
+          : []),
       ]);
     case 'anima':
       return createPolicy(true, [
@@ -1538,57 +1812,16 @@ export const getComponentSectionPolicy = (
 
 export const getComponentPolicyContext = (
   model: GenerateModelConfig,
-  settings: GenerateSettings
-): ComponentPolicyContext => ({
-  model,
-  settings,
-  selectedComponents: {
-    clipEmbedModel: settings.clipEmbedModel,
-    clipGEmbedModel: settings.clipGEmbedModel,
-    clipLEmbedModel: settings.clipLEmbedModel,
-    componentSourceModel: settings.componentSourceModel,
-    mistralEncoderModel: settings.mistralEncoderModel,
-    qwen3EncoderModel: settings.qwen3EncoderModel,
-    qwenVLEncoderModel: settings.qwenVLEncoderModel,
-    qwen3VLEncoderModel: settings.qwen3VLEncoderModel,
-    qwen3VLVisionTowerModel: settings.qwen3VLVisionTowerModel,
-    qwen35EncoderModel: settings.qwen35EncoderModel,
-    animaInpaintAdapterModel: settings.animaInpaintAdapterModel,
-    flux3PromptUpsamplerModel: settings.flux3PromptUpsamplerModel,
-    wanT5EncoderModel: settings.wanT5EncoderModel,
-    wanLowNoiseModel: settings.wanLowNoiseModel,
-    ideogram4UnconditionalModel: settings.ideogram4UnconditionalModel,
-    t5EncoderModel: settings.t5EncoderModel,
-    pidDecoderModel: settings.pidDecoderModel,
-    gemma2EncoderModel: settings.gemma2EncoderModel,
-    vae: settings.vae,
-  },
-});
+  settings: ComponentPolicySettings & ComponentSlotSettings
+): ComponentPolicyContext => {
+  const selectedComponents: Record<string, unknown> = {};
 
-/** English names, as `widgets.generate.switchSubjects` words them, for the issue text the locale nests them into. */
-const COMPONENT_SETTING_LABELS: Record<GenerateComponentValueKey, string> = {
-  clipEmbedModel: 'CLIP Embed',
-  clipGEmbedModel: 'CLIP G',
-  clipLEmbedModel: 'CLIP L',
-  mistralEncoderModel: 'Mistral encoder',
-  qwen3EncoderModel: 'Qwen3 encoder',
-  qwenVLEncoderModel: 'Qwen VL encoder',
-  qwen3VLEncoderModel: 'Qwen3-VL encoder',
-  qwen3VLVisionTowerModel: 'Qwen3-VL vision tower',
-  qwen35EncoderModel: 'Qwen3.5 encoder',
-  animaInpaintAdapterModel: 'Inpaint adapter',
-  flux3PromptUpsamplerModel: 'Prompt upsampler',
-  wanT5EncoderModel: 'Wan T5 encoder',
-  wanLowNoiseModel: 'Low-noise expert',
-  ideogram4UnconditionalModel: 'Unconditional transformer',
-  t5EncoderModel: 'T5 encoder',
-  pidDecoderModel: 'PiD decoder',
-  gemma2EncoderModel: 'Gemma-2 encoder',
-  vae: 'VAE',
-  componentSourceModel: 'Component source',
+  for (const setting of GENERATE_COMPONENT_VALUE_KEYS) {
+    selectedComponents[setting] = settings[setting];
+  }
+
+  return { model, selectedComponents: selectedComponents as ComponentSlotSettings, settings };
 };
-
-export const GENERATE_COMPONENT_VALUE_KEYS = Object.keys(COMPONENT_SETTING_LABELS) as GenerateComponentValueKey[];
 
 const isSelectedComponentCompatible = (
   slotPolicy: ComponentSlotPolicy | undefined,
@@ -1626,7 +1859,325 @@ export const isComponentCompatibleWithModel = (
   return isSelectedComponentCompatible(slotPolicy, model, nextSettings, key);
 };
 
-type ReferenceModelCandidate = { base: string; key: string; name: string; type: string };
+export type ModelDefaultComponents = Partial<Pick<GenerateSettings, DefaultComponentSlot['setting']>>;
+
+/**
+ * `settings` with each component pick replaced by the catalog's record of it, where it is installed: a copy saved with
+ * the project keeps the variant or base the pick had when it was made, which the catalog may have reclassified since.
+ */
+const withCatalogRecords = (settings: GenerateSettings, models: readonly ModelConfig[]): GenerateSettings => {
+  const current: Record<string, unknown> = { ...settings };
+
+  for (const setting of GENERATE_COMPONENT_VALUE_KEYS) {
+    const picked = settings[setting];
+    const installed = picked ? models.find((candidate) => candidate.key === picked.key && !candidate.is_missing) : null;
+
+    if (installed) {
+      current[setting] = installed;
+    }
+  }
+
+  return current as unknown as GenerateSettings;
+};
+
+/** Registered and loadable: a model whose files moved is listed (`is_missing`) but a default cannot take it. */
+const isInstalled = (models: readonly ModelConfig[], selected: { key: string }): boolean =>
+  models.some((installed) => installed.key === selected.key && !installed.is_missing);
+
+const isSlotOffered = (model: GenerateModelConfig, settings: GenerateSettings, setting: GenerateComponentValueKey) =>
+  getComponentSectionPolicy(model, settings).slots.some((slotPolicy) => slotPolicy.key === setting);
+
+/** Whether a default for the slot can take effect: the family offers it and the graph loads what it holds. */
+const isSlotLoaded = (model: GenerateModelConfig, settings: GenerateSettings, setting: GenerateComponentValueKey) => {
+  const context = getComponentPolicyContext(model, settings);
+
+  return getComponentSectionPolicy(model, settings).slots.some(
+    (slotPolicy) => slotPolicy.key === setting && !slotPolicy.neverLoaded?.(context)
+  );
+};
+
+/**
+ * The default components the model stores for slots it offers that Apply cannot take: the model is not installed, or
+ * it does not fit the slot (an encoder reclassified to another size). Judged beside the defaults that are taken (a
+ * vision tower is offered once its encoder default is).
+ */
+export const getMissingDefaultComponents = (
+  model: GenerateModelConfig,
+  models: readonly ModelConfig[]
+): DefaultComponentSlot['setting'][] => {
+  const stored = (model.default_settings as { components?: Record<string, string> | null } | null | undefined)
+    ?.components;
+  const defaults = getDefaultGenerateSettings(model);
+  const taken = getModelDefaultComponents(model, defaults, models);
+  const settings = { ...defaults, ...taken };
+  const context = getComponentPolicyContext(model, settings);
+  const loaded = new Set(
+    getComponentSectionPolicy(model, settings)
+      .slots.filter((slotPolicy) => !slotPolicy.neverLoaded?.(context))
+      .map((slotPolicy) => slotPolicy.key)
+  );
+
+  return Object.entries(stored ?? {}).flatMap(([persistenceKey, modelKey]) => {
+    const slot = getDefaultComponentSlot(persistenceKey);
+
+    return slot && loaded.has(slot.setting) && taken[slot.setting]?.key !== modelKey ? [slot.setting] : [];
+  });
+};
+
+/** Whether a generation with `model` loads the VAE it is given, so a default VAE for it can take effect. */
+export const isDefaultVaeLoaded = (model: GenerateModelConfig): boolean => {
+  const settings = getDefaultGenerateSettings(model);
+  const vaeSlot = getComponentSectionPolicy(model, settings).slots.find((slotPolicy) => slotPolicy.key === 'vae');
+
+  return !vaeSlot?.neverLoaded?.(getComponentPolicyContext(model, settings));
+};
+
+/** The selections of `before` whose slot is offered there but not in `after`: they stay hidden and unloaded. */
+export const getClosedComponentSettings = (
+  model: GenerateModelConfig,
+  before: GenerateSettings,
+  after: GenerateSettings
+): GenerateComponentValueKey[] =>
+  GENERATE_COMPONENT_VALUE_KEYS.filter(
+    (setting) => before[setting] && isSlotOffered(model, before, setting) && !isSlotOffered(model, after, setting)
+  );
+
+/**
+ * The model's default components that fill a slot of `settings`: one that is empty, or whose selection is not
+ * installed or does not fit `model`. A selection that fits stays, unless `replace` (a reset to the model's defaults)
+ * takes the default over it. Defaults naming an unknown slot, a model that is not installed or one the slot rejects are
+ * skipped. A slot that depends on another (the vision tower follows a GGUF encoder) is judged beside the defaults
+ * already taken, whatever order they are stored in, and a selection whose slot a taken default closes is cleared
+ * (`null`), so no hidden pick is left to block or leak into a later choice.
+ */
+export const getModelDefaultComponents = (
+  model: GenerateModelConfig,
+  settings: GenerateSettings,
+  models: readonly ModelConfig[],
+  { replace = false }: { replace?: boolean } = {}
+): ModelDefaultComponents => {
+  const stored = (model.default_settings as { components?: Record<string, string> | null } | null | undefined)
+    ?.components;
+  const patch: Partial<Record<DefaultComponentSlot['setting'], ComponentModelConfig>> = {};
+  const fresh = withCatalogRecords(settings, models);
+  let next = fresh;
+  let pending = Object.entries(stored ?? {}).flatMap(([persistenceKey, modelKey]) => {
+    const slot = getDefaultComponentSlot(persistenceKey);
+    const candidate = models.find((installed) => installed.key === modelKey && !installed.is_missing);
+
+    return slot &&
+      candidate &&
+      (slot.holds === 'main' ? isMainModelConfig(candidate) : isModelIdentifierConfig(candidate))
+      ? [{ candidate, setting: slot.setting }]
+      : [];
+  });
+  let progressed = true;
+
+  while (progressed && pending.length > 0) {
+    progressed = false;
+    pending = pending.filter(({ candidate, setting }) => {
+      const picked = next[setting];
+
+      if (
+        !replace &&
+        picked &&
+        isInstalled(models, picked) &&
+        isComponentCompatibleWithModel(model, next, setting, picked as ModelConfig)
+      ) {
+        return false;
+      }
+
+      // Only a slot the family offers (the Model Manager lists the same ones); a dependent slot waits for the one it
+      // hangs on.
+      if (!isSlotLoaded(model, next, setting) || !isComponentCompatibleWithModel(model, next, setting, candidate)) {
+        return true;
+      }
+
+      patch[setting] = candidate;
+      next = { ...next, [setting]: candidate };
+      progressed = true;
+      return false;
+    });
+  }
+
+  // A default taken beside a pick that a later default replaced (a tower before the encoder that closes it) is judged
+  // again in the final settings, so the order they are stored in cannot change the result.
+  for (let settled = false; !settled;) {
+    settled = true;
+
+    for (const setting of Object.keys(patch) as DefaultComponentSlot['setting'][]) {
+      if (
+        !isSlotLoaded(model, next, setting) ||
+        !isComponentCompatibleWithModel(model, next, setting, patch[setting]!)
+      ) {
+        delete patch[setting];
+        next = { ...next, [setting]: fresh[setting] };
+        settled = false;
+      }
+    }
+  }
+
+  const cleared: ModelDefaultComponents = {};
+
+  for (const setting of getClosedComponentSettings(model, fresh, next)) {
+    if (setting !== 'vae' && !(setting in patch)) {
+      cleared[setting as DefaultComponentSlot['setting']] = null;
+    }
+  }
+
+  // A slot that holds a main model only took a main model above.
+  return { ...cleared, ...patch } as ModelDefaultComponents;
+};
+
+/** A component slot Generate offers `model`, as the Model Manager lists it among the model's default components. */
+export interface DefaultComponentSlotPolicy {
+  helpText?: string;
+  filter: (candidate: ModelConfig) => boolean;
+  label: string;
+  modelTypes: readonly ModelTaxonomyType[];
+  persistenceKey: string;
+}
+
+/**
+ * The slots Generate offers a model for its family, given the default components it stores: resolved like a model
+ * switch resolves them, so a slot that depends on another opens once that one is set. The VAE has its own default.
+ */
+export const getDefaultComponentSlotPolicies = (
+  model: GenerateModelConfig,
+  models: readonly ModelConfig[]
+): DefaultComponentSlotPolicy[] => {
+  const defaults = getDefaultGenerateSettings(model);
+  const settings = { ...defaults, ...getModelDefaultComponents(model, defaults, models) };
+  const context = getComponentPolicyContext(model, settings);
+
+  return getComponentSectionPolicy(model, settings).slots.flatMap((slot) => {
+    if (slot.neverLoaded?.(context)) {
+      return [];
+    }
+
+    const { persistenceKey } = getComponentSlot(slot.key);
+
+    return persistenceKey
+      ? [
+          {
+            filter: (candidate) =>
+              (slot.modelTypes as readonly string[]).some((type) => servesAsType(candidate, type)) &&
+              (!slot.filter || slot.filter(candidate, context)),
+            helpText: slot.helpText,
+            label: slot.label,
+            modelTypes: slot.modelTypes,
+            persistenceKey,
+          },
+        ]
+      : [];
+  });
+};
+
+/**
+ * The default components `model` stores, less the ones whose slot an edit closed: a dependent slot (the vision tower)
+ * goes with the pick it hangs on when that is cleared, or when the pick still installed no longer opens it (a
+ * safetensors encoder for a GGUF one). Keys this client has no slot for stay, as do the dependents of a pick that is
+ * no longer installed, which the user sees and clears first.
+ */
+export const pruneClosedDefaultComponents = (
+  model: GenerateModelConfig,
+  models: readonly ModelConfig[]
+): Record<string, string> => {
+  const stored = (model.default_settings as { components?: Record<string, string> | null } | null | undefined)
+    ?.components;
+  const components = { ...stored };
+  const offered = new Set(getDefaultComponentSlotPolicies(model, models).map((slot) => slot.persistenceKey));
+
+  for (const key of Object.keys(components)) {
+    const parent = getDefaultComponentSlot(key)?.dependsOn;
+    const parentPersistenceKey = parent === undefined ? undefined : getComponentSlot(parent).persistenceKey;
+    const parentKey = parentPersistenceKey === undefined ? undefined : components[parentPersistenceKey];
+
+    if (
+      parent !== undefined &&
+      (parentKey === undefined || (isInstalled(models, { key: parentKey }) && !offered.has(key)))
+    ) {
+      delete components[key];
+    }
+  }
+
+  return components;
+};
+
+/** `model` without the stored defaults of the `held` slots, which the caller keeps as they are, empty ones included. */
+const withoutDefaultsOf = (
+  model: GenerateModelConfig,
+  held: readonly (DefaultComponentSlot['setting'] | 'vae')[]
+): GenerateModelConfig => {
+  if (held.length === 0 || model.type === 'external_image_generator') {
+    return model;
+  }
+
+  const stored = model.default_settings as { components?: Record<string, string> | null; vae?: string | null } | null;
+  const heldKeys = new Set(
+    DEFAULT_COMPONENT_SLOTS.filter(({ setting }) => held.includes(setting)).map(({ persistenceKey }) => persistenceKey)
+  );
+  const components = Object.fromEntries(Object.entries(stored?.components ?? {}).filter(([key]) => !heldKeys.has(key)));
+
+  return {
+    ...model,
+    default_settings: {
+      ...stored,
+      components,
+      ...(held.includes('vae') ? { vae: null } : {}),
+    },
+  } as GenerateModelConfig;
+};
+
+/**
+ * What a model's defaults fill into the slots of `settings` that are empty: its default components, and its default
+ * VAE where the model has a VAE picker the VAE fits. A selection that fits stays.
+ */
+export const getModelDefaultFills = (
+  fillModel: GenerateModelConfig,
+  settings: GenerateSettings,
+  models: readonly ModelConfig[],
+  { held = [] }: { held?: readonly (DefaultComponentSlot['setting'] | 'vae')[] } = {}
+): Partial<GenerateSettings> => {
+  const model = withoutDefaultsOf(fillModel, held);
+  const components = getModelDefaultComponents(model, settings, models);
+  const current = withCatalogRecords(settings, models);
+  const filled = { ...current, ...components };
+  const hasVaeSlot = isSlotOffered(model, filled, 'vae');
+  const fitsVae = (vae: VaeModelConfig) =>
+    hasVaeSlot
+      ? isComponentCompatibleWithModel(model, filled, 'vae', vae)
+      : getGenerationUiPolicy(model).sdVaeVisible && isVaeCompatibleWithGenerateModel(model, vae);
+
+  // A VAE that is installed and fits stays; one left over from another family (a fallback from an unsupported model)
+  // gives way to the default.
+  if (current.vae && isInstalled(models, current.vae) && fitsVae(current.vae)) {
+    return components;
+  }
+
+  const defaultVae = resolveModelDefaultVae(model, filled, models.filter(isVaeModelConfig));
+
+  if (defaultVae.kind !== 'apply') {
+    return components;
+  }
+
+  // The bundled VAE (`null`) is what an empty slot already uses, and what a pick that is gone gives way to.
+  if (defaultVae.vae === null) {
+    return settings.vae ? { ...components, vae: null } : components;
+  }
+
+  return fitsVae(defaultVae.vae) ? { ...components, vae: defaultVae.vae } : components;
+};
+
+/** The IP-Adapter a reference image takes by default for `base`: the first one whose files are present. */
+const findDefaultIpAdapter = <T extends ReferenceModelCandidate>(
+  models: readonly T[],
+  base: string | undefined
+): T | null =>
+  models.find((candidate) => candidate.type === 'ip_adapter' && candidate.base === base && !candidate.is_missing) ??
+  null;
+
+type ReferenceModelCandidate = { base: string; is_missing?: boolean; key: string; name: string; type: string };
 
 // FLUX.1 Kontext starter sources from invokeai/backend/model_manager/starter_models/flux.py.
 const FLUX_KONTEXT_REPOS = [
@@ -1654,6 +2205,7 @@ const LORA_SUPPORTED_BASES: ReadonlySet<string> = new Set<SupportedGenerateBase>
   'flux3',
   'ideogram-4',
   'krea-2',
+  'minimax-h3-image',
   'moss-image',
   'qwen-image',
   'qwen-image-2-1',
@@ -1727,11 +2279,13 @@ export const isReferenceImageSupported = (
   );
 };
 
+export type ReferenceImageUnavailableReason = 'ggufVisionTower' | 'visionTower';
+
 /** Why references are unavailable although the base takes them; null otherwise. */
 export const getReferenceImageUnavailableReason = (
   model: GenerateModelConfig | undefined,
   components: ReferenceVisionComponents = {}
-): 'visionTower' | 'ggufVisionTower' | null => {
+): ReferenceImageUnavailableReason | null => {
   if (!model || model.type === 'external_image_generator' || isReferenceImageSupported(model, components)) {
     return null;
   }
@@ -1745,7 +2299,7 @@ export const getReferenceImageUnavailableReason = (
     : 'visionTower';
 };
 
-export const getReferenceImageLimit = (model: GenerateModelConfig | undefined): number => {
+const getReferenceImageLimit = (model: GenerateModelConfig | undefined): number => {
   if (!model || !takesReferenceImages(model)) {
     return 0;
   }
@@ -1757,10 +2311,32 @@ export const getReferenceImageLimit = (model: GenerateModelConfig | undefined): 
   return getArchitectureFeatures(model.base)?.max_reference_images ?? DEFAULT_REFERENCE_IMAGE_LIMIT;
 };
 
-export const getMaxReferenceImages = (
+export type ReferenceImageRefusal = 'full' | 'unsupported' | ReferenceImageUnavailableReason;
+
+export interface ReferenceImageRoom {
+  free: number;
+  isSupported: boolean;
+  limit: number;
+  refusal: ReferenceImageRefusal | null;
+  unavailableReason: ReferenceImageUnavailableReason | null;
+}
+
+export const getReferenceImageRoom = (
   model: GenerateModelConfig | undefined,
-  components: ReferenceVisionComponents = {}
-): number => (isReferenceImageSupported(model, components) ? getReferenceImageLimit(model) : 0);
+  components: ReferenceVisionComponents,
+  referenceImages: readonly GenerateReferenceImage[]
+): ReferenceImageRoom => {
+  if (!isReferenceImageSupported(model, components)) {
+    const unavailableReason = getReferenceImageUnavailableReason(model, components);
+
+    return { free: 0, isSupported: false, limit: 0, refusal: unavailableReason ?? 'unsupported', unavailableReason };
+  }
+
+  const limit = getReferenceImageLimit(model);
+  const free = Math.max(0, limit - referenceImages.length);
+
+  return { free, isSupported: true, limit, refusal: free > 0 ? null : 'full', unavailableReason: null };
+};
 
 const IP_ADAPTER_BASES: ReadonlySet<string> = new Set(['sd-1', 'sdxl', 'flux', 'anima']);
 
@@ -1819,8 +2395,11 @@ const getFamilyDefaultReferenceImageConfig = (
     return { image, type: 'qwen_image_2_1_reference_image' };
   }
 
-  const adapterModel =
-    models.find((candidate) => candidate.type === 'ip_adapter' && candidate.base === modelBase) ?? null;
+  if (modelBase === 'minimax-h3-image') {
+    return { image, type: 'minimax_h3_image_reference_image' };
+  }
+
+  const adapterModel = findDefaultIpAdapter(models, modelBase);
 
   return {
     beginEndStepPct: [0, 1],
@@ -1850,6 +2429,8 @@ const getReferenceImageConfigSupported = (
     case 'qwen_image_2_1_reference_image':
       // The encoder decides whether they run (see `isReferenceImageSupported`); the type fits the base alone.
       return model.type !== 'external_image_generator' && model.base === 'qwen-image-2-1';
+    case 'minimax_h3_image_reference_image':
+      return model.type !== 'external_image_generator' && model.base === 'minimax-h3-image';
     case 'flux_kontext_reference_image':
       return (
         isFluxMainModel(model) &&
@@ -1950,12 +2531,17 @@ const getLoneDefaultStyleReference = (
     : null;
 };
 
-/** Every way of adding a reference goes through here. A changed strength marks a lone Krea-2 reference as style. */
-export const withAddedReferenceImages = (
+export interface NewReferenceImage {
+  id: string;
+  image: GenerateReferenceImageAsset | null;
+}
+
+// A lone first Krea-2 reference starts as style; the next addition turns it into edit unless its strength was tuned.
+const withAddedReferenceImages = (
   model: GenerateModelConfig | undefined,
   models: readonly ReferenceModelCandidate[],
   referenceImages: GenerateReferenceImage[],
-  additions: readonly { id: string; image: GenerateReferenceImageAsset | null }[]
+  additions: readonly NewReferenceImage[]
 ): GenerateReferenceImage[] => {
   if (additions.length === 0) {
     return referenceImages;
@@ -1995,10 +2581,7 @@ const needsStrengthOnlyRetarget = (
     return true;
   }
 
-  return (
-    config.model === null &&
-    models.some((candidate) => candidate.type === 'ip_adapter' && candidate.base === model.base)
-  );
+  return config.model === null && findDefaultIpAdapter(models, model.base) !== null;
 };
 
 /** Drops unsupported, retargets incompatible ones, keeping image/enabled state. No changes return the same array. */
@@ -2097,10 +2680,75 @@ export const reconcileReferenceImagesWithModel = (
   };
 };
 
+export type ReferenceImageAddRequest = {
+  model: GenerateModelConfig | undefined;
+  models: readonly ReferenceModelCandidate[];
+  referenceImages: GenerateReferenceImage[];
+  additions: readonly NewReferenceImage[];
+} & (
+  | { mode: 'strict'; components: ReferenceVisionComponents }
+  | { mode: 'keep'; recalled?: readonly GenerateReferenceImage[] }
+);
+
+export interface ReferenceImageAddResult {
+  referenceImages: GenerateReferenceImage[];
+  added: number;
+  dropped: number;
+  limit: number;
+  refusal: ReferenceImageRefusal | null;
+  unavailableReason: ReferenceImageUnavailableReason | null;
+}
+
+/** `strict`: a user add, gated on vision components. `keep`: a recall; validation flags a missing encoder. */
+export const addReferenceImages = (request: ReferenceImageAddRequest): ReferenceImageAddResult => {
+  const { additions, model, models, referenceImages } = request;
+
+  if (request.mode === 'strict') {
+    const { free, isSupported, limit, refusal, unavailableReason } = getReferenceImageRoom(
+      model,
+      request.components,
+      referenceImages
+    );
+
+    if (!isSupported) {
+      return { added: 0, dropped: 0, limit, referenceImages, refusal, unavailableReason };
+    }
+
+    const fitting = additions.slice(0, free);
+
+    return {
+      added: fitting.length,
+      dropped: additions.length - fitting.length,
+      limit,
+      referenceImages: withAddedReferenceImages(model, models, referenceImages, fitting),
+      refusal,
+      unavailableReason: null,
+    };
+  }
+
+  if (!model || !takesReferenceImages(model)) {
+    return { added: 0, dropped: 0, limit: 0, referenceImages, refusal: 'unsupported', unavailableReason: null };
+  }
+
+  const limit = getReferenceImageLimit(model);
+  const joined = getCompatibleReferenceImages([...referenceImages, ...(request.recalled ?? [])], model, models);
+  const fitting = additions.slice(0, Math.max(0, limit - joined.length));
+  const placed = withAddedReferenceImages(model, models, joined, fitting).slice(0, limit);
+
+  return {
+    added: fitting.length,
+    dropped: joined.length + additions.length - placed.length,
+    limit,
+    referenceImages: placed,
+    refusal: null,
+    unavailableReason: null,
+  };
+};
+
 const getSettingsWithCompatibleModelSelections = (
   settings: GenerateSettings,
   model: GenerateModelConfig,
-  models: readonly ReferenceModelCandidate[],
+  models: readonly ModelConfig[],
   isCanvasFrame: boolean
 ): GenerateModelSelectionResult => {
   const nextSettings: GenerateSettings = { ...settings, modelKey: model.key };
@@ -2108,8 +2756,7 @@ const getSettingsWithCompatibleModelSelections = (
   const change = (subject: GenerateModelSwitchSubject, kind: GenerateModelSwitchChangeKind, count?: number) =>
     changes.push(count === undefined ? { kind, subject } : { count, kind, subject });
   const dimensions = getGenerationDimensions(model);
-  const width = clampDimension(nextSettings.width, dimensions.grid);
-  const height = clampDimension(nextSettings.height, dimensions.grid);
+  const { height, width } = fitDimensions(nextSettings, dimensions.grid, dimensions.max);
 
   if (width !== nextSettings.width || height !== nextSettings.height) {
     nextSettings.width = width;
@@ -2230,6 +2877,12 @@ const getSettingsWithCompatibleModelSelections = (
     }
   }
 
+  // The new model's defaults fill the slots left empty, which the confirmation does not count as a loss. A pick that
+  // fits stays, and picking the same model again changes nothing.
+  if (settings.modelKey !== model.key) {
+    Object.assign(nextSettings, getModelDefaultFills(model, nextSettings, models));
+  }
+
   // Clamp and report during selection; validation remains the backstop for other write paths.
   const clampedGuidance = clampGuidance(nextSettings.cfgScale, getBaseGenerationConfig(model).guidance);
 
@@ -2305,10 +2958,17 @@ export const getGenerateModelSelectionResult = ({
   model: GenerateModelConfig;
   models: readonly ModelConfig[];
 }): GenerateModelSelectionResult => {
-  const currentSettings = isGenerateSettings(currentValues)
-    ? currentValues
-    : (normalizeGenerateSettings(currentValues) ?? getDefaultGenerateSettings(model));
-  const result = getSettingsWithCompatibleModelSelections(currentSettings, model, models, isCanvasFrame);
+  const stored = isGenerateSettings(currentValues) ? currentValues : normalizeGenerateSettings(currentValues);
+  const computed = getSettingsWithCompatibleModelSelections(
+    stored ?? getDefaultGenerateSettings(model),
+    model,
+    models,
+    isCanvasFrame
+  );
+  // Nothing chosen before (an initial model): the model's defaults fill in as they do on a switch.
+  const result = stored
+    ? computed
+    : { ...computed, settings: { ...computed.settings, ...getModelDefaultFills(model, computed.settings, models) } };
   const componentSourceModel = getAutoFlux2ComponentSourceModel(model, result.settings, models);
 
   if (componentSourceModel === undefined || componentSourceModel?.key === result.settings.componentSourceModel?.key) {
@@ -2399,7 +3059,7 @@ export const getGenerationModelAvailabilityIssues = (
         issue(
           `components:notInstalled:${key}`,
           'componentNotInstalled',
-          `${COMPONENT_SETTING_LABELS[key]} "${value.name}" is not installed. Choose another, or clear it.`,
+          `${getComponentSlot(key).label} "${value.name}" is not installed. Choose another, or clear it.`,
           { section: 'components' },
           { component: key, name: value.name },
           { key, kind: 'clearModel' }
@@ -2553,6 +3213,33 @@ const getDimensionValidationIssues = (model: GenerateModelConfig, settings: Gene
     );
   }
 
+  if (issues.length === 0 && isMiniMaxImageModel(model)) {
+    const { height, width } = settings;
+    const area = width * height;
+    const aspect = Math.max(width, height) / Math.min(width, height);
+
+    if (aspect > MINIMAX_H3_IMAGE_MAX_ASPECT) {
+      issues.push(
+        issue(
+          'dimensions:minimaxAspect',
+          'minimaxAspect',
+          'MiniMax H3-Image requires an aspect ratio between 1:3 and 3:1.',
+          target
+        )
+      );
+    }
+    if (area < MINIMAX_H3_IMAGE_MIN_PIXELS) {
+      issues.push(
+        issue(
+          'dimensions:minimaxArea',
+          'minimaxArea',
+          'MiniMax H3-Image requires an image area of at least 655,360 pixels.',
+          target
+        )
+      );
+    }
+  }
+
   return issues;
 };
 
@@ -2597,11 +3284,15 @@ const KREA2_GGUF_VISION_TOWER_REASON =
 
 const getReferenceImageValidationIssues = (
   model: GenerateModelConfig,
-  settings: GenerateSettings
+  settings: GenerateSettings,
+  mode: GenerationValidationMode
 ): GenerationIssue[] => {
   const issues: GenerationIssue[] = [];
-  // Use the shared limit, but report unsupported images individually rather than a misleading maximum of zero.
-  const maxReferenceImages = getReferenceImageLimit(model);
+  // MiniMax counts the Canvas composite against the same limit as the additional references.
+  const referenceLimit = getReferenceImageLimit(model);
+  const maxReferenceImages = isMiniMaxImageModel(model)
+    ? Math.min(referenceLimit, MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES - (mode === 'img2img' ? 1 : 0))
+    : referenceLimit;
   const active = settings.referenceImages.filter(isReferenceImageActive);
 
   if (takesReferenceImages(model) && active.length > maxReferenceImages) {
@@ -2792,6 +3483,11 @@ export const getGuidanceBoundReason = (
   model: Pick<GenerateModelConfig, 'base' | 'name' | 'type'> & { variant?: unknown },
   cfgScale: number
 ): string | null => {
+  // Ideogram validates its own sampler override and never reads the shared guidance value.
+  if (model.base === 'ideogram-4') {
+    return null;
+  }
+
   const { guidance, guidanceLabel } = getBaseGenerationConfig(model);
 
   if (cfgScale < guidance.min) {
@@ -2804,6 +3500,24 @@ export const getGuidanceBoundReason = (
 
   return null;
 };
+
+const GUIDANCE_SLIDER_SPAN = 10;
+const GUIDANCE_INPUT_MAX = 100;
+
+/**
+ * Slider track for the guidance field. The input accepts values up to the architecture ceiling; the track spans
+ * `GUIDANCE_SLIDER_SPAN` above zero, or above the floor when the floor already reaches that span (FLUX Fill), so the
+ * track never collapses onto values the model refuses.
+ */
+export const getGuidanceSliderMax = (guidanceMin: number, guidanceMax: number | null): number => {
+  const inputMax = guidanceMax ?? GUIDANCE_INPUT_MAX;
+  const trackEnd = guidanceMin >= GUIDANCE_SLIDER_SPAN ? guidanceMin + GUIDANCE_SLIDER_SPAN : GUIDANCE_SLIDER_SPAN;
+
+  return Math.max(guidanceMin, Math.min(trackEnd, inputMax));
+};
+
+/** Upper bound of the typed input for the guidance field. */
+export const getGuidanceInputMax = (guidanceMax: number | null): number => guidanceMax ?? GUIDANCE_INPUT_MAX;
 
 /** Combinations the backend refuses only after queueing. */
 const getKrea2ReferenceValidationReasons = (
@@ -2879,6 +3593,17 @@ const getModelFamilyValidationIssues = (model: MainModelConfig, settings: Genera
     );
   }
 
+  // The I2V-A14B transformer needs a reference-frame condition, which the Generate graph has no input for.
+  if (needsReferenceFrame(model)) {
+    issues.push(
+      createUntranslatedGenerationIssue(
+        'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
+          'Image to Image - Wan 2.2 workflow.',
+        MODEL_TARGET
+      )
+    );
+  }
+
   // A persisted list can name a block MOSS-Image lacks; without CFG it has no effect and its field cannot be fixed.
   if (
     model.base === 'moss-image' &&
@@ -2950,11 +3675,22 @@ const getComponentValidationIssues = (model: GenerateModelConfig, settings: Gene
   ];
 };
 
-/** `mode` is the external generation mode being compiled; local models are validated the same way for every mode. */
+/**
+ * What a validation answers for: the generation mode being compiled, or `canvasFrame` for Canvas readiness, where the
+ * mode is only known once the composite exists. Local models differ only for FLUX Fill, which edits an image.
+ */
+export type GenerationValidationMode = ExternalGenerationMode | 'outpaint' | 'canvasFrame';
+
+const FLUX_FILL_MODE_REASON =
+  'FLUX Fill only inpaints and outpaints: add an inpaint mask on the Canvas, or move the frame past the image edge.';
+
+const FLUX1_DIFFUSERS_REASON =
+  'Generate cannot run FLUX.1 models in Diffusers format. Install a checkpoint, GGUF, BnB NF4 or SDNQ version instead.';
+
 export const getGenerationValidationIssues = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
-  mode: ExternalGenerationMode = 'txt2img'
+  mode: GenerationValidationMode = 'txt2img'
 ): GenerationIssue[] => {
   if (!hasArchitectureCapabilities()) {
     // Keep core independent of the load-state store; failures direct callers to retry.
@@ -2987,7 +3723,7 @@ export const getGenerationValidationIssues = (
 
   const issues = [
     ...getDimensionValidationIssues(model, settings),
-    ...getReferenceImageValidationIssues(model, settings),
+    ...getReferenceImageValidationIssues(model, settings, mode),
     ...getPidValidationIssues(model, settings),
   ];
 
@@ -3008,7 +3744,9 @@ export const getGenerationValidationIssues = (
   }
 
   if (model.type === 'external_image_generator') {
-    const modeReason = getExternalModeReason(model, mode);
+    // Canvas compiles reject outpainting themselves, and readiness asks providers by their own modes.
+    const providerMode: ExternalGenerationMode = mode === 'outpaint' || mode === 'canvasFrame' ? 'txt2img' : mode;
+    const modeReason = getExternalModeReason(model, providerMode);
 
     if (modeReason) {
       issues.push(createUntranslatedGenerationIssue(modeReason, MODEL_TARGET));
@@ -3025,7 +3763,7 @@ export const getGenerationValidationIssues = (
 
     // Every request emits one output, and the Canvas edit modes add the composite as one init image.
     if (isSeedreamBatchModel(model)) {
-      const totalImages = getExternalReferenceImages(settings, model).length + (mode === 'txt2img' ? 0 : 1) + 1;
+      const totalImages = getExternalReferenceImages(settings, model).length + (providerMode === 'txt2img' ? 0 : 1) + 1;
 
       if (totalImages > SEEDREAM_BATCH_MAX_TOTAL_IMAGES) {
         issues.push(
@@ -3053,6 +3791,14 @@ export const getGenerationValidationIssues = (
     );
   }
 
+  if (isFluxFillModel(model) && (mode === 'txt2img' || mode === 'img2img')) {
+    issues.push(issue('model:fluxFillMode', 'fluxFillMode', FLUX_FILL_MODE_REASON, MODEL_TARGET));
+  }
+
+  if (isFlux1MainUnsupportedByLoader(model)) {
+    issues.push(issue('model:flux1Diffusers', 'flux1Diffusers', FLUX1_DIFFUSERS_REASON, MODEL_TARGET));
+  }
+
   issues.push(...getModelFamilyValidationIssues(model, settings));
   issues.push(
     ...getRefinerValidationReasons(model, settings).map((reason) =>
@@ -3067,8 +3813,25 @@ export const getGenerationValidationIssues = (
 export const getGenerationValidationReasons = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
-  mode: ExternalGenerationMode = 'txt2img'
+  mode: GenerationValidationMode = 'txt2img'
 ): string[] => getGenerationValidationIssues(model, settings, mode).map(({ message }) => message);
+
+export const needsEmptyCanvasFrameForReferenceBudget = (
+  model: GenerateModelConfig | undefined,
+  settings: Pick<GenerateSettings, 'referenceImages'>
+): boolean => {
+  if (
+    !model ||
+    model.type !== 'external_image_generator' ||
+    !isSeedreamBatchModel(model) ||
+    !model.capabilities?.modes?.includes('txt2img') ||
+    !model.capabilities.modes.includes('img2img')
+  ) {
+    return false;
+  }
+
+  return getExternalReferenceImages(settings, model).length + 1 === SEEDREAM_BATCH_MAX_TOTAL_IMAGES;
+};
 
 /** Shared by the Invoke route and the Generate form. Omit `models` while the catalog is unread. */
 export const getGenerateInvocationIssues = (
@@ -3087,8 +3850,127 @@ export const getGenerateInvocationIssues = (
       providerModes !== null && canvasFrame
         ? { ...values, ...resolveExternalCanvasRequestSize(model, canvasFrame) }
         : values,
-      providerModes !== null && !providerModes.includes('txt2img') ? 'img2img' : 'txt2img'
+      providerModes !== null
+        ? providerModes.includes('txt2img')
+          ? 'txt2img'
+          : 'img2img'
+        : canvasFrame
+          ? 'canvasFrame'
+          : 'txt2img'
     ),
     ...(models ? getGenerationModelAvailabilityIssues(model, values, models) : []),
   ];
 };
+
+// How each denoise node clips `denoising_start`: Canvas picks its strength curve by it, Upscale translates Creativity.
+
+/** A start `s` enters at sigma `1 - s`, whatever the shift. */
+interface SigmaClipping {
+  kind: 'sigma';
+}
+
+/** Clips by step index, so a start enters noisier; `test_upscale_index_clipped_starts.py` pins these schedules. */
+export interface StepClipping {
+  kind: 'step';
+  /** Noisiest first, without the final 0. */
+  sigmas: (model: Pick<MainModelConfig, 'variant'>, size: { width: number; height: number }, steps: number) => number[];
+  /** `int(start * steps)`, or Python's half-to-even `int(round(start * steps))`. */
+  rounding: 'floor' | 'round';
+  /** The latest start that still leaves a step to run, where the node refuses an empty range. */
+  maxStart?: number;
+}
+
+export type DenoisingStartClipping = SigmaClipping | StepClipping;
+
+/** First `steps` sigmas of a flow schedule shifted by `shift`, without the final 0 (diffusers: shift = exp(mu)). */
+const shiftedSigmas = (shift: number, steps: number): number[] =>
+  Array.from({ length: steps }, (_, index) => {
+    const t = 1 - index / steps;
+
+    return (shift * t) / (1 + (shift - 1) * t);
+  });
+
+/** `mu` on a line through two token counts, one token per 16x16 pixels, held at the line's upper end. */
+const tokenFitMu = (
+  { width, height }: { width: number; height: number },
+  fit: { minSeqLen: number; maxSeqLen: number; baseShift: number; maxShift: number }
+): number => {
+  const seqLen = Math.min(Math.floor(width / 16) * Math.floor(height / 16), fit.maxSeqLen);
+  const slope = (fit.maxShift - fit.baseShift) / (fit.maxSeqLen - fit.minSeqLen);
+
+  return seqLen * slope + fit.baseShift - slope * fit.minSeqLen;
+};
+
+/** `z_image_denoise.Z_IMAGE_SHIFT_FIT`, held at the fit's 4096-token end since the clamp (#378). */
+const Z_IMAGE_SHIFT_FIT = { baseShift: 0.5, maxSeqLen: 4096, maxShift: 1.15, minSeqLen: 256 };
+
+/** `ANIMA_SHIFT`: Anima's schedule is shifted by a constant, not by resolution. */
+const ANIMA_SCHEDULE_SHIFT = 3;
+
+/** `krea2/sampling_utils.py`: Turbo's fixed mu and Raw's token-count fit; anything not Raw counts as distilled. */
+const KREA2_DISTILLED_MU = 1.15;
+const KREA2_SHIFT_FIT = { baseShift: 0.5, maxSeqLen: 6400, maxShift: 1.15, minSeqLen: 256 };
+
+/** `qwen_image_denoise`'s scheduler: mu 0.5 at 256 tokens to 0.9 at 8192, held at the end, stretched to 0.02. */
+const QWEN_IMAGE_SHIFT_FIT = { baseShift: 0.5, maxSeqLen: 8192, maxShift: 0.9, minSeqLen: 256 };
+const QWEN_IMAGE_SHIFT_TERMINAL = 0.02;
+
+/** As diffusers' FlowMatchEulerDiscreteScheduler builds them, including `stretch_shift_to_terminal`. */
+const qwenImageSigmas = (size: { width: number; height: number }, steps: number): number[] => {
+  const shifted = shiftedSigmas(Math.exp(tokenFitMu(size, QWEN_IMAGE_SHIFT_FIT)), steps);
+  const scale = (1 - (shifted[steps - 1] ?? 0)) / (1 - QWEN_IMAGE_SHIFT_TERMINAL);
+
+  return shifted.map((sigma) => 1 - (1 - sigma) / scale);
+};
+
+/** Noisiest first, without the final 0. */
+const MINIMAX_H3_IMAGE_SIGMAS = [
+  1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132,
+];
+
+const SIGMA_CLIPPING: SigmaClipping = { kind: 'sigma' };
+
+// The step schedules assume the node's default shift. Upscale sends no shift; Canvas can, so it reads only `kind`.
+const DENOISING_START_CLIPPING: Partial<Record<string, DenoisingStartClipping>> = {
+  anima: {
+    kind: 'step',
+    rounding: 'floor',
+    sigmas: (_model, _size, steps) => shiftedSigmas(ANIMA_SCHEDULE_SHIFT, steps),
+  },
+  flux: SIGMA_CLIPPING,
+  flux2: SIGMA_CLIPPING,
+  flux3: SIGMA_CLIPPING,
+  'krea-2': {
+    kind: 'step',
+    rounding: 'round',
+    sigmas: (model, size, steps) =>
+      shiftedSigmas(
+        Math.exp(model.variant === 'krea2_base' ? tokenFitMu(size, KREA2_SHIFT_FIT) : KREA2_DISTILLED_MU),
+        steps
+      ),
+  },
+  'minimax-h3-image': {
+    kind: 'step',
+    rounding: 'round',
+    // The node's fixed six-step schedule (`minimax_h3_image/constants.py`), whatever the size or step count.
+    sigmas: () => MINIMAX_H3_IMAGE_SIGMAS,
+    // A later start rounds to the end of the schedule, where the node has no step to run and refuses.
+    maxStart: 1 - 1 / MINIMAX_H3_IMAGE_SIGMAS.length,
+  },
+  'moss-image': SIGMA_CLIPPING,
+  'qwen-image': { kind: 'step', rounding: 'round', sigmas: (_model, size, steps) => qwenImageSigmas(size, steps) },
+  'sd-3': SIGMA_CLIPPING,
+  'z-image': {
+    kind: 'step',
+    rounding: 'floor',
+    sigmas: (_model, size, steps) => shiftedSigmas(Math.exp(tokenFitMu(size, Z_IMAGE_SHIFT_FIT)), steps),
+  },
+};
+
+/** Null where neither rule applies (SD clips scheduler timesteps); the start is then passed as is. */
+export const getDenoisingStartClipping = (
+  model: Pick<GenerateModelConfig, 'base' | 'type'>
+): DenoisingStartClipping | null =>
+  model.type !== 'external_image_generator' && Object.hasOwn(DENOISING_START_CLIPPING, model.base)
+    ? (DENOISING_START_CLIPPING[model.base] ?? null)
+    : null;

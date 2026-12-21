@@ -1,5 +1,5 @@
 import type { ResizableTextareaProps } from '@platform/ui';
-import type { Ref, UIEvent } from 'react';
+import type { MouseEvent, Ref, UIEvent } from 'react';
 
 import { Box } from '@chakra-ui/react';
 import { PROMPT_ATTENTION_TARGET_PROPS } from '@features/generation/ui/promptFields/promptAttentionHotkeys';
@@ -45,6 +45,8 @@ interface PromptTextareaProps extends Omit<ResizableTextareaProps, 'underlay'> {
   showLineNumbers?: boolean;
   /** value must equal the concatenated chunks, and the input must be readOnly. */
   templateChunks?: [string, string, string] | null;
+  /** Leaves the merged view `templateChunks` shows; called for a click in it that selects nothing. */
+  onExitMergedView?: () => void;
   value: string;
 }
 
@@ -61,6 +63,17 @@ const setRef = (ref: Ref<HTMLTextAreaElement> | undefined, element: HTMLTextArea
   (ref as { current: HTMLTextAreaElement | null }).current = element;
 };
 
+const readSelection = (textarea: HTMLTextAreaElement): string => `${textarea.selectionStart}:${textarea.selectionEnd}`;
+
+/** Follows the textarea's scroll on the element itself: a re-render per scroll frame would rebuild the highlight. */
+const followScroll = (element: HTMLElement | null, textarea: HTMLTextAreaElement | null, axes: 'both' | 'vertical') => {
+  if (element) {
+    const left = axes === 'both' ? -(textarea?.scrollLeft ?? 0) : 0;
+
+    element.style.transform = `translate(${left}px, ${-(textarea?.scrollTop ?? 0)}px)`;
+  }
+};
+
 export const PromptTextarea = ({
   attentionSyntax = 'highlight',
   fontFamily = 'mono',
@@ -68,6 +81,9 @@ export const PromptTextarea = ({
   highlightDynamicPrompts = false,
   knownWildcards,
   lineHeight,
+  onClick,
+  onExitMergedView,
+  onMouseDown,
   onScroll,
   showLineNumbers = false,
   showSyntaxHighlighting,
@@ -77,7 +93,9 @@ export const PromptTextarea = ({
   ...props
 }: PromptTextareaProps) => {
   const localTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [scroll, setScroll] = useState({ left: 0, top: 0 });
+  const highlightTextRef = useRef<HTMLElement | null>(null);
+  const lineNumberColumnRef = useRef<HTMLDivElement | null>(null);
+  const syncWrapWidthRef = useRef<(() => void) | null>(null);
   const [textareaWrapWidth, setTextareaWrapWidth] = useState<number | null>(null);
   const isWithinHighlightBudget = value.length > 0 && value.length <= MAX_HIGHLIGHTED_PROMPT_LENGTH;
   const highlightsSyntax = showSyntaxHighlighting && (attentionSyntax !== 'none' || highlightDynamicPrompts);
@@ -102,9 +120,8 @@ export const PromptTextarea = ({
     }
 
     const textarea = localTextareaRef.current;
-    // Live: it reflects later layout, so one lookup serves every measurement of this run.
+    // Live: it reflects later layout, so one lookup serves every measurement while the mirror shows.
     const computed = window.getComputedStyle(textarea);
-    // Re-run on value: typing can add or remove a vertical scrollbar, which narrows the wrap box.
     const syncWrapWidth = () => {
       const nextWidth = getTextareaWrapWidth(textarea, computed);
 
@@ -114,15 +131,20 @@ export const PromptTextarea = ({
     };
     const resizeObserver = new ResizeObserver(syncWrapWidth);
 
+    syncWrapWidthRef.current = syncWrapWidth;
     syncWrapWidth();
     resizeObserver.observe(textarea);
     window.addEventListener('resize', syncWrapWidth);
 
     return () => {
+      syncWrapWidthRef.current = null;
       resizeObserver.disconnect();
       window.removeEventListener('resize', syncWrapWidth);
     };
-  }, [needsMirror, value]);
+  }, [needsMirror]);
+
+  // Typing can add or remove a vertical scrollbar, which narrows the wrap box without resizing the textarea.
+  useLayoutEffect(() => syncWrapWidthRef.current?.(), [value]);
 
   const handleTextareaRef = useCallback(
     (element: HTMLTextAreaElement | null) => {
@@ -134,10 +156,48 @@ export const PromptTextarea = ({
 
   const handleScroll = useCallback(
     (event: UIEvent<HTMLTextAreaElement>) => {
-      setScroll({ left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop });
+      followScroll(highlightTextRef.current, event.currentTarget, 'both');
+      followScroll(lineNumberColumnRef.current, event.currentTarget, 'vertical');
       onScroll?.(event);
     },
     [onScroll]
+  );
+  // A mirror that mounts while the textarea is scrolled starts where the text is.
+  const handleHighlightTextRef = useCallback((element: HTMLElement | null) => {
+    highlightTextRef.current = element;
+    followScroll(element, localTextareaRef.current, 'both');
+  }, []);
+  const handleLineNumberColumnRef = useCallback((element: HTMLDivElement | null) => {
+    lineNumberColumnRef.current = element;
+    followScroll(element, localTextareaRef.current, 'vertical');
+  }, []);
+
+  const selectionAtMouseDownRef = useRef('');
+
+  const handleMouseDown = useCallback(
+    (event: MouseEvent<HTMLTextAreaElement>) => {
+      selectionAtMouseDownRef.current = readSelection(event.currentTarget);
+      onMouseDown?.(event);
+    },
+    [onMouseDown]
+  );
+
+  // A gesture that selected text to copy stays. Compared with mouse down, not tested for empty: a click on a selection
+  // collapses it only after the click event.
+  const handleClick = useCallback(
+    (event: MouseEvent<HTMLTextAreaElement>) => {
+      const textarea = event.currentTarget;
+      const selected =
+        textarea.selectionStart !== textarea.selectionEnd &&
+        readSelection(textarea) !== selectionAtMouseDownRef.current;
+
+      if (templateChunks && !selected) {
+        onExitMergedView?.();
+      }
+
+      onClick?.(event);
+    },
+    [onClick, onExitMergedView, templateChunks]
   );
 
   const lineNumberMetrics = useMemo(
@@ -147,10 +207,15 @@ export const PromptTextarea = ({
       lineHeight: effectiveLineHeight,
       paddingBlock: PROMPT_TEXTAREA_PY,
       paddingInline: PROMPT_TEXTAREA_PX,
-      scrollTop: scroll.top,
       wrapWidth: textareaWrapWidth,
     }),
-    [effectiveFontSize, effectiveLineHeight, fontFamily, scroll.top, textareaWrapWidth]
+    [effectiveFontSize, effectiveLineHeight, fontFamily, textareaWrapWidth]
+  );
+
+  // Inline: each distinct style-prop width would leave a CSS rule behind as the field resizes.
+  const highlightTextStyle = useMemo(
+    () => ({ width: textareaWrapWidth ? textareaWrapWidth : '100%' }),
+    [textareaWrapWidth]
   );
 
   const highlightUnderlay = useMemo(
@@ -170,6 +235,7 @@ export const PromptTextarea = ({
           css={PROMPT_TEXTAREA_FORCED_COLORS_CSS}
         >
           <Box
+            ref={handleHighlightTextRef}
             as="pre"
             fontFamily={fontFamily}
             fontSize={effectiveFontSize}
@@ -180,9 +246,8 @@ export const PromptTextarea = ({
             paddingBlock={PROMPT_TEXTAREA_PY}
             paddingInline={PROMPT_TEXTAREA_PX}
             paddingInlineStart={paddingInlineStart}
-            transform={`translate(${-scroll.left}px, ${-scroll.top}px)`}
+            style={highlightTextStyle}
             whiteSpace="pre-wrap"
-            w={textareaWrapWidth ? `${textareaWrapWidth}px` : '100%'}
           >
             {templateChunks ? (
               <>
@@ -209,14 +274,13 @@ export const PromptTextarea = ({
       effectiveFontSize,
       effectiveLineHeight,
       fontFamily,
+      handleHighlightTextRef,
       highlightOptions,
+      highlightTextStyle,
       highlightsSyntax,
       paddingInlineStart,
-      scroll.left,
-      scroll.top,
       shouldHighlight,
       templateChunks,
-      textareaWrapWidth,
       value,
     ]
   );
@@ -226,10 +290,12 @@ export const PromptTextarea = ({
       needsMirror ? (
         <>
           {highlightUnderlay}
-          {showLineNumbers ? <PromptLineNumbers metrics={lineNumberMetrics} value={value} /> : null}
+          {showLineNumbers ? (
+            <PromptLineNumbers columnRef={handleLineNumberColumnRef} metrics={lineNumberMetrics} value={value} />
+          ) : null}
         </>
       ) : null,
-    [highlightUnderlay, lineNumberMetrics, needsMirror, showLineNumbers, value]
+    [handleLineNumberColumnRef, highlightUnderlay, lineNumberMetrics, needsMirror, showLineNumbers, value]
   );
 
   return (
@@ -250,6 +316,8 @@ export const PromptTextarea = ({
       textareaRef={handleTextareaRef}
       underlay={underlay}
       value={value}
+      onClick={handleClick}
+      onMouseDown={handleMouseDown}
       onScroll={handleScroll}
     />
   );

@@ -13,9 +13,10 @@ import type { ScopedDefaults } from '@workbench/settings/contracts';
 
 import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
 import { canAddToCachedGalleryBoard, ensureGalleryBoardDestinations } from '@features/gallery/queries';
-import { toModelIdentifier } from '@features/generation/graph';
+import { toMetadataLora, toModelIdentifier } from '@features/generation/graph';
 import {
   getEffectivePrompts,
+  getGenerationUiPolicy,
   isSupportedGenerateModel,
   normalizeGenerateWidgetValues,
 } from '@features/generation/settings';
@@ -107,16 +108,16 @@ const buildCanvasSaveMetadata = (project: Project, rect: Rect): Record<string, u
   return {
     ...dimensions,
     metadata_source: 'canvas_save',
-    steps: generateValues.steps,
-    cfg_scale: generateValues.cfgScale,
+    // A fixed schedule leaves these hidden and unused, at whatever the previous model had.
+    ...(getGenerationUiPolicy(generateValues.model).samplingFixed
+      ? {}
+      : { cfg_scale: generateValues.cfgScale, scheduler: generateValues.scheduler, steps: generateValues.steps }),
     cfg_rescale_multiplier: generateValues.cfgRescaleMultiplier,
-    scheduler: generateValues.scheduler,
     clip_skip: generateValues.clipSkip,
     seamless_x: generateValues.seamlessXAxis,
     seamless_y: generateValues.seamlessYAxis,
     loras: generateValues.loras.map((lora) => ({
-      model: toModelIdentifier(lora.model),
-      weight: lora.weight,
+      ...toMetadataLora(lora, generateValues.model),
       isEnabled: lora.isEnabled,
     })),
     ref_images: structuredClone(generateValues.referenceImages),

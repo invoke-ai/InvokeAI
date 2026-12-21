@@ -1,5 +1,6 @@
 import type { GalleryImage } from '@features/gallery';
 import type {
+  ComponentModelConfig,
   GenerateModelConfig,
   GenerateReferenceImage,
   GenerateWidgetValues,
@@ -11,16 +12,18 @@ import type { WorkbenchCommands } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
 import { GALLERY_REQUEST_MAX_NAMES, galleryImages, galleryVideos } from '@features/gallery';
-import { fetchGalleryImageMetadata } from '@features/gallery/queries';
+import { fetchGalleryImageMetadata, fetchGalleryImageWorkflow } from '@features/gallery/queries';
 import {
   getCompatibleReferenceImages,
   getDefaultGenerateSettings,
   getEffectiveReferenceImage,
-  hasArchitectureCapabilities,
+  getModelDefaultFills,
   isSupportedGenerateModel,
   isVaeModelConfig,
   normalizeGenerateWidgetValues,
+  pickFallbackGenerateModel,
 } from '@features/generation/settings';
+import { hasArchitectureCapabilities } from '@features/models/architectures';
 import {
   getInvocationTemplatesSnapshot,
   refreshInvocationTemplates,
@@ -39,9 +42,11 @@ import type { CanvasRecallTarget } from './canvasRecall';
 
 import {
   buildImageRecallSettings,
+  dependsOnWorkflowRun,
   getImageRecallMessage,
   readMetadataReferenceImages,
   getImageRecallTitle,
+  hasRecallableVaeSettings,
   isImageRecallKindAvailable,
   type ImageRecallKind,
   type ImageRecallSkip,
@@ -78,6 +83,34 @@ const getSkippedConceptMessage = ({ name, reason }: ImageRecallSkip, t: TFunctio
       return t('widgets.gallery.itemActions.recall.skippedConcept.modelUnavailable', values);
     case 'unresolved':
       return t('widgets.gallery.itemActions.recall.skippedConcept.unresolved', values);
+  }
+};
+
+/**
+ * Whether the image ran from a workflow, which only the embedded workflow itself says: `has_workflow` is set for every
+ * image that stores its graph, so it cannot tell. A workflow's loader takes components that its metadata node never
+ * names. Asked only where it decides something (`dependsOnWorkflowRun`), through the read Image Details shares, and
+ * answered for the safe side when the read fails, so the panel keeps its picks and the decode settings are held back
+ * (`unreadable`, so the notice can say so).
+ */
+const readMayBeWorkflowRun = async (
+  queryClient: QueryClient,
+  metadata: unknown,
+  supportedModels: GenerateModelConfig[],
+  imageName: string,
+  owner: AccountScope
+): Promise<{ mayBeWorkflowRun: boolean; unreadable: boolean }> => {
+  if (!dependsOnWorkflowRun(metadata, supportedModels)) {
+    return { mayBeWorkflowRun: false, unreadable: false };
+  }
+
+  try {
+    return {
+      mayBeWorkflowRun: (await fetchGalleryImageWorkflow(queryClient, owner, imageName)).workflow !== null,
+      unreadable: false,
+    };
+  } catch {
+    return { mayBeWorkflowRun: true, unreadable: true };
   }
 };
 
@@ -257,9 +290,14 @@ export const getMissingGenerateValuesMessage = (t: TFunction): string =>
 
 export const getCurrentGenerateValues = ({
   generateValues,
+  models,
   supportedModels,
+  fillDefaults = true,
 }: {
+  /** False for a recall that reads the image first: its model, not the fallback's, decides the defaults. */
+  fillDefaults?: boolean;
   generateValues: Record<string, unknown>;
+  models: readonly ComponentModelConfig[];
   supportedModels: GenerateModelConfig[];
 }) => {
   const normalizedValues = normalizeGenerateWidgetValues(generateValues);
@@ -274,16 +312,23 @@ export const getCurrentGenerateValues = ({
   }
 
   const fallbackModelKey = typeof generateValues.modelKey === 'string' ? generateValues.modelKey : null;
-  const fallbackModel = supportedModels.find((model) => model.key === fallbackModelKey) ?? supportedModels[0];
+  const fallbackModel =
+    supportedModels.find((model) => model.key === fallbackModelKey) ?? pickFallbackGenerateModel(supportedModels);
 
-  return fallbackModel
-    ? ({
-        ...getDefaultGenerateSettings(fallbackModel),
-        ...generateValues,
-        model: fallbackModel,
-        modelKey: fallbackModel.key,
-      } as GenerateWidgetValues)
-    : null;
+  if (!fallbackModel) {
+    return null;
+  }
+
+  const initial = {
+    ...getDefaultGenerateSettings(fallbackModel),
+    ...generateValues,
+    model: fallbackModel,
+    modelKey: fallbackModel.key,
+  } as GenerateWidgetValues;
+
+  // The model's default components and VAE fill in as they do when Generate itself picks the first model: once the
+  // values persist with a model, nothing fills them again.
+  return fillDefaults ? { ...initial, ...getModelDefaultFills(fallbackModel, initial, models) } : initial;
 };
 
 let canvasRecallHolder: { owner: AccountScope } | null = null;
@@ -358,7 +403,16 @@ export const executeImageRecall = async ({
       return false;
     }
 
-    const readGenerateValues = () => getCurrentGenerateValues({ generateValues: getGenerateValues(), supportedModels });
+    // A recall of the model reads the image before any default fills a slot, or it would take the default for a pick
+    // the image never made.
+    const recallsModel = kind === 'all' || kind === 'remix';
+    const readGenerateValues = () =>
+      getCurrentGenerateValues({
+        fillDefaults: !recallsModel,
+        generateValues: getGenerateValues(),
+        models,
+        supportedModels,
+      });
     const missingValuesNotice = () =>
       commands.notifications.add({
         kind: 'info',
@@ -375,6 +429,11 @@ export const executeImageRecall = async ({
     const metadata =
       kind === 'dimensions' ? null : await fetchGalleryImageMetadata(queryClient, owner, image.imageName);
     // Checked against the record, not the built list, so it precedes the snapshot.
+    // Read beside the reference lookup, not after it.
+    const workflowRun =
+      kind === 'all' || kind === 'remix'
+        ? readMayBeWorkflowRun(queryClient, metadata, supportedModels, image.imageName, owner)
+        : Promise.resolve({ mayBeWorkflowRun: false, unreadable: false });
     const referenceRecord = kind === 'all' || kind === 'remix' ? readMetadataReferenceImages(metadata) : null;
     let referenceAssets = new Map<string, GalleryImage>();
     let referenceLookupFailed = false;
@@ -399,6 +458,7 @@ export const executeImageRecall = async ({
       }
       referenceLookupFailed = true;
     }
+    const { mayBeWorkflowRun, unreadable: workflowUnreadable } = await workflowRun;
     const hydratedReferences = referenceRecord ? readMetadataReferenceImages(metadata, referenceAssets) : null;
     const recordedReferences = hydratedReferences?.images ?? null;
     const availableReferenceNames = new Set(referenceAssets.keys());
@@ -439,6 +499,7 @@ export const executeImageRecall = async ({
           image,
           isCanvasFrame,
           kind,
+          mayBeWorkflowRun,
           metadata,
           referenceAssets,
           models,
@@ -476,6 +537,7 @@ export const executeImageRecall = async ({
       image,
       isCanvasFrame,
       kind,
+      mayBeWorkflowRun,
       metadata,
       referenceAssets,
       models,
@@ -490,6 +552,23 @@ export const executeImageRecall = async ({
         title: t('widgets.gallery.itemActions.recall.nothingRecalled'),
       });
       return false;
+    }
+
+    // An image that names no model leaves the fallback model of a fresh project, which takes its defaults after all,
+    // but not for a slot recall set from the image (a pick, or an explicit empty one): those are held, and the
+    // defaults resolve beside them, so a slot that hangs on a cleared one is not filled either. A pick recall rejected
+    // leaves its slot to the default.
+    if (recallsModel && !result.fields.includes('model') && !normalizeGenerateWidgetValues(getGenerateValues())) {
+      // A recorded pick whose files are gone stays as recalled, like the main model, LoRAs and adapters of the image,
+      // but does not hold its slot: a working default takes its place.
+      const held = [...result.appliedComponents, ...(result.fields.includes('vae') ? (['vae'] as const) : [])].filter(
+        (setting) => !result.values[setting]?.is_missing
+      );
+
+      result.values = {
+        ...result.values,
+        ...getModelDefaultFills(result.values.model, result.values, models, { held }),
+      };
     }
 
     if (result.fields.includes('referenceImages') && result.values.referenceImages.length > 0) {
@@ -545,6 +624,9 @@ export const executeImageRecall = async ({
           })
         : null,
       skippedRefiner ? getSkippedRefinerMessage(skippedRefiner, t) : null,
+      workflowUnreadable && hasRecallableVaeSettings(metadata, result.values.model)
+        ? t('widgets.gallery.itemActions.recall.decodeSettingsHeldBack')
+        : null,
     ].filter((message) => message !== null);
     const skipMessage = skipMessages.length > 0 ? skipMessages.join(' ') : null;
 
@@ -559,12 +641,27 @@ export const executeImageRecall = async ({
 
     if (result.fields.length > 0) {
       commands.generation.setSettings(result.values, projectId);
+    } else if (kind === 'remix') {
+      // A remix that restored only the Canvas still asks for a new take.
+      commands.generation.patchSettings({ seedMode: result.values.seedMode }, projectId);
     }
+    // A cleared pick is often in the collapsed Advanced section, where the user would not see it go.
+    const clearedMessage =
+      result.cleared.length > 0
+        ? t('widgets.gallery.itemActions.recall.componentsCleared', {
+            labels: result.cleared.map((slot) => t(`widgets.generate.switchSubjects.${slot}`)),
+          })
+        : null;
     commands.notifications.add({
-      kind: 'success',
-      message: canvasApplied
-        ? t('widgets.gallery.itemActions.recall.canvasRecalled')
-        : getImageRecallMessage(result.fields, t),
+      kind: clearedMessage ? 'info' : 'success',
+      message: [
+        canvasApplied
+          ? t('widgets.gallery.itemActions.recall.canvasRecalled')
+          : getImageRecallMessage(result.fields, t),
+        clearedMessage,
+      ]
+        .filter((message) => message !== null)
+        .join(' '),
       title: getImageRecallTitle(kind, t),
     });
     if (skipMessage) {

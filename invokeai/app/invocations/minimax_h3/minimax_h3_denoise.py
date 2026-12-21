@@ -7,7 +7,7 @@ guidance-distilled: no negative prompt, no CFG, one forward per step.
 """
 
 from contextlib import ExitStack
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 import torch
 from PIL import Image
@@ -15,7 +15,6 @@ from tqdm import tqdm
 
 from invokeai.app.invocations.baseinvocation import (
     BaseInvocation,
-    BaseInvocationOutput,
     Classification,
     invocation,
     invocation_output,
@@ -25,20 +24,27 @@ from invokeai.app.invocations.fields import (
     Input,
     InputField,
     LatentsField,
+    MetadataField,
     MiniMaxH3ConditioningField,
     MiniMaxH3FrameConditioningField,
     MiniMaxH3ReferenceConditioningField,
     OutputField,
+    WithMetadata,
+)
+from invokeai.app.invocations.metadata import (
+    MetadataOutput,
+    build_denoise_metadata,
+    serialize_lora_metadata,
 )
 from invokeai.app.invocations.model import MiniMaxH3TransformerField
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.minimax_h3.adaln_overlay import MiniMaxH3AdaLNOverlay, apply_minimax_h3_adaln_overlay
 from invokeai.backend.minimax_h3.denoise import denoise
+from invokeai.backend.minimax_h3.denoise_working_memory import estimate_dit_working_memory
 from invokeai.backend.minimax_h3.packing import (
     MINIMAX_H3_CANVAS_MULTIPLE,
     MINIMAX_H3_FPS,
-    MiniMaxH3PackedSequence,
     audio_latent_num_frames,
     unpack_audio_tokens,
     unpatchify_video_tokens,
@@ -116,8 +122,23 @@ MINIMAX_H3_NUM_FRAMES_LABELS: dict[str, str] = {
 }
 
 
+def load_preview_decoder(context: InvocationContext) -> LoadedModelWithoutConfig | None:
+    """Fetch (a one-time ~23 MB download) and load the taeh3 preview decoder, for the video and the image node.
+
+    Previews degrade gracefully to the linear latent->RGB projection when the download is
+    unavailable (offline installs), so any failure here is a warning, never an error.
+    """
+    try:
+        return context.models.load_remote_model(TAEH3_PREVIEW_MODEL_URL, TAEH3Decoder.load_model)
+    except Exception as e:
+        context.logger.warning(
+            f"MiniMax H3 preview decoder unavailable ({e}); previews fall back to latent projection."
+        )
+        return None
+
+
 @invocation_output("minimax_h3_denoise_output")
-class MiniMaxH3DenoiseOutput(BaseInvocationOutput):
+class MiniMaxH3DenoiseOutput(MetadataOutput):
     """Joint video + audio latents from one MiniMax H3 denoise run."""
 
     video_latents: LatentsField = OutputField(description="5D video latents [1, 24, T_lat, H/16, W/16].")
@@ -129,15 +150,27 @@ class MiniMaxH3DenoiseOutput(BaseInvocationOutput):
     num_frames: int = OutputField(description="Pixel-frame count of the video latents.")
 
 
+def dequant_reservation_bytes(transformer: AnyModel) -> int:
+    """What one forward transiently needs to dequantize the transformer's quantized linears.
+
+    An int8_convrot build materializes each linear's dequantized, derotated weight per forward (~620 MB in bf16 for
+    H3's fused-SwiGLU fc1), which the model's resident size does not account for; zero on a dense build. The
+    weights are materialized in the packed sequence's dtype, which the text projection's weight sets: the loader
+    keeps that projection dense, decoding it if the file quantizes it.
+    """
+    assert isinstance(transformer, MiniMaxH3Transformer3DModel)
+    return peak_dequant_transient_bytes(transformer, transformer.context_embedder.weight.dtype)
+
+
 @invocation(
     "minimax_h3_denoise",
     title="Denoise - MiniMax H3",
     tags=["latents", "video", "audio", "minimax"],
     category="latents",
-    version="1.4.0",
+    version="1.5.0",
     classification=Classification.Prototype,
 )
-class MiniMaxH3DenoiseInvocation(BaseInvocation):
+class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
     """Run the MiniMax H3 joint audio-video denoising loop."""
 
     transformer: MiniMaxH3TransformerField = InputField(
@@ -186,54 +219,6 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
     )
     seed: int = InputField(default=0, description="Randomness seed for reproducibility.")
 
-    @staticmethod
-    def _estimate_working_memory(layout: MiniMaxH3PackedSequence, num_loras: int = 0) -> int:
-        """Estimate peak transformer activation memory (bytes) so the model cache reserves enough headroom.
-
-        The 61.7 GiB bf16 transformer is partially loaded on most cards; without this hint the cache
-        reserves only the small default working memory, packs the device with weights, and the first
-        forward OOMs (a 124-frame 768x1344 t2v is a ~38k-row packed sequence).
-
-        Attention runs through SDPA without materializing scores, so activations scale ~linearly with
-        the packed row count. The dominant per-row bf16 terms concurrently alive inside one block are
-        QKV/attention-out at the 7168-wide attention inner dim and the SwiGLU intermediates at
-        ffn_dim 14336 (~0.16 MiB/row measured together with the residual stream and the fp32 output
-        heads); 0.25 MiB/row leaves ~1.5x margin. Padding rows additionally materialize a boolean
-        (seq x seq) attention mask - and SDPA's convert_boolean_attn_mask then allocates an
-        additive copy at query dtype (2 bytes) plus a possible alignment-pad transient of the same
-        size, so budget 5 bytes per mask entry, not 1. (No current code path emits padding rows;
-        this arms the estimate for ref2va-style layouts.) The fixed base covers streamed block
-        weights arriving on device under partial load (per-op transients up to ~0.5 GiB), the
-        prompt embeds, rotary tables, per-step preview unpatchify, and allocator slack.
-        """
-        MB = 1024**2
-        GB = 1024**3
-        estimated = layout.sequence_length * int(0.25 * MB)
-        if bool((layout.token_tags < 0).any()):
-            estimated += 5 * layout.sequence_length**2
-        estimated += 2 * GB
-        if num_loras > 0:
-            # Sidecar-patched layers (quantized bases) transiently hold a second copy of their
-            # output for the low-rank residual — up to ~2.1 GiB bf16 for the fused-SwiGLU
-            # ff.net.0.proj over a ~38k-row sequence — plus the on-device patch tensors.
-            estimated += int(2.5 * GB)
-        return estimated
-
-    @staticmethod
-    def _load_preview_decoder(context: InvocationContext) -> LoadedModelWithoutConfig | None:
-        """Fetch (a one-time ~23 MB download) and load the taeh3 preview decoder.
-
-        Previews degrade gracefully to the linear latent->RGB projection when the download is
-        unavailable (offline installs), so any failure here is a warning, never an error.
-        """
-        try:
-            return context.models.load_remote_model(TAEH3_PREVIEW_MODEL_URL, TAEH3Decoder.load_model)
-        except Exception as e:
-            context.logger.warning(
-                f"MiniMax H3 preview decoder unavailable ({e}); previews fall back to latent projection."
-            )
-            return None
-
     def _build_reference_state(
         self,
         context: InvocationContext,
@@ -244,6 +229,8 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
         latent_width: int,
         num_audio_latents: int,
         device: torch.device,
+        keyframe_anchors: tuple[str, ...] = (),
+        clean_condition_rows: torch.Tensor | None = None,
     ):
         """Load the encoded references and build the Ref2VA denoise state.
 
@@ -313,7 +300,54 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
             num_inference_steps=self.steps,
             seed=self.seed,
             device=device,
+            keyframe_anchors=keyframe_anchors,
+            clean_condition_rows=clean_condition_rows,
         )
+
+    def _build_metadata(self) -> MetadataField:
+        existing = getattr(self, "metadata", None)
+        existing_mode = existing.root.get("generation_mode") if isinstance(existing, MetadataField) else None
+        if int(self.num_frames) == 5:
+            gen_mode = "minimax_h3_txt2img"
+        elif existing_mode == "minimax_h3_extend_video":
+            gen_mode = "minimax_h3_extend_video"
+        elif getattr(self, "reference_conditioning", None) is not None:
+            gen_mode = (
+                "minimax_h3_ref2v_frames"
+                if getattr(self, "frame_conditioning", None) is not None
+                else "minimax_h3_ref2v"
+            )
+        elif getattr(self, "frame_conditioning", None) is not None:
+            anchors = set(getattr(self.frame_conditioning, "keyframe_anchors", []) or [])
+            if "first" in anchors and "last" in anchors:
+                gen_mode = "minimax_h3_flf2v"
+            elif "last" in anchors and "first" not in anchors:
+                gen_mode = "minimax_h3_lf2v"
+            else:
+                gen_mode = "minimax_h3_i2v"
+        else:
+            gen_mode = "minimax_h3_t2v"
+        updates: dict[str, Any] = {
+            "generation_mode": gen_mode,
+            "width": self.width,
+            "height": self.height,
+            "num_frames": int(self.num_frames),
+            "fps": MINIMAX_H3_FPS,
+            "steps": self.steps,
+            "seed": self.seed,
+            "model": (
+                self.transformer.adaln_overlay.overlay
+                if getattr(self.transformer, "adaln_overlay", None) is not None
+                else self.transformer.transformer
+            ),
+        }
+        if getattr(self.transformer, "adaln_overlay", None) is not None:
+            updates["minimax_h3_hybrid_base_model"] = self.transformer.transformer
+            updates["minimax_h3_hybrid_start_block"] = self.transformer.adaln_overlay.start_block
+
+        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+
+        return build_denoise_metadata(getattr(self, "metadata", None), updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> MiniMaxH3DenoiseOutput:
@@ -335,11 +369,6 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
         num_latent_frames = video_latent_num_frames(num_frames)
         num_audio_latents = audio_latent_num_frames(num_frames)
 
-        if self.frame_conditioning is not None and self.reference_conditioning is not None:
-            raise ValueError(
-                "Frame Conditioning (first/last keyframes, FL2VA) and Reference Conditioning (Ref2VA) are "
-                "mutually exclusive - wire one or the other."
-            )
         transformer_variant = self.transformer.variant
         if self.reference_conditioning is not None and transformer_variant == "fl2va":
             raise ValueError(
@@ -390,6 +419,8 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
                 latent_width,
                 num_audio_latents,
                 device,
+                keyframe_anchors,
+                clean_condition_rows,
             )
         else:
             if cond_info.reference_signature:
@@ -468,15 +499,17 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
 
             return step_callback
 
-        estimated_working_memory = self._estimate_working_memory(state.layout, num_loras=len(self.transformer.loras))
+        estimated_working_memory = estimate_dit_working_memory(
+            state.layout.sequence_length,
+            has_padding_rows=bool((state.layout.token_tags < 0).any()),
+            num_loras=len(self.transformer.loras),
+        )
         transformer_config = context.models.get_config(self.transformer.transformer)
         transformer_info = context.models.load(self.transformer.transformer)
-        # An int8_convrot build materializes each linear's dequantized, derotated weight per forward
-        # (~620 MB for H3's fused-SwiGLU fc1), which the model's resident size does not account for.
         # Added to the activation estimate rather than compared against it: the transient is alive
-        # inside the same forward. Zero on a bf16 build. Read from the unlocked model, before the
-        # VRAM lock the reservation applies to.
-        estimated_working_memory += peak_dequant_transient_bytes(transformer_info.model, torch.bfloat16)
+        # inside the same forward. Read from the unlocked model, before the VRAM lock the reservation
+        # applies to.
+        estimated_working_memory += dequant_reservation_bytes(transformer_info.model)
 
         # The hybrid AdaLN overlay (RAM cache, AdaLN tensors only) is materialized after the
         # transformer's RAM load for the same reason as the LoRA patches below.
@@ -508,7 +541,7 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
         # make_room could otherwise drop the unlocked 23 MB record) and locked before the
         # transformer's VRAM lock, so the partial load accounts for it. Previews are strictly
         # best-effort: no failure here may abort the generation.
-        preview_decoder_info = self._load_preview_decoder(context)
+        preview_decoder_info = load_preview_decoder(context)
         with ExitStack() as stack:
             preview_decoder: TAEH3Decoder | None = None
             if preview_decoder_info is not None:
@@ -609,6 +642,7 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
             width=self.width,
             height=self.height,
             num_frames=num_frames,
+            metadata=self._build_metadata(),
         )
 
     def _materialize_adaln_overlay(
@@ -640,6 +674,7 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation):
                 spec.include_final_layer,
             ),
             MiniMaxH3AdaLNOverlay.load_model,
+            estimate_host_bytes=MiniMaxH3AdaLNOverlay.estimate_host_bytes,
         )
         overlay = overlay_info.model
         if not isinstance(overlay, MiniMaxH3AdaLNOverlay):

@@ -1,12 +1,15 @@
 import type { GenerateLora, VaeModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 
-import { resetArchitectureCapabilities } from '@features/generation/core/architectureCapabilities';
+import { getSchedulerOptions } from '@features/generation/settings';
+import {
+  resetArchitectureCapabilities,
+  setArchitectureCapabilities,
+} from '@features/models/core/architectureCapabilities';
 import {
   architectureCapabilitiesFixture,
   seedArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities.testing';
-import { getSchedulerOptions } from '@features/generation/settings';
+} from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -16,6 +19,7 @@ import {
   isUpscaleBatchCountFixed,
   resolveUpscaleSubmissionValues,
   getUpscaleOutputDimensions,
+  getUpscaleValidationIssues,
   getUpscaleValidationReasons,
   normalizeUpscaleWidgetValues,
   spandrelAutoscaleDimension,
@@ -23,7 +27,6 @@ import {
   isTileControlNetCandidate,
   selectUpscaleMainModel,
   syncUpscaleWidgetValuesWithModels,
-  UPSCALE_ARCHITECTURES,
   UPSCALE_PRESETS,
   upscaleSchedulerOptions,
 } from './settings';
@@ -95,6 +98,20 @@ describe('upscale settings', () => {
     expect(normalizeUpscaleWidgetValues({ mistralEncoderModel: mistral, qwenVlEncoderModel: mistral })).toMatchObject({
       mistralEncoderModel: { key: 'm' },
       qwenVlEncoderModel: null,
+    });
+  });
+
+  it('keeps a saved Text LLM that serves as the encoder through a role, and drops one without the role', () => {
+    const textLlm = {
+      ...model('llm', 'text_llm', 'any'),
+      roles: [{ type: 'qwen3_encoder', variant: 'qwen3_4b' }],
+    };
+
+    expect(normalizeUpscaleWidgetValues({ qwen3EncoderModel: textLlm })).toMatchObject({
+      qwen3EncoderModel: { key: 'llm', type: 'text_llm' },
+    });
+    expect(normalizeUpscaleWidgetValues({ qwen3EncoderModel: { ...textLlm, roles: [] } })).toMatchObject({
+      qwen3EncoderModel: null,
     });
   });
 
@@ -175,6 +192,58 @@ describe('architecture-driven validation', () => {
     expect(values.tileControlnetModel).toBeNull();
   });
 
+  it("refuses an architecture the backend does not describe, rather than guess its node's grid", () => {
+    const values = upscaleReady([
+      model('main', 'main', 'flux'),
+      model('spandrel', 'spandrel_image_to_image', 'any'),
+      model('t5', 't5_encoder', 'any'),
+      model('clip', 'clip_embed', 'any'),
+      model('fluxvae', 'vae', 'flux'),
+    ]);
+
+    setArchitectureCapabilities(architectureCapabilitiesFixture.filter((row) => row.base !== 'flux'));
+
+    expect(getUpscaleValidationIssues(values)).toContainEqual({
+      message: 'The backend does not describe the FLUX.1 architecture, so Upscale cannot run it.',
+      section: 'generation',
+    });
+  });
+
+  it('blocks a FLUX.1 Diffusers main, which the FLUX.1 loader cannot run, in the generation section', () => {
+    const values = upscaleReady([
+      { ...model('main', 'main', 'flux'), format: 'diffusers' } as ModelConfig,
+      model('spandrel', 'spandrel_image_to_image', 'any'),
+      model('t5', 't5_encoder', 'any'),
+      model('clip', 'clip_embed', 'any'),
+      model('fluxvae', 'vae', 'flux'),
+    ]);
+
+    expect(getUpscaleValidationIssues(values)).toEqual([
+      {
+        message:
+          'Upscale cannot run FLUX.1 models in Diffusers format. Install a checkpoint, GGUF, BnB NF4 or SDNQ version instead.',
+        section: 'generation',
+      },
+    ]);
+  });
+
+  it('exempts a self-contained SDNQ pipeline, which ships its own parts, and asks one that lacks them for its encoders', () => {
+    const submodels = Object.fromEntries(
+      ['transformer', 'vae', 'text_encoder', 'tokenizer', 'text_encoder_2', 'tokenizer_2'].map((name) => [name, {}])
+    );
+    const complete = { ...model('main', 'main', 'flux'), format: 'sdnq_quantized', submodels } as ModelConfig;
+    const { text_encoder_2: _t5, ...withoutT5 } = submodels;
+    const partial = { ...complete, submodels: withoutT5 } as ModelConfig;
+    const spandrel = model('spandrel', 'spandrel_image_to_image', 'any');
+
+    expect(getUpscaleValidationReasons(upscaleReady([complete, spandrel]))).toEqual([]);
+    expect(getUpscaleValidationReasons(upscaleReady([partial, spandrel]))).toEqual([
+      'Upscale needs a T5 encoder for this main model.',
+      'Upscale needs a CLIP Embed model for this main model.',
+      'Upscale needs a VAE for this main model.',
+    ]);
+  });
+
   it('blocks the run when a required component has been uninstalled', () => {
     const installed = [
       model('main', 'main', 'flux'),
@@ -190,23 +259,29 @@ describe('architecture-driven validation', () => {
   });
 });
 
-describe('the architecture table', () => {
-  it.each(Object.entries(UPSCALE_ARCHITECTURES))('agrees with the served %s capabilities', (base, architecture) => {
-    // The fixture is the response the backend serves, pinned by `test_capabilities_fixture.py`, so a grid or
-    // negative-prompt change on a denoise node fails here instead of at enqueue.
-    const served = architectureCapabilitiesFixture.find((row) => row.base === base && row.variant === null);
-
-    expect(served?.features.dimension_grid).toBe(architecture.denoiseGrid);
-    expect(served?.features.negative_prompt.usage).toBe(architecture.negativePrompt);
-  });
-});
-
 const withVariant = (config: ModelConfig, variant: string): ModelConfig => ({ ...config, variant }) as ModelConfig;
 
 const QWEN3_4B = withVariant(model('qwen3-4b', 'qwen3_encoder', 'any'), 'qwen3_4b');
 const QWEN3_8B = withVariant(model('qwen3-8b', 'qwen3_encoder', 'any'), 'qwen3_8b');
 const QWEN3_06B = withVariant(model('qwen3-06b', 'qwen3_encoder', 'any'), 'qwen3_06b');
 describe('text encoder and VAE components', () => {
+  it('offers a Qwen3 4B Text LLM to Z-Image upscale through its role and refuses an 8B one', () => {
+    const roleLlm = (variant: string): ModelConfig =>
+      ({ ...model(`llm-${variant}`, 'text_llm', 'any'), roles: [{ type: 'qwen3_encoder', variant }] }) as ModelConfig;
+    const values = (llm: ModelConfig) => ({
+      ...createDefaultUpscaleWidgetValues([
+        model('spandrel', 'spandrel_image_to_image', 'any'),
+        model('z', 'main', 'z-image'),
+        model('flux-vae', 'vae', 'flux'),
+        llm,
+      ]),
+      inputImage: { height: 64, image_name: 'in.png', width: 64 },
+    });
+
+    expect(values(roleLlm('qwen3_4b')).qwen3EncoderModel?.key).toBe('llm-qwen3_4b');
+    expect(values(roleLlm('qwen3_8b')).qwen3EncoderModel).toBeNull();
+  });
+
   const ready = (models: ModelConfig[]) => ({
     ...createDefaultUpscaleWidgetValues(models),
     inputImage: { height: 64, image_name: 'in.png', width: 64 },
@@ -326,9 +401,10 @@ describe('schedulers per architecture', () => {
     const offered = (base: string) =>
       upscaleSchedulerOptions(model(base, 'main', base) as never).map((option) => option.value);
 
-    expect(offered('flux')).toEqual(['euler', 'heun']);
-    expect(offered('z-image')).toEqual(['euler', 'heun']);
-    expect(offered('anima')).toEqual(['euler', 'dpmpp_2m', 'dpmpp_2m_sde', 'er_sde']);
+    expect(offered('flux')).toEqual(['euler', 'heun', 'lcm']);
+    expect(offered('z-image')).toEqual(['euler', 'heun', 'lcm']);
+    expect(offered('anima')).toEqual(['euler', 'heun', 'dpmpp_2m', 'dpmpp_2m_sde', 'er_sde', 'lcm']);
+    // `krea2_denoise` and `qwen_image_denoise` have no scheduler input.
     expect(offered('krea-2')).toEqual(['euler']);
     expect(offered('qwen-image')).toEqual(['euler']);
     expect(offered('flux2')).toEqual(['euler']);

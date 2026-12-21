@@ -1,8 +1,8 @@
 import type {
   GenerateLora,
   GenerationModelCatalogItem as ModelConfig,
-  LoraModelConfig,
   MainModelConfig,
+  WanLoraTarget,
 } from '@features/generation/contracts';
 import type {
   VideoAspectRatioId,
@@ -35,7 +35,10 @@ import {
 } from '@features/video';
 import { SEED_MAX } from '@platform/core/seed';
 
+import { withRemixSeedMode } from './imageRecall';
 import {
+  mergeOpposingWanLoraTargets,
+  readMetadataLoraTarget,
   resolveRecordedModel,
   toRecordedModelRef,
   type RecordedModelPolicy,
@@ -63,6 +66,7 @@ const VIDEO_GENERATION_MODE_IDS: ReadonlySet<string> = new Set([
   'minimax_h3_flf2v',
   'minimax_h3_extend_video',
   'minimax_h3_ref2v',
+  'minimax_h3_ref2v_frames',
   'ltx2_t2v',
   'ltx2_i2v',
   'ltx2_a2v',
@@ -239,7 +243,7 @@ export interface VideoRecallRecord {
   /** Whether the record carries a `loras` list at all; a partial recall replaces the panel's set only then. */
   hasLoraList: boolean;
   /** The usable entries of `loras`; a missing weight reads as 1. */
-  loras: readonly { model: RecordedModelRef; weight: number }[];
+  loras: readonly { lowNoiseWeight?: number; model: RecordedModelRef; target?: WanLoraTarget; weight: number }[];
   hybridStartBlock: number | null;
   contextFrames: number | null;
   /** Keyframes and source clip; in extend mode the first frame was extracted from the source, so it is dropped. */
@@ -270,20 +274,40 @@ const getConditioningClip = (metadata: Record<string, unknown>): VideoRecallCond
   return name !== null && (role === 'audio' || role === 'video') ? { name, role } : null;
 };
 
-const getLoras = (metadata: Record<string, unknown>): { model: RecordedModelRef; weight: number }[] =>
-  Array.isArray(metadata.loras)
-    ? metadata.loras.flatMap((entry) => {
-        const model = isRecord(entry) ? toRecordedModelRef(entry.model) : null;
+const getLoras = (
+  metadata: Record<string, unknown>
+): { lowNoiseWeight?: number; model: RecordedModelRef; target?: WanLoraTarget; weight: number }[] => {
+  if (!Array.isArray(metadata.loras)) {
+    return [];
+  }
 
-        if (!model) {
-          return [];
-        }
+  const loras: { lowNoiseWeight?: number; model: RecordedModelRef; target?: WanLoraTarget; weight: number }[] = [];
 
-        const weight = typeof entry.weight === 'number' && Number.isFinite(entry.weight) ? entry.weight : 1;
+  for (const entry of metadata.loras) {
+    const model = isRecord(entry) ? toRecordedModelRef(entry.model) : null;
 
-        return [{ model, weight }];
-      })
-    : [];
+    if (!model) {
+      continue;
+    }
+
+    const weight = typeof entry.weight === 'number' && Number.isFinite(entry.weight) ? entry.weight : 1;
+    const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};
+    const existingIndex = model.key ? loras.findIndex((lora) => lora.model.key === model.key) : -1;
+
+    if (existingIndex !== -1) {
+      const merged = mergeOpposingWanLoraTargets(loras[existingIndex]!, { target: targetFields.target, weight });
+
+      if (merged) {
+        loras[existingIndex] = merged;
+      }
+      continue;
+    }
+
+    loras.push({ model, weight, ...targetFields });
+  }
+
+  return loras;
+};
 
 const getReferences = (recorded: unknown[]): VideoRecallReferenceName[] =>
   // Capped at the request maximum (3 videos + 9 images): corrupt metadata must not drive unbounded gallery resolves.
@@ -426,23 +450,25 @@ export const getVideoSizeRecalls = (
   return recalls;
 };
 
-/** The one target resolution at which `media` size the canvas to exactly `width` x `height`; null when none or several do. */
+/** Resolve equivalent canvas presets without changing the recorded size; retain the current choice when it fits. */
 const getMediaSizedResolution = (
   model: MainModelConfig,
   media: Pick<
     VideoWidgetValues,
-    'aspectRatioId' | 'conditioningClip' | 'firstFrameImage' | 'lastFrameImage' | 'sourceVideo'
+    'aspectRatioId' | 'conditioningClip' | 'firstFrameImage' | 'lastFrameImage' | 'sourceVideo' | 'targetResolution'
   >,
   width: number,
   height: number
 ): Pick<VideoSizePreset, 'targetResolution'> | null => {
-  const [match, ...others] = getVideoTargetResolutionOptions(model).filter((option) => {
+  const matches = getVideoTargetResolutionOptions(model).filter((option) => {
     const canvas = getVideoDimensions(model, { ...media, targetResolution: option.id });
 
     return canvas?.width === width && canvas.height === height;
   });
 
-  return match && others.length === 0 ? { targetResolution: match.id } : null;
+  const match = matches.find((option) => option.id === media.targetResolution) ?? matches[0];
+
+  return match ? { targetResolution: match.id } : null;
 };
 
 const isCanvasFromRecordedMedia = ({ conditioningClip, media }: VideoRecallRecord): boolean =>
@@ -585,8 +611,11 @@ export const getVideoRecallMediaNames = (record: VideoRecallRecord): VideoRecall
       mediaNames.lastFrameName = media.lastFrameName;
     }
   } else if (references.length > 0) {
-    // References replace frame slots, but a recorded source video rides ALONGSIDE: reference-extend appends to it.
+    // Frames are recorded only by a combined references-and-frames run; a recorded source video rides ALONGSIDE:
+    // reference-extend appends to it.
     mediaNames.references = [...references];
+    mediaNames.firstFrameName = media.firstFrameName;
+    mediaNames.lastFrameName = media.lastFrameName;
     if (media.sourceVideoName) {
       mediaNames.sourceVideoName = media.sourceVideoName;
       mediaNames.sourceVideoTrim = record.sourceVideoTrim;
@@ -658,6 +687,8 @@ export const buildVideoRecallSettings = ({
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
     }
+  } else if (kind === 'remix') {
+    values = withRemixSeedMode(values);
   }
 
   if (kind === 'seed') {
@@ -704,7 +735,7 @@ export const buildVideoRecallSettings = ({
     recalledModel &&
     recordedMode?.startsWith('minimax_h3_')
   ) {
-    const task = recordedMode === 'minimax_h3_ref2v' ? 'ref2va' : 'fl2va';
+    const task = recordedMode === 'minimax_h3_ref2v' || recordedMode === 'minimax_h3_ref2v_frames' ? 'ref2va' : 'fl2va';
     const h3TaskOverride = task !== getEffectiveVideoModel(recalledModel, {}).variant ? task : undefined;
     values = { ...values, model: recalledModel, h3TaskOverride };
   }
@@ -849,13 +880,37 @@ export const buildVideoRecallSettings = ({
     }
   }
 
-  const resolvedLoras = record.loras.flatMap((entry) => {
+  const resolvedLoras: GenerateLora[] = [];
+
+  for (const entry of record.loras) {
     const installed = resolveVideoModel(entry.model, models);
 
-    return installed && isLoraModelConfig(installed) && isLoraCompatibleWithModel(installed, model)
-      ? [{ isEnabled: true, model: installed as LoraModelConfig, weight: entry.weight }]
-      : [];
-  });
+    if (!installed || !isLoraModelConfig(installed) || !isLoraCompatibleWithModel(installed, model)) {
+      continue;
+    }
+
+    const existingIndex = resolvedLoras.findIndex((lora) => lora.model.key === installed.key);
+
+    if (existingIndex !== -1) {
+      const merged = mergeOpposingWanLoraTargets(resolvedLoras[existingIndex]!, {
+        target: entry.target,
+        weight: entry.weight,
+      });
+
+      if (merged) {
+        resolvedLoras[existingIndex] = merged;
+      }
+      continue;
+    }
+
+    resolvedLoras.push({
+      isEnabled: true,
+      model: installed,
+      weight: entry.weight,
+      ...(entry.target !== undefined ? { target: entry.target } : {}),
+      ...(entry.lowNoiseWeight !== undefined ? { lowNoiseWeight: entry.lowNoiseWeight } : {}),
+    });
+  }
 
   // Reproduce the recorded LoRA set, even empty; a partial record without `loras` leaves the panel's set.
   if (lorasRecalled && (resolvedLoras.length > 0 || values.loras.length > 0)) {

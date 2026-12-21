@@ -71,21 +71,13 @@ def test_release_shared_weights_frees_at_last_reference():
     assert store.refcount("m") == 2
 
     cached_a.release_shared_weights()
+    cached_a.release_shared_weights()
     assert store.refcount("m") == 1
     assert "m" in store
 
     cached_b.release_shared_weights()
     assert "m" not in store
     assert store.total_bytes_in_use() == 0
-
-
-def test_release_shared_weights_is_idempotent():
-    store = SharedCpuWeightsStore()
-    cached = CachedModelWithPartialLoad(DummyModule(), CPU, keep_ram_copy=True, shared_store=store, cache_key="m")
-    cached.release_shared_weights()
-    cached.release_shared_weights()  # second call must not double-decrement
-    assert store.refcount("m") == 0
-    assert "m" not in store
 
 
 def test_no_store_means_no_sharing_and_no_release_error():
@@ -126,3 +118,36 @@ def test_acquire_is_released_if_repoint_fails():
 
     assert store.refcount("m") == 1  # back to just the first device, not leaked at 2
     assert first.uses_shared_weights  # keep the first wrapper alive through the assertions above
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["full", "partial"])
+def test_repoint_failure_releases_retired_entry_after_replacement(partial):
+    store = SharedCpuWeightsStore()
+    canonical = store.acquire("m", DummyModule().state_dict())
+    canonical_bytes = store.total_bytes_in_use()
+    replacement = DummyModule().state_dict()
+    incoming = DummyModule()
+
+    def replace_and_fail(*args):
+        assert store.peek("m") is canonical
+        assert store.refcount("m") == 2
+        assert store.invalidate("m") == 1
+        store.acquire("m", replacement)
+        raise RuntimeError("re-point failed after replacement")
+
+    incoming.register_load_state_dict_pre_hook(replace_and_fail)
+    kwargs = {"keep_ram_copy": True, "shared_store": store, "cache_key": "m"}
+    with pytest.raises(RuntimeError, match="re-point failed after replacement"):
+        if partial:
+            CachedModelWithPartialLoad(incoming, CPU, **kwargs)
+        else:
+            CachedModelOnlyFullLoad(incoming, CPU, total_bytes=canonical_bytes, **kwargs)
+
+    assert store.peek("m") is replacement
+    assert store.refcount("m") == 1
+    assert store.retired_bytes() == canonical_bytes
+    store.release("m", canonical)
+    assert store.retired_bytes() == 0
+    assert store.peek("m") is replacement
+    store.release("m", replacement)
+    assert store.total_bytes_in_use() == 0

@@ -12,7 +12,7 @@ import { PLURAL_SUFFIX } from './i18n.mjs';
 import { fileDirectory, sidebarGroupKey } from './sidebar.mjs';
 import { stripSortPrefix } from './sort-prefix.mjs';
 
-// `src/content/i18n/en.json` is what Crowdin translates. These tests keep it in step with the code.
+// `src/content/i18n/en.json` is what each locale's UI strings translate. These tests keep it in step with the code.
 
 const builtInKeys = new Set(Object.keys(i18nSchema().shape));
 const { default: builtInEnglish } = await import(
@@ -93,7 +93,7 @@ describe('en.json', () => {
     assert.deepEqual(unused, []);
   });
 
-  // A built-in string in en.json comes back as English in every locale Crowdin has not translated it for, in place of
+  // A built-in string in en.json comes back as English in every locale that has not translated it, in place of
   // Starlight's own translation.
   it('overrides a built-in Starlight string only to reword it', () => {
     const copies = Object.keys(en).filter((key) => builtInKeys.has(key) && en[key] === builtInEnglish[key]);

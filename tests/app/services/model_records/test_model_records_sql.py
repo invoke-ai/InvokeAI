@@ -22,7 +22,7 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH, MAX_PATH_LENGTH, ModelQueries
 from invokeai.app.services.shared.database.schema.models import models
 from invokeai.app.services.shared.pagination import SQLiteDirection
-from invokeai.backend.model_manager.configs.base import Config_Base
+from invokeai.backend.model_manager.configs.base import Config_Base, ModelRole
 from invokeai.backend.model_manager.configs.controlnet import ControlAdapterDefaultSettings
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SDXL_Config
 from invokeai.backend.model_manager.configs.main import (
@@ -32,8 +32,12 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_SDXL_Config,
     MainModelDefaultSettings,
 )
+from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Qwen3Encoder_Config
-from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config
+from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
+    Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
+    Qwen3VLEncoder_Qwen3VLEncoder_Config,
+)
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
@@ -46,6 +50,8 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     ModelVariantType,
     Qwen3VariantType,
+    Qwen3VLVariantType,
+    Qwen35VariantType,
     SchedulerPredictionType,
 )
 from invokeai.backend.util.logging import InvokeAILogger
@@ -79,6 +85,47 @@ def test_type(store: ModelRecordServiceBase):
     store.add_model(config)
     config1 = store.get_model("key1")
     assert isinstance(config1, TI_File_SD1_Config)
+
+
+def test_legacy_record_accepts_source_links_without_losing_its_original_source(
+    store: ModelRecordServiceSQL, database: Database
+) -> None:
+    legacy = example_ti_config("key1").model_dump(mode="json")
+    legacy.pop("source_urls")
+    legacy["source_url"] = "https://example.com/legacy"
+    database.queries.models.insert("key1", json.dumps(legacy))
+
+    assert store.get_model("key1").source_urls == []
+    store.update_model(
+        "key1", ModelRecordChanges(source_urls=["https://example.com/model", "https://example.com/quantized"])
+    )
+    store.update_model("key1", ModelRecordChanges(name="renamed"))
+    updated = store.get_model("key1")
+    assert updated.source_urls == ["https://example.com/model", "https://example.com/quantized"]
+    assert updated.source_url == "https://example.com/legacy"
+    assert updated.source == "test/source/"
+
+    store.update_model("key1", ModelRecordChanges(source_urls=[]))
+    assert store.get_model("key1").source_urls == []
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "file:///tmp/model", "https:///model", "", 12])
+def test_source_links_reject_non_http_urls(url: Any) -> None:
+    from invokeai.backend.model_manager.starter_models import StarterModel
+
+    with pytest.raises(ValidationError):
+        ModelRecordChanges(source_urls=[url])
+    with pytest.raises(ValidationError):
+        TI_File_SD1_Config.model_validate({**example_ti_config().model_dump(), "source_urls": [url]})
+    with pytest.raises(ValidationError):
+        StarterModel(
+            name="model",
+            description="model",
+            source="org/repo",
+            base=BaseModelType.StableDiffusion1,
+            type=ModelType.Main,
+            source_urls=[url],
+        )
 
 
 def test_raises_on_violating_uniqueness(store: ModelRecordServiceBase):
@@ -138,6 +185,28 @@ def test_update_changing_type_drops_stale_format_and_variant(store: ModelRecordS
 
     changes = ModelRecordChanges(type=ModelType.TextLLM)
     new_config = store.update_model(config.key, changes, allow_class_change=True)
+    assert isinstance(new_config, TextLLM_Diffusers_Config)
+
+
+def test_a_qwen3_vl_encoder_folder_made_a_text_llm_is_not_taken_for_an_encoders_view(
+    store: ModelRecordServiceBase,
+) -> None:
+    """Its `format` and `variant` match the Text LLM view of a single-file encoder, which exists only as a view: the
+    record has to become an ordinary Text LLM folder."""
+    config = Qwen3VLEncoder_Qwen3VLEncoder_Config(
+        key="key1",
+        source="test/source/",
+        source_type=ModelSourceType.Path,
+        path="/tmp/Qwen3-VL-4B-Instruct",
+        file_size=1024,
+        name="Qwen3-VL-4B-Instruct",
+        hash="ABC123",
+        variant=Qwen3VLVariantType.Qwen3VL_4B,
+    )
+    store.add_model(config)
+
+    new_config = store.update_model("key1", ModelRecordChanges(type=ModelType.TextLLM), allow_class_change=True)
+
     assert isinstance(new_config, TextLLM_Diffusers_Config)
 
 
@@ -710,6 +779,19 @@ def test_models_that_tie_are_listed_by_key_and_names_ignore_case(store: ModelRec
         assert keys(order_by, SQLiteDirection.Descending) == ["k4", "k3", "k2", "k1"]
 
 
+def test_names_beyond_ascii_sort_ignoring_case_and_equal_ones_by_key(store: ModelRecordServiceBase) -> None:
+    # `å` sorts after `z`; `Åland` and `åland` are the same name, so their keys order them.
+    for key, name in (("k4", "Ångström"), ("k3", "zebra"), ("k2", "åland"), ("k1", "Åland")):
+        store.add_model(_embedding(key, name=name))
+
+    def keys(order_by: ModelRecordOrderBy, direction: SQLiteDirection) -> list[str]:
+        return [model.key for model in store.search_by_attr(order_by=order_by, direction=direction)]
+
+    for order_by in (ModelRecordOrderBy.Name, ModelRecordOrderBy.Default):
+        assert keys(order_by, SQLiteDirection.Ascending) == ["k3", "k1", "k2", "k4"]
+        assert keys(order_by, SQLiteDirection.Descending) == ["k4", "k2", "k1", "k3"]
+
+
 _MAIN = {
     "variant": ModelVariantType.Normal,
     "prediction_type": SchedulerPredictionType.Epsilon,
@@ -868,3 +950,102 @@ def test_a_key_or_path_longer_than_a_record_holds_is_refused(store: ModelRecordS
     with pytest.raises(ValueError, match="path"):
         store.update_model("key1", ModelRecordChanges(path=too_long_path))
     assert store.get_model("key1").path == "/tmp/key1.bin"
+
+
+def _text_llm_serving_as_the_qwen3_5_encoder() -> TextLLM_Checkpoint_Config:
+    return TextLLM_Checkpoint_Config(
+        key="key1",
+        source="test/source/",
+        source_type=ModelSourceType.Path,
+        path="/tmp/qwen3.5_9b.safetensors",
+        file_size=1024,
+        name="Qwen3.5 9B",
+        hash="ABC123",
+        roles=[ModelRole(type=ModelType.Qwen35Encoder, variant=Qwen35VariantType.Qwen35_9B)],
+    )
+
+
+def test_a_manual_type_change_discards_the_roles(store: ModelRecordServiceBase) -> None:
+    """Roles are derived by identification; a type change would leave them describing the old type."""
+    store.add_model(_text_llm_serving_as_the_qwen3_5_encoder())
+
+    encoder = store.update_model(
+        "key1",
+        ModelRecordChanges(type=ModelType.Qwen35Encoder, variant=Qwen35VariantType.Qwen35_9B),
+        allow_class_change=True,
+    )
+    assert isinstance(encoder, Qwen35Encoder_Checkpoint_Config)
+    assert encoder.roles == []
+
+
+def test_a_manual_type_change_back_to_a_text_llm_also_discards_the_roles(store: ModelRecordServiceBase) -> None:
+    store.add_model(
+        Qwen35Encoder_Checkpoint_Config(
+            key="key1",
+            source="test/source/",
+            source_type=ModelSourceType.Path,
+            path="/tmp/qwen3.5_9b.safetensors",
+            file_size=1024,
+            name="Qwen3.5 9B",
+            hash="ABC123",
+            variant=Qwen35VariantType.Qwen35_9B,
+            roles=[ModelRole(type=ModelType.TextLLM)],
+        )
+    )
+
+    text_llm = store.update_model("key1", ModelRecordChanges(type=ModelType.TextLLM), allow_class_change=True)
+
+    assert isinstance(text_llm, TextLLM_Checkpoint_Config)
+    assert text_llm.roles == []
+    assert store.get_model("key1").roles == []
+
+
+def test_a_change_that_keeps_the_type_keeps_the_roles(store: ModelRecordServiceBase) -> None:
+    store.add_model(_text_llm_serving_as_the_qwen3_5_encoder())
+
+    for allow_class_change in (False, True):
+        updated = store.update_model(
+            "key1", ModelRecordChanges(name=f"renamed {allow_class_change}"), allow_class_change=allow_class_change
+        )
+        assert [role.type for role in updated.roles] == [ModelType.Qwen35Encoder]
+        assert [role.type for role in store.get_model("key1").roles] == [ModelType.Qwen35Encoder]
+
+
+def _stored(store: ModelRecordServiceSQL, key: str) -> dict:
+    stored = store._queries.models.get(key)
+    assert stored is not None
+    return json.loads(stored)
+
+
+def test_a_record_without_roles_is_stored_without_a_roles_key(store: ModelRecordServiceSQL) -> None:
+    """A build that predates roles must still read every record this one writes: a config that forbids extra fields
+    would drop one carrying `roles: []`."""
+    store.add_model(example_ti_config("plain"))
+    with_roles = _text_llm_serving_as_the_qwen3_5_encoder()
+    store.add_model(with_roles)
+
+    assert "roles" not in _stored(store, "plain")
+    assert store.get_model("plain").roles == []
+    assert len(_stored(store, "key1")["roles"]) == 1
+    assert [role.type for role in store.get_model("key1").roles] == [ModelType.Qwen35Encoder]
+
+    store.update_model("plain", ModelRecordChanges(name="renamed"))
+    store.replace_model("key1", store.get_model("key1").model_copy(update={"roles": []}))
+    assert "roles" not in _stored(store, "plain")
+    assert "roles" not in _stored(store, "key1")
+
+
+def test_resending_the_same_type_with_base_and_format_keeps_the_roles(store: ModelRecordServiceSQL) -> None:
+    """The edit form posts type, base and format back with every save."""
+    store.add_model(_text_llm_serving_as_the_qwen3_5_encoder())
+
+    updated = store.update_model(
+        "key1",
+        ModelRecordChanges(
+            type=ModelType.TextLLM, base=BaseModelType.Any, format=ModelFormat.Checkpoint, name="renamed"
+        ),
+        allow_class_change=True,
+    )
+
+    assert [role.type for role in updated.roles] == [ModelType.Qwen35Encoder]
+    assert [role.type for role in store.get_model("key1").roles] == [ModelType.Qwen35Encoder]

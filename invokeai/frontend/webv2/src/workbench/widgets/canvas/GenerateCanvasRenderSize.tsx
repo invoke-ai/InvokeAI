@@ -7,8 +7,11 @@ import type { Project } from '@workbench/projectContracts';
 
 import { Box, createListCollection, HStack, NumberInput, Stack, Text } from '@chakra-ui/react';
 import { resolveCanvasProcessingSize } from '@features/generation/canvasProcessingSize';
-import { getArchitectureCapabilitiesSnapshot, subscribeArchitectureCapabilities } from '@features/generation/runtime';
 import { clampDimension, getGenerationDimensions, isGenerateModelConfig } from '@features/generation/settings';
+import {
+  getArchitectureCapabilitiesSnapshot,
+  subscribeArchitectureCapabilities,
+} from '@features/models/architecturesStore';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Field, Select, Tooltip } from '@platform/ui';
 import {
@@ -123,7 +126,10 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
     },
     [patch, processingSize, scaling.height, scaling.width]
   );
-  const snap = useCallback((value: number) => clampDimension(value, dimensions.grid), [dimensions.grid]);
+  const snap = useCallback(
+    (value: number) => clampDimension(value, dimensions.grid, dimensions.max),
+    [dimensions.grid, dimensions.max]
+  );
   const { lockedRatio } = context;
   // Typing needs the raw digits to land; the size snaps to the grid on commit (Enter / blur), and the compiler clamps
   // whatever is persisted meanwhile. A locked ratio derives the other side as the frame's own width and height do:

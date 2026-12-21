@@ -5,11 +5,12 @@ import type { ComponentType } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { architectureCapabilitiesFixture } from '@features/generation/core/architectureCapabilities.testing';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
-import { ensureArchitectureCapabilitiesLoaded } from '@features/generation/data/architectureCapabilitiesStore';
 import { wildcardsQueryOptions } from '@features/generation/data/wildcards';
+import { promptTemplatesQueryOptions } from '@features/generation/queries';
 import { flushGenerateDrafts } from '@features/generation/react';
+import { ensureArchitectureCapabilitiesLoaded } from '@features/models/architecturesStore';
+import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { createExternalStoreCore, type ExternalStoreCore } from '@platform/state/externalStoreCore';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
@@ -23,11 +24,17 @@ import { userEvent } from 'vitest/browser';
 import { GenerateWidgetView } from './GenerateWidgetView';
 import { GenerationUiProvider, type GenerationModelSelectProps, type GenerationUiAdapter } from './GenerationUiContext';
 vi.mock('react-i18next', () => {
-  const t = (key: string, options?: { labels?: string }) => (options?.labels ? `${key}: ${options.labels}` : key);
+  // Shows the cleared-settings list a model-switch confirmation formats into its body, and the model a slot names.
+  const t = (key: string, options?: { labels?: string; name?: string }) =>
+    options?.labels
+      ? `${key}: ${options.labels}`
+      : key === 'widgets.generate.componentFrom'
+        ? `${key}: ${options?.name}`
+        : key;
   return { useTranslation: () => ({ i18n: { resolvedLanguage: 'en' }, t }) };
 });
 
-vi.mock('@features/generation/data/architectureCapabilitiesApi', () => ({
+vi.mock('@features/models/data/architectureCapabilitiesApi', () => ({
   getArchitectureCapabilities: () => Promise.resolve(architectureCapabilitiesFixture),
 }));
 
@@ -96,6 +103,7 @@ const ANIMA_INPAINT_ADAPTER = {
   type: 'controlnet',
 } as GenerationModelCatalogItem;
 const MainModelPicker = ({
+  emptyLabel,
   filter,
   id,
   invalid,
@@ -119,12 +127,19 @@ const MainModelPicker = ({
   ) : (
     <div
       aria-invalid={invalid}
+      data-component-empty-label={emptyLabel}
       data-component-placeholder={placeholder}
       data-component-types={modelTypes.join(',')}
       data-component-value={value ?? ''}
     >
       {stableGroups.models.catalog
-        .filter((model) => modelTypes.includes(model.type) && (filter?.(model) ?? true))
+        .filter(
+          (model) =>
+            [model.type, ...((model.roles as { type: string }[] | undefined) ?? []).map((role) => role.type)].some(
+              (type) => modelTypes.includes(type)
+            ) &&
+            (filter?.(model) ?? true)
+        )
         .map((model) => (
           <button key={model.key} data-component-pick={model.key} type="button" onClick={() => onChange(model)}>
             {model.name}
@@ -168,7 +183,12 @@ const createStableGroups = () => ({
   account: { currentUserId: null, multiuserEnabled: false },
   aspectRatioPresets: { isFull: false, presets: [], remove: noop, save: () => null, update: noop },
   capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-  gallery: { findImage: noop, getUploadBoardId: () => Promise.resolve('none'), selectedImage: null, touchImages: noop },
+  gallery: {
+    findImage: noop,
+    getUploadBoardId: () => Promise.resolve('none'),
+    selectedImageStore: { getSnapshot: () => null, subscribe: () => noop },
+    touchImages: noop,
+  },
   models: {
     ModelSelect: MainModelPicker,
     catalog: CATALOG,
@@ -302,6 +322,58 @@ afterEach(async () => {
   accountLifecycle.invalidate();
 });
 
+describe('Canvas hosted-provider preflight', () => {
+  it('shows a conditional Canvas budget hint without a blocking issue', async () => {
+    const model = {
+      ...MODEL,
+      base: 'external',
+      type: 'external_image_generator',
+      key: 'seedream',
+      name: 'Seedream',
+      provider_id: 'seedream',
+      provider_model_id: 'seedream-4-5-251128',
+      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+    } as unknown as GenerationModelCatalogItem;
+    stableGroups.models.catalog = [model];
+    await settle(() =>
+      storedValues().patchSnapshot({
+        ...getDefaultGenerateSettings(model as never),
+        modelKey: model.key,
+        referenceImages: Array.from({ length: 14 }, (_, i) => ({
+          id: `ref-${i}`,
+          isEnabled: true,
+          config: {
+            type: 'external_reference_image',
+            image: {
+              imageName: `ref-${i}.png`,
+              width: 512,
+              height: 512,
+              original: { image: { image_name: `ref-${i}.png`, width: 512, height: 512 } },
+            },
+          },
+        })),
+      })
+    );
+    const adapter = buildAdapter();
+    adapter.project = { ...adapter.project, invocationSourceId: 'canvas' };
+    await renderAdapter(adapter);
+    const hint = 'widgets.generate.canvasReferenceImageBudgetHint';
+    const issue = 'Seedream supports at most 15 images total (reference + init + output), got 16.';
+    expect(host!.textContent).toContain(hint);
+    expect(host!.textContent).not.toContain(issue);
+    await renderAdapter(buildAdapter());
+    expect(host!.textContent).not.toContain(hint);
+    await renderAdapter(adapter);
+    await settle(() => {
+      const references = storedValues().getSnapshot().referenceImages as { isEnabled: boolean }[];
+      storedValues().patchSnapshot({
+        referenceImages: references.map((ref, i) => (i === 0 ? { ...ref, isEnabled: false } : ref)),
+      });
+    });
+    expect(host!.textContent).not.toContain(hint);
+  });
+});
+
 describe('GenerateSettingsForm Anima inpaint adapter', () => {
   const adapterSlot = () => host!.querySelector<HTMLElement>('[data-component-types="controlnet"]');
   const weightLabel = 'widgets.generate.animaInpaintAdapterWeight';
@@ -427,8 +499,49 @@ describe('GenerateSettingsForm required components', () => {
 
     await selectModel(diffusers);
     expect(slotStates()).toEqual([
-      { error: null, invalid: false, placeholder: 'widgets.generate.modelDefault' },
-      { error: null, invalid: false, placeholder: 'widgets.generate.modelDefault' },
+      { error: null, invalid: false, placeholder: 'widgets.generate.componentFrom: Krea-2' },
+      { error: null, invalid: false, placeholder: 'widgets.generate.componentFrom: Krea-2' },
+    ]);
+  });
+
+  it('shows "None" on the empty PiD slots while PiD is off, and asks for a model once it is on', async () => {
+    const emptyLabels = () =>
+      ['pid_decoder', 'gemma2_encoder'].map((type) =>
+        host!.querySelector(`[data-component-types="${type}"]`)?.getAttribute('data-component-empty-label')
+      );
+    stableGroups.models.catalog = [MODEL];
+    await renderAdapter(buildAdapter());
+    await selectModel(MODEL);
+
+    expect(emptyLabels()).toEqual(['None', 'None']);
+
+    await settle(() => storedValues().patchSnapshot({ pidMode: 'fit' }));
+    expect(emptyLabels()).toEqual([null, null]);
+  });
+
+  it('names the component source an empty slot is filled from, and reads "None" on the source and expert slots', async () => {
+    const wan = (key: string, name: string, format: string) =>
+      ({ ...MODEL, base: 'wan', format, key, name }) as GenerationModelCatalogItem;
+    const gguf = wan('wan-gguf', 'Wan GGUF', 'gguf_quantized');
+    const source = wan('wan-source', 'Wan source', 'diffusers');
+    const slotOf = (type: string) => host!.querySelector(`[data-component-types="${type}"]`);
+    stableGroups.models.catalog = [MODEL, gguf, source];
+    await renderAdapter(buildAdapter());
+
+    await selectModel(gguf);
+    await settle(() => storedValues().patchSnapshot({ componentSourceModel: source as never }));
+    expect(slotOf('vae')?.getAttribute('data-component-empty-label')).toBe(
+      'widgets.generate.componentFrom: Wan source'
+    );
+    // The source slot itself and the second expert supply nothing, so an empty one is no "model default".
+    expect(
+      [...host!.querySelectorAll('[data-component-types="main"]')].map((slot) => [
+        slot.getAttribute('data-component-placeholder'),
+        slot.getAttribute('data-component-empty-label'),
+      ])
+    ).toEqual([
+      ['None', 'None'],
+      ['None', 'None'],
     ]);
   });
 });
@@ -522,13 +635,14 @@ describe('GenerateSettingsForm render isolation', () => {
   });
 
   it('commits a pending edit to its own project when drafts are flushed ahead of a project change', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
 
     expect(patches).toEqual([]);
 
     await settle(flushGenerateDrafts);
     await renderAdapter(buildAdapter('project-2'));
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toEqual([{ patch: { steps: 31 }, projectId: 'project-1' }]);
     expect(storedValues('project-2').getSnapshot().steps).toBe(50);
@@ -543,12 +657,13 @@ describe('GenerateSettingsForm render isolation', () => {
     await renderAdapter(buildAdapter());
     const weight = () => host!.querySelector('[role="group"][aria-label="Ink Wash"] [role="slider"]');
 
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await settle(() => weight()?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })));
     expect(weight()?.getAttribute('aria-valuenow')).toBe('0.8');
     expect(patches).toEqual([]);
 
     await renderAdapter(buildAdapter('project-2'));
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toEqual([]);
     expect(storedValues('project-2').getSnapshot().loras).toEqual([{ isEnabled: true, model, weight: 1.25 }]);
@@ -556,7 +671,6 @@ describe('GenerateSettingsForm render isolation', () => {
   });
 
   it('flushes a pending edit to its own project on unmount, not on ordinary re-renders', async () => {
-    // Holds the debounce, so only a flush can persist the edit, however long the re-renders take on a busy runner.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
     await renderAdapter(buildAdapter());
@@ -571,6 +685,7 @@ describe('GenerateSettingsForm render isolation', () => {
   });
 
   it('settles a pending edit through its own account, never the next one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
     projectValues.set('next-account-project', createExternalStoreCore<Record<string, unknown>>(INITIAL_VALUES));
     const nextAccountPatches: Array<Record<string, unknown>> = [];
@@ -586,7 +701,8 @@ describe('GenerateSettingsForm render isolation', () => {
 
     accountLifecycle.invalidate();
     await renderAdapter(nextAccountAdapter, 'account-2');
-    await settle(ensureArchitectureCapabilitiesLoaded, 400);
+    await settle(ensureArchitectureCapabilitiesLoaded);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toEqual([{ patch: { steps: 31 }, projectId: 'project-1' }]);
     expect(nextAccountPatches).toEqual([]);
@@ -597,6 +713,7 @@ describe('GenerateSettingsForm render isolation', () => {
   it('switches models from the draft, carrying a pending edit in one commit', async () => {
     stableGroups.models.catalog = [MODEL, OTHER_SDXL];
     await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
 
     await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="sdxl-2"]')?.click());
@@ -605,7 +722,7 @@ describe('GenerateSettingsForm render isolation', () => {
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ patch: { modelKey: 'sdxl-2', steps: 31 }, projectId: 'project-1' });
 
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toHaveLength(1);
     expect(storedValues().getSnapshot()).toMatchObject({ modelKey: 'sdxl-2', steps: 31 });
@@ -616,6 +733,7 @@ describe('GenerateSettingsForm render isolation', () => {
     stableGroups.models.catalog = [MODEL, FLUX, ink, SDXL_VAE];
     storedValues().patchSnapshot({ loras: [{ isEnabled: true, model: ink, weight: 0.75 }], vae: SDXL_VAE });
     await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
     // 1032 sits on SDXL's 8 px grid but not FLUX's 16 px one; only the draft holds it.
     await pressRight(sliderNamed('widgets.generate.width'));
@@ -641,7 +759,7 @@ describe('GenerateSettingsForm render isolation', () => {
       expect(frame.text).toContain(removed);
     }
 
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toHaveLength(1);
     expect(patches[0]?.patch).toMatchObject({ modelKey: 'flux', steps: 31, vae: null });
@@ -731,6 +849,44 @@ describe('GenerateSettingsForm prompt changes past the prompt text', () => {
     expect(storedValues().getSnapshot()).toMatchObject({
       negativePrompt: 'blurry',
       positivePrompt: 'a fox in deep snow',
+    });
+  });
+
+  it('merges a template into both prompts, keeping negative typing the debounce still holds', async () => {
+    const template = {
+      hasImage: false,
+      id: 'cinematic',
+      isDefault: false,
+      isPublic: false,
+      name: 'Cinematic',
+      negativePrompt: '{prompt}, lowres',
+      positivePrompt: '{prompt}, film grain',
+      userId: 'user-1',
+    };
+    queryClient.setQueryData(promptTemplatesQueryOptions().queryKey, [template]);
+    storedValues().patchSnapshot({ negativePrompt: 'blurry', promptTemplate: template });
+    await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const negativePrompt = host!.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="widgets.generate.negativePrompt"]'
+    )!;
+    await act(() => userEvent.fill(negativePrompt, 'blurry, grainy'));
+    expect(storedValues().getSnapshot().negativePrompt).toBe('blurry');
+
+    await act(() => userEvent.click(buttonNamed('widgets.generate.promptTemplates.title')));
+    await act(() =>
+      userEvent.click(
+        [...document.querySelectorAll<HTMLButtonElement>('[data-scope="popover"][data-part="content"] button')].find(
+          (button) => button.textContent === 'widgets.generate.promptTemplates.mergeIntoPrompt'
+        )!
+      )
+    );
+
+    expect(storedValues().getSnapshot()).toMatchObject({
+      negativePrompt: 'blurry, grainy, lowres',
+      positivePrompt: 'a lighthouse, film grain',
+      promptTemplate: null,
     });
   });
 });

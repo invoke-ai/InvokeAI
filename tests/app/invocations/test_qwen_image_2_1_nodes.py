@@ -44,6 +44,7 @@ from invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_lora_loader import (
 from invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_model_loader import QwenImage21ModelLoaderInvocation
 from invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder import QwenImage21TextEncoderInvocation
 from invokeai.app.invocations.vae.qwen_image_2_1_image_to_latents import QwenImage21ImageToLatentsInvocation
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
@@ -56,6 +57,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImage21ConditioningInfo,
 )
+from invokeai.backend.util import devices
 
 DENOISE = "invokeai.app.invocations.qwen_image_2_1.qwen_image_2_1_denoise"
 # K and V of one prefix token in the released model: 32 blocks of 32 heads x 128, two bytes each in bf16.
@@ -716,6 +718,39 @@ def test_caches_larger_than_half_the_card_are_not_kept(monkeypatch: pytest.Monke
     assert not prefix_cache_fits(2 * 4 * 4200 * RELEASED_KV_BYTES, cuda)
 
 
+@pytest.mark.parametrize(
+    ("platform", "cuda_gib", "host_gib", "pending_gib", "usable_gib"),
+    [("linux", 32, 22, 2, 20), ("win32", 32, 22, 2, 20), ("win32", 18, 22, 2, 18), ("linux", 32, 2, 2, 0)],
+    ids=["host-after-pins", "commit-after-pins", "cuda-pool", "exhausted"],
+)
+def test_integrated_cuda_prefix_cache_uses_host_headroom(
+    monkeypatch: pytest.MonkeyPatch, platform: str, cuda_gib: int, host_gib: int, pending_gib: int, usable_gib: int
+) -> None:
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=True))
+    monkeypatch.setattr(devices, "sys", SimpleNamespace(platform=platform, maxsize=devices.sys.maxsize))
+    monkeypatch.setattr(devices, "_host_memory_available", lambda: host_gib * GIB)
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: host_gib * GIB)
+    monkeypatch.setattr(devices.TorchDevice, "cuda_mem_get_info", lambda _: (cuda_gib * GIB, 32 * GIB))
+    registry = weight_streaming.PinnedStorageRegistry()
+    registry._host_reserved_bytes = pending_gib * GIB
+    monkeypatch.setattr(weight_streaming, "PINNED_STORAGES", registry)
+
+    # Registrations consume host or commit headroom only. Windows independently caps CUDA allocations.
+    cuda = torch.device("cuda:1")
+    assert prefix_cache_fits(usable_gib * GIB // 2, cuda)
+    assert not prefix_cache_fits(usable_gib * GIB // 2 + 1, cuda)
+
+
+@pytest.mark.parametrize("backend", ["cuda", "xpu"])
+def test_an_unknown_card_size_does_not_disable_prefix_caching(monkeypatch: pytest.MonkeyPatch, backend: str) -> None:
+    monkeypatch.setattr(devices, "xpu_device_is_integrated", lambda _: False)
+    monkeypatch.setattr(
+        getattr(torch, backend), "get_device_properties", lambda _: SimpleNamespace(is_integrated=False, total_memory=0)
+    )
+    assert prefix_cache_fits(16 * GIB, torch.device(backend, 1))
+
+
 @pytest.mark.parametrize(("integrated", "fits"), [(False, False), (True, True)], ids=["discrete", "integrated"])
 def test_a_discrete_xpu_card_is_limited_like_any_dedicated_card(
     monkeypatch: pytest.MonkeyPatch, integrated: bool, fits: bool
@@ -788,13 +823,19 @@ def test_the_metadata_records_whether_the_prefix_was_cached(cache_fits: bool, mo
     node = _denoise(
         reference_latents=LatentsField(latents_name="ref"),
         cfg_scale=4.0,
-        metadata=MetadataField.model_validate({"seed": 7, "steps": 3}),
+        seed=7,
+        steps=3,
+        metadata=MetadataField.model_validate({"positive_prompt": "a cat"}),
     )
 
     output = node.invoke(context)
 
-    # What the graph recorded passes through, with the mode this run took beside it.
-    assert output.metadata.root == {"seed": 7, "steps": 3, PREFIX_CACHE_METADATA_KEY: cache_fits}
+    # What the graph recorded passes through, with the denoise fields and cache mode beside it.
+    assert output.metadata.root["positive_prompt"] == "a cat"
+    assert output.metadata.root["seed"] == 7
+    assert output.metadata.root["steps"] == 3
+    assert output.metadata.root["cfg_scale"] == 4.0
+    assert output.metadata.root[PREFIX_CACHE_METADATA_KEY] is cache_fits
     assert (output.latents.latents_name, output.width, output.height) == ("out", 64, 64)
 
 
@@ -1607,6 +1648,28 @@ def test_a_sidecar_reserves_what_its_forward_allocates(kinds: list[str], monkeyp
     weight_copy = _W * _W * torch.float32.itemsize
     beyond_cpu = max(_CUDA_ONLY_COPIES.get(kind, 0) for kind in kinds) * weight_copy
     assert abs(reserved - beyond_cpu - mode.peak) < weight_copy / 2, (reserved / weight_copy, mode.peak / weight_copy)
+
+
+@pytest.mark.parametrize("kind", ["peft-dora", "lycoris-dora"])
+@torch.no_grad()
+def test_bfloat16_sidecar_reserves_promoted_dora_workspace(kind: str) -> None:
+    # The base cast lives alongside the FP32 DoRA calculation. Measure that calculation with
+    # actual BF16 factors and base, and include the already-materialized BF16 base in the bound.
+    transformer = torch.nn.Module()
+    block = torch.nn.Module()
+    block.attn = torch.nn.Module()
+    block.attn.to_q = torch.nn.Linear(_W, _W, bias=False, dtype=torch.bfloat16)
+    transformer.transformer_blocks = torch.nn.ModuleList([block])
+    patch = _sidecar_kind(kind)
+    patch.to(dtype=torch.bfloat16)
+    layer = next(iter(patch.layers.values()))
+    base = block.attn.to_q.weight
+    mode = _PeakAllocation()
+    with mode:
+        layer.get_parameters({"weight": base}, 1.0)
+
+    reserved = _reserve(patch, transformer, seq_len=2, dtype=torch.bfloat16)
+    assert reserved >= patch.calc_size() + base.nbytes + mode.peak
 
 
 def test_a_dora_lora_runs_on_an_int8_transformer(monkeypatch: pytest.MonkeyPatch) -> None:

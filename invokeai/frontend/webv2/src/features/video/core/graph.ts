@@ -9,10 +9,12 @@ import {
   addEdge,
   addNode,
   addTransformerLoraCollectionLoader,
+  addWanLoraLoaders,
   createId,
   getActiveCompatibleLoras,
+  getRecordedComponents,
   toGraphContract,
-  toModelIdentifier,
+  toMetadataLora,
 } from '@features/generation/graph';
 import { getCompatibleDiffusersComponentSource } from '@features/generation/settings';
 
@@ -72,6 +74,9 @@ const MINIMAX_H3_GENERATION_MODES: Partial<Record<VideoGenerationMode, string>> 
   reference: 'minimax_h3_ref2v',
   txt2vid: 'minimax_h3_t2v',
 };
+
+/** References plus first/last frames share the `reference` mode and record their own generation mode. */
+const MINIMAX_H3_REFERENCE_FRAMES_GENERATION_MODE = 'minimax_h3_ref2v_frames';
 
 /** Feed identical ordered references to conditioning and prompt nodes; chained collectors keep the rotary order. */
 const addReferenceNodes = (
@@ -251,10 +256,9 @@ const addVideoMetadata = ({
           source_video_start_frame: settings.sourceVideo.startFrame,
         }
       : {}),
-    ...(activeLoras.length
-      ? { loras: activeLoras.map((lora) => ({ model: toModelIdentifier(lora.model), weight: lora.weight })) }
-      : {}),
+    ...(activeLoras.length ? { loras: activeLoras.map((lora) => toMetadataLora(lora, model)) } : {}),
     ...extras,
+    ...getRecordedComponents(graph),
   });
 
   addEdge(graph, graph.nodes.seed, 'value', metadata, 'seed');
@@ -297,9 +301,7 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
   });
   // Wan LoRAs patch transformers; auto routing uses probed high/low tags to place accelerator pairs correctly.
   const activeLoras = getActiveCompatibleLoras(settings, model);
-  const loraSource = activeLoras.length
-    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'wan_lora_collection_loader', modelLoader, ['transformer'])
-    : modelLoader;
+  const loraSource = activeLoras.length ? addWanLoraLoaders(graph, activeLoras, modelLoader, model) : modelLoader;
   const posCond = addNode(graph, { id: 'pos_cond', type: 'wan_text_encoder' });
   const negCond = addNode(graph, { id: 'neg_cond', type: 'wan_text_encoder' });
   const denoise = addNode(graph, {
@@ -399,12 +401,6 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
       fps: extendParts && settings.sourceVideo ? Math.round(settings.sourceVideo.fps) : settings.fps,
       ...(policy.ui.cfgLowNoiseVisible && settings.cfgScaleLowNoise !== null
         ? { wan_guidance_scale_low_noise: settings.cfgScaleLowNoise }
-        : {}),
-      ...(settings.vae ? { vae: settings.vae } : {}),
-      ...(settings.wanT5EncoderModel ? { wan_t5_encoder_model: settings.wanT5EncoderModel } : {}),
-      ...(sourceModel ? { wan_component_source: sourceModel } : {}),
-      ...(isSingleFileMain && settings.wanLowNoiseModel
-        ? { wan_transformer_low_noise: settings.wanLowNoiseModel }
         : {}),
     },
     generationMode: WAN_GENERATION_MODES[mode] ?? 'wan_t2v',
@@ -533,7 +529,8 @@ const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainMod
     addEdge(graph, referenceConditioning, 'reference_conditioning', denoise, 'reference_conditioning');
   }
 
-  const needsFrameConditioning = mode !== 'txt2vid' && mode !== 'reference';
+  const hasKeyframes = Boolean(settings.firstFrameImage || settings.lastFrameImage);
+  const needsFrameConditioning = mode === 'reference' ? hasKeyframes : mode !== 'txt2vid';
   let frameConditioning: BackendInvocationContract | null = null;
 
   if (needsFrameConditioning) {
@@ -588,14 +585,14 @@ const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainMod
     output = addLatentsToVideo('video_output', false);
   }
 
+  // A checkpoint loader's model supplies components, and its transformer is the main or a hybrid base.
+  const transformer = modelLoader.transformer_model;
   const metadata = addVideoMetadata({
     extras: {
       fps: MINIMAX_H3_FPS,
-      ...(componentSource ? { minimax_h3_component_source: componentSource } : {}),
-      ...(settings.h3TextEncoderModel ? { minimax_h3_text_encoder_model: settings.h3TextEncoderModel } : {}),
-      ...(hybridBase
-        ? { minimax_h3_hybrid_base_model: hybridBase, minimax_h3_hybrid_start_block: settings.h3HybridStartBlock }
-        : {}),
+      ...(transformer ? { minimax_h3_component_source: modelLoader.model } : {}),
+      ...(transformer && transformer.key !== catalogModel.key ? { minimax_h3_hybrid_base_model: transformer } : {}),
+      ...(hybridBase ? { minimax_h3_hybrid_start_block: settings.h3HybridStartBlock } : {}),
       ...(mode === 'reference'
         ? {
             minimax_h3_references: settings.references.map((reference) =>
@@ -612,7 +609,10 @@ const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainMod
           }
         : {}),
     },
-    generationMode: MINIMAX_H3_GENERATION_MODES[mode] ?? 'minimax_h3_t2v',
+    generationMode:
+      mode === 'reference' && hasKeyframes
+        ? MINIMAX_H3_REFERENCE_FRAMES_GENERATION_MODE
+        : (MINIMAX_H3_GENERATION_MODES[mode] ?? 'minimax_h3_t2v'),
     graph,
     height: dimensions.height,
     model,
@@ -994,8 +994,6 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
       cfg_scale: guidance.cfg_scale,
       // Recorded rounded; the run takes the true rate off the extract node.
       fps: joined && settings.sourceVideo ? Math.round(settings.sourceVideo.fps) : timing.fps,
-      ltx2_text_encoder_model: settings.ltx2TextEncoderModel,
-      ...(componentSource ? { ltx2_component_source: componentSource } : {}),
       ...(policy.ui.audioCfgVisible ? { ltx2_audio_cfg_scale: guidance.audio_cfg_scale } : {}),
       ...(policy.ui.stgVisible ? { ltx2_stg_scale: guidance.stg_scale } : {}),
       ...(policy.ui.modalityVisible ? { ltx2_modality_scale: guidance.modality_scale } : {}),

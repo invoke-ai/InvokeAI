@@ -654,6 +654,7 @@ const NodeCard = ({
     isMeasured ? measured.height : null,
     isMeasured ? measured.controls : NO_RECTS
   );
+  const cardStyle = useMemo(() => ({ left, maxHeight: height - top - CARD_MARGIN, top }), [height, left, top]);
 
   useLayoutEffect(() => {
     const card = ref.current;
@@ -691,16 +692,15 @@ const NodeCard = ({
       className="nowheel nopan nodrag"
       data-preview-node-card={nodeId}
       gap="2.5"
-      left={`${left}px`}
-      maxH={`${height - top - CARD_MARGIN}px`}
       overflowY="auto"
       p="3"
       position="absolute"
       role="dialog"
       rounded="lg"
       shadow="lg"
+      // Inline, so following the viewport generates no class per pan frame.
+      style={cardStyle}
       tabIndex={-1}
-      top={`${top}px`}
       w={`${CARD_WIDTH}px`}
       zIndex={CARD_Z}
     >
