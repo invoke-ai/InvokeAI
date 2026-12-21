@@ -96,8 +96,13 @@ def _render(
 
 
 def _inputs(args: list[str]) -> list[tuple[str, str, str]]:
-    """``(ss, t, path)`` for every input, in input-index order."""
-    return [(args[i + 1], args[i + 3], args[i + 5]) for i, arg in enumerate(args) if arg == "-ss"]
+    """``(ss, t, path)`` for every input, in input-index order; ``ss`` is ``""`` for a read from the start."""
+    found = []
+    for i, arg in enumerate(args):
+        if arg == "-i" and args[i - 2] == "-t":
+            seek = args[i - 3] if args[i - 4] == "-ss" else ""
+            found.append((seek, args[i - 1], args[i + 1]))
+    return found
 
 
 def _work(name: str) -> str:
@@ -127,11 +132,11 @@ class TestVideo:
 
     def test_clip_is_placed_at_its_timeline_start(self) -> None:
         _, graph = _render(_doc([_clip("A", "v1", 3 * T, "a", 0, T)]))
-        assert "setpts=PTS-STARTPTS+3.000000/TB[cv0]" in graph
+        assert "setpts=PTS-STARTPTS+72[cv0]" in graph  # whole frames at 24 fps
 
     def test_first_video_track_is_overlaid_last_so_it_is_on_top(self) -> None:
         tracks = [_track("top", "video"), _track("bottom", "video")]
-        doc = _doc([_clip("A", "top", 0, "top", 0, T), _clip("B", "bottom", 0, "bottom", 0, T)], tracks=tracks)
+        doc = _doc([_clip("A", "top", 0, "top", 0, T), _clip("B", "bottom", 0, "bottom", 0, 2 * T)], tracks=tracks)
         args, graph = _render(doc)
         top_input = [path for _, _, path in _inputs(args)].index("/media/top.mp4")
         overlays = re.findall(r"\[(\w+)\]overlay", graph)
@@ -149,7 +154,7 @@ class TestVideo:
         clips = [_clip("A", "v1", T, "a", 0, 3 * T), _clip("B", "v1", 7 * T // 2, "b", 0, 2 * T)]
         _, graph = _render(_doc(clips, transitions=[_transition(kind, "A", "B", T // 2)]))
         assert f"[v0][v1]xfade=transition={xfade}:duration=0.500000:offset=2.500000[x1]" in graph
-        assert "setpts=PTS-STARTPTS+1.000000/TB[cx1]" in graph
+        assert "setpts=PTS-STARTPTS+24[cx1]" in graph
         assert graph.count("overlay") == 1
 
     def test_cut_transition_leaves_clips_separate(self) -> None:
@@ -201,6 +206,41 @@ class TestAudio:
         ]
         return _doc(clips, transitions=[_transition(kind, "A", "B", T // 2)])
 
+    @pytest.mark.parametrize(
+        ("a_extra", "b_extra", "edge_fades"),
+        [
+            ({}, {}, 2),  # a plain split: only the outer edges fade
+            ({"fadeOut": T // 2}, {}, 3),  # A fades out itself, so B must fade in from its silence
+            ({}, {"fadeIn": T // 2}, 3),  # B fades in itself, so A must not stop at full level
+            ({}, {"gainDb": -40.0}, 4),  # the level steps at the split, so both edges fade
+        ],
+    )
+    def test_a_split_drops_its_edge_fades_only_when_the_sound_runs_on_unchanged(
+        self, a_extra: dict[str, Any], b_extra: dict[str, Any], edge_fades: int
+    ) -> None:
+        clips = [
+            _clip("V", "v1", 0, "a", 0, 2 * T),
+            _clip("A", "a1", 0, "a", 0, T, stream="audio", **a_extra),
+            _clip("B", "a1", T, "a", T, 2 * T, stream="audio", **b_extra),
+        ]
+        edge = sequence_render_graph._sample(sequence_render_graph.EDGE_FADE_TICKS)
+        assert len(re.findall(rf":ns={edge}\b", _plan(_doc(clips)).files["sound0.txt"])) == edge_fades
+
+    def test_both_halves_of_a_split_read_their_source_on_one_sample_grid(self) -> None:
+        # At 30000/1001 a frame is 1601.6 samples: A starts one frame in, B continues it 31 frames later.
+        frame = T * 1001 // 30000
+        clips = [
+            _clip("V", "v1", 0, "a", 0, 61 * frame),
+            _clip("A", "a1", frame, "a", 0, 31 * frame, stream="audio"),
+            _clip("B", "a1", 32 * frame, "a", 31 * frame, 60 * frame, stream="audio"),
+        ]
+        sample = sequence_render_graph._sample
+        first_a, first_b = map(
+            int, re.findall(r"atrim=start_sample=(\d+)", _plan(_doc(clips, fps=(30000, 1001))).files["sound0.txt"])
+        )
+        # The source sample under each timeline sample is the same for both halves.
+        assert first_b - first_a == sample(32 * frame) - sample(frame)
+
     def test_dissolve_crossfades_linked_audio_with_equal_power(self) -> None:
         _, graph = _render(self._linked("dissolve"))
         assert "afade=t=out:ss=72000:ns=24000:curve=qsin" in _filter(graph, "a0")
@@ -244,11 +284,11 @@ class TestRangeAndMode:
         args, graph = _render(_doc(clips), render_range=(2 * T, 3 * T))
         inputs = _inputs(args)
         assert inputs[0] == ("11.000000", "1.000000", "/media/b.mp4")
-        assert "setpts=PTS-STARTPTS+0.000000/TB[cv0]" in graph
+        assert "setpts=PTS-STARTPTS+0[cv0]" in graph
         assert "/media/a.mp4" not in {path for _, _, path in inputs}
         # Audio reads only the part in range (from 0.1 s early), numbered in clip samples so fades stay put.
         assert inputs[1] == ("10.900000", "1.200000", "/media/b.mp4")
-        assert "atrim=start_sample=4800,asetpts=(N+48000)/SR/TB,apad=whole_len=48000" in _filter(graph, "a0")
+        assert "atrim=start_sample=4800,asetpts=N+48000,apad=whole_len=48000" in _filter(graph, "a0")
         assert "d=1.000000" in graph.split(";")[0]
 
     def test_range_starting_inside_a_transition_keeps_the_whole_crossfade(self) -> None:
@@ -257,7 +297,11 @@ class TestRangeAndMode:
         args, graph = _render(doc, render_range=(7 * T // 4, 3 * T))
         assert _inputs(args)[0] == ("1.500000", "0.500000", "/media/a.mp4")
         assert "xfade=transition=fade:duration=0.500000:offset=0.000000" in graph
-        assert "trim=start=0.250000:end=1.500000,setpts=PTS-STARTPTS+0.000000/TB" in graph
+        assert "trim=start=0.250000:end=1.500000,setpts=PTS-STARTPTS+0[" in graph
+
+    def test_odd_size_renders_rounded_down_to_even(self) -> None:
+        _, graph = _render(_doc([_clip("A", "v1", 0, "a", 0, T)], size=(853, 481)))
+        assert "s=852x480" in graph
 
     def test_range_ending_past_the_sequence_end_stops_at_the_end(self) -> None:
         # The client may measure a take by its container and ask for a frame more than the picture gives.
@@ -292,8 +336,8 @@ class TestSegments:
         assert [_option(args, "-frames:v") for args in steps[:3]] == ["192", "192", "96"]
         assert [len(_inputs(args)) for args in steps[:3]] == [8, 8, 4]
         assert all(_option(args, "-threads") == "1" for args in steps[:3])
-        assert _inputs(steps[1])[0] == ("0.000000", "1.000000", "/media/a.mp4")
-        assert "setpts=PTS-STARTPTS+0.000000/TB" in plan.files["segment1.txt"]
+        assert _inputs(steps[1])[0] == ("", "1.000000", "/media/a.mp4")
+        assert "setpts=PTS-STARTPTS+0[" in plan.files["segment1.txt"]
         assert "d=8.000000" in plan.files["segment1.txt"].split(";")[0]
         assert plan.files["segments.txt"] == "file 'segment0.mp4'\nfile 'segment1.mp4'\nfile 'segment2.mp4'\n"
         assert steps[-1] == [
@@ -326,12 +370,11 @@ class TestSegments:
         ]
         assert len(written) == 3 and sum(written) == 20 * 7 * 24_024 * 48000 // T
 
-    def test_every_video_segment_is_long_enough_for_a_full_reorder_delay(self) -> None:
-        # A one-frame clip between two long ones would make one-frame segments.
-        clips = [_clip(f"s{n}", f"v{n}", 0, "a", 0, 10 * T) for n in range(2, 10)]
-        clips += [_clip("b", "v1", 0, "a", 0, T // 24), _clip("c", "v1", T // 24, "a", 0, 10 * T - T // 24)]
-        tracks = [_track(f"v{n}", "video") for n in range(1, 10)]
-        plan = _plan(_doc(clips, tracks=tracks))
+    def test_every_video_segment_is_long_enough_for_a_full_reorder_delay(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A one-frame clip before a long one would make a one-frame segment.
+        monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)
+        clips = [_clip("b", "v1", 0, "a", 0, T // 24), _clip("c", "v1", T // 24, "a", 0, 10 * T - T // 24)]
+        plan = _plan(_doc(clips))
         assert all(count >= 3 for _, count in plan.segments) and plan.frames == 240
 
     def test_cut_inside_a_transition_only_when_no_other_cut_will_do(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -341,8 +384,8 @@ class TestSegments:
         assert sequence_render_graph._split(spans, [5, 10, 12, 20], 0, 30, 1, {12}) == [0, 10, 30]
 
     def test_short_clips_inside_a_dissolve_split_the_render(self) -> None:
-        # 25 one-frame clips play one after another during a dissolve: never more than 3 at once.
-        tracks = [_track("v1", "video"), _track("v2", "video")]
+        # 25 one-frame clips on the top track play one after another during a dissolve below them.
+        tracks = [_track("v2", "video"), _track("v1", "video")]
         clips = [_clip("A", "v1", 0, "a", 0, 2 * T), _clip("B", "v1", T, "b", 0, 2 * T)]
         clips += [_clip(f"c{n}", "v2", T + n * T // 30, "c", 0, T // 30) for n in range(25)]
         plan = _plan(_doc(clips, tracks=tracks, transitions=[_transition("dissolve", "A", "B", T)], fps=(30, 1)))
@@ -359,20 +402,53 @@ class TestSegments:
                     transitions.append(_transition("dissolve", f"{track}c{n - 1}", f"{track}c{n}", T))
         assert len(_plan(_doc(clips, tracks=tracks, transitions=transitions)).segments) > 1
 
-    def test_too_many_clips_stacked_at_once(self) -> None:
-        tracks = [_track(f"v{n}", "video") for n in range(25)]
-        clips = [_clip(f"c{n}", f"v{n}", 0, "a", 0, T) for n in range(25)]
-        with pytest.raises(ValueError, match="More than 24 video clips play at once"):
-            _plan(_doc(clips, tracks=tracks))
-        _plan(_doc(clips[:24], tracks=tracks))
+    def test_any_number_of_stacked_clips_decodes_only_the_top_one(self) -> None:
+        tracks = [_track(f"v{n}", "video") for n in range(40)]
+        clips = [_clip(f"c{n}", f"v{n}", 0, f"m{n}", 0, T) for n in range(40)]
+        args, graph = _render(_doc(clips, tracks=tracks))
+        assert [path for _, _, path in _inputs(args)] == ["/media/m0.mp4"]
+        assert "overlay" in graph and graph.count("overlay") == 1
 
-    def test_too_many_short_clips_within_a_segment(self) -> None:
-        # 17 tracks of one-frame clips: never more than 17 at once, but a 3-frame segment touches 51.
-        tracks = [_track(f"v{t}", "video") for t in range(17)]
-        clips = [_clip(f"c{t}_{k}", f"v{t}", k * T // 24, "a", 0, T // 24) for t in range(17) for k in range(6)]
+    def test_covered_clips_are_not_read_and_make_no_cuts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # V1 covers V2 entirely; V2's clips start and end every second beneath it.
+        monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)
+        tracks = [_track("v1", "video"), _track("v2", "video")]
+        clips = [_clip("top", "v1", 0, "top", 0, 6 * T)]
+        clips += [_clip(f"h{n}", "v2", n * T, f"h{n}", 0, T) for n in range(6)]
+        plan = _plan(_doc(clips, tracks=tracks))
+        assert plan.segments == [(0, 144)]
+        assert [path for _, _, path in _inputs(plan.steps[0].args)] == ["/media/top.mp4"]
+
+    def test_a_dissolve_chain_covered_in_the_middle_reads_only_its_visible_ends(self) -> None:
+        # V2: 60 four-second clips joined by one-second dissolves; V1 covers all but V2's first and last clips.
+        tracks = [_track("v1", "video"), _track("v2", "video")]
+        chain = [_clip(f"c{k}", "v2", k * 3 * T, f"c{k}", 0, 4 * T) for k in range(60)]
+        dissolves = [_transition("dissolve", f"c{k}", f"c{k + 1}", T) for k in range(59)]
+        end = 59 * 3 * T + 4 * T
+        cover = _clip("top", "v1", 4 * T, "top", 0, end - 8 * T)
+        plan = _plan(_doc([cover, *chain], tracks=tracks, transitions=dissolves))
+        reads = [path for step in plan.steps[: len(plan.segments)] for _, _, path in _inputs(step.args)]
+        assert sorted(reads) == ["/media/c0.mp4", "/media/c1.mp4", "/media/c58.mp4", "/media/c59.mp4", "/media/top.mp4"]
+
+    def test_partly_covered_clip_is_read_only_where_it_shows(self) -> None:
+        # V2's B (0..3 s) shows before V1's A (1..2 s) and after it.
+        tracks = [_track("v1", "video"), _track("v2", "video")]
+        clips = [_clip("A", "v1", T, "a", 0, T), _clip("B", "v2", 0, "b", 0, 3 * T)]
+        parsed = parse_sequence(json.dumps(_doc(clips, tracks=tracks)))
+        visible = sequence_render_graph.visible_spans(
+            parsed, sequence_render_graph.render_tracks(parsed.doc)[0], 0, 3 * T
+        )
+        assert visible == {"A": [(T, 2 * T)], "B": [(0, T), (2 * T, 3 * T)]}
+
+    def test_too_many_short_clips_within_a_segment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # One-frame clips back to back: a segment is at least 3 frames, so it holds 3 of them.
+        monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_CLIPS", 1)
+        monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_INPUTS", 2)
+        clips = [_clip(f"c{k}", "v1", k * T // 24, "a", 0, T // 24) for k in range(6)]
         with pytest.raises(ValueError, match="Too many very short clips close together"):
-            _plan(_doc(clips, tracks=tracks))
-        _plan(_doc([c for c in clips if c["trackId"] != "v16"], tracks=tracks))  # 16 x 3 = 48 is allowed
+            _plan(_doc(clips))
+        monkeypatch.setattr(sequence_render_graph, "MAX_SEGMENT_INPUTS", 3)
+        _plan(_doc(clips))
 
 
 class TestRefusals:
@@ -390,7 +466,7 @@ class TestRefusals:
     def test_unsupported_frame_rate(self, fps: tuple[int, int], match: str) -> None:
         self._refuses(_doc([_clip("A", "v1", 0, "a", 0, T)], fps=fps), match)
 
-    @pytest.mark.parametrize("size", [(1921, 1080), (0, 1080), (8192, 4320)])
+    @pytest.mark.parametrize("size", [(0, 1080), (8192, 4320), (7680, 4322)])
     def test_unsupported_size(self, size: tuple[int, int]) -> None:
         self._refuses(_doc([_clip("A", "v1", 0, "a", 0, T)], size=size), "size")
 
@@ -504,7 +580,7 @@ class TestRegions:
         doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, 2 * T, [], ["g"])])
         assert self._placed(doc, {"g": 5 * T})["R-s0"] == (T, 0, 2 * T, "g")
         args, _ = _render(doc, picture_ends={"g": 5 * T})
-        assert ("0.000000", "2.000000", "/media/g.mp4") in _inputs(args)
+        assert ("", "2.000000", "/media/g.mp4") in _inputs(args)
         assert parse_sequence(json.dumps(doc)).end == 3 * T
 
     def test_only_the_accepted_second_segment_renders(self) -> None:
@@ -537,6 +613,21 @@ class TestRegions:
         args, _ = _render(doc)
         assert [path for _, _, path in _inputs(args)] == ["/media/a.mp4"]
 
+    def test_take_on_a_higher_track_covers_the_clip_below_and_its_gap_does_not(self) -> None:
+        tracks = [_track("v1", "video"), _track("v2", "video")]
+        below = _clip("B", "v2", 0, "b", 0, 3 * T)
+        # Whole cover: B is never read.
+        doc = _doc([below], tracks=tracks, regions=[_region("R", "v1", 0, 3 * T, [], ["g"])])
+        args, _ = _render(doc, picture_ends={"g": 5 * T})
+        assert [path for _, _, path in _inputs(args)] == ["/media/g.mp4"]
+        # Segment 1 is a gap and the take of segment 0 has only 0.5 s of picture: B shows from 0.5 s on.
+        doc = _doc([below], tracks=tracks, regions=[_region("R", "v1", 0, 2 * T, [0, T, 2 * T], ["g", None])])
+        parsed = place_regions(parse_sequence(json.dumps(doc)), {"g": T // 2})
+        visible = sequence_render_graph.visible_spans(
+            parsed, sequence_render_graph.render_tracks(parsed.doc)[0], 0, 3 * T
+        )
+        assert visible == {"R-s0": [(0, T // 2)], "B": [(T // 2, 3 * T)]}
+
     def test_saved_document_has_no_region_clips(self) -> None:
         doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, T, [], ["g"])])
         assert [c.id for c in parse_sequence(json.dumps(doc)).saved.clips] == ["A"]
@@ -545,6 +636,19 @@ class TestRegions:
         doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, 2 * T, [0, T, 2 * T], ["g"])])
         with pytest.raises(ValueError, match="needs 2 segments"):
             parse_sequence(json.dumps(doc))
+
+    def test_a_transition_into_a_take_is_refused(self) -> None:
+        doc = _doc(
+            [_clip("B", "v1", 3 * T, "b", 0, T)],
+            regions=[_region("R", "v1", 0, 3 * T, [], ["g"])],
+            transitions=[_transition("dissolve", "R-s0", "B", T // 2)],
+        )
+        with pytest.raises(ValueError, match="missing clip"):
+            parse_sequence(json.dumps(doc))
+
+    def test_a_clip_sharing_an_unaccepted_segment_id_keeps_its_own_name(self) -> None:
+        doc = _doc([_clip("R-s0", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", 2 * T, T, [], [None])])
+        assert sequence_render_graph.clip_label(parse_sequence(json.dumps(doc)).doc, "R-s0") == "Clip R-s0"
 
     def test_region_over_a_clip_is_refused(self) -> None:
         doc = _doc([_clip("A", "v1", 0, "a", 0, 2 * T)], regions=[_region("R", "v1", T, 2 * T, [], ["g"])])

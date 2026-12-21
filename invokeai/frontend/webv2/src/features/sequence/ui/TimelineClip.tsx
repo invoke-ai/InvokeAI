@@ -186,11 +186,10 @@ export const TimelineClip = ({
   const frames = useTimeline((state) => clipFrames(state, clip, collapsed), sameFrames);
   const wave = useTimeline((state) => waveWindow(state, clip, collapsed));
   // Asked for once the clip's waveform is on screen; every clip of a video shares one read.
-  const { data: peaks } = useQuery({
-    ...galleryVideoAudioPeaksOptions(captureAccountScope(), clip.source.videoName),
-    enabled: wave !== null,
-  });
-  const drawsWave = wave !== null && peaks !== undefined && peaks.peaks.length > 0;
+  const { data: peaks } = useQuery(
+    galleryVideoAudioPeaksOptions(captureAccountScope(), clip.source.videoName, wave !== null)
+  );
+  const drawsWave = wave !== null && peaks !== undefined;
   // A gesture in progress shows only pictures already grabbed, so a drag does not queue a grab per pointer move.
   const isPreviewing = useTimeline((state) => isPreviewed(state, clip) !== null);
   const isSelected = useTimeline((state) => state.selectedId === clip.id);
@@ -510,6 +509,13 @@ const subscribeResize = (onChange: () => void) => {
   return () => window.removeEventListener('resize', onChange);
 };
 const readDevicePixelRatio = () => window.devicePixelRatio || 1;
+// Root data-theme and the light/dark class carry the theme.
+const subscribeTheme = (onChange: () => void) => {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme'] });
+  return () => observer.disconnect();
+};
+const readTheme = () => `${document.documentElement.dataset.theme ?? ''} ${document.documentElement.className}`;
 
 const ClipWaveform = ({
   fadeIn,
@@ -525,6 +531,7 @@ const ClipWaveform = ({
   wave: WaveWindow;
 }) => {
   const devicePixelRatio = useSyncExternalStore(subscribeResize, readDevicePixelRatio);
+  const theme = useSyncExternalStore(subscribeTheme, readTheme);
   const draw = useCallback(
     (canvas: HTMLCanvasElement | null) => {
       const context = canvas?.getContext('2d');
@@ -542,19 +549,21 @@ const ClipWaveform = ({
       canvas.height = Math.round(FRAME_TILE_HEIGHT * devicePixelRatio);
       context.fillStyle = getComputedStyle(canvas).color;
       const middle = canvas.height / 2;
+      // A centre line tells loaded silence from a waveform still loading or failed.
+      const line = Math.max(1, Math.round(devicePixelRatio));
+      context.fillRect(0, Math.round(middle - line / 2), canvas.width, line);
       columns.forEach((level, x) => context.fillRect(x, middle * (1 - level), 1, middle * level * 2));
     },
     [devicePixelRatio, fadeIn, fadeOut, gainDb, peaks, wave]
   );
-  const drawing = `${wave.fromPx}:${wave.toPx}:${wave.in}:${wave.length}:${wave.pps}:${gainDb}:${fadeIn}:${fadeOut}:${devicePixelRatio}`;
   const style = useMemo(() => ({ left: wave.fromPx, width: wave.toPx - wave.fromPx }), [wave]);
 
   return (
-    // A ref callback runs only when its element or identity changes, so the drawing's inputs key the element.
+    // The colour is read once per draw: a new canvas per theme repaints it; other inputs redraw through `draw`.
     <chakra.canvas
-      key={drawing}
+      key={theme}
       ref={draw}
-      color="green.solid"
+      color="green.fg"
       data-waveform=""
       h="full"
       pointerEvents="none"

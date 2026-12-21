@@ -6,6 +6,7 @@ import {
   Box,
   chakra,
   HoverCard,
+  Popover,
   HStack,
   Icon,
   Image,
@@ -36,6 +37,7 @@ import { Button, CloseButton } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { Field } from '@platform/ui/Field';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
+import { PopoverContent } from '@platform/ui/Popover';
 import { toaster } from '@platform/ui/toaster';
 import { EyeIcon, EyeOffIcon, FilmIcon, MessageSquareTextIcon, SparklesIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
@@ -46,7 +48,7 @@ import type { TimelineRegionDropData } from './timelineDnd';
 import { AnchoredMenu } from './AnchoredMenu';
 import { useOneAtATime, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
-import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
+import { useRunProgress, useSequenceRuns, useShownRun } from './SequenceProjectContext';
 import { ClipFrame, FRAME_TILE_HEIGHT } from './TimelineClip';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -97,7 +99,7 @@ export const TimelineRegion = ({
   const format = useTimeline((state) => state.document.format);
   const frame = useTimeline((state) => frameTicks(state.document));
   const isSelected = useTimeline((state) => state.selectedId === region.id);
-  const pending = useSequenceGeneration().pending;
+  const pending = useSequenceRuns().pending;
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<{ edge: Drag['edge']; x0: number; y0: number; dragging: boolean } | null>(null);
   const menu = useContextMenu();
@@ -199,6 +201,7 @@ export const TimelineRegion = ({
     [edit, frame, region.duration, region.id, region.start, store]
   );
   const handleFocus = useCallback(() => store.select(region.id), [region.id, store]);
+  const focusRegion = useCallback(() => regionRef.current?.focus(), []);
   const openMenu = useCallback(
     (event: MouseEvent<HTMLElement>) => {
       event.preventDefault();
@@ -321,6 +324,7 @@ export const TimelineRegion = ({
               left={style.left + at}
               regionId={region.id}
               onContextMenu={openMenu}
+              onRemoved={focusRegion}
             />
           ))}
       {drag?.edge === 'end' ? <ResizeReadout edgePx={style.left + width} fps={fps} ticks={duration} /> : null}
@@ -425,6 +429,7 @@ const RegionKeyframe = ({
   keyframe,
   left,
   onContextMenu,
+  onRemoved,
   regionId,
 }: {
   atEnd: boolean;
@@ -433,67 +438,123 @@ const RegionKeyframe = ({
   left: number;
   // The region's own menu: the keyframe sits beside the region, so its right-click would not reach it.
   onContextMenu: (event: MouseEvent<HTMLElement>) => void;
+  onRemoved: () => void;
   regionId: string;
 }) => {
   const { t } = useTranslation();
   const edit = useTimelineEdit();
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
   const url = galleryImageUrls.thumbnail(keyframe.image.imageName);
-  const remove = useCallback(
-    () => edit((doc) => removeKeyframe(doc, regionId, keyframe.id)),
-    [edit, keyframe.id, regionId]
-  );
+  const remove = useCallback(() => {
+    // Back to the region: the keyframe, and the preview holding focus, go with it.
+    onRemoved();
+    edit((doc) => removeKeyframe(doc, regionId, keyframe.id));
+  }, [edit, keyframe.id, onRemoved, regionId]);
   // The thumbnail hangs inside the region from its tick: right of a start keyframe, left of an end one.
   const style = useMemo(
     () => ({ left: left - (compact ? 5 : atEnd ? KEYFRAME_THUMB.width : 0) }),
     [atEnd, compact, left]
   );
   const stop = useCallback((event: PointerEvent) => event.stopPropagation(), []);
+  // Hover or focus shows the preview while it lasts. Enter, Space or a click pins it in a popover, which takes focus to
+  // Remove (hover alone never reaches it) and closes on Escape or a click outside, focus back on the keyframe.
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const hover = useCallback(({ open }: { open: boolean }) => setHovered(open), []);
+  const pin = useCallback(() => setPinned(true), []);
+  const changePinned = useCallback(({ open }: { open: boolean }) => setPinned(open), []);
+  const anchor = useMemo(
+    () => ({
+      ...KEYFRAME_PREVIEW_POSITIONING,
+      getAnchorRect: () => triggerRef.current?.getBoundingClientRect() ?? null,
+    }),
+    []
+  );
+  const finalFocus = useCallback(() => triggerRef.current, []);
+  // A click on the keyframe while pinned keeps it open rather than closing and reopening it.
+  const persistent = useMemo(() => [finalFocus], [finalFocus]);
+  const preview = (
+    <Stack gap="2">
+      <Image alt="" fit="contain" h="135px" src={url} w="240px" />
+      <Button size="xs" variant="outline" onClick={remove}>
+        <XIcon />
+        {t('widgets.timeline.region.removeKeyframe')}
+      </Button>
+    </Stack>
+  );
 
   return (
-    <HoverCard.Root lazyMount openDelay={200} positioning={KEYFRAME_PREVIEW_POSITIONING} unmountOnExit>
-      <HoverCard.Trigger asChild>
-        <chakra.button
-          aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
-          bottom="2"
-          data-keyframe-id={keyframe.id}
-          position="absolute"
-          style={style}
-          type="button"
-          onContextMenu={onContextMenu}
-          onPointerDown={stop}
-        >
-          {compact ? (
-            <Box bg="purple.solid" boxSize="2.5" transform="rotate(45deg)" />
-          ) : (
-            <Image
-              alt=""
-              borderColor="purple.solid"
-              borderWidth="1px"
-              draggable={false}
-              fit="cover"
-              h={`${KEYFRAME_THUMB.height}px`}
-              rounded="xs"
-              src={url}
-              w={`${KEYFRAME_THUMB.width}px`}
-            />
-          )}
-        </chakra.button>
-      </HoverCard.Trigger>
-      <Portal>
-        <HoverCard.Positioner>
-          <HoverCard.Content p="2">
-            <Stack gap="2">
-              <Image alt="" fit="contain" h="135px" src={url} w="240px" />
-              <Button size="xs" variant="outline" onClick={remove}>
-                <XIcon />
-                {t('widgets.timeline.region.removeKeyframe')}
-              </Button>
-            </Stack>
-          </HoverCard.Content>
-        </HoverCard.Positioner>
-      </Portal>
-    </HoverCard.Root>
+    <>
+      <HoverCard.Root
+        lazyMount
+        open={hovered && !pinned}
+        openDelay={200}
+        positioning={KEYFRAME_PREVIEW_POSITIONING}
+        unmountOnExit
+        onOpenChange={hover}
+      >
+        <HoverCard.Trigger asChild>
+          <chakra.button
+            ref={triggerRef}
+            aria-expanded={pinned}
+            aria-haspopup="dialog"
+            aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
+            bottom="2"
+            data-keyframe-id={keyframe.id}
+            position="absolute"
+            style={style}
+            type="button"
+            onClick={pin}
+            onContextMenu={onContextMenu}
+            onPointerDown={stop}
+          >
+            {compact ? (
+              <Box bg="purple.solid" boxSize="2.5" transform="rotate(45deg)" />
+            ) : (
+              <Image
+                alt=""
+                borderColor="purple.solid"
+                borderWidth="1px"
+                draggable={false}
+                fit="cover"
+                h={`${KEYFRAME_THUMB.height}px`}
+                rounded="xs"
+                src={url}
+                w={`${KEYFRAME_THUMB.width}px`}
+              />
+            )}
+          </chakra.button>
+        </HoverCard.Trigger>
+        <Portal>
+          <HoverCard.Positioner>
+            <HoverCard.Content p="2">{preview}</HoverCard.Content>
+          </HoverCard.Positioner>
+        </Portal>
+      </HoverCard.Root>
+      <Popover.Root
+        finalFocusEl={finalFocus}
+        persistentElements={persistent}
+        lazyMount
+        open={pinned}
+        positioning={anchor}
+        unmountOnExit
+        onOpenChange={changePinned}
+      >
+        <Portal>
+          <Popover.Positioner>
+            <PopoverContent
+              aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
+              p="2"
+              showArrow={false}
+              w="auto"
+            >
+              {preview}
+            </PopoverContent>
+          </Popover.Positioner>
+        </Portal>
+      </Popover.Root>
+    </>
   );
 };
 

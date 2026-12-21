@@ -15,16 +15,9 @@ const settle = (video: HTMLVideoElement, event: 'loadeddata' | 'seeked') =>
     video.addEventListener('error', fail);
   });
 
-/** One full-size frame of a video as a PNG, or null when it will not load or decode. */
-export const grabVideoFrame = async (url: string, seconds: number): Promise<Blob | null> => {
-  const video = document.createElement('video');
-  video.muted = true;
-  video.preload = 'auto';
+/** The frame at `seconds` of a loaded video as a PNG, or null when it will not seek or decode. */
+const grabAt = async (video: HTMLVideoElement, seconds: number): Promise<Blob | null> => {
   try {
-    video.src = url;
-    if (!(await settle(video, 'loadeddata'))) {
-      return null;
-    }
     video.currentTime = seconds;
     if (!(await settle(video, 'seeked')) || !video.videoWidth || !video.videoHeight) {
       return null;
@@ -39,6 +32,24 @@ export const grabVideoFrame = async (url: string, seconds: number): Promise<Blob
   } catch {
     // A cross-origin video taints the canvas.
     return null;
+  }
+};
+
+/** Full-size frames of a video as PNGs, read in turn from one element so it loads once; null for each that fails. */
+export const grabVideoFrames = async (url: string, seconds: readonly number[]): Promise<(Blob | null)[]> => {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.preload = 'auto';
+  try {
+    video.src = url;
+    if (!(await settle(video, 'loadeddata'))) {
+      return seconds.map(() => null);
+    }
+    const frames: (Blob | null)[] = [];
+    for (const at of seconds) {
+      frames.push(await grabAt(video, at));
+    }
+    return frames;
   } finally {
     video.removeAttribute('src');
     video.load();

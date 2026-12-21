@@ -12,11 +12,11 @@ const MEDIA = { fps: 24, height: 720, width: 1280 };
 /** A project holding `initial`, as the workbench would: a write stores the object itself. */
 const projectWith = (initial: unknown) => {
   let value = initial;
-  let saveable = true;
+  let blocker: string | null = null;
   const listeners = new Set<() => void>();
   const writes: SequenceDocument[] = [];
   const port: SequenceProjectPort = {
-    canSave: () => saveable,
+    blockingWorkflow: () => blocker,
     read: () => value,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -32,11 +32,11 @@ const projectWith = (initial: unknown) => {
     value = next;
     listeners.forEach((listener) => listener());
   };
-  const setSaveable = (next: boolean) => {
-    saveable = next;
+  const setBlocker = (next: string | null) => {
+    blocker = next;
     listeners.forEach((listener) => listener());
   };
-  return { port, replace, setSaveable, writes };
+  return { port, replace, setBlocker, writes };
 };
 
 const open = (initial: unknown, measure = vi.fn((_name: string) => Promise.resolve<number | null>(null))) => {
@@ -58,7 +58,7 @@ describe('timeline project sync', () => {
     expect(writes.map((doc) => doc.clips.length)).toEqual([1, 0]);
   });
 
-  it('loads the stored sequence and reloads it when another tab changes it, without writing it back', () => {
+  it('loads the stored sequence and reloads it when a server copy is applied to this tab, without writing it back', () => {
     const stored = makeDocument({ clips: [makeClip('a')], format: FORMAT_24 });
     const { replace, store, writes } = open(structuredClone(stored));
     store.edit((doc) => moveClip(doc, 'a', SECOND));
@@ -100,15 +100,22 @@ describe('timeline project sync', () => {
   it('refuses edits while the project is saved whole, and opens the sequence once it can be saved', () => {
     const stored = makeDocument({ clips: [makeClip('a')], format: FORMAT_24 });
     const project = projectWith(structuredClone(stored));
-    project.setSaveable(false);
+    project.setBlocker('Old upscale');
     const store = createTimelineStore();
     createTimelineProjectSync(store, project.port, () => Promise.resolve(null)).start();
 
-    expect(store.getSnapshot()).toMatchObject({ document: { clips: [] }, refusal: 'wholeProject' });
+    expect(store.getSnapshot()).toMatchObject({
+      document: { clips: [] },
+      blockingWorkflow: 'Old upscale',
+      refusal: 'wholeProject',
+    });
     store.edit((doc) => addTrack(doc, 'video'));
     expect(project.writes).toEqual([]);
 
-    project.setSaveable(true);
+    project.setBlocker('Older upscale');
+    expect(store.getSnapshot()).toMatchObject({ blockingWorkflow: 'Older upscale', refusal: 'wholeProject' });
+
+    project.setBlocker(null);
     expect(store.getSnapshot()).toMatchObject({ document: { clips: [{ id: 'a' }] }, refusal: null });
   });
 

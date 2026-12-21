@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { SequenceGenerationPort } from './SequenceProjectContext';
 
-import { useSequenceGeneration } from './SequenceProjectContext';
+import { useSequenceGeneration, useSequenceRuns } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 type VideoModel = NonNullable<VideoWidgetValues['model']>;
@@ -97,12 +97,11 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
   return reasons[0] ?? null;
 };
 
-/** Runs one task at a time: a second request while frames or images are read does nothing. */
 /** Runs an edit that removes a region; once it is gone, quietly stops its runs still queued, as Accept does. */
 export const useRegionRemovingEdit = () => {
   const edit = useTimelineEdit();
   const store = useTimelineStore();
-  const port = useSequenceGeneration();
+  const port = useSequenceRuns();
   return useCallback(
     (regionId: string, command: (document: SequenceDocument) => EditResult) => {
       const segmentIds = new Set(
@@ -122,6 +121,7 @@ export const useRegionRemovingEdit = () => {
   );
 };
 
+/** Runs one task at a time: a second request while frames or images are read does nothing. */
 export const useOneAtATime = () => {
   const busy = useRef(false);
   return useCallback(async (task: () => Promise<void>) => {

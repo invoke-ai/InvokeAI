@@ -19,7 +19,7 @@ import { toaster } from '@platform/ui/toaster';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { grabVideoFrame } from './grabVideoFrame';
+import { grabVideoFrames } from './grabVideoFrame';
 import { modelFormat, modelGrid, useOneAtATime } from './regionGeneration';
 import { useSequenceGeneration } from './SequenceProjectContext';
 import { useTimelineEdit, useTimelineStore } from './TimelineContext';
@@ -41,19 +41,33 @@ const useRegionFormat = () => {
   );
 };
 
-/** The frame of a video at source time `ticks`, kept in the gallery as an intermediate image; null when it fails. */
-const keepFrame = async (videoName: string, ticks: number, owner: AccountScope): Promise<string | null> => {
+/** The frames of a video at source times `ticks`, kept in the gallery as intermediate images; null for each that fails. */
+const keepFrames = async (
+  videoName: string,
+  ticks: readonly number[],
+  owner: AccountScope
+): Promise<(string | null)[]> => {
   const video = await galleryItems.resolve({ kind: 'video', name: videoName }).catch(() => null);
-  const frame = video?.kind === 'video' ? await grabVideoFrame(video.fullUrl, ticks / TICKS_PER_SECOND) : null;
-  const uploaded = frame
-    ? await galleryTransfers
-        .upload(new File([frame], `${videoName}-frame.png`, { type: 'image/png' }), 'none', {
-          isIntermediate: true,
-          signal: owner.signal,
-        })
-        .catch(() => null)
-    : null;
-  return uploaded?.imageName ?? null;
+  const frames =
+    video?.kind === 'video'
+      ? await grabVideoFrames(
+          video.fullUrl,
+          ticks.map((at) => at / TICKS_PER_SECOND)
+        )
+      : ticks.map(() => null);
+  return Promise.all(
+    frames.map(async (frame) => {
+      const uploaded = frame
+        ? await galleryTransfers
+            .upload(new File([frame], `${videoName}-frame.png`, { type: 'image/png' }), 'none', {
+              isIntermediate: true,
+              signal: owner.signal,
+            })
+            .catch(() => null)
+        : null;
+      return uploaded?.imageName ?? null;
+    })
+  );
 };
 
 /** Whether `clip` is still in the document exactly as it was when a grab for it began. */
@@ -109,7 +123,7 @@ export const useGenerateAfterClip = () => {
         }
         const { videoName } = clip.source;
         // Mid-frame, so the seek cannot land on the frame before.
-        const imageName = await keepFrame(videoName, clip.source.out - frameTicks(doc) / 2, owner);
+        const [imageName] = await keepFrames(videoName, [clip.source.out - frameTicks(doc) / 2], owner);
         if (!isAccountScopeCurrent(owner)) {
           return;
         }
@@ -186,10 +200,11 @@ export const useRegenerateSpan = () => {
         }
         const half = frameTicks(doc) / 2;
         const source = (at: number) => clip.source.in + at - clip.start;
-        const [before, after] = await Promise.all([
-          keepFrame(clip.source.videoName, source(span.start) - half, owner),
-          keepFrame(clip.source.videoName, source(planned.end) + half, owner),
-        ]);
+        const [before, after] = await keepFrames(
+          clip.source.videoName,
+          [source(span.start) - half, source(planned.end) + half],
+          owner
+        );
         if (!isAccountScopeCurrent(owner)) {
           return;
         }
