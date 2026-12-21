@@ -62,7 +62,7 @@ import type {
 import type { LayerUnreadable } from './layerExportGuards';
 import type { CanvasLayerPreviewMutation, CanvasProjectMutation } from './mutationContracts';
 import type { AdjustmentRefusal } from './render/exactAdjustments';
-import type { Rect, ToolId, Vec2 } from './types';
+import type { Rect, SelectionOp, ToolId, Vec2 } from './types';
 import type { Viewport } from './viewport';
 
 export interface LayerExportGuard {
@@ -487,7 +487,23 @@ export interface CanvasSelectionCapability {
     signal?: AbortSignal
   ): Promise<ReplaceSelectionFromImageResult>;
   selectAll(): void;
+  /** The layer's coverage at its document position (a mask's painted area); an empty layer leaves the selection. */
+  selectLayerPixels(layerId: string, op: SelectLayerPixelsOp): Promise<SelectLayerPixelsResult>;
 }
+
+export type SelectLayerPixelsOp = Exclude<SelectionOp, 'intersect'>;
+
+export type SelectLayerPixelsResult =
+  | { status: 'selected' }
+  | {
+      status:
+        | SubsetOf<CanvasTransactionOutcome, 'busy' | 'not-ready' | 'over-budget'>
+        | SubsetOf<CanvasCommandRefusal, 'missing' | 'unsupported'>
+        | 'empty'
+        | 'no-selection';
+    }
+  | LayerUnreadable
+  | AdjustmentRefusal;
 
 export type { NewRasterLayerResult };
 

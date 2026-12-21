@@ -45,7 +45,11 @@ import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { useLayerPanelState } from '@workbench/layerPanelState';
 import { useNotify } from '@workbench/useNotify';
-import { reportTransformRefusal, showCanvasRefusalNotice } from '@workbench/widgets/canvas/canvasToolCommands';
+import {
+  reportSelectLayerPixels,
+  reportTransformRefusal,
+  showCanvasRefusalNotice,
+} from '@workbench/widgets/canvas/canvasToolCommands';
 import {
   useCanvasDocumentEditingLocked,
   useCanvasEngineRead,
@@ -74,7 +78,7 @@ import { useTranslation } from 'react-i18next';
 
 export type LayerContextMenuEngine = Pick<
   CanvasEngineHandle,
-  'document' | 'exports' | 'interaction' | 'layers' | 'projectId' | 'tools'
+  'document' | 'exports' | 'interaction' | 'layers' | 'projectId' | 'selection' | 'tools'
 >;
 
 import type {
@@ -717,6 +721,18 @@ const LayerMenu = ({
     }
   }, [engine, layer.id, makeStatusError]);
 
+  const handleSelectPixels = useCallback(async () => {
+    if (!engine) {
+      throw makeStatusError('not-ready');
+    }
+    reportSelectLayerPixels(
+      await engine.selection.selectLayerPixels(layer.id, 'replace'),
+      layer,
+      { error: notify.error, notice: showCanvasRefusalNotice },
+      t
+    );
+  }, [engine, layer, makeStatusError, notify, t]);
+
   const { focusRegion } = useWorkbenchFocus();
   const handleOpenProperties = useCallback(() => {
     // A selected child row (reference image, mask modifier, adjustment) would keep its own editor in the pane.
@@ -963,6 +979,7 @@ const LayerMenu = ({
       removeFromGroup: handleRemoveFromGroup,
       reorder: (kind, actionId) => reorder(kind, getActionLabel(actionId)),
       saveToBoard: handleSaveToBoard,
+      selectPixels: handleSelectPixels,
       setColorLabel: handleSetColorLabel,
       toggleLock: handleToggleLock,
       toggleQuickSwitchBookmark: handleToggleQuickSwitchBookmark,
@@ -995,6 +1012,7 @@ const LayerMenu = ({
       handleRasterize,
       handleRemoveFromGroup,
       handleSaveToBoard,
+      handleSelectPixels,
       handleSetColorLabel,
       handleToggleLock,
       handleToggleQuickSwitchBookmark,

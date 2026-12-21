@@ -107,6 +107,15 @@ describe('withSelectionHistory', () => {
     expect(history.entries().past).toEqual([]);
   });
 
+  it('tells an applyMask caller when its rolled-back change did not stand', () => {
+    const { history, selection } = createHarness({ byteBudget: 100 });
+    const surface = createTestStubRasterBackend({ readbackAlpha: 255 }).createSurface(20, 20);
+
+    expect(selection.applyMask({ rect: rectBounds(0, 0, 20, 20), surface }, 'replace')).toBe('over-budget');
+    expect(selection.hasSelection()).toBe(false);
+    expect(history.entries().past).toEqual([]);
+  });
+
   it('refuses a change while another step replays', async () => {
     const { history, selection } = createHarness();
     let finish = (): void => undefined;

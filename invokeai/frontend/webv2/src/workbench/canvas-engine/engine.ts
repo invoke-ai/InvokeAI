@@ -35,6 +35,8 @@ import type {
   PasteImageResult,
   PsdExportResult,
   RasterizeLayerResult,
+  SelectLayerPixelsOp,
+  SelectLayerPixelsResult,
   StructuralCommitOptions,
   StructuralCommitResult,
 } from '@workbench/canvas-engine/capabilities';
@@ -975,6 +977,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     selectionImage: {
       concurrency: mutationContext,
       decodeImage: (image, options) => rasterController.decodeImage(image, options),
+      // Coverage is alpha, which adjustments leave alone; raw pixels skip their cost and refusals.
+      exportBaked: (layerId) =>
+        exportBakedLayerPixelsForStructural(layerId, { applyAdjustments: false, includeDisabled: true }),
       getDocument: () => mirror.getDocument(),
       isGuardCurrent: (guard) => isLayerExportGuardCurrent(guard),
     },
@@ -2589,6 +2594,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     floatingSelection.commit();
     editingController.selectionPixels.run('erase');
   };
+  const selectLayerPixels = (layerId: string, op: SelectLayerPixelsOp): Promise<SelectLayerPixelsResult> => {
+    floatingSelection.commit();
+    return editingController.selectionImage.fromLayer(layerId, op);
+  };
   const admitSelectionErase = (): boolean => editingController.selectionPixels.admitErase();
 
   /** Copy reuses the float's nonmutating masked-copy path so clipboard and lift select identical pixels. */
@@ -3012,6 +3021,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     pasteImage,
     replaceSelectionFromImage,
     selectAll,
+    selectLayerPixels,
   };
   const toolsCapability: CanvasEngineToolCapability = {
     ...interactionController.tools,

@@ -247,6 +247,39 @@ describe('Layers context menu over a real engine', () => {
     expect(width - menu.getBoundingClientRect().width).toBeLessThan(8);
   });
 
+  it('selects a moved mask’s painted area as one step, and Erase then clears it from the selected layer', async () => {
+    const mask = maskLayer('mask', { transform: { rotation: 0, scaleX: 0.5, scaleY: 0.5, x: 4, y: 6 } });
+    const { engine, openMenu } = await renderMenu([mask, imageLayer('art')], ['art']);
+    await vi.waitFor(() =>
+      expect(['mask', 'art'].every((id) => engine.exports.hasExportableLayerContent(id))).toBe(true)
+    );
+    const tool = engine.stores.activeTool.get();
+
+    await openMenu('mask');
+    await act(() => item('Select pixels').click());
+
+    await vi.waitFor(() =>
+      expect(engine.selection.getSelectionMaskRect()).toEqual({ height: 8, width: 8, x: 4, y: 6 })
+    );
+    expect(engine.history.getEntries().past).toEqual(['Select']);
+    expect(engine.document.getDocument()?.selectedLayerId).toBe('art');
+    expect(engine.stores.activeTool.get()).toBe(tool);
+
+    const alphaAt = async (x: number, y: number) => {
+      const lease = await engine.exports.exportLayerPixels('art');
+      if (lease.status !== 'ok') {
+        throw new Error(lease.status);
+      }
+      const alpha = lease.surface.ctx.getImageData(x - lease.rect.x, y - lease.rect.y, 1, 1).data[3];
+      lease.release();
+      return alpha;
+    };
+    expect(await alphaAt(8, 10)).toBe(255);
+    engine.selection.eraseSelection();
+    await vi.waitFor(async () => expect(await alphaAt(8, 10)).toBe(0));
+    expect(await alphaAt(2, 2)).toBe(255);
+  });
+
   it('keeps an unavailable Merge masks reachable by keyboard and says why', async () => {
     const { engine, openMenu } = await renderMenu(
       [maskLayer('m1'), maskLayer('m2', { noise: { isEnabled: true, level: 0.5 } } as Partial<CanvasLayerContract>)],

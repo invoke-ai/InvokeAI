@@ -124,6 +124,7 @@ const makeEffects = (): LayerContextActionEffects => ({
   reorder: vi.fn(),
   setColorLabel: vi.fn(),
   saveToBoard: vi.fn(() => Promise.resolve()),
+  selectPixels: vi.fn(() => Promise.resolve()),
   toggleLock: vi.fn(),
   toggleQuickSwitchBookmark: vi.fn(),
   toggleVisibility: vi.fn(),
@@ -296,6 +297,7 @@ describe('getLayerContextActions', () => {
       'extract-masked-area',
       'filter',
       'select-object',
+      'select-pixels',
       'run-workflow',
       'intersect',
       'cutout',
@@ -371,6 +373,7 @@ describe('getLayerContextActions', () => {
       expect(byId(actions, id).isDisabled, id).toBe(true);
     }
     expect(byId(actions, 'toggle-lock').isDisabled).toBe(false);
+    expect(byId(actions, 'select-pixels').isDisabled).toBe(false);
 
     const lockedControl = { ...nonEmptyControlLayer, isLocked: true };
     const controlActions = getLayerContextActions(makeState(lockedControl));

@@ -5895,6 +5895,18 @@ describe('replaceSelectionFromImage', () => {
     harness.engine.lifecycle.dispose();
   });
 
+  it('keeps the selection and records nothing when Select pixels reads a transparent layer', async () => {
+    const harness = await createHarness({ alpha: 0 });
+    const before = harness.engine.history.getEntries();
+
+    await expect(harness.engine.selection.selectLayerPixels(harness.layer.id, 'replace')).resolves.toEqual({
+      status: 'empty',
+    });
+    expect(harness.engine.stores.hasSelection.get()).toBe(true);
+    expect(harness.engine.history.getEntries()).toEqual(before);
+    harness.engine.lifecycle.dispose();
+  });
+
   it('returns aborted and closes the bitmap when cancellation lands during bitmap decode', async () => {
     const bitmap = createDeferred<ImageBitmap>();
     const close = vi.fn();

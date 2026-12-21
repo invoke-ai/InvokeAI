@@ -59,6 +59,7 @@ import {
   ScanSearchIcon,
   SlidersVerticalIcon,
   SplineIcon,
+  SquareDashedIcon,
   SunMediumIcon,
   UngroupIcon,
   WavesIcon,
@@ -108,6 +109,7 @@ export type LayerContextActionId =
   | 'extract-masked-area'
   | 'filter'
   | 'select-object'
+  | 'select-pixels'
   | 'run-workflow'
   | 'intersect'
   | 'cutout'
@@ -184,6 +186,7 @@ export interface LayerContextActionEffects {
   openRename(): void;
   openRunWorkflow(): void;
   startSelectObject(layerId: string): void;
+  selectPixels(): Promise<void>;
   startFilter(layerId: string): void;
   transform(): void;
   fitToBbox(): void;
@@ -445,8 +448,16 @@ const isAnyTargetFrozen = (context: LayerContextActionState): boolean => {
     return !!entry && (entry.node.isLocked || entry.ancestorsLocked);
   });
 };
-const hasReadablePixels = (context: LayerContextActionState): boolean =>
-  context.hasEngine && context.hasSupportedContent && !context.operationLocked;
+const hasReadablePixels = (
+  context: Pick<LayerContextActionState, 'hasEngine' | 'hasSupportedContent' | 'operationLocked'>
+): boolean => context.hasEngine && context.hasSupportedContent && !context.operationLocked;
+const SELECT_PIXELS_LAYER_TYPES = ['raster', 'control', 'inpaint_mask', 'regional_guidance'] as const;
+const isSelectPixelsLayerType = (type: LayerType): boolean =>
+  (SELECT_PIXELS_LAYER_TYPES as readonly LayerType[]).includes(type);
+/** Reading pixels changes nothing, so locked and hidden layers qualify; the menu and the thumbnail both ask this. */
+export const canSelectLayerPixels = (
+  context: Pick<LayerContextActionState, 'hasEngine' | 'hasSupportedContent' | 'layer' | 'operationLocked'>
+): boolean => isSelectPixelsLayerType(context.layer.type) && hasReadablePixels(context);
 const hasMutablePixels = (context: LayerContextActionState): boolean =>
   isLayerMutable(context) && hasReadablePixels(context);
 const hasTransformablePixels = (context: LayerContextActionState): boolean =>
@@ -711,6 +722,20 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     section: 'primary',
     // A control layer's map comes from its Detection row; the Filter operation refuses control layers.
     supportedLayerTypes: RASTER_ONLY,
+  },
+  {
+    defaultLabel: 'Select pixels',
+    descriptionKey: 'widgets.layers.actions.selectPixelsDescription',
+    handler: ({ effects }) => effects.selectPixels(),
+    hint: 'mod+click',
+    icon: SquareDashedIcon,
+    id: 'select-pixels',
+    isEnabled: canSelectLayerPixels,
+    isVisible: alwaysVisible,
+    labelKey: 'widgets.layers.actions.selectPixels',
+    order: 40.5,
+    section: 'primary',
+    supportedLayerTypes: SELECT_PIXELS_LAYER_TYPES,
   },
   {
     defaultLabel: 'Select object',

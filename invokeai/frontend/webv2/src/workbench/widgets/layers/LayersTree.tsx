@@ -11,7 +11,12 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { toaster } from '@platform/ui';
 import { Scrollable } from '@platform/ui/Scrollable';
-import { getDocumentIndex, getDocumentNode, lookupDocumentNodeState } from '@workbench/canvas-engine/api';
+import {
+  getDocumentIndex,
+  getDocumentLayer,
+  getDocumentNode,
+  lookupDocumentNodeState,
+} from '@workbench/canvas-engine/api';
 import {
   publishLayerPanelSelection,
   readLayerPanelState,
@@ -21,6 +26,8 @@ import {
   setLayerPanelFocus,
   toggleLayerStackCollapsed,
 } from '@workbench/layerPanelState';
+import { useNotify } from '@workbench/useNotify';
+import { reportSelectLayerPixels, showCanvasRefusalNotice } from '@workbench/widgets/canvas/canvasToolCommands';
 import { useCanvasOperation } from '@workbench/widgets/canvas/engineStoreHooks';
 import { describeNamedRefusal, usePreparedCommit } from '@workbench/widgets/canvas/useStructuralCommit';
 import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -47,7 +54,7 @@ import {
 } from './layerChildRows';
 import { clearLayerChildSelection, selectLayerChild, useLayerChildSelection } from './layerChildSelection';
 import { deleteLayers, layerCommandTargets, useLayerCommandDeps } from './layerCommands';
-import { enabledToggleLabel } from './layerContextActions';
+import { canSelectLayerPixels, enabledToggleLabel } from './layerContextActions';
 import { copyLayerToClipboard } from './layerExportActions';
 import { createAdjustmentId, createNoiseSeed } from './layerOps';
 import {
@@ -210,6 +217,7 @@ export const LayersTree = ({
   stacks,
 }: LayersTreeProps) => {
   const { t } = useTranslation();
+  const notify = useNotify();
   const commitPrepared = usePreparedCommit(engine);
   const layerCommands = useLayerCommandDeps(engine);
   const propertiesRequest = useCurrentLayerPropertiesRequest();
@@ -717,6 +725,32 @@ export const LayersTree = ({
         }
       },
       selectChild: (child, options) => selectChildRow(child, options?.reveal !== false),
+      selectPixels: (id, op) => {
+        const { document: currentDocument, editingLocked: operationLocked, engine: currentEngine } = latest.current;
+        const layer = getDocumentLayer(currentDocument, id);
+        if (
+          !currentEngine ||
+          !layer ||
+          !canSelectLayerPixels({
+            hasEngine: true,
+            hasSupportedContent: currentEngine.exports.hasExportableLayerContent(id),
+            layer,
+            operationLocked,
+          })
+        ) {
+          return false;
+        }
+        const report = { error: notify.error, notice: showCanvasRefusalNotice };
+        void currentEngine.selection.selectLayerPixels(id, op).then(
+          (result) => reportSelectLayerPixels(result, layer, report, t),
+          (error: unknown) =>
+            notify.error(
+              t('widgets.layers.actions.actionFailed'),
+              error instanceof Error ? error.message : String(error)
+            )
+        );
+        return true;
+      },
       setChildEnabled: (child, isEnabled) =>
         runChildStructural(t('widgets.layers.modifiers.toggleActive'), child, { isEnabled, type: 'set-enabled' }),
       setEnabled: (id, isEnabled) =>
@@ -751,6 +785,7 @@ export const LayersTree = ({
       commitChildMove,
       focusItem,
       movingIds,
+      notify,
       removeChildRow,
       removeRows,
       runChildStructural,

@@ -5,6 +5,7 @@ import type {
   CanvasEngine,
   DocumentRefusal,
   LayerUnreadable,
+  SelectLayerPixelsResult,
   ShapeToolKind,
 } from '@workbench/canvas-engine/api';
 import type { WidgetHotkeyContribution } from '@workbench/widgetContracts';
@@ -197,6 +198,37 @@ export const reportTransformRefusal = (
   } else {
     reportLayerOperation(refusal, report.error, t);
   }
+};
+
+export const reportSelectLayerPixels = (
+  result: SelectLayerPixelsResult,
+  layer: { id: string; name: string },
+  report: { error: (title: string, message: string) => void; notice: CanvasRefusalNotice },
+  t: TFunction
+): void => {
+  if (result.status === 'selected') {
+    return;
+  }
+  if (result.status === 'empty' || result.status === 'no-selection') {
+    const empty = result.status === 'empty';
+    report.notice(
+      `select-pixels:${result.status}:${layer.id}`,
+      t(empty ? 'widgets.layers.actions.selectPixelsEmpty' : 'widgets.layers.actions.selectPixelsNoSelection', {
+        name: layer.name,
+      }),
+      t(
+        empty
+          ? 'widgets.layers.actions.selectPixelsEmptyMessage'
+          : 'widgets.layers.actions.selectPixelsNoSelectionMessage'
+      )
+    );
+    return;
+  }
+  reportLayerOperation(
+    result.status === 'unreadable' || result.status === 'adjustment-refused' ? result : result.status,
+    report.error,
+    t
+  );
 };
 
 /** What the companion keys need; the Canvas and the Layers widget each build it from their own state. */
