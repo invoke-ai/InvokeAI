@@ -1,6 +1,7 @@
 """`LoRALoader` converts with the family registered for a model's stored type and base."""
 
 import importlib
+from collections.abc import Iterator
 from logging import Logger
 from pathlib import Path
 from types import SimpleNamespace
@@ -188,6 +189,27 @@ def test_a_base_no_family_records_is_refused(tmp_path, monkeypatch: pytest.Monke
         _load(tmp_path, {"block.lora_A.weight": torch.zeros(1, 1)}, monkeypatch, BaseModelType.Wan)
 
 
+@pytest.fixture
+def lora_loader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[LoRALoader]:
+    """A `LoRALoader` on the CPU whose models directory is `tmp_path`."""
+    monkeypatch.setattr(get_config(), "device", "cpu")
+    logger = InvokeAILogger.get_logger("test")
+    cache = ModelCache(
+        execution_device_working_mem_gb=0.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        max_ram_cache_size_gb=0.01,
+        max_vram_cache_size_gb=0.0,
+        logger=logger,
+        shared_cpu_weights=None,
+    )
+    try:
+        yield LoRALoader(InvokeAIAppConfig(models_dir=tmp_path, use_memory_db=True), logger, cache)
+    finally:
+        cache.shutdown()
+
+
 @pytest.mark.parametrize(
     ("with_safetensors", "expected_base", "expected_block"),
     [(True, B.StableDiffusion1, 1), (False, B.StableDiffusion2, 2)],
@@ -195,7 +217,7 @@ def test_a_base_no_family_records_is_refused(tmp_path, monkeypatch: pytest.Monke
 )
 def test_diffusers_folder_identification_and_loading_use_the_same_weights(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    lora_loader: LoRALoader,
     with_safetensors: bool,
     expected_base: BaseModelType,
     expected_block: int,
@@ -218,22 +240,74 @@ def test_diffusers_folder_identification_and_loading_use_the_same_weights(
     assert config.base is expected_base
     assert config.format is ModelFormat.Diffusers
 
-    monkeypatch.setattr(get_config(), "device", "cpu")
-    logger = InvokeAILogger.get_logger("test")
-    cache = ModelCache(
-        execution_device_working_mem_gb=0.0,
-        enable_partial_loading=False,
-        keep_ram_copy_of_weights=True,
-        execution_device="cpu",
-        max_ram_cache_size_gb=0.01,
-        max_vram_cache_size_gb=0.0,
-        logger=logger,
-        shared_cpu_weights=None,
-    )
-    try:
-        app_config = InvokeAIAppConfig(models_dir=tmp_path, use_memory_db=True)
-        with LoRALoader(app_config, logger, cache).load_model(config) as model:
-            assert isinstance(model, ModelPatchRaw)
-            assert set(model.layers) == {layer_name(expected_block)}
-    finally:
-        cache.shutdown()
+    with lora_loader.load_model(config) as model:
+        assert isinstance(model, ModelPatchRaw)
+        assert set(model.layers) == {layer_name(expected_block)}
+
+
+def _peft_pairs(prefix: str, layers: dict[str, tuple[int, int]]) -> dict[str, torch.Tensor]:
+    """Rank-1 `lora_A`/`lora_B` pairs for `{layer: (out_features, in_features)}`, as diffusers saves them."""
+    weights: dict[str, torch.Tensor] = {}
+    for layer, (out_features, in_features) in layers.items():
+        weights[f"{prefix}{layer}.lora_A.weight"] = torch.ones(1, in_features)
+        weights[f"{prefix}{layer}.lora_B.weight"] = torch.ones(out_features, 1)
+    return weights
+
+
+# FLUX.1's diffusers transformer keeps q, k and v apart; the BFL model the LoRA patches fuses them.
+_FLUX1_FOLDER = _peft_pairs(
+    "transformer.",
+    {
+        **{f"single_transformer_blocks.0.attn.{name}": (3072, 3072) for name in ("to_q", "to_k", "to_v")},
+        **{f"transformer_blocks.0.attn.{name}": (3072, 3072) for name in ("add_q_proj", "add_k_proj", "add_v_proj")},
+    },
+)
+# Klein 4B's widths. FLUX.2 runs on the diffusers transformer, so its layers keep their names.
+_FLUX2_KLEIN_FOLDER = _peft_pairs(
+    "transformer.",
+    {
+        "single_transformer_blocks.0.attn.to_qkv_mlp_proj": (27648, 3072),
+        "transformer_blocks.0.ff.linear_in": (18432, 3072),
+        "context_embedder": (3072, 7680),
+    },
+)
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected_base", "expected_layers"),
+    [
+        (
+            _FLUX1_FOLDER,
+            B.Flux,
+            {"lora_transformer-single_blocks.0.linear1", "lora_transformer-double_blocks.0.txt_attn.qkv"},
+        ),
+        (
+            _FLUX2_KLEIN_FOLDER,
+            B.Flux2,
+            {
+                "lora_transformer-single_transformer_blocks.0.attn.to_qkv_mlp_proj",
+                "lora_transformer-transformer_blocks.0.ff.linear_in",
+                "lora_transformer-context_embedder",
+            },
+        ),
+    ],
+    ids=["flux1", "flux2-klein"],
+)
+def test_a_flux_diffusers_folder_loads_under_the_base_it_is_identified_as(
+    tmp_path: Path,
+    lora_loader: LoRALoader,
+    weights: dict[str, torch.Tensor],
+    expected_base: BaseModelType,
+    expected_layers: set[str],
+) -> None:
+    folder = tmp_path / "lora"
+    folder.mkdir()
+    save_file(weights, folder / "pytorch_lora_weights.safetensors")
+
+    config = ModelConfigFactory.from_model_on_disk(folder, allow_unknown=False).config
+    assert config is not None
+    assert (config.type, config.base, config.format) == (ModelType.LoRA, expected_base, ModelFormat.Diffusers)
+
+    with lora_loader.load_model(config) as model:
+        assert isinstance(model, ModelPatchRaw)
+        assert set(model.layers) == expected_layers
