@@ -158,6 +158,8 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/queries.ts',
   '/features/generation/runtime.ts',
   '/features/generation/ui/promptFields/promptAttentionHotkeys.ts',
+  // Generate's sections and the on-demand model-defaults chunk share it.
+  '/features/generation/ui/shared/modelDefaultSettings.ts',
   '/platform/ui/ResizeHandle.tsx',
   '/platform/ui/SeedInput.tsx',
   '/platform/ui/ScrubberField.tsx',

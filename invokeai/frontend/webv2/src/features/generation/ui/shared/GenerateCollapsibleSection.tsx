@@ -35,6 +35,8 @@ type Props = {
   onReset?: () => void;
   /** Names what `onReset` restores when it is less than the whole section; "Reset section to defaults" otherwise. */
   resetLabel?: string;
+  /** The section's own menu items, listed before its reset. */
+  menuItems?: ReactNode;
   children: ReactNode;
 };
 
@@ -126,6 +128,7 @@ export const GenerateCollapsibleSection = ({
   defaultOpen,
   isChanged,
   label,
+  menuItems,
   onReset,
   resetLabel,
   sectionId,
@@ -421,6 +424,7 @@ export const GenerateCollapsibleSection = ({
                   {t('widgets.generate.sectionMenu.copySummary')}
                 </MenuItem>
               ) : null}
+              {menuItems}
               {onReset ? (
                 <MenuItem disabled={isChanged === false} value="reset" onSelect={onReset}>
                   {resetLabel ?? t('widgets.generate.sectionMenu.reset')}

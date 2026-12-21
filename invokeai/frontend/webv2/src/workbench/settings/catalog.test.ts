@@ -175,11 +175,16 @@ describe('settings availability', () => {
 });
 
 describe('the shipped catalog', () => {
-  it("lists the project's generation flags under Widgets, as the Generate widget's section", () => {
+  it("lists the Generate cog's project settings under Widgets, as the Generate widget's section", () => {
     const generate = settingsCatalog.find((section) => section.id === 'generate')!;
 
     expect(generate).toMatchObject({ group: 'widgets', widgetId: 'generate' });
-    expect(generate.entries.map((entry) => entry.field.id)).toEqual(['useCpuNoise', 'useNsfwChecker', 'useWatermark']);
+    expect(generate.entries.map((entry) => entry.field.id)).toEqual([
+      'useCpuNoise',
+      'useNsfwChecker',
+      'useWatermark',
+      'applyModelDefaultsOnSwitch',
+    ]);
     expect(settingsCatalog.some((section) => section.id === 'generation')).toBe(false);
   });
 });

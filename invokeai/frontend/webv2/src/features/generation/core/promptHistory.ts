@@ -4,7 +4,7 @@ import type { GenerateSettings } from './types';
 
 import { searchProse } from './catalogSearch';
 
-export const MAX_PROMPT_HISTORY = 100;
+export const MAX_PROMPT_HISTORY = 250;
 
 export const normalizePromptHistoryItem = (item: PromptHistoryItem): PromptHistoryItem | null => {
   const positivePrompt = item.positivePrompt.trim();

@@ -1,4 +1,5 @@
 import type { GalleryImage } from '@features/gallery/contracts';
+import type { GenerateSettings } from '@features/generation/contracts';
 import type { HotkeyDefinition } from '@workbench/hotkeys/types';
 import type { WorkbenchPreferences } from '@workbench/settings/contracts';
 import type { openWidgetPlacement as OpenWidgetPlacement } from '@workbench/widgetPlacementCommands';
@@ -8,8 +9,10 @@ import type { TFunction } from 'i18next';
 import { imageIndexAvailabilityOptions } from '@features/gallery/queries';
 import {
   flushGenerateDrafts,
+  loadModelSwitchDefaults,
   notifyGenerateModelSwitched,
   requestGenerateModelSwitchConfirmation,
+  startModelSwitchPick,
 } from '@features/generation/react';
 import { getModelsSnapshot } from '@features/models';
 import { getQueueQueryScope, getQueueReadModelOptions } from '@features/queue/queries';
@@ -21,6 +24,7 @@ import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem'
 import { getLayoutPresetCommandTitleOverrides } from '@workbench/layoutPresetSnapshots';
 import { useProjectLibrary } from '@workbench/projects/library';
 import { useProjectActions } from '@workbench/projects/useProjectActions';
+import { getEffectiveProjectSettings, PROJECT_SETTINGS_OWNER } from '@workbench/settings/projectSettings';
 import { openWorkbenchSettings } from '@workbench/settings/settingsDialogStore';
 import { useAvailableSettings } from '@workbench/settings/useAvailableSettings';
 import { useNotify } from '@workbench/useNotify';
@@ -62,6 +66,8 @@ import { listPaletteWidgets } from './paletteWidgets';
 import { createProjectsProvider } from './projectsProvider';
 
 type OpenProjectName = { id: string; name: string };
+
+type ModelSwitchDefaults = Awaited<ReturnType<typeof loadModelSwitchDefaults>>;
 
 const areOpenProjectNamesEqual = (left: readonly OpenProjectName[], right: readonly OpenProjectName[]): boolean =>
   left.length === right.length &&
@@ -282,43 +288,87 @@ const WorkbenchCommandPaletteDialog = ({
       }),
       createModelsProvider({
         selectModel: (model, catalogModels) => {
-          const { currentValues, isCanvasFrame, projectId } = readCurrentGenerateContext();
-          const selection = selectProjectGenerateModel({
-            currentValues,
-            generation,
-            isCanvasFrame,
-            model,
-            models: catalogModels,
-            projectId,
-          });
+          const switchModel = (modelDefaults: ModelSwitchDefaults | 'failed' | null) => {
+            const { currentValues, isCanvasFrame, projectId } = readCurrentGenerateContext();
+            const selection = selectProjectGenerateModel({
+              ...(typeof modelDefaults === 'function'
+                ? {
+                    applyDefaults: (settings: GenerateSettings) =>
+                      modelDefaults(settings, model, catalogModels, t, i18n.resolvedLanguage),
+                  }
+                : {}),
+              currentValues,
+              generation,
+              isCanvasFrame,
+              model,
+              models: catalogModels,
+              projectId,
+            });
 
-          if (selection.status === 'needsConfirmation') {
-            // The project's model card asks, as it does for its own picker, once the widget below opens.
-            requestGenerateModelSwitchConfirmation({ model, projectId });
+            if (selection.status === 'needsConfirmation') {
+              // The project's model card asks, as it does for its own picker, once the widget below opens.
+              requestGenerateModelSwitchConfirmation({ model, projectId });
+              return;
+            }
+
+            if (selection.status === 'unchanged') {
+              return;
+            }
+
+            if (!selection.revertPatch) {
+              if (modelDefaults === 'failed') {
+                notify.info(
+                  t('widgets.generate.switchedModel', { name: model.name }),
+                  t('widgets.generate.switchChanges.defaultsFailed')
+                );
+              }
+              return;
+            }
+
+            const { defaultsMessage, revertPatch } = selection;
+            const readGenerateValues = (id: string) => {
+              const project = workbenchQueries.getProject(id);
+
+              return project ? getProjectWidgetValues(project, 'generate') : null;
+            };
+
+            notifyGenerateModelSwitched({
+              ...(typeof modelDefaults === 'function'
+                ? { defaults: { changes: defaultsMessage, status: 'applied' as const } }
+                : modelDefaults === 'failed'
+                  ? { defaults: { status: 'failed' as const } }
+                  : {}),
+              locale: i18n.resolvedLanguage,
+              model,
+              notifications: notify,
+              projectId,
+              result: selection.result,
+              revertPatch,
+              settings: { patchGenerateSettings: generation.patchSettings, readGenerateValues },
+              t,
+            });
+          };
+          const isLatestPick = startModelSwitchPick();
+          const snapshot = workbenchQueries.getSnapshot();
+          const pickedInProjectId = snapshot.activeProject.id;
+          const { applyModelDefaultsOnSwitch } = getEffectiveProjectSettings(
+            snapshot.activeProject.settings,
+            snapshot.scopedDefaults[PROJECT_SETTINGS_OWNER]
+          );
+
+          if (!applyModelDefaultsOnSwitch) {
+            switchModel(null);
             return;
           }
 
-          if (selection.status === 'unchanged' || !selection.revertPatch) {
-            return;
-          }
-
-          const { revertPatch } = selection;
-          const readGenerateValues = (id: string) => {
-            const project = workbenchQueries.getProject(id);
-
-            return project ? getProjectWidgetValues(project, 'generate') : null;
+          // A pick superseded by a later one, or whose project was left, while the defaults loaded is dropped.
+          const switchIfStillActive = (modelDefaults: ModelSwitchDefaults | 'failed') => {
+            if (isLatestPick() && workbenchQueries.getSnapshot().activeProject.id === pickedInProjectId) {
+              switchModel(modelDefaults);
+            }
           };
 
-          notifyGenerateModelSwitched({
-            locale: i18n.resolvedLanguage,
-            model,
-            notifications: notify,
-            projectId,
-            result: selection.result,
-            revertPatch,
-            settings: { patchGenerateSettings: generation.patchSettings, readGenerateValues },
-            t,
-          });
+          void loadModelSwitchDefaults().then(switchIfStillActive, () => switchIfStillActive('failed'));
         },
         openGenerateWidget: () => openWidget('generate'),
         openModelManager: () => void executeCommand('app.selectModelsTab'),

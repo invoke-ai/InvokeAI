@@ -1580,7 +1580,7 @@
     "missingModelKey": "Missing model: {{key}}",
     "defaultSettings": "Default Settings",
     "defaultVae": "Default VAE",
-    "defaultSettingsHelp": "Applied automatically when this model is selected. Off = use the app default.",
+    "defaultSettingsHelp": "Default components and the VAE fill in when this model is selected, unless one that fits is already picked. The other settings apply with Apply model defaults in Generate, or, except the size, when you switch to this model with \"Apply model defaults when switching models\" on. Off = use the app default.",
     "defaultSettingsSaved": "Default settings saved",
     "deleteBody": "Delete \"{{name}}\"? The database record is removed, and the model files are deleted if they live inside the Invoke models directory.",
     "deleteFailed": "Delete failed",
@@ -2701,6 +2701,10 @@
         "label": "Invisible watermark",
         "description": "Stamp an invisible watermark into every result. Applies to every Generate and Canvas generation in this project."
       },
+      "applyModelDefaultsOnSwitch": {
+        "label": "Apply model defaults when switching models",
+        "description": "When you pick another model in Generate, also apply its default settings except the size, as Apply model defaults does. Undo in the notice puts your values back."
+      },
       "confirmImageDeletion": {
         "label": "Confirm image deletion",
         "description": "Ask before permanently deleting a single image or video you can see. Deleting several items, an item off screen, or media the project still uses always asks."
@@ -3495,6 +3499,10 @@
       "sectionChanged": "Changed from defaults",
       "sectionMenu": {
         "copySummary": "Copy summary",
+        "disableAll": "Disable all",
+        "disableAllUnavailable": "Nothing to disable.",
+        "enableAll": "Enable all",
+        "enableAllUnavailable": "Nothing to enable.",
         "expandAll": "Expand all",
         "foldAll": "Fold all",
         "foldOthers": "Fold others",
@@ -3814,6 +3822,8 @@
       },
       "switchChanges": {
         "adjusted": "Adjusted to fit: {{labels}}.",
+        "defaults": "Applied its defaults: {{changes}}.",
+        "defaultsFailed": "Its defaults could not be applied; reload the page, then use Apply model defaults.",
         "removed": "Removed: {{labels}}.",
         "reset": "Reset to default: {{labels}}.",
         "size": "Size set to {{width}}×{{height}}.",
@@ -3821,6 +3831,7 @@
       },
       "switchModelLines": {
         "adjusted": "Adjusts {{labels}} to fit the model.",
+        "defaults": "Applies the model's default settings, except the size.",
         "removed": "Removes {{labels}}.",
         "reset": "Resets {{labels}} to the default.",
         "turnedOff": "Turns off {{labels}}, kept for when you switch back."

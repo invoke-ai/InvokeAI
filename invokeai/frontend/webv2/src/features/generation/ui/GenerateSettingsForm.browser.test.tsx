@@ -21,6 +21,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
+import type * as NoticeModule from './modelSelectionNotice';
+
 import { GenerateWidgetView } from './GenerateWidgetView';
 import { GenerationUiProvider, type GenerationModelSelectProps, type GenerationUiAdapter } from './GenerationUiContext';
 vi.mock('react-i18next', () => {
@@ -51,6 +53,15 @@ const { commits, profiled } = vi.hoisted(() => {
 });
 
 type SectionModule = Record<string, ComponentType<object>>;
+
+const switchDefaults = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>) }));
+vi.mock('./modelSelectionNotice', async (importOriginal) => {
+  const module = await importOriginal<typeof NoticeModule>();
+  return {
+    ...module,
+    loadModelSwitchDefaults: () => switchDefaults.load?.() ?? module.loadModelSwitchDefaults(),
+  };
+});
 
 vi.mock('./GenerateModelCard', async (importOriginal) => {
   const module = await importOriginal<SectionModule>();
@@ -91,7 +102,12 @@ const MODEL = {
 const ink: LoraModelConfig = { base: 'sdxl', key: 'ink', name: 'Ink', type: 'lora' };
 const chalk: LoraModelConfig = { base: 'sdxl', key: 'chalk', name: 'Chalk', type: 'lora' };
 const CATALOG: readonly GenerationModelCatalogItem[] = [MODEL, ink, chalk] as unknown as GenerationModelCatalogItem[];
-const OTHER_SDXL = { ...MODEL, key: 'sdxl-2', name: 'SDXL 2' } as GenerationModelCatalogItem;
+const OTHER_SDXL = {
+  ...MODEL,
+  default_settings: { cfg_scale: 2, height: 1344, steps: 8, width: 768 },
+  key: 'sdxl-2',
+  name: 'SDXL 2',
+} as GenerationModelCatalogItem;
 const FLUX = { ...MODEL, base: 'flux', key: 'flux', name: 'FLUX' } as GenerationModelCatalogItem;
 const ANIMA = { ...MODEL, base: 'anima', key: 'anima', name: 'Anima' } as GenerationModelCatalogItem;
 const SDXL_VAE = { base: 'sdxl', key: 'sdxl-vae', name: 'SDXL VAE', type: 'vae' } as GenerationModelCatalogItem;
@@ -118,7 +134,7 @@ const MainModelPicker = ({
       <button id={id} data-main-picker-trigger="" type="button" onClick={mainPickerOpened}>
         {placeholder}
       </button>
-      {[OTHER_SDXL, FLUX].map((model) => (
+      {[MODEL, OTHER_SDXL, FLUX].map((model) => (
         <button key={model.key} data-model-pick={model.key} type="button" onClick={() => onChange(model)}>
           {model.name}
         </button>
@@ -220,13 +236,22 @@ const createStableGroups = () => ({
   },
 });
 let stableGroups = createStableGroups();
+let liveProjectId = 'project-1';
 
-const buildAdapter = (activeProjectId = 'project-1'): GenerationUiAdapter =>
-  ({
+const buildAdapter = (activeProjectId = 'project-1', applyModelDefaultsOnSwitch = false): GenerationUiAdapter => {
+  liveProjectId = activeProjectId;
+  return {
     ...stableGroups,
     generateValues: storedValues(activeProjectId),
-    project: { activeProjectId, invocationSourceId: 'generate', showPromptSyntaxHighlighting: false },
-  }) as unknown as GenerationUiAdapter;
+    project: {
+      activeProjectId,
+      applyModelDefaultsOnSwitch,
+      invocationSourceId: 'generate',
+      readActiveProjectId: () => liveProjectId,
+      showPromptSyntaxHighlighting: false,
+    },
+  } as unknown as GenerationUiAdapter;
+};
 
 // Captured before any test fakes timers, so settling still yields to the browser while a debounce is held.
 const realSetTimeout = globalThis.setTimeout;
@@ -300,6 +325,7 @@ beforeEach(async () => {
     ['project-2', createExternalStoreCore<Record<string, unknown>>({ ...INITIAL_VALUES, steps: 50 })],
   ]);
   patches = [];
+  switchDefaults.load = null;
   stableGroups = createStableGroups();
   // Seeded, never-stale reads keep late responses from landing inside a counted window.
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -727,6 +753,70 @@ describe('GenerateSettingsForm render isolation', () => {
     expect(patches).toHaveLength(1);
     expect(storedValues().getSnapshot()).toMatchObject({ modelKey: 'sdxl-2', steps: 31 });
     expect(stepsValue()).toBe(31);
+  });
+
+  it("applies the picked model's defaults in the switch, and its Undo brings the tuned values back", async () => {
+    stableGroups.models.catalog = [MODEL, OTHER_SDXL];
+    const undoable = vi.fn();
+    stableGroups.notifications.undoable = undoable;
+    await renderAdapter(buildAdapter('project-1', true));
+    const tuned = storedValues().getSnapshot();
+
+    await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="sdxl-2"]')?.click());
+    await vi.waitFor(() => expect(patches).toHaveLength(1));
+
+    expect(patches[0]?.patch).toMatchObject({ cfgScale: 2, modelKey: 'sdxl-2', steps: 8 });
+    expect(storedValues().getSnapshot()).toMatchObject({ height: tuned.height, width: tuned.width });
+    expect(undoable).toHaveBeenCalledExactlyOnceWith(
+      'widgets.generate.switchedModel',
+      expect.objectContaining({ message: 'widgets.generate.switchChanges.defaults' })
+    );
+
+    await settle(() => undoable.mock.calls[0]![1].onUndo());
+
+    expect(storedValues().getSnapshot()).toMatchObject({
+      cfgScale: tuned.cfgScale,
+      modelKey: 'sdxl',
+      steps: 30,
+    });
+  });
+
+  it('drops a switch whose project was left while the model defaults loaded', async () => {
+    stableGroups.models.catalog = [MODEL, OTHER_SDXL];
+    const undoable = vi.fn();
+    stableGroups.notifications.undoable = undoable;
+    const { getModelSwitchDefaults } = await import('./shared/modelDefaultsReset');
+    let finishLoad: () => void = noop;
+    switchDefaults.load = () =>
+      new Promise((resolve) => {
+        finishLoad = () => resolve(getModelSwitchDefaults);
+      });
+    await renderAdapter(buildAdapter('project-1', true));
+
+    await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="sdxl-2"]')?.click());
+    await renderAdapter(buildAdapter('project-2', true));
+    await settle(finishLoad);
+
+    expect(patches.filter(({ patch }) => patch.modelKey === 'sdxl-2')).toEqual([]);
+    expect(undoable).not.toHaveBeenCalled();
+  });
+
+  it('keeps the model when it is picked again while the previous pick still loads its defaults', async () => {
+    stableGroups.models.catalog = [MODEL, OTHER_SDXL];
+    const { getModelSwitchDefaults } = await import('./shared/modelDefaultsReset');
+    let finishLoad: () => void = noop;
+    switchDefaults.load = () =>
+      new Promise((resolve) => {
+        finishLoad = () => resolve(getModelSwitchDefaults);
+      });
+    await renderAdapter(buildAdapter('project-1', true));
+
+    await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="sdxl-2"]')?.click());
+    await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="sdxl"]')?.click());
+    await settle(finishLoad);
+
+    expect(patches.filter(({ patch }) => patch.modelKey === 'sdxl-2')).toEqual([]);
+    expect(storedValues().getSnapshot().modelKey).toBe('sdxl');
   });
 
   it('confirms a switch that removes something, naming what goes and what is only turned off', async () => {

@@ -19,13 +19,16 @@ import { useCallback, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { GenerateDraft } from './generateDebounce';
+import type { ModelSwitchDefaults } from './shared/modelDefaultsReset';
 
 import { GenerationModelSelect as ModelSelect, useGenerationUi } from './GenerationUiContext';
 import {
   clearGenerateModelSwitchConfirmation,
   describeModelSwitchChanges,
+  loadModelSwitchDefaults,
   notifyGenerateModelSwitched,
   requestGenerateModelSwitchConfirmation,
+  startModelSwitchPick,
   usePendingGenerateModelSwitch,
 } from './modelSelectionNotice';
 import { useGenerateSectionIssues } from './shared/GenerateIssues';
@@ -98,20 +101,35 @@ export const GenerateModelCard = ({
     areArraysEqual
   );
 
-  const commitModelSelection = (model: GenerateModelConfig) => {
+  const commitSwitch = (model: GenerateModelConfig, applyDefaults: ModelSwitchDefaults | 'failed' | null) => {
     const before = draft.getSnapshot();
     const result = getGenerateModelSelectionResult({ currentValues: before, isCanvasFrame, model, models });
+    const defaults =
+      typeof applyDefaults === 'function'
+        ? applyDefaults(result.settings, model, models, t, i18n.resolvedLanguage)
+        : null;
+    const settings = defaults?.settings ?? result.settings;
+    // The model the draft held, which a switch still loading can have changed since this render.
+    const previousModel =
+      selectedModel?.key === before.modelKey
+        ? selectedModel
+        : models.find(
+            (candidate): candidate is GenerateModelConfig =>
+              candidate.key === before.modelKey && isGenerateModelConfig(candidate)
+          );
 
-    onCommitSettings(result.settings);
+    onCommitSettings(settings);
 
     // A first pick has nothing to go back to.
-    if (selectedModel) {
-      const revertPatch = getGenerateValuesRevertPatch(
-        { ...before, model: selectedModel },
-        { ...result.settings, model }
-      );
+    if (previousModel) {
+      const revertPatch = getGenerateValuesRevertPatch({ ...before, model: previousModel }, { ...settings, model });
 
       notifyGenerateModelSwitched({
+        ...(defaults
+          ? { defaults: { changes: defaults.message, status: 'applied' as const } }
+          : applyDefaults === 'failed'
+            ? { defaults: { status: 'failed' as const } }
+            : {}),
         locale: i18n.resolvedLanguage,
         model,
         notifications: ui.notifications,
@@ -121,10 +139,35 @@ export const GenerateModelCard = ({
         settings: ui.settings,
         t,
       });
+    } else if (applyDefaults === 'failed') {
+      ui.notifications.info(
+        t('widgets.generate.switchedModel', { name: model.name }),
+        t('widgets.generate.switchChanges.defaultsFailed')
+      );
     }
   };
 
+  const commitModelSelection = (model: GenerateModelConfig, isLatestPick: () => boolean) => {
+    if (!ui.project.applyModelDefaultsOnSwitch) {
+      commitSwitch(model, null);
+      return;
+    }
+
+    const { readActiveProjectId } = ui.project;
+    // The draft follows the active project, so a pick whose project was left while loading is dropped.
+    const commitIfStillActive = (applyDefaults: ModelSwitchDefaults | 'failed') => {
+      if (isLatestPick() && readActiveProjectId() === projectId) {
+        commitSwitch(model, applyDefaults);
+      }
+    };
+
+    void loadModelSwitchDefaults().then(commitIfStillActive, () => commitIfStillActive('failed'));
+  };
+
   const selectModel = (model: GenerateModelConfig) => {
+    // Every pick, the same model included, drops one still loading the model's defaults.
+    const isLatestPick = startModelSwitchPick();
+
     if (model.key === selectedModel?.key) {
       return;
     }
@@ -141,9 +184,12 @@ export const GenerateModelCard = ({
       return;
     }
 
-    commitModelSelection(model);
+    commitModelSelection(model, isLatestPick);
   };
 
+  const confirmLines = ui.project.applyModelDefaultsOnSwitch
+    ? [...pendingLines, t('widgets.generate.switchModelLines.defaults')]
+    : pendingLines;
   const focusModelSelect = () => document.getElementById(selectId)?.click();
   const hasNoSupportedModels = !isLoadingModels && !loadError && supportedModels.length === 0;
 
@@ -213,7 +259,7 @@ export const GenerateModelCard = ({
           <Stack gap="1.5">
             <Text fontSize="lg">{t('widgets.generate.switchModelBody', { name: pendingSwitchModel?.name ?? '' })}</Text>
             <Stack as="ul" gap="1" listStyleType="disc" ps="5">
-              {pendingLines.map((line) => (
+              {confirmLines.map((line) => (
                 <Text key={line} as="li" color="fg.muted" fontSize="md">
                   {line}
                 </Text>
@@ -229,7 +275,7 @@ export const GenerateModelCard = ({
           if (pendingSwitchModel) {
             // Close before committing, so the dialog animates out listing what was confirmed, not the switched draft.
             clearGenerateModelSwitchConfirmation();
-            commitModelSelection(pendingSwitchModel);
+            commitModelSelection(pendingSwitchModel, startModelSwitchPick());
           }
         }}
       />
