@@ -1,3 +1,4 @@
+import html
 import logging
 import os
 from functools import partial
@@ -20,7 +21,11 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelPanelSchema,
 )
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
-from invokeai.backend.model_manager.metadata import HuggingFaceMetadataFetch
+from invokeai.backend.model_manager.metadata import (
+    HuggingFaceMetadataFetch,
+    ModelMetadataUnavailableError,
+    UnknownMetadataException,
+)
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
 
 
@@ -1847,3 +1852,48 @@ def test_hugging_face_lookup_ignores_the_install_qualifiers_of_a_typed_source(
 
 def test_hugging_face_lookup_requires_the_repo(client: TestClient, hf_routes: Any) -> None:
     assert client.get("/api/v2/models/hugging_face").status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("source", "status"), [("org/no-such-repo", 400), ("org/no-such-repo:fp16", 400), ("org/flaky", 503)]
+)
+def test_install_hugging_face_page_answers_a_lookup_failure_with_a_client_or_retry_status(
+    client: TestClient, hf_routes: Any, source: str, status: int
+) -> None:
+    response = client.get("/api/v2/models/install/huggingface", params={"source": source})
+
+    assert response.status_code == status
+    assert response.headers["content-type"].startswith("text/html")
+    assert hf_routes.list_jobs() == []
+
+
+@pytest.mark.parametrize("source", ["bad name/repo", "<script>alert(1)</script>/x"])
+def test_install_hugging_face_page_rejects_a_malformed_repo_id_without_reflecting_markup(
+    client: TestClient, hf_routes: Any, monkeypatch: Any, source: str
+) -> None:
+    # huggingface_hub validates the ID before any request, so the real fetcher needs no network here.
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.HuggingFaceMetadataFetch", HuggingFaceMetadataFetch)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": source})
+
+    assert response.status_code == 400
+    assert "not a Hugging Face repo ID" in response.text
+    assert "<script>" not in response.text
+    assert html.escape(source) in response.text
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(ModelMetadataUnavailableError("hub down"), 503), (UnknownMetadataException("gone"), 400)],
+)
+def test_install_hugging_face_page_answers_a_failure_of_the_install_lookup(
+    client: TestClient, hf_routes: Any, monkeypatch: Any, error: Exception, status: int
+) -> None:
+    def fail(**kwargs: Any) -> None:
+        raise error
+
+    monkeypatch.setattr(hf_routes, "heuristic_import", fail)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": "stabilityai/sdxl-turbo"})
+
+    assert response.status_code == status

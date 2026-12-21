@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import html
 import io
 import pathlib
 import shutil
@@ -1036,6 +1037,7 @@ def install_model(
         201: {"description": "The model is being installed"},
         400: {"description": "Bad request"},
         409: {"description": "There is already a model corresponding to this path or repo_id"},
+        503: {"description": "Hugging Face could not be reached right now; try again later"},
     },
     status_code=201,
     response_class=HTMLResponse,
@@ -1047,8 +1049,13 @@ def install_hugging_face_model(
     """Install a Hugging Face model using a string identifier."""
 
     def generate_html(title: str, heading: str, repo_id: str, is_error: bool, message: str | None = "") -> str:
+        # `message` is a fixed text that may carry markup (the Discord link); it never holds input or exception
+        # text. Everything else, `repo_id` being the raw query value, is escaped.
         if message:
             message = f"<p>{message}</p>"
+        title = html.escape(title)
+        heading = html.escape(heading)
+        repo_id = html.escape(repo_id)
         title_class = "error" if is_error else "success"
         return f"""
             <html>
@@ -1116,16 +1123,37 @@ def install_hugging_face_model(
             </html>
         """
 
-    try:
-        metadata = HuggingFaceMetadataFetch().from_id(source)
-        assert isinstance(metadata, ModelMetadataWithFiles)
-    except UnknownMetadataException:
-        title = "Unable to Install Model"
+    logger = ApiDependencies.invoker.services.logger
+
+    def unreachable_page() -> HTMLResponse:
+        heading = "Hugging Face could not be reached right now."
+        message = "Try again later."
+        return HTMLResponse(
+            content=generate_html("Unable to Install Model", heading, source, True, message), status_code=503
+        )
+
+    def not_found_page() -> HTMLResponse:
         heading = "No HuggingFace repository found with that repo ID."
         message = "Ensure the repo ID is correct and try again."
-        return HTMLResponse(content=generate_html(title, heading, source, True, message), status_code=400)
+        return HTMLResponse(
+            content=generate_html("Unable to Install Model", heading, source, True, message), status_code=400
+        )
 
-    logger = ApiDependencies.invoker.services.logger
+    # The source may carry install qualifiers (`org/repo:fp16`); a repo ID never contains a colon.
+    try:
+        metadata = HuggingFaceMetadataFetch().from_id(source.split(":")[0])
+        assert isinstance(metadata, ModelMetadataWithFiles)
+    except UnknownMetadataException:
+        return not_found_page()
+    except ModelMetadataUnavailableError as e:
+        logger.error(str(e))
+        return unreachable_page()
+    except huggingface_hub.errors.HFValidationError:
+        heading = "That is not a Hugging Face repo ID."
+        message = "Ensure the repo ID is correct and try again."
+        return HTMLResponse(
+            content=generate_html("Unable to Install Model", heading, source, True, message), status_code=400
+        )
 
     try:
         installer = ApiDependencies.invoker.services.model_manager.install
@@ -1149,10 +1177,16 @@ def install_hugging_face_model(
         heading = "Your HuggingFace model is installing now."
         message = "You can close this tab and check the Model Manager for installation progress."
         return HTMLResponse(content=generate_html(title, heading, source, False, message), status_code=201)
+    except UnknownMetadataException as e:
+        logger.error(str(e))
+        return not_found_page()
+    except ModelMetadataUnavailableError as e:
+        logger.error(str(e))
+        return unreachable_page()
     except Exception as e:
         logger.error(str(e))
         title = "Unable to Install Model"
-        heading = "There was an problem installing this model."
+        heading = "There was a problem installing this model."
         message = 'Please use the Model Manager directly to install this model. If the issue persists, ask for help on <a href="https://discord.gg/ZmtBAhwWhy">discord</a>.'
         return HTMLResponse(content=generate_html(title, heading, source, True, message), status_code=500)
 

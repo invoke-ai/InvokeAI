@@ -5239,6 +5239,9 @@
           "409": {
             "description": "There is already a model corresponding to this path or repo_id"
           },
+          "503": {
+            "description": "Hugging Face could not be reached right now; try again later"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
