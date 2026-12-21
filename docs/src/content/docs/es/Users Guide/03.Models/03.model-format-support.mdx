@@ -35,7 +35,7 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
 | Familia | Diffusers | Archivo único (bf16) | fp8 escalado | int8 | int4 | nvfp4 | MXFP8 | GGUF | SDNQ | NF4 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | [SD 1.x / 2.x](/users-guide/models/local-models/stable-diffusion-1-2/), [SDXL](/users-guide/models/local-models/sdxl/) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | R | ✗ | ✗ |
-| [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (solo el transformer: T5, CLIP-L, CLIP-G y el VAE se instalan por separado) | ✗ | ✗ |
+| [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✓ (MMDiT safetensors nativo, solo el transformer) | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (solo el transformer: T5, CLIP-L, CLIP-G y el VAE se instalan por separado) | ✗ | ✗ |
 | [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | ✓ |
 | [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | dentro de la carpeta Diffusers (FLUX.2 [dev]) |
 | [FLUX.3](/users-guide/models/local-models/flux-3/) | ✓ | ✓ | ✓ | ✓ | R | ✓ | – | ✓ | – | – |
@@ -75,6 +75,8 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
 - **GGUF** abarca los tipos de llama.cpp (de Q4_0 a Q8_0, las K-quants, BF16). Los archivos `Q8_CR` (int8) y
   `Q4_CR` (int4) de ComfyUI-GGUF solo se cargan para Krea-2; para cualquier otro modelo compatible con GGUF la instalación falla, igual que
   con los archivos `Q4_CR` del tipo W4A16 retirado de ComfyUI-GGUF.
+- **Safetensors nativos de SD 3** cargan el transformer MMDiT denso en FP16, BF16 o FP32. Selecciona T5, CLIP-L,
+  CLIP-G y un VAE por separado, incluso si el archivo los incluye.
 - **SD 3 GGUF** abarca las versiones de solo transformer de city96 y las conversiones de stable-diffusion.cpp, cuyo VAE incluido
   no se usa.
 - Los archivos LTX-2.0/2.3, incluidas las versiones GGUF, no se instalan y muestran un mensaje. Los archivos únicos y GGUF de Wan 2.1, Wan Animate, S2V, Fun-Control
@@ -259,7 +261,7 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | FLUX.3 | ✓ (archivos de diffusers/PEFT, ComfyUI y ai-toolkit y carpetas Diffusers, incluido DoRA, y LoKR y LoHA con nombres de módulo de diffusers o de BFL; los nombres aplanados `lycoris_…` de LyCORIS no se reconocen, y los adaptadores PEFT LoKr/LoHa con una cabecera de diffusers y los extractos de destilación se rechazan, como se indica en la página de la familia) | ✗ | |
 | LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; también LoKR y LoHA; DoRA se rechaza) | ✗ | |
-| SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers y GGUF) | ✗ | |
+| SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers, safetensors nativos y GGUF) | ✗ | |
 | Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce) | ✗ | |
 | MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | |
 | CogView4 | ✗ | ✗ | |
