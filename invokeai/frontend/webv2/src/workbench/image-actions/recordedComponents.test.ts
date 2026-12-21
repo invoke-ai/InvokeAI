@@ -35,7 +35,6 @@ const PROVIDER = 'The external provider model is the main model, recorded as `mo
 
 /** Model-valued fields that are not components: `node type.field` and where the record holds them instead. */
 const EXCLUDED: Readonly<Record<string, string>> = {
-  'anima_lllite.control_model': 'The Anima inpaint adapter, which the Canvas records as `anima_inpaint_adapter`.',
   'anima_ip_adapter.ip_adapter_model': REFERENCE,
   'controlnet.control_model':
     'A Canvas control layer records its model with the layer; the Upscale tile ControlNet is recorded as `tile_controlnet`.',
@@ -60,6 +59,8 @@ interface GraphCase {
   record: Record<string, unknown>;
 }
 
+const IDENTIFIER_FIELDS = new Set(['base', 'hash', 'key', 'name', 'submodel_type', 'type']);
+
 const isModelIdentifier = (value: unknown): value is { key: string } =>
   typeof value === 'object' &&
   value !== null &&
@@ -70,6 +71,9 @@ const recordFieldsFor = (
   mainKey: string
 ): Readonly<Record<string, readonly string[]>> => {
   const fields = RECORDED_COMPONENT_FIELDS[node.type] ?? {};
+  if (node.id === 'anima_inpaint_adapter') {
+    return { control_model: ['anima_inpaint_adapter'] };
+  }
   if (node.type !== 'minimax_h3_model_loader') {
     return fields;
   }
@@ -180,29 +184,32 @@ describe('recorded components', () => {
     ).toEqual([]);
   });
 
-  it('records the value of every mapped component field', () => {
-    const failures: string[] = [];
+  it('records every mapped component field as the identifier of its model, without its local path', () => {
+    const recorded: unknown[] = [];
+    const expected: unknown[] = [];
+    let withPath = 0;
 
     for (const testCase of getCases()) {
       for (const node of loaderNodes(testCase)) {
         for (const [field, keys] of Object.entries(recordFieldsFor(node, testCase.mainKey))) {
-          const value = node[field];
+          const value = node[field] as Record<string, unknown> | null | undefined;
 
           if (value === undefined || value === null) {
             continue;
           }
 
-          const serialized = JSON.stringify(value);
+          withPath += 'path' in value ? 1 : 0;
+          const identifier = Object.fromEntries(Object.entries(value).filter(([name]) => IDENTIFIER_FIELDS.has(name)));
           for (const key of keys) {
-            if (JSON.stringify(testCase.record[key]) !== serialized) {
-              failures.push(`${testCase.label}: \`${key}\` differs from ${node.type}.${field}`);
-            }
+            recorded.push({ key, label: testCase.label, value: testCase.record[key] });
+            expected.push({ key, label: testCase.label, value: identifier });
           }
         }
       }
     }
 
-    expect(failures).toEqual([]);
+    expect(withPath, 'loader values with a local path').toBeGreaterThan(0);
+    expect(recorded).toEqual(expected);
   });
 
   it('records the tile ControlNet an Upscale graph loads, so another pick changes the record', () => {

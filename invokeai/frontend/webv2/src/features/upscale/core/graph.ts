@@ -280,6 +280,24 @@ export interface ModelOnlyUpscaleRequest {
   sourceMetadata: Record<string, unknown> | null;
 }
 
+const isModelConfig = (value: Record<string, unknown>): value is Parameters<typeof toModelIdentifier>[0] =>
+  ['base', 'key', 'name', 'type'].every((field) => typeof value[field] === 'string');
+
+// Older records hold full model configs, local paths included, in shapes no current writer still produces.
+const withModelIdentifiers = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(withModelIdentifiers);
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+
+  return isModelConfig(record)
+    ? toModelIdentifier(record)
+    : Object.fromEntries(Object.entries(record).map(([field, nested]) => [field, withModelIdentifiers(nested)]));
+};
+
 /**
  * The upscaler alone. Source metadata sits on the output node as a literal: a `core_metadata` node would
  * validate old keys against today's fields and overwrite the source's `metadata_version`.
@@ -310,7 +328,7 @@ export const compileModelOnlyUpscaleGraph = ({
     ...copiedMetadata
   } = sourceMetadata ?? {};
   const metadata = {
-    ...copiedMetadata,
+    ...(withModelIdentifiers(copiedMetadata) as Record<string, unknown>),
     upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
     upscale_model: toModelIdentifier(upscaleModel),
     ...(upscaleScale === null ? {} : { upscale_scale: upscaleScale }),

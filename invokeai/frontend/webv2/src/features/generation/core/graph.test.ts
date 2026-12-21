@@ -663,6 +663,43 @@ describe('compileGenerateGraph', () => {
     expect(getEdge(graph, 'denoise_latents', 'ip_adapter')?.source.node_id).toContain('ip_adapter_collector');
   });
 
+  it('records a reference model by identifier without its local path, and still sends the adapter node the full config', () => {
+    const installed = {
+      ...sd1IpAdapter,
+      format: 'invokeai',
+      hash: 'blake3:ip',
+      path: '/models/ip',
+      source: '/models/ip',
+    };
+    const graph = compile(sd1Model, {
+      referenceImages: [
+        {
+          id: 'ref-1',
+          isEnabled: true,
+          config: {
+            beginEndStepPct: [0, 1],
+            clipVisionModel: 'ViT-H',
+            image: refImage,
+            method: 'full',
+            model: installed,
+            type: 'ip_adapter',
+            weight: 1,
+          },
+        },
+      ],
+    });
+    const [recorded] = getNodeByType(graph, 'core_metadata')!.ref_images as { config: { model: unknown } }[];
+
+    expect(getNodeByType(graph, 'ip_adapter')?.ip_adapter_model).toEqual(installed);
+    expect(recorded?.config.model).toEqual({
+      base: 'sd-1',
+      hash: 'blake3:ip',
+      key: 'sd1-ip-adapter',
+      name: 'SD 1 IP Adapter',
+      type: 'ip_adapter',
+    });
+  });
+
   it('generates from the crop while serializing complete original and crop metadata, with the name', () => {
     const croppedReferenceImage = {
       crop: {
@@ -1639,7 +1676,7 @@ describe('ERNIE-Image loader components', () => {
       text_encoder_model: picks.mistralEncoderModel,
       vae_model: picks.vae,
     });
-    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: picks.mistralEncoderModel, vae: picks.vae });
+    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: { key: 'ministral' }, vae: { key: 'flux2-vae' } });
   });
 });
 

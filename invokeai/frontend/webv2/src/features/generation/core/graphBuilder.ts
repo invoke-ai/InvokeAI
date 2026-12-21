@@ -5,7 +5,13 @@ import type {
   GenerationProjectSettings,
 } from '@features/generation/core/contracts';
 
-import type { GenerateLora, GenerateModelConfig, GenerateSettings, MainModelConfig } from './types';
+import type {
+  GenerateLora,
+  GenerateModelConfig,
+  GenerateReferenceImage,
+  GenerateSettings,
+  MainModelConfig,
+} from './types';
 
 import { coerceSchedulerForGraph } from './baseGenerationPolicies';
 import { isLoraCompatibleWithModel } from './settings';
@@ -149,6 +155,12 @@ export const toMetadataLora = (
   ...(lora.target ? { target: lora.target } : {}),
   ...(hasDistinctWanLowNoiseWeight(lora, model) ? { low_noise_weight: lora.lowNoiseWeight } : {}),
 });
+
+/** A reference image as `ref_images` records it: its model by identifier, as for every other recorded model. */
+export const toMetadataReferenceImage = (referenceImage: GenerateReferenceImage) =>
+  'model' in referenceImage.config && referenceImage.config.model
+    ? { ...referenceImage, config: { ...referenceImage.config, model: toModelIdentifier(referenceImage.config.model) } }
+    : referenceImage;
 
 /**
  * The LoRAs a graph loads, as metadata records them. Read from the graph rather than the settings, so a record names
@@ -296,8 +308,10 @@ export const getRecordedComponents = (graph: BackendGraphContract): Record<strin
       const value = node[field];
 
       if (value !== undefined && value !== null) {
+        // The backend stores undeclared keys as sent, so a full config would leak its local path into the image.
+        const identifier = toModelIdentifier(value as Parameters<typeof toModelIdentifier>[0]);
         for (const key of keys) {
-          components[key] = value;
+          components[key] = identifier;
         }
       }
     }

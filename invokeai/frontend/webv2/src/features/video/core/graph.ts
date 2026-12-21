@@ -15,6 +15,7 @@ import {
   getRecordedComponents,
   toGraphContract,
   toMetadataLora,
+  toModelIdentifier,
 } from '@features/generation/graph';
 import { getCompatibleDiffusersComponentSource } from '@features/generation/settings';
 
@@ -590,8 +591,10 @@ const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainMod
   const metadata = addVideoMetadata({
     extras: {
       fps: MINIMAX_H3_FPS,
-      ...(transformer ? { minimax_h3_component_source: modelLoader.model } : {}),
-      ...(transformer && transformer.key !== catalogModel.key ? { minimax_h3_hybrid_base_model: transformer } : {}),
+      ...(transformer ? { minimax_h3_component_source: toModelIdentifier(modelLoader.model) } : {}),
+      ...(transformer && transformer.key !== catalogModel.key
+        ? { minimax_h3_hybrid_base_model: toModelIdentifier(transformer) }
+        : {}),
       ...(hybridBase ? { minimax_h3_hybrid_start_block: settings.h3HybridStartBlock } : {}),
       ...(mode === 'reference'
         ? {
