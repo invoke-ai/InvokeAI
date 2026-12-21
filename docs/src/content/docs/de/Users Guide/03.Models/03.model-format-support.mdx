@@ -1,7 +1,7 @@
 ---
 title: Unterstützte Modellformate
 description: Welche Dateiformate und Quantisierungen InvokeAI für jede Modellfamilie, jeden Text-Encoder, jedes VAE und jeden Adapter lädt.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -248,6 +248,21 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
   integrierten Vorschau-Decoder), `taehv1_5` und die „super“-TAEHV-Decoder. Sie werden als unbekannte Modelle installiert.
 - Ein Diffusers-`AutoencoderTiny`-Ordner (zum Beispiel das `madebyollin/taesdxl`-Repository als Ganzes) wird als
   VAE installiert und nicht für Vorschauen verwendet. Installieren Sie stattdessen die Einzeldatei.
+
+## Segmentierung
+
+| Modell | Hugging-Face-Ordner | Einzeldatei | GGUF und quantisiert |
+|---|---|---|---|
+| SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
+
+SAM 3 ist das einzige Segmentierungsmodell, das über den Model Manager installiert wird; die Werkzeuge für Segment Anything 1 und 2 und
+Grounding DINO laden ihre Modelle bei der ersten Verwendung herunter. Der Node **Segment Anything 3** im Workflow-Editor verwendet SAM 3. Ein
+SAM-3-Ordner wird an seiner `config.json` erkannt (ein `Sam3VideoModel` oder `Sam3Model`) und nur installiert, wenn er auch
+seine Processor- und Tokenizer-Dateien und eine safetensors-Datei mit jedem Tensor des Detektors enthält. Die Tensoren des Video-Trackers
+in derselben Datei werden ignoriert. Ein Ordner ohne Gewichte, etwa das Repository `facebook/sam3.1`, das nur einen
+`.pt`-Checkpoint enthält, wird bei der Installation mit einer Meldung abgelehnt, die auf `facebook/sam3` verweist. Die Datei `sam3.pt` aus
+`facebook/sam3` wird nicht heruntergeladen. Das Modell ist zugangsbeschränkt: Beantragen Sie den Zugang auf seiner Hugging-Face-Seite, warten Sie
+die Freigabe durch Meta ab und fügen Sie dann im Model Manager unter **API Keys** Ihr HuggingFace-Token hinzu.
 
 ## LoRAs und Adapter
 
