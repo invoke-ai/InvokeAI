@@ -289,7 +289,9 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 - **Storage:** float16, bfloat16 and float32 files all load. The weights run in float16 on a GPU (also when the
   configured precision is bfloat16, which measured unstable on ambiguous images), in float32 where float32 is
   configured, and in float32 on the CPU and on Apple Silicon (MPS), where the model runs on the CPU. Swin's
-  relative-position indices may be stored as any integer type, as long as their values are right.
+  relative-position indices may be stored as any integer type, as long as their values are right. An install checks
+  their type and shape only, as it does not read tensor data: a file with wrong index values installs, and is refused
+  with a message when the model loads, before it runs.
 - **R:** a file that has the parts of a BiRefNet but misses or adds tensors, has tensors of another shape, stores
   weights as integers or float8, stores Swin's position indices as a type that cannot hold them, or carries quantized
   weights or a stray `.scale` tensor; a `.safetensors` file that is incomplete (an interrupted download); a folder whose

@@ -21,7 +21,7 @@ InvokeAI किसी model का फ़ॉर्मैट फ़ाइल स�
 
 कोई असमर्थित फ़ाइल कैसे विफल होती है, यह फ़ाइल पर निर्भर करता है। कुछ फ़ाइलें बिल्कुल पहचानी नहीं जातीं और unknown model के रूप में इंस्टॉल होती हैं,
 और कारण सिर्फ़ server log में होता है: LTX-2 का Diffusers layout, Diffusers नामों वाली FLUX.3 single files जो
-torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mistral Small 3 के आकार वाले llama.cpp GGUFs जो scaled RoPE
+torchao exports नहीं हैं, और Mistral Small 3 के आकार वाले llama.cpp GGUFs जो scaled RoPE
 या attention temperature घोषित करते हैं, जैसे Devstral Small 2।
 बाकी फ़ाइलें अपने layer नामों से पहचानी जाती हैं और सिर्फ़ लोड होते समय विफल होती हैं या गलत व्यवहार करती हैं।
 
@@ -50,8 +50,8 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | unsloth torchao build ✓, बाकी R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (सिर्फ़ 2.5) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
-| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 - **int8** का मतलब ComfyUI के `int8_convrot` (`int8_tensorwise`) builds हैं; NVIDIA GPUs पर [int8 Compute](/configuration/optimization/int8-compute/)
   उन्हें int8 tensor cores पर चलाता है। **int4** का मतलब उनके packed 4-bit समकक्ष हैं, `convrot_w4a4` और
@@ -113,6 +113,11 @@ fp8 builds उन्हें संभाल सकने वाले GPU प�
 अगर RAM cache (`max_cache_ram_gb`) उससे छोटा है, तो उसे बढ़ाएँ या GGUF T5 इस्तेमाल करें। GGUF T5 अपने quantized
 weights packed रखता है; सिर्फ़ उसके dequantized embeddings और per-layer dequantization transients float32 होते हैं।
 
+Standalone Wan UMT5-XXL base फ़ोल्डर CPU पर float32 में चलते हैं, जब उनमें कोई quantization, fusion या PEFT adapter न हो।
+Encoder को float32 में लगभग 22.7 GB (21.1 GiB) और bfloat16 में 11.4 GB (10.6 GiB) चाहिए। अगर encoder
+`max_cache_ram_gb` (जो GiB में है) से बड़ा है, तो वह दूसरे cached models को हटा सकता है और हर prompt के लिए दोबारा लोड हो सकता है। अगर
+सिस्टम में पर्याप्त RAM है, तो limit बढ़ाएँ। Wan UMT5 GGUF एक अलग loader इस्तेमाल करता है।
+
 ComfyUI के scaled fp8 layout में single-file Qwen3 और Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) encoders भी fp8 संभाल सकने वाले GPU पर
 अपनी Linear layers fp8 में, फ़ाइल के अपने scales के साथ, रखते हैं: Qwen3 4B के लिए लगभग 8.0 GB की जगह लगभग 4.4 GB,
 Qwen3 8B के लिए लगभग 15.1 GB की जगह लगभग 8.2 GB, और Qwen2.5-VL के लिए लगभग 15.5 GB की जगह लगभग 8.3 GB (फ़ाइल, उसके
@@ -168,6 +173,7 @@ Text LLM workflow nodes चलाते हैं।
 |---|---|---|---|---|---|
 | Causal language models (`…ForCausalLM`), Gemma-4 | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Qwen3.5 vision-language models, जैसे [FLUX.3 prompt upsampler](/users-guide/models/local-models/flux-3/#prompt-upsampler-model) | ✓ | ✓ (9B) | ✓ (9B) | ✗ | R (w4a8, fp8 scaled, nvfp4, mxfp8) |
+| Qwen3-VL 4B / 8B Instruct, single-file Qwen3-VL encoders के रूप में (सिर्फ़ text) | ✗ | ✓ | ✓ (4B) | ✗ | ✓ (fp8 scaled, nvfp4, mxfp8) |
 
 फ़ोल्डर का मतलब tokenizer फ़ाइलों वाला Hugging Face model फ़ोल्डर है; quantized फ़ोल्डर (bitsandbytes, GPTQ, AWQ)
 सपोर्टेड नहीं हैं। Gemma-4 और Qwen3.5 फ़ोल्डर इमेज भी पढ़ते हैं, जब फ़ोल्डर में उनकी processor फ़ाइलें हों। Single file
@@ -190,6 +196,18 @@ Re-identify के समय दर्ज होते हैं, इसलि�
 Role सिर्फ़ architecture और साइज़ पर निर्भर करता है, इसलिए उस साइज़ का कोई भी Qwen3 fine-tune (chat, abliterated, distilled)
 भी पेश किया जाता है, और conditioning उसके weights के अनुसार होती है। Anima का अपना encoder Qwen3-0.6B Base (`qwen_3_06b_base`) है;
 post-trained Qwen3-0.6B फ़ोल्डर अलग तरह से condition करता है।
+
+Single-file Qwen3-VL 4B या 8B encoder (ComfyUI के `qwen3vl_4b_*` और `qwen3vl_8b_*`, bf16, fp8 scaled, nvfp4 या
+`int8_convrot` में) पूरा Qwen3-VL Instruct chat model है, इसलिए वह Text LLM के रूप में भी काम करता है। वह सिर्फ़ text पढ़ता है:
+इमेज के साथ Expand Prompt उसे अस्वीकार करता है। 4B अपने token embedding को LM head के रूप में इस्तेमाल करता है, इसलिए हर 4B फ़ाइल काम करती है। 8B
+फ़ाइल तब काम करती है जब उसमें अपना LM head float weight के रूप में हो, जो compute dtype तक चौड़ा करके लोड होता है: bf16, fp16 या
+fp32, या float8_e4m3fn / float8_e5m2, weight के अनुरूप scale के साथ या उसके बिना (MXFP8 scale सिर्फ़ तब, जब फ़ाइल का
+`comfy_quant` marker या `_quantization_metadata` header उसका नाम देता हो)। बिना LM head वाली, या packed, integer या fnuz
+LM head वाली 8B फ़ाइल सिर्फ़ encoder है। Vision tower डिस्क पर ही रहता है। **Run on CPU** पर सेट होने पर Text LLM
+float32 में गणना करता है। Qwen3-VL GGUF encoders को Text LLM role नहीं मिलता, क्योंकि उनकी layers हर forward पर
+unpack होती हैं, जो text बनाने के लिए बहुत धीमा है; Qwen3-VL encoder फ़ोल्डरों और MiniMax H3 के truncated encoder को भी यह नहीं मिलता। पहले
+इंस्टॉल किए गए encoder को re-identify करने पर यह role मिलता है। Encoder और Text LLM model cache में अलग-अलग entries हैं, इसलिए दोनों के इस्तेमाल के बाद
+फ़ाइल के weights एक के हटाए जाने तक दो बार memory में रह सकते हैं।
 
 ## VAEs
 
@@ -272,7 +290,8 @@ starter models करते हैं, उसे किसी नाम की �
 - **Storage:** float16, bfloat16 और float32 फ़ाइलें सभी लोड होती हैं। weights GPU पर float16 में चलते हैं (तब भी जब
   कॉन्फ़िगर की गई precision bfloat16 हो, जो अस्पष्ट इमेज पर अस्थिर मापी गई), जहाँ float32 कॉन्फ़िगर है वहाँ float32 में, और
   CPU तथा Apple Silicon (MPS) पर float32 में, जहाँ model CPU पर चलता है। Swin के relative-position indices किसी भी integer type में
-  स्टोर हो सकते हैं, बशर्ते उनके मान सही हों।
+  स्टोर हो सकते हैं, बशर्ते उनके मान सही हों। इंस्टॉल सिर्फ़ उनका type और shape जाँचता है, क्योंकि वह tensor data नहीं पढ़ता: गलत index
+  मानों वाली फ़ाइल इंस्टॉल हो जाती है, और model लोड होते समय, चलने से पहले, एक संदेश के साथ अस्वीकार की जाती है।
 - **R:** ऐसी फ़ाइल जिसमें BiRefNet के हिस्से हैं पर tensors कम या ज़्यादा हैं, tensors का shape अलग है, weights
   integers या float8 के रूप में स्टोर हैं, Swin के position indices ऐसे type में स्टोर हैं जो उन्हें नहीं रख सकता, या quantized
   weights या कोई फ़ालतू `.scale` tensor है; अधूरी `.safetensors` फ़ाइल (रुका हुआ डाउनलोड); ऐसा फ़ोल्डर जिसकी

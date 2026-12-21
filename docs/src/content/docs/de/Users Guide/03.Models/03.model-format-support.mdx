@@ -114,6 +114,11 @@ langsam emuliert, wo die CPU keine native bf16-Unterstützung hat. Das benötigt
 Ist der RAM-Cache (`max_cache_ram_gb`) kleiner, erhöhen Sie ihn oder verwenden Sie einen GGUF-T5. Ein GGUF-T5 hält seine quantisierten
 Gewichte gepackt; nur seine dequantisierten Embeddings und die temporären Daten der Dequantisierung pro Schicht liegen in float32.
 
+Eigenständige Wan-UMT5-XXL-Basisordner laufen auf der CPU in float32, wenn sie keine Quantisierung, keine Fusion und keinen PEFT-Adapter haben.
+Der Encoder benötigt in float32 etwa 22,7 GB (21,1 GiB) und in bfloat16 etwa 11,4 GB (10,6 GiB). Überschreitet der Encoder
+`max_cache_ram_gb` (in GiB angegeben), kann er andere Modelle aus dem Cache verdrängen und für jeden Prompt neu geladen werden. Erhöhen Sie
+das Limit, wenn das System genug RAM hat. UMT5-GGUFs für Wan verwenden einen eigenen Loader.
+
 Einzeldatei-Encoder für Qwen3 und Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) im skalierten fp8-Layout von ComfyUI behalten ebenfalls ihre
 Linear-Schichten in fp8, mit den eigenen Skalen der Datei, auf einer GPU, die fp8 halten kann: etwa 4,4 GB statt etwa 8,0 GB für
 Qwen3 4B, etwa 8,2 GB statt etwa 15,1 GB für Qwen3 8B und etwa 8,3 GB (die Datei ohne ihren ungenutzten LM-Head) statt
@@ -169,6 +174,7 @@ Text-LLM-Workflow-Nodes aus.
 |---|---|---|---|---|---|
 | Kausale Sprachmodelle (`…ForCausalLM`), Gemma-4 | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Qwen3.5-Vision-Language-Modelle, etwa der [FLUX.3-Prompt-Upsampler](/users-guide/models/local-models/flux-3/#prompt-upsampler-model) | ✓ | ✓ (9B) | ✓ (9B) | ✗ | R (w4a8, fp8 scaled, nvfp4, mxfp8) |
+| Qwen3-VL 4B / 8B Instruct als Einzeldatei-Encoder für Qwen3-VL (nur Text) | ✗ | ✓ | ✓ (4B) | ✗ | ✓ (fp8 scaled, nvfp4, mxfp8) |
 
 Ein Ordner ist ein Hugging-Face-Modellordner mit seinen Tokenizer-Dateien; quantisierte Ordner (bitsandbytes, GPTQ, AWQ) werden nicht
 unterstützt. Gemma-4- und Qwen3.5-Ordner lesen auch ein Bild, wenn der Ordner seine Processor-Dateien enthält. Eine Einzeldatei
@@ -191,6 +197,18 @@ Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert.
 Die Rolle hängt nur von Architektur und Größe ab, daher wird auch jeder Qwen3-Fine-Tune dieser Größe (Chat, abliterated, distilled)
 angeboten, und die Konditionierung folgt seinen Gewichten. Animas eigener Encoder ist Qwen3-0.6B Base (`qwen_3_06b_base`); ein
 nachtrainierter Qwen3-0.6B-Ordner konditioniert anders.
+
+Ein Einzeldatei-Encoder für Qwen3-VL 4B oder 8B (`qwen3vl_4b_*` und `qwen3vl_8b_*` von ComfyUI, in bf16, fp8 scaled, nvfp4 oder
+`int8_convrot`) ist das vollständige Chat-Modell Qwen3-VL Instruct und dient daher auch als Text LLM. Es liest nur Text:
+Expand Prompt mit einem Bild lehnt es ab. Das 4B verwendet sein Token-Embedding als LM-Head, daher eignet sich jede 4B-Datei. Eine
+8B-Datei eignet sich, wenn sie einen eigenen LM-Head als Gleitkomma-Gewicht enthält, das beim Laden auf den Compute-Dtype erweitert wird: bf16, fp16 oder
+fp32 oder float8_e4m3fn / float8_e5m2 mit oder ohne eine Skala, die zum Gewicht passt (eine MXFP8-Skala nur, wenn der
+`comfy_quant`-Marker oder der `_quantization_metadata`-Header der Datei sie benennt). Eine 8B-Datei ohne LM-Head oder mit einem
+gepackten, ganzzahligen oder fnuz-LM-Head ist nur ein Encoder. Der Vision-Tower bleibt auf der Festplatte. Mit der Einstellung **Run on CPU** rechnet das Text LLM
+in float32. Qwen3-VL-Encoder im GGUF-Format erhalten keine Text-LLM-Rolle, weil ihre Schichten bei jedem Forward-Durchlauf
+entpackt werden, was für die Texterzeugung viel zu langsam ist; ebenso wenig Qwen3-VL-Encoder-Ordner und der gekürzte Encoder von MiniMax H3. Ein
+früher installierter Encoder erhält die Rolle, wenn er neu identifiziert wird. Encoder und Text LLM sind getrennte Einträge im Modell-Cache. Nachdem beide verwendet wurden,
+können die Gewichte der Datei daher doppelt im Speicher liegen, bis einer der Einträge verdrängt wird.
 
 ## VAEs
 
@@ -273,7 +291,9 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 - **Speicherung:** float16-, bfloat16- und float32-Dateien werden alle geladen. Die Gewichte laufen auf einer GPU in float16 (auch wenn die
   konfigurierte Präzision bfloat16 ist, das sich bei mehrdeutigen Bildern als instabil erwiesen hat), in float32, wo float32
   konfiguriert ist, und in float32 auf der CPU und auf Apple Silicon (MPS), wo das Modell auf der CPU läuft. Die
-  Relativpositionsindizes von Swin dürfen als beliebiger Ganzzahltyp gespeichert sein, solange ihre Werte stimmen.
+  Relativpositionsindizes von Swin dürfen als beliebiger Ganzzahltyp gespeichert sein, solange ihre Werte stimmen. Die Installation
+  prüft nur ihren Typ und ihre Form, weil sie keine Tensordaten liest: Eine Datei mit falschen Indexwerten wird installiert und
+  beim Laden des Modells, vor dem ersten Lauf, mit einer Meldung abgelehnt.
 - **R:** eine Datei, die die Teile eines BiRefNet hat, aber Tensoren auslässt oder hinzufügt, Tensoren anderer Form hat, Gewichte
   als Ganzzahlen oder float8 speichert, die Positionsindizes von Swin als Typ speichert, der sie nicht fassen kann, oder quantisierte
   Gewichte oder einen verirrten `.scale`-Tensor enthält; eine unvollständige `.safetensors`-Datei (ein unterbrochener Download); ein Ordner, dessen

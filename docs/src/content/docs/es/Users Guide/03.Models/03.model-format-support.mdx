@@ -113,6 +113,11 @@ lentamente donde la CPU no tiene compatibilidad nativa con bf16. Eso ocupa unos 
 si la caché de RAM (`max_cache_ram_gb`) es más pequeña, auméntala o usa un T5 GGUF. Un T5 GGUF mantiene empaquetados sus pesos
 cuantizados; solo sus embeddings descuantizados y los valores transitorios de la descuantización por capa están en float32.
 
+Las carpetas base independientes de UMT5-XXL para Wan se ejecutan en float32 en la CPU cuando no tienen cuantización, fusión ni adaptador PEFT.
+El codificador necesita unos 22.7 GB (21.1 GiB) en float32 y 11.4 GB (10.6 GiB) en bfloat16. Si el codificador supera
+`max_cache_ram_gb`, que se expresa en GiB, puede expulsar otros modelos de la caché y volver a cargarse con cada prompt. Aumenta el límite
+si el sistema tiene suficiente RAM. El UMT5 GGUF de Wan usa un cargador aparte.
+
 Los codificadores Qwen3 y Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) de archivo único en el formato fp8 escalado de ComfyUI también mantienen sus
 capas Linear en fp8, con las escalas propias del archivo, en una GPU que pueda contener fp8: unos 4.4 GB en lugar de unos 8.0 GB para
 Qwen3 4B, unos 8.2 GB en lugar de unos 15.1 GB para Qwen3 8B, y unos 8.3 GB (el archivo menos su LM head sin usar) en lugar
@@ -168,6 +173,7 @@ nodos de workflow Text LLM.
 |---|---|---|---|---|---|
 | Modelos de lenguaje causales (`…ForCausalLM`), Gemma-4 | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Modelos de visión y lenguaje Qwen3.5, como el [prompt upsampler de FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-model) | ✓ | ✓ (9B) | ✓ (9B) | ✗ | R (w4a8, fp8 escalado, nvfp4, mxfp8) |
+| Qwen3-VL 4B / 8B Instruct, como codificadores Qwen3-VL de archivo único (solo texto) | ✗ | ✓ | ✓ (4B) | ✗ | ✓ (fp8 escalado, nvfp4, mxfp8) |
 
 Una carpeta es una carpeta de modelo de Hugging Face con sus archivos de tokenizador; las carpetas cuantizadas (bitsandbytes, GPTQ, AWQ) no son
 compatibles. Las carpetas de Gemma-4 y Qwen3.5 también leen una imagen cuando la carpeta incluye sus archivos de procesador. Un archivo único
@@ -190,6 +196,18 @@ tokenizador en su raíz) se sigue instalando como codificador Qwen3.
 El rol depende solo de la arquitectura y el tamaño, así que también se ofrece cualquier fine-tune de Qwen3 de ese tamaño (chat, abliterated, destilado),
 y el condicionamiento sigue sus pesos. El codificador propio de Anima es Qwen3-0.6B Base (`qwen_3_06b_base`); una
 carpeta Qwen3-0.6B con post-entrenamiento condiciona de forma distinta.
+
+Un codificador Qwen3-VL 4B u 8B de archivo único (los `qwen3vl_4b_*` y `qwen3vl_8b_*` de ComfyUI, en bf16, fp8 escalado, nvfp4 o
+`int8_convrot`) es el modelo de chat Qwen3-VL Instruct completo, así que también sirve como Text LLM. Solo lee texto:
+Expand Prompt con una imagen lo rechaza. El 4B usa su embedding de tokens como LM head, así que sirve cualquier archivo 4B. Un archivo
+8B sirve cuando trae su propio LM head como peso de coma flotante, que se carga ampliado al dtype de cómputo: bf16, fp16 o
+fp32, o float8_e4m3fn / float8_e5m2 con o sin una escala que se ajuste al peso (una escala MXFP8 solo cuando el
+marcador `comfy_quant` o la cabecera `_quantization_metadata` del archivo la nombra). Un archivo 8B sin LM head, o con uno
+empaquetado, entero o fnuz, es solo un codificador. La torre de visión se queda en el disco. Configurado con **Run on CPU**, el Text LLM
+calcula en float32. Los codificadores Qwen3-VL GGUF no reciben el rol de Text LLM, porque sus capas se desempaquetan en cada
+pasada hacia delante, demasiado lento para generar texto; tampoco lo reciben las carpetas de codificador Qwen3-VL ni el codificador truncado de MiniMax H3. Un
+codificador instalado antes recibe el rol al volver a identificarlo. El codificador y el Text LLM son entradas separadas en la caché de modelos, así que, después de usar ambos,
+los pesos del archivo pueden ocupar memoria dos veces hasta que se expulse uno.
 
 ## VAEs
 
@@ -272,7 +290,9 @@ Los modelos [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) recortan el prime
 - **Almacenamiento:** los archivos float16, bfloat16 y float32 se cargan todos. Los pesos se ejecutan en float16 en una GPU (también cuando la
   precisión configurada es bfloat16, que resultó inestable en imágenes ambiguas), en float32 donde se configura float32, y en
   float32 en la CPU y en Apple Silicon (MPS), donde el modelo se ejecuta en la CPU. Los índices de posición relativa de Swin pueden
-  guardarse con cualquier tipo entero, siempre que sus valores sean correctos.
+  guardarse con cualquier tipo entero, siempre que sus valores sean correctos. La instalación solo comprueba su tipo y su forma,
+  porque no lee los datos de los tensores: un archivo con valores de índice erróneos se instala y se rechaza con un mensaje al cargar
+  el modelo, antes de ejecutarlo.
 - **R:** un archivo que tiene las partes de un BiRefNet pero le faltan o le sobran tensores, tiene tensores de otra forma, guarda
   los pesos como enteros o float8, guarda los índices de posición de Swin con un tipo que no puede contenerlos, o contiene pesos
   cuantizados o un tensor `.scale` suelto; un archivo `.safetensors` incompleto (una descarga interrumpida); una carpeta cuyo archivo
