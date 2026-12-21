@@ -2,6 +2,7 @@ import type { WidgetTypeId } from '@workbench/widgetContracts';
 
 import { defaultLayoutPreset } from './layoutPresets';
 import { getLayoutWidgetTypeIds } from './layoutWidgetSet';
+import { isWidgetHostOnDemand } from './widget-frame/WidgetHosts';
 import { getWidgetHosts, warmWidgets } from './widgetRegistry';
 
 /**
@@ -43,14 +44,25 @@ export const writeBootWidgetHint = (typeIds: readonly WidgetTypeId[]): void => {
   }
 };
 
+/** Hosts every editor mounts, plus an on-demand host only when the hinted layout places its widget. */
+export const getBootWidgetHostIds = (typeIds: readonly WidgetTypeId[]): WidgetTypeId[] =>
+  getWidgetHosts()
+    .map((widget) => widget.manifest.id)
+    .filter((id) => !isWidgetHostOnDemand(id) || typeIds.includes(id));
+
 /**
- * Preload registry hosts and the hinted panel types during hydration, falling back to the default layout. The
+ * Preload boot hosts and the hinted panel types during hydration, falling back to the default layout. The
  * implementation resource caches loads.
  */
 export const preloadBootWidgets = (): void => {
+  const typeIds = readBootWidgetHint() ?? getLayoutWidgetTypeIds(defaultLayoutPreset.snapshot);
+  const hostIds = new Set(getBootWidgetHostIds(typeIds));
+
   for (const widget of getWidgetHosts()) {
-    widget.host?.preload();
+    if (hostIds.has(widget.manifest.id)) {
+      widget.host?.preload();
+    }
   }
 
-  warmWidgets(readBootWidgetHint() ?? getLayoutWidgetTypeIds(defaultLayoutPreset.snapshot));
+  warmWidgets(typeIds);
 };

@@ -1,10 +1,12 @@
 import logging
+from types import SimpleNamespace
 from typing import Callable
 from unittest.mock import MagicMock
 
 import gguf
 import pytest
 import torch
+from torch.overrides import TorchFunctionMode
 
 import invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load as full_load_module
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
@@ -14,6 +16,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCac
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
+from invokeai.backend.util import weight_transfer
 from tests.backend.model_manager.load.model_cache.cached_model.utils import (
     DummyModule,
     TiedWeightsModule,
@@ -51,6 +54,38 @@ class HookCheckingLinear(torch.nn.Linear):
 
 class TaggedParameter(torch.nn.Parameter):
     marker = "tagged"
+
+
+@parameterize_keep_ram_copy
+def test_full_load_never_hands_mapped_weights_or_buffers_directly_to_cuda(monkeypatch, keep_ram_copy):
+    device = torch.device("cuda:1")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=True))
+    monkeypatch.setattr(weight_transfer, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(weight_transfer, "_anonymous_ranges", lambda: [])
+    source = torch.frombuffer(bytearray(64), dtype=torch.float32)
+    source.copy_(torch.arange(16))
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(source[:8])
+    model.register_buffer("scale", source[8:12])
+    model.register_buffer("offset", source[12:], persistent=False)
+    cached = CachedModelOnlyFullLoad(model, device, source.nbytes, keep_ram_copy)
+
+    class CpuDestination(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = kwargs or {}
+            if func is torch.Tensor.to and len(args) > 1 and args[1] == device:
+                assert args[0].untyped_storage() is not source.untyped_storage()
+                return args[0]
+            if func is torch.empty_like and kwargs.get("device") == device:
+                return torch.empty_like(args[0], device="cpu")
+            return func(*args, **kwargs)
+
+    with CpuDestination():
+        cached.full_load_to_vram()
+    assert isinstance(model.weight, torch.nn.Parameter) and model.weight.requires_grad
+    assert torch.equal(torch.cat([model.weight, model.scale, model.offset]), source)
+    assert all(t.untyped_storage() is not source.untyped_storage() for t in [model.weight, model.scale, model.offset])
 
 
 @parameterize_mps_and_cuda

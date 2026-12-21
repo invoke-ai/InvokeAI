@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
 )
 from invokeai.backend.model_manager.taxonomy import Krea2VariantType, Qwen3VLVariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int4ConvrotLinear, Int8ConvrotLinear
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import record_reads, served_checkpoint
 
 
@@ -69,7 +70,7 @@ def test_single_file_loader_constructs_and_materializes_model(monkeypatch, tmp_p
     config = Main_Checkpoint_Krea2_Config.model_construct(
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
-    ram_cache = SimpleNamespace(make_room=MagicMock())
+    ram_cache = admission_cache()
     loader = object.__new__(Krea2CheckpointModel)
     loader._ram_cache = ram_cache
     # ModelLoader.__init__ always sets a logger; this test bypasses __init__, so supply one.
@@ -145,7 +146,7 @@ def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -236,7 +237,7 @@ def test_single_file_loader_keeps_a_mixed_int4_build_named_only_in_its_header_pa
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -494,7 +495,7 @@ def test_checkpoint_encoder_loader_decodes_int8_and_does_not_call_it_fp8(monkeyp
 
     fp8_calls: list = []
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: SimpleNamespace()
@@ -606,7 +607,7 @@ def test_an_int8_weight_without_a_marker_is_refused(monkeypatch, tmp_path) -> No
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
 
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", _TinyInt8Krea2Transformer, raising=False)
@@ -663,7 +664,7 @@ def _int8_transformer_driver(monkeypatch, tmp_path, model_class, state_dict, *, 
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -779,7 +780,7 @@ def test_the_encoder_names_itself_when_refusing_an_unmarked_int8_weight(monkeypa
     config = Qwen3VLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint_path), name="encoder")
 
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: SimpleNamespace()
@@ -852,7 +853,7 @@ def test_a_merged_encoder_checkpoint_is_not_mistaken_for_a_mixed_format_one(
     config = Qwen3VLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint_path), name="encoder")
 
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: SimpleNamespace()
@@ -1189,7 +1190,7 @@ def test_single_file_loader_holds_rms_norm_weights_in_fp32_as_stored(monkeypatch
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -1273,7 +1274,7 @@ def test_krea_mxfp8_decode_reserves_host_bytes_before_expanding_scale(monkeypatc
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False)))
+    loader._ram_cache = admission_cache(MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False)))
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", WideModel, raising=False)

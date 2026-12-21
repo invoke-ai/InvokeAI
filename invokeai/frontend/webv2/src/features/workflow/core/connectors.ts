@@ -57,13 +57,14 @@ export const getConnectorOutputEdgesIndexed = (connectorId: string, index: Workf
 export const resolveLoopLinkagePath = (
   edge: WorkflowEdge,
   nodes: WorkflowNode[],
-  edges: WorkflowEdge[]
+  edges: WorkflowEdge[],
+  index: WorkflowGraphIndex = createWorkflowGraphIndex(nodes, edges)
 ): ResolvedLoopLinkagePath | null => {
   if (edge.type !== 'default' || edge.targetHandle !== 'loop_linkage') {
     return null;
   }
 
-  const returnNode = nodes.find((node) => node.id === edge.target);
+  const returnNode = index.nodesById.get(edge.target);
 
   if (!returnNode || !isInvocationNode(returnNode) || returnNode.data.type !== 'for_return') {
     return null;
@@ -75,13 +76,13 @@ export const resolveLoopLinkagePath = (
   let currentEdge = edge;
 
   while (true) {
-    const sourceNode = nodes.find((node) => node.id === currentEdge.source);
+    const sourceNode = index.nodesById.get(currentEdge.source);
 
     if (!sourceNode) {
       return null;
     }
 
-    if (sourceNode && isInvocationNode(sourceNode)) {
+    if (isInvocationNode(sourceNode)) {
       if (sourceNode.data.type !== 'for' || currentEdge.sourceHandle !== 'loop_linkage') {
         return null;
       }
@@ -105,21 +106,25 @@ export const resolveLoopLinkagePath = (
     visitedConnectors.add(sourceNode.id);
     connectorNodeIds.push(sourceNode.id);
 
-    const inputEdges = edges.filter(
-      (candidate) =>
-        candidate.type === 'default' &&
-        candidate.target === sourceNode.id &&
-        candidate.targetHandle === CONNECTOR_INPUT_HANDLE
-    );
-    const outputEdges = getConnectorOutputEdges(sourceNode.id, edges);
+    const targetEdges = index.edgesByTarget.get(sourceNode.id);
+    let inputEdge: WorkflowEdge | undefined;
+    let inputCount = 0;
 
-    if (inputEdges.length !== 1 || outputEdges.length !== 1 || outputEdges[0]?.id !== currentEdge.id) {
-      return null;
+    if (targetEdges) {
+      for (const candidate of targetEdges) {
+        if (candidate.type === 'default' && candidate.targetHandle === CONNECTOR_INPUT_HANDLE) {
+          inputEdge = candidate;
+          inputCount += 1;
+          if (inputCount > 1) {
+            break;
+          }
+        }
+      }
     }
 
-    const inputEdge = inputEdges[0];
+    const outputEdges = getConnectorOutputEdgesIndexed(sourceNode.id, index);
 
-    if (!inputEdge) {
+    if (inputCount !== 1 || outputEdges.length !== 1 || outputEdges[0]?.id !== currentEdge.id || !inputEdge) {
       return null;
     }
 
@@ -129,26 +134,47 @@ export const resolveLoopLinkagePath = (
 };
 
 /** Returns document edges with complete connector aliases styled as loop linkages. */
-export const getEdgesWithLoopLinkageAliases = (nodes: WorkflowNode[], edges: WorkflowEdge[]): WorkflowEdge[] => {
-  const linkageEdgeIds = new Set<string>();
+export const getEdgesWithLoopLinkageAliases = (
+  nodes: WorkflowNode[],
+  edges: WorkflowEdge[],
+  index?: WorkflowGraphIndex
+): WorkflowEdge[] => {
+  let graphIndex = index;
+  let linkageEdgeIds: Set<string> | null = null;
 
   for (const edge of edges) {
-    const sourceNode = nodes.find((node) => node.id === edge.source);
-
     if (
       edge.type !== 'default' ||
-      edge.sourceHandle !== CONNECTOR_OUTPUT_HANDLE ||
       edge.targetHandle !== 'loop_linkage' ||
-      !sourceNode ||
-      !isConnectorNode(sourceNode)
+      edge.sourceHandle !== CONNECTOR_OUTPUT_HANDLE
     ) {
       continue;
     }
 
-    resolveLoopLinkagePath(edge, nodes, edges)?.edgeIds.forEach((edgeId) => linkageEdgeIds.add(edgeId));
+    graphIndex ??= createWorkflowGraphIndex(nodes, edges);
+    const sourceNode = graphIndex.nodesById.get(edge.source);
+
+    if (!sourceNode || !isConnectorNode(sourceNode)) {
+      continue;
+    }
+
+    const path = resolveLoopLinkagePath(edge, nodes, edges, graphIndex);
+
+    if (path) {
+      linkageEdgeIds ??= new Set<string>();
+      for (const edgeId of path.edgeIds) {
+        linkageEdgeIds.add(edgeId);
+      }
+    }
   }
 
-  return edges.map((edge) => (linkageEdgeIds.has(edge.id) ? { ...edge, type: 'loop_linkage' } : edge));
+  if (!linkageEdgeIds || linkageEdgeIds.size === 0) {
+    return edges;
+  }
+
+  const aliasIds = linkageEdgeIds;
+
+  return edges.map((edge) => (aliasIds.has(edge.id) ? { ...edge, type: 'loop_linkage' } : edge));
 };
 
 const resolveConnectorDeletionSource = (
