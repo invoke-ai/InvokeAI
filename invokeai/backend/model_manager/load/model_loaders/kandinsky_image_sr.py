@@ -100,7 +100,9 @@ class KandinskyImageSRGGUFLoader(_KandinskyImageSRLoader):
             value = sd[key]
             if isinstance(value, GGMLTensor):
                 sd[key] = value.get_dequantized_tensor(torch.float32)
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         model.load_state_dict(sd, strict=True, assign=True)
         return model
 
@@ -134,7 +136,7 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             markers,
             torch.bfloat16,
             architecture=_ARCHITECTURE,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             skip_patterns=_model_declared_skip_patterns(model),
             extra_reserved_bytes=sum(tensor.nelement() * 4 for tensor in float32.values()),
         )

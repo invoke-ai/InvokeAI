@@ -1,1 +1,595 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Do tyłu",
+      "close": "Wyjdź"
+    },
+    "groups": {
+      "boards": "Tablice",
+      "canvas": "Płótno",
+      "gallery": "Galeria",
+      "generation": "Generacja",
+      "models": "Modele",
+      "queue": "Kolejka",
+      "settings": "Ustawienia",
+      "workflows": "Przepływy pracy"
+    },
+    "providers": {
+      "models": "Modele",
+      "uncategorized": "Nieskategoryzowane",
+      "workflows": "Przepływy pracy"
+    },
+    "queueStatuses": {
+      "canceled": "Anulowano",
+      "completed": "Zakończono",
+      "failed": "Niepowodzenie",
+      "in_progress": "W trakcie",
+      "pending": "W toku"
+    },
+    "settings": {
+      "current": "Obecne",
+      "off": "Wyłączony",
+      "on": "Włączony",
+      "sections": {
+        "hotkeys": "Skróty klawiszowe",
+        "queue": "Kolejka"
+      },
+      "values": {
+        "language": "Język"
+      }
+    }
+  },
+  "common": {
+    "add": "Dodaj",
+    "apply": "Zastosuj",
+    "archived": "Zarchiwizowano",
+    "auto": "Automatyczny",
+    "cancel": "Anuluj",
+    "canceled": "Anulowano",
+    "clear": "Wyczyść",
+    "clearSearch": "Usuń historię",
+    "dontShowMeThese": "Nie pokazuj mi tego",
+    "learnMore": "Dowiedz się więcej",
+    "close": "Wyjdź",
+    "copy": "Kopiuj",
+    "created": "Stworzono",
+    "delete": "Usuń",
+    "edit": "Edytuj",
+    "error": "Bład",
+    "failed": "Niepowodzenie",
+    "generating": "Generowanie",
+    "item": "Pozycja",
+    "managerQueue": {
+      "status": "Status"
+    },
+    "none": "Żadne",
+    "prompt": "Monit",
+    "reset": "Reset",
+    "save": "Zapisz",
+    "seed": "Inicjator",
+    "settings": "Ustawienia",
+    "somethingWentWrong": "Coś poszło nie tak",
+    "status": {
+      "canceled": "Anulowano",
+      "completed": "Zakończono",
+      "failed": "Niepowodzenie",
+      "pending": "W toku"
+    },
+    "unknownError": "Nieznany błąd",
+    "view": "Podgląd",
+    "loading": "Ładuję",
+    "seedMode": {
+      "random": "Losowo"
+    },
+    "on": "Włączony",
+    "off": "Wyłączony",
+    "videoPlayer": {
+      "pause": "Zapauzuj"
+    }
+  },
+  "errorScreen": {
+    "title": "Coś poszło nie tak"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Bład",
+      "info": "Informacje"
+    },
+    "run": {
+      "completedImagesUnlabeled_one": "{{count}} zdjęcie",
+      "completedImagesUnlabeled_few": "{{count}} zdjęcia",
+      "completedImagesUnlabeled_many": "{{count}} zdjęcia"
+    }
+  },
+  "topbar": {
+    "invoke": {
+      "addToQueue": "Dodaj do kolejki",
+      "unableToQueue": "Nie można zkolejkować"
+    },
+    "presets": {
+      "builtInLabels": {
+        "edit": "Edytuj"
+      }
+    }
+  },
+  "fonts": {
+    "uploadFailed": "Błąd przesyłania obrazu",
+    "details": "Detale"
+  },
+  "graphPreview": {
+    "cfgScale": "Skala CFG",
+    "seed": "Inicjator",
+    "seedRandomValue": "Losowo",
+    "steps": "L. kroków"
+  },
+  "hotkeys": {
+    "categories": {
+      "canvas": "Płótno",
+      "gallery": "Galeria",
+      "queue": "Kolejka",
+      "workflows": "Przepływy pracy"
+    },
+    "disable": "Wyłącz",
+    "disabled": "Wyłączony",
+    "title": "Skróty klawiszowe"
+  },
+  "hints": {
+    "cfgScale": {
+      "heading": "Skala CFG"
+    },
+    "height": {
+      "heading": "Wysokość"
+    },
+    "seed": {
+      "heading": "Inicjator"
+    },
+    "steps": {
+      "heading": "L. kroków"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileSize": {
+      "heading": "Rozmiar kafelka"
+    },
+    "upscaleScale": {
+      "heading": "Skala"
+    },
+    "width": {
+      "heading": "Szerokość"
+    }
+  },
+  "models": {
+    "defaultFields": {
+      "cfgScale": "Skala CFG",
+      "height": "Wysokość",
+      "steps": "L. kroków",
+      "width": "Szerokość"
+    },
+    "format": "Format",
+    "installed": "Zainstalowany",
+    "launchpad": {
+      "openQueue": "Otwórz kolejkę"
+    },
+    "modelManager": "Menedżer modeli",
+    "externalModes": {
+      "txt2img": "Tekst na obraz",
+      "img2img": "Obraz na obraz"
+    },
+    "scopeModels": "Modele",
+    "selectModel": "Wybierz model",
+    "sort": {
+      "format": "Format",
+      "type": "Metoda"
+    },
+    "title": "Modele",
+    "type": "Metoda"
+  },
+  "nodes": {
+    "batch": "Masa",
+    "input": "Wejście",
+    "installed": "Zainstalowany",
+    "executionCompleted": "Zakończono",
+    "executionFailed": "Niepowodzenie",
+    "imageCollectionCount_one": "{{count}} zdjęcie",
+    "imageCollectionCount_few": "{{count}} zdjęcia",
+    "imageCollectionCount_many": "{{count}} zdjęcia",
+    "recordListLoading": "Ładowanie...",
+    "generatorImages_one": "{{count}} zdjęcie",
+    "generatorImages_few": "{{count}} zdjęcia",
+    "generatorImages_many": "{{count}} zdjęcia",
+    "generatorLoading": "Ładowanie...",
+    "generatorSeed": "Inicjator",
+    "generatorInput": "Wejście",
+    "generatorSelectBoard": "Wybierz tablicę"
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Odłączono"
+    },
+    "help": {
+      "community": "Społeczeństwo",
+      "discord": "Discord",
+      "github": "GitHub"
+    },
+    "home": {
+      "resumeAction": "Kontynuuj"
+    },
+    "openProjects": {
+      "current": "Obecne"
+    },
+    "sections": {
+      "models": "Modele"
+    }
+  },
+  "settings": {
+    "title": "Ustawienia",
+    "language": "Język",
+    "tabs": {
+      "about": "Informacje",
+      "hotkeys": "Skróty klawiszowe",
+      "queue": "Kolejka"
+    },
+    "about": {
+      "github": "GitHub",
+      "discord": "Discord"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "Zakończono",
+        "error": "Niepowodzenie"
+      }
+    },
+    "catalog": {
+      "language": {
+        "label": "Język"
+      },
+      "options": {
+        "info": "Informacje",
+        "error": "Bład"
+      },
+      "sections": {
+        "gallery": "Galeria",
+        "queue": "Kolejka",
+        "about": "Informacje"
+      }
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "Dodaj"
+    },
+    "queueRecovery": {
+      "next": "Następny"
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Ustawienia",
+        "input": "Wejście"
+      },
+      "rows": {
+        "mode": "Tryb"
+      }
+    },
+    "labels": {
+      "canvas": "Płótno",
+      "gallery": "Galeria",
+      "queue": "Kolejka"
+    },
+    "generate": {
+      "activeStepsShort": "L. kroków",
+      "advanced": "Zaawansowane",
+      "compatibleEmbeddings": "Kompatybilne osadzenia",
+      "compositing": "Kompozycja",
+      "compositingOptions": {
+        "infillMethod": "Metoda wypełniania"
+      },
+      "conceptMenu": {
+        "disable": "Wyłącz",
+        "enable": "Włącz"
+      },
+      "dynamicPrompts": {
+        "mode": "Tryb",
+        "off": "Wyłączony"
+      },
+      "enabled": "Aktywny",
+      "height": "Wysokość",
+      "ideogram4Steps": "L. kroków",
+      "krea2RebalancePresetSaveAction": "Zapisz",
+      "dypePresetOff": "Wyłączony",
+      "llmTaskGenerating": "Generowanie",
+      "llmTaskLoadingModel": "Wczytywanie modelu",
+      "mode": "Tryb",
+      "modeEdit": "Edytuj",
+      "noMatchingTriggers": "Nie dopasowywanie spustów",
+      "savePresetAction": "Zapisz",
+      "systemPrompts": {
+        "new": "Nowy"
+      },
+      "promptTemplates": {
+        "clear": "Wyczyść"
+      },
+      "selectModel": "Wybierz model",
+      "steps": "L. kroków",
+      "strength": "Siła",
+      "upload": "Prześlij",
+      "usePrompt": "Skopiuj sugestie",
+      "width": "Szerokość",
+      "pidOff": "Wyłączony",
+      "providerOptions": {
+        "openaiQualityOptions": {
+          "auto": "Automatyczny"
+        },
+        "openaiBackgroundOptions": {
+          "auto": "Automatyczny"
+        }
+      },
+      "refinerNone": "Żadne",
+      "issueFixes": {
+        "clear": "Wyczyść"
+      }
+    },
+    "upscale": {
+      "advanced": "Zaawansowane",
+      "cfgScale": "Skala CFG",
+      "generation": "Generacja",
+      "inputSize": "Wejście",
+      "scale": "Skala",
+      "mode": "Tryb",
+      "seed": "Inicjator",
+      "steps": "L. kroków",
+      "tileSize": "Rozmiar kafelka"
+    },
+    "preview": {
+      "details": "Detale",
+      "fields": {
+        "cfgScale": "Skala CFG",
+        "prompt": "Monit",
+        "seed": "Inicjator",
+        "steps": "L. kroków"
+      },
+      "imageCount_one": "{{count}} zdjęcie",
+      "imageCount_few": "{{count}} zdjęcia",
+      "imageCount_many": "{{count}} zdjęcia",
+      "metadataLabels": {
+        "image_size": "Rozmiar obrazów"
+      }
+    },
+    "queue": {
+      "batch": "Masa",
+      "cancelBatch": "Anuluj serię",
+      "cache": {
+        "clear": "Wyczyść",
+        "disable": "Wyłącz",
+        "enable": "Włącz",
+        "loading": "Ładowanie...",
+        "models": "Modele"
+      },
+      "cancelCurrentItem": "Anuluj aktualną pozycję",
+      "detailViews": {
+        "error": "Bład",
+        "item": "Pozycja"
+      },
+      "invocationCache": {
+        "off": "Wyłączony"
+      },
+      "openQueue": "Otwórz kolejkę",
+      "pauseProcessor": "Zapauzuj processor",
+      "processorPaused": "Processor zapauzowany",
+      "processorResumed": "Processor kontynuowany",
+      "queueCleared": "Kolejka wyczyszczona",
+      "resumeProcessor": "Kontynuuj processor"
+    },
+    "autosaveStatus": {
+      "error": "Niepowodzenie"
+    },
+    "canvas": {
+      "staging": {
+        "autoSwitchOff": "Wyłączony",
+        "autoSwitchProgress": "W trakcie",
+        "generating": "Generowanie"
+      },
+      "toolOptions": {
+        "gradientLinear": "Liniowy",
+        "selectionAdd": "Dodaj"
+      },
+      "tools": {
+        "move": "Przenieś"
+      }
+    },
+    "workflow": {
+      "about": "Informacje",
+      "details": "Detale",
+      "detailsWithEllipsis": "Detale",
+      "formBuilder": {
+        "control": "Kontrola",
+        "controlNumberInput": "Wejście",
+        "controlTextInput": "Wejście"
+      },
+      "generating": "Generowanie",
+      "inspectorTabs": {
+        "data": "Dane",
+        "details": "Detale",
+        "outputs": "Wyjścia",
+        "template": "Szablon"
+      },
+      "runStatus": {
+        "completed": "Zakończono",
+        "failed": "Niepowodzenie"
+      },
+      "status": "Status",
+      "type": "Metoda"
+    },
+    "layers": {
+      "control": {
+        "apply": "Zastosuj",
+        "cancel": "Anuluj",
+        "filterParams": {
+          "scale": "Skala",
+          "tile_size": "Rozmiar kafelka"
+        },
+        "kinds": {
+          "controlnet": "ControlNet",
+          "t2i_adapter": "Adapter T2I"
+        },
+        "modelAction": {
+          "reset": "Zerowanie"
+        },
+        "priorityModes": {
+          "more_prompt": "Monit",
+          "more_control": "Kontrola"
+        },
+        "rows": {
+          "image": "Zdjęcie",
+          "type": "Metoda",
+          "steps": "L. kroków"
+        },
+        "source": {
+          "upload": "Prześlij"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Anuluj",
+        "copy": "Kopiuj"
+      },
+      "selectObject": {
+        "prompt": "Monit",
+        "promptMode": "Monit",
+        "saveAs": "Zapisz jako"
+      },
+      "runWorkflow": {
+        "cancel": "Anuluj",
+        "gallery": "Galeria"
+      },
+      "adjustments": {
+        "channels": {
+          "r": "Czerwony",
+          "g": "Zielony",
+          "b": "Niebieski"
+        }
+      },
+      "labels": {
+        "none": "Żadne",
+        "red": "Czerwony",
+        "green": "Zielony",
+        "blue": "Niebieski"
+      },
+      "regionalGuidance": {
+        "selectModel": "Wybierz model"
+      },
+      "types": {
+        "control": "Kontrola",
+        "image": "Zdjęcie"
+      },
+      "vector": {
+        "edit": "Edytuj",
+        "apply": "Zastosuj",
+        "cancel": "Anuluj",
+        "reset": "Zerowanie",
+        "delete": "Usuń"
+      },
+      "colorPane": {
+        "channels": {
+          "blue": "Niebieski",
+          "green": "Zielony",
+          "red": "Czerwony"
+        }
+      },
+      "historyPane": {
+        "pointCanvas": "Płótno"
+      },
+      "modifiers": {
+        "disable": "Wyłącz",
+        "enable": "Włącz"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "Zarchiwizuj tablicę",
+      "deleteBoard": "Usuń tablicę",
+      "deleteConfirmLabel": "Usuń",
+      "imageCount_one": "{{count}} zdjęcie",
+      "imageCount_few": "{{count}} zdjęcia",
+      "imageCount_many": "{{count}} zdjęcia",
+      "imageSize": "Rozmiar obrazów",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "seed": "Inicjator",
+            "steps": "L. kroków"
+          },
+          "verbs": {
+            "prompts": "Skopiuj sugestie",
+            "seed": "Skopiuj inicjator"
+          }
+        }
+      },
+      "picker": {
+        "boardsLabel": "Tablice",
+        "upload": "Prześlij"
+      },
+      "settings": "Ustawienia galerii",
+      "statusChipUnknown": "Galeria",
+      "unarchiveBoard": "Odarchiwizuj tablicę",
+      "uncategorized": "Nieskategoryzowane",
+      "inProgress": "W trakcie",
+      "itemMenu": {
+        "copyToClipboard": "Skopiuj do schowka",
+        "openInNewTab": "Otwórz w nowym oknie"
+      }
+    },
+    "video": {
+      "seed": "Inicjator",
+      "steps": "L. kroków",
+      "uploadImageReference": "Wgrywanie obrazu",
+      "clearStaleMedia": "Wyczyść"
+    },
+    "diagnostics": {
+      "details": "Detale"
+    }
+  },
+  "workflowLibrary": {
+    "clearTags": "Wyczyść",
+    "delete": "Usuń",
+    "preview": {
+      "kindTemplate": "Szablon",
+      "valueOff": "Wyłączony",
+      "valueOn": "Włączony"
+    },
+    "copyChoice": {
+      "copy": "Kopiuj"
+    },
+    "requirementInstalled": "Zainstalowany",
+    "saveToLibraryConfirm": "Zapisz",
+    "title": "Węzły",
+    "factCreated": "Stworzono",
+    "factUpdated": "Zaktualizowano",
+    "projectCopiesNone": "Żadne",
+    "sortDirectionGroup": "Kierunek"
+  },
+  "settingsDialog": {
+    "clearSearch": "Usuń historię",
+    "fields": {
+      "clusterStrengthAuto": "Automatyczny"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Usuń"
+    },
+    "operation": {
+      "failed": "Niepowodzenie"
+    },
+    "list": {
+      "delete": "Usuń"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Następny obraz"
+      }
+    }
+  }
+}

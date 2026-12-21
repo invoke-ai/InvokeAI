@@ -1,12 +1,16 @@
 /** A hidden mirror measures soft-wrap heights while numbering each logical line once. */
 
 import type { BoxProps } from '@chakra-ui/react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, Ref } from 'react';
 
 import { Box } from '@chakra-ui/react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 const TABULAR_NUMS: CSSProperties = { fontVariantNumeric: 'tabular-nums' };
+
+// Geometry goes inline: each distinct style-prop value would leave a CSS rule behind as the field resizes.
+const getLineHeightStyle = (heightPx: number | undefined): CSSProperties | undefined =>
+  heightPx ? { height: heightPx } : undefined;
 /** Enough for the digits plus breathing room on either side, in `ch`. */
 const GUTTER_PADDING_CH = 2;
 
@@ -16,7 +20,6 @@ export interface PromptLineNumbersMetrics {
   lineHeight: BoxProps['lineHeight'];
   paddingInline: string;
   paddingBlock: string;
-  scrollTop: number;
   /** The textarea's unrounded wrap width (`getTextareaWrapWidth`), so the mirror wraps identically. */
   wrapWidth: number | null;
 }
@@ -25,13 +28,39 @@ export interface PromptLineNumbersMetrics {
 export const getLineNumberGutterCh = (lineCount: number): number =>
   String(Math.max(lineCount, 1)).length + GUTTER_PADDING_CH;
 
-export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbersMetrics; value: string }) => {
+export const PromptLineNumbers = ({
+  columnRef,
+  metrics,
+  value,
+}: {
+  /** The numbers column; the textarea's scroll handler translates it, so scrolling re-renders nothing. */
+  columnRef?: Ref<HTMLDivElement>;
+  metrics: PromptLineNumbersMetrics;
+  value: string;
+}) => {
   const mirrorRef = useRef<HTMLDivElement | null>(null);
   const [lineHeights, setLineHeights] = useState<number[]>([]);
   const lines = useMemo(() => value.split('\n'), [value]);
   const gutterWidth = `${getLineNumberGutterCh(lines.length)}ch`;
   const gutterLaneWidth = `calc(${metrics.paddingInline} + ${gutterWidth})`;
+  const mirrorStyle = useMemo(() => ({ width: metrics.wrapWidth ? metrics.wrapWidth : '100%' }), [metrics.wrapWidth]);
+  const measureLineHeights = useCallback(() => {
+    const mirror = mirrorRef.current;
 
+    if (!mirror) {
+      return;
+    }
+
+    const heights = [...mirror.children].map((child) => child.getBoundingClientRect().height);
+
+    setLineHeights((current) =>
+      current.length === heights.length && current.every((height, index) => height === heights[index])
+        ? current
+        : heights
+    );
+  }, []);
+
+  // One observer for the mirror's lifetime: a resize that rewraps lines changes its height.
   useLayoutEffect(() => {
     const mirror = mirrorRef.current;
 
@@ -39,22 +68,18 @@ export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbe
       return;
     }
 
-    const measure = () => {
-      const heights = [...mirror.children].map((child) => child.getBoundingClientRect().height);
+    const resizeObserver = new ResizeObserver(measureLineHeights);
 
-      setLineHeights((current) =>
-        current.length === heights.length && current.every((height, index) => height === heights[index])
-          ? current
-          : heights
-      );
-    };
-    const resizeObserver = new ResizeObserver(measure);
-
-    measure();
     resizeObserver.observe(mirror);
 
     return () => resizeObserver.disconnect();
-  }, [lines, metrics.wrapWidth, metrics.fontSize, metrics.lineHeight]);
+  }, [measureLineHeights]);
+
+  // An edit can rewrap one line into another without changing the mirror's height, so edits measure directly.
+  useLayoutEffect(
+    () => measureLineHeights(),
+    [lines, measureLineHeights, metrics.wrapWidth, metrics.fontSize, metrics.lineHeight]
+  );
 
   const sharedTextStyles = {
     fontFamily: metrics.fontFamily,
@@ -74,8 +99,8 @@ export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbe
           paddingBlock={metrics.paddingBlock}
           paddingInline={metrics.paddingInline}
           paddingInlineStart={`calc(${metrics.paddingInline} + ${gutterWidth})`}
-          w={metrics.wrapWidth ? `${metrics.wrapWidth}px` : '100%'}
           {...sharedTextStyles}
+          style={mirrorStyle}
         >
           {lines.map((line, index) => (
             // Zero-width space so a blank line still occupies one row.
@@ -101,10 +126,10 @@ export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbe
         zIndex={2}
       >
         <Box
+          ref={columnRef}
           color="fg.subtle"
           paddingBlock={metrics.paddingBlock}
           textAlign="end"
-          transform={`translateY(${-metrics.scrollTop}px)`}
           w="full"
           {...sharedTextStyles}
           paddingInlineEnd="0.75ch"
@@ -114,8 +139,8 @@ export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbe
             <Box
               key={index}
               data-line-number={index + 1}
-              h={lineHeights[index] ? `${lineHeights[index]}px` : undefined}
               {...sharedTextStyles}
+              style={getLineHeightStyle(lineHeights[index])}
             >
               {index + 1}
             </Box>

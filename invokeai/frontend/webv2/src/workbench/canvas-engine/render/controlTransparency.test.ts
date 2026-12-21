@@ -65,6 +65,7 @@ interface FakeSurface extends RasterSurface {
   readonly drawImageArgs: unknown[][];
   readonly getImageDataArgs: unknown[][];
   readonly putImageDataCalls: ImageData[];
+  readonly putImageDataArgs: unknown[][];
 }
 
 const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { readonly created: FakeSurface[] } => {
@@ -74,6 +75,7 @@ const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { r
     const drawImageArgs: unknown[][] = [];
     const getImageDataArgs: unknown[][] = [];
     const putImageDataCalls: ImageData[] = [];
+    const putImageDataArgs: unknown[][] = [];
 
     const ctx = {
       clearRect: () => {},
@@ -87,8 +89,9 @@ const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { r
       },
       globalAlpha: 1,
       globalCompositeOperation: 'source-over' as GlobalCompositeOperation,
-      putImageData: (imageData: ImageData) => {
+      putImageData: (imageData: ImageData, ...args: unknown[]) => {
         putImageDataCalls.push(imageData);
+        putImageDataArgs.push(args);
       },
       setTransform: () => {},
     } as unknown as OffscreenCanvasRenderingContext2D;
@@ -99,6 +102,7 @@ const createFakeBackend = (sourcePixels: Uint8ClampedArray): RasterBackend & { r
       drawImageArgs,
       getImageDataArgs,
       height,
+      putImageDataArgs,
       putImageDataCalls,
       resize: () => {},
       resizePreserving: () => {},
@@ -129,25 +133,24 @@ describe('renderControlTransparency', () => {
     expect(out).not.toBe(cache);
   });
 
-  it('draws the cache canvas into the output surface', () => {
+  it('refreshes only the given region of a reused output surface', () => {
     const backend = createFakeBackend(pixels([0, 0, 0, 255]));
-    const cache = backend.createSurface(10, 10);
+    const cache = backend.createSurface(10, 10) as FakeSurface;
+    const target = backend.createSurface(10, 10) as FakeSurface;
 
-    const out = renderControlTransparency(backend, cache, 10, 10) as FakeSurface;
+    renderControlTransparency(backend, cache, 10, 10, target, { height: 5, width: 4, x: 2, y: 3 });
 
-    expect(out.drawImageArgs).toHaveLength(1);
-    expect(out.drawImageArgs[0]![0]).toBe(cache.canvas);
-    expect(out.drawImageArgs[0]!.slice(1)).toEqual([0, 0]);
+    expect(cache.getImageDataArgs).toEqual([[2, 3, 4, 5]]);
+    expect(target.putImageDataArgs).toEqual([[2, 3]]);
   });
 
   it('applies the lightness->alpha transform: opaque black pixels become fully transparent', () => {
     const backend = createFakeBackend(pixels([0, 0, 0, 255], [0, 0, 0, 255]));
-    const cache = backend.createSurface(2, 1);
+    const cache = backend.createSurface(2, 1) as FakeSurface;
 
     const out = renderControlTransparency(backend, cache, 2, 1) as FakeSurface;
 
-    expect(out.getImageDataArgs).toHaveLength(1);
-    expect(out.getImageDataArgs[0]).toEqual([0, 0, 2, 1]);
+    expect(cache.getImageDataArgs).toEqual([[0, 0, 2, 1]]);
     expect(out.putImageDataCalls).toHaveLength(1);
 
     const result = out.putImageDataCalls[0]!.data;

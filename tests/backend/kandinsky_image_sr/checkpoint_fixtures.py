@@ -36,6 +36,7 @@ from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import
     KandinskyImageSRGGUFLoader,
 )
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from tests.fixtures.loader_seams import admission_cache
 
 TINY_CONFIG = {
     "in_visual_dim": 2,
@@ -156,7 +157,7 @@ def load_transformer(path: Path) -> KandinskyImageSRBakedTransformer3DModel:
     gguf_file = path.suffix == ".gguf"
     loader = object.__new__(KandinskyImageSRGGUFLoader if gguf_file else KandinskyImageSRCheckpointLoader)
     loader._logger = MagicMock()
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     config_class = KandinskyImageSR_GGUF_Config if gguf_file else KandinskyImageSR_Checkpoint_Config
     model = loader._load_model(config_class.model_construct(path=str(path), name="tiny"), SubModelType.Transformer)
     assert isinstance(model, KandinskyImageSRBakedTransformer3DModel)

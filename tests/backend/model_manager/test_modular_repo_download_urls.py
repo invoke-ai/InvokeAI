@@ -89,6 +89,164 @@ def test_a_modular_repo_downloads_only_its_component_folders() -> None:
     assert selected == _COMPONENT_FILES
 
 
+# MiniMaxAI/MiniMax-H3-Image (2026-12-10): the legacy remote-code `transformer/` and `vae/` and the root
+# `pdd_fused_heads.safetensors` sit beside the diffusers-format components the modular index names.
+_H3_IMAGE_INDEX_FOLDERS = {
+    "text_encoder": "text_encoder",
+    "tokenizer": "tokenizer",
+    "processor": "processor",
+    "vae": "vae_diffusers",
+    "transformer": "transformer_diffusers",
+    "scheduler": "scheduler",
+}
+_H3_IMAGE_FILES = [
+    ".gitattributes",
+    "LICENSE",
+    "README.md",
+    "assets/minimax-h3-image.jpg",
+    "assets/showcase/art.jpg",
+    "assets/showcase/char.jpg",
+    "assets/showcase/edit_map.jpg",
+    "assets/showcase/edit_multi.jpg",
+    "assets/showcase/edit_render.jpg",
+    "assets/showcase/photo.jpg",
+    "assets/showcase/scene.jpg",
+    "assets/showcase/surreal.jpg",
+    "assets/showcase/text.jpg",
+    "assets/showcase_hero.jpg",
+    "assets/workflow_edit.jpg",
+    "assets/workflow_t2i.jpg",
+    "examples/api_generate.py",
+    "examples/context_ir.py",
+    "examples/edit.py",
+    "examples/instruction.edit.txt",
+    "examples/instruction.t2i.txt",
+    "examples/prompt.edit.txt",
+    "examples/reference1.png",
+    "examples/request.t2i.json",
+    "examples/revised_prompt.edit.txt",
+    "examples/revised_prompt.t2i.txt",
+    "examples/revised_size.edit.txt",
+    "examples/revised_size.t2i.txt",
+    "examples/t2i.py",
+    "model_index.json",
+    "modular_model_index.json",
+    "pdd_config.json",
+    "pdd_fused_heads.safetensors",
+    "processor/chat_template.json",
+    "processor/merges.txt",
+    "processor/preprocessor_config.json",
+    "processor/tokenizer.json",
+    "processor/tokenizer_config.json",
+    "processor/video_preprocessor_config.json",
+    "processor/vocab.json",
+    "scheduler/scheduler_config.json",
+    "text_encoder/chat_template.json",
+    "text_encoder/config.json",
+    "text_encoder/merges.txt",
+    "text_encoder/model-00001-of-00014.safetensors",
+    "text_encoder/model-00002-of-00014.safetensors",
+    "text_encoder/model-00003-of-00014.safetensors",
+    "text_encoder/model-00004-of-00014.safetensors",
+    "text_encoder/model-00005-of-00014.safetensors",
+    "text_encoder/model-00006-of-00014.safetensors",
+    "text_encoder/model-00007-of-00014.safetensors",
+    "text_encoder/model-00008-of-00014.safetensors",
+    "text_encoder/model-00009-of-00014.safetensors",
+    "text_encoder/model-00010-of-00014.safetensors",
+    "text_encoder/model-00011-of-00014.safetensors",
+    "text_encoder/model-00012-of-00014.safetensors",
+    "text_encoder/model-00013-of-00014.safetensors",
+    "text_encoder/model-00014-of-00014.safetensors",
+    "text_encoder/model.safetensors.index.json",
+    "text_encoder/preprocessor_config.json",
+    "text_encoder/tokenizer.json",
+    "text_encoder/tokenizer_config.json",
+    "text_encoder/video_preprocessor_config.json",
+    "text_encoder/vocab.json",
+    "tokenizer/merges.txt",
+    "tokenizer/tokenizer.json",
+    "tokenizer/tokenizer_config.json",
+    "tokenizer/vocab.json",
+    "transformer/config.json",
+    "transformer/model-00001-of-00012.safetensors",
+    "transformer/model-00002-of-00012.safetensors",
+    "transformer/model-00003-of-00012.safetensors",
+    "transformer/model-00004-of-00012.safetensors",
+    "transformer/model-00005-of-00012.safetensors",
+    "transformer/model-00006-of-00012.safetensors",
+    "transformer/model-00007-of-00012.safetensors",
+    "transformer/model-00008-of-00012.safetensors",
+    "transformer/model-00009-of-00012.safetensors",
+    "transformer/model-00010-of-00012.safetensors",
+    "transformer/model-00011-of-00012.safetensors",
+    "transformer/model-00012-of-00012.safetensors",
+    "transformer/model.safetensors.index.json",
+    "transformer_diffusers/config.json",
+    "transformer_diffusers/diffusion_pytorch_model-00001-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00002-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00003-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00004-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00005-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00006-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00007-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00008-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00009-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00010-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00011-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00012-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model.safetensors.index.json",
+    "vae/config.json",
+    "vae/diffusion_pytorch_model.safetensors",
+    "vae_diffusers/config.json",
+    "vae_diffusers/diffusion_pytorch_model.safetensors",
+]
+
+
+def test_the_h3_image_repo_downloads_only_the_components_its_modular_index_names() -> None:
+    index = {
+        "_class_name": "MiniMaxH3ImageModularPipeline",
+        **{
+            component: ["transformers", "Component", {"subfolder": subfolder}]
+            for component, subfolder in _H3_IMAGE_INDEX_FOLDERS.items()
+        },
+    }
+    session = Mock()
+    response = Mock(status_code=200)
+    response.json.return_value = index
+    session.get.return_value = response
+    metadata = HuggingFaceMetadata(
+        id="MiniMaxAI/MiniMax-H3-Image",
+        name="MiniMax-H3-Image",
+        files=[
+            RemoteModelFile(
+                url=f"https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/resolve/main/{rfilename}",
+                path=Path("MiniMax-H3-Image", rfilename),
+            )
+            for rfilename in _H3_IMAGE_FILES
+        ],
+    )
+
+    selected = {
+        file.path.relative_to("MiniMax-H3-Image").as_posix() for file in metadata.download_urls(session=session)
+    }
+
+    folders = set(_H3_IMAGE_INDEX_FOLDERS.values())
+    assert selected == {
+        rfilename
+        for rfilename in _H3_IMAGE_FILES
+        if rfilename == "modular_model_index.json"
+        or (rfilename.split("/")[0] in folders and rfilename.endswith((".json", ".txt", ".safetensors")))
+    }
+    # The transformer's 12 shards, the text encoder's 14 and the VAE are all there, and nothing legacy is.
+    assert sum(name.startswith("transformer_diffusers/diffusion_pytorch_model-") for name in selected) == 12
+    assert sum(name.startswith("text_encoder/model-") for name in selected) == 14
+    assert "vae_diffusers/diffusion_pytorch_model.safetensors" in selected
+    assert not any(
+        name.startswith(("transformer/", "vae/")) or name == "pdd_fused_heads.safetensors" for name in selected
+    )
+
+
 class _GatedIndex(requests_testadapter.TestAdapter):
     """Serves the index only to a request with the granted token, as a gated repo does; records each Authorization."""
 

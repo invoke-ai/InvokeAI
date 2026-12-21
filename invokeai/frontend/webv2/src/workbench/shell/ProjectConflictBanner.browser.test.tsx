@@ -92,9 +92,7 @@ vi.mock('@workbench/projects/syncStore', () => ({
     }),
 }));
 vi.mock('@workbench/WorkbenchContext', () => ({
-  useActiveProject: () => harness.project,
   useActiveProjectId: () => 'project-1',
-  useActiveProjectName: () => 'Project',
   useWorkbenchCommands: () => ({
     notifications: { reportError: harness.reportError },
     projects: { close: harness.closeProject, create: harness.createProject },
@@ -113,6 +111,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
     resolveConflictSaveAsNew: harness.resolveConflictSaveAsNew,
     resolveConflictUseServer: harness.resolveConflictUseServer,
   }),
+  useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: harness.project }) }),
 }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -199,8 +198,9 @@ describe('ProjectConflictBanner', () => {
 
   it('exports the live project including edits newer than the autosave draft', async () => {
     harness.conflict = { detectedAt: '2026-09-03T12:00:00.000Z', kind: 'revision', serverRevision: 2 };
-    harness.project = { ...harness.project, name: 'unsaved click-time edit' };
     await renderBanner();
+    // Edited after render: the export must read the project when clicked, not when the banner rendered.
+    harness.project = { ...harness.project, name: 'unsaved click-time edit' };
     const button = Array.from(document.querySelectorAll('button')).find(
       (candidate) => candidate.textContent === 'shell.projectConflict.export'
     );

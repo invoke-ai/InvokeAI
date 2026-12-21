@@ -21,7 +21,16 @@ const append = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
   map.set(key, [value]);
 };
 
+const graphIndexCache = new WeakMap<WorkflowEdge[], WeakMap<WorkflowNode[], WorkflowGraphIndex>>();
+
 export const createWorkflowGraphIndex = (nodes: WorkflowNode[], edges: WorkflowEdge[]): WorkflowGraphIndex => {
+  const byNodes = graphIndexCache.get(edges);
+  const cached = byNodes?.get(nodes);
+
+  if (cached) {
+    return cached;
+  }
+
   const index: WorkflowGraphIndex = {
     connectorInputById: new Map(),
     connectorOutputsById: new Map(),
@@ -51,6 +60,12 @@ export const createWorkflowGraphIndex = (nodes: WorkflowNode[], edges: WorkflowE
     if (edge.sourceHandle === CONNECTOR_OUTPUT_HANDLE) {
       append(index.connectorOutputsById, edge.source, edge);
     }
+  }
+
+  if (byNodes) {
+    byNodes.set(nodes, index);
+  } else {
+    graphIndexCache.set(edges, new WeakMap([[nodes, index]]));
   }
 
   return index;

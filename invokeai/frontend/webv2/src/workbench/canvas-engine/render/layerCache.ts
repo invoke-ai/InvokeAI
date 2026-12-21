@@ -4,7 +4,7 @@ import type { Rect } from '@workbench/canvas-engine/types';
 
 import { intersect, isEmpty, union } from '@workbench/canvas-engine/math/rect';
 
-import type { RasterBackend, RasterSurface } from './raster';
+import type { RasterBackend, RasterSurface, RasterSurfaceOptions } from './raster';
 
 /** Hidden caches are evicted beyond this. */
 export const DEFAULT_CACHE_BUDGET_BYTES = 512 * 1024 * 1024;
@@ -19,7 +19,7 @@ interface DamageStep {
   version: number;
   rect: Rect | null;
 }
-const READBACK_SURFACE_OPTIONS = { willReadFrequently: true } as const;
+const READBACK_SURFACE_OPTIONS: RasterSurfaceOptions = { willReadFrequently: true };
 
 export interface LayerCacheEntry {
   readonly layerId: string;
@@ -45,6 +45,11 @@ export interface LayerCacheStoreOptions {
   /** Fresh allocations stay silent. */
   onVersionChange?(layerId: string): void;
   onBytesChange?(bytes: number): void;
+  /**
+   * Whether a layer's cache is read back on the CPU (brush history, trims, persistence). Read-mostly caches stay
+   * GPU-resident so compositing them never uploads; absent, every cache optimizes for readback.
+   */
+  readsBack?(layerId: string): boolean;
 }
 
 export interface LayerCacheEntryState {
@@ -68,7 +73,16 @@ export interface LayerCacheStore {
   growToRect(layerId: string, rect: Rect): LayerCacheEntry;
   /** Keeps an emptied entry so undo can grow it; changed bounds bump version to fence stale raster jobs. */
   shrinkToRect(layerId: string, rect: Rect): LayerCacheEntry | undefined;
-  prepareReplacement(layerId: string, rect: Rect, pixels: RasterSurface): PreparedLayerCacheReplacement;
+  /**
+   * `readsBack` overrides {@link LayerCacheStoreOptions.readsBack}: a replacement is prepared before the mutation that
+   * gives the layer its new source, so the document cannot tell yet.
+   */
+  prepareReplacement(
+    layerId: string,
+    rect: Rect,
+    pixels: RasterSurface,
+    options?: { readonly readsBack?: boolean }
+  ): PreparedLayerCacheReplacement;
   /** Does not allocate, resize or draw. */
   installReplacement(prepared: PreparedLayerCacheReplacement): LayerCacheEntry;
   publishRasterized(layerId: string, rect: Rect, pixels: RasterSurface, renderedFontFamily?: string): LayerCacheEntry;
@@ -176,6 +190,13 @@ export const createLayerCacheStore = (
 
   const peek = (layerId: string): LayerCacheEntry | undefined => entries.get(layerId);
 
+  const createSurface = (
+    layerId: string,
+    width: number,
+    height: number,
+    readsBack = options.readsBack?.(layerId) ?? true
+  ): RasterSurface => backend.createSurface(width, height, readsBack ? READBACK_SURFACE_OPTIONS : undefined);
+
   const getOrCreate = (layerId: string, width: number, height: number): LayerCacheEntry => {
     const existing = entries.get(layerId);
     if (existing) {
@@ -206,7 +227,7 @@ export const createLayerCacheStore = (
       layerId,
       rect: { height, width, x: 0, y: 0 },
       stale: true,
-      surface: backend.createSurface(width, height, READBACK_SURFACE_OPTIONS),
+      surface: createSurface(layerId, width, height),
       version: initialVersion(layerId),
     };
     touch(entry);
@@ -229,7 +250,7 @@ export const createLayerCacheStore = (
       layerId,
       rect: { height, width, x: rect.x, y: rect.y },
       stale: true,
-      surface: backend.createSurface(width, height, READBACK_SURFACE_OPTIONS),
+      surface: createSurface(layerId, width, height),
       version: initialVersion(layerId),
     };
     touch(entry);
@@ -253,7 +274,7 @@ export const createLayerCacheStore = (
         layerId,
         rect: targetRect,
         stale: false,
-        surface: backend.createSurface(targetRect.width, targetRect.height, READBACK_SURFACE_OPTIONS),
+        surface: createSurface(layerId, targetRect.width, targetRect.height),
         version: initialVersion(layerId),
       };
       touch(entry);
@@ -329,14 +350,19 @@ export const createLayerCacheStore = (
     return existing;
   };
 
-  const prepareReplacement = (layerId: string, rect: Rect, pixels: RasterSurface): PreparedLayerCacheReplacement => {
+  const prepareReplacement = (
+    layerId: string,
+    rect: Rect,
+    pixels: RasterSurface,
+    replacement: { readonly readsBack?: boolean } = {}
+  ): PreparedLayerCacheReplacement => {
     const normalizedRect: Rect = {
       height: Math.max(0, Math.round(rect.height)),
       width: Math.max(0, Math.round(rect.width)),
       x: rect.x,
       y: rect.y,
     };
-    const surface = backend.createSurface(normalizedRect.width, normalizedRect.height, READBACK_SURFACE_OPTIONS);
+    const surface = createSurface(layerId, normalizedRect.width, normalizedRect.height, replacement.readsBack);
     if (normalizedRect.width > 0 && normalizedRect.height > 0) {
       surface.ctx.clearRect(0, 0, normalizedRect.width, normalizedRect.height);
       surface.ctx.drawImage(pixels.canvas, 0, 0);
