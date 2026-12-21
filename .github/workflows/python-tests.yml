@@ -56,8 +56,10 @@ jobs:
   reusable-results:
     name: 'reusable test results'
     if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && inputs.always_run != true }}
-    # In the queue this job and the reused lanes gate required checks, so they use the runners those checks already
-    # depend on; a push gates nothing and takes a free one.
+    # Every lane waits for this job, so the wait for its runner delays the whole merge group, and `timeout-minutes`
+    # does not bound that wait. In the queue this job and the reused lanes take the Blacksmith runner every required
+    # check already runs on: it starts within seconds, and the queue then depends on no second runner pool. GitHub's
+    # free runners can take minutes to start. A push holds up no merge and takes a free one.
     runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     # A failed lookup must not fail the run; the jobs then test as usual.
