@@ -150,6 +150,18 @@ class MiniMaxH3DenoiseOutput(MetadataOutput):
     num_frames: int = OutputField(description="Pixel-frame count of the video latents.")
 
 
+def dequant_reservation_bytes(transformer: AnyModel) -> int:
+    """What one forward transiently needs to dequantize the transformer's quantized linears.
+
+    An int8_convrot build materializes each linear's dequantized, derotated weight per forward (~620 MB in bf16 for
+    H3's fused-SwiGLU fc1), which the model's resident size does not account for; zero on a dense build. The
+    weights are materialized in the packed sequence's dtype, which the text projection's weight sets: the loader
+    keeps that projection dense, decoding it if the file quantizes it.
+    """
+    assert isinstance(transformer, MiniMaxH3Transformer3DModel)
+    return peak_dequant_transient_bytes(transformer, transformer.context_embedder.weight.dtype)
+
+
 @invocation(
     "minimax_h3_denoise",
     title="Denoise - MiniMax H3",
@@ -217,6 +229,8 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         latent_width: int,
         num_audio_latents: int,
         device: torch.device,
+        keyframe_anchors: tuple[str, ...] = (),
+        clean_condition_rows: torch.Tensor | None = None,
     ):
         """Load the encoded references and build the Ref2VA denoise state.
 
@@ -286,6 +300,8 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
             num_inference_steps=self.steps,
             seed=self.seed,
             device=device,
+            keyframe_anchors=keyframe_anchors,
+            clean_condition_rows=clean_condition_rows,
         )
 
     def _build_metadata(self) -> MetadataField:
@@ -296,7 +312,11 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         elif existing_mode == "minimax_h3_extend_video":
             gen_mode = "minimax_h3_extend_video"
         elif getattr(self, "reference_conditioning", None) is not None:
-            gen_mode = "minimax_h3_ref2v"
+            gen_mode = (
+                "minimax_h3_ref2v_frames"
+                if getattr(self, "frame_conditioning", None) is not None
+                else "minimax_h3_ref2v"
+            )
         elif getattr(self, "frame_conditioning", None) is not None:
             anchors = set(getattr(self.frame_conditioning, "keyframe_anchors", []) or [])
             if "first" in anchors and "last" in anchors:
@@ -349,11 +369,6 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         num_latent_frames = video_latent_num_frames(num_frames)
         num_audio_latents = audio_latent_num_frames(num_frames)
 
-        if self.frame_conditioning is not None and self.reference_conditioning is not None:
-            raise ValueError(
-                "Frame Conditioning (first/last keyframes, FL2VA) and Reference Conditioning (Ref2VA) are "
-                "mutually exclusive - wire one or the other."
-            )
         transformer_variant = self.transformer.variant
         if self.reference_conditioning is not None and transformer_variant == "fl2va":
             raise ValueError(
@@ -404,6 +419,8 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
                 latent_width,
                 num_audio_latents,
                 device,
+                keyframe_anchors,
+                clean_condition_rows,
             )
         else:
             if cond_info.reference_signature:
@@ -489,12 +506,10 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         )
         transformer_config = context.models.get_config(self.transformer.transformer)
         transformer_info = context.models.load(self.transformer.transformer)
-        # An int8_convrot build materializes each linear's dequantized, derotated weight per forward
-        # (~620 MB for H3's fused-SwiGLU fc1), which the model's resident size does not account for.
         # Added to the activation estimate rather than compared against it: the transient is alive
-        # inside the same forward. Zero on a bf16 build. Read from the unlocked model, before the
-        # VRAM lock the reservation applies to.
-        estimated_working_memory += peak_dequant_transient_bytes(transformer_info.model, torch.bfloat16)
+        # inside the same forward. Read from the unlocked model, before the VRAM lock the reservation
+        # applies to.
+        estimated_working_memory += dequant_reservation_bytes(transformer_info.model)
 
         # The hybrid AdaLN overlay (RAM cache, AdaLN tensors only) is materialized after the
         # transformer's RAM load for the same reason as the LoRA patches below.

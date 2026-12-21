@@ -3860,6 +3860,7 @@
         "capabilitiesUnavailable": "Model capabilities are not available. Generation is blocked until they load; if this persists, retry from the Generate panel.",
         "componentNotInstalled": "$t(widgets.generate.switchSubjects.{{component}}) \"{{name}}\" is not installed. Choose another, or clear it.",
         "conceptNotInstalled": "Concept \"{{name}}\" is not installed. Remove it, or reinstall it.",
+        "flux1Diffusers": "Generate cannot run FLUX.1 models in Diffusers format. Install a checkpoint, GGUF, BnB NF4 or SDNQ version instead.",
         "fluxFillMode": "FLUX Fill only inpaints and outpaints: add an inpaint mask on the Canvas, or move the frame past the image edge.",
         "heightGrid": "Height must be a multiple of {{grid}}.",
         "heightRange": "Height must be between {{min}} and {{max}}.",
@@ -3868,6 +3869,8 @@
         "pidSteps": "PiD steps must be at least 1.",
         "pidUnsupported": "{{name}} does not support PiD. Turn PiD off to generate with it.",
         "providerMaxSize": "{{name}} supports at most {{width}}×{{height}}.",
+        "minimaxAspect": "MiniMax H3-Image requires an aspect ratio between 1:3 and 3:1.",
+        "minimaxArea": "MiniMax H3-Image requires an image area of at least 655,360 pixels.",
         "referenceImageLimit_one": "{{name}} supports at most {{count}} reference image. Turn off or remove the extra ones.",
         "referenceImageLimit_other": "{{name}} supports at most {{count}} reference images. Turn off or remove the extra ones.",
         "referenceImageNeedsImage": "{{reference}} needs an image.",
@@ -7029,6 +7032,8 @@
       "firstFrame": "First Frame",
       "firstFrameBlocked": "Clear the initial video to start from a frame instead.",
       "firstFrameHelp": "The video starts on this image.",
+      "frameWithReferencesHelp": "Used together with References; frames alone are not generated on this model. Not combined with an initial video.",
+      "lastFrameWithReferencesBlocked": "Clear the initial video to end on a frame beside the references.",
       "frameClearsConditioningClip": "Setting a frame removes the conditioning clip, whose picture supplies every frame. Use its soundtrack instead to keep both.",
       "fpsExtendLocked": "The extension inherits the source clip's frame rate.",
       "initialFrames": "Start & end images",
@@ -7764,7 +7769,7 @@
         "title": "Redesigned interface"
       },
       "models": {
-        "description": "New image models MOSS-Image, Qwen-Image-2.1, and FLUX.3 Klein; video models like Wan-2.2, MiniMax H3, and LTX-2.5; and larger Anima models.",
+        "description": "New image models MiniMax-H3-Image, MOSS-Image, Qwen-Image-2.1, and FLUX.3 Klein; video models like Wan-2.2, MiniMax H3, and LTX-2.5; and larger Anima models.",
         "title": "Expanded model support"
       },
       "projects": {
@@ -7791,6 +7796,7 @@
       "And much more!"
     ],
     "multiuserItems": [
+      "Email addresses are now optional for user accounts.",
       "Public boards are now Everyone can contribute: others can add media and remove only what they added."
     ],
     "readReleaseNotes": "Read release notes",
