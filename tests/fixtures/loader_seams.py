@@ -36,6 +36,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.safetensors_files import served_checkpoint
@@ -102,6 +103,20 @@ class SeamRun:
         return getattr(self.loader, self.seam.entry)(*args)
 
 
+def admission_cache(make_room: Callable[..., Any] | None = None) -> ModelCache:
+    """Exercise the real admission policy while recording cache requests instead of evicting weights."""
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=1,
+        shared_cpu_weights=None,
+    )
+    cache.make_room = make_room if make_room is not None else MagicMock(return_value=None)
+    return cache
+
+
 def prepare(
     seam: Seam,
     monkeypatch: pytest.MonkeyPatch,
@@ -143,7 +158,7 @@ def prepare(
         return model
 
     loader = object.__new__(seam.loader)
-    loader._ram_cache = MagicMock(make_room=make_room)
+    loader._ram_cache = admission_cache(make_room)
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     if seam.sets_torch_dtype:

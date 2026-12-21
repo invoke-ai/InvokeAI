@@ -1,14 +1,21 @@
 """Opening the database a config names: the SQLite file in `db_dir`, or the MySQL or MariaDB database of `db_url`."""
 
+import hashlib
+import os
 import re
 from logging import Logger
-from typing import Optional
+from typing import Any, Mapping, Optional
 
 from sqlalchemy import inspect
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.image_files.image_files_base import ImageFileStorageBase
-from invokeai.app.services.shared.database.database import Database, parse_database_url, redacted_url
+from invokeai.app.services.shared.database.database import (
+    Database,
+    is_credential_option,
+    parse_database_url,
+    redacted_url,
+)
 from invokeai.app.services.shared.sqlite_migrator.migration_loader import MigrationBuildContext, build_migrations
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator, NoImageFiles
 
@@ -31,6 +38,93 @@ def open_database(config: InvokeAIAppConfig, logger: Logger) -> Database:
         return Database.open_url(config.db_url, logger)
     db_path = None if config.use_memory_db else config.db_path
     return Database.open_sqlite(db_path, logger, verbose=config.log_sql, synchronous=config.db_synchronous)
+
+
+def database_environment_variable(config: InvokeAIAppConfig) -> Optional[str]:
+    """The environment variable that sets the database the config names, if one does: a process started without it
+    opens another database."""
+    variable = "INVOKEAI_DB_URL" if config.db_url else "INVOKEAI_DB_DIR"
+    return variable if any(name.upper() == variable and value for name, value in os.environ.items()) else None
+
+
+# URL option names that name the user are left out of a database identity, as are credential options.
+_USER_OPTIONS = ("user", "username")
+# URL options that make the MySQL driver read connection settings from a file the id cannot cover.
+_OPTION_FILE_OPTIONS = ("read_default_file", "read_default_group")
+
+
+def _effective_socket(query: Mapping[str, Any]) -> Optional[str]:
+    """The path the driver connects to for the URL's `unix_socket` option, or None when the option is not one path:
+    resolved against the working directory and through every link, as the kernel does when the driver connects. A
+    Linux abstract-namespace name (leading NUL) is not a file, and an option given several times cannot be connected
+    with; both are taken as given."""
+    value = query.get("unix_socket")
+    if not isinstance(value, str) or not value or value.startswith("\0"):
+        return None
+    return os.path.realpath(value)
+
+
+def pin_database_location(config: InvokeAIAppConfig) -> None:
+    """Fix where the config's database is as it resolves now, so a later open goes to the place `database_identity`
+    names even if a directory link or the working directory changes in between: a SQLite file's directory is pinned
+    in `db_dir`, and the URL's `unix_socket` is replaced by its effective path. The id is the same before and after.
+    Raises `ValueError`, without repeating the URL, for a URL that cannot be read."""
+    if config.db_url:
+        url = parse_database_url(config.db_url)
+        socket = _effective_socket(url.query)
+        if socket is not None:
+            config.db_url = url.update_query_dict({"unix_socket": socket}).render_as_string(hide_password=False)
+    elif not config.use_memory_db:
+        config.db_dir = config.db_path.parent
+
+
+def database_identity(config: InvokeAIAppConfig) -> str:
+    """A stable id of where the config's database is, so a tool that listed its accounts can refuse to act when the
+    config now points elsewhere: the SQLite file's path as the server opens it (directory links resolved, a link at the
+    file itself not followed), or the backend, host, port, database name and URL options of an external database, all
+    but its user (`user`, `username`) and its credential options (names containing `pass`), which can hold secrets.
+    A `unix_socket` option is identified by the path the driver connects to: resolved from the working directory and
+    through links, so one relative name in two directories is two ids.
+    The driver merges every option into the connection, and any of them may route it, so an unknown option is part
+    of the id. The id does not say what is at that place: a database replaced there keeps its id.
+    Another spelling of the same location may only cause a refusal. Raises `ValueError`, without repeating the URL,
+    for a URL that cannot be read. `unbindable_reason` names what the id cannot cover."""
+    if config.db_url:
+        url = parse_database_url(config.db_url)
+        database = url.database or ""
+        if any(character in database for character in ":@/"):
+            raise ValueError(
+                "The database URL cannot be read. Percent-encode the characters @ : / % # in its user name and "
+                "password, e.g. @ as %40."
+            )
+        query = dict(url.query)
+        if (socket := _effective_socket(query)) is not None:
+            query["unix_socket"] = socket
+        options = sorted(
+            (key, value if isinstance(value, str) else tuple(value))
+            for key, value in query.items()
+            if key.lower() not in _USER_OPTIONS and not is_credential_option(key)
+        )
+        identity = f"url:{url.get_backend_name()}|{(url.host or '').lower()}|{url.port}|{database}|{options!r}"
+    elif config.use_memory_db:
+        identity = "memory"
+    else:
+        identity = "sqlite:" + str(config.db_path)
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def unbindable_reason(config: InvokeAIAppConfig) -> Optional[str]:
+    """Why `database_identity` cannot vouch for the database this config opens, or None. A database file that is a
+    link: the id is the link's own path, so it cannot tell that the link now points at another database, and following
+    the link instead would split the journal files from the server's. A URL with an option file: the driver reads the
+    host, port, database or user from it, and the id does not cover those. Safe to show: no URL values."""
+    if config.db_url:
+        used = sorted(key for key in parse_database_url(config.db_url).query if key in _OPTION_FILE_OPTIONS)
+        if used:
+            return f"A database URL that uses an option file ({', '.join(used)})"
+    elif not config.use_memory_db and os.path.islink(config.db_path):
+        return "A database file that is a link"
+    return None
 
 
 def init_database(config: InvokeAIAppConfig, logger: Logger, image_files: ImageFileStorageBase) -> Database:

@@ -21,7 +21,7 @@ export const GallerySearchHelp = () => {
   const triggerIds = useTooltipTriggerIds();
 
   return (
-    <Popover.Root ids={triggerIds} positioning={HELP_POSITIONING}>
+    <Popover.Root ids={triggerIds} lazyMount positioning={HELP_POSITIONING} unmountOnExit>
       <Tooltip content={t('widgets.gallery.searchHelpTitle')} ids={triggerIds}>
         <Popover.Trigger asChild>
           <IconButton aria-label={t('widgets.gallery.searchHelpTitle')} color="fg.subtle" size="sm" variant="ghost">

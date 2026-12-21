@@ -1,7 +1,7 @@
 import { createInitialWorkbenchState } from '@workbench/workbenchState.testing';
 import { describe, expect, it } from 'vitest';
 
-import { migrateProjectDocument, serializeProjectDocumentV3 } from './projectDocument';
+import { migrateProjectDocument, serializeProjectDocumentV3, serializeProjectDocumentV3Json } from './projectDocument';
 import { joinProjectDocument, splitProjectDocument } from './projectHalves';
 import { deserializeProjectDocument } from './syncedPersistence';
 
@@ -166,5 +166,18 @@ describe('settings layering across the document split', () => {
     const again = migrated(document);
     expect(again.widgetInstances).toBe(document.widgetInstances);
     expect(again.settings).toBe(document.settings);
+  });
+});
+
+describe('document serialization', () => {
+  it('serializes a project once per identity, and an edited project afresh', () => {
+    const project = createInitialWorkbenchState().projects[0]!;
+    const first = serializeProjectDocumentV3Json(project);
+    const renamed = serializeProjectDocumentV3Json({ ...project, name: 'Renamed' });
+
+    expect(serializeProjectDocumentV3Json(project)).toBe(first);
+    expect(first.byteSize).toBe(new TextEncoder().encode(first.documentJson).byteLength);
+    expect(JSON.parse(renamed.documentJson)).toMatchObject({ name: 'Renamed' });
+    expect(JSON.parse(first.documentJson)).toMatchObject({ name: project.name });
   });
 });

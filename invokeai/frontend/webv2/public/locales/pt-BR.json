@@ -1,1 +1,277 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Voltar"
+    },
+    "groups": {
+      "models": "Modelos",
+      "settings": "Configurações",
+      "workflows": "Nódulos"
+    },
+    "providers": {
+      "models": "Modelos",
+      "workflows": "Nódulos"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "Teclas de atalho"
+      },
+      "values": {
+        "language": "Seletor de Idioma"
+      }
+    }
+  },
+  "common": {
+    "active": "Ativado",
+    "searchOptions": "Procurar",
+    "delete": "Excluir",
+    "managerQueue": {
+      "name": "Nome"
+    },
+    "name": "Nome",
+    "seed": "Seed",
+    "settings": "Configurações",
+    "loading": "Carregando"
+  },
+  "notifications": {
+    "kind": {
+      "info": "Informações"
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "Nome"
+    }
+  },
+  "fonts": {
+    "uploadFailed": "Envio Falhou"
+  },
+  "graphPreview": {
+    "cfgScale": "Escala CFG",
+    "model": "Modelo",
+    "seed": "Seed",
+    "steps": "Passos"
+  },
+  "hotkeys": {
+    "categories": {
+      "workflows": "Nódulos"
+    },
+    "title": "Teclas de atalho"
+  },
+  "hints": {
+    "cfgScale": {
+      "heading": "Escala CFG"
+    },
+    "denoisingStrength": {
+      "heading": "A força de remoção de ruído"
+    },
+    "height": {
+      "heading": "Altura"
+    },
+    "model": {
+      "heading": "Modelo"
+    },
+    "seed": {
+      "heading": "Seed"
+    },
+    "steps": {
+      "heading": "Passos"
+    },
+    "tileSize": {
+      "heading": "Tamanho do Ladrilho"
+    },
+    "upscaleScale": {
+      "heading": "Escala"
+    },
+    "width": {
+      "heading": "Largura"
+    }
+  },
+  "models": {
+    "allModels": "Todos os Modelos",
+    "convert": "Converter",
+    "convertToDiffusers": "Converter para Diffusers",
+    "defaultFields": {
+      "cfgScale": "Escala CFG",
+      "height": "Altura",
+      "steps": "Passos",
+      "width": "Largura"
+    },
+    "deleteModel": "Excluir modelo",
+    "description": "Descrição",
+    "modelManager": "Gerente de Modelo",
+    "modelUpdated": "Modelo Atualizado",
+    "externalModes": {
+      "img2img": "Imagem Para Imagem"
+    },
+    "scopeModels": "Modelos",
+    "sort": {
+      "name": "Nome",
+      "type": "Tipo"
+    },
+    "title": "Modelos",
+    "type": "Tipo"
+  },
+  "nodes": {
+    "recordListLoading": "Carregando",
+    "generatorLoading": "Carregando",
+    "generatorSeed": "Seed",
+    "sort": {
+      "name": "Nome"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Disconectado"
+    },
+    "help": {
+      "discord": "Discord"
+    },
+    "sections": {
+      "models": "Modelos"
+    }
+  },
+  "settings": {
+    "title": "Configurações",
+    "language": "Seletor de Idioma",
+    "tabs": {
+      "hotkeys": "Teclas de atalho"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "catalog": {
+      "language": {
+        "label": "Seletor de Idioma"
+      },
+      "options": {
+        "info": "Informações"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Configurações"
+      }
+    },
+    "generate": {
+      "activeStepsShort": "Passos",
+      "compositingOptions": {
+        "infillMethod": "Método de Preenchimento"
+      },
+      "denoisingStrength": "A força de remoção de ruído",
+      "dynamicPrompts": {
+        "wildcardName": "Nome"
+      },
+      "height": "Altura",
+      "ideogram4Steps": "Passos",
+      "dypePresetManual": "Manual",
+      "model": "Modelo",
+      "systemPrompts": {
+        "name": "Nome"
+      },
+      "promptTemplates": {
+        "name": "Nome"
+      },
+      "steps": "Passos",
+      "strength": "Força",
+      "upload": "Enviar",
+      "usePrompt": "Usar Prompt",
+      "width": "Largura"
+    },
+    "upscale": {
+      "cfgScale": "Escala CFG",
+      "scale": "Escala",
+      "seed": "Seed",
+      "steps": "Passos",
+      "tileSize": "Tamanho do Ladrilho"
+    },
+    "preview": {
+      "fields": {
+        "cfgScale": "Escala CFG",
+        "model": "Modelo",
+        "seed": "Seed",
+        "steps": "Passos"
+      },
+      "metadataLabels": {
+        "strength": "A força de remoção de ruído",
+        "image_size": "Tamanho da Imagem"
+      }
+    },
+    "queue": {
+      "cache": {
+        "loading": "Carregando",
+        "models": "Modelos"
+      }
+    },
+    "workflow": {
+      "description": "Descrição",
+      "type": "Tipo"
+    },
+    "layers": {
+      "control": {
+        "filterParams": {
+          "scale": "Escala",
+          "tile_size": "Tamanho do Ladrilho"
+        },
+        "model": "Modelo",
+        "rows": {
+          "type": "Tipo",
+          "steps": "Passos"
+        },
+        "source": {
+          "upload": "Enviar"
+        }
+      },
+      "selectObject": {
+        "model": "Modelo"
+      },
+      "regionalGuidance": {
+        "model": "Modelo"
+      },
+      "vector": {
+        "delete": "Excluir"
+      }
+    },
+    "gallery": {
+      "deleteConfirmLabel": "Excluir",
+      "imageSize": "Tamanho da Imagem",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "model": "Modelo",
+            "steps": "Passos"
+          },
+          "verbs": {
+            "prompts": "Usar Prompt",
+            "seed": "Usar Seed"
+          }
+        }
+      },
+      "picker": {
+        "upload": "Enviar"
+      },
+      "settings": "Configurações de Galeria"
+    },
+    "video": {
+      "mainModel": "Modelo",
+      "seed": "Seed",
+      "steps": "Passos"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "Ativado",
+    "delete": "Excluir",
+    "title": "Nódulos",
+    "sortName": "Nome"
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Excluir"
+    },
+    "list": {
+      "delete": "Excluir"
+    }
+  }
+}
