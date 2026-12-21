@@ -532,6 +532,11 @@ def test_report_of_a_failed_lookup_claims_neither_reuse_nor_a_test_run(monkeypat
     assert "lookup failed, no results reused: " in capsys.readouterr().out
 
 
+def test_report_of_an_empty_job_list_does_not_call_the_lookup_failed(monkeypatch, tmp_path):
+    assert lookup(monkeypatch, tmp_path, pr_world(), BRANCH, jobs="[]") == {}
+    assert (tmp_path / "summary.md").read_text() == "### Reusable test results\n\n- no job reuses earlier tests\n"
+
+
 GROUPED = json.dumps([[MYSQL, MARIADB]])
 
 

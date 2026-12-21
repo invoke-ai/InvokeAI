@@ -245,6 +245,7 @@ def append(variable: str, text: str) -> None:
 def main(get=http_get, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     decisions = {}
+    nothing = "no job reuses earlier tests"
     try:
         jobs = json.loads(os.environ["JOBS"])
         groups = [[entry] if isinstance(entry, str) else entry for entry in jobs] if isinstance(jobs, list) else None
@@ -257,7 +258,8 @@ def main(get=http_get, now: datetime | None = None) -> int:
         lookup = Lookup(get, os.environ["GITHUB_REPOSITORY"], os.environ["WORKFLOW"], names, now)
         decisions = decide(groups, lookup.trusted_executions(sha, os.environ.get("QUEUE_BRANCH", "")), now)
     except Exception as error:  # noqa: BLE001 - a failure must only prevent reuse
-        print(f"lookup failed, no results reused: {error!r}")
+        nothing = "lookup failed, no results reused"
+        print(f"{nothing}: {error!r}")
     lines = [
         f"{json.dumps(name)}: {reason if url else f'no result reused: {reason}'}"
         for name, (url, reason) in decisions.items()
@@ -265,7 +267,7 @@ def main(get=http_get, now: datetime | None = None) -> int:
     print("\n".join(lines) or "no job reuses earlier tests")
     reused = {name: url for name, (url, _) in decisions.items() if url}
     append("GITHUB_OUTPUT", f"verified={json.dumps(reused, sort_keys=True)}\n")
-    summary = "".join(f"- {line}\n" for line in lines) or "- lookup failed, no results reused\n"
+    summary = "".join(f"- {line}\n" for line in lines or [nothing])
     append("GITHUB_STEP_SUMMARY", f"### Reusable test results\n\n{summary}")
     return 0
 
