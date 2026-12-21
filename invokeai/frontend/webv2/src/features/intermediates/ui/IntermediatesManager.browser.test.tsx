@@ -54,7 +54,7 @@ const row = (projectId: string | null, name: string | null, safe: number): Inter
   reclaimableBytes: safe * 1_048_576,
   referencedBytes: 0,
   unknownSizeCount: 0,
-  userDisplayName: 'Alice',
+  userUsername: 'Alice',
   userEmail: 'alice@example.com',
   userId: 'alice',
   videos: { active: 0, recent: 0, referenced: 0, safe: 0 },
@@ -80,7 +80,7 @@ const summaryOf = (items: IntermediatesRow[]): IntermediatesSummary => ({
 });
 
 const documentOf = (userId: string) => ({
-  userDisplayName: userId === 'bob' ? 'Bob' : 'Alice',
+  userUsername: userId === 'bob' ? 'Bob' : 'Alice',
   userEmail: `${userId}@example.com`,
   userId,
 });

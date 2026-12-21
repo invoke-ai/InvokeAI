@@ -42,6 +42,7 @@ from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import
     KandinskyImageSRGGUFLoader,
 )
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from tests.fixtures.loader_seams import admission_cache
 
 TINY_CONFIG = {
     "in_visual_dim": 2,
@@ -206,10 +207,10 @@ def write_table_layout(
 
 
 def make_loader(path: Path) -> KandinskyImageSRGGUFLoader | KandinskyImageSRCheckpointLoader:
-    """The loader `path`'s format takes, built without a model cache or an app: its decisions run on the CPU."""
+    """The loader `path`'s format takes, without an app: its cache records admissions, its decisions run on the CPU."""
     loader = object.__new__(KandinskyImageSRGGUFLoader if path.suffix == ".gguf" else KandinskyImageSRCheckpointLoader)
     loader._logger = MagicMock()
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._torch_dtype = torch.bfloat16
     return loader

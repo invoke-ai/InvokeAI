@@ -3,8 +3,8 @@
 One rule, read by the data test (`tests/backend/working_memory/test_shipped_coefficients.py`), which holds the shipped
 data to it, and by `scripts/working_memory/build_shipped.py`, which refuses to write data that breaks it:
 
-- Lower bound. The model cache consumes an estimate as ``free >= estimate``, so the estimate must be at least the point.
-  Where only analytic terms decide it (a materialized score matrix), the cache's `device_working_mem_gb` floor counts.
+- Lower bound. The memory manager reserves the estimate, so the estimate must be at least the point.
+  Where only analytic terms decide it (a materialized score matrix), the `device_working_mem_gb` floor counts.
 - Upper bound, for points that hold one (`MeasuredPoint.holds_upper_bound`) of features that cap their line
   (`fit.Line.caps`; a VAE operation on a tile or an image below `fit.SMALLEST_APP_SIDE` does not): where a fitted term
   decides an in-fit point, the estimate is at most `MAX_OVER_RESERVATION` times the point, its listed
@@ -35,8 +35,8 @@ MAX_OVER_RESERVATION: Final = 1.3
 listed in `UPPER_BOUND_EXCEPTIONS` or carries a tighter `max_ratio`."""
 
 WORKING_MEMORY_FLOOR: Final = int(InvokeAIAppConfig.model_fields["device_working_mem_gb"].default * 2**30)
-"""What `ModelCache._working_mem_reserve` floors every reservation at. The field default, not a config instance an
-environment variable could move."""
+"""Default floor used by `MemoryManager._working_mem_reserve`. Use the field default so environment variables
+cannot change the bound."""
 
 UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
     {
@@ -191,6 +191,8 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-2048x2048-tile512-AMDRadeonRX9060XT-reserved_peak": 1.55,
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-4096x4096-tile512-AMDRadeonRX9060XT-reserved_peak": 1.40,
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-512x1536-tile1024-AMDRadeonRX9060XT-reserved_peak": 1.50,
+        # MiniMax-H3-Image's float32 encode, whose cuDNN workspace steps up between 5120 and 6272 px.
+        "vae.minimax_h3_image-cudnn,native-encode-fp32-5120x5120-NVIDIAGeForceRTX4090-reserved_peak": 1.36,
     }
 )
 """In-fit points, by `point_id`, whose envelope sits more than 1.3x above them, with the ratio they are held to: their
@@ -283,7 +285,10 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   allocator has not yet jumped: held at 1.55x and 1.40x, the untiled line's 1.24x headroom at 512 px on top; and a
   512x1536 frame in 1024 px tiles, 5.91 GiB, at 1.50x, whose 512x1024 tiles nobody measured untiled. With expandable
   segments the fp32 512 px tile grows with the frame, from 4.46 GiB at 2048 px to 5.33 GiB at 6144 px, which sets the
-  flat line: the 2048 px frame is held at 1.34x."""
+  flat line: the 2048 px frame is held at 1.34x.
+- MiniMax-H3-Image's encode is float32 whatever the VAE loads in, and with cuDNN's native allocator on the RTX 4090 it
+  does not grow evenly: 0.748 GiB at 4096 px, 0.717 at 5120 px, 1.076 at 6272 px. The line that covers the largest
+  encode holds the 5120 px one at 1.36x."""
 
 
 def point_id(point: MeasuredPoint, spec: "EstimatorSpec") -> str:

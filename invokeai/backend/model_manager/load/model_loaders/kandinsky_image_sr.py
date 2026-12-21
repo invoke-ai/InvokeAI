@@ -116,7 +116,9 @@ class KandinskyImageSRGGUFLoader(_KandinskyImageSRLoader):
             value = sd[key]
             if isinstance(value, GGMLTensor):
                 sd[key] = value.get_dequantized_tensor(torch.float32)
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         model.load_state_dict(sd, strict=True, assign=True)
         return model
 
@@ -162,7 +164,7 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             markers,
             torch.bfloat16,
             architecture=_ARCHITECTURE,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             skip_patterns=_model_declared_skip_patterns(model),
             extra_reserved_bytes=sum(tensor.nelement() * 4 for tensor in float32.values()),
         )
@@ -189,7 +191,9 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         def reserve(cache_bytes: int, /, *, host_bytes_needed: int) -> Any:
             # The tables are out of `sd` by now. They stay resident at float32, so the cache counts them, but they
             # are already read and take no new host room, as with the INT8 build's `extra_reserved_bytes`.
-            return self._ram_cache.make_room(cache_bytes + float32_bytes, host_bytes_needed=host_bytes_needed)
+            return self._ram_cache.memory_manager.admit_construction(
+                cache_bytes + float32_bytes, host_bytes_needed=host_bytes_needed
+            )
 
         reserve_for_load(
             reserve,

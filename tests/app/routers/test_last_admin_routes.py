@@ -67,10 +67,10 @@ def test_renaming_the_last_admin_still_succeeds(
     """The guard must not turn into a blanket lock on the last admin's record."""
     user_id = _admin_id(mock_invoker)
 
-    r = client.patch(f"/api/v1/auth/users/{user_id}", headers=_auth(admin_token), json={"display_name": "Renamed"})
+    r = client.patch(f"/api/v1/auth/users/{user_id}", headers=_auth(admin_token), json={"username": "Renamed"})
 
     assert r.status_code == status.HTTP_200_OK, r.text
-    assert r.json()["display_name"] == "Renamed"
+    assert r.json()["username"] == "Renamed"
 
 
 def test_demoting_an_admin_when_another_exists_succeeds(
@@ -79,7 +79,7 @@ def test_demoting_an_admin_when_another_exists_succeeds(
     from invokeai.app.services.users.users_common import UserCreateRequest
 
     second = mock_invoker.services.users.create(
-        UserCreateRequest(email="admin2@test.com", display_name="Second", password="TestPass123", is_admin=True)
+        UserCreateRequest(email="admin2@test.com", username="Second", password="TestPass123", is_admin=True)
     )
 
     r = client.patch(f"/api/v1/auth/users/{second.user_id}", headers=_auth(admin_token), json={"is_admin": False})
@@ -94,7 +94,7 @@ def test_updating_an_unknown_user_returns_404(
 ) -> None:
     """`get_user` and `delete_user` 404 for an unknown id; this endpoint documents the same
     contract but used to fall through to the service's "User ... not found" as a 400."""
-    r = client.patch("/api/v1/auth/users/does-not-exist", headers=_auth(admin_token), json={"display_name": "x"})
+    r = client.patch("/api/v1/auth/users/does-not-exist", headers=_auth(admin_token), json={"username": "x"})
 
     assert r.status_code == status.HTTP_404_NOT_FOUND, r.text
 

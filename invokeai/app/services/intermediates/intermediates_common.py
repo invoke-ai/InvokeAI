@@ -111,7 +111,7 @@ class IntermediatesKindCounts(BaseModel):
 
 
 class IntermediatesRow(IntermediatesScopeTarget):
-    user_display_name: Optional[str] = Field(default=None, description="The owner's display name, if known")
+    user_username: Optional[str] = Field(default=None, description="The owner's username, if known")
     user_email: Optional[str] = Field(default=None, description="The owner's email, if known")
     project_name: Optional[str] = Field(default=None, description="The project's name; null for unassigned rows")
     cover_image_name: Optional[str] = Field(
@@ -175,7 +175,7 @@ class IntermediatesAffectedDocument(BaseModel):
         )
     )
     user_id: str
-    user_display_name: Optional[str] = Field(default=None, description="The owner's display name, if known")
+    user_username: Optional[str] = Field(default=None, description="The owner's username, if known")
     user_email: Optional[str] = Field(default=None, description="The owner's email, if known")
     owner_id: str = Field(description="The project or workflow id, or the client state key")
     name: Optional[str] = Field(default=None, description="The document's name, if it still exists")

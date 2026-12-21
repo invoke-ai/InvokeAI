@@ -1,5 +1,11 @@
 import type { GalleryItem, GalleryItemRef } from '@features/gallery/contracts';
-import type { GalleryItemContextMenuRequest, GalleryProjectRef, GalleryUiAdapter } from '@features/gallery/react';
+import type {
+  GalleryItemActionsOptions,
+  GalleryItemContextMenuRequest,
+  GalleryProjectRef,
+  GalleryUiAdapter,
+} from '@features/gallery/react';
+import type { Project } from '@workbench/projectContracts';
 import type { ProjectLibrarySnapshot } from '@workbench/projects/library';
 import type { ReactNode } from 'react';
 
@@ -28,6 +34,7 @@ import { revealPlacedWidget } from '@workbench/widgetPlacementCommands';
 import { useLivePreviewFollow } from '@workbench/widgets/preview/livePreviewFollow';
 import { getProjectWidgetInstance, resolveWidgetValues } from '@workbench/widgetState';
 import {
+  useActiveProjectSelector,
   useWorkbenchCommands,
   useWorkbenchInternalStore,
   useWorkbenchPersistenceService,
@@ -37,7 +44,7 @@ import {
 import { lazy, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { createGalleryItemMenu, GalleryItemMenuSlot } from './galleryItemMenu';
+import { createGalleryItemMenu, type GalleryItemMenu, GalleryItemMenuSlot } from './galleryItemMenu';
 
 const EMPTY_WIDGET_VALUES: Record<string, unknown> = Object.freeze({});
 
@@ -65,6 +72,24 @@ const getItemLabel = (item: GalleryItemRef): Promise<string | null> =>
 const GalleryItemActionsAdapter = lazy(() =>
   import('./GalleryImageActionsBridge').then((module) => ({ default: module.GalleryItemActionsAdapter }))
 );
+const selectGenerateValues = (project: Project): Record<string, unknown> =>
+  getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES;
+
+// Generate values reach only the item actions that recall into them, so a Generate edit does not re-render the Gallery.
+const GalleryItemActionsProvider = (
+  props: Omit<GalleryItemActionsOptions, 'generateValues'> & { children: ReactNode }
+) => {
+  const generateValues = useActiveProjectSelector(selectGenerateValues, Object.is);
+
+  return <GalleryItemActionsAdapter {...props} generateValues={generateValues} />;
+};
+
+const GalleryItemMenuWithGenerateValues = ({ menu, projectId }: { menu: GalleryItemMenu; projectId: string }) => {
+  const generateValues = useActiveProjectSelector(selectGenerateValues, Object.is);
+
+  return <GalleryItemMenuSlot generateValues={generateValues} menu={menu} projectId={projectId} />;
+};
+
 const GalleryImageContextMenu = lazy(() =>
   import('./GalleryImageActionsBridge').then((module) => ({ default: module.GalleryImageContextMenu }))
 );
@@ -72,12 +97,11 @@ const loadGalleryItemMenu = (ref: GalleryItemRef, item: GalleryItem | undefined,
   import('./GalleryImageActionsBridge').then((module) => module.loadGalleryItemMenu(ref, item, signal));
 
 export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) => {
-  const { projectId, projectName, galleryValues, generateValues } = useWorkbenchSelector(
+  const { projectId, projectName, galleryValues } = useWorkbenchSelector(
     ({ activeProject: project, scopedDefaults }) => ({
       projectId: project.id,
       projectName: project.name,
       galleryValues: getGalleryValues(project, scopedDefaults),
-      generateValues: getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES,
     })
   );
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
@@ -158,7 +182,6 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
         },
       },
       galleryValues,
-      generateValues,
       // Loaded on first use, beside the item actions it shares with the item deletion dialog.
       getBoardMediaUsage: (boardId, signal) =>
         import('@workbench/image-actions/mediaUsageReport').then(({ resolveMediaUsage }) =>
@@ -199,7 +222,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
 
         return project ? getGalleryValues(project, queries.getSnapshot().scopedDefaults) : null;
       },
-      ItemActionsProvider: GalleryItemActionsAdapter,
+      ItemActionsProvider: GalleryItemActionsProvider,
       ImageContextMenu: GalleryImageContextMenu,
       liveFollowEnabled: livePreview.followsLive,
       progressSessions: livePreview.gallerySessions,
@@ -261,7 +284,6 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       focusRegion,
       gallery,
       galleryValues,
-      generateValues,
       livePreview,
       notifications,
       notify,
@@ -281,7 +303,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
   return (
     <GalleryUiProvider adapter={adapter}>
       {children}
-      <GalleryItemMenuSlot generateValues={generateValues} menu={itemMenu} projectId={projectId} />
+      <GalleryItemMenuWithGenerateValues menu={itemMenu} projectId={projectId} />
     </GalleryUiProvider>
   );
 };

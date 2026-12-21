@@ -116,6 +116,78 @@ describe('queue realtime runtime', () => {
     runtime.dispose();
   });
 
+  it('writes one progress update per frame and flushes it before a status change', () => {
+    const frames: Array<() => void> = [];
+    const runtime = createQueueRealtimeRuntime({
+      applyStatusChange,
+      backend,
+      invalidate,
+      progress,
+      refreshModelCache,
+      scheduleProgressFrame: (flush) => {
+        frames.push(flush);
+        return () => frames.splice(frames.indexOf(flush), 1);
+      },
+    });
+    const step = (percentage: number, dataURL?: string): void =>
+      handlers.get('invocation_progress')?.({
+        image: dataURL ? { dataURL, height: 32, width: 64 } : undefined,
+        item_id: 42,
+        message: 'Denoising',
+        percentage,
+      } as never);
+
+    runtime.start();
+    step(0.1, 'data:image/png;base64,first');
+    step(0.2);
+    expect(progress.set).not.toHaveBeenCalled();
+
+    frames.shift()?.();
+    expect(progress.set).toHaveBeenCalledOnce();
+    expect(progress.set).toHaveBeenCalledWith(42, {
+      image: { dataUrl: 'data:image/png;base64,first', height: 32, width: 64 },
+      message: 'Denoising',
+      percentage: 0.2,
+    });
+
+    progress.set.mockClear();
+    step(0.3);
+    handlers.get('queue_item_status_changed')?.({ item_id: 42, status: 'failed' } as never);
+    expect(progress.set).toHaveBeenCalledOnce();
+    expect(progress.set.mock.invocationCallOrder[0]).toBeLessThan(progress.clear.mock.invocationCallOrder[0] ?? 0);
+    expect(frames).toHaveLength(0);
+    runtime.dispose();
+  });
+
+  it('keeps flushing progress while the document is hidden and animation frames are paused', () => {
+    const requestFrame = vi.fn(() => 1);
+    const documentState = { hidden: false };
+    vi.stubGlobal('requestAnimationFrame', requestFrame);
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.stubGlobal('document', documentState);
+    const runtime = createQueueRealtimeRuntime({ applyStatusChange, backend, invalidate, progress, refreshModelCache });
+    const step = (percentage: number): void =>
+      handlers.get('invocation_progress')?.({ item_id: 42, message: 'Denoising', percentage } as never);
+
+    try {
+      runtime.start();
+      // A frame requested just before the tab hides never runs.
+      step(0.1);
+      expect(requestFrame).toHaveBeenCalledOnce();
+      documentState.hidden = true;
+      vi.advanceTimersByTime(100);
+      expect(progress.set).toHaveBeenLastCalledWith(42, expect.objectContaining({ percentage: 0.1 }));
+
+      step(0.2);
+      vi.advanceTimersByTime(100);
+      expect(progress.set).toHaveBeenLastCalledWith(42, expect.objectContaining({ percentage: 0.2 }));
+      expect(requestFrame).toHaveBeenCalledOnce();
+    } finally {
+      runtime.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps completed previews until result hydration and clears failed previews immediately', () => {
     const runtime = createQueueRealtimeRuntime({ applyStatusChange, backend, invalidate, progress, refreshModelCache });
 

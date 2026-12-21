@@ -215,6 +215,28 @@ export const subscribeGalleryRevealRequests = (listener: () => void): (() => voi
   };
 };
 
+let selectionIntent = 0;
+
+const selectionIntentListeners = new Set<() => void>();
+
+/** The user's own selection in a Gallery widget; it re-selects even the item already selected. */
+export const noteGallerySelectionIntent = (): void => {
+  selectionIntent += 1;
+  for (const listener of selectionIntentListeners) {
+    listener();
+  }
+};
+
+export const getGallerySelectionIntent = (): number => selectionIntent;
+
+export const subscribeGallerySelectionIntents = (listener: () => void): (() => void) => {
+  selectionIntentListeners.add(listener);
+
+  return () => {
+    selectionIntentListeners.delete(listener);
+  };
+};
+
 export interface GalleryLocatorRequest {
   signal: AbortSignal;
   release: () => void;

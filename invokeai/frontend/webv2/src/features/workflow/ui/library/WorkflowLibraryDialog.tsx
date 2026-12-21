@@ -1,3 +1,4 @@
+import type { ProjectWorkflowEntry } from '@features/workflow/contracts';
 import type {
   WorkflowLibraryBrowseFilter,
   WorkflowLibraryBrowseSnapshot,
@@ -251,6 +252,7 @@ const WorkflowLibraryOpeningSession = ({
   return null;
 };
 
+const NO_PROJECT_WORKFLOWS: readonly ProjectWorkflowEntry[] = [];
 const SINGLE_USER_PLACES: readonly WorkflowLibraryPlace[] = ['recent', 'user', 'default'];
 const MULTIUSER_PLACES: readonly WorkflowLibraryPlace[] = ['recent', 'user', 'default', 'shared'];
 
@@ -271,7 +273,8 @@ export const WorkflowLibraryDialog = ({
   const authSession = useAuthSession();
   const projectContext = useOptionalGalleryHostProjectContext();
   const projectId = useWorkflowProjectSelector((project) => project.id);
-  const projectWorkflows = useWorkflowProjectSelector((project) => project.workflows);
+  // Closed, the library reads no project workflows, so editing the graph never renders it.
+  const projectWorkflows = useWorkflowProjectSelector((project) => (isOpen ? project.workflows : NO_PROJECT_WORKFLOWS));
   const templatesSnapshot = useInvocationTemplatesSnapshot();
   const { createWorkflow } = useProjectGraphCommands();
   const { setLibraryPreferences } = useWorkflowUi();
@@ -318,7 +321,7 @@ export const WorkflowLibraryDialog = ({
 
   const projectEntries = useMemo(
     () =>
-      isProjectTab
+      isOpen && isProjectTab
         ? queryProjectWorkflowEntries(
             toProjectWorkflowLibraryEntries(
               projectWorkflows,
@@ -327,7 +330,7 @@ export const WorkflowLibraryDialog = ({
             { order: projectOrder, search: query.search, tags: query.tags }
           )
         : EMPTY_PROJECT_ENTRIES,
-    [isProjectTab, projectOrder, projectWorkflows, query, templatesSnapshot]
+    [isOpen, isProjectTab, projectOrder, projectWorkflows, query, templatesSnapshot]
   );
   const projectTagCounts = useMemo(() => countProjectWorkflowTags(projectWorkflows), [projectWorkflows]);
 
