@@ -10,6 +10,7 @@ import { createTimelineStore, type TimelineStore } from '@features/sequence/core
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
 import { toaster } from '@platform/ui/toaster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { applyThemeToRoot } from '@theme/applyTheme';
 import { system } from '@theme/system';
 import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
@@ -228,6 +229,8 @@ afterEach(async () => {
   host?.remove();
   host = null;
   root = null;
+  delete document.documentElement.dataset.theme;
+  document.documentElement.classList.remove('dark', 'light');
   vi.restoreAllMocks();
 });
 
@@ -834,6 +837,13 @@ describe('timeline', () => {
     expect(height(0.5)).toBe(full);
     expect(height(2)).toBe(full);
 
+    // green.fg: Chakra green.700 on light themes, green.300 on dark ones.
+    const colour = () => Array.from(waveform()!.getContext('2d')!.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    await act(() => applyThemeToRoot('light'));
+    expect(colour()).toEqual([0x11, 0x69, 0x32]);
+    await act(() => applyThemeToRoot('classic'));
+    expect(colour()).toEqual([0x86, 0xef, 0xac]);
+
     const fadeIn = {
       ...doc(),
       clips: doc().clips.map((clip) => (clip.id === sound!.id ? { ...clip, fadeIn: SECOND } : clip)),
@@ -847,7 +857,7 @@ describe('timeline', () => {
   });
 
   it('draws only the scrolled-to part of a long audio clip, where the clip shows it', async () => {
-    // A minute of silence with one loud second, 30-31 s in: 1200-1240 px at 40 px/s.
+    // A minute of silence with one loud second, 30-31 s into the clip: 1200-1240 px from its left edge at 40 px/s.
     const table = { peaks: new Uint8Array(6000), peaksPerSecond: 100 };
     table.peaks.fill(255, 3000, 3100);
     peaks.fetch = () => Promise.resolve(table);
@@ -855,7 +865,7 @@ describe('timeline', () => {
     const placed = placeVideo(
       start,
       { ...FOX, audio: 'linked', durationSeconds: 60 },
-      { start: 0, trackId: start.tracks[0]!.id }
+      { start: 10 * SECOND, trackId: start.tracks[0]!.id }
     );
     if (!placed.ok) {
       throw new Error(JSON.stringify(placed.error));
@@ -864,8 +874,9 @@ describe('timeline', () => {
     store.rememberMedia('fox.mp4', 60 * SECOND);
     await render();
     const scroller = host!.querySelector<HTMLElement>('[data-timeline-scroller]')!;
+    // The clip starts 400 px in, so its loud second sits 1600-1640 px into the timeline, just inside the left edge.
     await act(() => {
-      scroller.scrollLeft = 1000;
+      scroller.scrollLeft = 1590;
       scroller.dispatchEvent(new Event('scroll'));
     });
     const clip = host!.querySelector(`[data-clip-id="${clipsOf('audio')[0]!.id}"]`)!;
@@ -877,15 +888,16 @@ describe('timeline', () => {
     const canvasLeft = canvas.getBoundingClientRect().left - clip.getBoundingClientRect().left;
     expect(canvasLeft).toBeGreaterThan(0);
     expect(canvas.getBoundingClientRect().width).toBeLessThan(2400);
-    /** Whether anything is painted `px` from the clip's left edge. */
-    const painted = (px: number) => {
+    /** Whether the row `y` of the canvas is painted `px` from the clip's left edge. */
+    const painted = (px: number, y = 0) => {
       const x = Math.floor((px - canvasLeft) * window.devicePixelRatio);
-      const { data } = canvas.getContext('2d')!.getImageData(x, 0, 1, canvas.height);
-      return data.some((value, index) => index % 4 === 3 && value > 0);
+      return canvas.getContext('2d')!.getImageData(x, y, 1, 1).data[3]! > 0;
     };
     expect(painted(1220)).toBe(true);
     expect(painted(1180)).toBe(false);
     expect(painted(1260)).toBe(false);
+    // Silence still draws the centre line.
+    expect(painted(1180, Math.floor(canvas.height / 2))).toBe(true);
   });
 
   it('gives one clip its own frames and hides its name from the clip menu', async () => {

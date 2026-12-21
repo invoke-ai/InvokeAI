@@ -972,7 +972,7 @@ def get_video_audio_peaks(
     except (VideoRecordNotFoundException, VideoFileNotFoundException, ValueError):
         raise HTTPException(status_code=404)
     except AudioPeaksBusyError:
-        raise HTTPException(status_code=503, detail="Busy reading other videos' sound; try again")
+        raise HTTPException(status_code=503, detail="Busy reading sound; try again")
     except Exception as error:
         ApiDependencies.invoker.services.logger.error(f"Could not read the sound of video {video_name}: {error}")
         raise HTTPException(status_code=500, detail="Could not read the video's sound")
