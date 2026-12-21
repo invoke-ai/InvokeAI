@@ -159,12 +159,12 @@
         "cssRawBytes": 0,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 555399,
+        "largestAssetRawBytes": 562055,
         "otherRawBytes": 0,
         "requestCount": 7,
-        "scriptRawBytes": 1075758,
+        "scriptRawBytes": 1087823,
         "scriptRequestCount": 7,
-        "totalRawBytes": 1075758
+        "totalRawBytes": 1087823
       },
       "domContentLoadedMedianMs": 66.09999999403954,
       "id": "editor-canvas",
@@ -197,12 +197,12 @@
         "cssRawBytes": 0,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 555399,
+        "largestAssetRawBytes": 562055,
         "otherRawBytes": 0,
         "requestCount": 7,
-        "scriptRawBytes": 1075758,
+        "scriptRawBytes": 1087823,
         "scriptRequestCount": 7,
-        "totalRawBytes": 1075758
+        "totalRawBytes": 1087823
       },
       "domContentLoadedMedianMs": 67.09999999403954,
       "id": "editor-canvas",
