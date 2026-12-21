@@ -38,7 +38,7 @@ export interface CanvasEngineOptions extends Omit<
   getMainModelBase?: () => string | null;
   /** The account's Select Object auto-update preference; the widget layer injects the settings read. */
   readSelectObjectAutoUpdate?: () => boolean;
-  /** Where the account keeps brush, eraser, shape and text options; the engine starts from them and saves changes. */
+  /** Where the account keeps brush, eraser, color picker, shape and text options; the engine starts from them. */
   toolMemory?: CanvasToolMemoryPort;
   selectObjectDeps?: {
     uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ height: number; imageName: string; width: number }>;

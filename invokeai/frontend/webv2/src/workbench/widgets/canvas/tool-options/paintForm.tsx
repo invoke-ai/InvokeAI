@@ -59,6 +59,7 @@ const PaintStrokeSettings = ({ engine }: ToolFormProps) => {
   const setSize = useCallback((size: number) => set({ size }), [set]);
   const setOpacity = useCallback((opacity: number) => set({ opacity }), [set]);
   const setHardness = useCallback((hardness: number) => set({ hardness }), [set]);
+  const setSmoothing = useCallback((smoothing: number) => set({ smoothing }), [set]);
   return (
     <>
       <PaintSizeControl
@@ -78,6 +79,12 @@ const PaintStrokeSettings = ({ engine }: ToolFormProps) => {
         label={t('widgets.canvas.toolOptions.hardness')}
         setValue={setHardness}
         value={options.hardness}
+      />
+      <PaintPercentControl
+        defaultValue={defaults.smoothing}
+        label={t('widgets.canvas.toolOptions.smoothing')}
+        setValue={setSmoothing}
+        value={options.smoothing}
       />
     </>
   );

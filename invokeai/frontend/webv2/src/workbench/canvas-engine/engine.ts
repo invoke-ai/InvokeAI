@@ -378,6 +378,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     checkerboard: stores.checkerboard,
     checkerColors: stores.checkerColors,
     clipToBbox: stores.clipToBbox,
+    colorPickerOptions: stores.colorPickerOptions,
     colorPair: stores.colorPair,
     controlLayerView: stores.controlLayerView,
     documentEditingLocked: stores.documentEditingLocked,
@@ -1599,9 +1600,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       }
       const point = viewport.screenToDocument(screenPoint);
       colorLoupeSampler ??= createColorSampler(backend);
-      const size = colorLoupePixels(viewport.getZoom());
-      const area = colorLoupeSampler.sampleArea(doc, layerCache, point, size, colorSampleProviders);
-      return area ? { checker: getCheckerboardTile(), color: area.center, pixels: area.pixels, point } : null;
+      const { sampleSize } = stores.colorPickerOptions.get();
+      const size = colorLoupePixels(viewport.getZoom(), sampleSize);
+      const area = colorLoupeSampler.sampleArea(doc, layerCache, point, size, colorSampleProviders, sampleSize);
+      return area
+        ? { checker: getCheckerboardTile(), color: area.color, pixels: area.pixels, point, sampleSize }
+        : null;
     },
     getOverlayCursor: () => overlayCursor,
     getStagedRegions: () => renderController.previews.getStagedRegions(),
@@ -2024,7 +2028,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     getToolContext: () => toolContext,
     handleEscape: handleEscapePriority,
     hasFocus: () => typeof document === 'undefined' || document.hasFocus(),
-    hasTool: (id) => tools.has(id),
+    getTool: (id) => tools.get(id),
     isReplaying: () => history.isReplaying(),
     maybeCommitModalSession: () => commitOpenTextSession(),
     onGestureChange,
@@ -3013,6 +3017,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     ...interactionController.tools,
     setTool,
     canTargetLayerFromContextMenu,
+    claimContextMenu: () => pipeline.claimContextMenu(),
     handleEscapePriority,
     onEditRefused,
     onStrokeCommitted,

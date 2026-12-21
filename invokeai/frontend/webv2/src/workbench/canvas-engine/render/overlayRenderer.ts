@@ -61,18 +61,19 @@ const COLOR_LOUPE_RING = '#d4d4d4';
 const COLOR_LOUPE_LABEL_FONT = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
 const COLOR_LOUPE_LABEL_FILL = 'rgba(0, 0, 0, 0.72)';
 
-/** Odd, so the sampled pixel sits at the center, and at least three. */
-export const colorLoupePixels = (zoom: number): number => {
+/** Odd, so the sampled pixel sits at the center, with at least a one-pixel ring around the averaged square. */
+export const colorLoupePixels = (zoom: number, sampleSize = 1): number => {
   const cell = Math.max(COLOR_LOUPE_MIN_CELL_PX, zoom * 2);
   const count = Math.floor(COLOR_LOUPE_DIAMETER_PX / cell);
-  return Math.max(3, count % 2 === 0 ? count - 1 : count);
+  return Math.max(sampleSize + 2, count % 2 === 0 ? count - 1 : count);
 };
 
 export interface ColorLoupeOverlay {
   point: Vec2;
   pixels: RasterSurface;
-  /** Null over empty canvas. */
+  /** The pick, averaged over `sampleSize`; null over empty canvas. */
   color: RgbaSample | null;
+  sampleSize: number;
   checker: RasterSurface;
 }
 
@@ -224,7 +225,7 @@ const strokeOutlined = (ctx: Ctx, light: string, lightWidth: number): void => {
   ctx.stroke();
 };
 
-/** The picker hides the system cursor, so the center pixel is boxed as the target. */
+/** The picker hides the system cursor, so the averaged center square is boxed as the target. */
 const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   const loupe = state.colorLoupe;
   if (!loupe) {
@@ -252,7 +253,8 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   ctx.save();
   ctx.setLineDash([]);
   ctx.beginPath();
-  ctx.rect(center.x - cell / 2, center.y - cell / 2, cell, cell);
+  const box = cell * loupe.sampleSize;
+  ctx.rect(center.x - box / 2, center.y - box / 2, box, box);
   strokeOutlined(ctx, CURSOR_LIGHT, 1);
   ctx.beginPath();
   ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
@@ -265,7 +267,7 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
     ctx.textBaseline = 'middle';
     const width = ctx.measureText(label).width + 12;
     const height = 18;
-    const labelY = center.y + cell / 2 + 12 + height / 2;
+    const labelY = center.y + box / 2 + 12 + height / 2;
     const end = height / 2;
     ctx.beginPath();
     ctx.arc(center.x - width / 2 + end, labelY, end, Math.PI / 2, (Math.PI * 3) / 2);

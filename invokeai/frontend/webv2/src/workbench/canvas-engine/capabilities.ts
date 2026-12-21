@@ -38,6 +38,7 @@ import type {
   BboxToolOptions,
   BrushOptions,
   CheckerColors,
+  ColorPickerOptions,
   EraserOptions,
   GradientToolOptions,
   LassoToolOptions,
@@ -185,6 +186,7 @@ export interface CanvasInteractionState {
   checkerboard: boolean;
   checkerColors: CheckerColors;
   clipToBbox: boolean;
+  colorPickerOptions: ColorPickerOptions;
   /** The engine reads it at gesture start, never writes it. */
   colorPair: ActiveColorPairState;
   /** Null shows every map. */
@@ -233,6 +235,7 @@ export type CanvasWritableInteractionKey = Extract<
   | 'checkerColors'
   | 'clipToBbox'
   | 'colorPair'
+  | 'colorPickerOptions'
   | 'eraserOptions'
   | 'gradientOptions'
   | 'invertBrushSizeScroll'
@@ -661,6 +664,8 @@ export interface CanvasDiagnosticsSnapshot {
 export interface CanvasEngineToolCapability extends CanvasToolCapability {
   /** The menu targets the selected layer, never the one under the pointer; this only reports gesture suppression. */
   canTargetLayerFromContextMenu(): boolean;
+  /** True once for the context-menu event of an Alt+right-drag brush adjustment, which opens no menu. */
+  claimContextMenu(): boolean;
   handleEscapePriority(options: { gestureWasActive: boolean }): void;
   onStrokeCommitted(listener: (event: StrokeCommittedEvent) => void): () => void;
   onEditRefused(listener: (refusal: CanvasEditRefusal) => void): () => void;
@@ -828,6 +833,8 @@ export type {
   BboxToolOptions,
   BrushOptions,
   CheckerColors,
+  ColorPickerOptions,
+  ColorSampleSize,
   ControlLayerView,
   EraserOptions,
   GradientStop,
@@ -847,7 +854,9 @@ export type {
   TransformSession,
 } from './engineStores';
 export {
+  COLOR_SAMPLE_SIZES,
   DEFAULT_BRUSH_OPTIONS,
+  DEFAULT_COLOR_PICKER_OPTIONS,
   DEFAULT_ERASER_OPTIONS,
   DEFAULT_GRADIENT_OPTIONS,
   DEFAULT_SHAPE_OPTIONS,

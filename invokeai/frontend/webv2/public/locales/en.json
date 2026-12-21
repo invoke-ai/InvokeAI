@@ -4631,6 +4631,8 @@
         "zoomTo200": "Zoom to 200%",
         "zoomTo400": "Zoom to 400%",
         "zoomTo800": "Zoom to 800%",
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
         "selectColorPickerTool": "Select color picker",
         "resizeFrame": "Resize frame"
       },
@@ -4865,6 +4867,7 @@
         "brushColor": "Brush color",
         "brushSize": "Brush size",
         "hardness": "Hardness",
+        "smoothing": "Smoothing",
         "strokePreview": "Stroke preview",
         "deselect": "Deselect",
         "eraseSelection": "Erase",
@@ -4897,6 +4900,10 @@
         "relativePercent": "Percent of the current value",
         "relativeMultiply": "Multiplies the current value",
         "relativeDivide": "Divides the current value",
+        "sampleSize": "Sample size",
+        "sampleSizePoint": "Point",
+        "sampleSize3": "3×3",
+        "sampleSize5": "5×5",
         "selectAll": "Select all",
         "selectionActions": "Actions",
         "selectionAdd": "Add",
@@ -7744,7 +7751,8 @@
         "scroll": "Scroll",
         "point": "Click point",
         "handleDrag": "Drag handle",
-        "middleOrRightDrag": "Middle or right drag"
+        "middleOrRightDrag": "Middle or right drag",
+        "rightDrag": "Right drag"
       },
       "actions": {
         "pan": "Pan",
@@ -7786,6 +7794,7 @@
         "invoke": "Invoke",
         "cancelGeneration": "Cancel generation",
         "straightLine": "Straight line from the last stroke",
+        "adjustBrush": "Size (drag left or right) and hardness (drag up or down)",
         "moveFrame": "Move frame",
         "resizeFrame": "Resize frame",
         "constrainFrame": "Keep proportions / straight move",

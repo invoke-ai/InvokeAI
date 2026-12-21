@@ -25,7 +25,8 @@ const sampleAt = (ctx: ToolContext, sampler: ColorSampler, input: PointerInput):
   if (!doc) {
     return null;
   }
-  const sample = sampler.sample(doc, ctx.layers, input.documentPoint, ctx.sampleProviders);
+  const { sampleSize } = ctx.stores.colorPickerOptions.get();
+  const sample = sampler.sample(doc, ctx.layers, input.documentPoint, ctx.sampleProviders, sampleSize);
   return sample ? rgbaToHex(sample.r, sample.g, sample.b) : null;
 };
 
@@ -62,7 +63,7 @@ export const createColorPickerTool = (): Tool => {
     }
   };
   return {
-    // The loupe's boxed center pixel is the target; a system cursor would cover it.
+    // The loupe's boxed center square is the target; a system cursor would cover it.
     cursor: () => 'none',
     id: 'colorPicker',
     // A pointer already over the canvas (an Alt hold, a pick request) gets the loupe without moving.

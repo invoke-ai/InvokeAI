@@ -37,7 +37,7 @@ const createAttachedInput = () => {
     getInputElement: () => overlay,
     getKeyboardRoot: () => surface,
     getToolContext: () => ctx,
-    hasTool: () => false,
+    getTool: () => undefined,
     isReplaying: () => false,
     setTool: () => undefined,
     updateCursor: () => undefined,

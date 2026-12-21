@@ -351,7 +351,9 @@ const normalizeAspectRatioPresetRecords = (values: unknown): StoredAspectRatioPr
   return kept.length === values.length ? (values as StoredAspectRatioPreset[]) : kept;
 };
 
-const CANVAS_TOOL_MEMORY_KEYS = ['brush', 'eraser', 'shape', 'text'] as const;
+/** The tools `canvasToolMemory` keeps, so the synced record stays bounded; Canvas types its memory from this list. */
+const CANVAS_TOOL_MEMORY_KEYS = ['brush', 'colorPicker', 'eraser', 'shape', 'text'] as const;
+export type CanvasToolMemoryKey = (typeof CANVAS_TOOL_MEMORY_KEYS)[number];
 
 /** Known tools only, so the synced blob cannot grow; a valid record keeps its identity. */
 const normalizeCanvasToolMemoryRecord = (value: unknown): Readonly<Record<string, unknown>> => {

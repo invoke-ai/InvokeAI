@@ -3001,6 +3001,7 @@
       "source:src/workbench/widgets/canvas/tool-options/SelectionOptionsRow.tsx",
       "source:src/workbench/widgets/canvas/tool-options/ShapeOptions.tsx",
       "source:src/workbench/widgets/canvas/tool-options/SplineOptions.tsx",
+      "source:src/workbench/widgets/canvas/tool-options/colorPickerForm.tsx",
       "source:src/workbench/widgets/canvas/tool-options/geometryForm.tsx",
       "source:src/workbench/widgets/canvas/tool-options/gradientStops.ts",
       "source:src/workbench/widgets/canvas/tool-options/layerTransformFields.tsx",
