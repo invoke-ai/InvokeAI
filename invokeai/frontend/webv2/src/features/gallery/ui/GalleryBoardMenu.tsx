@@ -12,6 +12,7 @@ import { formatGalleryMediaCounts } from '@features/gallery/core/mediaCounts';
 import { galleryBoardMediaUsageQueryOptions } from '@features/gallery/data/queries';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { Button } from '@platform/ui/Button';
+import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Dialog } from '@platform/ui/Dialog';
 import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
@@ -57,6 +58,7 @@ export const GalleryBoardMenu = ({
   const { actions, boardSharing = false, gallery } = useGalleryWidget();
   const [renameTarget, setRenameTarget] = useState<GalleryBoard | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GalleryBoard | null>(null);
+  const [downloadTarget, setDownloadTarget] = useState<GalleryBoard | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const accessHeaderId = useId();
   const board = target?.board ?? null;
@@ -72,6 +74,9 @@ export const GalleryBoardMenu = ({
   }
   if (deleteTarget !== null && !isStillAllowed(deleteTarget, 'delete')) {
     setDeleteTarget(null);
+  }
+  if (downloadTarget !== null && !isStillAllowed(downloadTarget, 'read')) {
+    setDownloadTarget(null);
   }
   const x = target?.x;
   const y = target?.y;
@@ -139,6 +144,26 @@ export const GalleryBoardMenu = ({
     [actions, deleteTarget]
   );
 
+  const requestDownload = useCallback(
+    (requested: GalleryBoard) => {
+      if (getArchivedImageCount(requested) >= BOARD_DOWNLOAD_CONFIRMATION_MIN_ITEMS) {
+        setDownloadTarget(requested);
+      } else {
+        void actions.downloadBoard(requested.id);
+      }
+    },
+    [actions]
+  );
+
+  const handleCloseDownload = useCallback(() => setDownloadTarget(null), []);
+
+  // Not awaited: the ZIP can take minutes, and its progress and outcome arrive as notices.
+  const handleConfirmDownload = useCallback(() => {
+    if (downloadTarget) {
+      void actions.downloadBoard(downloadTarget.id);
+    }
+  }, [actions, downloadTarget]);
+
   return (
     <>
       <Menu.Root
@@ -172,7 +197,7 @@ export const GalleryBoardMenu = ({
                   canOnBoard(board, 'add_media') ? (
                   <BoardAutoAddMenuItem boardId={board.id} label={t('widgets.gallery.autoAddToBoard')} />
                 ) : null}
-                <BoardDownloadMenuItem board={board} />
+                <BoardDownloadMenuItem board={board} onDownload={requestDownload} />
                 {can('rename') && (
                   <BoardRenameMenuItem board={board} onRename={setRenameTarget} onRenameValue={setRenameValue} />
                 )}
@@ -236,11 +261,34 @@ export const GalleryBoardMenu = ({
         onDelete={handleDelete}
         onOpenChange={handleDeleteDialogOpenChange}
       />
+      <ConfirmDialog
+        body={
+          downloadTarget
+            ? t('widgets.gallery.downloadBoardConfirmDescription', {
+                media: formatGalleryMediaCounts(t, {
+                  images: downloadTarget.imageCount,
+                  uploads: downloadTarget.assetCount,
+                }),
+                name: getGalleryBoardLabel(downloadTarget, t),
+              })
+            : ''
+        }
+        confirmLabel={t('widgets.gallery.downloadBoardConfirm')}
+        isDestructive={false}
+        isOpen={downloadTarget !== null}
+        title={t('widgets.gallery.downloadBoardConfirmTitle')}
+        onClose={handleCloseDownload}
+        onConfirm={handleConfirmDownload}
+      />
     </>
   );
 };
 
 export const BOARD_DELETE_TYPED_CONFIRMATION_MIN_ITEMS = 50;
+const BOARD_DOWNLOAD_CONFIRMATION_MIN_ITEMS = 200;
+
+// The ZIP holds images and uploaded images; videos are left out.
+const getArchivedImageCount = (board: GalleryBoard) => board.imageCount + board.assetCount;
 
 /** Deleting a board keeps its media by default (moved to Uncategorized); deleting the media too is the opt-in. */
 const BoardDeleteDialog = ({
@@ -595,10 +643,15 @@ const BoardAutoAddMenuItem = ({ boardId, label }: { boardId: string | null; labe
   return <BoardMenuItem icon={SquareArrowDownIcon} label={label} value="auto-add-board" onClick={handleClick} />;
 };
 
-const BoardDownloadMenuItem = ({ board }: { board: GalleryBoard }) => {
+const BoardDownloadMenuItem = ({
+  board,
+  onDownload,
+}: {
+  board: GalleryBoard;
+  onDownload: (board: GalleryBoard) => void;
+}) => {
   const { t } = useTranslation();
-  const { actions } = useGalleryWidget();
-  const handleClick = useCallback(() => void actions.downloadBoard(board.id), [actions, board.id]);
+  const handleClick = useCallback(() => onDownload(board), [board, onDownload]);
 
   return (
     <BoardMenuItem

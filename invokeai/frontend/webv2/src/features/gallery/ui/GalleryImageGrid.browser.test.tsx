@@ -437,8 +437,11 @@ type CanonicalContextTarget = {
   x: number;
   y: number;
 } | null;
-const ContextMenuProbe = ({ target }: { target: CanonicalContextTarget }) => (
+const ContextMenuProbe = ({ target, onClose }: { target: CanonicalContextTarget; onClose: () => void }) => (
   <>
+    <button data-testid="context-menu-close" type="button" onClick={onClose}>
+      Close menu
+    </button>
     <output data-testid="context-target">
       {JSON.stringify(
         target
@@ -1106,6 +1109,89 @@ describe('GalleryImageGrid mixed item cells', () => {
     );
     expect(gridViewport).not.toBeNull();
     expect(document.activeElement).toBe(gridViewport);
+  });
+
+  it('rings an unselected right-clicked thumbnail while its menu is open, leaving the selection alone', async () => {
+    const first = createItem('image', 'first.png');
+    const second = createItem('image', 'second.png');
+    await renderGallery(
+      createGallery({
+        items: [first, second],
+        selectedItemKey: 'image:first.png',
+        selectedItemKeys: ['image:first.png'],
+      })
+    );
+    const secondButton = getButton('Select second.png for preview');
+    const isMarked = (button: HTMLButtonElement) => button.closest('[data-menu-open]') !== null;
+
+    await interact(() =>
+      secondButton.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    );
+
+    expect(isMarked(secondButton)).toBe(true);
+    expect(isMarked(getButton('Select first.png for preview'))).toBe(false);
+    expect(actionMocks.selectItem).not.toHaveBeenCalled();
+
+    await interact(() => host!.querySelector<HTMLButtonElement>('[data-testid="context-menu-close"]')!.click());
+    expect(isMarked(secondButton)).toBe(false);
+  });
+
+  it('adds no ring when the menu acts on the multi-selection it was opened in', async () => {
+    const items = [createItem('image', 'first.png'), createItem('image', 'second.png')];
+    await renderGallery(
+      createGallery({
+        items,
+        selectedItemKey: 'image:first.png',
+        selectedItemKeys: ['image:first.png', 'image:second.png'],
+      })
+    );
+
+    await interact(() =>
+      getButton('Select second.png for preview').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      )
+    );
+
+    expect(host!.querySelector('[data-testid="context-target"]')?.textContent).toContain('first.png');
+    expect(host!.querySelector('[data-menu-open]')).toBeNull();
+  });
+
+  it('rings every tile a menu on a multi-selection acts on while following a run hides the selection', async () => {
+    currentProgressSessions = [
+      {
+        backendItemId: 10,
+        height: 768,
+        id: 'run:1',
+        itemCount: 1,
+        itemIndex: 1,
+        label: 'Workflow A',
+        queueItemId: 'run',
+        sourceId: 'workflow',
+        state: 'running',
+        width: 512,
+      },
+    ];
+    currentLiveFollowEnabled = true;
+    const names = ['first.png', 'second.png', 'third.png'];
+    await renderGallery(
+      createGallery({
+        items: names.map((name) => createItem('image', name)),
+        selectedItemKey: 'image:first.png',
+        selectedItemKeys: ['image:first.png', 'image:second.png'],
+      })
+    );
+    const markedNames = () =>
+      names.filter((name) => getButton(`Select ${name} for preview`).closest('[data-menu-open]') !== null);
+
+    await interact(() =>
+      getButton('Select first.png for preview').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      )
+    );
+    expect(markedNames()).toEqual(['first.png', 'second.png']);
+
+    await interact(() => host!.querySelector<HTMLButtonElement>('[data-testid="context-menu-close"]')!.click());
+    expect(markedNames()).toEqual([]);
   });
 
   it('says a hotkey deletion reaches an item off screen when a selected member is on no loaded page', async () => {
