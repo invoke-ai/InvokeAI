@@ -87,6 +87,7 @@ from invokeai.backend.model_manager.metadata import (
     ModelMetadataUnavailableError,
     ModelMetadataWithFiles,
     RemoteModelFile,
+    UnknownMetadataException,
 )
 from invokeai.backend.model_manager.metadata.metadata_base import (
     HF_METADATA_REQUEST_TIMEOUT_SECONDS,
@@ -2586,7 +2587,12 @@ class ModelInstallService(ModelInstallServiceBase):
         source: URLModelSource,
         config: Optional[ModelRecordChanges] = None,
     ) -> ModelInstallJob:
-        remote_files, metadata = self._remote_files_from_source(source)
+        try:
+            remote_files, metadata = self._remote_files_from_source(source)
+        except ModelRevisionUnavailableError as e:
+            # A first install pins no commit yet, so the only revision that can be missing is the one the URL names.
+            # The error's own text describes a pinned download whose commit vanished.
+            raise UnknownMetadataException(f"{source.url} names a revision that does not exist on Hugging Face.") from e
         return self._import_remote_model(
             source=source,
             config=config,

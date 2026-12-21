@@ -61,6 +61,7 @@ from invokeai.backend.model_manager.load.fp8_capability import Fp8StorageSupport
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
 from invokeai.backend.model_manager.metadata.metadata_base import (
+    ModelMetadataUnavailableError,
     ModelMetadataWithFiles,
     ModelRevisionUnavailableError,
     UnknownMetadataException,
@@ -576,21 +577,27 @@ class HuggingFaceModels(BaseModel):
     responses={
         200: {"description": "Hugging Face repo scanned successfully"},
         400: {"description": "Invalid hugging face repo"},
+        503: {"description": "Hugging Face could not be reached right now; try again later"},
     },
     status_code=200,
     response_model=HuggingFaceModels,
 )
 def get_hugging_face_models(
     current_admin: AdminUserOrDefault,
-    hugging_face_repo: str = Query(description="Hugging face repo to search for models", default=None),
+    hugging_face_repo: str = Query(description="Hugging face repo to search for models"),
 ) -> HuggingFaceModels:
+    # The UI sends what the user typed, which may carry install qualifiers (`org/repo:fp16`, `org/repo::vae`);
+    # a repo ID never contains a colon.
+    repo_id = hugging_face_repo.split(":")[0]
     try:
-        metadata = HuggingFaceMetadataFetch().from_id(hugging_face_repo)
-    except UnknownMetadataException:
-        raise HTTPException(
-            status_code=400,
-            detail="No HuggingFace repository found",
-        )
+        metadata = HuggingFaceMetadataFetch().from_id(repo_id)
+    except UnknownMetadataException as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ModelMetadataUnavailableError as e:
+        ApiDependencies.invoker.services.logger.error(str(e))
+        raise HTTPException(status_code=503, detail=str(e))
+    except huggingface_hub.errors.HFValidationError:
+        raise HTTPException(status_code=400, detail=f"{hugging_face_repo!r} is not a Hugging Face repo ID")
 
     assert isinstance(metadata, ModelMetadataWithFiles)
 
@@ -937,9 +944,11 @@ def delete_model_image(
     operation_id="install_model",
     responses={
         201: {"description": "The model imported successfully"},
+        400: {"description": "Hugging Face has no such repository or revision"},
         415: {"description": "Unrecognized file/folder format"},
         424: {"description": "The model appeared to import successfully, but could not be found in the model manager"},
         409: {"description": "There is already a model corresponding to this path or repo_id"},
+        503: {"description": "The model source's metadata could not be fetched right now; try again later"},
     },
     status_code=201,
 )
@@ -1008,6 +1017,12 @@ def install_model(
     except InvalidModelException as e:
         logger.error(str(e))
         raise HTTPException(status_code=415)
+    except UnknownMetadataException as e:
+        logger.error(str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except ModelMetadataUnavailableError as e:
+        logger.error(str(e))
+        raise HTTPException(status_code=503, detail=str(e))
     except ValueError as e:
         logger.error(str(e))
         raise HTTPException(status_code=409, detail=str(e))
