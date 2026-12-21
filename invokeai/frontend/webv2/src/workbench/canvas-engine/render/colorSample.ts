@@ -104,7 +104,7 @@ export const createColorSampler = (backend: RasterBackend): ColorSampler => {
 
     let scratch = scratches.get(size);
     if (!scratch) {
-      scratch = backend.createSurface(size, size);
+      scratch = backend.createSurface(size, size, { willReadFrequently: true });
       scratches.set(size, scratch);
     }
     const half = (size - 1) / 2;

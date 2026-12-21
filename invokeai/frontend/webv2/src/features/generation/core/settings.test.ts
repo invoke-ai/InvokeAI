@@ -1,5 +1,12 @@
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
-import { getSeedSequenceLength, getSeedStep, planSeedSubmission, SEED_MAX, wrapSeed } from '@platform/core/seed';
+import {
+  getIdenticalIterationCount,
+  getSeedSequenceLength,
+  getSeedStep,
+  planSeedSubmission,
+  SEED_MAX,
+  wrapSeed,
+} from '@platform/core/seed';
 import { describe, expect, it } from 'vitest';
 
 import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './types';
@@ -7,6 +14,7 @@ import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './t
 import { COMPONENT_SLOTS } from './componentSlots';
 import {
   calculateNewSize,
+  clampDimension,
   cloneGenerateWidgetValues,
   isLoraCompatibleWithModel,
   isGenerateSettings,
@@ -454,29 +462,39 @@ describe('LoRA settings helpers', () => {
 
 describe('dimension helpers', () => {
   it('fits a ratio into a pixel area on the dimension grid', () => {
-    const { height, width } = calculateNewSize(1, 1024 * 1024);
+    const { height, width } = calculateNewSize(1, 1024 * 1024, 8, 4096);
 
     expect(width).toBe(1024);
     expect(height).toBe(1024);
 
-    const wide = calculateNewSize(16 / 9, 1024 * 1024);
+    const wide = calculateNewSize(16 / 9, 1024 * 1024, 8, 4096);
 
     expect(wide.width % 8).toBe(0);
     expect(wide.height % 8).toBe(0);
     expect(wide.width / wide.height).toBeCloseTo(16 / 9, 1);
   });
 
+  it('fits and clamps against the architecture maximum it is given', () => {
+    // 6272 is the largest side MiniMax H3 Image renders.
+    expect(clampDimension(5472, 32, 6272)).toBe(5472);
+    expect(clampDimension(6304, 32, 6272)).toBe(6272);
+    expect(clampDimension(6304, 32, 4096)).toBe(4096);
+    // 16:9 at 6144 wide x 3456 high is within 6272, so it is not scaled down.
+    expect(calculateNewSize(16 / 9, 6144 * 3456, 32, 6272)).toEqual({ height: 3456, width: 6144 });
+    expect(calculateNewSize(16 / 9, 8000 * 8000, 32, 6272).width).toBe(6272);
+  });
+
   it('keeps the ratio at the size limits, scaling both sides instead of clamping one', () => {
     // 6144² at 16:9 is 8192×4608; halved to fit 4096.
-    expect(calculateNewSize(16 / 9, 6144 * 6144)).toEqual({ height: 2304, width: 4096 });
+    expect(calculateNewSize(16 / 9, 6144 * 6144, 8, 4096)).toEqual({ height: 2304, width: 4096 });
     // 2048² at 8:1 is 5792.6×724.1; scaled to fit 4096 wide, the height is exactly 512.
-    expect(calculateNewSize(8, 2048 * 2048)).toEqual({ height: 512, width: 4096 });
+    expect(calculateNewSize(8, 2048 * 2048, 8, 4096)).toEqual({ height: 512, width: 4096 });
     // 32² is below the 64px minimum on both sides.
-    expect(calculateNewSize(1, 32 * 32)).toEqual({ height: 64, width: 64 });
+    expect(calculateNewSize(1, 32 * 32, 8, 4096)).toEqual({ height: 64, width: 64 });
     // 48² at 4:1 is 96×24; scaled so the short side is 64, then 256×64.
-    expect(calculateNewSize(4, 48 * 48)).toEqual({ height: 64, width: 256 });
+    expect(calculateNewSize(4, 48 * 48, 8, 4096)).toEqual({ height: 64, width: 256 });
     // 64:1 is the widest ratio both limits allow: 4096×64 exactly.
-    expect(calculateNewSize(64, 1024 * 1024)).toEqual({ height: 64, width: 4096 });
+    expect(calculateNewSize(64, 1024 * 1024, 8, 4096)).toEqual({ height: 64, width: 4096 });
   });
 
   it('keeps a reference name through normalizing, trimmed and capped, and drops one that is empty or not text', () => {
@@ -528,43 +546,26 @@ describe('getSeedSequenceLength', () => {
   });
 });
 
+describe('getIdenticalIterationCount', () => {
+  it.each([
+    ['fixed', 4, 4],
+    ['fixed', 1, 0],
+    ['increment', 4, 0],
+    ['decrement', 4, 0],
+    ['random', 4, 0],
+  ] as const)('counts a %s seed over %i iterations as %i identical', (seedMode, batchCount, expected) => {
+    expect(getIdenticalIterationCount({ batchCount, seedMode })).toBe(expected);
+  });
+});
+
 describe('planSeedSubmission', () => {
   const plan = (seedMode: Parameters<typeof planSeedSubmission>[0]['seedMode'], startSeed = 42, batchCount = 3) =>
     planSeedSubmission({ batchCount, promptCount: 1, seedBehaviour: 'per-iteration', seedMode, startSeed });
 
-  it('advances the editable seed past the batch only in the stepping modes', () => {
-    expect(plan('increment')).toEqual({
-      lastSeed: 44,
-      nextSeed: 45,
-      seedMode: 'increment',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
-    expect(plan('decrement')).toEqual({
-      lastSeed: 40,
-      nextSeed: 39,
-      seedMode: 'decrement',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: -1,
-    });
-    expect(plan('fixed')).toEqual({
-      lastSeed: 42,
-      nextSeed: null,
-      seedMode: 'fixed',
-      sequenceLength: 1,
-      startSeed: 42,
-      step: 0,
-    });
-    expect(plan('random')).toEqual({
-      lastSeed: 44,
-      nextSeed: null,
-      seedMode: 'random',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
+  it('spans the seeds one submission walks from the entered seed, wrapping past 0', () => {
+    expect(plan('increment')).toEqual({ lastSeed: 44, sequenceLength: 3, startSeed: 42 });
+    expect(plan('decrement', 1)).toEqual({ lastSeed: 4_294_967_295, sequenceLength: 3, startSeed: 1 });
+    expect(plan('fixed')).toEqual({ lastSeed: 42, sequenceLength: 1, startSeed: 42 });
   });
 });
 

@@ -1,9 +1,11 @@
 import threading
+from contextlib import nullcontext
 from time import monotonic
 
 import pytest
 import torch
 from accelerate import init_empty_weights
+from torch.multiprocessing.reductions import StorageWeakRef
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
 from transformers.modeling_utils import PreTrainedModel
 
@@ -80,6 +82,104 @@ def isolate_cpu_initializers_and_check_lock(monkeypatch):
         for module, original in zip(modules, originals, strict=True):
             module.reset_parameters = original
         assert_idle()
+
+
+def test_ti_copies_sdxl_rows_to_the_encoder_even_when_the_worker_uses_another_device(
+    tokenizer, text_encoder, ti, monkeypatch
+):
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", staticmethod(lambda: torch.device("meta")))
+    ti.embedding = torch.zeros((1, 16))
+    ti.embedding_2 = torch.arange(16, dtype=torch.float64).reshape(2, 8)
+
+    with ModelPatcher.apply_ti(tokenizer, text_encoder, [("concept", ti)]) as (patched, manager):
+        first_id = patched.convert_tokens_to_ids("<concept>")
+        ids = manager.expand_textual_inversion_token_ids_if_necessary([first_id])
+        weights = text_encoder.get_input_embeddings().weight
+        torch.testing.assert_close(weights[ids], ti.embedding_2.float())
+
+
+@pytest.mark.parametrize("fail_during_patch", [False, True])
+def test_ti_restores_existing_rows_even_when_repeated_or_another_embedding_fails(
+    tokenizer, text_encoder, ti, fail_during_patch
+):
+    tokenizer.add_tokens("<concept>")
+    text_encoder.resize_token_embeddings(len(tokenizer), mean_resizing=False)
+    original = text_encoder.get_input_embeddings().weight.detach().clone()
+    concepts = [("concept", ti), ("concept", ti)]
+    if fail_during_patch:
+        wrong_width = TextualInversionModelRaw()
+        wrong_width.embedding = torch.zeros((1, 16))
+        concepts.append(("invalid", wrong_width))
+        with pytest.raises(ValueError, match="Cannot load embedding for <invalid>"):
+            with ModelPatcher.apply_ti(tokenizer, text_encoder, concepts):
+                pytest.fail("Invalid embedding was accepted")
+    else:
+        with ModelPatcher.apply_ti(tokenizer, text_encoder, concepts) as (patched, _):
+            token_id = patched.convert_tokens_to_ids("<concept>")
+            torch.testing.assert_close(text_encoder.get_input_embeddings().weight[token_id], ti.embedding[0])
+
+    torch.testing.assert_close(text_encoder.get_input_embeddings().weight, original, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("fail_conditioning", [False, True])
+def test_ti_restores_the_same_table_without_allocating_after_conditioning(
+    tokenizer, text_encoder, ti, monkeypatch, fail_conditioning
+):
+    tokenizer.add_tokens("<existing>")
+    original = text_encoder.resize_token_embeddings(8, mean_resizing=False).weight.detach()
+    expected = original.clone()
+
+    def out_of_memory(*args, **kwargs):
+        raise torch.OutOfMemoryError("no room for another embedding table")
+
+    outcome = pytest.raises(ValueError, match="conditioning failed") if fail_conditioning else nullcontext()
+    with outcome, ModelPatcher.apply_ti(tokenizer, text_encoder, [("existing", ti), ("new", ti)]):
+        assert text_encoder.get_input_embeddings().weight.shape == (16, 8)
+        monkeypatch.setattr(torch.nn.Embedding, "__init__", out_of_memory)
+        if fail_conditioning:
+            raise ValueError("conditioning failed")
+
+    restored = text_encoder.get_input_embeddings()
+    assert restored.weight.untyped_storage() is original.untyped_storage()
+    assert restored.num_embeddings == text_encoder.config.vocab_size == text_encoder.vocab_size == 8
+    torch.testing.assert_close(restored.weight, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("trigger", "error", "message"),
+    [
+        ("invalid", ValueError, "Cannot load embedding for <invalid>"),
+        ("|endoftext|", RuntimeError, "Unable to find token id"),
+    ],
+)
+def test_ti_retained_validation_error_releases_expanded_embedding_storage(
+    tokenizer, text_encoder, ti, monkeypatch, trigger, error, message
+):
+    tokenizer.add_tokens("<existing>")
+    text_encoder.resize_token_embeddings(len(tokenizer), mean_resizing=False)
+    resize = text_encoder.resize_token_embeddings
+    expanded = None
+
+    def observe_resize(*args, **kwargs):
+        nonlocal expanded
+        result = resize(*args, **kwargs)
+        if result.num_embeddings == 16:
+            expanded = StorageWeakRef(result.weight.untyped_storage())
+        return result
+
+    monkeypatch.setattr(text_encoder, "resize_token_embeddings", observe_resize)
+    wrong_width = TextualInversionModelRaw()
+    wrong_width.embedding = torch.zeros((1, 16))
+    source = StorageWeakRef(wrong_width.embedding.untyped_storage())
+    with pytest.raises(error, match=message) as retained:
+        with ModelPatcher.apply_ti(tokenizer, text_encoder, [(trigger, wrong_width), ("new", ti)]):
+            pytest.fail("Invalid embedding was accepted")
+
+    del wrong_width
+    assert retained.value.__traceback__ is not None
+    assert text_encoder.get_input_embeddings().weight.shape == (8, 8)
+    assert expanded is not None and expanded.expired()
+    assert source.expired()
 
 
 @pytest.mark.parametrize("phase", ["padding", "growth", "teardown", "error_teardown"])

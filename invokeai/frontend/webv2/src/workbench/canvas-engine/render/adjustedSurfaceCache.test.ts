@@ -15,7 +15,7 @@ import type { StubRasterSurface } from './raster.testStub';
 import { createAdjustedSurfaceCache } from './adjustedSurfaceCache';
 import { createDerivedSurfaceCache } from './derivedSurfaceCache';
 import { createLayerCacheStore } from './layerCache';
-import { createTestStubRasterBackend } from './raster.testStub';
+import { createTestStubRasterBackend, stubImageDataSource } from './raster.testStub';
 import { type AdjustedSurfaceStatus, SPATIAL_CONTENT_DEBOUNCE_MS } from './spatialDisplay';
 
 const BRIGHTEN: CanvasAdjustmentsContract = [
@@ -35,8 +35,8 @@ const makeEntry = (layerId: string, surface: StubRasterSurface, version = 0): La
   version,
 });
 
-const drawImageCount = (surface: StubRasterSurface): number =>
-  surface.callLog.filter((entry) => entry.op === 'drawImage').length;
+const paintCount = (surface: StubRasterSurface): number =>
+  surface.callLog.filter((entry) => entry.op === 'putImageData').length;
 
 describe('createAdjustedSurfaceCache', () => {
   it('returns null (and caches nothing) for identity adjustments', () => {
@@ -58,11 +58,11 @@ describe('createAdjustedSurfaceCache', () => {
     const first = cache.get('a', entry, BRIGHTEN);
     expect(first).not.toBeNull();
     const stub = first as StubRasterSurface;
-    expect(drawImageCount(stub)).toBe(1);
+    expect(paintCount(stub)).toBe(1);
 
     const second = cache.get('a', entry, BRIGHTEN);
     expect(second).toBe(first);
-    expect(drawImageCount(stub)).toBe(1);
+    expect(paintCount(stub)).toBe(1);
     expect(cache.size()).toBe(1);
     expect(cache.byteSize()).toBe(10 * 10 * 4);
   });
@@ -73,9 +73,9 @@ describe('createAdjustedSurfaceCache', () => {
     const entry = makeEntry('a', backend.createSurface(10, 10));
 
     const first = cache.get('a', entry, BRIGHTEN) as StubRasterSurface;
-    expect(drawImageCount(first)).toBe(1);
+    expect(paintCount(first)).toBe(1);
     cache.get('a', entry, CONTRAST);
-    expect(drawImageCount(first)).toBe(2);
+    expect(paintCount(first)).toBe(2);
   });
 
   it('invalidates only the edited layer when its cache version bumps', () => {
@@ -86,17 +86,17 @@ describe('createAdjustedSurfaceCache', () => {
 
     const surfaceA = cache.get('a', entryA, BRIGHTEN) as StubRasterSurface;
     const surfaceB = cache.get('b', entryB, BRIGHTEN) as StubRasterSurface;
-    expect(drawImageCount(surfaceA)).toBe(1);
-    expect(drawImageCount(surfaceB)).toBe(1);
+    expect(paintCount(surfaceA)).toBe(1);
+    expect(paintCount(surfaceB)).toBe(1);
 
     const editedA = makeEntry('a', surfaceA, 1);
     const rebuiltA = cache.get('a', editedA, BRIGHTEN) as StubRasterSurface;
     expect(rebuiltA).not.toBe(surfaceA);
-    expect(drawImageCount(rebuiltA)).toBe(1);
+    expect(paintCount(rebuiltA)).toBe(1);
 
     const reusedB = cache.get('b', entryB, BRIGHTEN);
     expect(reusedB).toBe(surfaceB);
-    expect(drawImageCount(surfaceB)).toBe(1);
+    expect(paintCount(surfaceB)).toBe(1);
   });
 
   it('drops a layer slot on delete and reverting to identity', () => {
@@ -183,8 +183,14 @@ describe('spatial stacks', () => {
     return (writes[writes.length - 1]!.args[0] as ImageData).data[0]!;
   };
 
+  /** Per-pixel repaints: source pixels read back and written to `surface`, as [x, y, width, height]. */
   const sourceReads = (surface: StubRasterSurface) =>
-    surface.callLog.filter((call) => call.op === 'drawImage').map((call) => call.args.slice(1, 5));
+    surface.callLog
+      .filter((call) => call.op === 'putImageData' && stubImageDataSource(call.args[0] as ImageData) !== undefined)
+      .map((call) => {
+        const image = call.args[0] as ImageData;
+        return [call.args[1], call.args[2], image.width, image.height];
+      });
 
   afterEach(() => {
     vi.useRealTimers();

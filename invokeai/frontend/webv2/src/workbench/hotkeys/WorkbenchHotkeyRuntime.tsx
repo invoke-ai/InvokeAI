@@ -14,7 +14,7 @@ import type { RegisteredHotkey } from './types';
 import { firstPartyHotkeyCatalog } from './catalog';
 import { useExtensionHotkeyDefinitions } from './extensionHotkeys';
 import { useRegisterFirstPartyCommands } from './firstPartyCommands';
-import { acceptsHotkeyPress, toTinykeysBinding } from './keys';
+import { toTinykeysBindings } from './keys';
 import { applyCustomHotkeys, resolveHotkey } from './resolve';
 import { getHotkeyTargetWidget, resolveHotkeyTarget } from './targetWidget';
 
@@ -93,21 +93,10 @@ export const WorkbenchHotkeyRuntime = () => {
   });
 
   useEffect(() => {
-    const bindings: Record<string, (event: KeyboardEvent) => void> = {};
-
-    for (const hotkey of registeredHotkeys) {
-      for (const key of hotkey.keys) {
-        const tinykeysBinding = toTinykeysBinding(key);
-
-        if (tinykeysBinding) {
-          bindings[tinykeysBinding] = (event) => {
-            if (acceptsHotkeyPress(event, key)) {
-              handleHotkey(event, key);
-            }
-          };
-        }
-      }
-    }
+    const bindings = toTinykeysBindings(
+      registeredHotkeys.flatMap((hotkey) => hotkey.keys),
+      (event, key) => handleHotkey(event, key)
+    );
 
     if (Object.keys(bindings).length === 0) {
       return;

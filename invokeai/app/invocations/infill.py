@@ -99,7 +99,7 @@ class InfillTileInvocation(InfillImageProcessorInvocation):
 
 
 @invocation(
-    "infill_patchmatch", title="PatchMatch Infill", tags=["image", "inpaint"], category="inpaint", version="1.2.2"
+    "infill_patchmatch", title="PatchMatch Infill", tags=["image", "inpaint"], category="inpaint", version="1.2.3"
 )
 class InfillPatchMatchInvocation(InfillImageProcessorInvocation):
     """Infills transparent areas of an image using the PatchMatch algorithm"""
@@ -108,16 +108,22 @@ class InfillPatchMatchInvocation(InfillImageProcessorInvocation):
     resample_mode: PIL_RESAMPLING_MODES = InputField(default="bicubic", description="The resampling mode")
 
     def infill(self, image: Image.Image):
+        # Without PatchMatch, infill_patchmatch returns its input. Return the original image rather than an
+        # upscaled copy of the downscaled one.
+        if not PatchMatch.patchmatch_available():
+            logger.warning("PatchMatch is not available on this system")
+            return image
+
         resample_mode = PIL_RESAMPLING_MAP[self.resample_mode]
 
         width = int(image.width / self.downscale)
         height = int(image.height / self.downscale)
 
-        infilled = image.resize(
+        downscaled = image.resize(
             (width, height),
             resample=resample_mode,
         )
-        infilled = infill_patchmatch(image)
+        infilled = infill_patchmatch(downscaled)
         infilled = infilled.resize(
             (image.width, image.height),
             resample=resample_mode,

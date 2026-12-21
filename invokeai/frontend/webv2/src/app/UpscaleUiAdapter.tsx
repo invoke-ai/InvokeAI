@@ -9,6 +9,8 @@ import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import { useCallback, useMemo } from 'react';
 
+const EMPTY_VALUES: Record<string, unknown> = Object.freeze({});
+
 export const UpscaleUiAdapterProvider = ({ children }: { children: ReactNode }) => {
   const project = useActiveProjectSelector(
     (activeProject) => {
@@ -17,7 +19,7 @@ export const UpscaleUiAdapterProvider = ({ children }: { children: ReactNode }) 
       return {
         projectId: activeProject.id,
         promptDraft: getPromptDraftFromValues(getProjectWidgetValues(activeProject, 'generate')),
-        rawValues: instance?.state.values ?? {},
+        rawValues: instance?.state.values ?? EMPTY_VALUES,
       };
     },
     (left, right) =>

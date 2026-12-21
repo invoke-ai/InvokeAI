@@ -69,7 +69,7 @@ import { GenerateFieldContextMenu } from './shared/GenerateFieldContextMenu';
 import { GenerateIssueNotes } from './shared/GenerateIssues';
 import { GenerateToggleSwitch } from './shared/GenerateToggleSwitch';
 import { type DefaultSource, getDefaultSource, getFieldResetLabel } from './shared/modelDefaultSettings';
-import { SeedField as SharedSeedField } from './shared/SeedField';
+import { SeedField as SharedSeedField, useIdenticalIterationsStatus } from './shared/SeedField';
 import { useDynamicPrompts } from './useDynamicPrompts';
 
 const STEPS_SLIDER_MAX = 100;
@@ -655,6 +655,7 @@ export const GenerateRenderSection = ({
     onCommit({ [key]: value });
   };
 
+  const seedStatus = useIdenticalIterationsStatus(settings.batchCount, uiPolicy.seedVisible ? settings.seedMode : null);
   const seedSummary = uiPolicy.seedVisible
     ? settings.seedMode === 'random'
       ? t('common.seedMode.random')
@@ -666,14 +667,15 @@ export const GenerateRenderSection = ({
           })
     : null;
 
-  // The model-governed values this section shows, as the header's reset-all restores them.
-  const modelDefaultsPatch: Partial<GenerateSettings> | null = modelDefaults
-    ? {
-        cfgScale: modelDefaults.cfgScale,
-        steps: modelDefaults.steps,
-        ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
-      }
-    : null;
+  // The model-governed values this section shows, as the header's reset-all restores them; null when it shows none.
+  const modelDefaultsPatch: Partial<GenerateSettings> | null =
+    modelDefaults && !uiPolicy.samplingFixed
+      ? {
+          cfgScale: modelDefaults.cfgScale,
+          steps: modelDefaults.steps,
+          ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
+        }
+      : null;
   const isAtModelDefaults =
     modelDefaultsPatch !== null &&
     Object.entries(modelDefaultsPatch).every(([key, value]) => settings[key as keyof typeof settings] === value);
@@ -696,7 +698,7 @@ export const GenerateRenderSection = ({
 
   const renderFields = (strengthField: ReactNode) => (
     <>
-      {!isIdeogram4 ? (
+      {!isIdeogram4 && !uiPolicy.samplingFixed ? (
         <>
           <GenerateFieldContextMenu
             fieldLabel={t('widgets.generate.steps')}
@@ -802,7 +804,12 @@ export const GenerateRenderSection = ({
       defaultOpen={false}
       isChanged={modelDefaultsPatch !== null && !isAtModelDefaults}
       sectionId="render"
-      summary={[sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]}
+      status={seedStatus}
+      summary={
+        uiPolicy.samplingFixed
+          ? [canvas?.summary, seedSummary]
+          : [sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]
+      }
       onReset={modelDefaultsPatch ? () => onCommit(modelDefaultsPatch) : undefined}
       // The seed, strength and family fields keep their values: only these have model defaults to return to.
       resetLabel={sectionResetLabel}

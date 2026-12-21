@@ -90,7 +90,7 @@ vi.mock('./data/api', () => api);
 
 const user = {
   created_at: '2026-07-25T12:00:00Z',
-  display_name: 'Ada',
+  username: 'Ada',
   email: 'ada@example.com',
   is_active: true,
   is_admin: false,
@@ -101,7 +101,7 @@ const user = {
 
 const userB = {
   ...user,
-  display_name: 'Grace',
+  username: 'Grace',
   email: 'grace@example.com',
   user_id: 'user-b',
 };
@@ -210,7 +210,7 @@ describe('identity account transitions', () => {
       testState.events.push(`publish:${snapshot.user?.user_id ?? 'signed-out'}:${snapshot.accountEpoch}`);
     });
 
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
 
     const accountEpoch = session.getAuthSession().accountEpoch;
     expect(testState.events).toEqual([
@@ -227,9 +227,46 @@ describe('identity account transitions', () => {
     unsubscribe();
   });
 
+  it('signs in with the username or email as the identifier', async () => {
+    await resolveSignedOutMultiuserSession();
+
+    await session.loginWithCredentials('Ada', 'password', true);
+    await session.logoutSession();
+    await session.loginWithCredentials('ada@example.com', 'password', false);
+
+    expect(api.login.mock.calls.map(([request]) => request)).toEqual([
+      { identifier: 'Ada', password: 'password', remember_me: true },
+      { identifier: 'ada@example.com', password: 'password', remember_me: false },
+    ]);
+  });
+
+  it.each([
+    { account: { email: 'ada@example.com', username: 'Ada' }, name: 'both', signInAs: 'Ada' },
+    { account: { email: null, username: 'Ada' }, name: 'only a username', signInAs: 'Ada' },
+    { account: { email: 'ada@example.com', username: null }, name: 'only an email', signInAs: 'ada@example.com' },
+  ])('creates the administrator with $name and signs in with it', async ({ account, signInAs }) => {
+    api.getAuthStatus.mockResolvedValue({
+      admin_email: null,
+      has_single_user_work: false,
+      multiuser_enabled: true,
+      setup_required: true,
+      strict_password_checking: false,
+    });
+    api.setupAdmin.mockResolvedValue({ success: true, user });
+    await resolveSignedOutMultiuserSession();
+
+    await session.completeAdminSetup(account, 'password');
+
+    expect(api.setupAdmin).toHaveBeenCalledWith({ ...account, password: 'password' });
+    expect(api.login).toHaveBeenCalledWith(
+      { identifier: signInAs, password: 'password', remember_me: false },
+      expect.anything()
+    );
+  });
+
   it('clears account-owned state and the token before publishing transport expiry', async () => {
     await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     testState.events.length = 0;
     const unsubscribe = session.subscribeAuthSession(() => {
       const snapshot = session.getAuthSession();
@@ -250,13 +287,13 @@ describe('identity account transitions', () => {
     expect(testState.getToken()).toBeNull();
     unsubscribe();
 
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     expect(session.getAuthSession()).toMatchObject({ expiredUserId: null, sessionExpired: false });
   });
 
   it('completes local logout without waiting for the best-effort server request', async () => {
     await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     testState.events.length = 0;
     let resolveLogout: ((result: { success: boolean }) => void) | undefined;
     api.logout.mockImplementation(() => {
@@ -288,12 +325,12 @@ describe('identity account transitions', () => {
   it('rotates the epoch when the same user authenticates again', async () => {
     const { lifecycle } = await resolveSignedOutMultiuserSession();
 
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     const firstSession = session.getAuthSession();
     const firstScope = lifecycle.capture();
 
     api.login.mockResolvedValueOnce({ expires_in: 3600, token: 'token-a-refreshed', user });
-    await session.loginWithCredentials(user.email, 'new-password', false);
+    await session.loginWithCredentials(user.username, 'new-password', false);
 
     const secondSession = session.getAuthSession();
     const secondScope = lifecycle.capture();
@@ -309,16 +346,29 @@ describe('identity account transitions', () => {
 
   it('rejects a profile completion owned by an expired account epoch', async () => {
     await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     const update = createDeferred<{ refreshedToken: string | null; user: typeof user }>();
     api.updateCurrentUser.mockReturnValueOnce(update.promise);
 
-    const lateUpdate = session.updateOwnProfile({ display_name: 'Late User A' });
+    const lateUpdate = session.updateOwnProfile({ username: 'Late User A' });
     await session.logoutSession();
-    update.resolve({ refreshedToken: null, user: { ...user, display_name: 'Late User A' } });
+    update.resolve({ refreshedToken: null, user: { ...user, username: 'Late User A' } });
     await lateUpdate;
 
     expect(session.getAuthSession().user).toBeNull();
+  });
+
+  it("shows an administrator's edit of their own account in the session, and leaves another account's out", async () => {
+    await resolveSignedOutMultiuserSession();
+    await session.loginWithCredentials(user.username, 'password', true);
+    api.updateUser.mockResolvedValueOnce({ refreshedToken: null, user: { ...user, username: 'Ada L.' } });
+
+    await session.updateManagedUser(user.user_id, { username: 'Ada L.' });
+    expect(session.getAuthSession().user).toMatchObject({ user_id: user.user_id, username: 'Ada L.' });
+
+    api.updateUser.mockResolvedValueOnce({ refreshedToken: null, user: { ...userB, username: 'Grace H.' } });
+    await session.updateManagedUser(userB.user_id, { username: 'Grace H.' });
+    expect(session.getAuthSession().user).toMatchObject({ user_id: user.user_id, username: 'Ada L.' });
   });
 
   it('fails closed when auth status is unavailable, even with a stored token', async () => {
@@ -345,7 +395,7 @@ describe('identity account transitions', () => {
     expect(heldToken()).toBeNull();
     expect(api.getCurrentUser).not.toHaveBeenCalled();
     expect(() => session.getUserStorageScope()).toThrow(session.AuthSessionUnavailableError);
-    await expect(session.loginWithCredentials(user.email, 'password', true)).rejects.toBeInstanceOf(
+    await expect(session.loginWithCredentials(user.username, 'password', true)).rejects.toBeInstanceOf(
       session.AuthSessionUnavailableError
     );
     expect(api.login).not.toHaveBeenCalled();
@@ -375,8 +425,8 @@ describe('identity account transitions', () => {
       })
       .mockImplementationOnce(() => second.promise);
 
-    const firstOutcome = session.loginWithCredentials(user.email, 'password-a', true).catch((error) => error);
-    const secondLogin = session.loginWithCredentials(userB.email, 'password-b', false);
+    const firstOutcome = session.loginWithCredentials(user.username, 'password-a', true).catch((error) => error);
+    const secondLogin = session.loginWithCredentials(userB.username, 'password-b', false);
 
     expect(firstSignal?.aborted).toBe(true);
     second.resolve({ expires_in: 3600, token: 'token-b', user: userB });
@@ -396,7 +446,7 @@ describe('identity account transitions', () => {
       signal = nextSignal;
       return pending.promise;
     });
-    const loginOutcome = session.loginWithCredentials(user.email, 'password', true).catch((error) => error);
+    const loginOutcome = session.loginWithCredentials(user.username, 'password', true).catch((error) => error);
 
     await session.logoutSession();
     pending.resolve({ expires_in: 3600, token: 'late-token', user });
@@ -426,7 +476,7 @@ describe('media cookie recovery on restore', () => {
 describe('protected media cookie recovery', () => {
   it('shares one in-flight refresh between concurrent callers in the same account epoch', async () => {
     await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     const refresh = createDeferred<{ success: boolean }>();
     api.refreshMediaCookie.mockReturnValueOnce(refresh.promise);
 
@@ -442,7 +492,7 @@ describe('protected media cookie recovery', () => {
 
   it('aborts the old cookie request before a new account transport starts and gives the new epoch a fresh flight', async () => {
     await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     const oldRefresh = createDeferred<{ success: boolean }>();
     const newRefresh = createDeferred<{ success: boolean }>();
     let oldSignal: AbortSignal | undefined;
@@ -472,7 +522,7 @@ describe('protected media cookie recovery', () => {
       testState.events.push('api.login:new-account');
       return Promise.resolve({ expires_in: 3600, token: 'token-b', user: userB });
     });
-    await session.loginWithCredentials(userB.email, 'password', true);
+    await session.loginWithCredentials(userB.username, 'password', true);
 
     expect(oldSignal?.aborted).toBe(true);
     expect(testState.events.indexOf('refresh.abort')).toBeGreaterThanOrEqual(0);
@@ -521,7 +571,7 @@ describe('cross-tab credential reconciliation', () => {
 
   const signInAsUserA = async (): Promise<ReturnType<typeof createObservedLifecycle>> => {
     const observed = await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', true);
+    await session.loginWithCredentials(user.username, 'password', true);
     startSync();
     testState.events.length = 0;
 
@@ -582,7 +632,7 @@ describe('session expiry warning', () => {
   const signInWith = async (token: string): Promise<void> => {
     api.login.mockResolvedValueOnce({ expires_in: 3600, token, user });
     await resolveSignedOutMultiuserSession();
-    await session.loginWithCredentials(user.email, 'password', false);
+    await session.loginWithCredentials(user.username, 'password', false);
   };
 
   it('warns once the held token is within the lead of its expiry, and withdraws the warning on renewal', async () => {

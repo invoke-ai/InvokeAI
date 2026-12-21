@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -21,7 +21,7 @@ InvokeAI किसी model का फ़ॉर्मैट फ़ाइल स�
 
 कोई असमर्थित फ़ाइल कैसे विफल होती है, यह फ़ाइल पर निर्भर करता है। कुछ फ़ाइलें बिल्कुल पहचानी नहीं जातीं और unknown model के रूप में इंस्टॉल होती हैं,
 और कारण सिर्फ़ server log में होता है: LTX-2 का Diffusers layout, Diffusers नामों वाली FLUX.3 single files जो
-torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mistral Small 3 के आकार वाले llama.cpp GGUFs जो scaled RoPE
+torchao exports नहीं हैं, और Mistral Small 3 के आकार वाले llama.cpp GGUFs जो scaled RoPE
 या attention temperature घोषित करते हैं, जैसे Devstral Small 2।
 बाकी फ़ाइलें अपने layer नामों से पहचानी जाती हैं और सिर्फ़ लोड होते समय विफल होती हैं या गलत व्यवहार करती हैं।
 
@@ -35,7 +35,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | परिवार | Diffusers | Single file (bf16) | fp8 scaled | int8 | int4 | nvfp4 | MXFP8 | GGUF | SDNQ | NF4 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | [SD 1.x / 2.x](/users-guide/models/local-models/stable-diffusion-1-2/), [SDXL](/users-guide/models/local-models/sdxl/) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | R | ✗ | ✗ |
-| [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (सिर्फ़ transformer: T5, CLIP-L, CLIP-G और VAE अलग से इंस्टॉल किए जाते हैं) | ✗ | ✗ |
+| [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✓ (native MMDiT safetensors, सिर्फ़ transformer) | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (सिर्फ़ transformer: T5, CLIP-L, CLIP-G और VAE अलग से इंस्टॉल किए जाते हैं) | ✗ | ✗ |
 | [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | ✓ |
 | [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | Diffusers फ़ोल्डर के अंदर (FLUX.2 [dev]) |
 | [FLUX.3](/users-guide/models/local-models/flux-3/) | ✓ | ✓ | ✓ | ✓ | R | ✓ | – | ✓ | – | – |
@@ -50,7 +50,8 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | unsloth torchao build ✓, बाकी R | ✓ | R | R | R | ✓ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (सिर्फ़ 2.5) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 - **int8** का मतलब ComfyUI के `int8_convrot` (`int8_tensorwise`) builds हैं; NVIDIA GPUs पर [int8 Compute](/configuration/optimization/int8-compute/)
   उन्हें int8 tensor cores पर चलाता है। **int4** का मतलब उनके packed 4-bit समकक्ष हैं, `convrot_w4a4` और
@@ -64,9 +65,18 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   अस्वीकार किए जाते हैं। Ideogram 4 उन torchao exports को अस्वीकार करता है जिन्हें वह पहचानता है; जिस export ने उन projections को भी quantize किया है जिनसे Ideogram 4
   पहचाना जाता है, वह Ideogram 4 के रूप में इंस्टॉल ही नहीं होता। ComfyUI के दूसरे low-bit layouts (`w4a8`, `w6a8`, SVDQuant)
   सपोर्टेड नहीं हैं; Krea-2, Qwen-Image और Wan 2.2 उन्हें इंस्टॉल के समय अस्वीकार करते हैं।
+- **int8 का memory उपयोग।** int8 weights memory में int8 ही रहते हैं, सिवाय norms, embeddings और उन layers के जिनकी
+  मॉडल को ज़्यादा precision में ज़रूरत होती है। MiniMax H3 को जिन layers की ज़्यादा precision में ज़रूरत होती है,
+  उन्हें वह लोड होते समय float32 में expand करता है, जो फ़ाइल में उनके आकार से चार गुना जगह लेता है। हर build में ये
+  video और audio के input projections और output heads हैं; pruned builds में AdaLN projections और output norm भी, और
+  full builds में timestep embedder भी। जिस फ़ाइल का `comfy_quant` marker किसी layer को int8 बताता है लेकिन उसका
+  weight किसी और type में रखा है, उसे मॉडल लोड होते समय अस्वीकार कर दिया जाता है, क्योंकि बचा हुआ int8 scale लगाने से
+  weight खराब हो जाएगा। मॉडल का कोई दूसरा build इस्तेमाल करें।
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
+- **SD 3 native safetensors** dense MMDiT transformer को FP16, BF16 या FP32 में लोड करते हैं। T5, CLIP-L,
+  CLIP-G और VAE को अलग से चुनें, भले ही वे फ़ाइल में शामिल हों।
 - **SD 3 GGUF** में city96 के transformer-only builds और stable-diffusion.cpp के conversions आते हैं, जिनका bundled VAE
   इस्तेमाल नहीं होता।
 - LTX-2.0/2.3 फ़ाइलें, GGUF builds सहित, संदेश के साथ इंस्टॉल होने में विफल होती हैं। Wan 2.1, Wan Animate, S2V, Fun-Control
@@ -81,7 +91,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | CLIP-L / CLIP-G | SD, SDXL, FLUX.1, SD 3 | ✓ | ✓ | R | R | – | ✗ | FLUX.1 SDNQ pipeline के अंदर CLIP-L |
 | Qwen3 0.6B / 4B / 8B | Z-Image (4B), FLUX.2 Klein (4B, 8B), Anima (0.6B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Qwen3-VL 4B / 8B | Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 (8B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Qwen3-VL 32B (truncated) | MiniMax H3 | Diffusers फ़ोल्डर में | ✓ | L | ✓ | L | ✗ | ✗ |
+| Qwen3-VL 32B (truncated) | MiniMax H3, MiniMax-H3-Image | Diffusers फ़ोल्डर में | ✓ | L | ✓ | L | ✗ | ✗ |
 | Qwen3.5 4B | Anima 3.8B | ✗ | ✓ | R | – | R | ✗ | ✗ |
 | Qwen3.5 9B | MOSS-Image | Diffusers फ़ोल्डर में | ✓ | R | ✓ | R | ✗ | ✗ |
 | Qwen2.5-VL | Qwen-Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (सिर्फ़ text) | ✗ |
@@ -102,6 +112,11 @@ fp8 builds उन्हें संभाल सकने वाले GPU प�
 नहीं है, वहाँ धीमे emulate होता है। Single-file या Diffusers T5-XXL के लिए इसमें लगभग 19 GB RAM लगती है, इसलिए
 अगर RAM cache (`max_cache_ram_gb`) उससे छोटा है, तो उसे बढ़ाएँ या GGUF T5 इस्तेमाल करें। GGUF T5 अपने quantized
 weights packed रखता है; सिर्फ़ उसके dequantized embeddings और per-layer dequantization transients float32 होते हैं।
+
+Standalone Wan UMT5-XXL base फ़ोल्डर CPU पर float32 में चलते हैं, जब उनमें कोई quantization, fusion या PEFT adapter न हो।
+Encoder को float32 में लगभग 22.7 GB (21.1 GiB) और bfloat16 में 11.4 GB (10.6 GiB) चाहिए। अगर encoder
+`max_cache_ram_gb` (जो GiB में है) से बड़ा है, तो वह दूसरे cached models को हटा सकता है और हर prompt के लिए दोबारा लोड हो सकता है। अगर
+सिस्टम में पर्याप्त RAM है, तो limit बढ़ाएँ। Wan UMT5 GGUF एक अलग loader इस्तेमाल करता है।
 
 ComfyUI के scaled fp8 layout में single-file Qwen3 और Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) encoders भी fp8 संभाल सकने वाले GPU पर
 अपनी Linear layers fp8 में, फ़ाइल के अपने scales के साथ, रखते हैं: Qwen3 4B के लिए लगभग 8.0 GB की जगह लगभग 4.4 GB,
@@ -158,6 +173,7 @@ Text LLM workflow nodes चलाते हैं।
 |---|---|---|---|---|---|
 | Causal language models (`…ForCausalLM`), Gemma-4 | ✓ | ✗ | ✗ | ✗ | ✗ |
 | Qwen3.5 vision-language models, जैसे [FLUX.3 prompt upsampler](/users-guide/models/local-models/flux-3/#prompt-upsampler-model) | ✓ | ✓ (9B) | ✓ (9B) | ✗ | R (w4a8, fp8 scaled, nvfp4, mxfp8) |
+| Qwen3-VL 4B / 8B Instruct, single-file Qwen3-VL encoders के रूप में (सिर्फ़ text) | ✗ | ✓ | ✓ (4B) | ✗ | ✓ (fp8 scaled, nvfp4, mxfp8) |
 
 फ़ोल्डर का मतलब tokenizer फ़ाइलों वाला Hugging Face model फ़ोल्डर है; quantized फ़ोल्डर (bitsandbytes, GPTQ, AWQ)
 सपोर्टेड नहीं हैं। Gemma-4 और Qwen3.5 फ़ोल्डर इमेज भी पढ़ते हैं, जब फ़ोल्डर में उनकी processor फ़ाइलें हों। Single file
@@ -181,6 +197,18 @@ Role सिर्फ़ architecture और साइज़ पर निर्�
 भी पेश किया जाता है, और conditioning उसके weights के अनुसार होती है। Anima का अपना encoder Qwen3-0.6B Base (`qwen_3_06b_base`) है;
 post-trained Qwen3-0.6B फ़ोल्डर अलग तरह से condition करता है।
 
+Single-file Qwen3-VL 4B या 8B encoder (ComfyUI के `qwen3vl_4b_*` और `qwen3vl_8b_*`, bf16, fp8 scaled, nvfp4 या
+`int8_convrot` में) पूरा Qwen3-VL Instruct chat model है, इसलिए वह Text LLM के रूप में भी काम करता है। वह सिर्फ़ text पढ़ता है:
+इमेज के साथ Expand Prompt उसे अस्वीकार करता है। 4B अपने token embedding को LM head के रूप में इस्तेमाल करता है, इसलिए हर 4B फ़ाइल काम करती है। 8B
+फ़ाइल तब काम करती है जब उसमें अपना LM head float weight के रूप में हो, जो compute dtype तक चौड़ा करके लोड होता है: bf16, fp16 या
+fp32, या float8_e4m3fn / float8_e5m2, weight के अनुरूप scale के साथ या उसके बिना (MXFP8 scale सिर्फ़ तब, जब फ़ाइल का
+`comfy_quant` marker या `_quantization_metadata` header उसका नाम देता हो)। बिना LM head वाली, या packed, integer या fnuz
+LM head वाली 8B फ़ाइल सिर्फ़ encoder है। Vision tower डिस्क पर ही रहता है। **Run on CPU** पर सेट होने पर Text LLM
+float32 में गणना करता है। Qwen3-VL GGUF encoders को Text LLM role नहीं मिलता, क्योंकि उनकी layers हर forward पर
+unpack होती हैं, जो text बनाने के लिए बहुत धीमा है; Qwen3-VL encoder फ़ोल्डरों और MiniMax H3 के truncated encoder को भी यह नहीं मिलता। पहले
+इंस्टॉल किए गए encoder को re-identify करने पर यह role मिलता है। Encoder और Text LLM model cache में अलग-अलग entries हैं, इसलिए दोनों के इस्तेमाल के बाद
+फ़ाइल के weights एक के हटाए जाने तक दो बार memory में रह सकते हैं।
+
 ## VAEs
 
 | VAE | Single file | Diffusers | किसके द्वारा इस्तेमाल |
@@ -190,7 +218,11 @@ post-trained Qwen3-0.6B फ़ोल्डर अलग तरह से conditi
 | Wan (16 और 48 channels) | ✓ | ✓ | Wan 2.2; Wan 2.1 VAE Anima द्वारा भी |
 | Qwen-Image | ✓ | ✗ | Qwen-Image, Krea-2 |
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
-| CogView4, LTX-2, MiniMax H3 | – | bundled | model के अपने फ़ोल्डर से लिया जाता है |
+| CogView4, LTX-2, MiniMax H3, MiniMax-H3-Image | – | bundled | model के अपने फ़ोल्डर से लिया जाता है |
+
+Wan VAE single files diffusers layout में और उस मूल Wan layout में लोड होती हैं जिसे ComfyUI repackages इस्तेमाल करते हैं। 48-channel
+फ़ाइल हमेशा Wan 2.2 का VAE होती है। 16-channel फ़ाइल तब Wan के अंतर्गत रखी जाती है जब उसके नाम में `wan` हो; नहीं तो वह
+Anima (मूल layout) या Qwen-Image (diffusers layout) में जाती है।
 
 Standalone single-file LTX-2 या MiniMax H3 VAE, वीडियो या audio, पहचाना नहीं जाता और Unknown रहता है।
 
@@ -238,6 +270,44 @@ starter models करते हैं, उसे किसी नाम की �
 - Diffusers `AutoencoderTiny` फ़ोल्डर (उदाहरण के लिए पूरी `madebyollin/taesdxl` repository) VAE के रूप में
   इंस्टॉल होता है और previews के लिए इस्तेमाल नहीं होता। इसकी जगह single file इंस्टॉल करें।
 
+## Background हटाना
+
+[BiRefNet](https://github.com/ZhengPeng7/BiRefNet) models इमेज का foreground काटकर अलग करते हैं: **Remove Background
+(BiRefNet)** node इमेज को soft alpha channel के साथ आउटपुट करता है, और उसी alpha को mask के रूप में भी। Model Manager इन्हें
+**Background Removal** models के रूप में सूचीबद्ध करता है, base **Any** के अंतर्गत।
+
+| Layout | लोड होता है |
+|---|---|
+| Hugging Face फ़ोल्डर (`config.json` जो `BiRefNet` architecture का नाम देती है, एक `.safetensors` फ़ाइल) | ✓ |
+| एकल `.safetensors` फ़ाइल | ✓ |
+| `.pth`, `.pt` या `.ckpt` फ़ाइलें, ONNX और TensorRT builds | ✗ (पहचाने नहीं जाते) |
+
+- **Backbones:** Swin-L (BiRefNet, BiRefNet_HR, BiRefNet-matting, portrait, dynamic और बाकी full-size releases)
+  और Swin-T (BiRefNet_lite)। Swin-S या Swin-B backbone वाला BiRefNet अस्वीकार किया जाता है (**R**), और संदेश समर्थित backbones के नाम बताता है।
+  PVTv2, ResNet, VGG या DINO backbone वाला BiRefNet के रूप में पहचाना नहीं जाता: single file
+  अज्ञात model के रूप में इंस्टॉल होती है, और उसका फ़ोल्डर अस्वीकार किया जाता है (**R**), क्योंकि उसमें Swin backbone वाले BiRefNet के सभी हिस्से
+  नहीं होते।
+- **Storage:** float16, bfloat16 और float32 फ़ाइलें सभी लोड होती हैं। weights GPU पर float16 में चलते हैं (तब भी जब
+  कॉन्फ़िगर की गई precision bfloat16 हो, जो अस्पष्ट इमेज पर अस्थिर मापी गई), जहाँ float32 कॉन्फ़िगर है वहाँ float32 में, और
+  CPU तथा Apple Silicon (MPS) पर float32 में, जहाँ model CPU पर चलता है। Swin के relative-position indices किसी भी integer type में
+  स्टोर हो सकते हैं, बशर्ते उनके मान सही हों। इंस्टॉल सिर्फ़ उनका type और shape जाँचता है, क्योंकि वह tensor data नहीं पढ़ता: गलत index
+  मानों वाली फ़ाइल इंस्टॉल हो जाती है, और model लोड होते समय, चलने से पहले, एक संदेश के साथ अस्वीकार की जाती है।
+- **R:** ऐसी फ़ाइल जिसमें BiRefNet के हिस्से हैं पर tensors कम या ज़्यादा हैं, tensors का shape अलग है, weights
+  integers या float8 के रूप में स्टोर हैं, Swin के position indices ऐसे type में स्टोर हैं जो उन्हें नहीं रख सकता, या quantized
+  weights या कोई फ़ालतू `.scale` tensor है; अधूरी `.safetensors` फ़ाइल (रुका हुआ डाउनलोड); ऐसा फ़ोल्डर जिसकी
+  `.safetensors` फ़ाइल पढ़ी नहीं जा सकती, या जिसमें ठीक एक ऐसी फ़ाइल नहीं है (उदाहरण के लिए सिर्फ़ `pytorch_model.bin`
+  या weights की दूसरी copy)। जिस single file में BiRefNet के सभी हिस्से नहीं हैं, वह पहचानी नहीं जाती और
+  अज्ञात model के रूप में इंस्टॉल होती है।
+- **Resolution:** weights यह नहीं बताते कि model किस size पर train हुआ था, इसलिए record उसे नाम से लेता है: ऐसे नाम के लिए 2048
+  जिसमें `BiRefNet` और `HR` या `2K` पूरे token के रूप में हों (`BiRefNet_HR`, `BiRefNet_HR-matting`), बाकी के लिए
+  1024 (`BiRefNet-HRSOD`, या `HR` नाम का फ़ोल्डर जो BiRefNet नहीं कहता, 1024 ही रहते हैं)। node का **Resolution**
+  इनपुट इसे override करता है (4096 तक, 32 के चरणों में); 0 record वाला मान इस्तेमाल करता है।
+
+बिना विवरण के इंस्टॉल किए गए BiRefNet को ऐसा विवरण मिलता है जो उसके नाम से उसका उद्देश्य बताता है (उदाहरण के लिए "Soft edges such as hair, fur and glass. 1024 px, Swin-L."), और जिसे Remove Background का model menu दिखाता है।
+
+Starter models: BiRefNet, BiRefNet HR, BiRefNet Matting और BiRefNet Lite, सभी MIT-licensed।
+
+
 ## LoRAs और adapters
 
 | परिवार | LoRA | ControlNet | दूसरे adapters |
@@ -249,12 +319,16 @@ starter models करते हैं, उसे किसी नाम की �
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya और Diffusers PEFT, LoKR सहित, और Qwen-Image के लिए LoHA, जहाँ family पेज पर बताया गया है) | Qwen-Image (single-file checkpoint: Fun और InstantX ControlNet Unions; InstantX Inpainting अस्वीकार किया जाता है), Anima (ControlNet-LLLite) | Krea-2 Control LoRA |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT और kohya, LoKR, LoHA और DoRA सहित, जैसा family पेज पर बताया गया है) | ✗ | |
 | FLUX.3 | ✓ (diffusers/PEFT, ComfyUI और ai-toolkit फ़ाइलें और Diffusers फ़ोल्डर, DoRA सहित, और diffusers या BFL module नामों के तहत LoKR और LoHA; LyCORIS के flattened `lycoris_…` नाम पहचाने नहीं जाते, और diffusers header वाले PEFT LoKr/LoHa adapters और distillation extracts अस्वीकार किए जाते हैं, जैसा family पेज पर बताया गया है) | ✗ | |
-| LTX-2, MiniMax H3 | ✓ (plain low-rank; LoKR, LoHA और DoRA अस्वीकार किए जाते हैं) | ✗ | |
+| LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (plain low-rank; LoKR, LoHA और DoRA अस्वीकार किए जाते हैं) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR और LoHA भी, DoRA अस्वीकार किया जाता है) | ✗ | |
-| SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers और GGUF mains पर) | ✗ | |
+| SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers, native safetensors और GGUF main models पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता) | ✗ | |
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
 | CogView4 | ✗ | ✗ | |
+
+समर्थित Diffusers LoRA फ़ोल्डरों के लिए InvokeAI पहचान और लोडिंग, दोनों के लिए `pytorch_lora_weights.safetensors` इस्तेमाल करता है। वह फ़ाइल
+न हो तो `pytorch_lora_weights.bin` इस्तेमाल करता है। दोनों नाम फ़ोल्डर के सबसे ऊपरी स्तर की फ़ाइलों के लिए हैं। `checkpoint-*/`
+subfolders में कॉपी किए गए weights अनदेखे किए जाते हैं।
 
 FLUX.1 और FLUX.2 ऐसे ComfyUI/OneTrainer PEFT LoRAs भी स्वीकार करते हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं।
 इन `diffusion_model.` फ़ाइलों में per-layer `.alpha` values LoRA scale सेट करती हैं।
@@ -266,6 +340,12 @@ FLUX.1 और FLUX.2 kohya LoRAs (`lora_unet_…`) transformer blocks के ब
 timestep, text और guidance embedders, `norm_out` और अंतिम `proj_out` train कर सकते हैं; इन फ़ाइलों में single-block layers भी होनी चाहिए।
 जिस kohya फ़ाइल में सिर्फ़ ऐसी layers हैं, बिना किसी transformer block या text-encoder layer के, वह FLUX के रूप में पहचानी नहीं जाती,
 क्योंकि Qwen-Image और SD 3 इनमें से कुछ के नाम एक जैसे रखते हैं। FLUX.2 पर guidance embedder सिर्फ़ FLUX.2 [dev] में मौजूद है।
+
+जो SDXL LoRAs एक ही UNet layer को Stability AI (`input_blocks_…`) और diffusers (`down_blocks_…`) दोनों conventions में नाम देते हैं,
+वे लोड होते हैं। दो LoRAs को जोड़ने वाले merge tools ऐसी फ़ाइलें लिखते हैं। दोनों copies लागू होती हैं (जोड़ी जाती हैं), और एक जैसी copies एक ही
+बार लागू होती हैं। इसलिए ऐसा LoRA उन apps से ज़्यादा तेज़ असर कर सकता है जो सिर्फ़ एक copy लागू करते हैं, तो कम weight मदद कर सकता है। जिन सादे
+LoRA copies के shapes मेल नहीं खाते, जैसे अलग-अलग model families से, उनके कारण LoRA तब लोड होने में विफल होता है जब कोई generation उसे इस्तेमाल करता है, और
+error में उस LoRA का नाम होता है।
 
 SimpleTuner की LyCORIS training अपनी layers को model के अपने module नामों के साथ, `lycoris_`
 prefix के पीछे flatten करके लिखती है (उदाहरण के लिए `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`)। इस layout की फ़ाइलें
@@ -317,6 +397,13 @@ projection वाली फ़ाइल को Control LoRA के रूप म
 Z-Image, Qwen-Image, Anima और MOSS-Image पर, `lora_A`/`lora_B` layout में DoRA (`dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) अपनी magnitude के साथ लागू होता है। DoRA वहाँ काम करता है जहाँ transformer weight dequantize किया जा सकता है (GGUF, SDNQ, int8/int4-convrot, nvfp4, fp8), लेकिन
 bitsandbytes NF4/LLM.int8 bases पर नहीं।
+
+DoRA magnitude (`dora_wd`, "DoKr" और "DoHa") वाली LyCORIS LoKr और LoHa layers उसे वहाँ लागू करती हैं जहाँ फ़ाइल LoKr या LoHa के रूप में लोड होती है:
+magnitude, जोड़े गए update के साथ weight को normalize करती है, जैसा low-rank DoRA में होता है, और उन्हीं weight formats पर। अपवाद bitsandbytes NF4 और
+LLM.int8 है, जहाँ ऐसी layer अपनी magnitude के बिना, सादे LoKr या LoHa की तरह लागू होती है, और एक warning एक बार यह बताती है। DoKr और DoHa फ़ाइलें इंस्टॉल के समय उन families
+द्वारा अस्वीकार की जाती हैं जिनके ऊपर के LoRA कॉलम में DoRA फ़ाइलें अस्वीकार होती हैं, और FLUX.3, MOSS-Image और Qwen-Image-2.1 द्वारा, जो सिर्फ़ low-rank DoRA
+स्वीकार करते हैं। fused FLUX.2 QKV projection पर output-axis magnitude ठीक-ठीक बँट जाती है; input-axis वाली magnitude को Q, K और V में नहीं बाँटा जा सकता, इसलिए वह layer
+सादे LoKr या LoHa की तरह लागू होती है और conversion ऐसी layers की गिनती के साथ एक warning लॉग करता है।
 
 Anima के Diffusers PEFT LoRAs अपने layer नाम दूसरे transformers (LTX-2, LTX-Video, CogView4, PixArt,
 Sana और दूसरे) के साथ साझा करते हैं। जिस फ़ाइल की attention widths Anima की नहीं हैं, वह Anima के रूप में पहचानी नहीं जाती। अगर कोई दूसरी सपोर्टेड
