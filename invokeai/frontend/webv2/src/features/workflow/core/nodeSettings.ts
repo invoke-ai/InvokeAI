@@ -65,21 +65,21 @@ const booleanSetting = (name: NodeSettingName, title: string, description: strin
   uiOrder: null,
 });
 
-const NODE_SETTING_TEMPLATES: Record<NodeSettingName, FieldInputTemplate> = {
-  [IS_INTERMEDIATE_SETTING]: booleanSetting(
-    IS_INTERMEDIATE_SETTING,
-    'Save to Gallery',
-    'Stored as “intermediate”: true keeps the node’s images out of the Gallery.'
-  ),
-  [USE_CACHE_SETTING]: booleanSetting(
-    USE_CACHE_SETTING,
-    'Use cache',
-    'Reuse the result of an identical earlier run of this node.'
-  ),
-};
+const nodeSettingTemplates: Partial<Record<NodeSettingName, FieldInputTemplate>> = {};
 
-/** The boolean input a setting presents to connections and the form. */
-export const getNodeSettingTemplate = (name: NodeSettingName): FieldInputTemplate => NODE_SETTING_TEMPLATES[name];
+/**
+ * The boolean input a setting presents to connections and the form, one stable object per setting. Built on first use:
+ * a call at module scope would make this module side-effectful, and every barrel through it would stop tree-shaking.
+ */
+export const getNodeSettingTemplate = (name: NodeSettingName): FieldInputTemplate =>
+  (nodeSettingTemplates[name] ??=
+    name === USE_CACHE_SETTING
+      ? booleanSetting(name, 'Use cache', 'Reuse the result of an identical earlier run of this node.')
+      : booleanSetting(
+          name,
+          'Save to Gallery',
+          'Stored as “intermediate”: true keeps the node’s images out of the Gallery.'
+        ));
 
 /** The value stored on the node, as the backend field carries it (not inverted). */
 export const getNodeSettingValue = (node: WorkflowInvocationNode, name: NodeSettingName): boolean =>

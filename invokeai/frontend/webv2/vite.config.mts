@@ -258,6 +258,8 @@ const WORKFLOW_CORE_MODULES = [
   '/features/workflow/core/forLoops.ts',
   '/features/workflow/core/graphIndex.ts',
   '/features/workflow/core/inputTemplates.ts',
+  '/features/workflow/core/nodeSettings.ts',
+  '/features/workflow/core/nodeTypes.ts',
   '/features/workflow/core/readinessIssues.ts',
   '/features/workflow/core/types.ts',
   '/features/workflow/core/validation.ts',
