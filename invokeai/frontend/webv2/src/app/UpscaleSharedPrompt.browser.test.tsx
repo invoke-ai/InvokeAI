@@ -78,7 +78,11 @@ const noop = () => undefined;
 const generationAdapterBase = {
   account: { currentUserId: null, multiuserEnabled: false },
   capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-  gallery: { findImage: noop, selectedImage: null, touchImages: noop },
+  gallery: {
+    findImage: noop,
+    selectedImageStore: { getSnapshot: () => null, subscribe: () => noop },
+    touchImages: noop,
+  },
   models: { catalog: [], ensureLoaded: noop, openManager: noop, status: 'loaded' },
   notifications: { error: noop, info: noop, reportError: noop, undoable: noop },
   project: { activeProjectId: 'project', invocationSourceId: 'upscale', showPromptSyntaxHighlighting: false },

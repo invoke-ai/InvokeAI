@@ -1,10 +1,15 @@
 import { chakra, Checkbox, Input } from '@chakra-ui/react';
 import { loginSchema } from '@features/identity/core/schemas';
-import { isLoginAttemptSupersededError, loginWithCredentials, useAuthSession } from '@features/identity/session';
+import {
+  getAuthSession,
+  isLoginAttemptSupersededError,
+  loginWithCredentials,
+  useAuthSession,
+} from '@features/identity/session';
 import { useZodForm } from '@platform/react/useZodForm';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Field } from '@platform/ui';
-import { Navigate, useSearch } from '@tanstack/react-router';
+import { Navigate, useNavigate, useSearch } from '@tanstack/react-router';
 import { useCallback, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -36,13 +41,14 @@ export const LoginScreen = () => {
   const returnTo = useSearch({ select: (search: { returnTo?: string }) => search.returnTo, strict: false });
   // Captured as the screen opens: a successful sign-in clears the session's record of who expired.
   const [returnFor] = useState(() => (returnTo === undefined ? null : session.expiredUserId));
-  const form = useZodForm(loginSchema, { email: '', password: '', rememberMe: false });
+  const form = useZodForm(loginSchema, { identifier: '', password: '', rememberMe: false });
+  const navigate = useNavigate();
 
   const submit = useCallback(
     () =>
       form.handleSubmit(async (values) => {
         try {
-          await loginWithCredentials(values.email, values.password, values.rememberMe);
+          await loginWithCredentials(values.identifier, values.password, values.rememberMe);
         } catch (error) {
           // A newer identity transition supersedes this submit; stale completion must neither navigate nor report an
           // error.
@@ -52,8 +58,17 @@ export const LoginScreen = () => {
 
           throw new Error(getApiErrorMessage(error, t('auth.signInFailed')));
         }
+        const { user } = getAuthSession();
+        if (user?.is_admin === true) {
+          // Loaded on demand: the sign-in screen is in the initial bundle, and only an administrator gets the notice.
+          void import('./singleUserWorkNotice')
+            .then(({ announceSingleUserWork }) =>
+              announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))
+            )
+            .catch(() => undefined); // Only a hint; the Users page shows the same state.
+        }
       }),
-    [form, t]
+    [form, navigate, t]
   );
 
   const handleSubmit = useCallback(
@@ -64,8 +79,8 @@ export const LoginScreen = () => {
     [submit]
   );
 
-  const handleEmailChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
+  const handleIdentifierChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('identifier', event.target.value),
     [form]
   );
 
@@ -97,15 +112,14 @@ export const LoginScreen = () => {
       <chakra.form display="flex" flexDirection="column" gap="4" onSubmit={handleSubmit}>
         {session.sessionExpired ? <AuthFormAlert message={t('auth.sessionExpired')} tone="warning" /> : null}
         {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-        <Field error={form.errors.email} label={t('users.email')}>
+        <Field error={form.errors.identifier} label={t('auth.usernameOrEmail')}>
           <Input
-            aria-invalid={form.errors.email ? true : undefined}
-            autoComplete="email"
+            aria-invalid={form.errors.identifier ? true : undefined}
+            autoComplete="username"
             autoFocus
-            placeholder="you@example.com"
             size="lg"
-            value={form.values.email}
-            onChange={handleEmailChange}
+            value={form.values.identifier}
+            onChange={handleIdentifierChange}
           />
         </Field>
         <Field error={form.errors.password} label={t('auth.password')}>

@@ -330,9 +330,9 @@ export const WorkbenchShell = () => {
                   onSelect={handleSelect}
                   onToggle={handleToggleLeft}
                 />
-                {isLeftPanelShown ? <LeftPanel instanceId={leftRegion.activeInstanceId} /> : null}
+                <LeftPanel instanceId={leftRegion.activeInstanceId} isShown={isLeftPanelShown} />
                 <CenterArea />
-                {isRightPanelShown ? <RightPanel instanceId={rightRegion.activeInstanceId} /> : null}
+                <RightPanel instanceId={rightRegion.activeInstanceId} isShown={isRightPanelShown} />
                 <WidgetBar
                   edgeRegion={isRightPanelShown ? 'right' : 'center'}
                   groups={rightRailGroups}

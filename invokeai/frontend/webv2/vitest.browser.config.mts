@@ -150,11 +150,21 @@ const nativeDrag: BrowserCommand<
 
 const devicePixelRatioSessions = new Map<string, CDPSession>();
 
-/** Chromium drops the override with the CDP session that set it, so the session stays open until restored. */
+/**
+ * Chromium drops the override with the CDP session that set it, so the session stays open until restored. Detaching
+ * it also drops the viewport Playwright last applied, leaving an earlier file's size on the page while Vitest's
+ * viewport cache and Playwright's own record still say `TEST_VIEWPORT`, so neither would ever re-apply it.
+ */
 const emulateDevicePixelRatio: BrowserCommand<[ratio: number | null]> = async ({ context, page, sessionId }, ratio) => {
   const previous = devicePixelRatioSessions.get(sessionId);
   devicePixelRatioSessions.delete(sessionId);
-  await previous?.detach();
+  if (previous) {
+    await previous.detach();
+    // A resize to the same size is skipped as already applied, so step off it first.
+    const size = page.viewportSize() ?? TEST_VIEWPORT;
+    await page.setViewportSize({ ...size, width: size.width + 1 });
+    await page.setViewportSize(size);
+  }
   if (ratio === null) {
     return;
   }

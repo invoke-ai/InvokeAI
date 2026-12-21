@@ -8,6 +8,7 @@ import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
 import { Box, ChakraProvider } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { getCanvasStagingSlots } from '@workbench/canvasStagingView';
+import { getAutoSwitchHolds } from '@workbench/workbenchState';
 import { createInitialWorkbenchState, workbenchReducer } from '@workbench/workbenchState.testing';
 import { createInstance } from 'i18next';
 import { act, useState } from 'react';
@@ -145,6 +146,7 @@ const renderStagingBar = async (
                   antialiasProgressImages={false}
                   areThumbnailsVisible
                   autoSwitchMode="off"
+                  autoSwitchPaused={false}
                   canAccept
                   hasMultipleSlots={slotCount > 1}
                   isGenerating={isGenerating}
@@ -324,6 +326,7 @@ describe('StagingBar focus', () => {
                 antialiasProgressImages={false}
                 areThumbnailsVisible
                 autoSwitchMode="off"
+                autoSwitchPaused={false}
                 canAccept
                 hasMultipleSlots={remaining.length > 1}
                 isGenerating={false}
@@ -577,6 +580,7 @@ describe('StagingBar picks and Auto-switch', () => {
               antialiasProgressImages={false}
               areThumbnailsVisible
               autoSwitchMode={stagingArea.autoSwitchMode}
+              autoSwitchPaused={getAutoSwitchHolds(state, project.id).canvas}
               canAccept
               hasMultipleSlots={slots.length > 1}
               isGenerating
@@ -623,17 +627,24 @@ describe('StagingBar picks and Auto-switch', () => {
   const thumbnail = (number: number) =>
     page.getByRole('button', { exact: true, name: `Select staged candidate ${number}` });
 
-  it.each(['latest', 'progress'] as const)(
-    'clicking off the newest result under %s turns Auto-switch Off',
-    async (mode) => {
-      await renderWired(mode);
+  it.each([
+    ['latest', 'Newest'],
+    ['progress', 'In progress'],
+  ] as const)('clicking off the newest result under %s pauses Auto-switch and keeps the mode', async (mode, label) => {
+    await renderWired(mode);
 
-      await thumbnail(1).click();
+    await thumbnail(1).click();
 
-      await expect.element(autoSwitch()).toHaveAccessibleName('Auto-switch: Off');
-      await expect.element(thumbnail(1)).toHaveAttribute('aria-current', 'true');
-    }
-  );
+    await expect
+      .element(autoSwitch())
+      .toHaveAccessibleName(`Auto-switch: ${label}, paused until the next Invoke to this canvas`);
+    await expect.element(autoSwitch()).toHaveTextContent(`${label}, paused`);
+    await expect.element(thumbnail(1)).toHaveAttribute('aria-current', 'true');
+
+    await autoSwitch().click();
+    await page.getByRole('menuitemradio', { name: label }).click();
+    await expect.element(autoSwitch()).toHaveAccessibleName(`Auto-switch: ${label}`);
+  });
 
   it.each(['off', 'latest', 'progress'] as const)(
     'clicking the image still generating under %s follows it: Auto-switch In progress',

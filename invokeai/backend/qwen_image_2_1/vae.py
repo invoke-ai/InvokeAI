@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from invokeai.backend.util.devices import device_has_dedicated_vram
+from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
 from invokeai.backend.util.vae_working_memory import should_pretile_vae_decode
 from invokeai.backend.working_memory.coefficients import find_entry, shipped_data
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
@@ -223,12 +223,9 @@ def untiled_peak_bytes(
 
 
 def default_tile_size(operation: Literal["encode", "decode"], device: torch.device, element_size: int) -> int:
-    """The largest tile whose encode or decode takes at most half of the device's memory."""
-    if device.type == "cuda":
-        total = torch.cuda.get_device_properties(device).total_memory
-    elif device.type == "xpu" and device_has_dedicated_vram(device):
-        total = torch.xpu.get_device_properties(device).total_memory
-    else:
+    """The largest tile whose estimate takes at most half the available memory budget."""
+    total = execution_capacity_bytes(device, purpose="vae_tile")
+    if total is None:
         return _TILE_SIZES[0]
     for size in _TILE_SIZES:
         # Priced as one tile of a larger frame, as it will run and be reserved, tiling overhead included.

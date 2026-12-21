@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
 
 import { Badge, Flex, HStack, Icon, Image, Stack, Text } from '@chakra-ui/react';
+import { getUserLabel } from '@features/identity';
 import { getIntermediatesRowKey, getKindInUse } from '@features/intermediates/core/types';
 import { formatBytes, formatCount } from '@platform/i18n/languages';
 import { absolutizeApiUrl } from '@platform/transport/http';
@@ -18,16 +19,19 @@ import { useTranslation } from 'react-i18next';
 export const getRowLabel = (row: IntermediatesRow, unassignedLabel: string): string =>
   row.projectId === null ? unassignedLabel : row.projectName || row.projectId;
 
+const getRowOwnerName = (row: IntermediatesRow): string =>
+  getUserLabel({ email: row.userEmail, username: row.userUsername });
+
 export const getOwnerLabel = (row: IntermediatesRow, t: TFunction): string =>
-  row.userDisplayName || row.userEmail || t('intermediates.owner.unknownAccount');
+  getRowOwnerName(row) || t('intermediates.owner.unknownAccount');
 
 /**
- * Adds the email to a display name, or a short id to an account with neither, keeping rows distinct for assistive tech.
+ * Adds the email to a username, or a short id to an account with neither, keeping rows distinct for assistive tech.
  */
 const getOwnerAccessibleLabel = (row: IntermediatesRow, t: TFunction): string =>
-  row.userDisplayName && row.userEmail
-    ? t('intermediates.owner.nameWithEmail', { email: row.userEmail, name: row.userDisplayName })
-    : row.userDisplayName || row.userEmail
+  row.userUsername && row.userEmail
+    ? t('intermediates.owner.nameWithEmail', { email: row.userEmail, name: row.userUsername })
+    : getRowOwnerName(row)
       ? getOwnerLabel(row, t)
       : t('intermediates.owner.unknownAccountWithId', { id: row.userId.slice(0, 8) });
 
