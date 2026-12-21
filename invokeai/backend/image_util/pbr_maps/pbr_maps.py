@@ -13,7 +13,6 @@ from safetensors.torch import load_file
 
 from invokeai.backend.image_util.pbr_maps.architecture.pbr_rrdb_net import PBR_RRDB_Net
 from invokeai.backend.image_util.pbr_maps.utils.image_ops import crop_seamless, esrgan_launcher_split_merge
-from invokeai.backend.util.devices import TorchDevice
 
 NORMAL_MAP_MODEL = (
     "https://huggingface.co/InvokeAI/pbr-material-maps/resolve/main/normal_map_generator.safetensors?download=true"
@@ -30,9 +29,8 @@ class PBRMapsGenerator:
         self.device = device
 
     @staticmethod
-    def load_model(model_path: pathlib.Path, device: torch.device) -> PBR_RRDB_Net:
-        state_dict = load_file(model_path.as_posix(), device=device.type)
-
+    def load_model(model_path: pathlib.Path) -> PBR_RRDB_Net:
+        state_dict = load_file(model_path, device="cpu")
         model = PBR_RRDB_Net(
             3,
             3,
@@ -48,16 +46,7 @@ class PBRMapsGenerator:
         )
 
         model.load_state_dict(state_dict, strict=False)
-
-        del state_dict
-        TorchDevice.empty_cache()
-
-        model.eval()
-
-        for _, v in model.named_parameters():
-            v.requires_grad = False
-
-        return model.to(device)
+        return model.eval().requires_grad_(False)
 
     def process(self, img: npt.NDArray[Any], model: PBR_RRDB_Net):
         img = img.astype(np.float32) / np.iinfo(img.dtype).max

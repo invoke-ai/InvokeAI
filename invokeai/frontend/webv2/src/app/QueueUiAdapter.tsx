@@ -1,4 +1,5 @@
 import type { QueueItem } from '@features/queue/contracts';
+import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 
 import { useAuthSession, useCapabilities } from '@features/identity';
@@ -10,7 +11,7 @@ import { areArraysEqual, shallowEqual } from '@platform/state/selectors';
 import { createMenuPartLoader } from '@platform/ui/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { isUnsubmittedQueueItem } from '@workbench/canvasStagingView';
-import { useWorkbenchPreferences } from '@workbench/settings/store';
+import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useNotify } from '@workbench/useNotify';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
 import {
@@ -48,6 +49,37 @@ const selectLocalRuns = (snapshot: WorkbenchSnapshot): QueueLocalRun[] =>
     project.queue.items.filter(isUnsubmittedQueueItem).map((item) => toQueueLocalRun(project.id, item))
   );
 
+const createLocalRunsSelector = () => {
+  let lastProjects: readonly Project[] | null = null;
+  let lastProjectItems: readonly (readonly QueueItem[])[] | null = null;
+  let lastResult: QueueLocalRun[] = [];
+
+  return (snapshot: WorkbenchSnapshot): QueueLocalRun[] => {
+    const { projects } = snapshot;
+
+    if (projects === lastProjects) {
+      return lastResult;
+    }
+
+    if (
+      lastProjects !== null &&
+      lastProjectItems !== null &&
+      projects.length === lastProjects.length &&
+      projects.every(
+        (project, index) => project.id === lastProjects![index]!.id && project.queue.items === lastProjectItems![index]
+      )
+    ) {
+      lastProjects = projects;
+      return lastResult;
+    }
+
+    lastProjects = projects;
+    lastProjectItems = projects.map((project) => project.queue.items);
+    lastResult = selectLocalRuns(snapshot);
+    return lastResult;
+  };
+};
+
 /** Runs map to fresh objects on every Workbench change; equal fields keep the previous list and its consumers still. */
 const areLocalRunsEqual = (left: QueueLocalRun[], right: QueueLocalRun[]): boolean =>
   left.length === right.length &&
@@ -75,14 +107,15 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
   const activeProjectName = useActiveProjectSelector((project) => project.name);
   const { canManageAppConfig, canManageModels } = useCapabilities();
   const session = useAuthSession();
-  const { queueJobsScope } = useWorkbenchPreferences();
+  const queueJobsScope = useWorkbenchPreferenceSelector((preferences) => preferences.queueJobsScope);
   const openWorkbenchWidget = useOpenWorkbenchWidget();
   const isConnected = useWorkbenchSelector((snapshot) => snapshot.backendConnection.status === 'connected');
   const openProjectIds = useWorkbenchSelector(
     (snapshot) => snapshot.projects.map((project) => project.id),
     areArraysEqual
   );
-  const localRuns = useWorkbenchSelector(selectLocalRuns, areLocalRunsEqual);
+  const selectCachedLocalRuns = useMemo(() => createLocalRunsSelector(), []);
+  const localRuns = useWorkbenchSelector(selectCachedLocalRuns, areLocalRunsEqual);
   const adapter = useMemo<QueueUiAdapter>(() => {
     const viewer = {
       currentUserId: session.user?.user_id ?? null,

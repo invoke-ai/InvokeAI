@@ -49,6 +49,8 @@ EXTERNAL_PROVIDER_CONFIG_FIELDS = (
     "external_atlascloud_base_url",
     "external_gemini_api_key",
     "external_gemini_base_url",
+    "external_minimax_api_key",
+    "external_minimax_base_url",
     "external_openai_api_key",
     "external_openai_base_url",
     "external_seedream_api_key",
@@ -171,6 +173,8 @@ class InvokeAIAppConfig(BaseSettings):
         external_atlascloud_api_key: API key for Atlas Cloud image generation.
         external_atlascloud_base_url: Base URL override for Atlas Cloud image generation.
         external_gemini_api_key: API key for Gemini image generation.
+        external_minimax_api_key: API key for MiniMax image generation.
+        external_minimax_base_url: Base URL override for MiniMax image generation.
         external_openai_api_key: API key for OpenAI image generation.
         external_gemini_base_url: Base URL override for Gemini image generation.
         external_openai_base_url: Base URL override for OpenAI image generation.
@@ -329,6 +333,10 @@ class InvokeAIAppConfig(BaseSettings):
         default=None, description="Base URL override for Atlas Cloud image generation."
     )
     external_gemini_api_key: Optional[str] = Field(default=None, description="API key for Gemini image generation.")
+    external_minimax_api_key: Optional[str] = Field(default=None, description="API key for MiniMax image generation.")
+    external_minimax_base_url: Optional[str] = Field(
+        default=None, description="Base URL override for MiniMax image generation."
+    )
     external_openai_api_key: Optional[str] = Field(default=None, description="API key for OpenAI image generation.")
     external_gemini_base_url: Optional[str] = Field(
         default=None, description="Base URL override for Gemini image generation."
@@ -788,14 +796,20 @@ def ensure_prompt_files_dir(prompt_files_path: Path) -> None:
         logger.warning("Unable to initialize prompt files directory at %s", prompt_files_path, exc_info=True)
 
 
-def load_config_from_root(root: Path) -> InvokeAIAppConfig:
-    """The config of the install at `root`, from the environment and its `invokeai.yaml` as `get_config` reads them,
-    for the maintenance scripts. Unlike `get_config` it writes no example or default config file and copies no
-    legacy model configs; like it, it migrates an `invokeai.yaml` of an older schema."""
+def load_config_from_root(root: Path, config_file: Optional[Path] = None) -> InvokeAIAppConfig:
+    """The config of the install at `root`, from the environment and its `invokeai.yaml` (or `config_file`, as the
+    server's `--config`) as `get_config` reads them, for the maintenance scripts. Unlike `get_config` it writes no
+    example or default config file and copies no legacy model configs; like it, it migrates an `invokeai.yaml` of an
+    older schema. An explicit `config_file` must exist; only the root's own `invokeai.yaml` may be absent, which gives
+    the defaults. Once a file is there it is read without a catch: a file removed in between, or a failing backup
+    during migration, raises instead of yielding the defaults, which would open another database."""
     config = InvokeAIAppConfig()
     config._root = root
-    if config.config_file_path.exists():
-        config.update_config(load_and_migrate_config(config.config_file_path), clobber=False)
+    config._config_file = config_file
+    path = config.config_file_path
+    if config_file is None and not path.exists():
+        return config
+    config.update_config(load_and_migrate_config(path), clobber=False)
     return config
 
 

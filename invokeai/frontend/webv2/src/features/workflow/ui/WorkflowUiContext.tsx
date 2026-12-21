@@ -209,8 +209,7 @@ export const useWorkflowPersistenceSelector = <Selected,>(
   return useExternalStoreSelector(persistence.subscribe, persistence.getSnapshot, selector, isEqual);
 };
 
-/** A node's execution state, only while the tracked run originated from the workflow this editor shows. */
-export const useWorkflowNodeExecutionState = (nodeId: string): WorkflowNodeExecutionState | null => {
+const useNodeExecutionSource = (nodeId: string) => {
   const { nodeExecution, project } = useWorkflowUi();
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -223,12 +222,28 @@ export const useWorkflowNodeExecutionState = (nodeId: string): WorkflowNodeExecu
     },
     [nodeExecution, nodeId, project]
   );
-  const getSnapshot = useCallback(() => {
+  const getSnapshot = useCallback((): WorkflowNodeExecutionState | null => {
     const origin = nodeExecution.getOrigin();
     const snapshot = project.getSnapshot();
     return origin && origin.projectId === snapshot.id && origin.workflowId === snapshot.activeWorkflowId
       ? nodeExecution.get(nodeId)
       : null;
   }, [nodeExecution, nodeId, project]);
+  return { getSnapshot, subscribe };
+};
+
+/** A node's execution state, only while the tracked run originated from the workflow this editor shows. */
+export const useWorkflowNodeExecutionState = (nodeId: string): WorkflowNodeExecutionState | null => {
+  const { getSnapshot, subscribe } = useNodeExecutionSource(nodeId);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+};
+
+/** One part of a node's execution state, so progress ticks render only the components that show progress. */
+export const useWorkflowNodeExecutionSelector = <Selected,>(
+  nodeId: string,
+  selector: (execution: WorkflowNodeExecutionState | null) => Selected,
+  isEqual?: EqualityFn<Selected>
+): Selected => {
+  const { getSnapshot, subscribe } = useNodeExecutionSource(nodeId);
+  return useExternalStoreSelector(subscribe, getSnapshot, selector, isEqual);
 };

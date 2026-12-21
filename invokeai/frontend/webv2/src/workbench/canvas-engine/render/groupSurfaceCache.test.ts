@@ -18,7 +18,7 @@ import type { AdjustedSurfaceStatus, DisplayedPixelsState } from './spatialDispl
 
 import { createGroupSurfaceCache } from './groupSurfaceCache';
 import { createLayerCacheStore } from './layerCache';
-import { createTestStubRasterBackend } from './raster.testStub';
+import { createTestStubRasterBackend, stubImageDataSource } from './raster.testStub';
 import { SPATIAL_CONTENT_DEBOUNCE_MS } from './spatialDisplay';
 
 const W = 8;
@@ -144,10 +144,14 @@ const shownTag = (surface: StubRasterSurface): number => {
   return (writes[writes.length - 1]!.args[0] as ImageData).data[0]!;
 };
 
+/** Per-pixel repaints: source pixels read back and written to `surface`, as [x, y, width, height]. */
 const sourceReads = (surface: StubRasterSurface) =>
   surface.callLog
-    .filter((call) => call.op === 'drawImage' && call.args.length === 9)
-    .map((call) => call.args.slice(1, 5));
+    .filter((call) => call.op === 'putImageData' && stubImageDataSource(call.args[0] as ImageData) !== undefined)
+    .map((call) => {
+      const image = call.args[0] as ImageData;
+      return [call.args[1], call.args[2], image.width, image.height];
+    });
 
 afterEach(() => {
   vi.useRealTimers();

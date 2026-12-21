@@ -672,7 +672,8 @@ export type ProjectGraphAction =
   | { type: 'addGraphElements'; nodes: WorkflowNode[]; edges: WorkflowEdge[] }
   | { type: 'removeNodes'; nodeIds: string[] }
   | { type: 'setNodePosition'; nodeId: string; position: XYPosition }
-  | { type: 'setNodePositions'; positions: Record<string, XYPosition> }
+  /** `fromDrag`: a dragged selection lands as one edit and, like a single node's move, earns no undo step. */
+  | { type: 'setNodePositions'; positions: Record<string, XYPosition>; fromDrag?: boolean }
   | { type: 'setNodeLabel'; nodeId: string; label: string }
   | { type: 'setNodeNotes'; nodeId: string; notes: string }
   | { type: 'setNodeIsOpen'; nodeId: string; isOpen: boolean }
@@ -798,7 +799,7 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
 
 /** The undo entry an action earns, or null when the edit should not create one (positions, disclosure state). */
 export const getProjectGraphUndoEntry = (action: ProjectGraphAction): ProjectGraphUndoEntry | null => {
-  const label = undoLabels[action.type];
+  const label = action.type === 'setNodePositions' && action.fromDrag ? undefined : undoLabels[action.type];
 
   if (!label) {
     return null;
@@ -982,7 +983,7 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
     case 'setNodePositions': {
       let moved = false;
       const nodes = document.nodes.map((node) => {
-        const position = action.positions[node.id];
+        const position = Object.hasOwn(action.positions, node.id) ? action.positions[node.id] : undefined;
 
         if (!position || (position.x === node.position.x && position.y === node.position.y)) {
           return node;

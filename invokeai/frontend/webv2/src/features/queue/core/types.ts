@@ -190,7 +190,7 @@ export interface QueueItemReadModel {
   /** Rises with every status change of the item; a reading with a lower one is older. Absent when unknown. */
   statusSequence?: number | null;
   updatedAt: string;
-  userDisplayName?: string | null;
+  userUsername?: string | null;
   userEmail?: string | null;
   userId?: string;
   /** The name of the workflow submitted with the item; absent for Generate runs, which submit none. */

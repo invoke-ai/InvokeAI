@@ -27,8 +27,8 @@ from invokeai.app.invocations.text_encoder.qwen_image_text_encoder import (
     _build_prompt,
     _read_checkpoint,
 )
-from invokeai.app.services.shared.invocation_context import ModelsInterface
-from invokeai.backend.model_manager.load.model_cache.model_cache import MB, MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.model_manager.load.model_cache import memory_manager, uncached_construction
+from invokeai.backend.model_manager.load.model_cache.model_cache import MB, MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.lora_conversions.qwen_image_lora_conversion_utils import (
     lora_model_from_qwen_image_state_dict,
@@ -210,12 +210,16 @@ class TestReadCheckpoint:
 
 
 class TestQuantizedEncoderLoad:
-    """The BitsAndBytes path bypasses the model cache, so it must ask the cache for VRAM itself and load onto the
-    worker's execution device explicitly (issue #9147: `device_map="auto"` spilled to the CPU because the cached
+    """The BitsAndBytes path bypasses the model cache, so it needs uncached admission and explicit placement on
+    the worker's execution device (issue #9147: `device_map="auto"` spilled to the CPU because the cached
     transformer and VAE still filled the card, and BnB int8 refused to run that way).
     """
 
     TOTAL_SIZE = 16 * 2**30  # bf16 Qwen2.5-VL-7B on disk
+
+    @pytest.fixture(autouse=True)
+    def _set_up_worker(self, uncached_model_context: MagicMock):
+        self.context = uncached_model_context
 
     @staticmethod
     def _make_invocation(quantization: str, loras: list[LoRAField] | None = None) -> QwenImageTextEncoderInvocation:
@@ -266,15 +270,15 @@ class TestQuantizedEncoderLoad:
             model_root = tmp_path / "qwen-vl"
             tensors = _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
 
-        context = MagicMock()
+        context = self.context
         context.models.get_absolute_path.return_value = model_root
 
         def make_room(vram_bytes_needed: int) -> int:
-            # The public interface takes the read lock itself; its caller must not already hold it.
-            events.append("make_room" if not (_read_lock_held() or _write_lock_held()) else "make_room(wrong lock)")
+            assert _read_lock_held() or _write_lock_held()
+            events.append("make_room(write)" if _write_lock_held() else "make_room")
             return vram_bytes_needed if vram_available is None else vram_available
 
-        context.models.make_room_in_vram.side_effect = make_room
+        context.cache.make_room_in_vram = MagicMock(side_effect=make_room)
         return context, tensors
 
     @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
@@ -296,7 +300,6 @@ class TestQuantizedEncoderLoad:
         with (
             ThreadPoolExecutor(max_workers=1) as worker,
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=encoder),
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
         ):
             loaded, _, cleanup = invocation._load_quantized_encoder(context)
             try:
@@ -329,17 +332,17 @@ class TestQuantizedEncoderLoad:
 
         with (
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(TorchDevice, "choose_torch_device", return_value=device),
+            patch.object(context.cache, "_execution_device", device),
         ):
             text_encoder, returned_device, cleanup = self._make_invocation(quantization)._load_quantized_encoder(
                 context
             )
 
         assert events == ["make_room", "from_pretrained"]
-        context.models.make_room_in_vram.assert_called_once_with(int(self.TOTAL_SIZE * ratio))
+        context.cache.make_room_in_vram.assert_called_once_with(int(self.TOTAL_SIZE * ratio))
         assert seen["device_map"] == {"": device}, "must never use device_map='auto'"
         assert seen["write_locked"]
-        # The checkpoint is read by the invocation (outside the lock) and handed over, not read by transformers.
+        # The invocation reads the checkpoint outside the lock and hands it to transformers.
         assert seen["path"] is None
         assert set(seen["state_dict"]) == set(tensors)
         assert all(torch.equal(seen["state_dict"][k], tensors[k]) for k in tensors)
@@ -355,13 +358,6 @@ class TestQuantizedEncoderLoad:
         events: list[str] = []
         context, _ = self._make_context(tmp_path, events)
         device = torch.device("cuda:0")
-
-        def make_room_with_write_lock(needed: int) -> int:
-            assert _write_lock_held()
-            events.append("make_room(write)")
-            return needed
-
-        context.models.make_room_in_vram_with_write_lock.side_effect = make_room_with_write_lock
 
         def read_checkpoint(_path: Path):
             assert not (_read_lock_held() or _write_lock_held())
@@ -381,11 +377,11 @@ class TestQuantizedEncoderLoad:
             return MagicMock()
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
-            patch.object(qwen_image_text_encoder_module, "cuda_device_allocation_lock", admission_guard),
+            patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
+            patch.object(uncached_construction, "cuda_device_allocation_lock", admission_guard),
             patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(TorchDevice, "choose_torch_device", return_value=device),
+            patch.object(context.cache, "_execution_device", device),
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
 
@@ -405,9 +401,9 @@ class TestQuantizedEncoderLoad:
         context, _ = self._make_context(tmp_path, events, vram_available=1000 * MB)
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=False),
+            patch.object(memory_manager, "device_is_integrated_cuda", return_value=False),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=MagicMock()),
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
+            patch.object(context.cache, "_execution_device", torch.device("cuda:0")),
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
 
@@ -432,10 +428,10 @@ class TestQuantizedEncoderLoad:
             return MagicMock()
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
+            patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
             patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=fake_read),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(TorchDevice, "choose_torch_device", return_value=device),
+            patch.object(context.cache, "_execution_device", device),
             pytest.raises(torch.OutOfMemoryError) as excinfo,
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
@@ -450,21 +446,11 @@ class TestQuantizedEncoderLoad:
         model_root = tmp_path / "qwen-vl"
         _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
         needed = int(self.TOTAL_SIZE * 0.6)
-        cache = ModelCache(
-            execution_device_working_mem_gb=0,
-            enable_partial_loading=False,
-            keep_ram_copy_of_weights=True,
-            execution_device="cpu",
-            storage_device="cpu",
-        )
+        context = self.context
+        cache = context.cache
         cache._execution_device = torch.device("cuda:0")
-        services = SimpleNamespace(model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)))
-        models = ModelsInterface(services=services, data=MagicMock(), util=MagicMock())
-        context = SimpleNamespace(
-            models=models,
-            util=SimpleNamespace(signal_progress=MagicMock()),
-            logger=MagicMock(),
-        )
+        models = context.models
+        models.get_absolute_path.return_value = model_root
         available = needed
         lock_modes: list[str] = []
 
@@ -490,31 +476,21 @@ class TestQuantizedEncoderLoad:
             worker.submit(consume_memory).result(timeout=20)
             return {}
 
-        try:
-            with (
-                patch.object(models, "get_config", return_value=SimpleNamespace()),
-                patch.object(models, "get_absolute_path", return_value=model_root),
-                patch.object(cache, "_get_physical_vram_available", side_effect=lambda *_: available),
-                patch.object(cache, "_offload_unlocked_models", side_effect=offload_unlocked),
-                patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
-                patch(
-                    "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
-                    return_value=True,
-                ),
-                patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
-                patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
-                patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
-                ThreadPoolExecutor(max_workers=1) as worker,
-                pytest.raises(torch.OutOfMemoryError) as excinfo,
-            ):
-                self._make_invocation("int8")._load_quantized_encoder(context)
+        with (
+            patch.object(cache.memory_manager, "_get_physical_vram_available", side_effect=lambda *_: available),
+            patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload_unlocked),
+            patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
+            patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
+            patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
+            ThreadPoolExecutor(max_workers=1) as worker,
+            pytest.raises(torch.OutOfMemoryError) as excinfo,
+        ):
+            self._make_invocation("int8")._load_quantized_encoder(context)
 
-            expected = ["read", "read", "write"] if concurrent_load == "offload" else ["read", "write"]
-            assert lock_modes == expected
-            from_pretrained.assert_not_called()
-            assert "refusing construction" in str(excinfo.value.__cause__)
-        finally:
-            cache.shutdown()
+        expected = ["read", "read", "write"] if concurrent_load == "offload" else ["read", "write"]
+        assert lock_modes == expected
+        from_pretrained.assert_not_called()
+        assert "refusing construction" in str(excinfo.value.__cause__)
 
     def test_neither_reads_nor_builds_the_lm_head(self, tmp_path: Path):
         """A real read and `from_pretrained`, with only the quantization (which needs a GPU in practice) switched
@@ -522,7 +498,7 @@ class TestQuantizedEncoderLoad:
         torch.manual_seed(0)
         reference = Qwen2_5_VLForConditionalGeneration(_tiny_config()).to(torch.bfloat16)
         reference.save_pretrained(tmp_path / "qwen-vl" / "text_encoder")
-        context = MagicMock()
+        context = self.context
         context.models.get_absolute_path.return_value = tmp_path / "qwen-vl"
         invocation = self._make_invocation("nf4")
         invocation.qwen_vl_encoder.loras = []
@@ -539,7 +515,6 @@ class TestQuantizedEncoderLoad:
                 side_effect=recording_read,
             ),
             patch("transformers.BitsAndBytesConfig", return_value=None),
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
         ):
             text_encoder, _, cleanup = invocation._load_quantized_encoder(context)
 
@@ -578,9 +553,9 @@ class TestQuantizedEncoderLoad:
             alive_at_empty_cache.append(partial_ref[0]() is not None)
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=False),
+            patch.object(memory_manager, "device_is_integrated_cuda", return_value=False),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
+            patch.object(context.cache, "_execution_device", torch.device("cuda:0")),
             patch.object(TorchDevice, "empty_cache", side_effect=empty_cache),
             pytest.raises(error_type) as excinfo,
         ):
@@ -618,11 +593,10 @@ class TestQuantizedEncoderLoad:
 
         with (
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
 
-        context.models.make_room_in_vram.assert_not_called()
+        context.cache.make_room_in_vram.assert_not_called()
         context.logger.warning.assert_not_called()
         assert seen["device_map"] == {"": torch.device("cpu")}
 
@@ -635,8 +609,9 @@ class TestQuantizedEncoderLoad:
         text_encoder_dir.mkdir(parents=True)
         _tiny_config().save_pretrained(text_encoder_dir)
         (text_encoder_dir / "pytorch_model.pth").write_bytes(b"\0" * 16)
-        context = MagicMock()
+        context = self.context
         context.models.get_absolute_path.return_value = model_root
+        context.cache.make_room_in_vram = MagicMock()
         seen: dict = {}
 
         def fake_from_pretrained(path, **kwargs):
@@ -646,11 +621,11 @@ class TestQuantizedEncoderLoad:
 
         with (
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
+            patch.object(context.cache, "_execution_device", torch.device("cuda:0")),
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
 
-        context.models.make_room_in_vram.assert_not_called()
+        context.cache.make_room_in_vram.assert_not_called()
         context.logger.warning.assert_called_once()
         assert str(text_encoder_dir) in context.logger.warning.call_args.args[0]
         assert seen["path"] == str(text_encoder_dir)
@@ -672,7 +647,7 @@ class TestQuantizedEncoderLoad:
         assert result is sentinel
         cached.assert_called_once_with(context)
         from_pretrained.assert_not_called()
-        context.models.make_room_in_vram.assert_not_called()
+        context.cache.make_room_in_vram.assert_not_called()
 
 
 @pytest.fixture(scope="module")
@@ -692,9 +667,8 @@ def _transformers_4_key(name: str) -> str:
 
 
 class TestTransformersLoadPathAssumptions:
-    """`_load_quantized_encoder` runs `from_pretrained` under MODEL_LOAD_LOCK's *write* lock and reads the checkpoint
-    under no lock. The two facts below are why; if either test fails after a transformers bump, the lock scoping in
-    `_load_quantized_encoder` has to be revisited rather than the test.
+    """Uncached construction runs `from_pretrained` under MODEL_LOAD_LOCK's write lock and leaves the checkpoint
+    read unlocked. Revisit that lock scope if either assumption below changes with a transformers update.
     """
 
     @staticmethod

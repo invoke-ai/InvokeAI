@@ -28,13 +28,13 @@ class MockApiDependencies(ApiDependencies):
 
 
 def setup_test_user(
-    mock_invoker: Invoker, email: str, display_name: str, password: str = "TestPass123", is_admin: bool = False
+    mock_invoker: Invoker, email: str, username: str, password: str = "TestPass123", is_admin: bool = False
 ) -> str:
     """Helper to create a test user and return user_id."""
     user_service = mock_invoker.services.users
     user_data = UserCreateRequest(
         email=email,
-        display_name=display_name,
+        username=username,
         password=password,
         is_admin=is_admin,
     )

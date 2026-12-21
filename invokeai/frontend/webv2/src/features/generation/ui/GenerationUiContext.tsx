@@ -94,7 +94,8 @@ export interface GenerationUiAdapter {
   };
   gallery: {
     findImage(imageName: string): void;
-    selectedImage: GenerationSelectedImage | null;
+    /** A store, not a value, so a gallery click re-renders only the controls that read the selection. */
+    selectedImageStore: ReadableExternalStore<GenerationSelectedImage | null>;
     touchImages(): void;
     /** Resolved at upload: the auto-add board while addable, else the project inbox; `none` is Uncategorized. */
     getUploadBoardId(): Promise<string>;
@@ -213,6 +214,18 @@ export function useGenerateValues<Selected>(
   const { generateValues } = useGenerationUi();
   return useExternalStoreSelector(generateValues.subscribe, generateValues.getSnapshot, selector, isEqual);
 }
+
+const selectIdentity = <T,>(value: T): T => value;
+
+export const useSelectedGalleryImage = (): GenerationSelectedImage | null => {
+  const { selectedImageStore } = useGenerationUi().gallery;
+  return useExternalStoreSelector(
+    selectedImageStore.subscribe,
+    selectedImageStore.getSnapshot,
+    selectIdentity,
+    Object.is
+  );
+};
 
 export const useGenerationQueueInsights = <Selected,>(
   selector: (insights: GenerationQueueInsights) => Selected,

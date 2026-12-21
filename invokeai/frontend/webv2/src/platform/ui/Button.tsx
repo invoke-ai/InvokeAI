@@ -173,19 +173,19 @@ export const ToggleIconButton = ({
 }: ToggleIconButtonProps) => {
   const handleClick = useCallback(() => onCheckedChange(!checked), [checked, onCheckedChange]);
 
+  // IconButton owns the tooltip, so an unavailable reason joins it rather than nesting a second one.
   return (
-    <Tooltip content={tooltip}>
-      <IconButton
-        aria-label={label}
-        aria-pressed={checked}
-        color={checked ? undefined : 'fg.muted'}
-        size="sm"
-        variant={checked ? 'solid' : 'ghost'}
-        {...props}
-        onClick={handleClick}
-      >
-        <Icon as={icon} boxSize="3.5" />
-      </IconButton>
-    </Tooltip>
+    <IconButton
+      aria-label={label}
+      aria-pressed={checked}
+      color={checked ? undefined : 'fg.muted'}
+      size="sm"
+      tooltip={tooltip}
+      variant={checked ? 'solid' : 'ghost'}
+      {...props}
+      onClick={handleClick}
+    >
+      <Icon as={icon} boxSize="3.5" />
+    </IconButton>
   );
 };

@@ -33,7 +33,8 @@ const VIEW_RECT_INNER_CSS = {
   },
 };
 
-const VIEW_RECT_TRANSITION = `left ${VIEW_RECT_INTERVAL_MS}ms linear, top ${VIEW_RECT_INTERVAL_MS}ms linear, width ${VIEW_RECT_INTERVAL_MS}ms linear, height ${VIEW_RECT_INTERVAL_MS}ms linear`;
+// Pans move the outline on the compositor; only a zoom resizes it, which a scale would do by thinning the bands.
+const VIEW_RECT_TRANSITION = `transform ${VIEW_RECT_INTERVAL_MS}ms linear, width ${VIEW_RECT_INTERVAL_MS}ms linear, height ${VIEW_RECT_INTERVAL_MS}ms linear`;
 
 /** Fitted composite with viewport outline; painting is throttled and the outline updated imperatively. */
 export const OverviewPane = () => {
@@ -112,8 +113,9 @@ const ConnectedOverview = ({ engine }: { engine: CanvasEngineHandle }) => {
         const drawnLeft = left - Math.max(0, drawnWidth - width) / 2;
         const drawnTop = top - Math.max(0, drawnHeight - height) / 2;
         outline.style.visibility = 'visible';
-        outline.style.left = `${Math.max(-widthPx, Math.min(drawnLeft, widthPx))}px`;
-        outline.style.top = `${Math.max(-heightPx, Math.min(drawnTop, heightPx))}px`;
+        const x = Math.max(-widthPx, Math.min(drawnLeft, widthPx));
+        const y = Math.max(-heightPx, Math.min(drawnTop, heightPx));
+        outline.style.transform = `translate3d(${x}px, ${y}px, 0)`;
         outline.style.width = `${drawnWidth}px`;
         outline.style.height = `${drawnHeight}px`;
       };
@@ -304,8 +306,10 @@ const ConnectedOverview = ({ engine }: { engine: CanvasEngineHandle }) => {
           ref={viewRectRef}
           borderColor={VIEW_RECT_DARK}
           borderWidth="1px"
+          left="0"
           pointerEvents="none"
           position="absolute"
+          top="0"
           transition={VIEW_RECT_TRANSITION}
           visibility="hidden"
         >

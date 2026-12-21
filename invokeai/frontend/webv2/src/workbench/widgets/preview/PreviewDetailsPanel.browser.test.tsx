@@ -432,24 +432,9 @@ describe('PreviewDetailsPanel', () => {
   });
 
   it('hands focus inside it to the trigger when the I binding closes it', async () => {
-    const source: WidgetContributionSource = {
-      instanceId: 'preview-instance',
-      projectId: 'project-1',
-      region: 'center',
-      typeId: 'preview',
-    };
     mocks.extensions.commands.register({
       handler: () => toggleDetails(),
       id: 'viewer.toggleMetadata',
-      source,
-      title: 'Toggle details',
-    });
-    mocks.extensions.hotkeys.register({
-      commandId: 'viewer.toggleMetadata',
-      defaultKeys: ['i'],
-      id: 'viewer.toggleMetadata',
-      scope: 'widget',
-      source,
       title: 'Toggle details',
     });
     await render(imageItem);

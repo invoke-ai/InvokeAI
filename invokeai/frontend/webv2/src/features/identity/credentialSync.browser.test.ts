@@ -28,7 +28,7 @@ const removeRotationMarkers = (): void => {
 
 const userFor = (userId: string) => ({
   created_at: '2026-07-25T12:00:00Z',
-  display_name: userId,
+  username: userId,
   email: `${userId}@example.com`,
   is_active: true,
   is_admin: false,

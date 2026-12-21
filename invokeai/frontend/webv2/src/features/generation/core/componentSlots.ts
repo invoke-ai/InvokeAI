@@ -92,7 +92,13 @@ const COMPONENT_SLOT_ROWS = [
     holds: 'main',
     label: 'Component source',
     persistenceKey: 'component_source',
-    recallKeys: ['mistral_source', 'qwen3_source', 'qwen_image_component_source', 'wan_component_source'],
+    recallKeys: [
+      'mistral_source',
+      'minimax_h3_image_component_source',
+      'qwen3_source',
+      'qwen_image_component_source',
+      'wan_component_source',
+    ],
     setting: 'componentSourceModel',
   },
 ] as const satisfies readonly ComponentSlotRow[];
