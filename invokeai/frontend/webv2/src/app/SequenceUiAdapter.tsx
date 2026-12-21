@@ -10,10 +10,13 @@ import {
 import { SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
-import { findRepeatedWorkflowItem } from '@workbench/projects/projectHalves';
+import { findWorkflowKeepingProjectWhole } from '@workbench/projects/projectHalves';
 import { getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectId, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
 import { useMemo } from 'react';
+
+// The walk covers every workflow item and the port asks on each store notification: walk each collection once.
+const blockingWorkflows = new WeakMap<object, string | null>();
 
 /** The active project's sequence, bound to that project so a late write never lands in the next one. */
 export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode }) => {
@@ -22,9 +25,15 @@ export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode })
   const port = useMemo<SequenceProjectPort>(
     () => ({
       // The rule that keeps such a project whole when it saves (`toProjectCreation`).
-      canSave: () => {
-        const project = store.queries.getProject(projectId);
-        return !project || findRepeatedWorkflowItem(project.workflows.entries) === null;
+      blockingWorkflow: () => {
+        const entries = store.queries.getProject(projectId)?.workflows.entries;
+        if (!entries) {
+          return null;
+        }
+        if (!blockingWorkflows.has(entries)) {
+          blockingWorkflows.set(entries, findWorkflowKeepingProjectWhole(entries));
+        }
+        return blockingWorkflows.get(entries) ?? null;
       },
       read: () => store.queries.getProject(projectId)?.sequence,
       subscribe: store.subscribe,

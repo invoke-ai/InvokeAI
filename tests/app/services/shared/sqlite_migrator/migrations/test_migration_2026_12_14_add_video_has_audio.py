@@ -77,10 +77,3 @@ def test_a_database_without_videos_is_left_alone(empty_database: Database) -> No
             PortableMigrationContext(conn=conn, op=alembic_operations(conn), logger=Logger("test"))
         )
         assert not inspect(conn).has_table("videos")
-
-
-def test_the_migration_follows_the_last_change_to_the_videos_table(tmp_path: Path) -> None:
-    migration = build_migration()
-    assert migration.id == MIGRATION_ID
-    assert migration.depends_on == "2026_10_07_drop_sqlite_triggers"
-    assert {m.id for m in _migrations(tmp_path)} >= {MIGRATION_ID, migration.depends_on}

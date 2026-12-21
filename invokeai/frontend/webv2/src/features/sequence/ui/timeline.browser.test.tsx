@@ -187,7 +187,7 @@ const storedProject = (initial?: unknown) => {
     listeners.forEach((listener) => listener());
   };
   const port: SequenceProjectPort = {
-    canSave: () => true,
+    blockingWorkflow: () => null,
     read: () => value,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -401,7 +401,7 @@ describe('timeline', () => {
     const chooseFrom = async (element: Element, label: string) => {
       await userEvent.click(element, { button: 'right' });
       const item = await vi.waitFor(() => {
-        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(
           (candidate) => candidate.textContent === label
         );
         expect(found).toBeDefined();
@@ -418,6 +418,14 @@ describe('timeline', () => {
 
     await chooseFrom(chip()!, 'Wipe');
     await vi.waitFor(() => expect(doc().transitions[0]!.type).toBe('wipe'));
+    await userEvent.click(chip()!, { button: 'right' });
+    const checked = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(checked.textContent).toBe('Wipe');
+    await userEvent.keyboard('{Escape}');
 
     await chooseFrom(chip()!, 'Remove transition');
     await vi.waitFor(() => expect(starts()).toEqual([0, 0, 4 * SECOND, 4 * SECOND]));
@@ -756,7 +764,7 @@ describe('timeline', () => {
 
     await show(projectA);
     expect(clipElements()).toHaveLength(2);
-    // Another tab emptied it: the timeline follows.
+    // A server copy applied to this tab (conflict resolution, a load) emptied it: the timeline follows.
     await act(() => projectA.replace({ ...(projectA.port.read() as object), clips: [] }));
     expect(clipElements()).toHaveLength(0);
   });
@@ -927,9 +935,25 @@ describe('timeline', () => {
       )
     );
 
-    expect(host!.textContent).toContain("This sequence can't be opened by this version");
+    expect(host!.textContent).toContain('This sequence needs a newer version of Invoke');
     expect(host!.querySelector('[data-timeline-lane]')).toBeNull();
     expect(commandHandlers.size).toBe(0);
     expect(project.port.read()).toEqual({ schemaVersion: 2, tracks: 'newer' });
+  });
+
+  it('names the workflow that keeps the project from holding a sequence', async () => {
+    const project = storedProject(undefined);
+    await act(() =>
+      root?.render(
+        <Harness>
+          <SequenceProjectProvider value={{ ...project.port, blockingWorkflow: () => 'Old upscale' }}>
+            <TimelineWidgetView runtime={runtime} />
+          </SequenceProjectProvider>
+        </Harness>
+      )
+    );
+
+    expect(host!.textContent).toContain('The workflow “Old upscale” repeats an item id');
+    expect(host!.querySelector('[data-timeline-lane]')).toBeNull();
   });
 });

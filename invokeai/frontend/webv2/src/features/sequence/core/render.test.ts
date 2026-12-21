@@ -88,36 +88,16 @@ describe('renderSummary', () => {
     expect(renderSummary(doc, { end: 5 * SECOND, start: 3 * SECOND }, 'preview')?.gapRegions).toBe(0);
   });
 
-  it('counts every region in the range as a gap, an accepted take included', () => {
+  it('renders an odd-sized sequence at the even size the server writes', () => {
+    const odd = { ...doc, format: { ...FORMAT_24, height: 721, width: 1281 } };
+    expect(renderSummary(odd, null, 'high_quality')).toMatchObject({ height: 720, width: 1280 });
+    expect(renderSummary(odd, null, 'preview')).toMatchObject({ height: 360, width: 640 });
+  });
+
+  it('counts every region in the range as left out, an accepted take included', () => {
     const region = makeRegion('r1', { start: SECOND });
     const accepted = { ...region, segments: region.segments.map((s) => ({ ...s, acceptedCandidateId: 'take' })) };
     expect(renderSummary({ ...doc, regions: [accepted] }, null, 'preview')?.gapRegions).toBe(1);
-  });
-
-  it('refuses more rendered video clips playing at once than the backend takes', () => {
-    // n clips on their own video tracks, all from 0; a hidden track and clips that only touch do not stack.
-    const stack = (count: number, hidden = false) =>
-      makeDocument({
-        // `after` listed first: it starts as the stack ends, which must not count as both at once.
-        clips: [
-          makeClip('after', { start: 2 * SECOND, trackId: 'v0' }),
-          ...Array.from({ length: count }, (_, index) => makeClip(`c${index}`, { trackId: `v${index}` })),
-        ],
-        format: FORMAT_24,
-        tracks: Array.from({ length: count }, (_, index) => ({
-          id: `v${index}`,
-          kind: 'video' as const,
-          locked: false,
-          name: `V${index}`,
-          off: hidden && index === 0,
-          solo: false,
-        })),
-      });
-    expect(renderSummary(stack(24), null, 'preview')?.blocker).toBe(null);
-    expect(renderSummary(stack(25), null, 'preview')?.blocker).toBe('tooManyStacked');
-    expect(renderSummary(stack(25, true), null, 'preview')?.blocker).toBe(null);
-    // A range past the stack renders only `after`.
-    expect(renderSummary(stack(25), { end: 4 * SECOND, start: 2 * SECOND }, 'preview')?.blocker).toBe(null);
   });
 });
 

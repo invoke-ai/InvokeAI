@@ -96,6 +96,7 @@ class TestCreate:
         invoker.services.video_records.save.assert_not_called()
         invoker.services.video_files.save.assert_not_called()
 
+    @pytest.mark.ffmpeg
     def test_the_record_says_whether_the_file_has_sound(self, video_service: VideoService, tmp_path: Path):
         with_sound = _make_mp4(tmp_path / "with_sound.mp4", with_audio=True)
         silent = _make_mp4(tmp_path / "silent.mp4", with_audio=False)
@@ -113,6 +114,7 @@ class TestCreate:
         assert self._create(video_service, "flat", source_path=unreadable)["has_audio"] is None
         invoker.services.video_files.save.assert_called_once()
 
+    @pytest.mark.ffmpeg
     def test_a_caller_that_probed_the_file_is_believed(self, video_service: VideoService, tmp_path: Path):
         silent = _make_mp4(tmp_path / "silent.mp4", with_audio=False)
 

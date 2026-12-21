@@ -18,12 +18,10 @@ export interface RenderGraph {
 // The backend's limits; refused here so the dialog says why instead of the queue item failing.
 /** MAX_CLIPS in invokeai/app/util/sequence_render_graph.py. */
 export const MAX_RENDER_CLIPS = 500;
-/** MAX_STACKED_CLIPS in invokeai/app/util/sequence_render_graph.py: rendered video clips playing at one moment. */
-export const MAX_STACKED_RENDER_CLIPS = 24;
 /** The rendered-duration cap in invokeai/app/util/sequence_render_graph.py (4 hours). */
 export const MAX_RENDER_TICKS = 4 * 60 * 60 * TICKS_PER_SECOND;
 
-export type RenderBlocker = 'tooManyClips' | 'emptyRange' | 'tooManyStacked' | 'tooLong';
+export type RenderBlocker = 'tooManyClips' | 'emptyRange' | 'tooLong';
 
 export interface RenderSummary {
   /** Why the backend would refuse this render; null when it can run. */
@@ -38,7 +36,7 @@ export interface RenderSummary {
   unsoloedTracks: string[];
   /** The range the backend renders: in/out cut at the sequence end; null for the whole sequence. */
   range: RenderRange;
-  /** Regions in the range: every region renders as a gap until generated regions render. */
+  /** Regions in the range: every region is left out (what plays under it shows) until generated regions render. */
   gapRegions: number;
   width: number;
 }
@@ -67,33 +65,17 @@ export const renderSummary = (doc: SequenceDocument, range: RenderRange, mode: R
       )
       .map((track) => track.name);
   // Preview renders at half size, kept even for the encoder.
-  const scale = (size: number) => (mode === 'preview' ? Math.floor(size / 4) * 2 : size);
+  // output_size in invokeai/app/util/sequence_render_graph.py: preview halves, and both round down to even.
+  const scale = (size: number) => Math.max(2, mode === 'preview' ? Math.floor(size / 4) * 2 : Math.floor(size / 2) * 2);
 
-  // Most rendered video clips playing at once in the range; at a shared tick an end comes before a start.
-  const shown = new Set(doc.tracks.filter((track) => track.kind === 'video' && !track.off).map((track) => track.id));
-  const edges = doc.clips
-    .filter((clip) => shown.has(clip.trackId) && overlaps(clip.start, clipEnd(clip)))
-    .flatMap((clip): [number, number][] => [
-      [clip.start, 1],
-      [clipEnd(clip), -1],
-    ])
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let playing = 0;
-  let stacked = 0;
-  for (const [, step] of edges) {
-    playing += step;
-    stacked = Math.max(stacked, playing);
-  }
   const blocker: RenderBlocker | null =
     doc.clips.length > MAX_RENDER_CLIPS
       ? 'tooManyClips'
       : start >= end
         ? 'emptyRange'
-        : stacked > MAX_STACKED_RENDER_CLIPS
-          ? 'tooManyStacked'
-          : end - start > MAX_RENDER_TICKS
-            ? 'tooLong'
-            : null;
+        : end - start > MAX_RENDER_TICKS
+          ? 'tooLong'
+          : null;
 
   return {
     blocker,

@@ -8,7 +8,7 @@ import { formatTimecode, ticksToPx } from '@features/sequence/core/timelineScale
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
-import { CheckIcon, Trash2Icon } from 'lucide-react';
+import { Trash2Icon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -167,6 +167,15 @@ const TransitionMenu = ({
     [onClose]
   );
   const remove = useCallback(() => edit((doc) => removeTransition(doc, transition.id)), [edit, transition.id]);
+  const pickType = useCallback(
+    ({ value }: { value: string }) => {
+      const type = BLENDING_TYPES.find((candidate) => candidate === value);
+      if (type) {
+        edit((doc) => setTransitionType(doc, transition.id, type));
+      }
+    },
+    [edit, transition.id]
+  );
 
   return (
     <Menu.Root
@@ -180,9 +189,14 @@ const TransitionMenu = ({
       <Portal>
         <Menu.Positioner>
           <MenuContent minW="12rem">
-            {BLENDING_TYPES.map((type) => (
-              <TypeMenuItem key={type} current={transition.type} transitionId={transition.id} type={type} />
-            ))}
+            <Menu.RadioItemGroup value={transition.type} onValueChange={pickType}>
+              {BLENDING_TYPES.map((type) => (
+                <Menu.RadioItem key={type} value={type}>
+                  <Menu.ItemIndicator />
+                  <Menu.ItemText>{t(`widgets.timeline.transitionTypes.${type}`)}</Menu.ItemText>
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioItemGroup>
             {/* shortcut: duration is always the default; a duration field belongs here once users need to set it. */}
             <Menu.Separator />
             <MenuActionItem
@@ -196,31 +210,5 @@ const TransitionMenu = ({
         </Menu.Positioner>
       </Portal>
     </Menu.Root>
-  );
-};
-
-const TypeMenuItem = ({
-  current,
-  transitionId,
-  type,
-}: {
-  current: BlendingType;
-  transitionId: string;
-  type: BlendingType;
-}) => {
-  const { t } = useTranslation();
-  const edit = useTimelineEdit();
-  const select = useCallback(
-    () => edit((doc) => setTransitionType(doc, transitionId, type)),
-    [edit, transitionId, type]
-  );
-
-  return (
-    <MenuActionItem
-      icon={type === current ? CheckIcon : undefined}
-      label={t(`widgets.timeline.transitionTypes.${type}`)}
-      value={`type:${type}`}
-      onSelect={select}
-    />
   );
 };
