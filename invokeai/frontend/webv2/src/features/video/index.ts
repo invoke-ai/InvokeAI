@@ -96,7 +96,6 @@ export {
   snapVideoNumFrames,
   SUPPORTED_VIDEO_BASES,
   HOSTED_H3_MODELS,
-  getHostedH3ProviderIssue,
   VIDEO_GENERATION,
   WAN_LIGHTNING_ACCELERATOR,
   type ResolvedVideoDimensions,
@@ -116,6 +115,8 @@ export {
 export { compileHostedH3Graph, compileVideoGraph, type CompiledVideoGraph } from './core/graph';
 export {
   createDefaultVideoWidgetValues,
+  getVideoReadinessReasons,
+  getVideoWidgetSyncPatch,
   getVideoWidgetValidationReasons,
   resolveVideoSeed,
   syncVideoWidgetValuesWithModels,

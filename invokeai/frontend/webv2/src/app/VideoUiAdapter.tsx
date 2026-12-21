@@ -19,14 +19,11 @@ import {
   requestVideoSpanPlayback,
   subscribeVideoSpanPlaybackState,
 } from '@workbench/widgets/preview/spanPlaybackRequest';
-import { getProjectWidgetValues } from '@workbench/widgetState';
-import {
-  useActiveProjectSelector,
-  useWidgetValuesSelector,
-  useWorkbenchCommands,
-  useWorkbenchQueries,
-} from '@workbench/WorkbenchContext';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
+import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
+import { useCallback, useMemo } from 'react';
+
+const EMPTY_VALUES: Record<string, unknown> = Object.freeze({});
 
 /** Video owns its prompt in widget values; do not join the draft shared by Generate/Upscale. */
 export const VideoUiAdapterProvider = ({ children }: { children: ReactNode }) => {
@@ -36,7 +33,7 @@ export const VideoUiAdapterProvider = ({ children }: { children: ReactNode }) =>
 
       return {
         projectId: activeProject.id,
-        rawValues: instance?.state.values ?? {},
+        rawValues: instance?.state.values ?? EMPTY_VALUES,
       };
     },
     (left, right) => left.projectId === right.projectId && left.rawValues === right.rawValues
@@ -45,17 +42,6 @@ export const VideoUiAdapterProvider = ({ children }: { children: ReactNode }) =>
   const showPromptSyntaxHighlighting = useWorkbenchPreferenceSelector(
     (preferences) => preferences.showPromptSyntaxHighlighting
   );
-  // Panel uploads land where new results do: the auto-add board, resolved when the upload starts, against the board
-  // listing as it is then.
-  const galleryValues = useWidgetValuesSelector('gallery', (values) => values, Object.is);
-  // Read the gallery values through a ref so board selection does not recreate project actions.
-  const galleryValuesRef = useRef(galleryValues);
-  // Async clip resolution can outlive a project switch; callbacks must check the live project.
-  const activeProjectIdRef = useRef(project.projectId);
-  useEffect(() => {
-    galleryValuesRef.current = galleryValues;
-    activeProjectIdRef.current = project.projectId;
-  }, [galleryValues, project.projectId]);
   const commands = useWorkbenchCommands();
   const queries = useWorkbenchQueries();
   const queryClient = useQueryClient();
@@ -102,7 +88,7 @@ export const VideoUiAdapterProvider = ({ children }: { children: ReactNode }) =>
   const playVideoSpanInPreview = useCallback<VideoUiAdapter['playVideoSpanInPreview']>(
     ({ endSeconds, item, startSeconds }) => {
       // Discard a resolved clip if its originating project is no longer active.
-      if (activeProjectIdRef.current !== projectId) {
+      if (queries.getSnapshot().activeProject.id !== projectId) {
         return null;
       }
 
@@ -114,13 +100,14 @@ export const VideoUiAdapterProvider = ({ children }: { children: ReactNode }) =>
 
       return requestVideoSpanPlayback({ endSeconds, itemKey: toGalleryItemKey(item), startSeconds });
     },
-    [commands, openWorkbenchWidget, projectId]
+    [commands, openWorkbenchWidget, projectId, queries]
   );
   // Judged from the listing of every readable board, ensured as the upload starts: an archived or revoked board is
   // decided from a listing, not for want of one, and no listing is read while nothing uploads. The board is read before
   // anything is awaited, so a later change to the panel cannot redirect an upload already under way.
   const getUploadBoardId = useCallback<VideoUiAdapter['getUploadBoardId']>(async () => {
-    const galleryValues = galleryValuesRef.current;
+    const snapshot = queries.getSnapshot();
+    const galleryValues = getResolvedProjectWidgetValues(snapshot.activeProject, 'gallery', snapshot.scopedDefaults);
     const pendingListing = ensureGalleryBoardDestinations(queryClient);
 
     if (pendingListing) {
@@ -130,7 +117,7 @@ export const VideoUiAdapterProvider = ({ children }: { children: ReactNode }) =>
     return (
       getGalleryAutoAddBoardId(galleryValues, (boardId) => canAddToCachedGalleryBoard(boardId, queryClient)) ?? 'none'
     );
-  }, [queryClient]);
+  }, [queries, queryClient]);
   const findInGallery = useFindGalleryItem();
   const adapter = useMemo<VideoUiAdapter>(
     () => ({

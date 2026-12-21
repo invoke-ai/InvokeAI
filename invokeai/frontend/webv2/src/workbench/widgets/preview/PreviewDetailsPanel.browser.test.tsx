@@ -33,10 +33,6 @@ vi.mock('@features/gallery', async (importOriginal) => {
 
   return {
     ...actual,
-    galleryImages: {
-      ...actual.galleryImages,
-      workflow: () => Promise.resolve({ graph: null, workflow: '{"name":"image workflow"}' }),
-    },
     galleryVideos: {
       ...actual.galleryVideos,
       workflow: () => Promise.resolve({ graph: null, workflow: null }),
@@ -46,6 +42,7 @@ vi.mock('@features/gallery', async (importOriginal) => {
 vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
   ...(await importOriginal<typeof GalleryBackendModule>()),
   getGalleryImageMetadata: () => Promise.resolve({ ...TALL_RECORD, positive_prompt: 'a tall prompt', seed: 7 }),
+  getGalleryImageWorkflow: () => Promise.resolve({ graph: null, workflow: '{"name":"image workflow"}' }),
   getGalleryVideoMetadata: () => Promise.resolve(TALL_RECORD),
 }));
 const mocks = vi.hoisted(() => ({
@@ -435,24 +432,9 @@ describe('PreviewDetailsPanel', () => {
   });
 
   it('hands focus inside it to the trigger when the I binding closes it', async () => {
-    const source: WidgetContributionSource = {
-      instanceId: 'preview-instance',
-      projectId: 'project-1',
-      region: 'center',
-      typeId: 'preview',
-    };
     mocks.extensions.commands.register({
       handler: () => toggleDetails(),
       id: 'viewer.toggleMetadata',
-      source,
-      title: 'Toggle details',
-    });
-    mocks.extensions.hotkeys.register({
-      commandId: 'viewer.toggleMetadata',
-      defaultKeys: ['i'],
-      id: 'viewer.toggleMetadata',
-      scope: 'widget',
-      source,
       title: 'Toggle details',
     });
     await render(imageItem);

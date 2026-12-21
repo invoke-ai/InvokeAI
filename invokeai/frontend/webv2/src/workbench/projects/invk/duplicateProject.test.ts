@@ -96,6 +96,7 @@ const sourceRecord = (document: Record<string, unknown> = {}): ProjectWithWorksp
 
 const boardItem = (overrides: Partial<ProjectBoardItemDTO> = {}): ProjectBoardItemDTO => ({
   category: 'general',
+  created_at: '2026-06-10T10:00:00.000Z',
   kind: 'image',
   name: 'shared.png',
   starred: false,

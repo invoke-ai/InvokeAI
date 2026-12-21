@@ -13,13 +13,12 @@ import {
   GenerationSectionPanel,
   GenerationSettingsSection,
   SeedField,
+  useIdenticalIterationsStatus,
 } from '@features/generation/components';
 import {
   getDynamicPromptsConfig,
   getLockedAspectRatioSettings,
   isMainModelConfig,
-  normalizeDynamicPromptsSettings,
-  sanitizeBatchCount,
 } from '@features/generation/settings';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models';
 import {
@@ -40,7 +39,6 @@ import {
   isConditioningClipExcludingFrames,
   isVideoAspectRatioId,
   isVideoTargetResolution,
-  normalizeVideoWidgetValues,
   resolveVideoMode,
 } from '@features/video/core/settings';
 import {
@@ -57,11 +55,7 @@ import {
   isAutoDurationActive,
   isAutoDurationSupportedForMode,
 } from '@features/video/core/videoPolicies';
-import {
-  createDefaultVideoWidgetValues,
-  getVideoPanelIssueSections,
-  syncVideoWidgetValuesWithModels,
-} from '@features/video/core/widgetValues';
+import { getVideoPanelIssueSections, resolveVideoWidgetValues } from '@features/video/core/widgetValues';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { Field, IconButton, Select } from '@platform/ui';
@@ -72,7 +66,6 @@ import { ArrowLeftRightIcon } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { areVideoValuesEqual } from './videoComparators';
 import { VideoComponentsSection } from './VideoComponentsSection';
 import { VideoConceptsSection } from './VideoConceptsSection';
 import { VideoConditioningClipField } from './VideoConditioningClipField';
@@ -82,7 +75,7 @@ import { VideoLengthControls } from './VideoLengthControls';
 import { VideoModelField, VideoServiceField } from './VideoModelField';
 import { VideoReferenceListField } from './VideoReferenceListField';
 import { VideoSourceClipField } from './VideoSourceClipField';
-import { useVideoUi, useVideoUiActions, VIDEO_SECTION_IDS } from './VideoUiContext';
+import { useVideoUi, VIDEO_SECTION_IDS } from './VideoUiContext';
 
 /** Keep section props stable: project patches rerender this widget on every keystroke. */
 
@@ -120,39 +113,10 @@ const StaleMediaStub = ({ label, onClear }: { label: string; onClear: () => void
   );
 };
 
-const VideoModelReconciler = ({
-  rawValues,
-  values,
-}: {
-  rawValues: Record<string, unknown>;
-  values: VideoWidgetValues;
-}) => {
-  const { patchValues } = useVideoUiActions();
-
-  useMountEffect(() => {
-    const normalized = normalizeVideoWidgetValues(rawValues);
-
-    if (normalized && areVideoValuesEqual(normalized, values)) {
-      // Pin expansion while the record still says which kind it is; a later partial edit would make it read as saved.
-      if (typeof rawValues.dynamicPromptsEnabled !== 'boolean') {
-        patchValues(normalizeDynamicPromptsSettings(values), 'system');
-      }
-      return;
-    }
-
-    // Preserve topbar batchCount edits when seeding an otherwise uninitialized widget.
-    const batchCount = normalized ? values.batchCount : sanitizeBatchCount(rawValues.batchCount ?? values.batchCount);
-
-    patchValues({ ...values, batchCount }, 'system');
-  });
-
-  return null;
-};
-
 /** `instance` ties the sections to the header's jump menu; a view rendered outside a widget frame has none. */
 export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => {
   const { rawValues } = useVideoUi();
-  const values = rawValues.hostedH3 ? normalizeVideoWidgetValues(rawValues) : null;
+  const values = rawValues.hostedH3 ? resolveVideoWidgetValues(rawValues, undefined) : null;
   return (
     <>
       <VideoServiceField hosted={Boolean(values?.hostedH3)} />
@@ -173,34 +137,16 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
   const models = useModelsSelector((snapshot) => snapshot.models);
   const modelsStatus = useModelsSelector((snapshot) => snapshot.status);
   const { patchValues, projectId, rawValues, readValues } = selection;
-  // Reconcile only when inputs change; it is expensive and fresh values rerender every section.
-  const values = useMemo(() => {
-    const normalized =
-      normalizeVideoWidgetValues(rawValues) ?? createDefaultVideoWidgetValues(modelsStatus === 'loaded' ? models : []);
-
-    return modelsStatus === 'loaded' ? syncVideoWidgetValuesWithModels(normalized, models) : normalized;
-  }, [models, modelsStatus, rawValues]);
-  const modelsFingerprint = useMemo(
-    () =>
-      models
-        .map(
-          (model) =>
-            `${model.key}:${model.hash}:${model.name}:${model.base}:${model.type}:${model.format}:${model.variant ?? ''}`
-        )
-        .join('|'),
-    [models]
-  );
+  const loadedModels = modelsStatus === 'loaded' ? models : undefined;
+  // Resolve only when inputs change; it is expensive and fresh values rerender every section.
+  const values = useMemo(() => resolveVideoWidgetValues(rawValues, loadedModels), [loadedModels, rawValues]);
   const policy = useMemo(() => getVideoModelPolicy(values.model ?? undefined, values), [values]);
+  const seedStatus = useIdenticalIterationsStatus(values.batchCount, values.seedMode);
   const panelFields = useMemo(() => getVideoPanelFields(values.model ?? undefined, values, policy), [policy, values]);
-  // Unsynced values, so a section counts an uninstalled pick while Invoke reports it.
+  // The values Invoke checks, so each section counts what Invoke lists.
   const issueSections = useMemo(
-    () =>
-      getVideoPanelIssueSections(
-        normalizeVideoWidgetValues(rawValues),
-        panelFields,
-        modelsStatus === 'loaded' ? models : undefined
-      ).map((section) => VIDEO_SECTION_IDS[section]),
-    [models, modelsStatus, panelFields, rawValues]
+    () => getVideoPanelIssueSections(values, panelFields, loadedModels).map((section) => VIDEO_SECTION_IDS[section]),
+    [loadedModels, panelFields, values]
   );
   const dimensions = useMemo(() => getVideoDimensions(values.model ?? undefined, values), [values]);
   // A conditioning clip decides the length (and the rate in the video role); stored values stay underneath.
@@ -243,7 +189,7 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
           blocked = true;
           return {};
         }
-        const latest = modelsStatus === 'loaded' ? syncVideoWidgetValuesWithModels(current, models) : current;
+        const latest = resolveVideoWidgetValues(current, loadedModels);
         if (latest.model?.base !== 'minimax-h3' || latest.model.format !== 'checkpoint') {
           return {};
         }
@@ -267,7 +213,7 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
         });
       }
     },
-    [models, modelsStatus, patchValues, t]
+    [loadedModels, models, patchValues, t]
   );
 
   // Hidden Activity panels stop syncing and old callbacks target their project; drop writes then to avoid stale lists.
@@ -348,6 +294,7 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
 
   // First frame and initial video share one slot; last frame can accompany either.
   const referenceExtend = Boolean(policy.references?.extend);
+  const referenceFrames = Boolean(policy.references?.frames);
   const maxVideoReferences = policy.references?.maxVideos ?? 3;
   const conditioningClip = values.conditioningClip;
   // A drop commits through the setter captured when it began, so what the frame displaces is read at commit time.
@@ -385,6 +332,7 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
         maxVideos: maxVideoReferences,
         numFrames: values.numFrames,
         referenceExtend,
+        referenceFrames: Boolean(policy.references?.frames),
         references: referencesRef.current.references,
         sourceVideo,
       });
@@ -401,7 +349,7 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
       }
       patch(placement);
     },
-    [maxVideoReferences, patch, projectId, referenceExtend, t, values.numFrames]
+    [maxVideoReferences, patch, policy.references?.frames, projectId, referenceExtend, t, values.numFrames]
   );
   const setReferences = useCallback(
     (update: (current: VideoReferenceItem[]) => VideoReferenceItem[]) => {
@@ -414,9 +362,9 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
       if (updated === referencesRef.current.references) {
         return;
       }
-      patch(getReferencesPatch({ referenceExtend, references: updated }));
+      patch(getReferencesPatch({ referenceExtend, referenceFrames, references: updated }));
     },
-    [patch, projectId, referenceExtend]
+    [patch, projectId, referenceExtend, referenceFrames]
   );
   const clearReferences = useCallback(() => patch({ references: [] }), [patch]);
   const setLoras = useCallback(
@@ -512,6 +460,8 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
   const mode = resolveVideoMode(values);
   const supportsFirstFrame = panelFields.has('firstFrame');
   const supportsLastFrame = panelFields.has('lastFrame');
+  // Ref2VA frames work only beside references, never beside an initial video.
+  const framesNeedReferences = referenceFrames && !policy.modes.includes('first-last');
   const promptEnhancer = policy.prompt.enhancer;
   const firstFrameImage = values.firstFrameImage;
   // Memoized for VideoPromptFields' equality check; both inputs keep their identity between patches.
@@ -596,12 +546,6 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
     <GenerationSectionPanel id={instance?.id}>
       <GenerationSectionIssuesProvider issueSections={issueSections}>
         <Stack gap="0" minW="0">
-          <VideoModelReconciler
-            key={`${projectId}:${modelsStatus}:${modelsFingerprint}`}
-            rawValues={rawValues}
-            values={values}
-          />
-
           <Stack gap="1" px="2" pt="3" pb="1">
             <VideoModelField
               models={models}
@@ -664,7 +608,13 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
                     helpText={
                       values.sourceVideo
                         ? undefined
-                        : [t('widgets.video.firstFrameHelp'), frameClearsClipText].filter(Boolean).join(' ')
+                        : [
+                            t('widgets.video.firstFrameHelp'),
+                            framesNeedReferences ? t('widgets.video.frameWithReferencesHelp') : undefined,
+                            frameClearsClipText,
+                          ]
+                            .filter(Boolean)
+                            .join(' ')
                     }
                     label={t('widgets.video.firstFrame')}
                   >
@@ -681,7 +631,10 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
                 {supportsLastFrame ? (
                   <Field
                     helpText={[
-                      values.sourceVideo ? t('widgets.video.lastFrameExtendHelp') : t('widgets.video.lastFrameHelp'),
+                      values.sourceVideo && !framesNeedReferences
+                        ? t('widgets.video.lastFrameExtendHelp')
+                        : t('widgets.video.lastFrameHelp'),
+                      framesNeedReferences ? t('widgets.video.frameWithReferencesHelp') : undefined,
                       frameClearsClipText,
                     ]
                       .filter(Boolean)
@@ -689,6 +642,12 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
                     label={t('widgets.video.lastFrame')}
                   >
                     <VideoFrameImageField
+                      disabled={framesNeedReferences && Boolean(values.sourceVideo)}
+                      disabledReason={
+                        framesNeedReferences && values.sourceVideo
+                          ? t('widgets.video.lastFrameWithReferencesBlocked')
+                          : undefined
+                      }
                       dropId="video-last-frame"
                       dropLabel={t('widgets.video.dropLastFrame')}
                       image={values.lastFrameImage}
@@ -873,7 +832,12 @@ const LocalVideoPanel = ({ instance }: { instance?: { id: string } }) => {
           </GenerationSettingsSection>
 
           {/* Sampling and variation — how the model renders, not which model it is. */}
-          <GenerationSettingsSection label={t('widgets.video.render')} sectionId={VIDEO_SECTION_IDS.render} defaultOpen>
+          <GenerationSettingsSection
+            label={t('widgets.video.render')}
+            sectionId={VIDEO_SECTION_IDS.render}
+            defaultOpen
+            status={seedStatus}
+          >
             <Stack gap="2.5">
               {policy.ui.accelerator && values.model ? (
                 <Field

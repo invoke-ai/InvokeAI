@@ -58,6 +58,7 @@ import {
   PROJECT_SETTINGS,
 } from './imageRecordCases.testing';
 import { recordOf } from './recallContract.testing';
+import { clone, graphHint, type NormalizedGraph, normalizeGraph, show } from './recordWriteGate.testing';
 
 type Json = Record<string, unknown>;
 type Setting = keyof GenerateSettings;
@@ -83,78 +84,13 @@ interface Compiled {
   record: Json;
 }
 
-interface NormalizedNode {
-  type: unknown;
-  fields: Json;
-}
-
-interface NormalizedGraph {
-  nodes: NormalizedNode[];
-  edges: Json[];
-}
-
-/**
- * Settings the record may leave out although they change the graph. Each entry names what the run does not need
- * recalled and why; one that suppresses nothing in its base's test fails as stale.
- */
-interface Exception {
-  /** The base whose test applies the entry and reports it stale. */
-  base: GateBase;
-  setting: Setting;
-  /** Matches case labels; every case when absent. */
-  cases?: RegExp;
-  reason: string;
-}
-
 type GateBase = SupportedGenerateBase | 'external';
-
-const EXCEPTIONS: readonly Exception[] = [];
 
 /**
  * Settings the record holds only where the graph reads them. The VAE precision reaches the graph through an encode or
  * a decode; PiD replaces the decode, so a PiD run with no input to encode never used it.
  */
 const PHANTOM_RECORD_SETTINGS: readonly Setting[] = ['vaePrecision'];
-
-// ---------------------------------------------------------------------------------------------------------------
-// Graph and record normalization
-
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
-/**
- * What a run reads from the graph: no graph id, no metadata node or its edges, no literal an edge overwrites at run
- * time (`_set_node_inputs` in graph_execution_runtime.py; collect and iterate take theirs from edges only), node ids by
- * insertion order since `createId` ids are random.
- */
-const normalizeGraph = (backendGraph: CompiledGraph): NormalizedGraph => {
-  const kept = Object.values(clone(backendGraph.nodes)).filter((node) => node.type !== 'core_metadata');
-  const ids = new Map(kept.map((node, index) => [node.id, `n${index}`]));
-  const edges = backendGraph.edges.filter((edge) => ids.has(edge.source.node_id) && ids.has(edge.destination.node_id));
-  const fed = new Set(edges.map((edge) => `${edge.destination.node_id}\0${edge.destination.field}`));
-
-  return {
-    edges: edges.map((edge) => ({
-      destination: { field: edge.destination.field, node: ids.get(edge.destination.node_id) },
-      source: { field: edge.source.field, node: ids.get(edge.source.node_id) },
-      type: edge.type ?? 'default',
-    })),
-    nodes: kept.map(({ id, type, ...fields }) => {
-      const read: Json = {};
-
-      if (type !== 'collect' && type !== 'iterate') {
-        for (const [field, value] of Object.entries(fields)) {
-          if (!fed.has(`${id}\0${field}`)) {
-            read[field] = value;
-          }
-        }
-      }
-
-      return { fields: read, type };
-    }),
-  };
-};
-
-type CompiledGraph = ReturnType<typeof compileGenerateGraph>['backendGraph'];
 
 /** A compile that validation accepted but the builder still threw on: policy and builder disagree. */
 interface Drift {
@@ -216,59 +152,6 @@ const compileCase = (
 };
 
 const isDrift = (result: Compiled | Drift | null): result is Drift => result !== null && 'drift' in result;
-
-/** Where two graphs differ, as `type.field` for a changed field and `+type` / `-type` for a node only one has. */
-const graphHint = (before: NormalizedGraph, after: NormalizedGraph): string => {
-  const hints: string[] = [];
-
-  if (before.nodes.length !== after.nodes.length) {
-    const counts = new Map<string, number>();
-
-    for (const { type } of after.nodes) {
-      counts.set(String(type), (counts.get(String(type)) ?? 0) + 1);
-    }
-
-    for (const { type } of before.nodes) {
-      counts.set(String(type), (counts.get(String(type)) ?? 0) - 1);
-    }
-
-    for (const [type, count] of counts) {
-      if (count !== 0) {
-        hints.push(`${count > 0 ? '+' : '-'}${type}`);
-      }
-    }
-  } else {
-    before.nodes.forEach((node, index) => {
-      const other = after.nodes[index]!;
-
-      if (node.type !== other.type) {
-        hints.push(`${String(node.type)} -> ${String(other.type)}`);
-        return;
-      }
-
-      for (const field of new Set([...Object.keys(node.fields), ...Object.keys(other.fields)])) {
-        if (!areJsonValuesStructurallyEqual(node.fields[field], other.fields[field])) {
-          hints.push(`${String(node.type)}.${field}`);
-        }
-      }
-    });
-  }
-
-  if (hints.length === 0) {
-    hints.push('edges');
-  }
-
-  return hints.slice(0, 4).join(', ');
-};
-
-const show = (value: unknown): string => {
-  const text =
-    value && typeof value === 'object' && 'key' in value && typeof value.key === 'string'
-      ? `model ${value.key}`
-      : (JSON.stringify(value) ?? 'undefined');
-
-  return text.length > 70 ? `${text.slice(0, 67)}...` : text;
-};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Variation table
@@ -722,7 +605,6 @@ const GATE_BASES: GateBase[] = [...new Set(generateGraphCases.map(({ base }) => 
 describe('image record write gate', () => {
   it.each(GATE_BASES)('records every setting of %s that changes the compiled graph', (gateBase) => {
     const failures: string[] = [];
-    const used = new Map<Exception, number>();
     const settingsKeys = Object.keys(VARIATIONS) as Setting[];
     const pairs = supplierCases(failures, gateBase);
     const cases = [
@@ -730,21 +612,6 @@ describe('image record write gate', () => {
       ...canvasCases(gateBase),
       ...pairs.flatMap(({ own, sourced }) => [own, sourced]),
     ];
-
-    const excepted = (setting: Setting, label: string): boolean => {
-      const entry = EXCEPTIONS.find(
-        (candidate) =>
-          candidate.base === gateBase &&
-          candidate.setting === setting &&
-          (!candidate.cases || candidate.cases.test(label))
-      );
-
-      if (entry) {
-        used.set(entry, (used.get(entry) ?? 0) + 1);
-      }
-
-      return entry !== undefined;
-    };
 
     const check = (
       label: string,
@@ -774,11 +641,9 @@ describe('image record write gate', () => {
         return true;
       }
 
-      if (!excepted(setting, label)) {
-        failures.push(
-          `\`${label}\`: ${setting} ${show(before)} -> ${show(after)} changes the graph (${graphHint(base.graph, varied.graph)}) but not the record`
-        );
-      }
+      failures.push(
+        `\`${label}\`: ${setting} ${show(before)} -> ${show(after)} changes the graph (${graphHint(base.graph, varied.graph)}) but not the record`
+      );
 
       return false;
     };
@@ -831,12 +696,6 @@ describe('image record write gate', () => {
         before,
         after
       );
-    }
-
-    for (const entry of EXCEPTIONS.filter((candidate) => candidate.base === gateBase)) {
-      if (!used.has(entry)) {
-        failures.push(`stale exception for ${entry.setting} (${entry.reason}) suppresses nothing`);
-      }
     }
 
     expect(failures).toEqual([]);

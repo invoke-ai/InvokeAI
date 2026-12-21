@@ -287,6 +287,43 @@ describe('placeVideoImage', () => {
   describe('on a model that takes reference images', () => {
     const held = [imageReference('a.png'), videoReference('dance.mp4'), imageReference('b.png')];
 
+    it('displaces held frames for hosted H3 references even when the local model can keep them', () => {
+      const placement = placeVideoImage({
+        append: true,
+        image: still('new.png'),
+        models: [REF2VA],
+        videoValues: panel(REF2VA, {
+          hostedH3: { model: 'MiniMax-H3', input: 'references' },
+          firstFrameImage: still('first.png'),
+          lastFrameImage: still('last.png'),
+        }),
+      });
+      expect(placement).toMatchObject({
+        displaced: true,
+        patch: { firstFrameImage: null, lastFrameImage: null },
+        slot: 'reference',
+        status: 'placed',
+      });
+      expect(referenceNames(placement)).toEqual(['new.png']);
+    });
+
+    it('keeps the held first/last frames when a reference image is placed, unlike frame-less models', () => {
+      const placement = placeVideoImage({
+        append: true,
+        image: still('new.png'),
+        models: [REF2VA],
+        videoValues: panel(REF2VA, {
+          firstFrameImage: still('first.png'),
+          lastFrameImage: still('last.png'),
+          references: held,
+        }),
+      });
+
+      expect(placement).toMatchObject({ slot: 'reference', status: 'placed' });
+      expect(placement.status === 'placed' && placement.patch).not.toHaveProperty('firstFrameImage');
+      expect(placement.status === 'placed' && placement.patch).not.toHaveProperty('lastFrameImage');
+    });
+
     it('replaces the reference images, keeping the reference videos', () => {
       const placement = placeVideoImage({
         append: false,

@@ -3,6 +3,7 @@ import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { flushGenerateDrafts } from '@features/generation/react';
 import { getMiniMaxStatus } from '@features/models';
+import { isNamedAutoBoard } from '@features/workflow/utility';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -16,7 +17,7 @@ import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
 
 import { createDeferredResource } from './deferredResource';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
-import { beginInvocationPreparation, endInvocationPreparation } from './invocationPreparation';
+import { beginInvocationPreparation, endInvocationPreparation, getCachedAutoBoardId } from './invocationPreparation';
 import { submitResolvedInvocation } from './invocationSubmit';
 
 export interface ActiveInvocationSubmissionArgs {
@@ -98,6 +99,7 @@ export const submitActiveInvocation = async (
   const models = getModels();
   const route = resolveInvocationRoute(
     snapshot.activeProject,
+    { hasAutoBoard: isNamedAutoBoard(getCachedAutoBoardId(snapshot)) },
     sourceId ? 'dialog' : 'global',
     invocation,
     models,

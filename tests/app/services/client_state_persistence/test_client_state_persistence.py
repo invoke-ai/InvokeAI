@@ -31,7 +31,7 @@ def store(database: Database) -> ClientStatePersistence:
 
 @pytest.fixture
 def other_user(database: Database) -> str:
-    request = UserCreateRequest(email="other@test.com", display_name="Other", password="Password123")
+    request = UserCreateRequest(email="other@test.com", username="Other", password="Password123")
     return UserService(database).create(request, strict_password_checking=False).user_id
 
 
@@ -79,6 +79,13 @@ def test_keys_with_a_prefix_list_most_recently_written_first_ignoring_case(
     _insert(database, other_user, "snap:theirs", "2026-01-05 00:00:00.000")
 
     assert store.get_keys_by_prefix(SYSTEM_USER_ID, "snap:") == ["SNAP:upper", "snap:new", "snap:old"]
+
+
+def test_a_prefix_ignores_the_case_of_letters_beyond_ascii(store: ClientStatePersistence) -> None:
+    for key in ("Åland:one", "åland:two", "ÅLAND:three", "Aland:four", "xÅland:five"):
+        store.set_by_key(SYSTEM_USER_ID, key, "{}")
+
+    assert sorted(store.get_keys_by_prefix(SYSTEM_USER_ID, "ÅLAND:")) == ["ÅLAND:three", "Åland:one", "åland:two"]
 
 
 def test_like_wildcards_in_a_prefix_match_only_themselves(store: ClientStatePersistence) -> None:

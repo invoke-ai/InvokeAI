@@ -116,9 +116,9 @@ def mock_invoker(mock_services: InvocationServices) -> Invoker:
     return Invoker(services=mock_services)
 
 
-def create_test_user(mock_invoker: Invoker, email: str, display_name: str, is_admin: bool = False) -> str:
+def create_test_user(mock_invoker: Invoker, email: str, username: str, is_admin: bool = False) -> str:
     user_service = mock_invoker.services.users
-    user_data = UserCreateRequest(email=email, display_name=display_name, password="TestPass123", is_admin=is_admin)
+    user_data = UserCreateRequest(email=email, username=username, password="TestPass123", is_admin=is_admin)
     user = user_service.create(user_data)
     return user.user_id
 

@@ -1,0 +1,231 @@
+---
+title: Modelle für die Mediengenerierung verwalten
+description: Installieren, bearbeiten und pflegen Sie Bild- und Videomodelle im Model Manager und fügen Sie API-Schlüssel dafür hinzu.
+lastUpdated: 2026-11-10
+---
+
+import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import ModelManagerSketch from '@components/annotated/ModelManagerSketch.astro';
+
+Invoke generiert mit Modellen: lokalen Modellen, die auf Ihrer eigenen Hardware laufen, und externen Modellen, die auf den Servern eines Anbieters laufen. Der **Model Manager** installiert, konfiguriert und entfernt beide.
+
+## Modelltypen
+
+<CardGrid>
+  <Card title="Bildgenerierung" icon="pencil">
+    Hauptmodelle, die aus einem Prompt ein Bild machen, ein Ausgangsbild verändern oder Bilder nach Anweisung bearbeiten.
+  </Card>
+  <Card title="Videogenerierung" icon="window">
+    Modelle, die ein Video aus einem Prompt, einem Ausgangsbild oder einem anderen Video erstellen.
+  </Card>
+  <Card title="Konzepte" icon="puzzle">
+    Kleine Erweiterungen, meist **LoRAs** und **Embeddings**, die einem Hauptmodell einen Stil, ein Thema oder eine Figur beibringen.
+  </Card>
+  <Card title="Steuerung und Referenz" icon="random">
+    **ControlNets**, **T2I Adapters** und **Control LoRAs** steuern, wo Dinge platziert werden, zum Beispiel durch Übernahme einer Pose. **IP Adapters** und **FLUX Redux** nehmen ein Referenzbild.
+  </Card>
+  <Card title="Upscaler" icon="up-arrow">
+    Vergrößern Bilder. Der Model Manager führt sie als **Image-to-Image**-Modelle auf.
+  </Card>
+  <Card title="Hilfsmodelle" icon="setting">
+    **VAEs** und Text-Encoder, meist zusammen mit dem Hauptmodell installiert, das sie benötigt. **LLaVA OneVision** beschreibt Bilder, und **Text LLMs** erweitern kurze Prompts.
+  </Card>
+</CardGrid>
+
+Segmentierungsmodelle (Segment Anything) werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet.
+
+## Lokal oder extern
+
+| | Lokales Modell | Externes Modell |
+| --- | --- | --- |
+| Läuft auf | Ihrer GPU (oder CPU) | den Servern des Anbieters |
+| Kosten | Kostenlos, abgesehen von Hardware und Strom | Vom Anbieter pro Anfrage abgerechnet |
+| Hardware | Genug VRAM und Speicherplatz; siehe [Systemanforderungen](/start-here/system-requirements/) | Nichts über Invoke selbst hinaus |
+| Datenschutz | Prompts und Bilder bleiben auf Ihrem Rechner | Prompts und Eingabebilder werden an den Anbieter gesendet |
+| Internet | Nur zum Herunterladen des Modells | Für jede Generierung erforderlich |
+| Einrichtung | Installation über den Model Manager | API-Schlüssel des Anbieters hinzufügen |
+| Modelle | Familien mit offenen Gewichten wie FLUX, SDXL, Z-Image und Wan | Geschlossene Modelle wie GPT Image, Gemini und Seedream |
+| Funktionen | Alles in Invoke | Was der Anbieter unterstützt; siehe [Externe Modelle](#external-models) |
+
+:::note[Lizenzen von Modellen]
+Für manche Modelle gelten Lizenzbedingungen, die die kommerzielle Nutzung oder die Nutzung auf öffentlichen Servern einschränken, und deren Einhaltung liegt in Ihrer Verantwortung. Die Tabelle [Modellfamilien](/users-guide/models/model-families/#model-families) nennt die Lizenz jeder Familie, und die Seite jedes Modells hat einen Abschnitt **Lizenz**.
+:::
+
+## Ihr erstes Modell installieren
+
+Der Model Manager ist für Administratoren gedacht: Im [Mehrbenutzermodus](/configuration/multi-user-mode/admin-guide/) sehen andere Konten ihn nicht. Öffnen Sie ihn über das Invoke-Menü oben links (**Manage › Models**) oder über **Models** im Launchpad. Solange keine Modelle installiert sind, zeigt die Startseite des Launchpads auch die Starter-Bundles an.
+
+<ModelManagerSketch label="Skizze des Model Managers: links die Bibliothek der installierten Modelle, rechts der Tab Add Models mit einem Suchfeld, einer Schaltfläche Scan models folder, Chips für Starter-Bundles, einer nach dem Bundle benannten Install-Schaltfläche und Starter-Modellen mit Install-Schaltflächen, darunter die Installationswarteschlange. Nummerierte Markierungen kennzeichnen die unten beschriebenen Bedienelemente.">
+  <Callout x={24.2} y={40} labelSide="right" label="Bibliothek">Ihre installierten Modelle mit ihrer Basis und ihrem Format. Oberhalb der Liste können Sie sie durchsuchen, filtern und sortieren; klicken Sie auf ein Modell, um es im Tab des Modells zu öffnen.</Callout>
+  <Callout x={28.4} y={4.25} labelSide="bottom" label="Bibliotheksmenü">**Refresh model list**, **Clean up orphaned models…** und **Empty model cache**, das alle Modelle aus RAM und VRAM entlädt.</Callout>
+  <Callout x={61.9} y={4.25} labelSide="bottom" label="Add Models">Starter-Modelle und alle anderen Installationswege. Dieser Tab öffnet sich hier, solange die Bibliothek leer ist.</Callout>
+  <Callout x={75.6} y={4.25} labelSide="bottom" label="API Keys">Schlüssel für externe Anbieter, ein HuggingFace-Token und ein Civitai-Schlüssel.</Callout>
+  <Callout x={83} y={14.75} labelSide="top" label="Search or add">Tippen Sie, um die Starter-Modelle zu durchsuchen, oder fügen Sie eine URL, eine HuggingFace-Repo-ID oder einen Pfad auf dem Server ein. Siehe [Weitere Installationswege](#other-ways-to-install).</Callout>
+  <Callout x={74} y={22.5} labelSide="bottom" label="Scan models folder">Listet die Modelldateien im Modellordner des Servers auf, dessen Pfad neben der Schaltfläche angezeigt wird, sodass Sie dorthin kopierte Dateien registrieren können. Während des Scans wird die Schaltfläche zu **Stop**. Wenn der Server den Ordner nicht melden kann, weist eine Meldung mit **Retry** darauf hin.</Callout>
+  <Callout x={90} y={29.75} labelSide="top" label="Bundles">**All** listet alle Starter-Modelle auf; jeder Bundle-Chip listet die empfohlenen Modelle einer Familie auf. Ein Häkchen bedeutet, dass das gesamte Bundle installiert ist. Das Menü am Ende filtert und sortiert die Liste.</Callout>
+  <Callout x={81.25} y={37} labelSide="left" label="Bundle installieren">**Install** gefolgt vom Namen des Bundles, etwa **Install SDXL**. Stellt jedes noch nicht installierte Modell des gewählten Bundles in die Warteschlange.</Callout>
+  <Callout x={87.2} y={47.25} labelSide="left" label="Install">Installiert ein Starter-Modell und alle Modelle, von denen es abhängt, etwa sein VAE oder seinen Text-Encoder.</Callout>
+  <Callout x={82.5} y={94.5} labelSide="left" label="Install queue">Download- und Installationsfortschritt. Klappen Sie sie auf, um Installationen anzuhalten, fortzusetzen, erneut zu versuchen oder abzubrechen und abgeschlossene zu entfernen.</Callout>
+</ModelManagerSketch>
+
+<Steps>
+
+1. Öffnen Sie den Model Manager. Er zeigt **Add Models** an, wenn nichts installiert ist; andernfalls öffnen Sie diesen Tab.
+
+2. Wählen Sie den Bundle-Chip für die gewünschte Modellfamilie, etwa **FLUX.2**, **SDXL** oder **Z-Image**. Die [Seiten der Modellfamilien](/users-guide/models/model-families/#model-families) listen auf, was jede Familie benötigt.
+
+3. Klicken Sie auf **Install** gefolgt vom Namen des Bundles, etwa **Install SDXL**, oder auf **Install** bei einzelnen Modellen. Abhängigkeiten werden mit in die Warteschlange gestellt.
+
+4. Verfolgen Sie die Downloads in der **Install queue**. Große Modelle brauchen eine Weile. Ein fertiges Modell erscheint in der Bibliothek und in jeder Modellauswahl. Die Stopp-Schaltfläche jeder Zeile bricht deren Installation ab; das **X** an einer abgeschlossenen Zeile entfernt sie nur aus der Liste. Wenn Sie einen Download abbrechen, der bereits Daten geladen hat, fragt Invoke vorher nach, da diese Daten verworfen werden, und **Cancel all…** bestätigt, wie viele Installationen es stoppt.
+
+</Steps>
+
+Verwenden Sie **Visit source** bei einem Starter-Modell, um seine Modellseite in einem neuen Tab zu öffnen. Hat es mehrere Quellseiten, wählen Sie eine aus dem Menü. Diese Links bleiben nach dem Download in den Details des installierten Modells erhalten, auch bei mitinstallierten Abhängigkeiten.
+
+Solange kein Modell installiert ist, das generieren kann, weist die Seite **Home** des Launchpads darauf hin. Administratoren können dort das empfohlene Starter-Bundle mit einem Klick installieren (die Seite nennt, wofür sich das Bundle eignet, und verlinkt die Hardwareanforderungen) oder ein anderes Bundle im Model Manager öffnen; andere Benutzer sehen einen Hinweis, sich an einen Administrator zu wenden. Home zählt außerdem Installationen, die fehlgeschlagen sind oder Aufmerksamkeit erfordern, mit **Review**, um die Installationswarteschlange zu öffnen.
+
+## Weitere Installationswege
+
+Fügen Sie eine Quelle in **Search or add** ein. Das Feld erkennt, was Sie eingegeben haben, und bietet die passende Schaltfläche an:
+
+| Ihre Eingabe | Beispiel | Schaltfläche | Ergebnis |
+| --- | --- | --- | --- |
+| Ein Suchbegriff | `flux` | Keine | Filtert die Starter-Modelle. |
+| Eine Download-URL | `https://civitai.com/api/download/models/…` | **Pull** | Lädt die Datei herunter und installiert sie. Eine Schlüssel-Schaltfläche neben dem Feld hängt diesem Download ein einmaliges Zugriffstoken an. |
+| Eine HuggingFace-Repo-ID | `stabilityai/sdxl-turbo` | **Pull** | Ein Diffusers-Repo wird vollständig installiert, ein Repo mit einer Modelldatei installiert diese Datei. Ein Repo mit mehreren Dateien listet diese auf, sodass Sie eine oder alle installieren können. |
+| Eine Datei auf dem Server, per absolutem Pfad | `/data/loras/style.safetensors` | **Pull** | Installiert die Datei. |
+| Ein Ordner auf dem Server, per absolutem Pfad | `/data/loras/` | **Scan** | Listet die Modelldateien im Ordner auf und zeigt, welche installiert sind, um eine oder alle zu installieren. **Stop** bricht einen langsamen Scan ab. |
+
+Text, der mit `./` oder `../` beginnt oder auf eine Modelldateiendung wie `.safetensors` endet, wird als Suchbegriff behandelt, sofern er kein absoluter Pfad und keine URL ist. Anderer Text in der Form `owner/name` wird als HuggingFace-Repo-ID verstanden. Verwenden Sie für lokale Dateien daher absolute Pfade. Vor einer Installation erscheinen zwei Optionen:
+
+- **Install in place** (lokale Dateien): registriert die Datei dort, wo sie liegt. Die Option ist standardmäßig eingeschaltet und innerhalb des Modellordners immer aktiv. Ausgeschaltet verschiebt Invoke die Datei in seinen Modellordner.
+- **FP8 storage**: speichert die Gewichte in FP8, um den VRAM-Bedarf etwa zu halbieren, sofern der Loader des Modells das unterstützt.
+
+:::tip[Ein Modell in einem Unterordner eines Repos]
+Hängen Sie `::` und den Unterordner an die Repo-ID an. Für das Modell im Ordner `v2` von `monster-labs/control_v1p_sd15_qrcode_monster` geben Sie `monster-labs/control_v1p_sd15_qrcode_monster::v2` ein.
+:::
+
+:::note[Zugangsbeschränkte Downloads und Downloads mit Anmeldung]
+Manche HuggingFace-Repos sind zugangsbeschränkt, und manche Civitai-Modelle erfordern eine Anmeldung. Fügen Sie unter **API Keys** ein **HuggingFace**-Token (auf dem Server gespeichert und bei HuggingFace geprüft) oder einen **Civitai**-Schlüssel (nur in diesem Browser gespeichert und an Downloads von civitai.com und civitai.red angehängt) hinzu, und akzeptieren Sie bei Aufforderung die Lizenz des Modells auf seiner Download-Seite. Einer Installation, der ein Token fehlt, wird in der Installationswarteschlange **Add token** angeboten.
+:::
+
+## Externe Modelle
+
+Ein externes Modell hat keine Gewichte zum Herunterladen. Wenn Sie den API-Schlüssel eines Anbieters speichern, werden die Modelle dieses Anbieters hinzugefügt:
+
+<Steps>
+
+1. Besorgen Sie sich auf der Kontoseite des Anbieters einen API-Schlüssel.
+
+2. Öffnen Sie im Model Manager **API Keys** und suchen Sie den Anbieter: Alibaba Cloud (Qwen), Atlas Cloud, Google Gemini, OpenAI oder Seedream. In **Add Models** öffnet **Configure** bei einem externen Starter-Modell dieselbe Karte.
+
+3. Fügen Sie den Schlüssel ein und klicken Sie auf **Save**. **Override base URL** ist optional, für einen Proxy oder einen regionalen Endpunkt.
+
+4. Invoke stellt die Starter-Modelle des Anbieters sofort in die Warteschlange. Nach dem Hinzufügen werden sie in Add Models als **Installed** angezeigt und erscheinen in den Modellauswahlen.
+
+</Steps>
+
+Schlüssel werden auf dem Server gespeichert und für jede Anfrage an diesen Anbieter verwendet. **Clear** entfernt den Schlüssel und alle Modelle dieses Anbieters aus der Bibliothek. [Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt die Datei `api_keys.yaml`, die Kosten und jeden Anbieter.
+
+<details>
+<summary>Die External-Provider-Einstellungen eines Modells</summary>
+
+Wenn Sie ein externes Modell öffnen, wird ein Abschnitt **External Provider** angezeigt:
+
+- **Provider** und **Provider Model ID** leiten die Anfragen weiter. **Supported modes** (Text to image, Image to image, Inpaint), ob es einen Seed, Referenzbilder oder einen negativen Prompt akzeptiert, und die Grenzen (Bilder pro Anfrage, maximale Anzahl an Referenzbildern, maximale Breite und Höhe) beschreiben, was der Anbieter akzeptiert. **Default width**, **Default height** und **Default image count** sind die standardmäßig angefragten Werte. **Save Provider Settings** speichert sie.
+- Das Generate-Panel und der Canvas bieten nur an, was der Eintrag angibt. Halten Sie ihn daher mit der Dokumentation des Anbieters auf dem gleichen Stand.
+- Der Canvas verwendet nur Text to image und Image to image: Seine Maske passt zu keiner Bearbeitungsmaske eines Anbieters. Ein angegebener Inpaint-Modus dient Workflows.
+- Modelle aus dem Starter-Katalog sind schreibgeschützt, einschließlich Anbieter und Modell-ID, weil Invoke bei jedem Laden den Katalogeintrag auf sie anwendet. Auf anderem Weg hinzugefügte Modelle lassen sich bearbeiten.
+
+</details>
+
+## Bearbeiten, Löschen und Massenaktionen
+
+Klicken Sie in der Bibliothek auf ein Modell, um es zu öffnen. Sein Menü **⋯** und ein Rechtsklick auf seine Zeile in der Bibliothek enthalten die Aktionen, die den gesamten Eintrag ändern.
+
+| Aktion | Wie | Was passiert |
+| --- | --- | --- |
+| Umbenennen, beschreiben, neu klassifizieren | **Edit** | Ändern Sie Name, Beschreibung, Basis, Typ, Variante, Format und **Source URL**. Eine Änderung des Formats klassifiziert das Modell neu; ungültige Kombinationen werden abgelehnt. |
+| Standardeinstellungen | **Default Settings**, dann **Save Defaults** (Hauptmodelle, LoRAs, Control-Adapter) | Werden angewendet, wenn das Modell ausgewählt wird; eine ausgeschaltete Einstellung verwendet den Standardwert der App. |
+| Standardkomponenten | **Default Components** in **Default Settings** (Hauptmodelle, deren Familie Komponenten nimmt, etwa Text-Encoder oder eine Komponentenquelle) | Wenn Sie in Generate oder Canvas zu dem Modell wechseln, wird jedes leere oder inkompatible Feld sowie das Standard-VAE mit dem Standardwert des Modells gefüllt; eine bereits passende Komponente bleibt. **Apply model defaults** und **Reset everything to defaults** setzen die Standardwerte anstelle Ihrer Auswahl ein. Ein Standardwert, dessen Modell nicht installiert ist, dessen Datei fehlt oder der nicht mehr zum Feld passt, wird übersprungen und genannt, und Ihre Auswahl bleibt. Beim Abrufen eines Bildes werden die darin gespeicherten Komponenten wiederhergestellt. Bei einem von Invoke generierten Bild wird eine Komponente, die das Bild nicht nennt, nicht aus den Standardwerten gefüllt: Ihre aktuelle Auswahl bleibt, oder das Feld bleibt leer. Metadaten, die nicht aus einer Generierung stammen, etwa eingefügte Parameter, füllen die Felder, die sie auslassen, mit den Standardwerten des Modells, das sie setzen. Ein Projekt, dessen Generate-Einstellungen noch nicht eingerichtet sind, übernimmt die Standardwerte des Modells erst, nachdem das Bild gelesen wurde, und nur, wenn das Bild kein Modell setzt. |
+| Trigger-Phrasen | **Trigger Phrases** (Hauptmodelle, LoRAs, Embeddings) | Werden im Prompt-Editor angeboten. |
+| Titelbild | Klicken Sie auf das Bild des Modells | Wird in der Bibliothek und in den Auswahlen angezeigt. PNG, JPEG oder WebP. |
+| Verwandte Modelle | **Related Models** | Verknüpfte Modelle werden an anderen Stellen der App gemeinsam vorgeschlagen. |
+| Auf der CPU ausführen | **Run on CPU** (Text-Encoder, VAEs, CLIP Vision, SigLIP, LLaVA OneVision, Text LLMs); **Decode previews on CPU** (Tiny AutoEncoders) | Spart VRAM; kann langsamer sein. |
+| Verschobene Datei | **Update path** neben dem Pfad (Modelle, die außerhalb des Modellordners an Ort und Stelle installiert wurden oder deren Dateien fehlen) | Verweist Invoke auf den neuen Speicherort der Datei. Nichts wird verschoben oder kopiert. |
+| In Diffusers konvertieren | **Convert to diffusers** (Checkpoint-Hauptmodelle unterstützter Familien) | Ersetzt die Checkpoint-Datei durch einen Diffusers-Ordner. |
+| Neu identifizieren | **Re-identify model** im Menü | Liest die Dateien erneut, um Basis, Typ, Format, Variante und Rollen neu zu erkennen. |
+| Löschen | **Delete model** im Menü, dann bestätigen | Entfernt das Modell aus Invoke. Seine Dateien werden nur gelöscht, wenn sie im Modellordner von Invoke liegen, wohin alles gelangt, was der Model Manager herunterlädt oder verschiebt; ein an anderer Stelle an Ort und Stelle installiertes Modell behält seine Dateien. |
+| Mehrere Modelle bearbeiten | Haken Sie ihre Zeilen an oder wählen Sie **Select all**, dann **Re-identify** oder **Delete** | Fragt einmal für alle nach. Fehlgeschlagene Modelle bleiben ausgewählt, und ein Hinweis nennt die Anzahl und den ersten Fehler. |
+
+**Source URL** hält fest, woher ein Modell stammt, etwa seine Civitai- oder HuggingFace-Seite, und wird in den Details des Modells als Link angezeigt. Sie beeinflusst weder das Laden noch Updates.
+
+:::caution[Re-identify setzt Einstellungen zurück]
+Re-identify behält Name, Beschreibung, Titelbild, Trigger-Phrasen, Installationsquelle sowie die Einstellungen für CPU und FP8 storage bei, und außerdem das Standard-VAE und die Standardkomponenten, solange die Basis gleich bleibt. Es setzt die benutzerdefinierte Variante und die übrigen Standardeinstellungen zurück und leert die **Source URL**: Notieren Sie sie vorher. Wenn Sie mehrere Modelle neu identifizieren, wird zuerst eine Bestätigung verlangt; die Aktion für ein einzelnes Modell läuft sofort.
+
+Re-identify berechnet außerdem die Rollen des Modells neu (siehe unten). Wenn Sie den **Type** eines Modells im Bearbeitungsformular von Hand ändern, werden seine Rollen verworfen; Re-identify stellt sie wieder her.
+:::
+
+## Wartung
+
+<details>
+<summary>Eine fehlgeschlagene Installation wiederherstellen</summary>
+
+Invoke wiederholt Vorgänge bei vorübergehenden Fehlern mit Dateiberechtigungen während der Installation. Schlägt das Verschieben eines Modells fehl, versucht Invoke, die Dateien in ihren Quellordner zurückzuspielen.
+
+- **Der Fehler meldet, dass eine Wiederherstellung der Installation erforderlich ist.** Behalten Sie sowohl den Quell- als auch den Zielordner, die im Fehler genannt werden: Einige Dateien wurden möglicherweise verschoben, während andere noch in der Quelle liegen. Stellen Sie einen vollständigen Modellordner wieder her, ohne Dateien zu überschreiben, die Sie benötigen, und verwenden Sie dann **Scan** darauf, um ihn zu registrieren. Für die Wiederherstellung aufbewahrte Dateien werden beim Neustart von Invoke weder fortgesetzt noch entfernt.
+- **Alle Dateien wurden verschoben, aber die Registrierung des Modells ist fehlgeschlagen.** Das vollständige Modell bleibt im Zielordner. Beheben Sie den gemeldeten Fehler und verwenden Sie dann **Scan** auf diesem Ordner.
+
+</details>
+
+<details>
+<summary>Verwaiste Modelle finden</summary>
+
+Modellordner können im Modellordner verbleiben, nachdem ihr Datenbankeintrag verschwunden ist, zum Beispiel nach einer fehlgeschlagenen Installation, einem Zurücksetzen der Datenbank oder wenn Dateien von Hand dorthin kopiert wurden.
+
+<Steps>
+
+1. Wählen Sie im Menü **⋯** der Bibliothek **Clean up orphaned models…**.
+
+2. Der Dialog listet jeden Ordner im Modellordner ohne Datenbankeintrag mit Dateianzahl und Größe auf oder meldet, dass die Bibliothek sauber ist.
+
+3. Haken Sie die zu entfernenden Ordner an und klicken Sie auf **Delete Selected**.
+
+</Steps>
+
+Ohne die Weboberfläche kann ein Administrator die API verwenden: `GET /api/v2/models/sync/orphaned` listet die Ordner auf, und `DELETE /api/v2/models/sync/orphaned` löscht die übergebenen Pfade.
+
+Der umgekehrte Fall, ein Modell, dessen Dateien auf der Festplatte fehlen, wird in der Bibliothek als **Missing file** markiert. Der Eintrag **Missing files** im Typfilter zeigt nur diese Modelle an.
+
+</details>
+
+<details>
+<summary>Wie Modelle identifiziert werden</summary>
+
+Invoke identifiziert ein Modell anhand seiner Dateien und greift nur dort auf seinen Namen zurück, wo die Inhalte identisch sind:
+
+- **Eigenständige 16-Kanal-VAEs.** FLUX.1 und SD3 verwenden dasselbe VAE-Netzwerk mit unterschiedlichen Einstellungen. Ein Diffusers-Ordner `vae/` wird anhand seiner `config.json` identifiziert, sodass der Ordner von FLUX.1-dev als FLUX.1 und der von SD3.5 als SD3 eingeordnet wird. Eine einzelne Datei wie `sd3_vae.safetensors` wird anhand ihres Namens, Ordners oder ihrer Download-Quelle identifiziert; nennt keines davon eine Modellfamilie, wird sie als FLUX.1 eingeordnet. Landet ein VAE unter der falschen Basis, ändern Sie **Base** mit **Edit**. Ein `vae/`-Ordner, der installiert wurde, bevor es diese Erkennung gab, lässt sich mit **Re-identify model** korrigieren.
+- **FLUX.2 Klein 9B oder Klein 9B Base.** Die beiden sind strukturell identisch, daher entscheidet der Datei- oder Repo-Name, und sie bringen unterschiedliche Standardwerte für die Schrittzahl mit (4 gegenüber 28). Namen, die „distilled“ enthalten, werden als Klein 9B gelesen, auch wenn sie zusätzlich „base“ enthalten. Wenn Sie `Winnougan/Klein9b-Distilled-Base-INT8-Convrot` per Repo-ID installiert haben, bevor dies behoben wurde, wurde es als Klein 9B Base eingeordnet; entfernen Sie es und installieren Sie es neu.
+- **Rollen.** Manche Modelldateien dienen als mehr als ein Modelltyp: Ein vollständiges Qwen3.5-9B-Vision-Language-Modell ist ein Text LLM und zugleich der Qwen3.5-9B-Encoder von MOSS-Image, und ein vollständiger Qwen3-Sprachmodell-Ordner ist ein Text LLM und zugleich ein Qwen3-Encoder. Invoke ordnet jedes Modell unter einem Typ ein, der seine Identität im Model Manager, in Workflows und in der API ist, und hält die anderen Typen fest, als die dieselben Dateien dienen. Der Model Manager führt das Modell unter jedem dieser Typen auf, seine Details zeigen **Also usable as**, und die Auswahlen für diese Typen bieten es an. Rollen ergeben sich bei der Installation oder bei Re-identify aus den Dateien; es gibt nichts zu konfigurieren.
+
+</details>
+
+### Modelleinstellungen exportieren und importieren
+
+**Export settings…** und **Import settings…** im Menü **⋯** eines Modells speichern dessen Konfiguration in einer `.json`-Datei bzw. wenden eine solche auf das geöffnete Modell an: um ein abgestimmtes Modell vor einer Neuinstallation zu sichern, Einstellungen auf eine andere Installation zu übertragen oder ein Setup zu teilen. Die Datei enthält Einstellungen, keine Gewichte:
+
+| Feld | Inhalt |
+| --- | --- |
+| `name`, `description`, `source_url` | Name, Beschreibung und Source URL des Modells. |
+| `default_settings` | Standardwerte für Schritte, CFG oder Guidance, Scheduler, Größe, FP8 storage, VAE-Präzision und die übrigen Standardwerte. |
+| `trigger_phrases` | Trigger-Phrasen. |
+| `cpu_only` | Die Einstellung **Run on CPU** bzw. **Decode previews on CPU** bei einem Tiny AutoEncoder. |
+| `cover_image` | Das Titelbild, eingebettet als Data-URL. |
+
+Felder, die Sie nicht gesetzt haben, werden weggelassen. Beim Import werden Felder der obersten Ebene, die Invoke nicht erkennt, übersprungen, ein Feld, das das Modell nicht hat, wird übersprungen und in einem Hinweis genannt, und der Rest wird angewendet. Eine Standardeinstellung, die die empfangende Version nicht kennt, lässt den Import dieses Modells fehlschlagen. Eine Datei wird abgelehnt, wenn `source_url` keine `http://`- oder `https://`-URL ist oder `cover_image` keine Bild-Data-URL.
+
+## Formate und Familien
+
+<LinkCard title="Modellformate und -familien" description="Checkpoint- und Diffusers-Formate, quantisierte Builds, die Bestandteile eines Modells und jede unterstützte Familie mit ihrer Lizenz." href="/users-guide/models/model-families/" />
+<LinkCard title="Unterstützte Modellformate" description="Aus welchen Dateiformaten sich Hauptmodelle, Text-Encoder, VAEs und LoRAs der einzelnen Familien installieren lassen." href="/users-guide/models/model-format-support/" />

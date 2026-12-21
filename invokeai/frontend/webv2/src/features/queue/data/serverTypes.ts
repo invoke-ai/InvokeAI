@@ -35,11 +35,30 @@ export interface QueueServerItemDTO {
   status: QueueItemStatus;
   status_sequence?: number | null;
   updated_at: string;
-  user_display_name?: string | null;
+  user_username?: string | null;
   user_email?: string | null;
   user_id?: string;
   workflow?: Record<string, unknown> | null;
 }
+
+/** `item_summaries_by_ids`: the list columns alone, without the session, workflow or priority. */
+export type QueueItemSummaryDTO = Pick<
+  QueueServerItemDTO,
+  | 'batch_id'
+  | 'completed_at'
+  | 'created_at'
+  | 'destination'
+  | 'device'
+  | 'field_values'
+  | 'item_id'
+  | 'origin'
+  | 'parent_item_id'
+  | 'started_at'
+  | 'status'
+  | 'user_username'
+  | 'user_email'
+  | 'user_id'
+>;
 
 export interface RetryItemsResultDTO {
   queue_id: string;
