@@ -61,7 +61,7 @@ Layers और child पंक्तियों के आँख बटन स�
 ### Layers के साथ काम करना
 
 * Layers और History टैब के बगल के **+** बटन से, या सूची में खाली जगह पर राइट-क्लिक करके एक layer **जोड़ें**। नई layer चुनी गई layer के ऊपर रखी जाती है और चुनी जाती है।
-* किसी layer पर क्लिक करके उसे **चुनें**। **Ctrl**-click selection में layers जोड़ता या हटाता है, और **Shift**-click एक range चुनता है।
+* किसी layer पर क्लिक करके उसे **चुनें**। **Ctrl**-click selection में layers जोड़ता या हटाता है, और **Shift**-click एक range चुनता है। किसी layer के thumbnail पर **Ctrl**-click (macOS पर **Cmd**-click) करने से इसके बजाय canvas पर उसके pixels चुने जाते हैं, जैसा उसके मेनू में **Select pixels** करता है; उन्हें selection में जोड़ने के लिए **Shift**, या घटाने के लिए **Alt** भी दबाएँ।
 * किसी layer के नाम पर डबल-क्लिक करके या **F2** दबाकर उसका **नाम बदलें**। **Enter** सहेजता है और **Escape** रद्द करता है।
 * Layers को खींचकर, या **Alt+↑** और **Alt+↓** से उनका **क्रम बदलें**। Layers केवल अपने stack के अंदर ही जा सकती हैं।
 * सूची के ऊपर की पंक्ति में **Blend mode** और **Opacity** चुनी गई layer पर लागू होते हैं। 16 blend modes हैं, Normal और Multiply से लेकर Color और Luminosity तक।
@@ -108,6 +108,8 @@ Steps के नीचे, **Restore points** उन canvases को सूच�
 * **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, और **Hide on canvas**, पंक्ति की आँख की तरह। Control layer का map, Layer pane में उसकी **Detection** पंक्ति से आता है, इसलिए उसमें **Filter** नहीं होता।
 * **Inpaint masks:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (इमेज के mask किए गए हिस्से को एक नई layer में कॉपी करता है), और **Hide on canvas**।
 * **Regional guidance:** **Transform**, **Enable auto-negative**, **Add reference image**, और **Hide on canvas**।
+
+Raster layers (text, shape और gradient layers समेत), control layers, inpaint masks और regional guidance में **Select pixels** भी होता है, जो layer की सामग्री को, canvas पर layer जहाँ है वहीं, canvas selection में बदल देता है। आंशिक रूप से पारदर्शी pixels आंशिक रूप से चुने जाते हैं। यह locked और छिपी layers पर भी काम करता है, और एक undo पिछला selection वापस लाता है। जिस layer पर कुछ नहीं है, उस पर selection जैसा है वैसा रहता है। उदाहरण के लिए, किसी inpaint mask के नीचे की इमेज साफ़ करने के लिए, mask पर **Select pixels** चुनें, इमेज layer चुनें, और मिटाएँ: Marquee या Lasso tool के **Actions** में **Erase** से, या Eraser से, जिसके strokes selection के अंदर रहते हैं।
 
 जब कई layers चुनी होती हैं, तो मेनू **Merge selected layers** भी देता है। जब केवल inpaint masks चुने होते हैं, तो यह इसके बजाय **Merge masks** देता है: masks को एक नए inpaint mask में मिला दिया जाता है, जिसका नाम सबसे ऊपर वाले mask के नाम के साथ "merged" जोड़कर रखा जाता है। यह हर उस जगह को कवर करता है जिसे किसी भी mask ने कवर किया था, हर mask की opacity चाहे जो हो, पूरी strength पर, और सबसे ऊपर वाले mask का fill रंग और style लेता है। नया mask वहाँ रखा जाता है जहाँ सबसे ऊपर वाला था, भले ही masks अलग-अलग groups में हों, और उनकी जगह ले लेता है। Merge masks के लिए सामग्री वाले दो या अधिक सक्षम, बिना lock के inpaint masks चाहिए, जिनकी noise और denoise limit सेटिंग्स मेल खाती हों, क्योंकि नया mask अपने पूरे क्षेत्र पर एक ही सेटिंग लागू करता है। जब आइटम उपलब्ध नहीं होता, तो उसे हाइलाइट करने पर कारण दिखता है। एक undo मूल masks को वापस लाता है।
 

@@ -1,7 +1,7 @@
 ---
 title: Guía de selección de parámetros
 description: Cómo elegir los pasos, el CFG o la guidance, los schedulers, las semillas, el tamaño y la intensidad de eliminación de ruido para el modelo que usas, con un estudio histórico de la convergencia de los samplers.
-lastUpdated: 2026-10-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 5
 ---
@@ -12,7 +12,7 @@ Los ajustes adecuados dependen mucho más del modelo que de cualquier regla gene
 
 ## Parte de los valores predeterminados del modelo
 
-Cada modelo tiene ajustes recomendados, que se muestran como marcas en los controles deslizantes y que puedes editar en el Model Manager. Cuando cambias de modelo, InvokeAI conserva tus ajustes actuales si son compatibles, así que, después de cambiar de modelo, abre **Reset settings** (el botón ↺ en la barra de título del panel Generate) y elige **Apply model defaults** para tomar los valores que el nuevo modelo define en sus ajustes predeterminados, o **Reset everything to defaults** para empezar de nuevo con los valores predeterminados del modelo y de su familia. La página de cada familia de modelos en [Modelos locales](/users-guide/models/model-families/#model-families) indica sus valores habituales.
+Cada modelo tiene ajustes recomendados, que se muestran como marcas en los controles deslizantes y que puedes editar en el Model Manager. Cuando cambias de modelo, InvokeAI conserva tus ajustes actuales si son compatibles, así que, después de cambiar de modelo, abre **Reset settings** (el botón ↺ en la barra de título del panel Generate) y elige **Apply model defaults** para tomar los valores que el nuevo modelo define en sus ajustes predeterminados, o **Reset everything to defaults** para empezar de nuevo con los valores predeterminados del modelo y de su familia. Para que cada cambio de modelo aplique en su lugar los valores predeterminados del nuevo modelo, salvo el tamaño, activa **Apply model defaults when switching models** en los ajustes del widget Generate (el engranaje de su cabecera). La página de cada familia de modelos en [Modelos locales](/users-guide/models/model-families/#model-families) indica sus valores habituales.
 
 ## Pasos
 

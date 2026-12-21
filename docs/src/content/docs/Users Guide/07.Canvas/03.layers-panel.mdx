@@ -61,7 +61,7 @@ Drag an adjustment to reorder it, or drop it on another raster layer or group, o
 ### Working with layers
 
 * **Add** a layer with the **+** button next to the Layers and History tabs, or by right-clicking empty space in the list. The new layer is placed above the selected one and selected.
-* **Select** a layer by clicking it. **Ctrl**-click adds or removes layers from the selection, and **Shift**-click selects a range.
+* **Select** a layer by clicking it. **Ctrl**-click adds or removes layers from the selection, and **Shift**-click selects a range. **Ctrl**-clicking a layer's thumbnail (**Cmd**-click on macOS) selects its pixels on the canvas instead, as **Select pixels** in its menu does; add **Shift** to add them to the selection, or **Alt** to subtract them.
 * **Rename** a layer by double-clicking its name or pressing **F2**. **Enter** saves and **Escape** cancels.
 * **Reorder** layers by dragging them, or with **Alt+↑** and **Alt+↓**. Layers can only move within their own stack.
 * **Blend mode** and **Opacity**, in the row above the list, apply to the selected layer. There are 16 blend modes, from Normal and Multiply to Color and Luminosity.
@@ -108,6 +108,8 @@ The icons at the top **Arrange** the layer (move it to the front, forward, backw
 * **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, and **Hide on canvas**, as the row's eye. A control layer's map comes from its **Detection** row in the Layer pane, so it has no **Filter**.
 * **Inpaint masks:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (copy the masked part of the image to a new layer), and **Hide on canvas**.
 * **Regional guidance:** **Transform**, **Enable auto-negative**, **Add reference image**, and **Hide on canvas**.
+
+Raster layers (text, shape and gradient layers included), control layers, inpaint masks and regional guidance also have **Select pixels**, which turns the layer's content into the canvas selection, where the layer sits on the canvas. Partly transparent pixels are partly selected. It works on locked and hidden layers too, and one undo restores the previous selection. On a layer with nothing on it, the selection stays as it is. For example, to clear the image under an inpaint mask, choose **Select pixels** on the mask, select the image layer, and erase: with **Erase** in the Marquee or Lasso tool's **Actions**, or with the Eraser, whose strokes stay inside the selection.
 
 When several layers are selected, the menu also offers **Merge selected layers**. When only inpaint masks are selected, it offers **Merge masks** instead: the masks are combined into one new inpaint mask, named after the topmost one with "merged" added. It covers everywhere any of the masks did, at full strength whatever each mask's opacity, and takes the topmost mask's fill color and style. The new mask is placed where the topmost one was, even when the masks are in different groups, and replaces them. Merge masks needs two or more enabled, unlocked inpaint masks with content, whose noise and denoise limit settings match, since the new mask applies one setting to all of its area. When the item is unavailable, highlighting it shows why. One undo brings the original masks back.
 

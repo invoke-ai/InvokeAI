@@ -1,7 +1,7 @@
 ---
 title: Referenz zum Panel Generate
 description: Jeder Abschnitt des Panels Generate im Detail — Größe, Render-Einstellungen, negative Prompts, erweiterte Optionen, Zurücksetzen auf Standardwerte, Konzepte, Referenzbilder und die Prompt-Werkzeuge.
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-20
 sidebar:
   order: 1
 ---
@@ -116,6 +116,8 @@ Ein Standard-VAE, das auf das eigene des Modells eingestellt ist („Default VAE
 
 In beiden Fällen bleiben Ihre Prompts und Konzepte unverändert, und eine Benachrichtigung listet auf, was sich geändert hat, und bietet **Undo** an, um Ihre früheren Werte zurückzuholen.
 
+Um die Standardwerte eines Modells bei jedem Modellwechsel anzuwenden, schalten Sie **Apply model defaults when switching models** in den Einstellungen des Generate-Widgets ein (das Zahnrad in seiner Kopfzeile oder **Settings** › **Generate**). Die Option ist standardmäßig ausgeschaltet. Wie bei den Ausgabefiltern gilt eine Änderung in einem geöffneten Projekt nur für dieses Projekt, und **Use as my default** macht sie zu Ihrem Standard. Solange sie eingeschaltet ist, wendet die Auswahl eines anderen Modells im Panel Generate oder in der Befehlspalette auch dessen Standardwerte an, wie **Apply model defaults** es tut, mit Ausnahme der Größe, die unverändert bleibt; die Benachrichtigung **Switched to …** listet auf, was sie geändert haben, und ihr **Undo** stellt das vorherige Modell und Ihre früheren Werte wieder her. Das Abrufen eines Bildes, das Anwenden eines Presets, das Öffnen eines Projekts und Undo wenden sie nie an.
+
 Um stattdessen zu den Einstellungen eines früheren Bildes zurückzukehren, öffnen Sie **Use** in der Kopfzeile der Preview oder klicken Sie mit der rechten Maustaste auf das Bild in der Galerie oder Preview und öffnen Sie **Reuse from image**. **All settings** stellt Modell, Konzepte, Prompts, Seed, Größe, Render- und Refiner-Einstellungen wieder her; **Remix image** tut dasselbe mit einem neuen Seed; und **Use prompt**, **Use seed** und **Use size** übernehmen jeweils eine Sache. Übernommene Konzepte ersetzen die im Panel mit den Gewichten, die das Bild verwendet hat; alle, die nicht installiert sind oder nicht zum Modell passen, werden in einem Hinweis aufgeführt. Wenn das Modell des Bildes nicht installiert ist oder das Bild vom Canvas gespeichert wurde, bleiben Ihre aktuellen Konzepte erhalten.
 
 Um eine Kombination von Einstellungen für später aufzubewahren, verwenden Sie **Presets** in der Titelleiste des Panels, um die aktuellen Einstellungen unter einem Namen zu speichern und sie erneut anzuwenden. Beim Speichern entscheidet **Include prompts**, ob das Preset auch Ihre Prompts enthält; das Panel merkt sich Ihre Wahl. Wenn Sie ein ohne Prompts gespeichertes Preset anwenden, bleiben Ihre vorhandenen Prompts erhalten. Das Anwenden eines Presets zeigt eine Benachrichtigung mit **Undo**, das die vorherigen Einstellungen wiederherstellt. Nachdem Sie ein Preset angewendet oder gespeichert und dann die Einstellungen geändert haben, überschreibt die Disketten-Schaltfläche neben **Save preset** dieses Preset mit den aktuellen Einstellungen, wobei die Wahl bezüglich der Prompts erhalten bleibt; eine Benachrichtigung mit **Undo** stellt die alten Einstellungen wieder her. Das Löschen eines Presets oder einer gespeicherten Krea-2-Kurve für Conditioning rebalance wird sofort wirksam; eine Benachrichtigung mit **Undo** holt es zurück.
@@ -134,7 +136,7 @@ Konzepte, auch LoRAs genannt, sind kleine Zusatzmodelle, die dem Hauptmodell ein
 
 </Steps>
 
-Sie können beliebig viele Konzepte hinzufügen und kombinieren. Verwenden Sie den Schalter in jeder Zeile, um ein Konzept auszuschalten, ohne es zu entfernen, und die Papierkorb-Schaltfläche, um es zu entfernen. Wenn Sie zu einem Modell einer anderen Familie wechseln, bleiben die Konzepte, die es nicht verwenden kann, in der Liste, markiert als **Incompatible** und ausgeschaltet; sie laufen wieder, wenn Sie zu einem Modell zurückwechseln, zu dem sie passen. Ein Konzept, das nicht mehr installiert ist, wird als **Not installed** markiert, mit einem Warnsymbol neben seinem Schalter: Bewegen Sie den Mauszeiger darüber, um das Problem zu lesen, oder klicken Sie darauf, um **Remove** aufzurufen. CogView4 und externe API-Modelle unterstützen keine Konzepte, daher weist der Abschnitt bei Auswahl eines davon darauf hin, statt LoRAs anzubieten.
+Sie können beliebig viele Konzepte hinzufügen und kombinieren. Verwenden Sie den Schalter in jeder Zeile, um ein Konzept auszuschalten, ohne es zu entfernen, und die Papierkorb-Schaltfläche, um es zu entfernen. Wenn Sie zu einem Modell einer anderen Familie wechseln, bleiben die Konzepte, die es nicht verwenden kann, in der Liste, markiert als **Incompatible** und ausgeschaltet; sie laufen wieder, wenn Sie zu einem Modell zurückwechseln, zu dem sie passen. Ein Konzept, das nicht mehr installiert ist, wird als **Not installed** markiert, mit einem Warnsymbol neben seinem Schalter: Bewegen Sie den Mauszeiger darüber, um das Problem zu lesen, oder klicken Sie darauf, um **Remove** aufzurufen. **Disable all** und **Enable all** im Kontextmenü des Abschnitts Guidance schalten alle Referenzbilder und alle Konzepte auf einmal aus oder ein; als **Incompatible** oder **Not installed** markierte Konzepte werden übersprungen. CogView4 und externe API-Modelle unterstützen keine Konzepte, daher weist der Abschnitt bei Auswahl eines davon darauf hin, statt LoRAs anzubieten.
 
 ## Referenzbilder hinzufügen
 
@@ -187,7 +189,7 @@ Sie benötigen ein installiertes Text-LLM-Modell; wenn keines vorhanden ist, bie
 
 ### Prompt-Verlauf
 
-Jeder Prompt, den Sie mit Invoke absenden, wird zusammen mit seinem negativen Prompt im **Prompt history** des Projekts aufbewahrt, bis zu den letzten 100. Öffnen Sie ihn über die Uhr-Schaltfläche, um Ihre früheren Prompts zu durchsuchen, klicken Sie auf **Use prompt**, um einen zurückzuholen, oder löschen Sie Einträge, die Sie nicht mehr benötigen. **Clear** leert den Verlauf sofort und ohne Nachfrage.
+Jeder Prompt, den Sie mit Invoke absenden, wird zusammen mit seinem negativen Prompt im **Prompt history** des Projekts aufbewahrt, bis zu den letzten 250. Öffnen Sie ihn über die Uhr-Schaltfläche, um Ihre früheren Prompts zu durchsuchen, klicken Sie auf **Use prompt**, um einen zurückzuholen, oder löschen Sie Einträge, die Sie nicht mehr benötigen. **Clear** leert den Verlauf sofort und ohne Nachfrage.
 
 Um durch den Verlauf zu blättern, ohne ihn zu öffnen, drücken Sie **Alt+Up** und **Alt+Down**, während das Prompt-Feld den Fokus hat. Wenn Sie über den neuesten Eintrag hinaus blättern, kehrt zurück, was Sie gerade getippt haben. Der Verlauf gehört zum Projekt und wird von den Panels Generate, Video und Upscale gemeinsam genutzt.
 

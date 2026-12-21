@@ -1,7 +1,7 @@
 ---
 title: Modelle für die Mediengenerierung verwalten
 description: Installieren, bearbeiten und pflegen Sie Bild- und Videomodelle im Model Manager und fügen Sie API-Schlüssel dafür hinzu.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-20
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -147,7 +147,7 @@ Klicken Sie in der Bibliothek auf ein Modell, um es zu öffnen. Sein Menü **⋯
 | Aktion | Wie | Was passiert |
 | --- | --- | --- |
 | Umbenennen, beschreiben, neu klassifizieren | **Edit** | Ändern Sie Name, Beschreibung, Basis, Typ, Variante, Format und **Source URL**. Eine Änderung des Formats klassifiziert das Modell neu; ungültige Kombinationen werden abgelehnt. |
-| Standardeinstellungen | **Default Settings**, dann **Save Defaults** (Hauptmodelle, LoRAs, Control-Adapter) | Werden angewendet, wenn das Modell ausgewählt wird; eine ausgeschaltete Einstellung verwendet den Standardwert der App. |
+| Standardeinstellungen | **Default Settings**, dann **Save Defaults** (Hauptmodelle, LoRAs, Control-Adapter) | Die Standardkomponenten und das Standard-VAE eines Hauptmodells werden beim Wechsel zu ihm eingesetzt, sofern nicht bereits eine passende Auswahl getroffen ist. Seine übrigen Einstellungen werden mit **Apply model defaults** in Generate angewendet oder, mit Ausnahme der Größe, bei jedem Wechsel zu dem Modell, solange **Apply model defaults when switching models** eingeschaltet ist. Das Standardgewicht eines LoRA wird beim Hinzufügen angewendet. Eine ausgeschaltete Einstellung verwendet den Standardwert der App. |
 | Standardkomponenten | **Default Components** in **Default Settings** (Hauptmodelle, deren Familie Komponenten nimmt, etwa Text-Encoder oder eine Komponentenquelle) | Wenn Sie in Generate oder Canvas zu dem Modell wechseln, wird jedes leere oder inkompatible Feld sowie das Standard-VAE mit dem Standardwert des Modells gefüllt; eine bereits passende Komponente bleibt. **Apply model defaults** und **Reset everything to defaults** setzen die Standardwerte anstelle Ihrer Auswahl ein. Ein Standardwert, dessen Modell nicht installiert ist, dessen Datei fehlt oder der nicht mehr zum Feld passt, wird übersprungen und genannt, und Ihre Auswahl bleibt. Beim Abrufen eines Bildes werden die darin gespeicherten Komponenten wiederhergestellt. Bei einem von Invoke generierten Bild wird eine Komponente, die das Bild nicht nennt, nicht aus den Standardwerten gefüllt: Ihre aktuelle Auswahl bleibt, oder das Feld bleibt leer. Metadaten, die nicht aus einer Generierung stammen, etwa eingefügte Parameter, füllen die Felder, die sie auslassen, mit den Standardwerten des Modells, das sie setzen. Ein Projekt, dessen Generate-Einstellungen noch nicht eingerichtet sind, übernimmt die Standardwerte des Modells erst, nachdem das Bild gelesen wurde, und nur, wenn das Bild kein Modell setzt. |
 | Trigger-Phrasen | **Trigger Phrases** (Hauptmodelle, LoRAs, Embeddings) | Werden im Prompt-Editor angeboten. |
 | Titelbild | Klicken Sie auf das Bild des Modells | Wird in der Bibliothek und in den Auswahlen angezeigt. PNG, JPEG oder WebP. |

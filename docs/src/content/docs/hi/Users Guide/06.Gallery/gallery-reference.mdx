@@ -1,7 +1,7 @@
 ---
 title: Gallery Reference
 description: Gallery की details — board मेनू, boards को archive, डाउनलोड और डिलीट करना, media मेनू, Gallery सेटिंग्स और keyboard shortcuts।
-lastUpdated: 2026-10-15
+lastUpdated: 2026-12-20
 sidebar:
   order: 2
 ---
@@ -42,7 +42,7 @@ Archived boards [semantic search](/users-guide/gallery/introduction/#searching-b
 
 ### Board को डाउनलोड करना
 
-**Download Board** board की इमेज को, उसके Media और Uploads दोनों टैबों से, एक `.zip` फ़ाइल में package करता है। Archive तैयार होने के दौरान एक notice दिखता है, और तैयार होने पर browser फ़ाइल सेव कर देता है। वीडियो शामिल नहीं होते, और मेनू item बताता है कि कितने छोड़े जाएँगे, उदाहरण के लिए **Download Board (1 video omitted)**। कोई वीडियो सेव करने के लिए, उसे उसके मेनू से अलग से डाउनलोड करें।
+**Download Board** board की इमेज को, उसके Media और Uploads दोनों टैबों से, एक `.zip` फ़ाइल में package करता है। जिस board में इमेज और uploads मिलाकर 200 या उससे ज़्यादा हों, उसके लिए पहले एक **Download board?** dialog पूछता है, क्योंकि बड़ा archive तैयार होने में समय लग सकता है। Archive तैयार होने के दौरान एक notice दिखता है, और तैयार होने पर browser फ़ाइल सेव कर देता है। अगर page reload या expired session इंतज़ार में बाधा डालता है, तो पेज दोबारा खोलने या फिर से sign in करने के बाद archive सेव हो जाता है। अगर browser तक उसका transfer पहले ही शुरू हो चुका था, या इस बीच server restart हो गया, तो वह वापस नहीं मिलता। वीडियो शामिल नहीं होते, और मेनू item बताता है कि कितने छोड़े जाएँगे, उदाहरण के लिए **Download Board (1 video omitted)**। कोई वीडियो सेव करने के लिए, उसे उसके मेनू से अलग से डाउनलोड करें।
 
 ### Board को डिलीट करना
 
@@ -61,7 +61,7 @@ Multi-user इंस्टॉलेशन पर, सिर्फ़ board क�
 
 ## Media मेनू
 
-किसी item, या कई चुने गए items, का मेनू खोलने के लिए राइट-क्लिक करें।
+किसी item, या कई चुने गए items, का मेनू खोलने के लिए राइट-क्लिक करें। जो item चुना नहीं गया है, उस पर राइट-क्लिक करने से चयन जैसा है वैसा रहता है: मेनू सिर्फ़ उसी item पर काम करता है, जिसके चारों ओर मेनू खुले रहने तक एक ring दिखती है।
 
 <Image src={imageMenu} alt="किसी इमेज का context मेनू: सबसे ऊपर quick-action icons, फिर Load workflow; Continue working के अंतर्गत Edit on Canvas, Upscale, Send to Video, Add to Canvas as… और New project from image; Use image as के अंतर्गत Use as reference image, Use as control और Use as prompt template; फिर Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board और Delete image।" width={420} />
 
@@ -80,7 +80,7 @@ Multi-user इंस्टॉलेशन पर, सिर्फ़ board क�
 
 Preview के **Details** टैब में, **Use positive prompt** और **Use negative prompt** संबंधित दर्ज prompt को Generate में restore करते हैं, दूसरे prompt text को सुरक्षित रखते हुए। Image मेनू में **Use prompt** दोनों को restore करता है। दर्ज prompts को restore करने से active prompt template साफ़ हो जाता है क्योंकि उसका text पहले से record में शामिल है।
 
-InvokeAI द्वारा जनरेट की गई हर इमेज अपना जनरेशन metadata फ़ाइल के अंदर भी स्टोर करती है, इसलिए डाउनलोड करने पर prompt और सेटिंग्स उसके साथ जाते हैं।
+InvokeAI द्वारा जनरेट की गई हर इमेज अपना जनरेशन metadata फ़ाइल के अंदर भी स्टोर करती है, इसलिए डाउनलोड करने पर prompt और सेटिंग्स उसके साथ जाते हैं। इसमें जिन models के नाम होते हैं, जिनमें component models, reference-image models और वे models शामिल हैं जिन्हें **Model only** upscale अपनी source इमेज से कॉपी करता है, वे नाम, key, hash, base और type के साथ दर्ज होते हैं, local file paths के बिना; पहले सेव की गई इमेज वही metadata रखती हैं जिसके साथ वे सेव हुई थीं।
 
 ## Gallery सेटिंग्स
 

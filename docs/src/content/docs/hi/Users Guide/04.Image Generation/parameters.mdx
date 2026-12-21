@@ -1,7 +1,7 @@
 ---
 title: Parameter चुनने की गाइड
 description: आप जिस model का उपयोग कर रहे हैं उसके लिए steps, CFG या guidance, schedulers, seeds, size और denoising strength कैसे चुनें, साथ में sampler convergence का एक ऐतिहासिक अध्ययन।
-lastUpdated: 2026-10-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 5
 ---
@@ -12,7 +12,7 @@ import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
 ## Model के defaults से शुरू करें
 
-हर model की सुझाई गई सेटिंग्स होती हैं, जो sliders पर निशानों के रूप में दिखती हैं और जिन्हें आप Model Manager में एडिट कर सकते हैं। जब आप model बदलते हैं, तो InvokeAI आपकी मौजूदा सेटिंग्स रखता है अगर वे compatible हों, इसलिए model बदलने के बाद **Reset settings** (Generate पैनल की title bar में ↺ बटन) खोलें और नए model की default सेटिंग्स में तय की गई values लेने के लिए **Apply model defaults** चुनें, या model और उसके परिवार के defaults से फिर से शुरू करने के लिए **Reset everything to defaults** चुनें। [Local Models](/users-guide/models/model-families/#model-families) के अंतर्गत हर model परिवार का पेज उसकी सामान्य values बताता है।
+हर model की सुझाई गई सेटिंग्स होती हैं, जो sliders पर निशानों के रूप में दिखती हैं और जिन्हें आप Model Manager में एडिट कर सकते हैं। जब आप model बदलते हैं, तो InvokeAI आपकी मौजूदा सेटिंग्स रखता है अगर वे compatible हों, इसलिए model बदलने के बाद **Reset settings** (Generate पैनल की title bar में ↺ बटन) खोलें और नए model की default सेटिंग्स में तय की गई values लेने के लिए **Apply model defaults** चुनें, या model और उसके परिवार के defaults से फिर से शुरू करने के लिए **Reset everything to defaults** चुनें। इसके बजाय हर model बदलाव पर, size को छोड़कर, नए model के defaults लागू करवाने के लिए Generate widget की सेटिंग्स (उसके header में cog) में **Apply model defaults when switching models** चालू करें। [Local Models](/users-guide/models/model-families/#model-families) के अंतर्गत हर model परिवार का पेज उसकी सामान्य values बताता है।
 
 ## स्टेप की संख्या
 

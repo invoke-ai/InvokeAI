@@ -1,7 +1,7 @@
 ---
 title: Still इमेज जनरेट और modify करना
 description: Generate पैनल से शुरुआत करें — model चुनें, prompt लिखें, पहली इमेज जनरेट करें, और नतीजे Gallery या Canvas पर भेजें।
-lastUpdated: 2026-09-30
+lastUpdated: 2026-12-20
 sidebar:
   order: 0
 ---
@@ -25,7 +25,7 @@ Generate पैनल **Compose** layout (**Alt+1**) की बाईं rail �
 
 पैनल के सबसे ऊपर **Model** picker आपके इंस्टॉल किए गए इमेज जनरेशन models को model family के अनुसार समूहों में दिखाता है। नाम, family या विवरण से कोई model ढूँढने के लिए **Search models…** में टाइप करें, या सूची छोटी करने के लिए family chips इस्तेमाल करें। अगर सूची खाली है, तो पहले एक model इंस्टॉल करें; [Managing media generation models](/users-guide/models/introduction/) देखें।
 
-जब आप model बदलते हैं, तो पैनल आपका prompt और सेटिंग्स बनाए रखता है और सिर्फ़ वही बदलता है जिसे नया model इस्तेमाल नहीं कर सकता। यह size को नए model के grid पर snap करता है और उन concepts और reference इमेज को बंद कर देता है जिन्हें model इस्तेमाल नहीं कर सकता। वे सूची में बने रहते हैं, **Incompatible** के रूप में चिह्नित, और जब आप वापस किसी ऐसे model पर जाते हैं जो उन्हें इस्तेमाल कर सकता है, तो फिर से चलते हैं। जिस बदलाव में कुछ नहीं खोता, वह तुरंत लागू होता है, और **Undo** वाली एक notification बताती है कि क्या बंद हुआ। अगर बदलाव से कोई component हटेगा या कोई ऐसा option रीसेट होगा जो नए model में नहीं है, तो पुष्टि करने से पहले एक **Switch model?** dialog बताता है कि क्या हटाया, रीसेट या बंद किया जाएगा; वह बदलाव भी undo किया जा सकता है। अगर आपका model अब इंस्टॉल नहीं है, तो picker यह बताता है और जनरेशन तब तक रुकता है जब तक आप कोई दूसरा model न चुनें; वही फ़ाइल फिर से इंस्टॉल करने पर वह फिर से चुन लिया जाता है। Model बदलने से नए model की अनुशंसित सेटिंग्स लोड नहीं होतीं; इसके लिए [Apply model defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) इस्तेमाल करें।
+जब आप model बदलते हैं, तो पैनल आपका prompt और सेटिंग्स बनाए रखता है और सिर्फ़ वही बदलता है जिसे नया model इस्तेमाल नहीं कर सकता। यह size को नए model के grid पर snap करता है और उन concepts और reference इमेज को बंद कर देता है जिन्हें model इस्तेमाल नहीं कर सकता। वे सूची में बने रहते हैं, **Incompatible** के रूप में चिह्नित, और जब आप वापस किसी ऐसे model पर जाते हैं जो उन्हें इस्तेमाल कर सकता है, तो फिर से चलते हैं। जिस बदलाव में कुछ नहीं खोता, वह तुरंत लागू होता है, और **Undo** वाली एक notification बताती है कि क्या बंद हुआ। अगर बदलाव से कोई component हटेगा या कोई ऐसा option रीसेट होगा जो नए model में नहीं है, तो पुष्टि करने से पहले एक **Switch model?** dialog बताता है कि क्या हटाया, रीसेट या बंद किया जाएगा; वह बदलाव भी undo किया जा सकता है। अगर आपका model अब इंस्टॉल नहीं है, तो picker यह बताता है और जनरेशन तब तक रुकता है जब तक आप कोई दूसरा model न चुनें; वही फ़ाइल फिर से इंस्टॉल करने पर वह फिर से चुन लिया जाता है। Model बदलने पर नए model के डिफ़ॉल्ट components और VAE खाली या incompatible slots में भर दिए जाते हैं, लेकिन उसकी बाकी अनुशंसित सेटिंग्स लोड नहीं होतीं; इसके लिए [Apply model defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) इस्तेमाल करें, या size को छोड़कर उन्हें हर बदलाव के साथ लागू करने के लिए Generate widget की सेटिंग्स में **Apply model defaults when switching models** चालू करें।
 
 ### Model components
 

@@ -1,7 +1,7 @@
 ---
 title: मीडिया जनरेशन models को मैनेज करना
 description: Model Manager में इमेज और वीडियो models इंस्टॉल करें, उनकी API keys जोड़ें, उन्हें एडिट करें और उनका रखरखाव करें।
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-20
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -147,7 +147,7 @@ Keys server पर सहेजी जाती हैं और उस provider
 | Action | कैसे | क्या होता है |
 | --- | --- | --- |
 | नाम बदलना, विवरण देना, पुनर्वर्गीकरण | **Edit** | नाम, विवरण, base, type, variant, format और **Source URL** बदलें। Format बदलने से model का पुनर्वर्गीकरण होता है; अमान्य संयोजन अस्वीकार कर दिए जाते हैं। |
-| डिफ़ॉल्ट सेटिंग्स | **Default Settings**, फिर **Save Defaults** (main models, LoRAs, control adapters) | Model चुने जाने पर लागू होती हैं; बंद छोड़ी गई सेटिंग ऐप का डिफ़ॉल्ट उपयोग करती है। |
+| डिफ़ॉल्ट सेटिंग्स | **Default Settings**, फिर **Save Defaults** (main models, LoRAs, control adapters) | किसी main model पर स्विच करने पर उसके डिफ़ॉल्ट components और VAE भर दिए जाते हैं, जब तक कि पहले से कोई फ़िट होने वाला न चुना गया हो। उसकी बाकी सेटिंग्स Generate में **Apply model defaults** से लागू होती हैं, या, size को छोड़कर, जब तक **Apply model defaults when switching models** चालू है, उस model पर हर स्विच पर। किसी LoRA का डिफ़ॉल्ट weight उसे जोड़ते समय लागू होता है। बंद छोड़ी गई सेटिंग ऐप का डिफ़ॉल्ट उपयोग करती है। |
 | डिफ़ॉल्ट components | **Default Settings** में **Default Components** (वे main models जिनका परिवार components लेता है, जैसे text encoders या component source) | Generate या Canvas में model पर स्विच करने से हर खाली या असंगत slot, और डिफ़ॉल्ट VAE, model के डिफ़ॉल्ट से भर जाता है; जो component पहले से फ़िट है वह बना रहता है। **Apply model defaults** और **Reset everything to defaults** इन्हें आपके चुनावों की जगह रख देते हैं। ऐसा डिफ़ॉल्ट जिसका model इंस्टॉल नहीं है, जिसकी फ़ाइल गायब है या जो अब slot में फ़िट नहीं होता, छोड़ दिया जाता है और उसका नाम बताया जाता है, और आपका चुनाव बना रहता है। किसी इमेज को recall करने से वे components वापस आ जाते हैं जो उसने दर्ज किए थे। Invoke द्वारा जनरेट की गई इमेज के लिए, जिस component का इमेज नाम नहीं बताती, वह defaults से नहीं भरा जाता: आपका मौजूदा चुनाव बना रहता है, या slot खाली रहता है। ऐसा metadata जो किसी जनरेशन से नहीं आता, जैसे पेस्ट किए गए parameters, जिन slots को छोड़ देता है उन्हें उस model के defaults से भरता है जिसे वह सेट करता है। जिस project की Generate सेटिंग्स अभी सेट अप नहीं हुई हैं, वह model के defaults इमेज पढ़े जाने के बाद ही लेता है, और केवल तब जब इमेज कोई model सेट नहीं करती। |
 | Trigger phrases | **Trigger Phrases** (main models, LoRAs, embeddings) | Prompt editor में सुझाए जाते हैं। |
 | Cover image | Model की इमेज पर क्लिक करें | लाइब्रेरी और pickers में दिखती है। PNG, JPEG या WebP। |
