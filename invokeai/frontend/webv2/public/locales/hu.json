@@ -1,1 +1,134 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Vissza"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "Gyorsbillentyűk"
+      }
+    }
+  },
+  "common": {
+    "cancel": "Mégsem",
+    "delete": "Törlés",
+    "error": "Hiba",
+    "loading": "Betöltés..."
+  },
+  "notifications": {
+    "kind": {
+      "error": "Hiba"
+    }
+  },
+  "fonts": {
+    "details": "Részletek"
+  },
+  "hotkeys": {
+    "title": "Gyorsbillentyűk"
+  },
+  "nodes": {
+    "recordListLoading": "Betöltés...",
+    "generatorLoading": "Betöltés..."
+  },
+  "launchpad": {
+    "help": {
+      "discord": "Discord"
+    }
+  },
+  "settings": {
+    "tabs": {
+      "hotkeys": "Gyorsbillentyűk"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "catalog": {
+      "options": {
+        "error": "Hiba"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "rows": {
+        "mode": "Mód"
+      }
+    },
+    "generate": {
+      "dynamicPrompts": {
+        "mode": "Mód"
+      },
+      "mode": "Mód"
+    },
+    "upscale": {
+      "mode": "Mód"
+    },
+    "preview": {
+      "details": "Részletek"
+    },
+    "queue": {
+      "cache": {
+        "loading": "Betöltés..."
+      },
+      "detailViews": {
+        "error": "Hiba"
+      }
+    },
+    "workflow": {
+      "details": "Részletek",
+      "detailsWithEllipsis": "Részletek",
+      "inspectorTabs": {
+        "data": "Adat",
+        "details": "Részletek"
+      }
+    },
+    "layers": {
+      "control": {
+        "cancel": "Mégsem",
+        "rows": {
+          "image": "Kép"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Mégsem"
+      },
+      "runWorkflow": {
+        "cancel": "Mégsem"
+      },
+      "types": {
+        "image": "Kép"
+      },
+      "vector": {
+        "cancel": "Mégsem",
+        "delete": "Törlés"
+      }
+    },
+    "gallery": {
+      "deleteConfirmLabel": "Törlés"
+    },
+    "video": {
+      "uploadImageReference": "Fénykép feltöltése"
+    },
+    "diagnostics": {
+      "details": "Részletek"
+    }
+  },
+  "workflowLibrary": {
+    "delete": "Törlés"
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Törlés"
+    },
+    "list": {
+      "delete": "Törlés"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Következő kép"
+      }
+    }
+  }
+}

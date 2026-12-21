@@ -28,6 +28,7 @@ from invokeai.app.invocations.fields import (
     Krea2StyleReferenceField,
     LatentsField,
     MiniMaxH3ConditioningField,
+    MiniMaxH3ImageConditioningField,
     MossImageConditioningField,
     OutputField,
     QwenImage21ConditioningField,
@@ -595,6 +596,17 @@ class MiniMaxH3ConditioningOutput(BaseInvocationOutput):
     @classmethod
     def build(cls, conditioning_name: str) -> "MiniMaxH3ConditioningOutput":
         return cls(conditioning=MiniMaxH3ConditioningField(conditioning_name=conditioning_name))
+
+
+@invocation_output("minimax_h3_image_conditioning_output")
+class MiniMaxH3ImageConditioningOutput(BaseInvocationOutput):
+    """Base class for nodes that output a MiniMax-H3-Image conditioning tensor."""
+
+    conditioning: MiniMaxH3ImageConditioningField = OutputField(description=FieldDescriptions.cond)
+
+    @classmethod
+    def build(cls, conditioning_name: str) -> "MiniMaxH3ImageConditioningOutput":
+        return cls(conditioning=MiniMaxH3ImageConditioningField(conditioning_name=conditioning_name))
 
 
 @invocation_output("moss_image_conditioning_output")

@@ -82,23 +82,16 @@ class ModelLoadServiceBase(ABC):
         estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Load the model file or directory located at the indicated Path.
-
-        This will load an arbitrary model file into the RAM cache. If the optional loader
-        argument is provided, the loader will be invoked to load the model into
-        memory. Otherwise the method will call safetensors.torch.load_file() or
-        torch.load() as appropriate to the file suffix.
-
-        Be aware that this returns a LoadedModelWithoutConfig object, which is the same as
-        LoadedModel, but without the config attribute.
+        Load and cache a local model using the default loader for its format or a custom loader.
 
         Args:
-          model_path: A pathlib.Path to a checkpoint-style models file
-          loader: A Callable that expects a Path and returns a Dict[str, Tensor]
+          model_path: Path to the model file or directory.
+          loader: Callable that takes a `Path`. For managed device placement, return a CPU `torch.nn.Module`.
+              A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.
           part_of: (model key, part name) for a part of an installed model, dropped along with that model.
           estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
               the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
-          A LoadedModel object.
+          A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """

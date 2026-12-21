@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { readBootWidgetHint, writeBootWidgetHint } from './bootWidgetPreload';
+import { getBootWidgetHostIds, readBootWidgetHint, writeBootWidgetHint } from './bootWidgetPreload';
 
 const storage = new Map<string, string>();
 
@@ -40,5 +40,11 @@ describe('boot widget preload', () => {
     storage.set(HINT_KEY, JSON.stringify(Array.from({ length: 100 }, (_, index) => `widget-${index}`)));
 
     expect(readBootWidgetHint()).toHaveLength(32);
+  });
+
+  it('preloads the workflow host only for layouts that place the workflow widget', () => {
+    expect(getBootWidgetHostIds(['generate', 'gallery'])).toEqual(expect.arrayContaining(['image-map', 'queue']));
+    expect(getBootWidgetHostIds(['generate', 'gallery'])).not.toContain('workflow');
+    expect(getBootWidgetHostIds(['workflow'])).toContain('workflow');
   });
 });

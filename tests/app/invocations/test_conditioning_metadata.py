@@ -176,7 +176,12 @@ def test_compel_output_metadata(monkeypatch) -> None:
     mock_compel_cls = MagicMock(return_value=mock_compel_instance)
     mock_compel_cls.parse_prompt_string.return_value = MagicMock()
     monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.Compel", mock_compel_cls)
-    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.generate_ti_list", lambda *_: [])
+
+    @contextmanager
+    def _dummy_load_ti(*args, **kwargs):
+        yield []
+
+    monkeypatch.setattr("invokeai.app.invocations.text_encoder.compel.load_textual_inversions", _dummy_load_ti)
 
     @contextmanager
     def _dummy_ctx(*args, **kwargs):

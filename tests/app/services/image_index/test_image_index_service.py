@@ -2933,10 +2933,10 @@ def search_scope_users(
 
     users = UserService(db)
     owner = users.create(
-        UserCreateRequest(email="owner@example.com", display_name="Owner", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="owner@example.com", username="Owner", password="TestPass123", is_admin=False)
     )
     other = users.create(
-        UserCreateRequest(email="cache@example.com", display_name="Cache", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="cache@example.com", username="Cache", password="TestPass123", is_admin=False)
     )
     assert owner.is_admin is False
     assert other.is_admin is False
@@ -3168,7 +3168,7 @@ def test_search_cache_evicts_several_scopes_down_to_the_two_most_recent(
 
     owner, other = search_scope_users
     third = UserService(db).create(
-        UserCreateRequest(email="third@example.com", display_name="Third", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="third@example.com", username="Third", password="TestPass123", is_admin=False)
     )
     image_records.save(
         image_name="e.png",
@@ -3388,7 +3388,7 @@ def test_search_similar_scopes_to_the_requesting_user(
     from invokeai.app.services.users.users_default import UserService
 
     other_user = UserService(db).create(
-        UserCreateRequest(email="scoped@example.com", display_name="Scoped", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="scoped@example.com", username="Scoped", password="TestPass123", is_admin=False)
     )
     service.start(_make_invoker(images_service, index_records))
     _wait_until(lambda: not service._backfill_pending.is_set())

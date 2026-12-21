@@ -1,1 +1,311 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Voltar"
+    },
+    "groups": {
+      "boards": "Quadros",
+      "models": "Modelos",
+      "settings": "Configurações",
+      "workflows": "Nós"
+    },
+    "providers": {
+      "models": "Modelos",
+      "workflows": "Nós"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "Hotkeys"
+      },
+      "values": {
+        "language": "Seletor de Idioma"
+      }
+    }
+  },
+  "common": {
+    "active": "Ativado",
+    "archived": "Arquivado",
+    "searchOptions": "Procurar",
+    "delete": "Apagar",
+    "managerQueue": {
+      "name": "Nome"
+    },
+    "name": "Nome",
+    "none": "nenhum",
+    "reset": "Reiniciar",
+    "seed": "Seed",
+    "settings": "Configurações",
+    "loading": "A carregar"
+  },
+  "notifications": {
+    "kind": {
+      "info": "Informações"
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "Nome"
+    }
+  },
+  "fonts": {
+    "uploadFailed": "Envio Falhou"
+  },
+  "graphPreview": {
+    "cfgScale": "Escala CFG",
+    "model": "Modelo",
+    "seed": "Seed",
+    "steps": "Passos"
+  },
+  "hotkeys": {
+    "categories": {
+      "workflows": "Nós"
+    },
+    "title": "Hotkeys"
+  },
+  "hints": {
+    "cfgScale": {
+      "heading": "Escala CFG"
+    },
+    "denoisingStrength": {
+      "heading": "A força de remoção de ruído"
+    },
+    "height": {
+      "heading": "Altura"
+    },
+    "model": {
+      "heading": "Modelo"
+    },
+    "seed": {
+      "heading": "Seed"
+    },
+    "steps": {
+      "heading": "Passos"
+    },
+    "tileSize": {
+      "heading": "Tamanho do Ladrilho"
+    },
+    "upscaleScale": {
+      "heading": "Escala"
+    },
+    "width": {
+      "heading": "Largura"
+    }
+  },
+  "models": {
+    "allModels": "Todos os Modelos",
+    "convert": "Converter",
+    "convertToDiffusers": "Converter para Diffusers",
+    "defaultFields": {
+      "cfgScale": "Escala CFG",
+      "height": "Altura",
+      "steps": "Passos",
+      "width": "Largura"
+    },
+    "deleteModel": "Apagar modelo",
+    "description": "Descrição",
+    "modelManager": "Gerente de Modelo",
+    "modelUpdated": "Modelo Atualizado",
+    "externalModes": {
+      "img2img": "Imagem para Imagem"
+    },
+    "scopeModels": "Modelos",
+    "sort": {
+      "name": "Nome",
+      "type": "Tipo"
+    },
+    "title": "Modelos",
+    "type": "Tipo"
+  },
+  "nodes": {
+    "recordListLoading": "A carregar",
+    "generatorLoading": "A carregar",
+    "generatorSeed": "Seed",
+    "sort": {
+      "name": "Nome"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Desconectado"
+    },
+    "help": {
+      "discord": "Discord"
+    },
+    "sections": {
+      "models": "Modelos"
+    }
+  },
+  "settings": {
+    "title": "Configurações",
+    "language": "Seletor de Idioma",
+    "tabs": {
+      "about": "Sobre",
+      "hotkeys": "Hotkeys"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "catalog": {
+      "language": {
+        "label": "Seletor de Idioma"
+      },
+      "options": {
+        "info": "Informações"
+      },
+      "sections": {
+        "about": "Sobre"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Configurações"
+      },
+      "rows": {
+        "mode": "Modo"
+      }
+    },
+    "generate": {
+      "activeStepsShort": "Passos",
+      "compositingOptions": {
+        "infillMethod": "Método de Preenchimento"
+      },
+      "denoisingStrength": "A força de remoção de ruído",
+      "dynamicPrompts": {
+        "wildcardName": "Nome",
+        "mode": "Modo"
+      },
+      "height": "Altura",
+      "ideogram4Steps": "Passos",
+      "dypePresetManual": "Manual",
+      "mode": "Modo",
+      "model": "Modelo",
+      "systemPrompts": {
+        "name": "Nome"
+      },
+      "promptTemplates": {
+        "name": "Nome"
+      },
+      "steps": "Passos",
+      "strength": "Força",
+      "upload": "Upload",
+      "usePrompt": "Usar Prompt",
+      "width": "Largura",
+      "refinerNone": "nenhum"
+    },
+    "upscale": {
+      "cfgScale": "Escala CFG",
+      "scale": "Escala",
+      "mode": "Modo",
+      "seed": "Seed",
+      "steps": "Passos",
+      "tileSize": "Tamanho do Ladrilho"
+    },
+    "preview": {
+      "fields": {
+        "cfgScale": "Escala CFG",
+        "model": "Modelo",
+        "seed": "Seed",
+        "steps": "Passos"
+      },
+      "metadataLabels": {
+        "strength": "A força de remoção de ruído",
+        "image_size": "Tamanho da Imagem"
+      }
+    },
+    "queue": {
+      "cache": {
+        "loading": "A carregar",
+        "models": "Modelos"
+      }
+    },
+    "workflow": {
+      "about": "Sobre",
+      "description": "Descrição",
+      "type": "Tipo"
+    },
+    "layers": {
+      "control": {
+        "filterParams": {
+          "scale": "Escala",
+          "tile_size": "Tamanho do Ladrilho"
+        },
+        "model": "Modelo",
+        "modelAction": {
+          "reset": "Reiniciar"
+        },
+        "rows": {
+          "type": "Tipo",
+          "steps": "Passos"
+        },
+        "source": {
+          "upload": "Upload"
+        }
+      },
+      "selectObject": {
+        "model": "Modelo"
+      },
+      "labels": {
+        "none": "nenhum"
+      },
+      "regionalGuidance": {
+        "model": "Modelo"
+      },
+      "vector": {
+        "reset": "Reiniciar",
+        "delete": "Apagar"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "Arquivar Quadro",
+      "deleteConfirmLabel": "Apagar",
+      "imageSize": "Tamanho da Imagem",
+      "itemActions": {
+        "recall": {
+          "fields": {
+            "model": "Modelo",
+            "steps": "Passos"
+          },
+          "verbs": {
+            "prompts": "Usar Prompt",
+            "seed": "Usar Seed"
+          }
+        }
+      },
+      "picker": {
+        "boardsLabel": "Quadros",
+        "upload": "Upload"
+      },
+      "settings": "Configurações de Galeria"
+    },
+    "video": {
+      "mainModel": "Modelo",
+      "seed": "Seed",
+      "steps": "Passos",
+      "uploadImageReference": "Enviar imagem"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "Ativado",
+    "delete": "Apagar",
+    "title": "Nós",
+    "sortName": "Nome",
+    "projectCopiesNone": "nenhum"
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Apagar"
+    },
+    "list": {
+      "delete": "Apagar"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Próxima imagem"
+      }
+    }
+  }
+}

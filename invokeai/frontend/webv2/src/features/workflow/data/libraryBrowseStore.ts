@@ -103,7 +103,6 @@ export interface WorkflowLibraryBrowseSnapshot {
   filter: WorkflowLibraryBrowseFilter;
   status: 'idle' | 'loading' | 'loaded' | 'error';
   startIndex?: number;
-  scrollAnchor?: WorkflowLibraryScrollAnchor | null;
   selectedEntry?: WorkflowLibraryEntry | null;
   entries: readonly WorkflowLibraryEntry[];
   /** Last loaded page (0-based, mirroring the API). */
@@ -194,6 +193,18 @@ const INITIAL_SNAPSHOT: WorkflowLibraryBrowseSnapshot = {
 
 const store = createExternalStore<WorkflowLibraryBrowseSnapshot>(INITIAL_SNAPSHOT);
 
+/**
+ * Where the current view was scrolled, for the next grid or list to open there. Outside the snapshot: it changes on
+ * every scroll frame and no subscriber renders it.
+ */
+let currentScrollAnchor: { anchor: WorkflowLibraryScrollAnchor; filter: WorkflowLibraryBrowseFilter } | null = null;
+
+/** The current view's remembered position, while `filter` is still the current one. */
+export const getWorkflowLibraryScrollAnchor = (
+  filter: WorkflowLibraryBrowseFilter
+): WorkflowLibraryScrollAnchor | null =>
+  currentScrollAnchor?.filter === filter && store.getSnapshot().filter === filter ? currentScrollAnchor.anchor : null;
+
 const withPlaceTotal = (filter: WorkflowLibraryBrowseFilter, total: number) =>
   filter.search === '' && filter.tags.length === 0 && store.getSnapshot().placeTotals[filter.place] !== total
     ? { placeTotals: { ...store.getSnapshot().placeTotals, [filter.place]: total } }
@@ -245,7 +256,7 @@ const rememberCurrentView = (): void => {
       entry.enrichment.status === 'pending' ? entry : { ...entry, enrichment: PENDING_ENRICHMENT }
     ),
     startIndex: store.getSnapshot().startIndex ?? 0,
-    scrollAnchor: store.getSnapshot().scrollAnchor ?? null,
+    scrollAnchor: getWorkflowLibraryScrollAnchor(filter),
     fetchedAt: currentViewFetchedAt,
     orderBy: getListOrder(filter).orderBy,
     page,
@@ -365,6 +376,30 @@ let selectedValidation: number | null = null;
 let selectedController: AbortController | null = null;
 const activeReads = new Map<string, AbortController>();
 
+/**
+ * Finished reads wait here briefly and publish together: one snapshot per batch instead of one per document, so a
+ * scroll stop that reads 48 documents renders the grid a few times, not 48. Each is checked again when it publishes.
+ */
+interface QueuedEnrichment {
+  enrichment: WorkflowLibraryEntryEnrichment;
+  entry: WorkflowLibraryEntry;
+  isCurrent: () => boolean;
+}
+
+/** A timer, not an animation frame, so a hidden window still publishes. */
+const ENRICHMENT_PUBLISH_DELAY_MS = 16;
+const queuedEnrichments = new Map<string, QueuedEnrichment>();
+let enrichmentPublishTimer: ReturnType<typeof setTimeout> | null = null;
+
+const clearQueuedEnrichments = (): void => {
+  queuedEnrichments.clear();
+
+  if (enrichmentPublishTimer !== null) {
+    clearTimeout(enrichmentPublishTimer);
+    enrichmentPublishTimer = null;
+  }
+};
+
 export const selectWorkflowLibraryEntry = (
   snapshot: Pick<WorkflowLibraryBrowseSnapshot, 'entries' | 'selectedEntry'>,
   workflowId: string | null
@@ -415,6 +450,35 @@ const trimDocuments = (): void => {
   }
 };
 
+const publishQueuedEnrichments = (): void => {
+  enrichmentPublishTimer = null;
+  const ready = new Map([...queuedEnrichments].filter(([, queued]) => queued.isCurrent()));
+  queuedEnrichments.clear();
+
+  if (ready.size > 0) {
+    const snapshot = store.getSnapshot();
+    const selected = selectedDemand ? ready.get(selectedDemand) : undefined;
+
+    store.patchSnapshot({
+      entries: snapshot.entries.map((candidate) => {
+        const queued = ready.get(candidate.item.workflow_id);
+
+        return queued && candidate.item.revision === queued.entry.item.revision
+          ? { ...candidate, enrichment: queued.enrichment }
+          : candidate;
+      }),
+      selectedEntry: selected ? { ...selected.entry, enrichment: selected.enrichment } : snapshot.selectedEntry,
+    });
+  }
+
+  pumpEnrichment();
+};
+
+const queueEnrichment = (workflowId: string, queued: QueuedEnrichment): void => {
+  queuedEnrichments.set(workflowId, queued);
+  enrichmentPublishTimer ??= setTimeout(publishQueuedEnrichments, ENRICHMENT_PUBLISH_DELAY_MS);
+};
+
 const pumpEnrichment = (): void => {
   trimDocuments();
   if (
@@ -435,7 +499,8 @@ const pumpEnrichment = (): void => {
       !entry ||
       (workflowId === selectedDemand && selectedValidation !== null) ||
       entry.enrichment.status !== 'pending' ||
-      activeReads.has(workflowId)
+      activeReads.has(workflowId) ||
+      queuedEnrichments.has(workflowId)
     ) {
       continue;
     }
@@ -444,24 +509,15 @@ const pumpEnrichment = (): void => {
     const generation = listGeneration;
     activeReads.set(workflowId, controller);
     const signal = AbortSignal.any([owner.signal, controller.signal]);
+    const isCurrent = () =>
+      !signal.aborted &&
+      isListCurrent(generation, owner) &&
+      demandedIds().has(workflowId) &&
+      findEntry(workflowId)?.item.revision === entry.item.revision;
     const publish = (enrichment: WorkflowLibraryEntryEnrichment) => {
-      if (
-        signal.aborted ||
-        !isListCurrent(generation, owner) ||
-        !demandedIds().has(workflowId) ||
-        findEntry(workflowId)?.item.revision !== entry.item.revision
-      ) {
-        return;
+      if (isCurrent()) {
+        queueEnrichment(workflowId, { enrichment, entry, isCurrent });
       }
-      const snapshot = store.getSnapshot();
-      store.patchSnapshot({
-        entries: snapshot.entries.map((candidate) =>
-          candidate.item.workflow_id === workflowId && candidate.item.revision === entry.item.revision
-            ? { ...candidate, enrichment }
-            : candidate
-        ),
-        selectedEntry: selectedDemand === workflowId ? { ...entry, enrichment } : snapshot.selectedEntry,
-      });
     };
     void (async () => {
       try {
@@ -509,13 +565,9 @@ export const rememberWorkflowLibraryScroll = (
   filter: WorkflowLibraryBrowseFilter,
   scrollAnchor: WorkflowLibraryScrollAnchor
 ): void => {
-  const snapshot = store.getSnapshot();
   // A leaving grid may still report measurements during the new view's commit.
-  if (
-    snapshot.filter === filter &&
-    (snapshot.scrollAnchor?.index !== scrollAnchor.index || snapshot.scrollAnchor.fraction !== scrollAnchor.fraction)
-  ) {
-    store.patchSnapshot({ scrollAnchor });
+  if (store.getSnapshot().filter === filter) {
+    currentScrollAnchor = { anchor: scrollAnchor, filter };
   }
 };
 
@@ -838,10 +890,10 @@ export const setWorkflowLibraryBrowseFilter = (patch: Partial<WorkflowLibraryBro
     currentViewFetchedAt = cached.fetchedAt;
     // Revalidation may queue behind another filter; stale positions cannot satisfy overlapping demand.
     metadataGeneration = isStale ? -1 : listGeneration;
+    currentScrollAnchor = cached.scrollAnchor ? { anchor: cached.scrollAnchor, filter } : null;
     store.patchSnapshot({
       entries: cached.entries,
       startIndex: cached.startIndex,
-      scrollAnchor: cached.scrollAnchor,
       selectedEntry: null,
       error: null,
       filter,
@@ -860,10 +912,10 @@ export const setWorkflowLibraryBrowseFilter = (patch: Partial<WorkflowLibraryBro
     return;
   }
 
+  currentScrollAnchor = null;
   store.patchSnapshot({
     entries: EMPTY_ENTRIES,
     startIndex: 0,
-    scrollAnchor: null,
     selectedEntry: null,
     error: null,
     filter,
@@ -1126,6 +1178,8 @@ onWorkflowLibraryCacheInvalidated(() => {
     controller.abort();
   }
   activeReads.clear();
+  // Read before the mutation; the refreshed entries read again.
+  clearQueuedEnrichments();
   selectedController?.abort();
   selectedValidation = store.getSnapshot().selectedEntry ? listGeneration + 1 : null;
   scheduleCurrentViewRefresh();
@@ -1211,6 +1265,8 @@ registerAccountOwnedResource({
     currentViewFetchedAt = 0;
     initialLoadFlight.reset();
     refreshFlight.reset();
+    currentScrollAnchor = null;
+    clearQueuedEnrichments();
     store.setSnapshot(INITIAL_SNAPSHOT);
   },
   name: 'workflow-library-browse',

@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_C
 from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
 from invokeai.backend.model_manager.taxonomy import SubModelType, ZImageVariantType
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import served_checkpoint
 
 
@@ -58,7 +59,7 @@ def _prepare_loader(monkeypatch, tmp_path, state_dict: dict[str, torch.Tensor]):
     )
 
     loader = object.__new__(ZImageCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     # The scaled-fp8 path reads the safetensors header (logging if it cannot) and asks the device
     # whether the fp8 matmul is usable, so the stub needs both of those too.
     loader._logger = MagicMock()

@@ -209,6 +209,24 @@ describe('architecture-driven validation', () => {
     });
   });
 
+  it('blocks a FLUX.1 Diffusers main, which the FLUX.1 loader cannot run, in the generation section', () => {
+    const values = upscaleReady([
+      { ...model('main', 'main', 'flux'), format: 'diffusers' } as ModelConfig,
+      model('spandrel', 'spandrel_image_to_image', 'any'),
+      model('t5', 't5_encoder', 'any'),
+      model('clip', 'clip_embed', 'any'),
+      model('fluxvae', 'vae', 'flux'),
+    ]);
+
+    expect(getUpscaleValidationIssues(values)).toEqual([
+      {
+        message:
+          'Upscale cannot run FLUX.1 models in Diffusers format. Install a checkpoint, GGUF, BnB NF4 or SDNQ version instead.',
+        section: 'generation',
+      },
+    ]);
+  });
+
   it('exempts a self-contained SDNQ pipeline, which ships its own parts, and asks one that lacks them for its encoders', () => {
     const submodels = Object.fromEntries(
       ['transformer', 'vae', 'text_encoder', 'tokenizer', 'text_encoder_2', 'tokenizer_2'].map((name) => [name, {}])

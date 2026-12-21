@@ -33,8 +33,8 @@ from invokeai.app.invocations.primitives import VideoOutput
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.video_encoding import make_mp4_writer
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import (
     patch_qwen_image_vae_tiling,
     resolve_qwen_image_vae_tile_size,
@@ -192,7 +192,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
 
                 vae_dtype = next(iter(vae.parameters())).dtype
                 latents = latents.to(device=get_effective_device(vae), dtype=vae_dtype)
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
                 # `AutoencoderKLWan` is the cache's instance, shared with Anima and with the
                 # image decode. A bare `enable_tiling()` inherits whatever min/stride pair the
@@ -227,7 +227,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                             num_frames = decoded.shape[1]
                         del latents, latents_mean, latents_std
 
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             if context.util.is_canceled():
                 raise CanceledException
@@ -250,7 +250,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                 finally:
                     writer.close()
                 del decoded
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             encoded_bytes = tmp_path.stat().st_size
             context.logger.info(f"MP4 encode complete: {encoded_bytes / 1024:.1f} KB")

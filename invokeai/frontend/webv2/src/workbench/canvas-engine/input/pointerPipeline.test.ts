@@ -108,8 +108,12 @@ const createHarness = (
 
   const captures: number[] = [];
   const releases: number[] = [];
+  const layout = { left: 0, reads: 0 };
   const element = {
-    getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect,
+    getBoundingClientRect: () => {
+      layout.reads += 1;
+      return { left: layout.left, top: 0 } as DOMRect;
+    },
     releasePointerCapture: (id: number) => releases.push(id),
     setPointerCapture: (id: number) => captures.push(id),
   } as unknown as HTMLElement;
@@ -139,7 +143,7 @@ const createHarness = (
     viewport: createViewport(),
   };
 
-  return { captures, deps, gestureChanges, pipeline: createPointerPipeline(deps), releases, setTool, tool };
+  return { captures, deps, gestureChanges, layout, pipeline: createPointerPipeline(deps), releases, setTool, tool };
 };
 
 afterEach(() => {
@@ -185,6 +189,26 @@ describe('pointer pipeline: coalesced batching', () => {
     expect(batch).toHaveLength(3);
     expect(input).toBe(batch[2]);
     expect(batch[0]!.screenPoint).toEqual({ x: 10, y: 10 });
+  });
+
+  it('hands hover only its latest sample and reads layout once per gesture', () => {
+    const h = createHarness();
+    const coalesced = [{ clientX: 10 }, { clientX: 20 }];
+    h.pipeline.onPointerMove(makePointerEvent({ buttons: 0, clientX: 20, coalesced }));
+    expect(h.tool.moves[0]!.batch).toHaveLength(1);
+
+    h.pipeline.onPointerDown(makePointerEvent({}));
+    const reads = h.layout.reads;
+    h.layout.left = 5;
+    h.pipeline.onPointerMove(makePointerEvent({ clientX: 20, coalesced }));
+    h.pipeline.onPointerMove(makePointerEvent({ clientX: 40, coalesced: [{ clientX: 40 }] }));
+    expect(h.layout.reads).toBe(reads + 1);
+    expect(h.tool.moves[2]!.input.screenPoint.x).toBe(35);
+
+    h.pipeline.onPointerUp(makePointerEvent({ buttons: 0 }));
+    h.layout.left = 8;
+    h.pipeline.onPointerMove(makePointerEvent({ buttons: 0, clientX: 40 }));
+    expect(h.tool.moves[3]!.input.screenPoint.x).toBe(32);
   });
 });
 
