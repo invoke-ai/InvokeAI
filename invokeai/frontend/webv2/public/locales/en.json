@@ -6930,6 +6930,8 @@
         "h3TransformerModel": "the single-file transformer",
         "initialVideo": "the initial video",
         "lastFrame": "the last frame",
+        "loras_one": "{{count}} LoRA",
+        "loras_other": "{{count}} LoRAs",
         "ltx2DurationHeadModel": "the duration head",
         "ltx2TextEncoderModel": "the Gemma-4 encoder",
         "references_one": "{{count}} reference",

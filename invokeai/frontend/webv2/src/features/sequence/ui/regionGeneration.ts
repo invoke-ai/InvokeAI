@@ -265,9 +265,17 @@ export const regionPanelValues = (
     sourceVideo: null,
   };
   const values = models ? syncVideoWidgetValuesWithModels(merged, models) : merged;
+  // A model switch keeps every LoRA and the sync drops those the model cannot use. One not installed is gone whatever
+  // the model, so it is no reason to refuse this one.
+  const lostLoras = standIn
+    ? merged.loras.filter(
+        ({ model: lora }) =>
+          models!.some((model) => model.key === lora.key) && !values.loras.some((kept) => kept.model.key === lora.key)
+      ).length
+    : 0;
   return {
     locked: doc.tracks.some((track) => track.id === region.trackId && track.locked),
-    lost: standIn?.losses ?? [],
+    lost: [...(standIn?.losses ?? []), ...(lostLoras > 0 ? [{ count: lostLoras, key: 'loras' as const }] : [])],
     modelMissing,
     name: region.prompt.trim(),
     values: { ...values, numFrames: regionFrames(region, values) },
@@ -497,8 +505,12 @@ export const regionLoss = (
   region: Region,
   fresh = false
 ): string | null => {
-  const { lost } = regionView(port, doc, region, fresh);
-  return lost.length > 0 ? lostText(t, lost) : null;
+  const { lost, values } = regionView(port, doc, region, fresh);
+  if (lost.length > 0) {
+    return lostText(t, lost);
+  }
+  // With no model to stand in either, the region's settings would go whole.
+  return region.settings && !values.model ? (blockerText(t, 'needsModel', region) ?? null) : null;
 };
 
 /** Why a region cannot generate now; null when it can. Keyframe sizes stand in as the sequence's until submit. */

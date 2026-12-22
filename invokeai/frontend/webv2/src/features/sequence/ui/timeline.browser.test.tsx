@@ -3296,6 +3296,39 @@ describe('the Video panel’s region', () => {
     }
   );
 
+  it('counts the LoRAs a stand-in model cannot use as lost, but not those no longer installed', async () => {
+    const lora = (key: string) =>
+      ({ base: 'wan', key, name: key, type: 'lora', variant: 'a14b' }) as unknown as ModelConfig;
+    const H3 = { ...WAN, base: 'minimax-h3', format: 'checkpoint', key: 'h3', variant: 'fl2va' } as ModelConfig;
+    const [first] = withRegions();
+    const settings = {
+      ...createDefaultVideoWidgetValues([{ ...WAN, key: 'wan-gone' } as ModelConfig]),
+      loras: ['installed', 'gone'].map((key) => ({ isEnabled: true, model: lora(key), weight: 0.8 })),
+    };
+    store.edit((current) => setRegionSettings(current, first, settings as never, 'a fox'));
+    store.select(first);
+    await render();
+
+    const lost = (model: ModelConfig) =>
+      bound!.read(createDefaultVideoWidgetValues([model]), [model, lora('installed')])!.lost;
+    expect(lost(H3)).toEqual([{ count: 1, key: 'loras' }]);
+    expect(lost(WAN)).toEqual([]);
+  });
+
+  it('refuses to regenerate part of a region whose model is gone with none to stand in', async () => {
+    generation = { ...generation, models: [], videoValues: createDefaultVideoWidgetValues([]) };
+    const [first] = withRegions();
+    offerAndAccept(first);
+    store.setSpan({ end: 0.75 * SECOND, itemId: first, start: 0.25 * SECOND });
+    await render();
+
+    const regenerate = [...host!.querySelectorAll('button')].find((candidate) =>
+      candidate.textContent?.startsWith('Regenerate selection')
+    )!;
+    expect(regenerate.getAttribute('aria-disabled')).toBe('true');
+    expect(regenerate.textContent).toContain('model');
+  });
+
   it('runs an extension on its settings as they are once its source is read, not as they were before', async () => {
     const submit = vi.fn();
     generation = { ...generation, submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) };

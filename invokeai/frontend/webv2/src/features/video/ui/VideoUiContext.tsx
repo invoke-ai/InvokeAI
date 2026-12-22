@@ -79,7 +79,7 @@ export interface VideoRegionView {
   /** Its saved model is not installed: the panel's stands in until the region is edited or generated. */
   modelMissing: boolean;
   /** What that stand-in would drop from the region: its runs refuse and its settings are not edited meanwhile. */
-  lost: readonly VideoModelSwitchLoss[];
+  lost: readonly { count: number; key: VideoModelSwitchLoss['key'] | 'loras' }[];
   /** Its track is locked: its settings are shown, not edited. */
   locked: boolean;
 }
