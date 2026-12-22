@@ -158,11 +158,14 @@ const addSourceJoin = (
   newClip: BackendInvocationContract,
   options: { extractFps?: number } = {}
 ) => {
+  // Both bounds convert together: a tail-relative end with an absolute start would make the length (and the timeline's
+  // `in`, counted from it) depend on the frame-count estimate.
+  const endFrame = toTailAwareIndex(sourceVideo.endFrame, sourceVideo.numFrames);
   const extract = addNode(graph, {
-    end_frame: toTailAwareIndex(sourceVideo.endFrame, sourceVideo.numFrames),
+    end_frame: endFrame,
     id: 'source_video',
     is_intermediate: true,
-    start_frame: toTailAwareIndex(sourceVideo.startFrame, sourceVideo.numFrames),
+    start_frame: toReferenceStartIndex(sourceVideo, endFrame),
     type: 'extract_video_range',
     use_cache: false,
     video: { video_name: sourceVideo.video_name },
