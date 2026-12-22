@@ -1,6 +1,7 @@
 import type {
   InvocationTemplate,
   ProjectGraphState,
+  WorkflowConnectorNode,
   WorkflowEdge,
   WorkflowInvocationNode,
 } from '@features/workflow/contracts';
@@ -1501,7 +1502,8 @@ describe('InvocationFlowNode node settings', () => {
               <Box css={flowThemeCss} h="full" w="full">
                 <ReactFlow
                   defaultViewport={{ x: 0, y: 0, zoom }}
-                  edges={[]}
+                  edges={toFlowEdges(graph, [], 'default', undefined, settingTemplates)}
+                  edgeTypes={{ default: WorkflowEdgeComponent }}
                   minZoom={0.1}
                   nodes={toFlowNodes(graph, [], settingTemplates, undefined, compact, canUseCache)}
                   nodeTypes={nodeTypes}
@@ -1577,6 +1579,51 @@ describe('InvocationFlowNode node settings', () => {
       expect(handle('is_intermediate')).not.toBeNull();
     }
   );
+
+  describe.each([
+    ['compact', { compact: true }, true],
+    ['collapsed and compact', { compact: true }, false],
+    ['exported', { exporting: true }, true],
+  ] as const)('an edge from a connector into Use cache when the node is %s', (_mode, options, isOpen) => {
+    const connector: WorkflowConnectorNode = {
+      data: { label: '' },
+      id: 'conn',
+      position: { x: 170, y: 20 },
+      type: 'connector',
+    };
+    const link = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string) => ({
+      id,
+      source,
+      sourceHandle,
+      target,
+      targetHandle,
+      type: 'default' as const,
+    });
+    const withEdges = (...edges: WorkflowEdge[]): ProjectGraphState => ({
+      ...projectGraph,
+      edges,
+      nodes: [flag, connector, picture(isOpen)],
+    });
+    const fed = withEdges(
+      link('into', 'flag', 'value', 'conn', 'in'),
+      link('feeds', 'conn', 'out', 'picture', 'use_cache')
+    );
+    const unfed = withEdges(link('feeds', 'conn', 'out', 'picture', 'use_cache'));
+    const edgePath = (id: string) =>
+      host.querySelector<SVGPathElement>(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`);
+
+    it.each([true, false])(
+      'stays drawn after the Boolean feeding the connector is removed (admin %s)',
+      async (canUseCache) => {
+        await render(fed, { ...options, canUseCache });
+        await vi.waitFor(() => expect(edgePath('feeds')?.getAttribute('d')).toBeTruthy());
+
+        await render(unfed, { ...options, canUseCache });
+        await vi.waitFor(() => expect(edgePath('feeds')?.getAttribute('d')).toBeTruthy());
+        expect(handle('use_cache')).not.toBeNull();
+      }
+    );
+  });
 
   it('shows Use cache to administrators only, keeping the anchor of an edge that already feeds it', async () => {
     await render(graphOf(true), { canUseCache: false });

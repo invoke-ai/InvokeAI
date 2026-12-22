@@ -57,6 +57,7 @@ from invokeai.app.services.shared.database.queries.session_queue import ITEM_COL
 from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
+from invokeai.app.services.shared.graph_validation import fingerprint_graph_dump
 from invokeai.app.services.shared.pagination import CursorPaginatedResults, SQLiteDirection
 
 MAX_UNACKNOWLEDGED_ENQUEUE_RECEIPTS_PER_OWNER = 10_000
@@ -112,9 +113,11 @@ def _decode_enqueue_receipt(batch_id: str, requested: int, enqueued: int, item_i
 
 def _payload_hash(batch: Batch, prepend: bool) -> str:
     """What a key's receipt matches a repeat of its enqueue by."""
+    dump = batch.model_dump(mode="json", exclude={"batch_id", "idempotency_key"})
+    dump["graph"] = fingerprint_graph_dump(dump["graph"])
     return hashlib.sha256(
         json.dumps(
-            {"batch": batch.model_dump(mode="json", exclude={"batch_id", "idempotency_key"}), "prepend": prepend},
+            {"batch": dump, "prepend": prepend},
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,

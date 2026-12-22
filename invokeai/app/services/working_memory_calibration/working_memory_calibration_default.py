@@ -33,6 +33,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
 )
 from invokeai.app.services.shared.graph import Graph
 from invokeai.app.services.shared.graph_models import NODE_SETTING_FIELDS
+from invokeai.app.services.shared.graph_validation import fingerprint_graph_dump
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_base import (
     WorkingMemoryCalibrationServiceBase,
 )
@@ -709,7 +710,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
         else:
             fingerprint = {
                 "model_key": model_key,
-                "graph": graph.model_dump(mode="json", exclude={"id"}),
+                "graph": fingerprint_graph_dump(graph.model_dump(mode="json", exclude={"id"})),
                 "data": None
                 if request.data is None
                 else [[datum.model_dump(mode="json") for datum in group] for group in request.data],

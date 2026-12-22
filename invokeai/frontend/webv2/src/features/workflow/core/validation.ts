@@ -582,31 +582,36 @@ export const getUseCacheConnectionRefusal = (
   }
 
   const { sourceHandle, sourceNodeId, targetHandle, targetNodeId } = candidate;
-  const targetNode = document.nodes.find((node) => node.id === targetNodeId);
-  const feedsUseCache = !targetNode
-    ? false
-    : isConnectorNode(targetNode)
-      ? resolveConnectorTargetsIndexed(
-          targetNodeId,
-          createWorkflowGraphIndex(document.nodes, document.edges),
-          templates
-        ).some((target) => target.fieldName === USE_CACHE_SETTING)
-      : targetHandle === USE_CACHE_SETTING;
+  let index: ReturnType<typeof createWorkflowGraphIndex> | undefined;
+  const feedsUseCache = (nodeId: string, handle: string | null | undefined): boolean => {
+    const node = document.nodes.find((entry) => entry.id === nodeId);
+    if (!node) {
+      return false;
+    }
+    if (!isConnectorNode(node)) {
+      return handle === USE_CACHE_SETTING;
+    }
+    index ??= createWorkflowGraphIndex(document.nodes, document.edges);
+    return resolveConnectorTargetsIndexed(nodeId, index, templates).some(
+      (target) => target.fieldName === USE_CACHE_SETTING
+    );
+  };
 
-  if (!feedsUseCache) {
-    return null;
-  }
+  const ignoredEdge = options.ignoredEdgeId
+    ? document.edges.find((edge) => edge.id === options.ignoredEdgeId)
+    : undefined;
+  const isUnchanged =
+    ignoredEdge?.source === sourceNodeId &&
+    ignoredEdge.sourceHandle === sourceHandle &&
+    ignoredEdge.target === targetNodeId &&
+    ignoredEdge.targetHandle === targetHandle;
 
-  const isUnchanged = document.edges.some(
-    (edge) =>
-      edge.id === options.ignoredEdgeId &&
-      edge.source === sourceNodeId &&
-      edge.sourceHandle === sourceHandle &&
-      edge.target === targetNodeId &&
-      edge.targetHandle === targetHandle
-  );
+  // A reconnect changes both what the old and the new target are fed by.
+  const touchesUseCache =
+    feedsUseCache(targetNodeId, targetHandle) ||
+    (ignoredEdge !== undefined && feedsUseCache(ignoredEdge.target, ignoredEdge.targetHandle));
 
-  return isUnchanged ? null : 'Use cache can only be connected by an administrator.';
+  return touchesUseCache && !isUnchanged ? 'Use cache can only be connected by an administrator.' : null;
 };
 
 /**

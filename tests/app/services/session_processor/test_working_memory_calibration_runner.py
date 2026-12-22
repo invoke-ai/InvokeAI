@@ -398,6 +398,9 @@ def test_a_called_workflow_saves_to_the_gallery_only_when_its_caller_is_not_inte
     [name] = _SAVED
     assert services.image_records.get(name).is_intermediate is (gallery_images == 0)
     assert len(services.images.get_image_names(is_intermediate=False, is_admin=True).image_names) == gallery_images
+    # The saved image embeds its graph, which the webv2 recall reads the flag back from.
+    embedded = json.loads(services.images.get_graph(name) or "{}")
+    assert embedded.get("intermediate_only", False) is intermediate_only
 
 
 _ESTIMATED: list[str] = []

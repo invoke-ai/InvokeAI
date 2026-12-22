@@ -574,6 +574,41 @@ describe('validateConnection into node settings', () => {
       expect(refusal(swap, connected, { canUseCache: true, ignoredEdgeId: 'e1' })).toBeNull();
     });
 
+    it('refuses a non-admin moving the target of a Use cache edge, and allows an admin', () => {
+      const connected = { ...document, edges: [edgeOf('e1', 'flag', 'value', 'image', 'use_cache')] };
+      const options = { ...nonAdmin, ignoredEdgeId: 'e1' };
+      const moveTo = (targetNodeId: string, targetHandle: string) => ({
+        sourceNodeId: 'flag',
+        targetHandle,
+        targetNodeId,
+      });
+
+      expect(refusal(moveTo('image', 'is_intermediate'), connected, options)).toMatch(/administrator/);
+      expect(refusal(moveTo('text', 'value'), connected, options)).toMatch(/administrator/);
+      expect(refusal(moveTo('image', 'use_cache'), connected, options)).toBeNull();
+      expect(refusal(moveTo('image', 'is_intermediate'), connected, { ...options, canUseCache: true })).toBeNull();
+      expect(refusal(moveTo('text', 'value'), connected, { ...options, canUseCache: true }) ?? '').not.toMatch(
+        /administrator/
+      );
+    });
+
+    it('refuses a non-admin moving an edge away from a connector that feeds Use cache, and allows an admin', () => {
+      const fed = {
+        edges: [
+          edgeOf('c-out', 'conn0', 'out', 'image', 'use_cache'),
+          edgeOf('in-edge', 'flag', 'value', 'conn0', 'in'),
+        ],
+        nodes: [...document.nodes, makeConnector('conn0'), makeConnector('conn1')],
+      };
+      const options = { ...nonAdmin, ignoredEdgeId: 'in-edge' };
+      const away = { sourceNodeId: 'flag', targetHandle: 'in', targetNodeId: 'conn1' };
+      const same = { sourceNodeId: 'flag', targetHandle: 'in', targetNodeId: 'conn0' };
+
+      expect(refusal(away, fed, options)).toMatch(/administrator/);
+      expect(refusal(same, fed, options)).toBeNull();
+      expect(refusal(away, fed, { ...options, canUseCache: true })).toBeNull();
+    });
+
     it('refuses a non-admin connecting a Boolean into an empty connector that feeds Use cache, and allows an admin', () => {
       const fed = {
         edges: [edgeOf('c-out', 'conn0', 'out', 'image', 'use_cache')],

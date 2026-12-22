@@ -1,12 +1,14 @@
 """The calibration store and service on a temporary root, with a real SQLite queue."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import stat
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1436,3 +1438,43 @@ def test_a_repeat_stating_other_identities_than_its_run_recorded_is_refused(
     record.variant = "dev"
     repeat = asyncio.run(service.create_run("model-a", compiled(), "system"))
     assert repeat.run_id == first.run_id and _calibration_item_ids(queue) == repeat.item_ids != []
+
+
+def _pre_intermediate_only_run_id(queue: SessionQueue, item_id: int, model_key: str, key: str) -> str:
+    """The run id the service derived before `Graph.intermediate_only` existed: its graph dump had no such key."""
+    graph = queue.get_queue_item(item_id).session.graph.model_dump(mode="json", exclude={"id"})
+    del graph["intermediate_only"]
+    fingerprint = {"model_key": model_key, "graph": graph, "data": None}
+    digest = hashlib.sha256(
+        json.dumps(fingerprint, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+    namespace = uuid.UUID("3c1f6a52-8d0e-4b6f-9a57-2f0d5c8e41b3")
+    return str(uuid.uuid5(namespace, f"system\x00{key}\x00{digest}"))
+
+
+def test_a_run_started_before_intermediate_only_is_found_again_after_its_receipt_is_collected(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue, mock_sqlite_database: Database
+) -> None:
+    service = _service(tmp_path, mock_invoker)
+    created = _create(service, key="old-run")
+
+    assert created.run_id == _pre_intermediate_only_run_id(queue, created.item_ids[0], "model-a", "old-run")
+
+    _collect_receipt(queue, mock_sqlite_database, "old-run")
+
+    assert _create(service, key="old-run") == created
+    assert _calibration_item_ids(queue) == created.item_ids
+    assert [run.run_id for run in service.get_status().device_classes[0].runs] == [created.run_id]
+
+
+def test_a_request_with_intermediate_only_is_another_run(
+    tmp_path: Path, mock_invoker: Invoker, queue: SessionQueue
+) -> None:
+    service = _service(tmp_path, mock_invoker)
+    created = _create(service, key="flag")
+    flagged = _request(key="flag", graph_id=None)
+    flagged.graph.intermediate_only = True
+
+    with pytest.raises(EnqueueIdempotencyConflictError):
+        asyncio.run(service.create_run("model-a", flagged, "system"))
+    assert _calibration_item_ids(queue) == created.item_ids

@@ -49,6 +49,7 @@ from invokeai.app.services.shared.graph import (
     are_connections_compatible,
     get_output_field_scope,
 )
+from invokeai.app.services.shared.graph_validation import fingerprint_graph_dump
 from tests.test_nodes import (
     AnyTypeTestInvocation,
     DerivedFieldTestInvocation,
@@ -3292,3 +3293,9 @@ def test_iterator_collector_iterator_chain_with_empty_collection():
     assert first_output.collection == []
     assert final_output.collection == []
     assert session.is_complete()
+
+
+def test_the_graph_identifier_dump_has_only_the_keys_a_graph_had_before_defaulted_fields():
+    # A defaulted field added to Graph shows in every dump and would change the ids hashed from it (queue idempotency,
+    # calibration run id). This fails until `fingerprint_graph_dump` drops that field too.
+    assert set(fingerprint_graph_dump(Graph().model_dump(mode="json"))) == {"id", "nodes", "edges"}

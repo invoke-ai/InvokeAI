@@ -623,6 +623,18 @@ class _GraphEdgeIndexes:
         self.output_edges_by_node: Optional[dict[str, list[Edge]]] = None
 
 
+def fingerprint_graph_dump(dump: dict[str, Any]) -> dict[str, Any]:
+    """A graph dump (`Graph.model_dump(mode="json")`) as an identifier hashes it.
+
+    Identifiers that outlive a restart (the queue's idempotency payload hash, the calibration run id) hash graph dumps.
+    A field added to `Graph` appears in every dump, so a graph that does not use it must hash as it did before the
+    field existed: this drops `intermediate_only` while it is false. Every such field is listed here, and only here.
+    """
+    if dump.get("intermediate_only") is False:
+        return {key: value for key, value in dump.items() if key != "intermediate_only"}
+    return dump
+
+
 class Graph(BaseModel):
     """A validated invocation graph made of nodes and typed edges."""
 

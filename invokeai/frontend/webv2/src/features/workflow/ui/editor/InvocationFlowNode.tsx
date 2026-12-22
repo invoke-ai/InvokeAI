@@ -1315,21 +1315,21 @@ const CollapsedPorts = ({
 
 const CompactHiddenHandles = ({
   connectedSourceHandles,
-  connectedTargetHandles,
+  edgedTargetHandles,
   inputTemplates,
   outputTemplates,
 }: {
   connectedSourceHandles: string[];
-  connectedTargetHandles: readonly string[];
+  edgedTargetHandles: readonly string[];
   inputTemplates: FieldInputTemplate[];
   outputTemplates: FieldOutputTemplate[];
 }) => {
   const connectedSources = new Set(connectedSourceHandles);
-  const connectedTargets = new Set(connectedTargetHandles);
+  const edgedTargets = new Set(edgedTargetHandles);
 
   return (
     <HiddenHandles
-      inputTemplates={inputTemplates.filter((inputTemplate) => connectedTargets.has(inputTemplate.name))}
+      inputTemplates={inputTemplates.filter((inputTemplate) => edgedTargets.has(inputTemplate.name))}
       outputTemplates={outputTemplates.filter((outputTemplate) => connectedSources.has(outputTemplate.name))}
     />
   );
@@ -1394,7 +1394,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
   const settingTemplates = getShownNodeSettingNames(
     templateView?.template,
     data.canUseCache,
-    data.connectedTargetHandles
+    data.edgedTargetHandles
   ).map(getNodeSettingTemplate);
   const title = node.data.label || templateView?.template.title || node.data.type;
   const fieldIssues = toNodeFieldIssues(node, data.fieldStates);
@@ -1427,7 +1427,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
       </Flex>
       {isCollapsed ? (
         <CollapsedPorts
-          connected={{ sources: data.connectedSourceHandles, targets: data.connectedTargetHandles }}
+          connected={{ sources: data.connectedSourceHandles, targets: data.edgedTargetHandles }}
           inputTemplates={[...inputTemplates, ...settingTemplates]}
           outputTemplates={outputTemplates}
         />
@@ -1442,7 +1442,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
           )}
           <CompactHiddenHandles
             connectedSourceHandles={data.connectedSourceHandles}
-            connectedTargetHandles={data.connectedTargetHandles}
+            edgedTargetHandles={data.edgedTargetHandles}
             inputTemplates={[...inputTemplates, ...settingTemplates]}
             outputTemplates={outputTemplates}
           />
@@ -1519,9 +1519,10 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
       });
   const { tone } = getWorkflowNodeAppearance({ ...chrome, selected: false });
   const isCompact = data.isCompact && !selected && !isWorkflowImageExport;
-  const settingNames = getShownNodeSettingNames(template, data.canUseCache, data.edgedSettingNames);
+  const settingNames = getShownNodeSettingNames(template, data.canUseCache, data.edgedTargetHandles);
   const settingTemplates = settingNames.map(getNodeSettingTemplate);
   const connectedNames = new Set(data.connectedTargetHandles);
+  const edgedNames = new Set(data.edgedTargetHandles);
   const withFooter = !isWorkflowImageExport && settingNames.length > 0;
   const latestResult = isWorkflowImageExport ? undefined : latestOutput;
   const title = node.data.label || template.title;
@@ -1632,7 +1633,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
       {/* The export draws no footer, yet an edge into a setting still needs its anchor. */}
       {isWorkflowImageExport ? (
         <HiddenHandles
-          inputTemplates={settingTemplates.filter((setting) => connectedNames.has(setting.name))}
+          inputTemplates={settingTemplates.filter((setting) => edgedNames.has(setting.name))}
           outputTemplates={[]}
         />
       ) : null}

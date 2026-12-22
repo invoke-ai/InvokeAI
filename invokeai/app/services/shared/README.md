@@ -175,7 +175,9 @@ A container for declared nodes and edges. Does **not** perform iteration expansi
 - `nodes: dict[str, AnyInvocation]` - key must equal `node.id`.
 - `edges: list[Edge]` - zero or more.
 - `intermediate_only: bool` (default `False`) - run every node as intermediate, whatever its own `is_intermediate` or an
-  edge into it says. Called workflows inherit it; retry keeps it because it rebuilds from the graph.
+  edge into it says. Called workflows inherit it; retry keeps it because it rebuilds from the graph. Identifiers hashed
+  from a graph dump (queue idempotency payload hash, calibration run id) omit it while false (`fingerprint_graph_dump`),
+  so a request from before the field keeps its id.
 - Utility: `_get_input_edges(node_id, field?)`, `_get_output_edges(node_id, field?)` These use cached per-node
   adjacency indexes rebuilt when the edge list changes.
 

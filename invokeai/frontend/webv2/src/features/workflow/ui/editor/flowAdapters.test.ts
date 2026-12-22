@@ -175,21 +175,22 @@ describe('flowAdapters identity preservation', () => {
   it('keeps a Use cache edge visible to a non-admin, direct or through a connector nothing feeds', () => {
     const edged = (document: ProjectGraphState) =>
       toFlowNodes(document, [], createTemplates(), undefined, false, false).map((node) =>
-        node.type === 'invocation' ? node.data.edgedSettingNames : null
+        node.type === 'invocation' ? node.data.edgedTargetHandles : null
       );
     const document = createDoc({
       edges: [
         createEdge('direct', 'a', 'b', 'value', 'use_cache'),
         createEdge('via', 'c', 'd', 'out', 'use_cache'),
         createEdge('other', 'a', 'd', 'value', 'is_intermediate'),
+        createEdge('plain', 'a', 'b', 'value', 'a'),
       ],
       nodes: [createNode('a'), createNode('b'), createConnector('c'), createNode('d')],
     });
 
-    expect(edged(document)).toEqual([[], ['use_cache'], null, ['is_intermediate', 'use_cache']]);
+    expect(edged(document)).toEqual([[], ['a', 'use_cache'], null, ['is_intermediate', 'use_cache']]);
 
     const withoutEdges = toFlowNodes({ ...document, edges: [] }, toFlowNodes(document));
-    expect(withoutEdges.map((node) => (node.type === 'invocation' ? node.data.edgedSettingNames : null))).toEqual([
+    expect(withoutEdges.map((node) => (node.type === 'invocation' ? node.data.edgedTargetHandles : null))).toEqual([
       [],
       [],
       null,
