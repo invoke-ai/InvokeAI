@@ -32,6 +32,7 @@ import {
   extensionOf,
   modelFormat,
   modelGrid,
+  regionLoss,
   regionValues,
   sameRegionTakes,
   useGenerateNewRegion,
@@ -425,6 +426,10 @@ export const useRegenerateSpan = () => {
       }
       // The new region runs on the settings of the region the span is on, else on the Video panel's.
       const source = given.regions.find((candidate) => candidate.id === span.itemId);
+      const loss = source && regionLoss(t, port, given, source);
+      if (loss) {
+        return { reason: loss };
+      }
       const values = source ? regionValues(port, given, source) : port.videoValues;
       if (!values?.model) {
         return { end: span.end };
@@ -510,7 +515,14 @@ export const useRegenerateSpan = () => {
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
         // The new region starts on the settings and prompt of the region it was cut from, else on the Video panel's.
-        const values = region ? regionValues(port, now, region, true) : port.readVideoValues();
+        const latest = region && now.regions.find((candidate) => candidate.id === region.id);
+        // The panel's model, which stands in for a missing one, can have changed since the plan.
+        const loss = latest && regionLoss(t, port, now, latest, true);
+        if (loss) {
+          toaster.create({ description: loss, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
+          return;
+        }
+        const values = latest ? regionValues(port, now, latest, true) : port.readVideoValues();
         const cut = withRegionFit(values, uncut, regenerated);
         if (!(region ? removingEdit(region.id, cut) : edit(cut))) {
           const regionId = regenerated(store.getSnapshot().document);

@@ -102,6 +102,7 @@ vi.mock('@features/gallery', async (importOriginal) => ({
         ...FOX,
         ...(sound.hasAudio === undefined ? {} : { hasAudio: sound.hasAudio }),
         ...(sound.fpsUnknown ? { fps: undefined } : {}),
+        ...(ref.name === 'long.mp4' ? { durationSeconds: 20 } : {}),
         name: ref.name,
       })),
   },
@@ -1269,6 +1270,37 @@ describe('generation regions', () => {
     await vi.waitFor(() => expect(doc().regions).toHaveLength(2));
     expect(doc().regions[1]).toMatchObject({ start: 5 * SECOND, trackId: second!.id });
     expect(first!.id).not.toBe(second!.id);
+  });
+
+  it('opens the track submenu and leaves it again from the keyboard', async () => {
+    withFox();
+    store.edit((current) => addTrack(current, 'video'));
+    await render();
+    const second = doc().tracks[2]!;
+    const highlighted = async (text: string) => {
+      const item = await menuItem(text);
+      await vi.waitFor(() => expect(item.hasAttribute('data-highlighted')).toBe(true));
+      return item;
+    };
+
+    (await buttonNamed('Add element')).focus();
+    await userEvent.keyboard('{Enter}');
+    await menuItem('Generation region');
+    await userEvent.keyboard('{End}');
+    const trigger = await highlighted('Generation region');
+    await userEvent.keyboard('{ArrowRight}');
+    await highlighted(doc().tracks[0]!.name);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    await userEvent.keyboard('{ArrowLeft}');
+    await vi.waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+    await userEvent.keyboard('{ArrowRight}');
+    await highlighted(doc().tracks[0]!.name);
+    await userEvent.keyboard('{ArrowDown}');
+    await highlighted(second.name);
+    await userEvent.keyboard('{Enter}');
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    expect(doc().regions[0]).toMatchObject({ start: 0, trackId: second.id });
   });
 
   it("opens the Gallery picker from the toolbar's Import video item", async () => {
@@ -3200,6 +3232,69 @@ describe('the Video panel’s region', () => {
     expect(generate.textContent).toContain("the Video panel's model would drop its 1 reference");
     expect(doc().regions[0]!.settings).toMatchObject({ references: [reference] });
   });
+
+  it.each(['before', 'during'] as const)(
+    'refuses to regenerate part of a region whose settings the panel’s model cannot hold, found %s the run',
+    async (found) => {
+      const REF2VA = {
+        ...WAN,
+        base: 'minimax-h3',
+        format: 'checkpoint',
+        key: 'h3-ref2va',
+        name: 'MiniMax H3 Ref2VA',
+        variant: 'ref2va',
+      } as ModelConfig;
+      const OTHER_REF2VA = { ...REF2VA, key: 'h3-ref2va-2' } as ModelConfig;
+      const reference = {
+        detail: 'match',
+        image: { height: 1, image_name: 'ref.png', width: 1 },
+        kind: 'image',
+      } as const;
+      const submit = vi.fn();
+      const onWan = createDefaultVideoWidgetValues([WAN]);
+      generation = {
+        ...generation,
+        models: [WAN, OTHER_REF2VA],
+        // Switched to Wan since the last render, the panel is found out only as the run reads it.
+        readVideoValues: () => onWan,
+        submit,
+        videoValues: found === 'before' ? onWan : createDefaultVideoWidgetValues([OTHER_REF2VA]),
+      };
+      // Long enough for a run H3 makes.
+      const region = createFreeRegion(doc().tracks[0]!.id, 0, 20 * SECOND);
+      store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+      const settings = { ...createDefaultVideoWidgetValues([REF2VA]), references: [reference] };
+      store.edit((current) => setRegionSettings(current, region.id, settings, 'a fox'));
+      offerAndAccept(region.id, 'long.mp4');
+      store.setSpan({ end: 12 * SECOND, itemId: region.id, start: 2 * SECOND });
+      await render();
+      const before = doc();
+      const notice = vi.spyOn(toaster, 'create');
+      const lost = "the Video panel's model would drop its 1 reference";
+      const regenerate = await vi.waitFor(() => {
+        const button = [...host!.querySelectorAll('button')].find((candidate) =>
+          candidate.textContent?.startsWith('Regenerate selection')
+        );
+        expect(button).toBeDefined();
+        return button!;
+      });
+
+      if (found === 'before') {
+        expect(regenerate.getAttribute('aria-disabled')).toBe('true');
+        expect(regenerate.textContent).toContain(lost);
+      } else {
+        await userEvent.click(regenerate);
+        await vi.waitFor(() =>
+          expect(notice).toHaveBeenCalledWith(
+            expect.objectContaining({ description: expect.stringContaining(lost), title: expect.any(String) })
+          )
+        );
+      }
+      expect(submit).not.toHaveBeenCalled();
+      expect(doc()).toEqual(before);
+      notice.mockRestore();
+    }
+  );
 
   it('runs an extension on its settings as they are once its source is read, not as they were before', async () => {
     const submit = vi.fn();

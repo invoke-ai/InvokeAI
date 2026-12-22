@@ -480,13 +480,28 @@ export const withRegionFit =
     return fitted.ok ? { ...fitted, blockedRegionIds: [...made.blockedRegionIds, ...fitted.blockedRegionIds] } : made;
   };
 
-/** Why a region cannot generate now; null when it can. Keyframe sizes stand in as the sequence's until submit. */
 /** Why a region whose model is missing cannot run on the panel's in its place: what that would drop. */
 const lostText = (t: TFunction, lost: VideoRegionView['lost']) =>
   t('widgets.timeline.region.modelLosses', {
     labels: lost.map(({ count, key }) => t(`widgets.video.switchModelLosses.${key}`, { count })).join(', '),
   });
 
+/**
+ * Why another run cannot take over a region's values (`fresh`: with the panel's as they are now); null when it can. The
+ * values themselves are already the stand-in's (`regionValues`), so nothing after this sees what they lack.
+ */
+export const regionLoss = (
+  t: TFunction,
+  port: SequenceGenerationPort,
+  doc: SequenceDocument,
+  region: Region,
+  fresh = false
+): string | null => {
+  const { lost } = regionView(port, doc, region, fresh);
+  return lost.length > 0 ? lostText(t, lost) : null;
+};
+
+/** Why a region cannot generate now; null when it can. Keyframe sizes stand in as the sequence's until submit. */
 export const blocker = (
   t: TFunction,
   port: SequenceGenerationPort,

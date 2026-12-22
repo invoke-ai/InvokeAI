@@ -7242,7 +7242,6 @@
         "selection": { "start": "Selection start", "end": "Selection end" },
         "region": { "start": "Region start", "end": "Region end" }
       },
-      "addVideo": "Add video",
       "commands": {
         "undo": "Timeline: Undo",
         "redo": "Timeline: Redo",
