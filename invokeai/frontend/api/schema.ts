@@ -65605,7 +65605,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModelInstallJob"];
                 };
             };
-            /** @description Hugging Face has no such repository or revision */
+            /** @description The source is not a valid model source, or Hugging Face has no such repository or revision */
             400: {
                 headers: {
                     [name: string]: unknown;

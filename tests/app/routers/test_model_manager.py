@@ -1787,6 +1787,9 @@ def hf_routes(monkeypatch: Any, model_record_routes: Any, mm2_session: Any) -> A
             ["changed after this download started"],
         ),
         ("https://huggingface.co/org/flaky", 503, ["org/flaky"], []),
+        ("bad name/repo", 400, ["'bad name/repo' is not a valid Hugging Face repo ID"], ["validation error"]),
+        ("too/many/parts", 400, ["Unsupported model source: 'too/many/parts'"], []),
+        ("http://[bad/model.safetensors", 400, ["'http://[bad/model.safetensors' is not a valid URL"], ["validation"]),
     ],
 )
 def test_install_model_answers_a_hugging_face_metadata_failure_with_its_reason(
@@ -1864,6 +1867,17 @@ def test_install_hugging_face_page_answers_a_lookup_failure_with_a_client_or_ret
 
     assert response.status_code == status
     assert response.headers["content-type"].startswith("text/html")
+    assert hf_routes.list_jobs() == []
+
+
+def test_install_hugging_face_page_rejects_a_source_the_installer_cannot_use(
+    client: TestClient, hf_routes: Any
+) -> None:
+    response = client.get(
+        "/api/v2/models/install/huggingface", params={"source": "stabilityai/sdxl-turbo:nosuchvariant"}
+    )
+
+    assert response.status_code == 400
     assert hf_routes.list_jobs() == []
 
 

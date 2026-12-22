@@ -34,6 +34,7 @@ from invokeai.app.services.model_install.model_install_common import (
     InstallCancellationConflictError,
     InstallDownloadConflictError,
     InstallRecoveryRequiredError,
+    InvalidModelSourceError,
     ModelInstallJob,
 )
 from invokeai.app.services.model_load.model_load_common import distinct_caches
@@ -945,7 +946,9 @@ def delete_model_image(
     operation_id="install_model",
     responses={
         201: {"description": "The model imported successfully"},
-        400: {"description": "Hugging Face has no such repository or revision"},
+        400: {
+            "description": "The source is not a valid model source, or Hugging Face has no such repository or revision"
+        },
         415: {"description": "Unrecognized file/folder format"},
         424: {"description": "The model appeared to import successfully, but could not be found in the model manager"},
         409: {"description": "There is already a model corresponding to this path or repo_id"},
@@ -1018,7 +1021,7 @@ def install_model(
     except InvalidModelException as e:
         logger.error(str(e))
         raise HTTPException(status_code=415)
-    except UnknownMetadataException as e:
+    except (InvalidModelSourceError, UnknownMetadataException) as e:
         logger.error(str(e))
         raise HTTPException(status_code=400, detail=str(e))
     except ModelMetadataUnavailableError as e:
@@ -1180,6 +1183,14 @@ def install_hugging_face_model(
     except UnknownMetadataException as e:
         logger.error(str(e))
         return not_found_page()
+    except InvalidModelSourceError as e:
+        # The qualifiers after the repo ID (`org/repo:fp16`) are checked only by the installer.
+        logger.error(str(e))
+        heading = "That is not a valid model source."
+        message = "Ensure the repo ID is correct and try again."
+        return HTMLResponse(
+            content=generate_html("Unable to Install Model", heading, source, True, message), status_code=400
+        )
     except ModelMetadataUnavailableError as e:
         logger.error(str(e))
         return unreachable_page()
