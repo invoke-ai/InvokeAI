@@ -11,7 +11,7 @@ import { type ReactFlowState, useStore, ViewportPortal } from '@xyflow/react';
 import { memo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-const BOUNDARY_PADDING = 24;
+import { BODY_BOUNDARY_PADDING as BOUNDARY_PADDING } from './flowAdapters';
 
 interface BoundaryRect {
   height: number;

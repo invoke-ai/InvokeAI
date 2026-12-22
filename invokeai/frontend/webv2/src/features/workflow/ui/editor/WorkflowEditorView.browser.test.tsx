@@ -507,6 +507,59 @@ describe('WorkflowEditorView fit selection', () => {
     expect(positions()).toEqual(nudged);
   });
 
+  it('groups a whole loop from one body node and moves its dashed outline with the named frame', async () => {
+    const start = addNode('start', 0, 0);
+    start.data.type = 'for';
+    const end = addNode('end', 760, 0);
+    end.data.type = 'for_return';
+    const loop: ProjectGraphState = {
+      ...createProjectGraph('loop'),
+      nodes: [start, addNode('body', 380, 0), end],
+      edges: [
+        { id: 'iteration', type: 'default', source: 'start', sourceHandle: 'item', target: 'body', targetHandle: 'a' },
+        { id: 'output', type: 'default', source: 'body', sourceHandle: 'value', target: 'end', targetHandle: 'output' },
+        {
+          id: 'pair',
+          type: 'loop_linkage',
+          source: 'start',
+          sourceHandle: 'loop_linkage',
+          target: 'end',
+          targetHandle: 'loop_linkage',
+        },
+      ],
+    };
+    const project = createProjectStore(loop);
+    const adapter = await renderEditor(root, project);
+    vi.mocked(adapter.commands.editGraph).mockImplementation((action) =>
+      project.setGraph(projectGraphReducer(project.getSnapshot().projectGraph, action))
+    );
+    await expect
+      .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, loop.id, INSTANCE_ID)))
+      .not.toBeNull();
+    getNode('body').focus();
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.poll(getSelectedNodes).toEqual(['body']);
+    await userEvent.click(
+      host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.groupSelectedNodes"]')!
+    );
+    await userEvent.fill(document.querySelector<HTMLInputElement>('input[name="renameValue"]')!, 'Iteration');
+    await userEvent.keyboard('{Enter}');
+    const frame = () => host.querySelector<HTMLElement>('[data-workflow-visual-group]');
+    await expect.poll(frame).not.toBeNull();
+    const outer = frame()!.getBoundingClientRect();
+    const inner = host.querySelector<HTMLElement>('[data-loop-body-boundary="start"]')!.getBoundingClientRect();
+    expect(outer.left).toBeLessThan(inner.left);
+    expect(outer.top).toBeLessThan(inner.top);
+    expect(outer.right).toBeGreaterThan(inner.right);
+    expect(outer.bottom).toBeGreaterThan(inner.bottom);
+    const handle = host.querySelector<HTMLButtonElement>('[aria-label="widgets.workflow.toolbar.moveGroup"]')!;
+    handle.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await expect
+      .poll(() => project.getSnapshot().projectGraph.nodes.map((node) => node.position.x))
+      .toEqual([10, 390, 770]);
+  });
+
   it('keeps empty frames visible and changes membership once when a pointer drag ends', async () => {
     const a = { id: 'a', label: 'References', x: 0, y: 0, width: 420, height: 360 };
     const b = { ...a, id: 'b', label: 'Compositing', x: 650 };

@@ -93,6 +93,8 @@ import { CurrentImageFlowNode } from './CurrentImageFlowNode';
 import { EditorToolbar, type EditorTool } from './EditorToolbar';
 import { fitWorkflowBounds } from './fitWorkflowBounds';
 import {
+  getGroupBounds,
+  getGroupSelection,
   toFlowEdges,
   toFlowNodes,
   withCollapsedGroupSelection,
@@ -525,26 +527,24 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       void fitWorkflowBounds(flowInstance, bounds, flowStore.getState(), reduceMotion ? 0 : 300);
     }
   }, [flowInstance, frames, flowStore, reduceMotion]);
-  const [groupMembers, setGroupMembers] = useState<string[] | null>(null);
+  const [groupMembers, setGroupMembers] = useState<ReturnType<typeof getGroupSelection>>(null);
   const [groupDrag, setGroupDrag] = useState<WorkflowGroupFramesModule.GroupOffset | null>(null);
-  const groupableSelection = useMemo(() => {
-    if (selectedNodeIds.length < 2) {
-      return false;
-    }
-    const selected = new Set(selectedNodeIds);
-    return !projectGraph.nodes.some((node) => selected.has(node.id) && node.visualGroup);
-  }, [projectGraph.nodes, selectedNodeIds]);
-  const openGroup = useCallback(() => setGroupMembers([...selectedNodeIds]), [selectedNodeIds]);
+  const groupableSelection = useMemo(
+    () => getGroupSelection(projectGraph, selectedNodeIds),
+    [projectGraph, selectedNodeIds]
+  );
+  const openGroup = useCallback(() => setGroupMembers(groupableSelection), [groupableSelection]);
   const closeGroup = useCallback(() => setGroupMembers(null), []);
   const createGroup = useCallback(
     (label: string) => {
-      const bounds = groupMembers && flowInstance && getSelectionBounds(flowInstance, groupMembers);
+      const bounds =
+        groupMembers && flowInstance && getGroupBounds(groupMembers, (ids) => getSelectionBounds(flowInstance, ids));
       if (bounds && groupMembers) {
         editGraph({
           bounds,
           type: 'groupNodes',
           groupId: createWorkflowId('group'),
-          nodeIds: groupMembers,
+          nodeIds: groupMembers.nodeIds,
           label,
         });
       }

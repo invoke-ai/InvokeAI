@@ -11,6 +11,7 @@ import type {
   WorkflowInvocationNode,
   WorkflowNode,
   WorkflowNotesNode,
+  WorkflowRect,
 } from '@features/workflow/contracts';
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
 import type { CSSProperties } from 'react';
@@ -24,10 +25,12 @@ import {
   getFieldTypeColor,
   getFieldTypeLabel,
   getEdgesWithLoopLinkageAliases,
+  getForLoopBodyBoundaries,
   getNodeInputTemplates,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   judgeWorkflowFields,
+  unionWorkflowBounds,
   type WorkflowGraphIndex,
   type WorkflowNodeFieldStates,
 } from '@features/workflow/utility';
@@ -650,4 +653,104 @@ export const toFlowEdges = (
   });
 
   return reuseUnchanged(edges, previousEdges);
+};
+
+export const BODY_BOUNDARY_PADDING = 24;
+
+// Persisted graphs may carry unvalidated branch metadata.
+type GroupGraph = Pick<ProjectGraphState, 'nodes' | 'edges'> & { branches?: unknown };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isNodeIds = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((id) => typeof id === 'string');
+
+export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, selection: string[]) => {
+  if (!selection.length) {
+    return null;
+  }
+  const loops = getForLoopBodyBoundaries(nodes, edges);
+  if (selection.length === 1 && !loops.length && !branches) {
+    return null;
+  }
+  const { nodesById } = createWorkflowGraphIndex(nodes, edges);
+  const ids = new Set(selection);
+  const boundaryIds = new Set<string>();
+  const bodies = loops.map(({ bodyNodeIds }) => ({ members: bodyNodeIds, outlined: bodyNodeIds }));
+  // A branch owns both arms, including members with no data edges.
+  for (const [owner, pair] of Object.entries(isRecord(branches) ? branches : {})) {
+    if (
+      !isRecord(pair) ||
+      typeof pair.return_id !== 'string' ||
+      !isNodeIds(pair.true_members) ||
+      !isNodeIds(pair.false_members)
+    ) {
+      continue;
+    }
+    const entry = nodesById.get(owner);
+    const join = nodesById.get(pair.return_id);
+    if (
+      entry?.type !== 'invocation' ||
+      entry.data.type !== 'branch' ||
+      join?.type !== 'invocation' ||
+      join.data.type !== 'branch_return'
+    ) {
+      continue;
+    }
+    const outlined = [...pair.true_members, ...pair.false_members].filter((id) => nodesById.has(id));
+    bodies.push({ members: [owner, pair.return_id, ...outlined], outlined });
+  }
+
+  // Follow shared members transitively, including loops inside branch arms.
+  const byNode = new Map<string, typeof bodies>();
+  for (const body of bodies) {
+    for (const id of body.members) {
+      const containing = byNode.get(id);
+      if (containing) {
+        containing.push(body);
+      } else {
+        byNode.set(id, [body]);
+      }
+    }
+  }
+  const pending = new Set(bodies);
+  for (const id of ids) {
+    const node = nodesById.get(id);
+    if (!node || node.visualGroup) {
+      return null;
+    }
+    for (const body of byNode.get(id) ?? []) {
+      if (pending.delete(body)) {
+        body.members.forEach((member) => ids.add(member));
+        body.outlined.forEach((member) => boundaryIds.add(member));
+      }
+    }
+  }
+
+  if (ids.size < 2) {
+    return null;
+  }
+  return { nodeIds: [...ids], boundaryIds: [...boundaryIds] };
+};
+
+export const getGroupBounds = (
+  { nodeIds, boundaryIds }: NonNullable<ReturnType<typeof getGroupSelection>>,
+  measure: (ids: string[]) => WorkflowRect | null
+) => {
+  const bounds = measure(nodeIds);
+  if (!bounds || !boundaryIds.length) {
+    return bounds;
+  }
+  const body = boundaryIds.length === nodeIds.length ? bounds : measure(boundaryIds);
+  if (!body) {
+    return null;
+  }
+  const padding = BODY_BOUNDARY_PADDING;
+  // The caption sits above the dashed outline, below the group's drag handle.
+  return unionWorkflowBounds(bounds, {
+    x: body.x - padding,
+    y: body.y - 2 * padding,
+    width: body.width + 2 * padding,
+    height: body.height + 3 * padding,
+  });
 };
