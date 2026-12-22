@@ -64,8 +64,13 @@ slightly less precise, and on NVIDIA GPUs it needs the same working memory as fl
 InvokeAI's shipped measurements show up to about three times float16's working memory for decodes on Windows and about
 1.5 times for encodes, and about the same on Linux. AMD GPUs keep bfloat16 whatever their generation; its speed and
 memory on older ones such as the RX 6000 series are not measured. The nodes' `fp32` option always runs the VAE in
-float32. With `keep_ram_copy_of_weights: false`, a VAE that last ran in bfloat16 keeps bfloat16-rounded weights until it
-is offloaded, and every later run of that VAE, float16 included, starts from those rounded weights.
+float32. A VAE whose run casts its weights to a dtype that cannot hold them exactly (float16 or bfloat16 from float32,
+bfloat16 from float16, float16 from bfloat16 under `precision: bfloat16`) is put back from the RAM copy of its weights
+afterwards. Without a RAM copy, InvokeAI drops the VAE from its cache and reloads it from disk on its next use, after
+every such run (slower for single-file checkpoints), and every run starts from the original weights. There is none by
+default only on integrated CUDA, where `keep_ram_copy_of_weights` is off; on an integrated Intel GPU (XPU) it is always
+off, whatever the setting. Discrete GPUs and the CPU keep the copy, and nothing reloads. `keep_ram_copy_of_weights:
+true` avoids the reloads on integrated CUDA, and on an integrated Intel GPU only VAE precision FP32 does.
 
 Measured on an RTX 4090 with SDXL VAEs on 1440×2560 images:
 
@@ -78,8 +83,9 @@ A bfloat16 decode differed from the float32 one by 54.8 dB PSNR (a mean of 0.2 o
 measured 49 dB at 1024×1024. One VAE tested overflowed in float16 on all four images, in the encode and in the decode,
 and ran without problems in bfloat16.
 
-On a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)), `bfloat16` runs as float32, and
-on the CPU the VAE runs in float32.
+On a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)), `bfloat16` runs as float32. On
+the CPU a decode always runs in float32, and an encode runs in float32 under `bfloat16` (and after an overflow) and
+otherwise in float16.
 
 ### A whole workflow
 
@@ -115,6 +121,13 @@ straight to the fallback, so only the first one pays for the failed attempt, whi
 Setting `sd_vae_half_precision: bfloat16` skips that attempt for every VAE. The fallback applies to the same four nodes;
 it does not look at bfloat16 or float32 runs. If the latents the decode receives are not finite already (a NaN from the
 denoise), the VAE is not blamed: nothing is rerun or remembered, and the log says the latents are not finite.
+
+Inside a working-memory calibration there is no rerun: its cases are sized for the dtype they start in, and bfloat16 can
+reserve about three times float16 on AMD under Windows. The node fails with a message that says to plan again, the VAE
+is remembered, and the next plan sizes it in the fallback. A planned case records the dtype its decode was sized for and
+the VAE it decodes with, and the client sends both back with the run. An item whose VAE would decode in another dtype by
+then (flagged since, or `sd_vae_half_precision` changed, also across a restart) fails at admission, as for a changed
+model, and the calibration is planned again.
 
 When the fallback is float32, the rerun needs more memory than the float16 attempt reserved. The rerun works out and
 reserves its memory again for float32, rather than running in the float16 reservation.

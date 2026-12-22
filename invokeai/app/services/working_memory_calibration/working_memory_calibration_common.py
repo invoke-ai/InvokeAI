@@ -217,6 +217,17 @@ class CalibrationCompiledModel(CalibrationGraphModel):
     variant: Optional[str] = Field(description="The model's variant; null for a record without one")
 
 
+class WorkingMemoryCalibrationPlannedDecode(BaseModel):
+    """The dtype a planned SD1/SDXL decode case runs its VAE in, and the VAE it decodes with. The client sends it back
+    with the case's run: the server refuses the run once the VAE would run in another dtype, because the case was sized
+    for this one (`sd_vae_precision.sd_vae_run_dtype`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vae_key: str = Field(description="The model-config key of the VAE the case's graph decodes with")
+    dtype: Literal["fp16", "bf16", "fp32"] = Field(description="The dtype the plan sized the decode for")
+
+
 class CalibrationRun(_StoreModel):
     run_id: str
     model_key: str
@@ -250,6 +261,12 @@ class CalibrationRun(_StoreModel):
         default=None,
         description="The model as it was when the run was created; an item fails at admission once it changed. Absent "
         "in runs stored before it was recorded, which compare the hash alone",
+    )
+    planned_decode: Optional[WorkingMemoryCalibrationPlannedDecode] = Field(
+        default=None,
+        description="The decode dtype and VAE the run's case was sized for, as its request sent them; an item fails at "
+        "admission once the VAE would decode in another dtype. Absent in runs created without it, which are not "
+        "checked",
     )
     graph_models: dict[str, CalibrationGraphModel] = Field(
         default_factory=dict,
@@ -287,7 +304,7 @@ class CalibrationRun(_StoreModel):
     def _omit_absent_fields(self, handler: SerializerFunctionWrapHandler) -> dict:
         # Written only when set: a run without them stays readable by a version that forbids the unknown fields.
         data = handler(self)
-        for name in ("attempt_id", "attempt_steps", "soft", "model_identity", "retried_at"):
+        for name in ("attempt_id", "attempt_steps", "soft", "model_identity", "retried_at", "planned_decode"):
             if data.get(name) is None:
                 data.pop(name, None)
         if not data.get("graph_models"):
@@ -449,6 +466,11 @@ class WorkingMemoryCalibrationRequest(BaseModel):
     attempt_steps: Optional[int] = Field(
         default=None, ge=1, le=ATTEMPT_STEPS_MAX, description=ATTEMPT_STEPS_DESCRIPTION
     )
+    planned_decode: Optional[WorkingMemoryCalibrationPlannedDecode] = Field(
+        default=None,
+        description="The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE "
+        "would decode in another dtype than the one the case was sized for (error_code model_changed: plan again)",
+    )
 
     @model_validator(mode="after")
     def _attempt_comes_with_its_steps(self) -> "WorkingMemoryCalibrationRequest":
@@ -468,6 +490,10 @@ class WorkingMemoryCalibrationRequest(BaseModel):
         if problems:
             raise ValueError(
                 f"graph_models must name every model the graph names, and only those: {'; '.join(problems)}"
+            )
+        if self.planned_decode is not None and self.planned_decode.vae_key not in named:
+            raise ValueError(
+                f"planned_decode names the VAE {self.planned_decode.vae_key}, which the graph does not name"
             )
         return self
 
@@ -598,6 +624,11 @@ class WorkingMemoryCalibrationCase(BaseModel):
     )
     estimator: str = Field(description="The working-memory estimator of the operation the case measures")
     line: str = Field(description="The estimator line the case measures, `<operation>_<dtype>`")
+    planned_decode: Optional[WorkingMemoryCalibrationPlannedDecode] = Field(
+        default=None,
+        description="Where the decode node casts the VAE (SD1/SDXL): the dtype this case was sized for and the VAE it "
+        "decodes with. Send it with the case's run as `planned_decode`",
+    )
 
 
 class WorkingMemoryCalibrationRepetitions(BaseModel):

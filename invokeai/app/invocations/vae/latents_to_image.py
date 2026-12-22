@@ -58,8 +58,6 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         use_tiling = self.tiled or context.config.get().force_tiled_decode
 
-        vae_info = context.models.load(self.vae.vae)
-        assert isinstance(vae_info.model, (AutoencoderKL, AutoencoderTiny))
         # Latents that are not finite already (a NaN from the denoise) give a black image in any dtype: they say nothing
         # about the VAE, which must neither be rerun nor remembered as overflowing in float16.
         latents_finite = bool(torch.isfinite(latents).all())
@@ -70,11 +68,12 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             )
         # A VAE that overflows in fp16 is rerun whole, estimate and window included, in the fallback dtype
         # (`sd_vae_precision`): the estimate prices the dtype the rerun casts to, which may need more than fp16 did.
+        # Every attempt loads the VAE itself, and none is kept here: the rerun must not find the first one alive.
         image = run_with_float16_fallback(
-            vae_info,
+            lambda: context.models.load(self.vae.vae),
             "decode",
             self.fp32,
-            lambda run_dtype: self._decode(context, latents, vae_info, run_dtype, use_tiling, latents_finite),
+            lambda vae_info, run_dtype: self._decode(context, latents, vae_info, run_dtype, use_tiling, latents_finite),
         )
 
         image_dto = context.images.save(image=image)

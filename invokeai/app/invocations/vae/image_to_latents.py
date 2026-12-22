@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from contextlib import nullcontext
 from functools import singledispatchmethod
 from typing import Literal
@@ -74,13 +75,29 @@ class ImageToLatentsInvocation(BaseInvocation):
         image_tensor: torch.Tensor,
         tile_size: int = 0,
     ) -> torch.Tensor:
-        # A VAE that overflows in fp16 is rerun whole, estimate and window included, in the fallback dtype
-        # (`sd_vae_precision`): the estimate prices the dtype the rerun casts to, which may need more than fp16 did.
+        """Encode `image_tensor` with the SD1.5/SDXL VAE `vae_info`. A VAE that overflows in fp16 is rerun in the
+        fallback dtype on this same `vae_info`: a caller that holds one cannot give the rerun a fresh load, so a model
+        dropped from the cache meanwhile (no RAM copy to restore it from) is reused with its rounded weights. Nodes use
+        `vae_encode_from`, which loads the VAE for each attempt."""
+        return cls.vae_encode_from(lambda: vae_info, upcast, tiled, image_tensor, tile_size)
+
+    @classmethod
+    def vae_encode_from(
+        cls,
+        load: Callable[[], LoadedModel],
+        upcast: bool,
+        tiled: bool,
+        image_tensor: torch.Tensor,
+        tile_size: int = 0,
+    ) -> torch.Tensor:
+        """Encode `image_tensor` with the SD1.5/SDXL VAE `load()` returns, loading it again for the rerun of an fp16
+        overflow (`run_with_float16_fallback`): the estimate prices the dtype the rerun casts to, which may need more
+        than fp16 did. `load` is called once per attempt, and the caller keeps no reference to what it returned."""
         return run_with_float16_fallback(
-            vae_info,
+            load,
             "encode",
             upcast,
-            lambda run_dtype: cls._vae_encode_once(vae_info, run_dtype, tiled, image_tensor, tile_size),
+            lambda vae_info, run_dtype: cls._vae_encode_once(vae_info, run_dtype, tiled, image_tensor, tile_size),
         )
 
     @classmethod
@@ -156,12 +173,12 @@ class ImageToLatentsInvocation(BaseInvocation):
     def invoke(self, context: InvocationContext) -> LatentsOutput:
         image = context.images.get_pil(self.image.image_name)
 
-        vae_info = context.models.load(self.vae.vae)
-        assert isinstance(vae_info.model, (AutoencoderKL, AutoencoderTiny)), "VAE must be of type SD-1.5 or SDXL"
-
         image_tensor = image_resized_to_grid_as_tensor(image.convert("RGB"))
 
-        if self.color_compensation != "None" and vae_info.config.base == BaseModelType.StableDiffusionXL:
+        if (
+            self.color_compensation != "None"
+            and context.models.get_config(self.vae.vae).base == BaseModelType.StableDiffusionXL
+        ):
             scale, bias = COLOR_COMPENSATION_MAP[self.color_compensation]
             image_tensor = image_tensor * scale + bias
 
@@ -169,8 +186,8 @@ class ImageToLatentsInvocation(BaseInvocation):
             image_tensor = einops.rearrange(image_tensor, "c h w -> 1 c h w")
 
         context.util.signal_progress("Running VAE encoder")
-        latents = self.vae_encode(
-            vae_info=vae_info,
+        latents = self.vae_encode_from(
+            load=lambda: context.models.load(self.vae.vae),
             upcast=self.fp32,
             tiled=self.tiled or context.config.get().force_tiled_decode,
             image_tensor=image_tensor,

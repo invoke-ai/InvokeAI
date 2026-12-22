@@ -216,7 +216,7 @@ def _vae_dtypes(device: torch.device) -> VaeDtypes:
     return VaeDtypes(
         standalone_flux=dtype_name(TorchDevice.dtype_avoiding_float16(TorchDevice.choose_torch_dtype(device), device)),
         z_image_pipeline=dtype_name(TorchDevice.choose_bfloat16_safe_dtype(device)),
-        sd_half=dtype_name(sd_vae_run_dtype("decode", False, device)),
+        sd_decode_dtype=lambda vae_key: dtype_name(sd_vae_run_dtype("decode", False, device, vae_key)),
     )
 
 
@@ -938,6 +938,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             env_id=env.id,
             attempt_id=request.attempt_id,
             attempt_steps=request.attempt_steps,
+            planned_decode=request.planned_decode,
             soft=env.soft,
             model_identity=run_identity,
             graph_models=graph_models,
@@ -1191,6 +1192,20 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 ),
             )
             return changed
+        if (stale := self._stale_planned_decode(run, device)) is not None:
+            # The code makes the client stop the attempt and plan again, as for a changed model.
+            self._observe(
+                run_id,
+                queue_item.item_id,
+                ObservedItem(
+                    status="failed",
+                    error_message=stale,
+                    error_code=MODEL_CHANGED,
+                    retried_from_item_id=queue_item.retried_from_item_id,
+                    observed_at=_now(),
+                ),
+            )
+            return stale
         self._observe(
             run_id,
             queue_item.item_id,
@@ -1199,6 +1214,27 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             ),
         )
         return None
+
+    def _stale_planned_decode(self, run: CalibrationRun, device: torch.device) -> Optional[str]:
+        """Why the run's SD decode would not run in the dtype its case was sized for, or None.
+
+        A case is sized for the dtype its VAE decodes in when it is planned (`WorkingMemoryCalibrationPlannedDecode`).
+        The VAE decodes in what the plan's own rule gives now (`VaeDtypes.sd_decode_dtype`, which reads
+        `sd_vae_run_dtype`), and that moves with the memo (a VAE caught overflowing in float16 since, which a
+        calibration's own decode does too), with `sd_vae_half_precision`, and with the device. Queue items outlive a
+        restart, so a run planned before a switch to bfloat16 meets it here. A run that sent no `planned_decode` is not
+        checked, and neither is a case planned in fp32, which no setting or memo moves."""
+        planned = run.planned_decode
+        if planned is None or planned.dtype == "fp32":
+            return None
+        current = self._vae_dtypes_on(device).sd_decode_dtype(planned.vae_key)
+        if current == planned.dtype:
+            return None
+        return (
+            f"This calibration sized its decode for {planned.dtype}, and the VAE {planned.vae_key} decodes in "
+            f"{current} now (it overflowed in float16 since, or sd_vae_half_precision changed): its memory use "
+            "differs from what the case was planned for. Plan the calibration again."
+        )
 
     def _model_changed_since(self, run: CalibrationRun, queue_item: SessionQueueItem) -> Optional[str]:
         """Why the item would not measure the model its run was planned with, or None: the run's model is gone, or its

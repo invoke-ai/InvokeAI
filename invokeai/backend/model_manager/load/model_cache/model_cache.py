@@ -22,6 +22,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.counted_dtypes import LossyCastError
 from invokeai.backend.model_manager.load.model_cache.memory_manager import (
     GB,  # noqa: F401 - public import compatibility
     MB,
@@ -657,6 +658,7 @@ class ModelCache:
         self._cache_stack: List[str] = []
         # Locks on this cache's records, detached ones included (see `locks_held`); changed only with `_lock` held.
         self._locks_held = 0
+        self._lossy_drops_logged: set[str] = set()
 
         self.memory_manager = MemoryManager(
             self,
@@ -2191,13 +2193,26 @@ class ModelCache:
         fp16). The cache counts every weight in the dtype it was cached with, and the next operation's estimate prices
         its cast from the dtype the model holds before its lock, so a VAE left in fp32 holds more than the cache charges
         and gets nothing reserved for the next cast. A weight cast to a narrower dtype is restored from the RAM copy
-        (`counted_dtypes.cast_back_to_counted_dtype`), not cast back. Only the last release of a pin restores (see
-        `_unpin`): until then another holder may be running the model in its cast dtype.
-        The passes do not restore on purpose; only an offload with a RAM copy puts the RAM copy back for the weights it
-        moves, and with it their counted dtype, even while the model is held, as it always has.
-        """
+        (`counted_dtypes.cast_back_to_counted_dtype`), not cast back; a model without a RAM copy cannot be restored and
+        is dropped, to reload on its next use. Only the last release of a pin restores (see `_unpin`): until then
+        another holder may be running the model in its cast dtype. The passes do not restore on purpose; only an offload
+        with a RAM copy puts the RAM copy back for the weights it moves, and with it their counted dtype, even while the
+        model is held, as it always has."""
         try:
             cache_entry.cached_model.restore_counted_dtypes()
+        except LossyCastError:
+            # A holder ran the model in a narrower dtype and there is no RAM copy to undo its rounding: the cached
+            # weights are no longer what was loaded, so a later run would depend on this one. The next use reloads it.
+            # Once per model: without a RAM copy every narrowing run does this, which must not fill the log.
+            level = logging.INFO if cache_entry.key not in self._lossy_drops_logged else logging.DEBUG
+            self._lossy_drops_logged.add(cache_entry.key)
+            self._logger.log(
+                level,
+                f"Dropped '{cache_entry.key}' from the cache: it ran in a narrower dtype and has no RAM copy to "
+                "restore its weights from, so it reloads on its next use. `keep_ram_copy_of_weights: true` keeps "
+                "such a copy (ignored on an integrated Intel GPU, where VAE precision FP32 avoids the reloads).",
+            )
+            self._delete_cache_entry(cache_entry)
         except Exception as e:
             # As after a failed move: partly restored, the model no longer matches its counts, and dropping it contains
             # that. Not raised: an unlock runs in the `finally` of a finished run, whose result is not saved yet, and a

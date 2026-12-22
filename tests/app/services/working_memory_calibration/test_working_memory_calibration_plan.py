@@ -3,6 +3,7 @@
 import importlib
 import inspect
 import json
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,11 +53,12 @@ from invokeai.backend.util import devices, sd_vae_precision, vae_working_memory
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import dtype_name
 from invokeai.backend.working_memory import counters
+from invokeai.backend.working_memory import platform as platform_module
 from invokeai.backend.working_memory.fingerprint import DeviceClass
 from invokeai.backend.working_memory.platform import Platform
 from invokeai.backend.working_memory.probe import calibration_reservation
 from invokeai.backend.working_memory.spec import import_estimator_modules
-from tests.fixtures.working_memory_calibration import GPU, GPU_VAE_DTYPES, calibration_service
+from tests.fixtures.working_memory_calibration import GPU, GPU_VAE_DTYPES, calibration_service, sd_fp16
 
 GIB = 2**30
 MIB = 2**20
@@ -113,12 +115,18 @@ def _plan(
     )
 
 
+def _sd_dtypes(*, half: str = "fp16", flagged: Iterable[str] = (), fallback: str = "bf16") -> VaeDtypes:
+    """The GPU's VAE dtypes with an SD decode rule: `half` unless the VAE's key is `flagged`, then `fallback`."""
+    flagged = frozenset(flagged)
+    return replace(GPU_VAE_DTYPES, sd_decode_dtype=lambda key: fallback if key in flagged else half)
+
+
 def test_an_sdxl_decode_runs_the_servers_half_precision_in_the_nodes_fp16_case() -> None:
     """With `sd_vae_half_precision: bfloat16` the node's "fp16" VAE precision runs in bf16: the plan sizes and names
     that line, and still asks the node for its fp16 precision."""
     sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
 
-    plan = _plan(sdxl, vae_dtypes=replace(GPU_VAE_DTYPES, sd_half="bf16"))
+    plan = _plan(sdxl, vae_dtypes=_sd_dtypes(half="bf16"))
 
     assert {(case.line, case.settings["vaePrecision"]) for case in plan.cases} == {
         ("decode_bf16", "fp16"),
@@ -131,7 +139,7 @@ def test_a_device_without_bf16_plans_one_fp32_case_set_for_both_precisions() -> 
     are the same run, and their ids must not collide."""
     sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
 
-    plan = _plan(sdxl, vae_dtypes=replace(GPU_VAE_DTYPES, sd_half="fp32"))
+    plan = _plan(sdxl, vae_dtypes=_sd_dtypes(half="fp32"))
 
     assert {case.line for case in plan.cases} == {"decode_fp32"}
     assert len({case.id for case in plan.cases}) == len(plan.cases)
@@ -144,7 +152,7 @@ def test_the_plan_reads_the_sd_half_precision_the_nodes_run_in(monkeypatch) -> N
     monkeypatch.setattr(TorchDevice, "dtype_avoiding_float16", classmethod(lambda cls, dtype, device: dtype))
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device: torch.bfloat16))
 
-    assert _vae_dtypes(GPU).sd_half == "bf16"
+    assert _vae_dtypes(GPU).sd_decode_dtype("any-vae") == "bf16"
 
 
 def test_an_sdxl_model_runs_three_sizes_per_vae_precision() -> None:
@@ -198,7 +206,7 @@ def test_each_covered_base_plans_the_lines_its_decode_runs(base, precision, esti
     assert all(bool(case.settings) == (base == BaseModelType.StableDiffusion1) for case in plan.cases)
 
 
-FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
+FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16", sd_decode_dtype=sd_fp16)
 """`precision: float32`: the standalone FLUX VAE loaders keep it; a Z-Image pipeline's own VAE still loads in bf16."""
 
 
@@ -287,7 +295,7 @@ def test_a_pipeline_decodes_in_the_dtype_its_own_vae_loads_in(pipeline, line) ->
         _model("a-cpu-vae", vae_base, ModelType.VAE, cpu_only=True),
         _model("b-gpu-vae", vae_base, ModelType.VAE, cpu_only=False),
     ]
-    vaes = VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp16")
+    vaes = VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp16", sd_decode_dtype=sd_fp16)
 
     assert _lines_of(_plan(pipeline, standalone, vae_dtypes=vaes)) == {(line, ())}
 
@@ -326,7 +334,7 @@ def test_a_flux2_model_without_its_own_vae_decodes_with_its_component_source_vae
     """Generate gives a GGUF or checkpoint FLUX.2 model an installed FLUX.2 pipeline as its component source
     (`getAutoFlux2ComponentSourceModel`), and the FLUX.2 model loader node decodes with that pipeline's VAE. A standalone
     Qwen3 8B encoder is installed, as one that fits no pipeline needs."""
-    vaes = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16")
+    vaes = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16", sd_decode_dtype=sd_fp16)
 
     assert _lines_of(_plan(GGUF_KLEIN_9B, [*sources, QWEN3_8B], vae_dtypes=vaes)) == {(line, ())}
 
@@ -345,7 +353,7 @@ FLUX2_VAE = _model("flux2-vae", BaseModelType.Flux2, ModelType.VAE)
 GGUF_DEV = _model("dev-gguf", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Dev)
 SDNQ_DEV = _sdnq_pipeline("dev-sdnq", BaseModelType.Flux2, variant=Flux2VariantType.Dev)
 MISTRAL = _model("mistral", BaseModelType.Any, ModelType.MistralEncoder, variant=MistralVariantType.Mistral24B)
-FP16_VAES = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16")
+FP16_VAES = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16", sd_decode_dtype=sd_fp16)
 """A standalone FLUX.2 VAE decodes in fp16, apart from a pipeline's own bf16."""
 
 
@@ -1092,6 +1100,7 @@ def test_the_service_reads_a_standalone_flux_vaes_dtype_from_the_precision_setti
     """On a CUDA card `auto` is fp16, which the FLUX loaders turn into bf16 where the card has it."""
     monkeypatch.setattr(get_config(), "precision", precision)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (8, 9))
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: "NVIDIA GeForce RTX 4090")
     empty = torch.empty
     # The bf16 probe on a card that has it; no CUDA device is needed for the answer.
@@ -1281,3 +1290,127 @@ def test_a_z_image_default_source_whose_files_are_gone_sizes_no_case(tmp_path: P
     assert "Install a Qwen3 4B encoder" in (plan.reason or "")
     # With a standalone encoder, the standalone FLUX VAE the model falls back to stays fp32.
     assert _lines_of(get_plan([pipeline, flux_vae, qwen3])) == {("decode_fp32", ())}
+
+
+MIOPEN_WINDOWS = Platform("miopen", "expandable", "windows")
+CARD_16 = DeviceClass(vendor="amd", name="Test GPU 16GB", total_mib=16 * 1024, backend="hip", arch="gfx1200")
+
+
+@pytest.fixture
+def miopen_windows(monkeypatch: pytest.MonkeyPatch):
+    """Price the decodes on the shipped coefficients of MIOpen with expandable segments under Windows, where bf16
+    reserves about three times what fp16 does."""
+    monkeypatch.setattr(torch.version, "hip", "7.2.0")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    monkeypatch.setattr(platform_module, "_host_os", lambda: MIOPEN_WINDOWS.os)
+    with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
+        yield
+
+
+def _decode_plan(unsafe: frozenset[str]):
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
+    return _plan(
+        sdxl,
+        device_class=CARD_16,
+        vae_dtypes=_sd_dtypes(flagged=unsafe),
+        reservation=_shipped_untiled_decode,
+        capacity_bytes=12 * GIB,
+    )
+
+
+def test_a_vae_already_flagged_in_fp16_is_planned_in_the_fallback_at_the_sizes_it_decodes_untiled(
+    miopen_windows,
+) -> None:
+    """16 GiB, 12 GiB for the cache: an fp16 decode fits at 1856px, a bf16 one only to 1024px (the fallback of a VAE
+    that overflowed in fp16). Planned at fp16, the flagged VAE's 1856px case would reserve about three times its fp16
+    reservation, past the budget, and page."""
+    fine, flagged = _decode_plan(frozenset()), _decode_plan(frozenset({"sdxl"}))
+
+    assert [(case.line, case.width) for case in fine.cases if case.line != "decode_fp32"] == [
+        ("decode_fp16", 896),
+        ("decode_fp16", 1280),
+        ("decode_fp16", 1856),
+    ]
+    assert [(case.line, case.width) for case in flagged.cases if case.line != "decode_fp32"] == [
+        ("decode_bf16", 512),
+        ("decode_bf16", 704),
+        ("decode_bf16", 1024),
+    ]
+    assert {case.settings["vaePrecision"] for case in flagged.cases if case.line == "decode_bf16"} == {"fp16"}
+
+
+def test_only_the_flagged_vae_is_planned_in_the_fallback(miopen_windows) -> None:
+    """The memo is keyed by the VAE the graph decodes with: a main model's default VAE, else the main model."""
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL, default_settings=SimpleNamespace(vae="custom-vae"))
+    custom = _model("custom-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+
+    def lines(unsafe: set[str]) -> set[str]:
+        plan = _plan(sdxl, [custom], vae_dtypes=_sd_dtypes(flagged=unsafe))
+        return {case.line for case in plan.cases}
+
+    assert lines({"sdxl"}) == {"decode_fp16", "decode_fp32"}
+    assert lines({"custom-vae"}) == {"decode_bf16", "decode_fp32"}
+
+
+def test_an_sd_vae_target_is_planned_by_the_vae_its_cases_decode_with_not_by_itself(miopen_windows) -> None:
+    """SD cases pick no VAE: a standalone SD VAE is calibrated through a main model that decodes with its own. The
+    dtype follows that VAE, and each case records it."""
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
+    target = _model("target-vae", BaseModelType.StableDiffusionXL, ModelType.VAE)
+
+    def plan(unsafe: set[str]):
+        return _plan(target, [sdxl], vae_dtypes=_sd_dtypes(flagged=unsafe))
+
+    assert {case.line for case in plan({"target-vae"}).cases} == {"decode_fp16", "decode_fp32"}
+    flagged = plan({"sdxl"})
+    assert {case.line for case in flagged.cases} == {"decode_bf16", "decode_fp32"}
+    assert {(case.line, case.planned_decode.vae_key, case.planned_decode.dtype) for case in flagged.cases} == {
+        ("decode_bf16", "sdxl", "bf16"),
+        ("decode_fp32", "sdxl", "fp32"),
+    }
+
+
+def test_the_service_plans_a_flagged_sd_vae_in_the_fallback_through_its_own_dtype_reading(
+    tmp_path: Path, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service reads the float16-unsafe memo itself (no injected `vae_dtypes`): a VAE flagged since the last plan
+    is sized and labelled in the fallback, and the case records what it was sized for."""
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
+    model_manager = MagicMock()
+    model_manager.store.get_model.return_value = sdxl
+    model_manager.store.all_models.return_value = [sdxl]
+    mock_invoker.services.model_manager = model_manager
+    monkeypatch.setattr(sd_vae_precision, "_float16_unsafe", set())
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (8, 9))
+    # What the loaders' dtype rules read from a CUDA device, which this machine need not have.
+    monkeypatch.setattr(TorchDevice, "choose_torch_dtype", classmethod(lambda cls, device=None: torch.float16))
+    monkeypatch.setattr(
+        TorchDevice,
+        "dtype_avoiding_float16",
+        classmethod(lambda cls, dtype, device: torch.bfloat16 if dtype == torch.float16 else dtype),
+    )
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device=None: torch.bfloat16))
+    service = calibration_service(
+        tmp_path,
+        untiled_decode_reservation=lambda estimator, height, width, dtype, device: 1000 * height * width,
+        vae_dtypes=None,
+    )
+    service.start(mock_invoker)
+    try:
+        before = service.get_plan("sdxl")
+        sd_vae_precision._float16_unsafe.add("sdxl")
+        after = service.get_plan("sdxl")
+    finally:
+        service.stop(mock_invoker)
+
+    assert {case.line for case in before.cases} == {"decode_fp16", "decode_fp32"}
+    assert {case.line for case in after.cases} == {"decode_bf16", "decode_fp32"}
+    assert {case.planned_decode.dtype for case in after.cases if case.line == "decode_bf16"} == {"bf16"}
+
+
+def test_the_sd_decode_rule_of_the_vae_dtypes_is_required() -> None:
+    """No default: a caller that forgets it would silently plan every SD VAE in fp16."""
+    with pytest.raises(TypeError):
+        VaeDtypes(standalone_flux="bf16", z_image_pipeline="bf16")  # type: ignore[call-arg]

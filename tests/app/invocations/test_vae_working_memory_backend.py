@@ -6,29 +6,36 @@ machine runs the suite -- on the RX 9060 XT an fp16 SDXL decode costs a third of
 dtype their estimate priced whatever dtype the cached VAE holds -- so it is pinned here rather than left to the card.
 """
 
+import copy
+import gc
 import itertools
 import logging
 import sys
+import weakref
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
+from PIL import Image
 
+from invokeai.app.invocations.sd.create_denoise_mask import CreateDenoiseMaskInvocation
+from invokeai.app.invocations.sd.create_gradient_mask import CreateGradientMaskInvocation
 from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
 from invokeai.app.invocations.vae.latents_to_image import LatentsToImageInvocation
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
-from invokeai.backend.model_manager.taxonomy import ModelType
+from invokeai.backend.model_manager.taxonomy import ModelType, ModelVariantType
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
 from invokeai.backend.util import sd_vae_precision
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.sd_vae_precision import sd_vae_run_dtype
+from invokeai.backend.util.sd_vae_precision import Float16OverflowDuringCalibration, sd_vae_run_dtype
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
     VAE_COGVIEW4_SPEC,
@@ -44,6 +51,7 @@ from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_sd15_sdxl,
 )
 from invokeai.backend.working_memory import platform as platform_module
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.bounds import (
     bound_violation,
     evaluate_point,
@@ -241,13 +249,13 @@ def cached_vae():
     memory is recorded."""
     caches: list[ModelCache] = []
 
-    def load(vae: AutoencoderKL, estimates: list) -> LoadedModel:
+    def load(vae: AutoencoderKL, estimates: list, keep_ram_copy: bool = True) -> LoadedModel:
         logger = MagicMock()
         logger.getEffectiveLevel.return_value = logging.INFO
         cache = ModelCache(
             execution_device_working_mem_gb=1.0,
             enable_partial_loading=True,
-            keep_ram_copy_of_weights=True,
+            keep_ram_copy_of_weights=keep_ram_copy,
             execution_device="cpu",
             storage_device="cpu",
             logger=logger,
@@ -1697,12 +1705,18 @@ def test_the_rerun_starts_after_the_failed_attempt_is_unwound(cached_vae, fresh_
     assert states == [(None, None), (None, None)]
 
 
-def _decode(vae_info: LoadedModel, fp32: bool = False, latents: torch.Tensor | None = None) -> MagicMock:
-    """Run `l2i` on a loaded VAE and return the context, whose `images.save` got the image."""
+def _decode(
+    vae_info: LoadedModel | list[LoadedModel], fp32: bool = False, latents: torch.Tensor | None = None
+) -> MagicMock:
+    """Run `l2i` on a loaded VAE and return the context, whose `images.save` got the image. A list gives the VAE each
+    `context.models.load` returns, in turn."""
     context = MagicMock()
     context.tensors.load.return_value = torch.randn(1, 4, 8, 8) if latents is None else latents
     context.config.get.return_value.force_tiled_decode = False
-    context.models.load.return_value = vae_info
+    if isinstance(vae_info, list):
+        context.models.load.side_effect = list(vae_info)
+    else:
+        context.models.load.return_value = vae_info
     context.images.save.return_value = MagicMock(image_name="x.png", width=8, height=8)
     node = LatentsToImageInvocation.model_construct(
         latents=MagicMock(latents_name="x"), vae=MagicMock(seamless_axes=[]), tiled=False, tile_size=0, fp32=fp32
@@ -1777,3 +1791,159 @@ def test_non_finite_input_latents_neither_rerun_nor_blame_the_vae(
     assert not sd_vae_precision._float16_unsafe
     fresh_memo.warning.assert_not_called()
     assert "latents" in context.logger.warning.call_args.args[0]
+
+
+def test_an_fp16_overflow_inside_a_calibration_scope_is_not_rerun_but_remembered(cached_vae, fresh_memo) -> None:
+    """A calibration case is sized for the dtype it starts in, and the fallback can need far more memory: no rerun, no
+    measurement of one. The VAE is remembered, so the next plan sizes it in the fallback."""
+    vae, estimates = _overflowing_sd_vae(), []
+    encoded_in = _spy(vae, "encode")
+
+    with probe.calibration_scope(run_id="run", queue_item_id=1, node_id="i2l", node_type="i2l"):
+        with pytest.raises(Float16OverflowDuringCalibration, match="Plan the calibration again"):
+            _encode(_key(cached_vae(vae, estimates)))
+
+    assert encoded_in == [(torch.float16, False)]
+    assert [estimate.features["dtype"] for estimate in estimates] == ["fp16"]
+    assert sd_vae_precision._float16_unsafe == {"vae-key"}
+
+
+def test_the_rerun_loads_the_vae_afresh_when_its_first_attempt_dropped_it_from_the_cache(
+    cached_vae, fresh_memo
+) -> None:
+    """Without a RAM copy, the fp16 attempt on an fp32-cached VAE leaves rounded weights, and the cache drops the model
+    at its unlock. The rerun must not reuse that model: it reloads the VAE, and runs on the original weights."""
+    original = _overflowing_sd_vae().float()
+    reference = {name: weight.clone() for name, weight in original.state_dict().items()}
+    stale, estimates = copy.deepcopy(original), []
+    reloaded = copy.deepcopy(original)
+    seen_by_the_rerun: list[bool] = []
+    encode = reloaded.encode
+
+    def spy(*args, **kwargs):
+        seen_by_the_rerun.append(all(torch.equal(w, reference[n]) for n, w in reloaded.state_dict().items()))
+        return encode(*args, **kwargs)
+
+    reloaded.encode = spy
+    loads = iter([stale, reloaded])
+
+    latents = ImageToLatentsInvocation.vae_encode_from(
+        lambda: _key(cached_vae(next(loads), estimates, keep_ram_copy=False)), False, False, torch.rand(1, 3, 16, 16)
+    )
+
+    assert seen_by_the_rerun == [True]
+    assert torch.isfinite(latents).all()
+
+
+def test_the_first_attempts_model_is_released_before_the_rerun_loads_the_vae_again(fresh_memo) -> None:
+    """On a discrete GPU the dropped record's copy stays in VRAM, uncounted, while its model is referenced: the rerun's
+    load must find the first attempt's model gone."""
+
+    class Loaded:
+        config = SimpleNamespace(key="vae-key", name="VAE", type=ModelType.VAE)
+        compute_device = torch.device("cpu")
+
+    first_models: list[weakref.ref] = []
+    alive_at_load: list[bool] = []
+
+    def load() -> Loaded:
+        gc.collect()
+        alive_at_load.append(bool(first_models) and first_models[0]() is not None)
+        model = Loaded()
+        first_models.append(weakref.ref(model))
+        return model
+
+    def attempt(vae_info, run_dtype: torch.dtype) -> str:
+        if run_dtype == torch.float16:
+            raise sd_vae_precision.Float16Overflow
+        return "rerun"
+
+    result = sd_vae_precision.run_with_float16_fallback(load, "encode", False, attempt)  # type: ignore[arg-type]
+
+    assert result == "rerun"
+
+    assert len(alive_at_load) == 2 and alive_at_load[1] is False
+
+
+def test_l2i_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo, gpu_decode_policy) -> None:
+    first = _key(cached_vae(_overflowing_sd_vae(), []))
+    second = _key(cached_vae(_overflowing_sd_vae(), []))
+
+    context = _decode([first, second])
+
+    assert context.models.load.call_count == 2
+    context.images.save.assert_called_once()
+
+
+def test_i2l_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo) -> None:
+    first = _key(cached_vae(_overflowing_sd_vae(), []))
+    second = _key(cached_vae(_overflowing_sd_vae(), []))
+    context = MagicMock()
+    context.images.get_pil.return_value = Image.new("RGB", (16, 16))
+    context.config.get.return_value.force_tiled_decode = False
+    context.models.load.side_effect = [first, second]
+    context.tensors.save.return_value = "latents"
+    node = ImageToLatentsInvocation.model_construct(
+        image=MagicMock(image_name="x"),
+        vae=MagicMock(),
+        tiled=False,
+        tile_size=0,
+        fp32=False,
+        color_compensation="None",
+    )
+
+    node.invoke(context)
+
+    assert context.models.load.call_count == 2
+
+
+def _mask_context(first: LoadedModel, second: LoadedModel) -> MagicMock:
+    """A context for the mask nodes: white images, and the two loads of an SD VAE whose fp16 encode overflows."""
+    context = MagicMock()
+    noise = np.random.default_rng(0).integers(0, 255, (64, 64, 3), dtype=np.uint8)
+
+    def get_pil(name: str, mode: str | None = None) -> Image.Image:
+        # A white mask over an image with content: a flat image encodes to zeros, which cannot overflow.
+        image = Image.new("RGB", (64, 64), (255, 255, 255)) if name == "mask" else Image.fromarray(noise)
+        return image.convert(mode) if mode else image
+
+    context.images.get_pil.side_effect = get_pil
+    context.images.save.return_value = MagicMock(image_name="expanded.png")
+    context.models.load.side_effect = [first, second]
+    context.tensors.save.return_value = "tensor"
+    return context
+
+
+def test_create_denoise_mask_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo) -> None:
+    context = _mask_context(_key(cached_vae(_overflowing_sd_vae(), [])), _key(cached_vae(_overflowing_sd_vae(), [])))
+    node = CreateDenoiseMaskInvocation.model_construct(
+        vae=MagicMock(),
+        image=MagicMock(image_name="image"),
+        mask=MagicMock(image_name="mask"),
+        tiled=False,
+        fp32=False,
+    )
+
+    node.invoke(context)
+
+    assert context.models.load.call_count == 2
+
+
+def test_create_gradient_mask_loads_the_vae_again_for_the_rerun(cached_vae, fresh_memo) -> None:
+    context = _mask_context(_key(cached_vae(_overflowing_sd_vae(), [])), _key(cached_vae(_overflowing_sd_vae(), [])))
+    context.models.get_config.return_value = SimpleNamespace(type=ModelType.Main, variant=ModelVariantType.Inpaint)
+    node = CreateGradientMaskInvocation.model_construct(
+        mask=MagicMock(image_name="mask"),
+        edge_radius=0,
+        coherence_mode="Gaussian Blur",
+        minimum_denoise=0.0,
+        image=MagicMock(image_name="image"),
+        unet=MagicMock(),
+        vae=MagicMock(),
+        tiled=False,
+        fp32=False,
+    )
+
+    node.invoke(context)
+
+    assert context.models.load.call_count == 2

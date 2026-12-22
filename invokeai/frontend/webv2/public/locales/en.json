@@ -2004,7 +2004,7 @@
       "blockedRunning": "A calibration is queued or running.",
       "alreadyRunning": "A calibration is already running on this GPU.",
       "busyOnGpu": "A calibration of {{model}} is running on this GPU. Wait until it finishes, or stop it.",
-      "modelChanged": "The model changed after this calibration was planned. Calibrate again.",
+      "modelChanged": "The model, or how it runs, changed after this calibration was planned. Calibrate again.",
       "interleaved": "Another calibration ran on this GPU while this one was in progress. Calibrate again.",
       "blockedCompile": "Cannot build the calibration runs: {{problem}}",
       "queuing": "Queuing: {{done}}/{{total}}",

@@ -64,8 +64,7 @@ algo menos preciso y, en GPU NVIDIA, necesita la misma memoria de trabajo que fl
 las mediciones incluidas con InvokeAI muestran hasta unas tres veces la memoria de trabajo de float16 en las decodificaciones en Windows y unas
 1.5 veces en las codificaciones, y aproximadamente lo mismo en Linux. Las GPU AMD mantienen bfloat16 sea cual sea su generación; su velocidad y
 memoria en las más antiguas, como la serie RX 6000, no están medidas. La opción `fp32` de los nodos siempre ejecuta el VAE en
-float32. Con `keep_ram_copy_of_weights: false`, un VAE que se ejecutó por última vez en bfloat16 conserva pesos redondeados a bfloat16 hasta que se
-descarga, y cada ejecución posterior de ese VAE, incluida la de float16, parte de esos pesos redondeados.
+float32. Si la ejecución convierte los pesos de un VAE a un tipo que no puede contenerlos exactamente (float16 o bfloat16 desde float32, bfloat16 desde float16, float16 desde bfloat16 con `precision: bfloat16`), se restauran después desde la copia en RAM. Sin copia en RAM, InvokeAI saca el VAE de la caché y lo recarga desde el disco en su siguiente uso, tras cada ejecución de este tipo (más lento con checkpoints de un solo archivo), y cada ejecución parte de los pesos originales. Por defecto no hay copia solo en CUDA integrado, donde `keep_ram_copy_of_weights` está desactivado; en una GPU Intel integrada (XPU) está siempre desactivado, sea cual sea el ajuste. Las GPU discretas y la CPU conservan la copia y no recargan nada. `keep_ram_copy_of_weights: true` evita las recargas en CUDA integrado, y en una GPU Intel integrada solo lo hace la precisión de VAE FP32.
 
 Medido en una RTX 4090 con VAE de SDXL en imágenes de 1440×2560:
 
@@ -78,8 +77,7 @@ Una decodificación en bfloat16 difirió de la de float32 en 54.8 dB de PSNR (un
 midió 49 dB a 1024×1024. Un VAE probado se desbordó en float16 en las cuatro imágenes, en la codificación y en la decodificación,
 y se ejecutó sin problemas en bfloat16.
 
-En un dispositivo sin hardware bfloat16 (las GPU NVIDIA anteriores a Ampere (serie RTX 30, A100)), `bfloat16` se ejecuta como float32, y
-en la CPU el VAE se ejecuta en float32.
+En un dispositivo sin hardware bfloat16 (las GPU NVIDIA anteriores a Ampere (serie RTX 30, A100)), `bfloat16` se ejecuta como float32. En la CPU un decode siempre se ejecuta en float32, y un encode en float32 con `bfloat16` (y tras un desbordamiento) y si no en float16.
 
 ### Un flujo de trabajo completo
 
@@ -115,6 +113,8 @@ directamente al respaldo, así que solo la primera paga el intento fallido, que 
 Establecer `sd_vae_half_precision: bfloat16` omite ese intento para todos los VAE. El respaldo se aplica a los mismos cuatro nodos;
 no vigila las ejecuciones en bfloat16 ni en float32. Si los latentes que recibe la decodificación ya no son finitos (un NaN de la
 eliminación de ruido), no se culpa al VAE: no se vuelve a ejecutar ni se recuerda nada, y el registro indica que los latentes no son finitos.
+
+Dentro de una calibración de memoria de trabajo no hay reejecución: sus casos están dimensionados para el tipo con el que empiezan, y bfloat16 puede reservar unas tres veces más que float16 en AMD bajo Windows. El nodo falla con un mensaje que pide planificar de nuevo, el VAE queda recordado y el siguiente plan lo dimensiona en el fallback. Un caso planificado guarda el tipo para el que se dimensionó su decode y el VAE con el que decodifica, y el cliente devuelve ambos con la ejecución. Un elemento cuyo VAE decodificaría ahora en otro tipo (marcado desde entonces, o `sd_vae_half_precision` cambiado, también tras un reinicio) falla en la admisión, como con un modelo cambiado, y la calibración se planifica de nuevo.
 
 Cuando el respaldo es float32, la nueva ejecución necesita más memoria de la que reservó el intento en float16. La nueva ejecución calcula y
 reserva de nuevo su memoria para float32, en lugar de ejecutarse en la reserva de float16.

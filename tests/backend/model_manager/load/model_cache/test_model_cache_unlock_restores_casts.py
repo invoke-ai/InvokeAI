@@ -17,14 +17,14 @@ import accelerate
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_cache import counted_dtypes, memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
 )
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
-from invokeai.backend.model_manager.load.model_cache.counted_dtypes import cast_back_to_counted_dtype
+from invokeai.backend.model_manager.load.model_cache.counted_dtypes import LossyCastError, cast_back_to_counted_dtype
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
@@ -65,7 +65,7 @@ casts = pytest.mark.parametrize(
 
 def _needs_ram_copy(cast, keep_ram_copy: bool) -> None:
     if cast is _narrow and not keep_ram_copy:
-        pytest.skip("a narrowing cast is undone from the RAM copy; without one the cast back keeps its rounding")
+        pytest.skip("a narrowing cast is undone from the RAM copy; without one the model is dropped (tested apart)")
 
 
 @pytest.fixture
@@ -76,6 +76,7 @@ def make_cache():
         keep_ram_copy: bool,
         enable_partial_loading: bool = True,
         shared_cpu_weights: SharedCpuWeightsStore | None = None,
+        execution_device: str = "cpu",
     ) -> ModelCache:
         logger = MagicMock()
         logger.getEffectiveLevel.return_value = logging.INFO
@@ -83,7 +84,7 @@ def make_cache():
             execution_device_working_mem_gb=1.0,
             enable_partial_loading=enable_partial_loading,
             keep_ram_copy_of_weights=keep_ram_copy,
-            execution_device="cpu",
+            execution_device=execution_device,
             storage_device="cpu",
             logger=logger,
             shared_cpu_weights=shared_cpu_weights,
@@ -301,7 +302,7 @@ def test_every_weight_returns_to_its_own_counted_dtype_buffers_included(make_cac
             calc_tensor_size(model.linear.weight) + calc_tensor_size(model.linear.bias)
         )
     cache.lock_in_ram(record)
-    model.to(dtype=torch.bfloat16)
+    model.to(dtype=torch.float32)
 
     cache.unlock(record)
 
@@ -444,13 +445,156 @@ def test_a_weight_cast_to_a_narrower_dtype_is_restored_from_the_ram_copy_not_cas
     assert not torch.equal(cast_to_bf16.to(torch.float16), ram_copy)
 
 
-def test_a_weight_cast_to_float32_is_cast_back_exactly_and_a_model_without_a_ram_copy_gets_the_cast() -> None:
+def test_a_weight_cast_to_float32_is_cast_back_exactly_and_a_narrowing_without_a_ram_copy_is_refused() -> None:
     cached = torch.randn(4096).to(torch.float16)
 
-    assert torch.equal(cast_back_to_counted_dtype(cached.to(torch.float32), torch.float16, cached.clone()), cached)
-    assert torch.equal(
-        cast_back_to_counted_dtype(cached.to(torch.bfloat16), torch.float16, None), cached.bfloat16().half()
-    )
+    assert torch.equal(cast_back_to_counted_dtype(cached.to(torch.float32), torch.float16, None), cached)
+    with pytest.raises(LossyCastError):
+        cast_back_to_counted_dtype(cached.to(torch.bfloat16), torch.float16, None)
+    with pytest.raises(LossyCastError):
+        cast_back_to_counted_dtype(cached.to(torch.float32).to(torch.float16), torch.float32, None)
+
+
+FLOAT8 = [dtype for dtype in (getattr(torch, "float8_e4m3fn", None), getattr(torch, "float8_e5m2", None)) if dtype]
+
+
+@pytest.mark.parametrize("current", [torch.float16, torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("counted", FLOAT8, ids=str)
+@pytest.mark.parametrize("ram_copy", [True, False], ids=["ram-copy", "no-ram-copy"])
+def test_a_float8_weight_cast_wider_is_cast_back_exactly_with_or_without_a_ram_copy(counted, current, ram_copy) -> None:
+    """`torch.promote_types` has no rule for float8; widening one is lossless, so nothing is dropped for it."""
+    cached = torch.randn(4096).to(counted)
+
+    restored = cast_back_to_counted_dtype(cached.to(current), counted, cached.clone() if ram_copy else None)
+
+    assert restored.dtype == counted and torch.equal(restored.float(), cached.float())
+
+
+@pytest.mark.skipif(len(FLOAT8) < 2, reason="needs two float8 formats")
+def test_a_float8_weight_cast_to_another_float8_is_restored_from_the_ram_copy_or_refused() -> None:
+    cached = torch.randn(4096).to(FLOAT8[0])
+    narrowed = cached.to(FLOAT8[1])
+
+    assert torch.equal(cast_back_to_counted_dtype(narrowed, FLOAT8[0], cached.clone()).float(), cached.float())
+    with pytest.raises(LossyCastError):
+        cast_back_to_counted_dtype(narrowed, FLOAT8[0], None)
+
+
+@pytest.mark.skipif(not FLOAT8, reason="no float8 dtype")
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["ram-copy", "no-ram-copy"])
+def test_a_float8_model_run_in_bf16_stays_cached_and_returns_to_float8(make_cache, keep_ram_copy: bool) -> None:
+    cache = make_cache(keep_ram_copy, enable_partial_loading=False)
+    model = TiedWeightsModule().to(FLOAT8[0])
+    record = _put(cache, model, partial_loading=False)
+    cache.lock_in_ram(record)
+    model.to(dtype=torch.bfloat16)
+
+    cache.unlock(record)
+
+    assert cache.get("vae") is record
+    assert {t.dtype for t in model.state_dict().values()} == {FLOAT8[0]}
+
+
+@pytest.mark.parametrize("partial_loading", [True, False], ids=["partial", "full"])
+@pytest.mark.parametrize(
+    "cast", [_narrow, lambda m: m.to(torch.float32).to(torch.float16)], ids=["narrow", "fp32-cached"]
+)
+def test_a_model_run_in_a_narrower_dtype_without_a_ram_copy_is_dropped_to_reload(make_cache, partial_loading, cast):
+    """Casting the rounded weights back would hand a later run values it was never loaded with, so the model leaves the
+    cache and its next use reloads it from the source."""
+    cache = make_cache(keep_ram_copy=False, enable_partial_loading=partial_loading)
+    fp32_cached = cast is not _narrow
+    model = TiedWeightsModule().to(torch.float32 if fp32_cached else torch.float16)
+    record = _put(cache, model, partial_loading)
+    cache.lock_in_ram(record)
+    cast(model)
+
+    cache.unlock(record)
+
+    with pytest.raises(IndexError):
+        cache.get("vae")
+
+
+@pytest.mark.parametrize("partial_loading", [True, False], ids=["partial", "full"])
+def test_a_widening_cast_without_a_ram_copy_keeps_the_model_cached(make_cache, partial_loading):
+    cache = make_cache(keep_ram_copy=False, enable_partial_loading=partial_loading)
+    model = TiedWeightsModule().to(torch.float16)
+    record = _put(cache, model, partial_loading)
+    cache.lock_in_ram(record)
+    _upcast(model)
+
+    cache.unlock(record)
+
+    assert cache.get("vae") is record
+    assert {t.dtype for t in model.state_dict().values()} == {torch.float16}
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["ram-copy", "no-ram-copy"])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available.")),
+    ],
+)
+def test_an_fp32_run_gives_the_same_result_before_and_after_a_bf16_run_and_an_offload(
+    make_cache, device: str, keep_ram_copy: bool
+):
+    """A bf16 run and an fp32 run again: the fp32 result must not depend on the bf16 run, neither right after it (the
+    unlock's restore alone: with a RAM copy the weights come back from it, without one the rounded model is dropped and
+    the next use reloads it from the source) nor after an offload, which on its own would reload the weights from the
+    RAM copy and hide a broken restore. The offload moves the weights off the GPU only on CUDA: on the CPU there is
+    nothing to offload."""
+    source = TiedWeightsModule().to(torch.float16)
+    tokens = torch.arange(16).reshape(1, 16).to(device)
+    cache = make_cache(keep_ram_copy, enable_partial_loading=False, execution_device=device)
+
+    def run(dtype: torch.dtype, offload: bool = False) -> torch.Tensor:
+        try:
+            record = cache.get("vae")
+        except IndexError:  # the source is read again, as a loader would
+            fresh = TiedWeightsModule().to(torch.float16)
+            fresh.load_state_dict(source.state_dict())
+            cache.put("vae", fresh, execution_device=torch.device(device))
+            record = cache.get("vae")
+        if device == "cuda":
+            record.cached_model.full_load_to_vram()
+        cache.lock_in_ram(record)
+        model = record.cached_model.model
+        model.to(dtype=dtype)
+        with torch.no_grad():
+            out = model(tokens).float().cpu().clone()
+        cache.unlock(record)
+        if offload and keep_ram_copy and device == "cuda":
+            record.cached_model.full_unload_from_vram()
+        return out
+
+    before = run(torch.float32)
+    run(torch.bfloat16)
+    assert ("vae" in cache._cached_models) == keep_ram_copy
+    restored = run(torch.float32)
+    run(torch.bfloat16, offload=True)
+    offloaded = run(torch.float32)
+
+    assert torch.equal(before, restored)
+    assert torch.equal(before, offloaded)
+
+
+def test_the_restore_goes_through_the_bounded_transfer_helper(make_cache) -> None:
+    """The last unlock copies an off-CPU weight back from its RAM copy through `copy_weight_to_device`, which stages a
+    mapped source on integrated CUDA. The meta device stands in for the compute device."""
+    cache = make_cache(keep_ram_copy=True)
+    model = TiedWeightsModule().to(torch.float16)
+    record = _put(cache, model, partial_loading=True)
+    record.cached_model.partial_load_to_vram(record.cached_model.total_bytes())
+    cache.lock_in_ram(record)
+    _narrow(model)
+
+    with patch.object(counted_dtypes, "copy_weight_to_device", wraps=counted_dtypes.copy_weight_to_device) as helper:
+        cache.unlock(record)
+
+    assert helper.call_count > 0
+    assert all(call.args[1].type == "meta" and call.kwargs["placement"] is True for call in helper.call_args_list)
 
 
 def test_the_last_unlock_restores_before_it_ends_the_streaming_lock_and_marks_the_weights_idle(make_cache) -> None:
@@ -476,3 +620,19 @@ def test_the_last_unlock_restores_before_it_ends_the_streaming_lock_and_marks_th
     cache.unlock(record)
 
     assert order == ["restore_counted_dtypes", "end_streaming_lock", "mark_streamed_weights_idle"]
+
+
+def test_a_model_dropped_for_a_narrowing_run_is_logged_at_info_once(make_cache) -> None:
+    """Without a RAM copy every narrowing run drops its model: the log says so once per model, then at debug."""
+    cache = make_cache(keep_ram_copy=False, enable_partial_loading=False)
+    cache._logger = MagicMock()
+    cache._logger.getEffectiveLevel.return_value = logging.INFO
+    for _ in range(3):
+        record = _put(cache, TiedWeightsModule().to(torch.float16), partial_loading=False)
+        cache.lock_in_ram(record)
+        _narrow(record.cached_model.model)
+        cache.unlock(record)
+
+    levels = [call.args[0] for call in cache._logger.log.call_args_list if "Dropped 'vae'" in call.args[1]]
+
+    assert levels == [logging.INFO, logging.DEBUG, logging.DEBUG]

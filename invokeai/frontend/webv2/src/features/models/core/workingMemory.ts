@@ -18,6 +18,8 @@ export type WorkingMemoryLineState = WorkingMemoryLine['state'];
 export type WorkingMemoryLineContributor = Schemas['WorkingMemoryCalibrationLineContributor'];
 /** As the compiled-over record has it; the server compares it with the model's record (`graph_models`). */
 export type CalibrationCompiledModel = Schemas['CalibrationCompiledModel'];
+/** The dtype an SD1/SDXL decode case was sized for and the VAE it decodes with; the server checks it per step. */
+export type WorkingMemoryPlannedDecode = Schemas['WorkingMemoryCalibrationPlannedDecode'];
 
 /** The server reserves this origin prefix for calibration queue items; the run id follows it. */
 export const CALIBRATION_ORIGIN_PREFIX = 'invokeai:wm-calibration:';

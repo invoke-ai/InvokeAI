@@ -63,8 +63,7 @@ non-finite values होती हैं और इमेज काली आत
 InvokeAI के साथ आए measurements में Windows पर decodes के लिए float16 की working memory का लगभग तीन गुना और encodes के लिए लगभग
 1.5 गुना तक दिखता है, और Linux पर लगभग उतना ही। AMD GPUs अपनी generation की परवाह किए बिना bfloat16 रखते हैं; RX 6000 series जैसे पुराने GPUs पर
 इसकी speed और memory मापी नहीं गई है। Nodes का `fp32` option VAE को हमेशा
-float32 में चलाता है। `keep_ram_copy_of_weights: false` के साथ, जो VAE आख़िरी बार bfloat16 में चला हो वह offload होने तक bfloat16-rounded weights रखता है,
-और उस VAE का हर बाद का run, float16 समेत, उन्हीं rounded weights से शुरू होता है।
+float32 में चलाता है। अगर run VAE के weights को ऐसे dtype में बदलता है जो उन्हें ठीक-ठीक नहीं रख सकता (float32 से float16 या bfloat16, float16 से bfloat16, `precision: bfloat16` में bfloat16 से float16), तो बाद में वे RAM copy से वापस रखे जाते हैं। RAM copy के बिना InvokeAI VAE को cache से हटा देता है और अगले उपयोग पर disk से दोबारा load करता है, ऐसे हर run के बाद (single-file checkpoints पर धीमा), और हर run मूल weights से शुरू होता है। Default रूप से copy सिर्फ़ integrated CUDA पर नहीं होती, जहाँ `keep_ram_copy_of_weights` बंद है; integrated Intel GPU (XPU) पर यह हमेशा बंद रहता है, चाहे सेटिंग कुछ भी हो। Discrete GPUs और CPU copy रखते हैं और कुछ दोबारा load नहीं होता। `keep_ram_copy_of_weights: true` integrated CUDA पर दोबारा load होने से बचाता है, और integrated Intel GPU पर सिर्फ़ VAE precision FP32।
 
 1440×2560 इमेज पर SDXL VAEs के साथ RTX 4090 पर मापा गया:
 
@@ -77,8 +76,7 @@ bfloat16 decode float32 वाले से 54.8 dB PSNR पर अलग था
 1024×1024 पर 49 dB मापा। परखा गया एक VAE चारों इमेज पर float16 में overflow हुआ, encode में भी और decode में भी,
 और bfloat16 में बिना समस्या के चला।
 
-जिस device में bfloat16 hardware नहीं है (Ampere से पहले के NVIDIA GPUs (RTX 30 series, A100)), वहाँ `bfloat16` float32 की तरह चलता है, और
-CPU पर VAE float32 में चलता है।
+जिस device में bfloat16 hardware नहीं है (Ampere से पहले के NVIDIA GPUs (RTX 30 series, A100)), वहाँ `bfloat16` float32 की तरह चलता है। CPU पर decode हमेशा float32 में चलता है, और encode `sd_vae_half_precision: bfloat16` होने पर (और overflow के बाद) float32 में, वरना float16 में।
 
 ### पूरा workflow
 
@@ -114,6 +112,8 @@ bfloat16 hardware रहित device पर float32), और InvokeAI के re
 `sd_vae_half_precision: bfloat16` सेट करने से हर VAE के लिए वह प्रयास छूट जाता है। Fallback उन्हीं चार nodes पर लागू होता है;
 यह bfloat16 या float32 runs को नहीं देखता। अगर decode को मिले latents पहले से ही finite नहीं हैं (denoise से आया NaN),
 तो VAE को दोष नहीं दिया जाता: कुछ दोबारा नहीं चलाया या याद नहीं रखा जाता, और log बताता है कि latents finite नहीं हैं।
+
+working-memory calibration के भीतर कोई दोबारा चलाना नहीं होता: उसके cases उसी dtype के लिए sized हैं जिसमें वे शुरू होते हैं, और AMD पर Windows के तहत bfloat16 float16 से लगभग तीन गुना reserve कर सकता है। Node एक संदेश के साथ विफल होता है जो दोबारा plan करने को कहता है, VAE याद रखा जाता है, और अगला plan उसे fallback में size करता है। योजना बना case वह dtype दर्ज करता है जिसके लिए उसका decode sized था और वह VAE जिससे वह decode करता है, और client दोनों run के साथ वापस भेजता है। जिस item का VAE अब किसी और dtype में decode करेगा (तब से चिह्नित, या `sd_vae_half_precision` बदला, restart के पार भी), वह admission पर विफल होता है, बदले हुए model की तरह, और calibration फिर से plan होती है।
 
 जब fallback float32 होता है, तो दोबारा चलाने के लिए float16 प्रयास के reserve किए गए से ज़्यादा memory चाहिए। दोबारा चलाना
 अपनी memory का float32 के लिए फिर से हिसाब लगाकर reserve करता है, float16 वाले reservation में चलाने के बजाय।

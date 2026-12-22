@@ -18,6 +18,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     WorkingMemoryCalibrationCase,
     WorkingMemoryCalibrationDeviceClassRef,
     WorkingMemoryCalibrationPlan,
+    WorkingMemoryCalibrationPlannedDecode,
     WorkingMemoryCalibrationRepetitions,
     WorkingMemoryCalibrationSharedModel,
 )
@@ -67,9 +68,11 @@ class VaeDtypes:
     (`TorchDevice.dtype_avoiding_float16`). A configured fp32 stays fp32."""
     z_image_pipeline: str
     """The VAE of a Z-Image Diffusers or SDNQ pipeline: `TorchDevice.choose_bfloat16_safe_dtype`."""
-    sd_half: str = "fp16"
-    """The half precision the SD1/SDXL VAE nodes run in when not asked for fp32: the server's `sd_vae_half_precision`
-    (`sd_vae_precision.sd_vae_run_dtype`). The node's "fp16" case runs in it, so the plan names and sizes it so."""
+    sd_decode_dtype: Callable[[str], str]
+    """The dtype an SD1/SDXL decode of the VAE with this model-config key runs in when its node is not asked for fp32,
+    named as the lines are: `sd_vae_precision.sd_vae_run_dtype`, the rule the node, its estimate and the service's
+    admission use (the server's `sd_vae_half_precision`, the float16-unsafe memo, the device). The node's "fp16" case
+    runs in it, so the plan names and sizes it so."""
 
 
 FLUX_PIPELINE_VAE_DTYPE: Final = "bf16"
@@ -411,17 +414,32 @@ def own_vae_dtype(pipeline: ModelConfig, vae: VaeDtypes) -> str:
     return vae.z_image_pipeline if pipeline.base == BaseModelType.ZImage else FLUX_PIPELINE_VAE_DTYPE
 
 
-def decode_dtypes(model: ModelConfig, precision: str, vae: VaeDtypes, models: Sequence[ModelConfig]) -> tuple[str, ...]:
+def decoding_vae_key(model: ModelConfig, models: Sequence[ModelConfig]) -> str:
+    """The key of the VAE an SD1/SDXL decode of `model` loads, which the float16-unsafe memo is keyed by: a main model's
+    default VAE (`default_vae`) or its own, and a standalone VAE itself. SD cases pick no VAE (`VAE_SLOT_BASES`), so a
+    case of an SD VAE target decodes with its main model's VAE, not the target: the plan asks about that main model."""
+    return model.key if _is_vae(model) else (default_vae(model, models) or model).key
+
+
+def decode_dtypes(
+    model: ModelConfig,
+    precision: str,
+    vae: VaeDtypes,
+    models: Sequence[ModelConfig],
+    vae_key: Optional[str] = None,
+) -> tuple[str, ...]:
     """The dtypes the decode of `model` (a main model or a VAE of a covered base, among the installed `models`) runs
     in: fixed per base, the `precision` setting for SD3, else the dtype the VAE that decodes loads in, a standalone one
     or a pipeline's own (`vae_source`)."""
     lines = DECODE_LINES[model.base]
     if lines.dtypes:
-        # Without bf16 the half precision is fp32 too: one case, not two with one id.
+        # The node's fp16 case runs in the half precision of the VAE that decodes, which a flagged VAE takes from the
+        # fallback. Without bf16 the half precision is fp32 too: one case, not two with one id.
+        half = "fp16"
+        if lines.precision_setting:
+            half = vae.sd_decode_dtype(vae_key if vae_key is not None else decoding_vae_key(model, models))
         return tuple(
-            dict.fromkeys(
-                vae.sd_half if lines.precision_setting and dtype == "fp16" else dtype for dtype in lines.dtypes
-            )
+            dict.fromkeys(half if lines.precision_setting and dtype == "fp16" else dtype for dtype in lines.dtypes)
         )
     if model.base == BaseModelType.StableDiffusion3:
         return (sd3_dtype(precision),)
@@ -784,7 +802,10 @@ def build_plan(
     cases: list[WorkingMemoryCalibrationCase] = []
     # A standalone VAE target decodes as itself; a main model with a pipeline's own VAE, or what fills its slot.
     decoding = target if _is_vae(target) else main
-    for dtype in decode_dtypes(decoding, precision, vae_dtypes, models):
+    # The dtype each case runs in follows the VAE its graph decodes with: the main model's default VAE, else its own
+    # (SD cases pick none).
+    vae_key = decoding_vae_key(main, models)
+    for dtype in decode_dtypes(decoding, precision, vae_dtypes, models, vae_key):
         sides = case_sides(partial(_square, reservation, lines.estimator, dtype), budget, working_memory_floor_bytes)
         for side in sides:
             cases.append(
@@ -801,6 +822,11 @@ def build_plan(
                     settings={"vaePrecision": "fp32" if dtype == "fp32" else "fp16"} if lines.precision_setting else {},
                     estimator=lines.estimator,
                     line=f"decode_{dtype}",
+                    planned_decode=(
+                        WorkingMemoryCalibrationPlannedDecode(vae_key=vae_key, dtype=dtype)
+                        if lines.precision_setting
+                        else None
+                    ),
                 )
             )
     if not cases:

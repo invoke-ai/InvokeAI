@@ -28,6 +28,7 @@ const planCase = (id: string, modelKey = 'sdxl'): WorkingMemoryCase => ({
   mode: 'txt2img',
   model_key: modelKey,
   negative_prompt: '',
+  planned_decode: { dtype: 'fp32', vae_key: modelKey },
   positive_prompt: 'a lake',
   seed: 1,
   settings: { vaePrecision: 'fp32' },

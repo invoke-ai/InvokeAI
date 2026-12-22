@@ -62582,6 +62582,8 @@ export type components = {
              * @description The estimator line the case measures, `<operation>_<dtype>`
              */
             line: string;
+            /** @description Where the decode node casts the VAE (SD1/SDXL): the dtype this case was sized for and the VAE it decodes with. Send it with the case's run as `planned_decode` */
+            planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationDeviceClass */
         WorkingMemoryCalibrationDeviceClass: {
@@ -62893,6 +62895,25 @@ export type components = {
              */
             not_covered: string[];
         };
+        /**
+         * WorkingMemoryCalibrationPlannedDecode
+         * @description The dtype a planned SD1/SDXL decode case runs its VAE in, and the VAE it decodes with. The client sends it back
+         *     with the case's run: the server refuses the run once the VAE would run in another dtype, because the case was sized
+         *     for this one (`sd_vae_precision.sd_vae_run_dtype`).
+         */
+        WorkingMemoryCalibrationPlannedDecode: {
+            /**
+             * Vae Key
+             * @description The model-config key of the VAE the case's graph decodes with
+             */
+            vae_key: string;
+            /**
+             * Dtype
+             * @description The dtype the plan sized the decode for
+             * @enum {string}
+             */
+            dtype: "fp16" | "bf16" | "fp32";
+        };
         /** WorkingMemoryCalibrationPointCount */
         WorkingMemoryCalibrationPointCount: {
             /** Estimator */
@@ -62952,6 +62973,8 @@ export type components = {
              * @description How many runs the attempt (attempt_id) queues, 1-256. Sent together with attempt_id, never alone (422), and the same by every run of the attempt: a run that sends another number than the attempt's runs already stored is refused with 409. The attempt's windows feed estimates only once it queued that many runs, those a reset removed since included, and all of them have finished with no item canceled.
              */
             attempt_steps?: number | null;
+            /** @description The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again) */
+            planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationResetResult */
         WorkingMemoryCalibrationResetResult: {
