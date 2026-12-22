@@ -6,7 +6,6 @@ import {
   formatFps,
   MAX_RENDER_CLIPS,
   MAX_RENDER_TICKS,
-  MAX_STACKED_RENDER_CLIPS,
   renderSummary,
 } from '@features/sequence/core/render';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
@@ -75,9 +74,9 @@ const RenderForm = ({ onClose }: { onClose: () => void }) => {
   const rangeOptions = useMemo(
     () => [
       { label: t('widgets.timeline.render.whole'), value: 'whole' },
-      { disabled: !inOut, label: t('widgets.timeline.render.inOut'), value: 'inOut' },
+      { label: t('widgets.timeline.render.inOut'), value: 'inOut' },
     ],
-    [inOut, t]
+    [t]
   );
   const modeOptions = useMemo(
     () => [
@@ -142,14 +141,17 @@ const RenderForm = ({ onClose }: { onClose: () => void }) => {
     <>
       <Dialog.Body>
         <Stack gap="3">
-          <Field label={t('widgets.timeline.render.range')}>
-            <SegmentedControl
-              ariaLabel={t('widgets.timeline.render.range')}
-              options={rangeOptions}
-              value={useInOut && inOut ? 'inOut' : 'whole'}
-              onChange={selectRange}
-            />
-          </Field>
+          {/* Nothing sets in/out yet; the range choice appears once a sequence has them. */}
+          {inOut ? (
+            <Field label={t('widgets.timeline.render.range')}>
+              <SegmentedControl
+                ariaLabel={t('widgets.timeline.render.range')}
+                options={rangeOptions}
+                value={useInOut ? 'inOut' : 'whole'}
+                onChange={selectRange}
+              />
+            </Field>
+          ) : null}
           <Field label={t('widgets.timeline.render.quality')}>
             <SegmentedControl
               ariaLabel={t('widgets.timeline.render.quality')}
@@ -195,7 +197,7 @@ const RenderForm = ({ onClose }: { onClose: () => void }) => {
           unavailableReason={
             summary?.blocker
               ? t(`widgets.timeline.render.blockers.${summary.blocker}`, {
-                  clips: summary.blocker === 'tooManyStacked' ? MAX_STACKED_RENDER_CLIPS : MAX_RENDER_CLIPS,
+                  clips: MAX_RENDER_CLIPS,
                   hours: MAX_RENDER_TICKS / TICKS_PER_SECOND / 3600,
                 })
               : undefined

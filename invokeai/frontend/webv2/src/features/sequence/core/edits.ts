@@ -202,9 +202,14 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
     }
     // An extension's take continues its clip from where the clip ended when it was made.
     const extended = region.kind === 'extend' ? nextClips.get(region.attach?.clipId ?? '') : undefined;
+    const clipOutBefore = region.kind === 'extend' ? prevClips.get(region.attach?.clipId ?? '')?.source.out : undefined;
+    // True when the take no longer continues the clip's out, false when this edit brings the out back to it.
     const stale = (segment: Region['segments'][number]) => {
       const sourceOut = segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.sourceOut;
-      return extended !== undefined && sourceOut !== undefined && sourceOut !== extended.source.out;
+      if (extended === undefined || sourceOut === undefined) {
+        return undefined;
+      }
+      return sourceOut !== extended.source.out ? true : clipOutBefore !== sourceOut ? false : undefined;
     };
     return {
       ...region,
@@ -213,9 +218,10 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
           ? { ...keyframe, sourceChanged: true }
           : keyframe
       ),
-      segments: region.segments.map((segment) =>
-        stale(segment) && !segment.outOfDate ? { ...segment, outOfDate: true } : segment
-      ),
+      segments: region.segments.map((segment) => {
+        const outOfDate = stale(segment);
+        return outOfDate !== undefined && outOfDate !== segment.outOfDate ? { ...segment, outOfDate } : segment;
+      }),
     };
   });
 
@@ -472,8 +478,9 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
 };
 
 /**
- * Removes a clip and, unless `alone`, its linked partner, with their transitions and those transitions' bridge regions. The format and
- * in/out reset once no video clip or region remains, so the next picture may set another.
+ * Removes a clip and, unless `alone`, its linked partner, with their transitions and those transitions' bridge regions,
+ * with the sound the bridges' takes added. The format and in/out reset once no video clip or region remains, so the
+ * next picture may set another.
  */
 export const removeClip = (doc: SequenceDocument, clipId: string, alone = false): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
@@ -482,12 +489,13 @@ export const removeClip = (doc: SequenceDocument, clipId: string, alone = false)
   }
   const partnerId = partnerOf(doc, clip)?.id;
   const removed = new Set([clipId, alone ? undefined : partnerId]);
-  const clips = doc.clips
-    .filter((other) => !removed.has(other.id))
-    .map((other) => (other.id === partnerId ? { ...other, linkId: null } : other));
   const kept = (transition: Transition) => !removed.has(transition.fromClipId) && !removed.has(transition.toClipId);
   const transitions = doc.transitions.filter(kept);
   const droppedRegionIds = new Set(doc.transitions.filter((transition) => !kept(transition)).map((t) => t.regionId));
+  // A dropped bridge's take sound goes with it, as on setTransitionType.
+  const sounds = new Set(
+    doc.regions.filter((region) => droppedRegionIds.has(region.id)).flatMap((region) => bridgeSounds(doc, region))
+  );
   // A keyframe keeps its copied image but no longer follows a clip that is gone; it stays flagged until dismissed.
   const regions = doc.regions
     .filter((region) => !droppedRegionIds.has(region.id))
@@ -497,6 +505,9 @@ export const removeClip = (doc: SequenceDocument, clipId: string, alone = false)
         keyframe.link && removed.has(keyframe.link.clipId) ? { ...keyframe, link: null, sourceChanged: true } : keyframe
       ),
     }));
+  const clips = doc.clips
+    .filter((other) => !removed.has(other.id) && !sounds.has(other.id))
+    .map((other) => (other.id === partnerId ? { ...other, linkId: null } : other));
   const result = commit(doc, {
     ...doc,
     clips,
@@ -646,11 +657,7 @@ export const setTransitionType = (doc: SequenceDocument, transitionId: string, t
   }
   // The bridge goes, and the sound its takes added with it.
   const bridge = doc.regions.find((region) => region.id === transition.regionId);
-  const sounds = new Set(
-    (bridge ? acceptedSegments(bridge) : []).flatMap(
-      (segment) => doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start))?.id ?? []
-    )
-  );
+  const sounds = new Set(bridge ? bridgeSounds(doc, bridge) : []);
   const unbridged = {
     ...doc,
     clips: doc.clips.filter((clip) => !sounds.has(clip.id)),
@@ -1455,6 +1462,19 @@ export const removeRegion = (doc: SequenceDocument, regionId: string): EditResul
  */
 const isTakeSound = (clip: Clip, videoName: string | null | undefined, start: number) =>
   clip.source.stream === 'audio' && clip.linkId === null && clip.source.videoName === videoName && clip.start === start;
+
+/**
+ * The ids of the sound clips a bridge's accepted takes added, to go with it. Sound on a locked track stays, an ordinary
+ * clip now, rather than refuse the edit, as a ripple leaves it in `commit`.
+ */
+const bridgeSounds = (doc: SequenceDocument, bridge: Region): string[] => {
+  const locked = new Set(doc.tracks.filter((track) => track.locked).map((track) => track.id));
+  return acceptedSegments(bridge).flatMap(
+    (segment) =>
+      doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start) && !locked.has(clip.trackId))?.id ??
+      []
+  );
+};
 
 const segmentStart = (region: Region, segmentId: string): number => {
   const index = region.segments.findIndex((segment) => segment.id === segmentId);

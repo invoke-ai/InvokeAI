@@ -7,14 +7,17 @@ with no DB record through which they could be managed — the caller rolls the r
 ``VideoFileSaveException`` but nothing removed the files.
 """
 
+import threading
+import time
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 from PIL import Image
 
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException, VideoFileSaveException
 from invokeai.app.services.video_files.video_files_disk import DiskVideoFileStorage
+from invokeai.app.util import video_audio_peaks
 from invokeai.app.util.mp4_metadata import read_mp4_tags
 
 VIDEO_NAME = "abc123.mp4"
@@ -81,6 +84,47 @@ def test_save_with_move_source_false_leaves_the_source_intact(storage: DiskVideo
     assert source.exists()
     assert source.read_bytes() == original_bytes
     assert storage.get_path(VIDEO_NAME).read_bytes() == original_bytes
+
+
+@pytest.mark.parametrize("move_source", [False, True])
+def test_a_copied_video_appears_whole_or_not_at_all(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move_source: bool
+):
+    """The record may exist before the copy ends; a reader (a peaks decode) must not find half a file."""
+    from invokeai.app.services.video_files import video_files_disk
+
+    source = _make_source(tmp_path)
+    original_bytes = source.read_bytes()
+    copied_to: list[Path] = []
+    real_copy = video_files_disk.shutil.copy2
+
+    def copy_recording_its_target(src, dst, *args, **kwargs):
+        copied_to.append(Path(dst))
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(video_files_disk.shutil, "copy2", copy_recording_its_target)
+    if move_source:  # Another filesystem: the rename fails and the move falls back to a copy.
+        monkeypatch.setattr(
+            video_files_disk.os, "replace", _replace_across_devices(video_files_disk.os.replace, source)
+        )
+
+    storage.save(
+        source_path=source, video_name=VIDEO_NAME, move_source=move_source, first_frame=Image.new("RGB", (8, 8))
+    )
+
+    assert len(copied_to) == 1 and copied_to[0].parent == storage.get_path(VIDEO_NAME).parent
+    assert copied_to[0] != storage.get_path(VIDEO_NAME)
+    assert storage.get_path(VIDEO_NAME).read_bytes() == original_bytes
+    assert not [p for p in _all_files(tmp_path / "videos") if p.name.startswith(".copy_")]
+
+
+def _replace_across_devices(real_replace, source: Path):
+    def replace(src, dst):
+        if Path(src) == source:
+            raise OSError(18, "Invalid cross-device link")
+        return real_replace(src, dst)
+
+    return replace
 
 
 def test_save_failure_after_move_removes_all_destination_files(
@@ -403,11 +447,17 @@ def test_start_sweeps_remux_temp_files_left_by_a_crash(tmp_path: Path):
     storage = DiskVideoFileStorage(tmp_path / "videos")
     stale = tmp_path / "videos" / ".embed_abc.mp4"
     stale.write_bytes(b"partial")
+    stale_peaks = tmp_path / "videos" / "peaks" / "v1" / ".peaks_abc"
+    stale_peaks.write_bytes(b"partial")
+    stale_copy = tmp_path / "videos" / ".copy_abc.mp4"
+    stale_copy.write_bytes(b"partial")
     invoker = MagicMock()
 
     storage.start(invoker)
 
     assert not stale.exists()
+    assert not stale_peaks.exists()
+    assert not stale_copy.exists()
 
 
 @pytest.mark.ffmpeg
@@ -563,23 +613,230 @@ def test_audio_peaks_pad_sound_that_starts_after_the_picture(storage: DiskVideoF
     assert min(peaks[102:195]) >= 0.1 * 255
 
 
-def test_audio_peaks_turn_a_request_away_when_every_decoder_stays_busy(
-    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.fixture
+def one_decode_slot(monkeypatch: pytest.MonkeyPatch) -> threading.BoundedSemaphore:
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(video_audio_peaks, "_DECODE_SLOTS", slots)
+    return slots
+
+
+def _save_undecodable(storage: DiskVideoFileStorage, tmp_path: Path) -> None:
+    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME, first_frame=Image.new("RGB", (8, 8)))
+
+
+def test_audio_peaks_turn_a_request_away_at_once_when_every_decoder_is_busy(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, one_decode_slot
 ):
-    import threading
-
-    from invokeai.app.util import video_audio_peaks
-    from invokeai.app.util.video_ingest import MediaProbe
-
-    monkeypatch.setattr(video_audio_peaks, "_DECODE_SLOTS", threading.BoundedSemaphore(1))
-    monkeypatch.setattr(video_audio_peaks, "_SLOT_WAIT_SECONDS", 0.01)
-    monkeypatch.setattr(
-        video_audio_peaks, "probe_media_streams", lambda _path: MediaProbe(video_codec=None, audio_codec="aac")
-    )
-    video_audio_peaks._DECODE_SLOTS.acquire()
+    _save_undecodable(storage, tmp_path)
+    compute = MagicMock(return_value=b"\x01")
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute)
+    one_decode_slot.acquire()
 
     with pytest.raises(video_audio_peaks.AudioPeaksBusyError):
-        video_audio_peaks.compute_audio_peaks(tmp_path / "any.mp4")
+        storage.get_audio_peaks(VIDEO_NAME)
+    compute.assert_not_called()
+
+
+def test_a_second_request_for_peaks_being_computed_is_turned_away(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _save_undecodable(storage, tmp_path)
+    second: list[BaseException] = []
+
+    def compute(video_path: Path, job) -> bytes:
+        with pytest.raises(video_audio_peaks.AudioPeaksBusyError) as raised:
+            storage.get_audio_peaks(VIDEO_NAME)
+        second.append(raised.value)
+        return b"\x01"
+
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute)
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x01"
+    assert len(second) == 1
+
+
+def test_audio_peaks_written_while_a_request_was_admitted_are_read_not_recomputed(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from contextlib import contextmanager
+
+    from invokeai.app.services.video_files import video_files_disk
+
+    _save_undecodable(storage, tmp_path)
+    compute = MagicMock(return_value=b"\x02")
+    monkeypatch.setattr(video_files_disk, "compute_audio_peaks", compute)
+    real_job = video_files_disk.audio_peaks_job
+
+    @contextmanager
+    def job_after_another_request_wrote(video_path: Path):
+        peaks_path = tmp_path / "videos" / "peaks" / "v1" / "abc123.peaks"
+        peaks_path.parent.mkdir(parents=True, exist_ok=True)
+        peaks_path.write_bytes(b"\x01")
+        with real_job(video_path) as job:
+            yield job
+
+    monkeypatch.setattr(video_files_disk, "audio_peaks_job", job_after_another_request_wrote)
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x01"
+    compute.assert_not_called()
+
+
+def test_a_failed_read_reports_the_sound_and_frees_its_decoder(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, one_decode_slot
+):
+    from invokeai.app.util.video_audio import AudioExtractionError
+    from invokeai.app.util.video_ingest import VideoIngestError
+
+    _save_undecodable(storage, tmp_path)
+
+    def unreadable(_path: Path):
+        raise VideoIngestError("The uploaded file is not a readable video or audio file")
+
+    monkeypatch.setattr(video_audio_peaks, "probe_media_streams", unreadable)
+
+    for _ in range(2):  # The second is admitted: the first gave its decoder back.
+        with pytest.raises(AudioExtractionError, match="could not read abc123.mp4"):
+            storage.get_audio_peaks(VIDEO_NAME)
+
+
+def _store_long_sound(storage: DiskVideoFileStorage, tmp_path: Path) -> Path:
+    # Ten seconds of stereo PCM fill the pipe many times over, so an unread decode stays alive and holds the file.
+    return _store_media(storage, tmp_path, "-f", "lavfi", "-i", "sine=f=440:r=48000:d=10", "-ac", "2", "-c:a", "flac")
+
+
+@pytest.mark.ffmpeg
+def test_a_decode_past_its_timeout_is_killed_and_frees_its_decoder(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, one_decode_slot
+):
+    from invokeai.app.util.video_audio import AudioExtractionError
+
+    _store_long_sound(storage, tmp_path)
+    monkeypatch.setattr(video_audio_peaks, "_TIMEOUT_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(video_audio_peaks, "_TIMEOUT_PER_AUDIO_SECOND", 0.0)
+    procs = []
+    real_decode = video_audio_peaks._decode_peaks
+
+    def decode(command, timeout, video_path, job):
+        try:
+            return real_decode(command, timeout, video_path, job)
+        finally:
+            procs.append(job.proc)
+
+    monkeypatch.setattr(video_audio_peaks, "_decode_peaks", decode)
+
+    with pytest.raises(AudioExtractionError, match="timed out"):
+        storage.get_audio_peaks(VIDEO_NAME)
+
+    assert procs[0].returncode != 0
+    assert one_decode_slot.acquire(blocking=False)
+    assert _peaks_files(tmp_path) == []
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("delete_path", ["single", "batch"])
+def test_a_video_deleted_while_its_sound_is_decoded_is_gone_and_leaves_no_peaks(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delete_path: str
+):
+    import wave
+
+    _store_long_sound(storage, tmp_path)
+    real_open = wave.open
+    deleted: list[threading.Thread] = []
+    jobs: list[video_audio_peaks.AudioPeaksJob] = []
+
+    def open_after_a_delete_starts(file, mode):
+        # ffmpeg is running and holds the video open; a delete arrives before anything is read.
+        def delete() -> None:
+            if delete_path == "single":
+                storage.delete(VIDEO_NAME)
+            else:
+                storage.commit_delete(storage.begin_delete([(VIDEO_NAME, "")]))
+
+        deleter = threading.Thread(target=delete)
+        deleter.start()
+        deleted.append(deleter)
+        job = video_audio_peaks._JOBS[storage.get_path(VIDEO_NAME)]
+        jobs.append(job)
+        assert job.proc is not None and job.proc.poll() is None
+        for _ in range(500):
+            if job.cancelled:
+                break
+            time.sleep(0.01)
+        return real_open(file, mode)
+
+    monkeypatch.setattr(video_audio_peaks.wave, "open", open_after_a_delete_starts)
+
+    with pytest.raises(video_audio_peaks.AudioPeaksBusyError):  # The delete could still roll back.
+        storage.get_audio_peaks(VIDEO_NAME)
+    deleted[0].join(timeout=30)
+
+    assert not deleted[0].is_alive()
+    assert jobs[0].proc.returncode != 0  # Killed by the delete, not read to its end.
+    assert _all_files(tmp_path / "videos") == []
+    assert not list((tmp_path / "videos").glob(".delete_*"))
+    with pytest.raises(VideoFileNotFoundException):  # The client's retry.
+        storage.get_audio_peaks(VIDEO_NAME)
+
+
+def test_a_request_during_a_delete_that_rolls_back_is_busy_and_its_retry_gets_the_table(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _save_undecodable(storage, tmp_path)
+    deleters: list[threading.Thread] = []
+
+    def compute(video_path: Path, job) -> bytes:
+        if deleters:
+            return b"\x01"
+        # As videos_default.delete when the record delete fails: stage, then roll back.
+        deleter = threading.Thread(target=lambda: storage.rollback_delete(storage.stage_delete(VIDEO_NAME)))
+        deleters.append(deleter)
+        deleter.start()
+        for _ in range(500):
+            if job.cancelled:
+                break
+            time.sleep(0.01)
+        raise video_audio_peaks.AudioPeaksCancelledError(video_path.name)
+
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute)
+
+    with pytest.raises(video_audio_peaks.AudioPeaksBusyError):
+        storage.get_audio_peaks(VIDEO_NAME)
+    deleters[0].join(timeout=30)
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x01"
+
+
+@pytest.mark.parametrize("stuck_in", ["compute", "write"])
+def test_a_delete_stops_waiting_for_a_stuck_computation_and_its_table_is_not_kept(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stuck_in: str
+):
+    _save_undecodable(storage, tmp_path)
+    monkeypatch.setattr(video_audio_peaks, "_CANCEL_WAIT_SECONDS", 0.01)
+    # Deleting from inside the job: the delete gives up waiting for it, as for one stuck in I/O.
+    if stuck_in == "compute":
+
+        def compute(video_path: Path, job) -> bytes:
+            storage.delete(VIDEO_NAME)
+            return b"\x01"
+
+        monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute)
+    else:
+        monkeypatch.setattr(
+            "invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", MagicMock(return_value=b"\x01")
+        )
+        real_write = DiskVideoFileStorage._DiskVideoFileStorage__write_peaks
+
+        def write(peaks_path: Path, peaks: bytes) -> None:
+            storage.delete(VIDEO_NAME)
+            real_write(peaks_path, peaks)
+
+        monkeypatch.setattr(DiskVideoFileStorage, "_DiskVideoFileStorage__write_peaks", staticmethod(write))
+
+    with pytest.raises(video_audio_peaks.AudioPeaksBusyError):
+        storage.get_audio_peaks(VIDEO_NAME)
+
+    assert _all_files(tmp_path / "videos") == []
+    assert video_audio_peaks._JOBS == {} and not video_audio_peaks._PAUSED
 
 
 @pytest.mark.ffmpeg
@@ -594,16 +851,53 @@ def test_audio_peaks_of_a_silent_video_are_empty(storage: DiskVideoFileStorage, 
 def test_audio_peaks_are_computed_once_and_then_read_back(
     storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+    _save_undecodable(storage, tmp_path)
     compute = MagicMock(return_value=b"\x00\x7f\xff")
     monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute)
 
     assert storage.get_audio_peaks(VIDEO_NAME) == b"\x00\x7f\xff"
     assert storage.get_audio_peaks(VIDEO_NAME) == b"\x00\x7f\xff"
 
-    compute.assert_called_once_with(storage.get_path(VIDEO_NAME))
+    compute.assert_called_once_with(storage.get_path(VIDEO_NAME), ANY)
     assert len(_peaks_files(tmp_path)) == 1
     assert not [p for p in _all_files(tmp_path / "videos") if p.name.startswith(".peaks_")]
+
+
+def test_audio_peaks_another_writer_put_in_place_first_count_as_written(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    from invokeai.app.services.video_files import video_files_disk
+
+    _save_undecodable(storage, tmp_path)
+    monkeypatch.setattr(video_files_disk, "compute_audio_peaks", MagicMock(return_value=b"\x01"))
+
+    def replace_onto_an_open_table(source, target):
+        # Windows: the target exists and a reader holds it open.
+        Path(target).write_bytes(b"\x01")
+        raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+
+    monkeypatch.setattr(video_files_disk.os, "replace", replace_onto_an_open_table)
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x01"
+    assert not [p for p in _all_files(tmp_path / "videos") if p.name.startswith(".peaks_")]
+    assert "Could not store" not in caplog.text
+
+
+def test_audio_peaks_are_returned_when_only_storing_them_fails(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from invokeai.app.services.video_files import video_files_disk
+
+    _save_undecodable(storage, tmp_path)
+    monkeypatch.setattr(video_files_disk, "compute_audio_peaks", MagicMock(return_value=b"\x01"))
+
+    def disk_full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(video_files_disk.tempfile, "mkstemp", disk_full)
+
+    assert storage.get_audio_peaks(VIDEO_NAME) == b"\x01"
+    assert _peaks_files(tmp_path) == []
 
 
 def test_audio_peaks_of_a_missing_video_file_read_as_not_found(storage: DiskVideoFileStorage):
@@ -616,7 +910,7 @@ def test_audio_peaks_of_a_missing_video_file_read_as_not_found(storage: DiskVide
 def test_deleting_a_video_removes_its_audio_peaks(
     storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delete_path: str
 ):
-    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+    _save_undecodable(storage, tmp_path)
     monkeypatch.setattr(
         "invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", MagicMock(return_value=b"\x01")
     )
@@ -631,26 +925,10 @@ def test_deleting_a_video_removes_its_audio_peaks(
     assert _all_files(tmp_path / "videos") == []
 
 
-def test_audio_peaks_written_after_the_video_is_deleted_are_not_left_behind(
-    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
-
-    def compute_while_deleted(video_path: Path) -> bytes:
-        storage.delete(VIDEO_NAME)
-        return b"\x01"
-
-    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", compute_while_deleted)
-
-    storage.get_audio_peaks(VIDEO_NAME)
-
-    assert _all_files(tmp_path / "videos") == []
-
-
 def test_a_staged_delete_restores_the_audio_peaks(
     storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    storage.save(source_path=_make_source(tmp_path), video_name=VIDEO_NAME)
+    _save_undecodable(storage, tmp_path)
     monkeypatch.setattr(
         "invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", MagicMock(return_value=b"\x01")
     )
@@ -659,3 +937,34 @@ def test_a_staged_delete_restores_the_audio_peaks(
     storage.rollback_delete(storage.stage_delete(VIDEO_NAME))
 
     assert [p.read_bytes() for p in _peaks_files(tmp_path)] == [b"\x01"]
+
+
+@pytest.mark.parametrize("journal", ["staged", "pending"])
+@pytest.mark.parametrize("record_survives", [True, False])
+def test_crash_recovery_treats_the_audio_peaks_like_the_video(
+    storage: DiskVideoFileStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    journal: str,
+    record_survives: bool,
+):
+    from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
+
+    _save_undecodable(storage, tmp_path)
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.compute_audio_peaks", MagicMock(return_value=b"\x01")
+    )
+    storage.get_audio_peaks(VIDEO_NAME)
+    if journal == "staged":  # Single delete: files moved into the journal, then the crash.
+        storage.stage_delete(VIDEO_NAME)
+    else:  # Bulk delete: journal written, then the crash before the purge.
+        storage.begin_delete([(VIDEO_NAME, "")])
+    invoker = MagicMock()
+    if not record_survives:
+        invoker.services.video_records.get.side_effect = VideoRecordNotFoundException
+
+    DiskVideoFileStorage(tmp_path / "videos").start(invoker)
+
+    assert [p.read_bytes() for p in _peaks_files(tmp_path)] == ([b"\x01"] if record_survives else [])
+    assert storage.get_path(VIDEO_NAME).exists() == record_survives
+    assert not list((tmp_path / "videos").glob(".delete_*"))

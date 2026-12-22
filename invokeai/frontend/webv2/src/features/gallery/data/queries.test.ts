@@ -514,7 +514,7 @@ describe('video audio peaks query', () => {
   /** Backend reads held until `answer` settles them; each rejects when its request is aborted. */
   const held: { name: string; signal: AbortSignal; answer: (result: unknown) => void }[] = [];
   const peaksFor = (queryClient: QueryClient, name: string) =>
-    queryClient.fetchQuery(galleryVideoAudioPeaksOptions(accountLifecycle.capture(), name));
+    queryClient.fetchQuery(galleryVideoAudioPeaksOptions(accountLifecycle.capture(), name, true));
 
   beforeEach(() => {
     accountLifecycle.activate('peaks-query-test');
@@ -560,7 +560,10 @@ describe('video audio peaks query', () => {
     const queryClient = createQueryClient();
     void peaksFor(queryClient, 'a.mp4').catch(() => {});
     void peaksFor(queryClient, 'b.mp4').catch(() => {});
-    const queued = new QueryObserver(queryClient, galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'c.mp4'));
+    const queued = new QueryObserver(
+      queryClient,
+      galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'c.mp4', true)
+    );
     const stopWatching = queued.subscribe(() => {});
     await vi.waitFor(() => expect(held).toHaveLength(2));
 
@@ -573,7 +576,10 @@ describe('video audio peaks query', () => {
 
   it('drops a read nobody watches any more, freeing its place for a queued one', async () => {
     const queryClient = createQueryClient();
-    const watcher = new QueryObserver(queryClient, galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4'));
+    const watcher = new QueryObserver(
+      queryClient,
+      galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4', true)
+    );
     const stopWatching = watcher.subscribe(() => {});
     void peaksFor(queryClient, 'b.mp4').catch(() => {});
     void peaksFor(queryClient, 'c.mp4').catch(() => {});
@@ -585,13 +591,13 @@ describe('video audio peaks query', () => {
     await vi.waitFor(() => expect(held.map(({ name }) => name)).toContain('c.mp4'));
     expect(held[0]!.signal.aborted).toBe(true);
     expect(
-      queryClient.getQueryData(galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4').queryKey)
+      queryClient.getQueryData(galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4', true).queryKey)
     ).toBeUndefined();
   });
 
   it('keeps no result that lands after the account changes', async () => {
     const queryClient = createQueryClient();
-    const options = galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4');
+    const options = galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4', true);
     const read = queryClient.fetchQuery(options);
     await vi.waitFor(() => expect(held).toHaveLength(1));
 
@@ -620,5 +626,37 @@ describe('video audio peaks query', () => {
     held[2]!.answer(PEAKS);
     await expect(busy).resolves.toBe(PEAKS);
     await expect(broken).rejects.toBeInstanceOf(ApiError);
+  });
+
+  /** Fails the first read with `failure`, then hides and shows the clip and mounts another; returns the reads made. */
+  const readsAfterFailure = async (failure: Error) => {
+    const queryClient = createQueryClient();
+    const options = (wanted: boolean) => galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4', wanted);
+    const clip = new QueryObserver(queryClient, options(true));
+    const stopWatching = clip.subscribe(() => {});
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held[0]!.answer(failure);
+    await vi.waitFor(() => expect(clip.getCurrentResult().status).toBe('error'));
+
+    clip.setOptions(options(false));
+    clip.setOptions(options(true));
+    const again = new QueryObserver(queryClient, options(true)).subscribe(() => {});
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    stopWatching();
+    again();
+    return held.length;
+  };
+
+  it("keeps the server's refusal: a clip scrolled away and back, or shown again, does not ask again", async () => {
+    await expect(readsAfterFailure(new ApiError('broken', 500))).resolves.toBe(1);
+  });
+
+  it.each([
+    ['a dropped connection', new TypeError('Failed to fetch')],
+    ['a proxy error', new ApiError('bad gateway', 502)],
+  ])('asks again after %s once the clip shows again', async (_name, failure) => {
+    await expect(readsAfterFailure(failure)).resolves.toBeGreaterThan(1);
   });
 });

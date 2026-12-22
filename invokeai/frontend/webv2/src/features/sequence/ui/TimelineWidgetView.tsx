@@ -148,11 +148,12 @@ const TimelineSession = ({ port, runtime }: { port: SequenceProjectPort; runtime
 
 const TimelineContent = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
   const refusal = useTimeline((state) => state.refusal, Object.is);
+  const workflow = useTimeline((state) => state.blockingWorkflow, Object.is);
   const { t } = useTranslation();
   return refusal ? (
     <EmptyState
       bg="bg.panel"
-      description={t(`widgets.timeline.notices.${refusal}Description`)}
+      description={t(`widgets.timeline.notices.${refusal}Description`, { workflow })}
       h="full"
       title={t(`widgets.timeline.notices.${refusal}`)}
     />
@@ -293,9 +294,9 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.redo') {
         store.redo();
       } else if (id === 'timeline.deleteClip' && selected) {
-        edit((doc) => removeClip(doc, selected.id, !linkedSelection));
+        removingEdit((doc) => removeClip(doc, selected.id, !linkedSelection));
       } else if (id === 'timeline.deleteClip' && region) {
-        removingEdit(region.id, (doc) => removeRegion(doc, region.id));
+        removingEdit((doc) => removeRegion(doc, region.id));
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
         // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
         rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();
