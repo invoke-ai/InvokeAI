@@ -191,6 +191,25 @@ def rewrite_pipeline_weights(root: Path, edit: Callable[[dict[str, torch.Tensor]
     save_file(tensors, str(file), metadata={"format": "pt"})
 
 
+def write_shards(transformer: Path, weights: dict[str, torch.Tensor]) -> dict[str, str]:
+    """Split `weights` over two shard files and write the index naming them; returns the index's `weight_map`."""
+    names = sorted(weights)
+    shards = {"part-1.safetensors": names[::2], "part-2.safetensors": names[1::2]}
+    for shard, keys in shards.items():
+        save_file({key: weights[key] for key in keys}, str(transformer / shard))
+    weight_map = {key: shard for shard, keys in shards.items() for key in keys}
+    index = transformer / "diffusion_pytorch_model.safetensors.index.json"
+    index.write_text(json.dumps({"metadata": {}, "weight_map": weight_map}))
+    return weight_map
+
+
+def shard_pipeline(root: Path) -> dict[str, str]:
+    """Re-save a `write_pipeline` folder's transformer as two shards with their index; returns the `weight_map`."""
+    transformer = root / "transformer"
+    (transformer / "diffusion_pytorch_model.safetensors").unlink()
+    return write_shards(transformer, tiny_state_dict())
+
+
 def load_transformer(path: Path) -> KandinskyImageSRBakedTransformer3DModel:
     """A tiny GGUF or safetensors file through the loader its format takes, outside the model cache."""
     gguf_file = path.suffix == ".gguf"

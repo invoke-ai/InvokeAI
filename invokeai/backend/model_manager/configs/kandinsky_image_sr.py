@@ -77,16 +77,10 @@ class KandinskyImageSR_Diffusers_Config(Diffusers_Config_Base, KandinskyImageSR_
         if class_name != PIPELINE_CLASS_NAME:
             raise NotAMatchError(f"invalid class name from config: {class_name}")
 
-        # The folder is held to the exact state dict its config describes, as `from_pretrained` would otherwise leave
-        # a missing table (a persistent buffer) at its initial zeros with only a warning. The block count is checked
-        # first, so that a config declaring a million blocks is refused before they are built on the meta device.
         try:
-            config = transformer_config(_json_object(mod.path / "transformer" / "config.json"))
-            shapes = _transformer_weight_shapes(mod)
-            expected = expected_state_dict_shapes(config, shapes)
+            raise_for_unloadable_transformer_folder(mod)
         except (NotAMatchError, ValueError) as e:
             raise InvalidMatchError(f"{mod.path.name}: the transformer cannot be loaded: {e}") from None
-        _raise_for_state_dict_mismatch(mod, shapes, expected)
 
         repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
         return cls(**override_fields, repo_variant=repo_variant)
@@ -164,39 +158,74 @@ class KandinskyImageSR_Checkpoint_Config(Checkpoint_Config_Base, KandinskyImageS
 
 def _json_object(path: Path) -> dict[str, Any]:
     """A JSON file holding an object. A file that parses as anything else is as unusable as one that does not parse."""
-    parsed = get_config_dict_or_raise(path)
+    try:
+        parsed = get_config_dict_or_raise(path)
+    except NotAMatchError as e:
+        raise ValueError(str(e)) from None
     if not isinstance(parsed, dict):
         raise ValueError(f"{path.name} is not a JSON object")
     return parsed
 
 
-def _transformer_weight_shapes(mod: ModelOnDisk) -> dict[str, tuple[int, ...]]:
-    """The tensor names and shapes of the files `from_pretrained` reads for the transformer, from their headers alone:
-    the shards the index names, or else `diffusion_pytorch_model.safetensors`. The index's `weight_map` is what
-    diffusers takes the missing keys from, so it has to name exactly the tensors the shards hold."""
+def raise_for_unloadable_transformer_folder(mod: ModelOnDisk) -> None:
+    """Raise `ValueError` unless what `from_pretrained` reads from the pipeline folder's `transformer` folder is
+    exactly the state dict its config builds. Identification and the loader share it; the loader runs it again, as
+    files change after install.
+
+    `from_pretrained` leaves a missing table (a persistent buffer) at its initial zeros, and for a sharded folder it
+    takes the missing keys from the index's `weight_map` rather than from the shards, while loading every tensor each
+    shard holds. So each shard's header has to hold exactly the keys the index assigns to it. The block count is
+    checked before anything is built from the config. Headers only, no tensor data."""
     folder = mod.path / "transformer"
+    config = transformer_config(_json_object(folder / "config.json"))
+    shapes = _folder_weight_shapes(mod, folder)
+    expected = expected_state_dict_shapes(config, shapes)
+    problem = _state_dict_mismatch("the transformer folder", shapes, expected)
+    if problem:
+        raise ValueError(problem)
+
+
+def _folder_weight_shapes(mod: ModelOnDisk, folder: Path) -> dict[str, tuple[int, ...]]:
+    """The tensor names and shapes `from_pretrained` reads from the folder: the shards the index assigns tensors to,
+    or else `diffusion_pytorch_model.safetensors`."""
     index = folder / "diffusion_pytorch_model.safetensors.index.json"
-    weight_map: dict[str, str] | None = None
-    if index.is_file():
-        weight_map = _json_object(index).get("weight_map")
-        if not isinstance(weight_map, dict) or not all(isinstance(shard, str) for shard in weight_map.values()):
-            raise ValueError(f"{index.name} has no weight_map of shard names")
-        shards = sorted(set(weight_map.values()))
-        if any(Path(shard).name != shard or not (folder / shard).is_file() for shard in shards):
-            raise ValueError(f"{index.name} names a shard that is not in the folder")
-    else:
-        shards = ["diffusion_pytorch_model.safetensors"]
-        if not (folder / shards[0]).is_file():
-            raise ValueError(f"the transformer folder has no {shards[0]}")
+    if not index.is_file():
+        name = "diffusion_pytorch_model.safetensors"
+        if not (folder / name).is_file():
+            raise ValueError(f"the transformer folder has no {name}")
+        return _shard_shapes(mod, folder / name)
+    parsed = _json_object(index)
+    if not isinstance(parsed.get("metadata"), dict):
+        raise ValueError(f"{index.name} has no metadata object")
+    weight_map = parsed.get("weight_map")
+    if not isinstance(weight_map, dict) or not all(isinstance(shard, str) for shard in weight_map.values()):
+        raise ValueError(f"{index.name} has no weight_map of shard names")
+    assigned: dict[str, set[str]] = {}
+    for key, shard in weight_map.items():
+        assigned.setdefault(shard, set()).add(key)
     shapes: dict[str, tuple[int, ...]] = {}
-    for shard in shards:
-        try:
-            shapes.update(mod.safetensors_shapes(folder / shard))
-        except (OSError, ValueError) as e:
-            raise ValueError(f"{shard} is not readable safetensors ({e})") from None
-    if weight_map is not None and set(weight_map) != set(shapes):
-        raise ValueError(f"{index.name} does not list the tensors its shards hold")
+    for shard, keys in sorted(assigned.items()):
+        if Path(shard).name != shard or not (folder / shard).is_file():
+            raise ValueError(f"{index.name} names a shard that is not in the folder")
+        # diffusers reads a shard as safetensors only by this exact (case-sensitive) extension, else with `torch.load`.
+        if shard.split(".")[-1] != "safetensors":
+            raise ValueError(f"{index.name} names {shard!r}, which diffusers would not read as safetensors")
+        held = _shard_shapes(mod, folder / shard)
+        if held.keys() != keys:
+            missing, extra = sorted(keys - held.keys()), sorted(held.keys() - keys)
+            raise ValueError(
+                f"{shard} does not hold exactly the tensors {index.name} assigns to it: "
+                f"missing {missing[:2]}, extra {extra[:2]}"
+            )
+        shapes.update(held)
     return shapes
+
+
+def _shard_shapes(mod: ModelOnDisk, path: Path) -> dict[str, tuple[int, ...]]:
+    try:
+        return mod.safetensors_shapes(path)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"{path.name} is not readable safetensors ({e})") from None
 
 
 def _shapes(state_dict: StateDict, exclude: Collection[str] = ()) -> dict[str, tuple[int, ...]]:
@@ -214,20 +243,29 @@ def _expected_shapes_or_raise(
         raise InvalidMatchError(f"{mod.path.name} is a Kandinsky ImageSR file, but {e}") from None
 
 
-def _raise_for_state_dict_mismatch(
-    mod: ModelOnDisk, shapes: Mapping[str, tuple[int, ...]], expected: Mapping[str, tuple[int, ...]]
-) -> None:
-    """Refuse a file whose tensors are not exactly the transformer's: the loader loads strictly."""
+def _state_dict_mismatch(
+    name: str, shapes: Mapping[str, tuple[int, ...]], expected: Mapping[str, tuple[int, ...]]
+) -> str | None:
+    """Why the tensors are not exactly the transformer's (the loader loads strictly), or None if they are."""
     missing = sorted(expected.keys() - shapes.keys())
     unexpected = sorted(shapes.keys() - expected.keys())
     if missing or unexpected:
-        raise InvalidMatchError(
-            f"{mod.path.name} does not hold the transformer its config describes: "
+        return (
+            f"{name} does not hold the transformer its config describes: "
             f"{len(missing)} missing tensor(s) (e.g. {missing[:2]}), {len(unexpected)} unexpected (e.g. {unexpected[:2]})"
         )
     for key, shape in expected.items():
         if shapes[key] != shape:
-            raise InvalidMatchError(f"{mod.path.name}: {key!r} is {shapes[key]}, the config describes {shape}")
+            return f"{name}: {key!r} is {shapes[key]}, the config describes {shape}"
+    return None
+
+
+def _raise_for_state_dict_mismatch(
+    mod: ModelOnDisk, shapes: Mapping[str, tuple[int, ...]], expected: Mapping[str, tuple[int, ...]]
+) -> None:
+    problem = _state_dict_mismatch(mod.path.name, shapes, expected)
+    if problem:
+        raise InvalidMatchError(problem)
 
 
 def _raise_for_undecodable_int8_layouts(mod: ModelOnDisk, state_dict: StateDict, layers: set[str]) -> None:

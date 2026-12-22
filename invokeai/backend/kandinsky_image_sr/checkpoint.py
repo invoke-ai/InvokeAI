@@ -52,12 +52,15 @@ def transformer_config(raw: Mapping[str, Any]) -> dict[str, Any]:
 
     Every field has to be present: the constructor's defaults are the reference's, which describe a model no release
     ships, so a missing field would build the wrong one rather than fail. Diffusers' `_`-prefixed bookkeeping is
-    dropped.
+    dropped, except `_use_default_values`, which is refused: diffusers would build the fields it names from defaults.
 
     Raises:
         ValueError: A field is missing or unknown, a value has the wrong type or shape, or the values describe a model
             the baked forward cannot run.
     """
+    if raw.get("_use_default_values"):
+        # diffusers builds the fields it names from the constructor's defaults, whatever the file says.
+        raise ValueError(f"_use_default_values names {raw['_use_default_values']}, which diffusers would not read")
     config = {key: value for key, value in raw.items() if not key.startswith("_")}
     quantization = config.get("quantization_config")
     if quantization is not None:

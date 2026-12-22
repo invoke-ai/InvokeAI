@@ -104,10 +104,11 @@ class KandinskyImageSRUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard)
             decode=_vae_phase(vae_info, "decode"),
             on_tile=on_tile,
         )
-        # The last check ran before the final tile's decode, which can be long.
+        # The last check ran before the final tile's decode, which can be long, and the conversion is not short either.
+        result = tensor_to_pil(output)
         if context.util.is_canceled():
             raise CanceledException
-        image_dto = context.images.save(image=tensor_to_pil(output))
+        image_dto = context.images.save(image=result)
         return ImageOutput.build(image_dto)
 
     def _raise_for_canvas_size(self, image: Image.Image) -> None:

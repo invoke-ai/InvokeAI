@@ -6,9 +6,11 @@ from unittest.mock import MagicMock
 import gguf
 import pytest
 import torch
+from safetensors.torch import load_file, save_file
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import keeps_float32
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
     KandinskyImageSR_Checkpoint_Config,
     KandinskyImageSR_Diffusers_Config,
@@ -18,6 +20,7 @@ from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import
     KandinskyImageSRCheckpointLoader,
     KandinskyImageSRDiffusersLoader,
 )
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
@@ -28,6 +31,7 @@ from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
     mark_layer,
     quantizable_weights,
     rewrite_pipeline_weights,
+    shard_pipeline,
     write_gguf,
     write_int8,
     write_pipeline,
@@ -161,6 +165,15 @@ def test_the_install_is_told_the_int8_file_is_mapped(monkeypatch, tmp_path: Path
     assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
 
 
+def _diffusers_loader() -> KandinskyImageSRDiffusersLoader:
+    loader = object.__new__(KandinskyImageSRDiffusersLoader)
+    loader._logger = MagicMock()
+    loader._ram_cache = admission_cache()
+    loader._torch_device = torch.device("cpu")
+    loader._torch_dtype = torch.float32
+    return loader
+
+
 @pytest.mark.parametrize(
     "missing", ["time_embed_table", "visual_transformer_blocks.1.visual_modulation_table"], ids=["time", "block"]
 )
@@ -170,14 +183,72 @@ def test_a_folder_that_lost_a_table_after_install_is_refused_not_loaded_with_zer
     """diffusers only warns about a missing persistent buffer and leaves it at its initial zeros."""
     folder = write_pipeline(tmp_path)
     config = KandinskyImageSR_Diffusers_Config.model_construct(path=str(folder), name="tiny")
-    loader = object.__new__(KandinskyImageSRDiffusersLoader)
-    loader._logger = MagicMock()
-    loader._ram_cache = admission_cache()
-    loader._torch_device = torch.device("cpu")
-    loader._torch_dtype = torch.float32
+    loader = _diffusers_loader()
 
     assert isinstance(loader._load_model(config, SubModelType.Transformer), KandinskyImageSRBakedTransformer3DModel)
 
     rewrite_pipeline_weights(folder, lambda tensors: tensors.pop(missing))
-    with pytest.raises(ValueError, match=f"missing_keys.*{missing}"):
+    with pytest.raises(ValueError, match=f"no longer matches what was installed.*missing tensor.*{missing}"):
+        loader._load_model(config, SubModelType.Transformer)
+
+
+def test_a_sharded_folder_whose_shard_lost_a_table_the_index_still_lists_is_refused_on_a_cold_load(
+    tmp_path: Path,
+) -> None:
+    """diffusers takes the missing keys from the index, so it reports none and loads the table as zeros."""
+    folder = write_pipeline(tmp_path)
+    weight_map = shard_pipeline(folder)
+    config = ModelConfigFactory.from_model_on_disk(ModelOnDisk(folder), {"hash": "blake3:test"}).config
+    assert isinstance(config, KandinskyImageSR_Diffusers_Config)
+    loader = _diffusers_loader()
+    assert isinstance(loader._load_model(config, SubModelType.Transformer), KandinskyImageSRBakedTransformer3DModel)
+
+    shard = folder / "transformer" / weight_map["time_embed_table"]
+    tensors = load_file(shard)
+    del tensors["time_embed_table"]
+    save_file(tensors, str(shard), metadata={"format": "pt"})
+    with pytest.raises(ValueError, match="no longer matches what was installed.*does not hold exactly"):
+        loader._load_model(config, SubModelType.Transformer)
+
+
+def test_a_refused_admission_stops_the_load_before_a_marked_float32_layer_is_decoded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The decoded float32 weight and its scratch are allocated by the decode, so the room is asked first."""
+    layer = "out_layer.modulation.out_layer"
+    tensors = int8_state_dict()
+    mark_layer(tensors, layer, UNROTATED)
+    path = tmp_path / "quantized_out_layer.safetensors"
+    write_int8(path, tensors)
+    requests: list = []
+
+    def refuse(cache_bytes: int, **kwargs) -> None:
+        requests.append((cache_bytes, kwargs.get("host_bytes_needed")))
+        raise MemoryError("no room")
+
+    decode = MagicMock()
+    monkeypatch.setattr(loader_module, "dequantize_convrot_weight", decode)
+    loader = object.__new__(KandinskyImageSRCheckpointLoader)
+    loader._logger = MagicMock()
+    loader._ram_cache = admission_cache(make_room=refuse)
+    config = KandinskyImageSR_Checkpoint_Config.model_construct(path=str(path), name="tiny")
+
+    with pytest.raises(MemoryError, match="no room"):
+        loader._load_model(config, SubModelType.Transformer)
+
+    decode.assert_not_called()
+    rows, columns = tensors[f"{layer}.weight"].shape
+    assert len(requests) == 1 and requests[0][0] == 0
+    # Unrotated int8 with a float32 scale: the float32 codes and the scaled float32 result are live together.
+    assert requests[0][1] == 2 * rows * columns * 4
+
+
+def test_a_folder_that_lost_its_config_after_install_is_refused_with_the_loaders_message(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    config = KandinskyImageSR_Diffusers_Config.model_construct(path=str(folder), name="tiny")
+    loader = _diffusers_loader()
+    assert isinstance(loader._load_model(config, SubModelType.Transformer), KandinskyImageSRBakedTransformer3DModel)
+
+    (folder / "transformer" / "config.json").unlink()
+    with pytest.raises(ValueError, match="no longer matches what was installed.*Reinstall or re-download"):
         loader._load_model(config, SubModelType.Transformer)
