@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { SequenceGenerationPort } from './SequenceProjectContext';
 
-import { useSequenceGeneration } from './SequenceProjectContext';
+import { useSequenceGeneration, useSequenceRuns } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 type VideoModel = NonNullable<VideoWidgetValues['model']>;
@@ -209,7 +209,7 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
 export const useRegionRemovingEdit = () => {
   const edit = useTimelineEdit();
   const store = useTimelineStore();
-  const port = useSequenceGeneration();
+  const port = useSequenceRuns();
   return useCallback(
     (regionId: string, command: (document: SequenceDocument) => EditResult) => {
       const segmentIds = new Set(

@@ -7268,14 +7268,13 @@
         "hiddenTracks": "Hidden tracks are left out: {{tracks}}",
         "mutedTracks": "Muted tracks are left out: {{tracks}}",
         "unsoloedTracks": "An audio track is soloed, so these are left out: {{tracks}}",
-        "gapRegions_one": "{{count}} region has no accepted take and renders as a gap",
-        "gapRegions_other": "{{count}} regions have no accepted take and render as gaps",
+        "gapRegions_one": "{{count}} region has no accepted take, so what plays under it shows",
+        "gapRegions_other": "{{count}} regions have no accepted take, so what plays under them shows",
         "submit": "Render",
         "queueLabel": "Sequence render",
         "blockers": {
           "tooManyClips": "A render takes at most {{clips}} clips",
           "emptyRange": "In to out lies past the last clip",
-          "tooManyStacked": "More than {{clips}} video clips play at once; hide some video tracks",
           "tooLong": "A render can be at most {{hours}} hours long"
         }
       },
@@ -7348,10 +7347,10 @@
         "unknownFps": "{{name}} has no known frame rate",
         "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",
         "loadFailed": "Could not load {{name}}",
-        "unreadable": "This sequence can't be opened by this version",
+        "unreadable": "This sequence needs a newer version of Invoke",
         "unreadableDescription": "It is kept as it was saved. Open the project in a newer version of Invoke to edit it.",
         "wholeProject": "This project can't hold a sequence yet",
-        "wholeProjectDescription": "One of its workflows repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow or save it again as a new one to use the timeline here.",
+        "wholeProjectDescription": "The workflow “{{workflow}}” repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow from the project to use the timeline here.",
         "regionBlocked_one": "A region could not follow its clip",
         "regionBlocked_other": "{{count}} regions could not follow their clips",
         "regionBlockedDescription": "{{names}} stayed where it was, as something is in the way. Its linked keyframe is marked as changed."
@@ -7398,6 +7397,8 @@
         "previous": "Previous take",
         "next": "Next take",
         "accept": "Accept",
+        "acceptStops_one": "Accepting stops the take still generating",
+        "acceptStops_other": "Accepting stops the {{count}} takes still generating",
         "discard": "Discard",
         "discardAll": "Discard all",
         "stop": "Stop",

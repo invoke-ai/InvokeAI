@@ -263,6 +263,8 @@ describe('exportLibraryProject', () => {
 
     api.getProject.mockResolvedValue({
       data: document,
+      minimum_canvas_schema_version: 3,
+      minimum_document_schema_version: 5,
       name: 'Future',
       project_id: 'p1',
       revision: 3,
@@ -276,6 +278,29 @@ describe('exportLibraryProject', () => {
     const entries = await readArchive(new Uint8Array(await blob.arrayBuffer()));
 
     expect(JSON.parse(readEntryText(entries.get('project.json')!))).toEqual(document);
+  });
+
+  it('stamps a recovery export with the server floor when it is above the content format', async () => {
+    const document = { documentSchemaVersion: 4, futureField: { value: 42 }, id: 'future', name: 'Future' };
+
+    api.getProject.mockResolvedValue({
+      data: document,
+      minimum_canvas_schema_version: 3,
+      minimum_document_schema_version: 6,
+      name: 'Future',
+      project_id: 'p1',
+      revision: 3,
+      workspace: null,
+    });
+
+    await projectFile.exportLibraryProject('p1');
+
+    const { readArchive, readEntryText } = await import('./invk/archive');
+    const [blob] = downloads.downloadBlob.mock.calls.at(-1)! as [Blob];
+    const entries = await readArchive(new Uint8Array(await blob.arrayBuffer()));
+
+    expect(JSON.parse(readEntryText(entries.get('project.json')!))).toEqual(document);
+    expect(JSON.parse(readEntryText(entries.get('manifest.json')!))).toMatchObject({ documentSchemaVersion: 6 });
   });
 
   /** Flush open projects before export to include unacknowledged edits. */

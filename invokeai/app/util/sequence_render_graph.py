@@ -1,12 +1,14 @@
-"""Parse a timeline sequence document and turn it into one ffmpeg render command.
+"""Parse a timeline sequence document and turn it into the ffmpeg runs that render it.
 
 The document is the webv2 sequence contract (``features/sequence/core/document.ts``). It arrives from
 the client, so it is untrusted: :func:`parse_sequence` refuses anything the render depends on that is
-broken. :func:`build_render_command` is pure: document, source probes, range and mode in, ffmpeg
-arguments and filter graph out.
+broken. :func:`build_render_plan` is pure: document, source probes, range and mode in, ffmpeg
+arguments and filter graphs out.
 
 Time is integer ticks, ``TICKS_PER_SECOND`` per second. Tracks are listed top to bottom as the
-timeline shows them: the first video track is the top layer and covers the ones below it.
+timeline shows them: the first video track is the top layer and covers the ones below it. Every layer is
+an opaque full frame (letterboxed on black), so only the parts of a clip no higher clip covers are
+decoded; at any instant one chain of clips is visible.
 """
 
 import json
@@ -26,11 +28,8 @@ _TICKS_PER_SAMPLE = TICKS_PER_SECOND // AUDIO_RATE
 # Samples decoded before each audio read and dropped, so a seek's first frame is not heard.
 AUDIO_PREROLL = AUDIO_RATE // 10
 MAX_CLIPS = 500
-# A video segment decodes the clips it overlaps at once; a segment grows while it needs at most this many.
+# A video segment decodes the visible clips it overlaps at once; a segment grows while it needs at most this many.
 MAX_SEGMENT_CLIPS = 8
-# Clips that play at one moment cannot be split apart; past this many their decoders would hold several
-# GB (about 80 MB each for 1080p, on top of the encoder's 1-2 GB). See check_stacked_clips for the rule.
-MAX_STACKED_CLIPS = 24
 # A video segment is at least MIN_ENCODED_FRAMES frames, so very short clips close together all land in one;
 # this bounds the decoders that can force open at once.
 MAX_SEGMENT_INPUTS = 48
@@ -43,6 +42,10 @@ MAX_PIXELS = 7680 * 4320
 MAX_SIDE = 7680
 # A short fade at every clip edge keeps a cut into or out of sound from clicking.
 EDGE_FADE_TICKS = TICKS_PER_SECOND // 200
+# shortcut: a sound read starting before this many samples decodes from the file start instead of seeking, since
+# an MP4 seek follows the picture and drops sound before its first packet; probe the first video packet's time
+# if a source's picture can start later than this.
+AUDIO_SEEK_FLOOR = 10 * AUDIO_RATE
 
 RenderMode = Literal["preview", "high_quality"]
 _BLENDS = {"dissolve": "fade", "dip": "fadeblack", "wipe": "wipeleft"}
@@ -67,6 +70,7 @@ class Format(_Model):
 
 class Track(_Model):
     id: str
+    name: str = ""
     kind: Literal["video", "audio"]
     off: bool
     solo: bool
@@ -128,6 +132,7 @@ class Region(_Model):
     trackId: str
     start: int = Field(ge=0, le=MAX_TICKS)
     duration: int = Field(gt=0, le=MAX_TICKS)
+    prompt: str = ""
     keyframes: list[Keyframe]
     segments: list[Segment]
 
@@ -164,6 +169,24 @@ def _region_clips(doc: SequenceDocument) -> list[Clip]:
                 )
                 clips.append(Clip(id=segment.id, trackId=region.trackId, start=region.start + a, source=source))
     return clips
+
+
+def clip_label(doc: SequenceDocument, clip_id: str) -> str:
+    """How a message names a clip. A region take has no clip the user sees: name the take and its region."""
+    for region in doc.regions:
+        for index, segment in enumerate(region.segments):
+            take = next((i for i, c in enumerate(segment.candidates, 1) if c.id == segment.acceptedCandidateId), None)
+            if segment.id != clip_id or take is None:
+                continue
+            part = f" (segment {index + 1})" if len(region.segments) > 1 else ""
+            if region.prompt.strip():
+                prompt = " ".join(region.prompt.split())
+                where = f'"{prompt[:40]}..."' if len(prompt) > 40 else f'"{prompt}"'
+            else:
+                track = next((t.name or t.id for t in doc.tracks if t.id == region.trackId), region.trackId)
+                where = f"at {region.start / TICKS_PER_SECOND:.1f} s on track {track}"
+            return f"Take {take} of region {where}{part}"
+    return f"Clip {clip_id}"
 
 
 @dataclass(frozen=True)
@@ -210,8 +233,8 @@ def parse_sequence(text: str) -> ParsedSequence:
     if (TICKS_PER_SECOND * fps.den) % fps.num or not fps.den <= fps.num <= MAX_FPS * fps.den:
         raise ValueError(f"Frame rate {fps.num}/{fps.den} is not supported")
     w, h = fmt.width, fmt.height
-    if w <= 0 or h <= 0 or w % 2 or h % 2 or max(w, h) > MAX_SIDE or w * h > MAX_PIXELS:
-        raise ValueError(f"Sequence size {w}x{h} is not supported: it must be even and at most 7680x4320")
+    if w <= 0 or h <= 0 or max(w, h) > MAX_SIDE or w * h > MAX_PIXELS:
+        raise ValueError(f"Sequence size {w}x{h} is not supported: it must be at most 7680x4320")
 
     # Like the timeline, every time must fall on a frame: a sub-frame clip would still need its own decoder.
     frame = frame_ticks(fmt)
@@ -242,7 +265,8 @@ def parse_sequence(text: str) -> ParsedSequence:
         if transition.type in ("cut", "generate") or transition.duration == 0:
             continue
         a, b = clips.get(transition.fromClipId), clips.get(transition.toClipId)
-        if a is None or b is None:
+        # A take is shortened to its picture after parsing, which would leave the join stale.
+        if a is None or b is None or {a.id, b.id} & {clip.id for clip in region_clips}:
             raise ValueError(f"Transition {transition.id} references a missing clip")
         if a.id == b.id or a.trackId != b.trackId or a.source.stream != "video":
             raise ValueError(f"Transition {transition.id} must join two clips on one video track")
@@ -312,8 +336,9 @@ def _s(ticks: float) -> str:
 
 
 def output_size(fmt: Format, mode: RenderMode) -> tuple[int, int]:
+    """The rendered size: even, as yuv420p needs, so an odd format (from an odd first clip) loses a line."""
     if mode == "high_quality":
-        return fmt.width, fmt.height
+        return max(2, fmt.width // 2 * 2), max(2, fmt.height // 2 * 2)
     return max(2, fmt.width // 4 * 2), max(2, fmt.height // 4 * 2)
 
 
@@ -383,26 +408,45 @@ class RenderPlan:
         return sum(count for _, count in self.segments)
 
 
-def check_stacked_clips(parsed: ParsedSequence, r0: int, r1: int) -> None:
-    """Refuse a render that would decode more than MAX_STACKED_CLIPS videos at one moment.
+def _subtract(span: tuple[int, int], covered: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``span`` less ``covered`` (sorted, disjoint spans)."""
+    at, end = span
+    parts: list[tuple[int, int]] = []
+    for s, e in covered:
+        if s >= end:
+            break
+        if e <= at:
+            continue
+        if s > at:
+            parts.append((at, s))
+        at = max(at, e)
+    if at < end:
+        parts.append((at, end))
+    return parts
 
-    The rule: within the rendered span ``[r0, r1)``, at no instant may more than MAX_STACKED_CLIPS
-    clips on video tracks that are not off be playing. A clip plays over ``[start, start + out - in)``;
-    the two clips of a transition both count during their overlap.
-    """
-    video_tracks, _ = render_tracks(parsed.doc)
-    track_ids = {track.id for track in video_tracks}
-    events = sorted(
-        (edge, step)
-        for c in parsed.doc.clips
-        if c.trackId in track_ids and c.start < r1 and c.end > r0
-        for edge, step in ((max(c.start, r0), 1), (min(c.end, r1), -1))
-    )
-    playing = 0
-    for _, step in events:  # an end sorts before a start at the same instant
-        playing += step
-        if playing > MAX_STACKED_CLIPS:
-            raise ValueError(f"More than {MAX_STACKED_CLIPS} video clips play at once; hide some video tracks")
+
+def visible_spans(
+    parsed: ParsedSequence, video_tracks: list[Track], r0: int, r1: int
+) -> dict[str, list[tuple[int, int]]]:
+    """Each rendered video clip's visible parts within ``[r0, r1)``, by clip id: its span less the spans of
+    clips on the tracks above it. Every layer is an opaque full frame, so nothing below a clip shows."""
+    visible: dict[str, list[tuple[int, int]]] = {}
+    covered: list[tuple[int, int]] = []
+    for track in video_tracks:
+        spans = []
+        for c in parsed.doc.clips:
+            if c.trackId == track.id and c.start < r1 and c.end > r0:
+                span = (max(c.start, r0), min(c.end, r1))
+                visible[c.id] = _subtract(span, covered)
+                spans.append(span)
+        merged: list[tuple[int, int]] = []
+        for s, e in sorted(covered + spans):
+            if merged and s <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            else:
+                merged.append((s, e))
+        covered = merged
+    return visible
 
 
 def _split(
@@ -437,8 +481,10 @@ def _split(
     return [*bounds, hi]
 
 
-def _video_segments(parsed: ParsedSequence, video_tracks: list[Track], r0: int, r1: int, frame: int) -> list[int]:
-    """Whole-frame video segment boundaries (frame numbers from ``r0``), cut where clips start or end.
+def _video_segments(
+    parsed: ParsedSequence, visible: dict[str, list[tuple[int, int]]], r0: int, r1: int, frame: int
+) -> list[int]:
+    """Whole-frame video segment boundaries (frame numbers from ``r0``), cut where clips come into or out of view.
 
     A cut inside a transition is rendered correctly (each side renders the whole crossfade and
     trims it) but wastes decoding, so it is avoided when another cut will do. Every segment has at
@@ -446,10 +492,9 @@ def _video_segments(parsed: ParsedSequence, video_tracks: list[Track], r0: int, 
     join would then squeeze its timestamps.
     """
     frames = -(-(r1 - r0) // frame)
-    track_ids = {track.id for track in video_tracks}
-    clips = [c for c in parsed.doc.clips if c.trackId in track_ids and c.start < r1 and c.end > r0]
-    spans = [(max(c.start, r0), min(c.end, r1)) for c in clips]
-    by_id = {c.id: c for c in clips}
+    # A clip covered in the middle counts once for each visible part: a segment may hold a little less.
+    spans = [span for parts in visible.values() for span in parts]
+    by_id = {c.id: c for c in parsed.doc.clips if c.id in visible}
     blends = [(by_id[j.to_id].start, by_id[j.to_id].start + j.duration) for j in parsed.joins if j.to_id in by_id]
     cuts = sorted({r0 + (edge - r0) // frame * frame for span in spans for edge in span} - {r0})
     cuts = [cut for cut in cuts if cut < r0 + frames * frame]
@@ -463,17 +508,19 @@ def _sample(ticks: int) -> int:
 
 
 class _Inputs:
-    """One ffmpeg command's inputs: a seeked, single-threaded read of each clip span."""
+    """One ffmpeg command's inputs: a single-threaded read of each clip span, seeked unless it starts at 0."""
 
     def __init__(self, paths: dict[str, str]) -> None:
         self.paths = paths
         self.args: list[str] = []
+        self.count = 0
 
     def add(self, clip: Clip, source_at: int, length: int) -> int:
-        source = [_s(source_at), _s(length), self.paths[clip.source.videoName]]
         # One decoding thread per input: every input's decoder stays open for the whole command.
-        self.args += ["-threads", "1", "-ss", source[0], "-t", source[1], "-i", source[2]]
-        return len(self.args) // 8 - 1
+        self.args += ["-threads", "1", *(("-ss", _s(source_at)) if source_at else ())]
+        self.args += ["-t", _s(length), "-i", self.paths[clip.source.videoName]]
+        self.count += 1
+        return self.count - 1
 
 
 def build_render_plan(
@@ -503,7 +550,6 @@ def build_render_plan(
     fps = f"{rate.num}/{rate.den}"
     frame = TICKS_PER_SECOND * rate.den // rate.num
     r0, r1 = render_span(parsed, render_range)
-    check_stacked_clips(parsed, r0, r1)
     width, height = output_size(doc.format, mode)
     preset, crf, audio_bitrate = _MODES[mode]
     video_tracks, audio_tracks = render_tracks(doc)
@@ -513,20 +559,22 @@ def build_render_plan(
 
     files: dict[str, str] = {}
     steps: list[RenderStep] = []
-    bounds = _video_segments(parsed, video_tracks, r0, r1, frame)
+    visible = visible_spans(parsed, video_tracks, r0, r1)
+    bounds = _video_segments(parsed, visible, r0, r1, frame)
     segments = [(a, b - a) for a, b in zip(bounds, bounds[1:], strict=False)]
     for n, (first, count) in enumerate(segments):
         s0 = r0 + first * frame
-        inputs, graph = _video_graph(
-            parsed, video_tracks, (s0, s0 + count * frame), r1, (width, height), fps, picture_ends, _Inputs(paths)
+        inputs = _Inputs(paths)
+        graph = _video_graph(
+            parsed, video_tracks, visible, (s0, s0 + count * frame), r1, (width, height), rate, picture_ends, inputs
         )
-        if len(inputs) // 8 > MAX_SEGMENT_INPUTS:
+        if inputs.count > MAX_SEGMENT_INPUTS:
             raise ValueError(
-                f"Too many very short clips close together: {len(inputs) // 8} video clips fall within a few frames "
+                f"Too many very short clips close together: {inputs.count} video clips fall within a few frames "
                 f"of each other (at most {MAX_SEGMENT_INPUTS}); lengthen or remove some"
             )
         files[f"segment{n}.txt"] = graph
-        args = [*inputs, "-/filter_complex", work(f"segment{n}.txt"), "-map", "[vout]", "-an"]
+        args = [*inputs.args, "-/filter_complex", work(f"segment{n}.txt"), "-map", "[vout]", "-an"]
         args += ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p", "-r", fps]
         args += ["-frames:v", str(count), work(f"segment{n}.mp4")]
         seconds = count * frame / TICKS_PER_SECOND
@@ -547,9 +595,9 @@ def build_render_plan(
         # PCM joins cleanly anywhere; the floor only keeps runs from being uselessly short.
         sound_bounds = _split(spans, cuts, r0, r1, TICKS_PER_SECOND // 10, set())
         for n, (a, b) in enumerate(zip(sound_bounds, sound_bounds[1:], strict=False)):
-            inputs, graph = _audio_graph(parsed, sounding, (a, b), r0, mono, _Inputs(paths))
-            files[f"sound{n}.txt"] = graph
-            args = [*inputs, "-/filter_complex", work(f"sound{n}.txt"), "-map", "[aout]", "-c:a", "pcm_f32le"]
+            inputs = _Inputs(paths)
+            files[f"sound{n}.txt"] = _audio_graph(parsed, sounding, (a, b), r0, mono, inputs)
+            args = [*inputs.args, "-/filter_complex", work(f"sound{n}.txt"), "-map", "[aout]", "-c:a", "pcm_f32le"]
             args.append(work(f"sound{n}.wav"))
             seconds = (b - a) / TICKS_PER_SECOND
             # Mixing sound runs far faster than encoding picture.
@@ -572,19 +620,23 @@ def build_render_plan(
 def _video_graph(
     parsed: ParsedSequence,
     video_tracks: list[Track],
+    visible: dict[str, list[tuple[int, int]]],
     span: tuple[int, int],
     r1: int,
     size: tuple[int, int],
-    fps: str,
+    rate: FrameRate,
     ends: dict[str, int],
     inputs: _Inputs,
-) -> tuple[list[str], str]:
+) -> str:
     """One segment's picture, ``span`` in ticks, on black; nothing past the render end ``r1`` shows.
 
+    A chain is read only over the stretches of the segment where one of its clips is ``visible``.
     ``ends`` holds each source's probed length in ticks: a clip that runs past its source's end holds
     the last frame, as it does when it is read from its start.
     """
     doc = parsed.doc
+    fps = f"{rate.num}/{rate.den}"
+    frame = TICKS_PER_SECOND * rate.den // rate.num
     s0, s1 = span
     width, height = size
     joins_from = {join.from_id: join for join in parsed.joins}
@@ -595,56 +647,69 @@ def _video_graph(
     # Bottom track first, so each overlay covers the tracks below it.
     for track in reversed(video_tracks):
         for chain in _chains(clips_on_track(doc, track.id, parsed.joins), joins_from):
-            overlaps = [(joins_to[c.id].duration, c) for c in chain[1:]]
-            # Widen the span to whole transitions so no xfade is cut; the chain's output is trimmed back.
-            lo = min([c.start for d, c in overlaps if c.start <= s0 < c.start + d], default=s0)
-            hi = max([c.start + d for d, c in overlaps if c.start < end < c.start + d], default=end)
-            kept = [c for c in chain if c.start < hi and c.end > lo]
-            if not kept:
-                continue
-            label = ""
-            chain_start = max(kept[0].start, lo)
-            for clip in kept:
-                begin, clip_end = max(clip.start, lo), min(clip.end, hi)
-                at = clip.source.in_ + begin - clip.start
-                # Past (or near) the source's end there is nothing to seek to: read from up to a second
-                # before it, and hold its last frame from there.
-                source_end = ends.get(clip.source.videoName)
-                read_from = max(clip.source.in_, min(at, source_end - TICKS_PER_SECOND)) if source_end else at
-                lead, length = at - read_from, clip_end - begin
-                index = inputs.add(clip, read_from, lead + length)
-                # setpts drops the frame rate, which xfade needs; fps restores it.
-                skip = f"trim=start={_s(lead)},setpts=PTS-STARTPTS,fps={fps}," if lead else ""
-                # The input seek puts the seek point at 0 and keeps the source's own offset between
-                # its streams; start_time=0 fills a late first frame from 0.
-                graph.append(
-                    f"[{index}:v:0]fps={fps}:start_time=0,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,"
-                    f"tpad=stop_mode=clone:stop_duration={_s(lead + length)},{skip}trim=duration={_s(length)}[v{index}]"
-                )
-                if not label:
-                    label = f"v{index}"
-                    continue
-                join = joins_to[clip.id]
-                graph.append(
-                    f"[{label}][v{index}]xfade=transition={_BLENDS[join.type]}:duration={_s(join.duration)}"
-                    f":offset={_s(clip.start - chain_start)}[x{index}]"
-                )
-                label = f"x{index}"
-            chain_end = min(kept[-1].end, hi)
-            visible_start = max(chain_start, s0)
-            graph.append(
-                f"[{label}]trim=start={_s(visible_start - chain_start)}:end={_s(min(chain_end, end) - chain_start)},"
-                f"setpts=PTS-STARTPTS+{_s(visible_start - s0)}/TB[c{label}]"
+            seen = sorted(
+                (max(a, s0), min(b, end)) for c in chain for a, b in visible.get(c.id, ()) if a < end and b > s0
             )
-            layers.append(f"c{label}")
+            # One layer per stretch the chain shows: clips covered between two stretches are never read.
+            runs: list[tuple[int, int]] = []
+            for a, b in seen:
+                if runs and a <= runs[-1][1]:
+                    runs[-1] = (runs[-1][0], max(runs[-1][1], b))
+                else:
+                    runs.append((a, b))
+            for c0, c1 in runs:
+                overlaps = [(joins_to[c.id].duration, c) for c in chain[1:]]
+                # Widen the span to whole transitions so no xfade is cut; the chain's output is trimmed back.
+                lo = min([c.start for d, c in overlaps if c.start <= c0 < c.start + d], default=c0)
+                hi = max([c.start + d for d, c in overlaps if c.start < c1 < c.start + d], default=c1)
+                kept = [c for c in chain if c.start < hi and c.end > lo]
+                if not kept:
+                    continue
+                label = ""
+                chain_start = max(kept[0].start, lo)
+                for clip in kept:
+                    begin, clip_end = max(clip.start, lo), min(clip.end, hi)
+                    at = clip.source.in_ + begin - clip.start
+                    # Past (or near) the source's end there is nothing to seek to: read from up to a second
+                    # before it, and hold its last frame from there.
+                    source_end = ends.get(clip.source.videoName)
+                    read_from = max(clip.source.in_, min(at, source_end - TICKS_PER_SECOND)) if source_end else at
+                    lead, length = at - read_from, clip_end - begin
+                    index = inputs.add(clip, read_from, lead + length)
+                    # setpts drops the frame rate, which xfade needs; fps restores it.
+                    skip = f"trim=start={_s(lead)},setpts=PTS-STARTPTS,fps={fps}," if lead else ""
+                    # The input seek puts the seek point at 0 and keeps the source's own offset between
+                    # its streams; start_time=0 fills a late first frame from 0.
+                    graph.append(
+                        f"[{index}:v:0]fps={fps}:start_time=0,scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,"
+                        f"tpad=stop_mode=clone:stop_duration={_s(lead + length)},{skip}trim=duration={_s(length)}[v{index}]"
+                    )
+                    if not label:
+                        label = f"v{index}"
+                        continue
+                    join = joins_to[clip.id]
+                    graph.append(
+                        f"[{label}][v{index}]xfade=transition={_BLENDS[join.type]}:duration={_s(join.duration)}"
+                        f":offset={_s(clip.start - chain_start)}[x{index}]"
+                    )
+                    label = f"x{index}"
+                chain_end = min(kept[-1].end, hi)
+                visible_start = max(chain_start, c0)
+                # Every chain runs at 1/fps time base here (fps and xfade set it): place it by whole frames, as
+                # setpts truncates and a seconds offset can land a hair short of its frame.
+                graph.append(
+                    f"[{label}]trim=start={_s(visible_start - chain_start)}:end={_s(min(chain_end, c1) - chain_start)},"
+                    f"setpts=PTS-STARTPTS+{(visible_start - s0) // frame}[c{label}]"
+                )
+                layers.append(f"c{label}")
 
     below = "base"
     for n, layer in enumerate(layers):
         graph.append(f"[{below}][{layer}]overlay=eof_action=pass[o{n}]")
         below = f"o{n}"
     graph.append(f"[{below}]null[vout]")
-    return inputs.args, ";\n".join(graph)
+    return ";\n".join(graph)
 
 
 def _audio_graph(
@@ -654,7 +719,7 @@ def _audio_graph(
     r0: int,
     mono: set[str],
     inputs: _Inputs,
-) -> tuple[list[str], str]:
+) -> str:
     """One sound segment, ``span`` in ticks, mixed to ``[aout]`` with exactly its share of samples.
 
     Every position is a whole sample on one grid, ``_sample(t - r0)``: a clip's samples are numbered
@@ -667,6 +732,14 @@ def _audio_graph(
     joins_from = {join.from_id: join for join in parsed.joins}
     joins_to = {join.to_id: join for join in parsed.joins}
     first = _sample(a - r0)
+    # Where each track's clips end, and their sources and gains with them: a clip that starts there continues the
+    # sound, unless either side fades that edge itself.
+    edges = {
+        (c.trackId, c.end, c.source.videoName, c.source.out, c.gainDb or 0) for c in parsed.doc.clips if not c.fadeOut
+    }
+    starts = {
+        (c.trackId, c.start, c.source.videoName, c.source.in_, c.gainDb or 0) for c in parsed.doc.clips if not c.fadeIn
+    }
     graph: list[str] = []
     mixed: list[str] = []
     for clip in clips:
@@ -675,24 +748,34 @@ def _audio_graph(
             continue
         origin = _sample(clip.start - r0)
         head, count = _sample(begin - r0) - origin, _sample(end - r0) - _sample(begin - r0)
-        wanted = _sample(clip.source.in_) + head
+        # One source offset per clip, the same for both halves of a split, so a split runs on sample for sample;
+        # rounded up, so the first wanted sample is never before the source's start.
+        wanted = _sample(begin - r0) - _sample(clip.start - r0 - clip.source.in_)
         # Seek a little early, so the decoder and resampler have settled by the first wanted sample.
-        seek = max(0, wanted - AUDIO_PREROLL)
+        seek = wanted - AUDIO_PREROLL if wanted - AUDIO_PREROLL >= AUDIO_SEEK_FLOOR else 0
         index = inputs.add(clip, seek * _TICKS_PER_SAMPLE, (wanted - seek + count + AUDIO_PREROLL) * _TICKS_PER_SAMPLE)
         filters = ["pan=stereo|c0=c0|c1=c0"] if clip.source.videoName in mono else []
         filters += [
-            # Sample 0 is the seek point: pads silence before sound that starts later (the source's A/V offset).
+            # Sample 0 is the seek point (or the file start): pads silence before sound that starts later (the source's A/V offset).
             f"aresample={AUDIO_RATE}:async=1:first_pts=0",
             "aformat=sample_fmts=fltp:channel_layouts=stereo",
             f"atrim=start_sample={wanted - seek}",
-            f"asetpts=(N+{head})/SR/TB",
+            # aresample set the time base to 1/AUDIO_RATE: stamp whole samples.
+            f"asetpts=N+{head}",
             f"apad=whole_len={count}",
             f"atrim=end_sample={count}",
         ]
         if clip.gainDb:
             filters.append(f"volume={clip.gainDb}dB")
         length = _sample(clip.end - r0) - origin
-        filters += _audio_fades(clip, length, joins_to.get(clip.id), joins_from.get(clip.id))
+        gain = clip.gainDb or 0
+        continued = (
+            not clip.fadeIn and (clip.trackId, clip.start, clip.source.videoName, clip.source.in_, gain) in edges
+        )
+        continues = (
+            not clip.fadeOut and (clip.trackId, clip.end, clip.source.videoName, clip.source.out, gain) in starts
+        )
+        filters += _audio_fades(clip, length, joins_to.get(clip.id), joins_from.get(clip.id), continued, continues)
         filters.append("asetpts=PTS-STARTPTS")
         delay = _sample(begin - r0) - first
         if not delay:
@@ -713,24 +796,31 @@ def _audio_graph(
     else:
         mix = f"anullsrc=r={AUDIO_RATE}:cl=stereo,aformat=sample_fmts=fltp,"
     graph.append(f"{mix}apad=whole_len={samples},atrim=end_sample={samples}[aout]")
-    return inputs.args, ";\n".join(graph)
+    return ";\n".join(graph)
 
 
-def _audio_fades(clip: Clip, length: int, entering: Optional[Join], leaving: Optional[Join]) -> list[str]:
+def _audio_fades(
+    clip: Clip, length: int, entering: Optional[Join], leaving: Optional[Join], continued: bool, continues: bool
+) -> list[str]:
     """Fades in clip sample numbers (``length`` samples): across a transition's overlap, else the clip's
-    own or a short one at each edge."""
+    own or a short one at each edge. An edge where the clip ``continued`` (or ``continues`` into) the same
+    source on its track, a plain split, gets no short fade: the sound runs on unbroken."""
 
     def fade(kind: str, start: int, samples: int, curve: str = "") -> str:
         return f"afade=t={kind}:ss={start}:ns={max(1, samples)}{curve}"
 
-    if entering is None:
+    if entering is None and continued and not clip.fadeIn:
+        fade_in = ""
+    elif entering is None:
         fade_in = fade("in", 0, _sample(min(clip.fadeIn or EDGE_FADE_TICKS, clip.length)))
     elif entering.type == "dip":
         half = _sample(entering.duration // 2)
         fade_in = fade("in", half, _sample(entering.duration) - half)
     else:
         fade_in = fade("in", 0, _sample(entering.duration), ":curve=qsin")
-    if leaving is None:
+    if leaving is None and continues and not clip.fadeOut:
+        fade_out = ""
+    elif leaving is None:
         samples = _sample(min(clip.fadeOut or EDGE_FADE_TICKS, clip.length))
         fade_out = fade("out", length - samples, samples)
     elif leaving.type == "dip":
@@ -738,4 +828,4 @@ def _audio_fades(clip: Clip, length: int, entering: Optional[Join], leaving: Opt
     else:
         samples = _sample(leaving.duration)
         fade_out = fade("out", length - samples, samples, ":curve=qsin")
-    return [fade_in, fade_out]
+    return [f for f in (fade_in, fade_out) if f]

@@ -2,8 +2,9 @@ import type { SegmentTarget } from '@features/sequence/core/document';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 import type { SequenceRenderPort } from '@features/sequence/core/render';
 import type { VideoWidgetValues } from '@features/video';
+import type { ReactNode } from 'react';
 
-import { createContext, use, useCallback, useSyncExternalStore } from 'react';
+import { createContext, use, useCallback, useMemo, useSyncExternalStore } from 'react';
 
 const SequenceProjectContext = createContext<SequenceProjectPort | null>(null);
 
@@ -45,7 +46,8 @@ export interface RunProgress {
 
 export interface RunProgressSource {
   get(queueItemId: string): RunProgress | undefined;
-  subscribeKey(queueItemId: string, listener: () => void): () => void;
+  /** Hears any run's change; reads return the same value while a run is unchanged, so only what changed re-renders. */
+  subscribe(listener: () => void): () => void;
 }
 
 /** The Video panel and queue as region generation sees them; App supplies the active project's. */
@@ -63,9 +65,28 @@ export interface SequenceGenerationPort {
   runProgress: RunProgressSource;
 }
 
-const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);
+/** The port's region runs alone. */
+export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'runProgress'>;
 
-export const SequenceGenerationProvider = SequenceGenerationContext.Provider;
+const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);
+const SequenceRunsContext = createContext<SequenceRuns | null>(null);
+
+/** Hands the runs on in a context of their own, so what follows runs does not re-render on Video panel edits. */
+export const SequenceGenerationProvider = ({
+  children,
+  value,
+}: {
+  children: ReactNode;
+  value: SequenceGenerationPort;
+}) => {
+  const { cancel, pending, runProgress } = value;
+  const runs = useMemo(() => ({ cancel, pending, runProgress }), [cancel, pending, runProgress]);
+  return (
+    <SequenceGenerationContext.Provider value={value}>
+      <SequenceRunsContext.Provider value={runs}>{children}</SequenceRunsContext.Provider>
+    </SequenceGenerationContext.Provider>
+  );
+};
 
 export const useSequenceGeneration = (): SequenceGenerationPort => {
   const port = use(SequenceGenerationContext);
@@ -75,13 +96,21 @@ export const useSequenceGeneration = (): SequenceGenerationPort => {
   return port;
 };
 
+export const useSequenceRuns = (): SequenceRuns => {
+  const runs = use(SequenceRunsContext);
+  if (!runs) {
+    throw new Error('Region generation needs an App-composed SequenceGenerationProvider.');
+  }
+  return runs;
+};
+
 const unsubscribed = () => {};
 
-/** One run's progress, null for none; follows that run alone, so progress re-renders only what shows it. */
+/** One run's progress, null for none; progress re-renders only what shows a run that changed. */
 export const useRunProgress = (queueItemId: string | null): RunProgress | null => {
-  const source = useSequenceGeneration().runProgress;
+  const source = useSequenceRuns().runProgress;
   const subscribe = useCallback(
-    (listener: () => void) => (queueItemId === null ? unsubscribed : source.subscribeKey(queueItemId, listener)),
+    (listener: () => void) => (queueItemId === null ? unsubscribed : source.subscribe(listener)),
     [queueItemId, source]
   );
   const read = useCallback(
@@ -96,13 +125,11 @@ export const useRunProgress = (queueItemId: string | null): RunProgress | null =
  * starts next.
  */
 export const useShownRun = (queueItemIds: readonly string[]): string | null => {
-  const source = useSequenceGeneration().runProgress;
+  const source = useSequenceRuns().runProgress;
   const key = queueItemIds.join('\n');
+  // One subscription however many runs: the source hears them all.
   const subscribe = useCallback(
-    (listener: () => void) => {
-      const offs = (key ? key.split('\n') : []).map((id) => source.subscribeKey(id, listener));
-      return () => offs.forEach((off) => off());
-    },
+    (listener: () => void) => (key ? source.subscribe(listener) : unsubscribed),
     [key, source]
   );
   const read = useCallback(() => {

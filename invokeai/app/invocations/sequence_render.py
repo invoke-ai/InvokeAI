@@ -4,6 +4,7 @@ The graph itself is built by :mod:`invokeai.app.util.sequence_render_graph`; thi
 and probes the sources, runs ffmpeg with progress and cancellation, and saves the result.
 """
 
+import math
 import os
 import re
 import subprocess
@@ -25,6 +26,7 @@ from invokeai.app.util.sequence_render_graph import (
     RenderMode,
     RenderStep,
     build_render_plan,
+    clip_label,
     output_size,
     parse_sequence,
     place_regions,
@@ -32,7 +34,7 @@ from invokeai.app.util.sequence_render_graph import (
     render_tracks,
 )
 from invokeai.app.util.video_audio import run_ffmpeg_process
-from invokeai.app.util.video_ingest import MediaProbe, probe_media_streams
+from invokeai.app.util.video_ingest import MediaProbe, VideoIngestError, probe_media_streams
 
 _OUT_TIME = re.compile(rb"out_time_us=(\d+)")
 # Seconds of ffmpeg time allowed per second of output, plus a floor for start-up; a slow-preset 4K
@@ -57,6 +59,7 @@ def _picture_end(path: Path, probe: MediaProbe) -> Optional[float]:
     category="video",
     version="1.0.0",
     classification=Classification.Prototype,
+    use_cache=False,
 )
 class SequenceRenderInvocation(BaseInvocation, WithBoard):
     """Render a timeline sequence (clips, tracks, transitions and audio) to one video."""
@@ -73,6 +76,12 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
     mode: Literal["preview", "high_quality"] = InputField(
         default="preview", description="Preview renders at half size and encodes fast; high quality at full size."
     )
+
+    def get_event_invocation(self) -> "SequenceRenderInvocation":
+        # Every progress event carries the invocation; the document can be megabytes.
+        event_invocation = self.model_copy()
+        event_invocation.sequence = ""
+        return event_invocation
 
     def invoke(self, context: InvocationContext) -> VideoOutput:
         if (self.range_start is None) != (self.range_end is None):
@@ -114,10 +123,15 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
                 picture_end = _picture_end(path, probe)
             except PermissionError:
                 raise
-            except Exception:
+            except Exception as e:
                 # A hidden take that cannot be read keeps its whole segment, as the client counts it.
                 if name in hidden_takes:
                     continue
+                if isinstance(e, VideoIngestError):
+                    user = next(clip.id for clip in clips if clip.source.videoName == name)
+                    raise ValueError(
+                        f"{clip_label(parsed.doc, user)} uses {name}, which could not be read: {e}"
+                    ) from None
                 raise
             paths[name], probes[name] = path, probe
             if picture_end is not None:
@@ -125,14 +139,16 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
         for clip in clips:
             probe = probes[clip.source.videoName]
             if clip.source.stream == "video" and not probe.has_video:
-                raise ValueError(f"Clip {clip.id} uses {clip.source.videoName}, which has no picture")
+                raise ValueError(
+                    f"{clip_label(parsed.doc, clip.id)} uses {clip.source.videoName}, which has no picture"
+                )
             source_end = (
                 picture_ends.get(clip.source.videoName)
                 if clip.source.stream == "video"
                 else (round(probe.duration * TICKS_PER_SECOND) if probe.duration is not None else None)
             )
             if source_end is not None and clip.source.in_ >= source_end:
-                raise ValueError(f"Clip {clip.id} starts past the end of {clip.source.videoName}")
+                raise ValueError(f"{clip_label(parsed.doc, clip.id)} starts past the end of {clip.source.videoName}")
         parsed = place_regions(parsed, picture_ends)
         start, end = render_span(parsed, render_range)
         if render_range:
@@ -160,6 +176,14 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
                 (work_dir / name).write_text(text, encoding="utf-8")
             total_weight = sum(step.weight for step in plan.steps)
             done = 0.0
+            sent = -1.0
+
+            def signal(value: float) -> None:
+                nonlocal sent
+                # Only forward: a step's end is rounded to the nearest, the next step's polls down.
+                if value > sent:
+                    sent = value
+                    context.util.signal_progress("Rendering sequence", value)
 
             def report_progress(step: RenderStep) -> None:
                 try:
@@ -169,10 +193,11 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
                 except OSError:
                     return
                 if times:
-                    part = min(1.0, max(0.0, int(times[-1]) / 1_000_000 / step.seconds))
-                    context.util.signal_progress("Rendering sequence", (done + part * step.weight) / total_weight)
+                    # Short of 1: a step still running (the join's faststart rewrite, say) never reads as done.
+                    part = min(0.999, max(0.0, int(times[-1]) / 1_000_000 / step.seconds))
+                    signal(math.floor((done + part * step.weight) / total_weight * 1000) / 1000)
 
-            context.util.signal_progress("Rendering sequence", 0.0)
+            signal(0.0)
             for step in plan.steps:
                 progress.unlink(missing_ok=True)
                 try:
@@ -182,15 +207,16 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
                         is_canceled=context.util.is_canceled,
                         on_poll=partial(report_progress, step),
                     )
-                except subprocess.TimeoutExpired as e:
-                    raise RuntimeError("Rendering the sequence timed out") from e
+                except subprocess.TimeoutExpired:
+                    # The timeout's own message is the ffmpeg command, with server paths in it.
+                    raise RuntimeError("Rendering the sequence timed out") from None
                 if result.returncode != 0:
                     tail = result.stderr.decode("utf-8", errors="replace").strip().replace(os.path.join(work, ""), "")
                     for name, path in paths.items():
                         tail = tail.replace(str(path), name)
                     raise RuntimeError(f"ffmpeg could not render the sequence: {tail}")
                 done += step.weight
-                context.util.signal_progress("Rendering sequence", done / total_weight)
+                signal(round(done / total_weight, 3))
             if context.util.is_canceled():
                 raise CanceledException
             # The join copies each segment's timestamps; a player must see exactly the frames rendered.

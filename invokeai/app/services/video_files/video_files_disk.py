@@ -23,7 +23,13 @@ from invokeai.app.services.video_records.video_records_common import VideoRecord
 from invokeai.app.util.mp4_metadata import read_mp4_tags, write_mp4_tags
 from invokeai.app.util.thumbnails import make_thumbnail
 from invokeai.app.util.video_audio import AudioExtractionError
-from invokeai.app.util.video_audio_peaks import compute_audio_peaks
+from invokeai.app.util.video_audio_peaks import (
+    AudioPeaksBusyError,
+    AudioPeaksCancelledError,
+    audio_peaks_job,
+    audio_peaks_paused,
+    compute_audio_peaks,
+)
 from invokeai.app.util.video_thumbnails import extract_representative_video_frame, get_video_thumbnail_name
 from invokeai.backend.util.logging import InvokeAILogger
 
@@ -42,6 +48,8 @@ class _PendingDelete:
 
 # Prefix of the same-directory temp file a metadata remux writes before replacing the video.
 _EMBED_TEMP_PREFIX = ".embed_"
+# Prefix of the same-directory temp file a video is copied to before it is renamed into place.
+_COPY_TEMP_PREFIX = ".copy_"
 # Prefix of the temp file a peak table is written to before it is renamed into place.
 _PEAKS_TEMP_PREFIX = ".peaks_"
 
@@ -54,13 +62,14 @@ class DiskVideoFileStorage(VideoFileStorageBase):
     carries as text chunks), so a downloaded video stays recallable anywhere. A JSON sidecar under
     {outputs}/videos/sidecars/ is written only when embedding fails, and is still read for videos stored before
     embedding existed. Audio peak tables for timeline waveforms are derived on first request and kept under
-    {outputs}/videos/peaks/."""
+    {outputs}/videos/peaks/v1/."""
 
     def __init__(self, output_folder: Union[str, Path]):
         self.__output_folder = output_folder if isinstance(output_folder, Path) else Path(output_folder)
         self.__thumbnails_folder = self.__output_folder / "thumbnails"
         self.__sidecars_folder = self.__output_folder / "sidecars"
-        self.__peaks_folder = self.__output_folder / "peaks"
+        # Versioned: a change to the table's format or rate gets a new folder, so old tables are never served.
+        self.__peaks_folder = self.__output_folder / "peaks" / "v1"
         self.__validate_storage_folders()
 
     def start(self, invoker: Invoker) -> None:
@@ -89,17 +98,17 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             video_path.parent.mkdir(parents=True, exist_ok=True)
 
             if move_source:
-                # Move if the source is on the same filesystem; otherwise copy then unlink.
+                # Rename if the source is on the same filesystem; otherwise copy then unlink.
                 try:
-                    shutil.move(str(source_path), str(video_path))
-                except Exception:
-                    shutil.copy2(str(source_path), str(video_path))
+                    os.replace(source_path, video_path)
+                except OSError:
+                    self.__copy_into_place(Path(source_path), video_path)
                     try:
                         Path(source_path).unlink(missing_ok=True)
                     except Exception:
                         pass
             else:
-                shutil.copy2(str(source_path), str(video_path))
+                self.__copy_into_place(Path(source_path), video_path)
             logger.info(f"Video file written: {video_path}")
 
             tags = {
@@ -159,6 +168,17 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 logger.error(f"Failed to clean up partially saved files for {video_name}: {cleanup_err}")
             raise VideoFileSaveException from e
 
+    @staticmethod
+    def __copy_into_place(source: Path, video_path: Path) -> None:
+        # The record can exist already: a reader (a peaks decode) must never see a half-copied file.
+        fd, tmp_name = tempfile.mkstemp(prefix=_COPY_TEMP_PREFIX, suffix=".mp4", dir=video_path.parent)
+        os.close(fd)
+        try:
+            shutil.copy2(source, tmp_name)
+            os.replace(tmp_name, video_path)
+        finally:
+            Path(tmp_name).unlink(missing_ok=True)
+
     def delete(self, video_name: str, video_subfolder: str = "") -> None:
         token = self.stage_delete(video_name, video_subfolder)
         self.commit_delete(token)
@@ -172,11 +192,12 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 manifest.write(json.dumps({"video_name": video_name, "video_subfolder": video_subfolder}))
                 manifest.flush()
                 os.fsync(manifest.fileno())
-            for index, source in enumerate(candidates):
-                if source.exists():
-                    destination = staging_dir / str(index)
-                    source.replace(destination)
-                    staged.append((source, destination))
+            with audio_peaks_paused(candidates[0]):
+                for index, source in enumerate(candidates):
+                    if source.exists():
+                        destination = staging_dir / str(index)
+                        source.replace(destination)
+                        staged.append((source, destination))
             return _StagedDelete(directory=staging_dir, files=staged)
         except Exception as e:
             for source, destination in reversed(staged):
@@ -242,9 +263,8 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         shutil.rmtree(token.directory, ignore_errors=True)
 
     def __delete_candidates(self, name: str, subfolder: str) -> list[Path]:
-        # The video comes first: a peak table written after it is gone is removed by get_audio_peaks, and one
-        # written before is still here to be staged or purged. Staged deletes on disk name files by index here,
-        # so new kinds are appended.
+        # The video comes first; stage_delete and __purge_files key the peaks computation they cancel on it.
+        # Staged deletes on disk name files by index here, so new kinds are appended.
         return [
             self.get_path(name, video_subfolder=subfolder),
             self.get_path(name, thumbnail=True, video_subfolder=subfolder),
@@ -253,8 +273,10 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         ]
 
     def __purge_files(self, name: str, subfolder: str) -> None:
-        for path in self.__delete_candidates(name, subfolder):
-            path.unlink(missing_ok=True)
+        candidates = self.__delete_candidates(name, subfolder)
+        with audio_peaks_paused(candidates[0]):
+            for path in candidates:
+                path.unlink(missing_ok=True)
 
     @staticmethod
     def __fsync_directory(directory: Path) -> None:
@@ -333,16 +355,40 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         except FileNotFoundError:
             pass
         video_path = self.get_path(video_name, video_subfolder=video_subfolder)
-        if not video_path.exists():
-            raise VideoFileNotFoundException
-        try:
-            peaks = compute_audio_peaks(video_path)
-        except AudioExtractionError:
+        with audio_peaks_job(video_path) as job:
+            try:
+                return peaks_path.read_bytes()  # Written by a request that finished since the first read.
+            except FileNotFoundError:
+                pass
             if not video_path.exists():
-                raise VideoFileNotFoundException  # Deleted while ffmpeg read it: not a decode failure.
-            raise
+                raise VideoFileNotFoundException
+            try:
+                peaks = compute_audio_peaks(video_path, job)
+            except AudioPeaksCancelledError:
+                # A delete is under way and may still roll back: the client's retry learns which.
+                raise AudioPeaksBusyError(f"{video_name} is being deleted")
+            except AudioExtractionError:
+                if not video_path.exists():
+                    raise VideoFileNotFoundException  # Removed outside a delete path.
+                raise
+            try:
+                self.__write_peaks(peaks_path, peaks)
+            except OSError as error:
+                # The table is only a cache: the caller still gets it.
+                InvokeAILogger.get_logger().warning(f"Could not store the audio peaks of {video_name}: {error}")
+            if job.cancelled:
+                # Cancelled after the decode: a delete that gave up waiting for this job has passed this table by.
+                try:
+                    peaks_path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # Held open by a reader on Windows: an orphaned table, never served once the video is gone.
+                raise AudioPeaksBusyError(f"{video_name} is being deleted")
+        return peaks
+
+    @staticmethod
+    def __write_peaks(peaks_path: Path, peaks: bytes) -> None:
         peaks_path.parent.mkdir(parents=True, exist_ok=True)
-        # Renamed into place whole, so a concurrent first request never reads part of a table.
+        # Renamed into place whole, so a concurrent reader never sees part of a table.
         fd, tmp_name = tempfile.mkstemp(prefix=_PEAKS_TEMP_PREFIX, dir=peaks_path.parent)
         try:
             with os.fdopen(fd, "wb") as tmp:
@@ -350,13 +396,14 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 # On disk before the rename, so a crash cannot leave an empty table, which reads as "no sound".
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp_name, peaks_path)
+            try:
+                os.replace(tmp_name, peaks_path)
+            except PermissionError:
+                # Windows refuses to replace a table a reader holds open: that table is this one's equal.
+                if not peaks_path.exists():
+                    raise
         finally:
             Path(tmp_name).unlink(missing_ok=True)
-        if not video_path.exists():
-            # Deleted while the table was computed: the delete has already passed this file by.
-            peaks_path.unlink(missing_ok=True)
-        return peaks
 
     def __embed_tags(self, video_path: Path, tags: dict[str, str]) -> bool:
         """Make ``video_path``'s keyed metadata carry exactly ``tags`` — the record being saved, which
@@ -386,9 +433,10 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 tmp_path.unlink(missing_ok=True)
 
     def __sweep_embed_temps(self) -> None:
-        """Remove remux and peak-table temp files a crash left behind: they are never referenced by a record."""
+        """Remove remux, copy and peak-table temp files a crash left behind: they are never referenced by a record."""
         stale_files = [
             *self.__output_folder.rglob(f"{_EMBED_TEMP_PREFIX}*.mp4"),
+            *self.__output_folder.rglob(f"{_COPY_TEMP_PREFIX}*.mp4"),
             *self.__peaks_folder.rglob(f"{_PEAKS_TEMP_PREFIX}*"),
         ]
         for stale in stale_files:

@@ -130,17 +130,17 @@ describe('runProgress', () => {
     expect(progress().get('run-3')).toBeUndefined();
 
     const heard = vi.fn();
-    const unsubscribe = progress().subscribeKey('run-1', heard);
+    const unsubscribe = progress().subscribe(heard);
     // Item 11 finished first; its last progress lingers while 12 runs.
     await act(() => itemProgressStore.set(11, { image: null, message: 'Saving video', percentage: 1 }));
+    // Until 12 reports, 11 is the one with progress.
+    expect(progress().get('run-1')?.message).toBe('Saving video');
     await act(() => itemProgressStore.set(12, { image, message: 'Denoising 3/30', percentage: 0.1 }));
     expect(progress().get('run-1')).toEqual({ image, message: 'Denoising 3/30', waiting: false });
     expect(heard).toHaveBeenCalled();
+    // Equal reads are the same value, as useSyncExternalStore needs.
+    expect(progress().get('run-1')).toBe(progress().get('run-1'));
     unsubscribe();
-
-    await act(() => root.unmount());
-    expect(progress().get('run-1')).toBeUndefined();
-    root = createRoot(host);
     itemProgressStore.clearAll();
   });
 });
