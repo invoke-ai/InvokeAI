@@ -1411,6 +1411,70 @@ describe('generation regions', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it('publishes its claim anew only when its words change, on the latest panel, without dropping a run under way', async () => {
+    const submit = vi.fn();
+    const claims: Parameters<SequenceGenerationPort['claimInvoke']>[0][] = [];
+    const released: string[] = [];
+    const WAN_I2V_ONLY = { ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig;
+    const panel = (positivePrompt: string, model = WAN_I2V_ONLY) => ({
+      ...createDefaultVideoWidgetValues([model]),
+      firstFrameImage: { height: 720, image_name: 'start.png', width: 1280 },
+      positivePrompt,
+    });
+    const port = (prompt: string, overrides: Partial<SequenceGenerationPort> = {}) =>
+      stubGenerationPort({
+        claimInvoke,
+        submit,
+        videoValues: panel(prompt),
+        ...overrides,
+      });
+    const claimInvoke: SequenceGenerationPort['claimInvoke'] = (next) => {
+      claims.push(next);
+      return () => released.push(next.description);
+    };
+    const show = (value: SequenceGenerationPort) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            <SequenceGenerationProvider value={value}>
+              <TimelineStoreProvider value={store}>
+                <TimelineEditor runtime={runtime} />
+              </TimelineStoreProvider>
+            </SequenceGenerationProvider>
+          </Harness>
+        )
+      );
+    withFox();
+    await show(port('a fox runs'));
+    await vi.waitFor(() => expect(claims).toHaveLength(1));
+
+    // The same words: the claim held runs what the panel holds now.
+    await show(port('a fox jumps'));
+    expect(claims).toHaveLength(1);
+    let release = () => {};
+    imageGate.wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = claims[0]!.run(false);
+
+    // Other words while its start image is looked up: a new claim, and the run goes on.
+    await show(port('a fox jumps', { validate: () => ['no'] }));
+    expect(claims).toHaveLength(2);
+    expect(claims[1]!.unavailableReason).toBeDefined();
+    await show(port('a fox jumps'));
+    expect(claims).toHaveLength(3);
+    expect(released).toHaveLength(2);
+    await act(async () => {
+      release();
+      await running;
+    });
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0][0].values.positivePrompt).toBe('a fox jumps');
+
+    await act(() => root?.render(<div />));
+    expect(released).toHaveLength(claims.length);
+  });
+
   it('adds and queues nothing when the timeline closes while the new region’s start image is looked up', async () => {
     const submit = vi.fn();
     type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
