@@ -212,10 +212,6 @@ describe('sequence monitor', () => {
     await userEvent.keyboard(' ');
     expect(button('Pause')).not.toBeNull();
     expect(store.getSnapshot().selectedId).toBeNull();
-    // Firefox selects on the keyup unless it is prevented too.
-    const keyup = new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key: ' ' });
-    document.activeElement!.dispatchEvent(keyup);
-    expect(keyup.defaultPrevented).toBe(true);
     await userEvent.keyboard('{Enter}');
     expect(store.getSnapshot().selectedId).toBe('one');
   });

@@ -352,13 +352,6 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
     [player, store]
   );
 
-  // Firefox clicks a focused button on Space's keyup, whatever became of its keydown.
-  const handleKeyUp = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (isBareSpaceOnItem(event)) {
-      event.preventDefault();
-    }
-  }, []);
-
   return (
     <Flex
       ref={rootRef}
@@ -371,7 +364,6 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       role="region"
       w="full"
       onKeyDown={handleKeyDown}
-      onKeyUp={handleKeyUp}
     >
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
