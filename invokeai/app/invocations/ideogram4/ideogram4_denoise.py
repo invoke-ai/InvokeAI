@@ -17,7 +17,6 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import (
     LatentsMetaOutput,
     build_denoise_metadata,
-    extract_conditioning_metadata,
     serialize_lora_metadata,
 )
 from invokeai.app.invocations.model import TransformerField
@@ -204,16 +203,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             else None,
         )
 
-        cond_updates = extract_conditioning_metadata(
-            self.positive_conditioning, getattr(self, "negative_conditioning", None)
+        metadata = build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
         )
-        if "loras" in cond_updates and "loras" in updates:
-            updates["loras"] = serialize_lora_metadata(updates.get("loras"), cond_updates.get("loras"))
-        for k, v in cond_updates.items():
-            if k not in updates:
-                updates[k] = v
-
-        metadata = build_denoise_metadata(getattr(self, "metadata", None), updates)
         if _explicit_mu(self.mu) is None:
             # The node runs the preset's mu, so a mu recorded by an upstream node does not describe this image.
             metadata.root.pop("ideogram4_mu", None)

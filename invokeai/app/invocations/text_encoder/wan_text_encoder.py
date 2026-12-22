@@ -8,7 +8,7 @@ from invokeai.app.invocations.fields import (
     UIComponent,
     WanConditioningField,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model
+from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import WanT5EncoderField
 from invokeai.app.invocations.primitives import WanConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -64,12 +64,13 @@ class WanTextEncoderInvocation(BaseInvocation):
             conditionings=[WanConditioningInfo(prompt_embeds=prompt_embeds, prompt_attention_mask=attention_mask)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
+        wan_t5_encoder_model, wan_component_source = extract_standalone_encoder_and_source(self.wan_t5_encoder)
         return WanConditioningOutput(
             conditioning=WanConditioningField(
                 conditioning_name=conditioning_name,
                 prompt=self.prompt,
-                wan_t5_encoder_model=extract_encoder_model(self.wan_t5_encoder),
-                wan_component_source=getattr(self, "wan_component_source", None),
+                wan_t5_encoder_model=wan_t5_encoder_model,
+                wan_component_source=wan_component_source,
             )
         )
 

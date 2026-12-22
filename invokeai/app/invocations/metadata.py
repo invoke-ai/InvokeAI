@@ -44,6 +44,7 @@ from invokeai.app.invocations.model import (
 from invokeai.app.invocations.primitives import LatentsOutput, StringOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.controlnet_utils import CONTROLNET_MODE_VALUES, CONTROLNET_RESIZE_VALUES
+from invokeai.backend.model_manager.taxonomy import ModelType
 from invokeai.version.invokeai_version import __version__
 
 
@@ -425,7 +426,7 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 # other 1.x, ignoring unknown keys); a major bump renames, removes or retypes one. A record
 # without the key predates versioning and is read with the same rules. Documented, with the
 # field table, in docs/development/Architecture/media-metadata.
-CORE_METADATA_VERSION = "1.5.0"
+CORE_METADATA_VERSION = "1.6.0"
 
 
 def _serialize_lora_entry(
@@ -709,20 +710,62 @@ def _ref_image_dedup_key(entry: Any) -> Optional[tuple[Any, Any, Any]]:
     return (cfg_type, image_name, model_key)
 
 
-def extract_encoder_model(field: Any) -> Optional[ModelIdentifierField]:
+def extract_encoder_model(
+    field: Any,
+    *,
+    expected_types: Optional[frozenset[ModelType]] = None,
+) -> Optional[ModelIdentifierField]:
     """Safely extract ModelIdentifierField from an encoder wrapper or submodel field,
-    ignoring test mocks (MagicMock), strings, and non-model objects."""
+    ignoring test mocks (MagicMock), strings, and non-model objects.
+
+    When ``expected_types`` is provided, only models whose ``type`` is in ``expected_types`` are returned."""
     if field is None:
         return None
     val = getattr(field, "text_encoder", field)
+    model: Optional[ModelIdentifierField] = None
     if isinstance(val, ModelIdentifierField):
-        return val
-    if isinstance(val, dict) and "key" in val:
+        model = val
+    elif isinstance(val, dict) and "key" in val:
         try:
-            return ModelIdentifierField.model_validate(val)
+            model = ModelIdentifierField.model_validate(val)
         except Exception:
             return None
-    return None
+    if model is None:
+        return None
+    if expected_types is not None and model.type not in expected_types:
+        return None
+    return model
+
+
+def extract_component_source(field: Any) -> Optional[ModelIdentifierField]:
+    """Safely extract a component source ModelIdentifierField from a direct field or wrapper."""
+    return extract_encoder_model(field)
+
+
+def extract_standalone_encoder_and_source(
+    field: Any,
+    expected_encoder_types: Optional[frozenset[ModelType]] = None,
+) -> tuple[Optional[ModelIdentifierField], Optional[ModelIdentifierField]]:
+    """Split an encoder field into ``(standalone_encoder, component_source)``.
+
+    A ``ModelIdentifierField`` with ``type == ModelType.Main`` is routed to ``component_source``
+    rather than misclassified as a standalone encoder. For composite wrappers where a standalone
+    encoder pairs with a ``Main`` Diffusers source on ``connectors``, ``tokenizer``, or ``processor``
+    (LTX-2, MiniMax H3, MiniMax-H3-Image), both ``(standalone_encoder, source)`` are returned.
+    ``build_denoise_metadata()`` drops ``*_component_source`` when it matches the denoise main model."""
+    model = extract_encoder_model(field)
+    if model is None:
+        return None, None
+    if model.type == ModelType.Main:
+        return None, model
+    standalone = None if (expected_encoder_types is not None and model.type not in expected_encoder_types) else model
+    source: Optional[ModelIdentifierField] = None
+    for attr in ("connectors", "tokenizer", "processor"):
+        candidate = extract_encoder_model(getattr(field, attr, None))
+        if candidate is not None and candidate.type == ModelType.Main:
+            source = candidate
+            break
+    return standalone, source
 
 
 def extract_loras_metadata(loras: Any) -> Optional[list[LoRAMetadataField]]:
@@ -768,15 +811,29 @@ def extract_conditioning_metadata(
         return getattr(item, key, None)
 
     def _select_prompt(items: Sequence[Any]) -> Optional[str]:
-        prompts = [p for item in items if (p := _get(item, "prompt")) is not None]
-        if not prompts:
+        if not items:
             return None
         if len(items) == 1:
-            return prompts[0]
+            return _get(items[0], "prompt")
         unmasked = [p for item in items if _get(item, "mask") is None and (p := _get(item, "prompt")) is not None]
-        candidates = unmasked if unmasked else prompts
+        if unmasked:
+            candidates = unmasked
+        elif all(_get(item, "mask") is not None for item in items):
+            candidates = [p for item in items if (p := _get(item, "prompt")) is not None]
+        else:
+            return None
+        if not candidates:
+            return None
         non_empty = [p for p in candidates if isinstance(p, str) and p.strip()]
         return ", ".join(non_empty) if non_empty else candidates[0]
+
+    def _first_unmasked(items: Sequence[Any]) -> Optional[Any]:
+        if not items:
+            return None
+        for item in items:
+            if _get(item, "mask") is None:
+                return item
+        return items[0]
 
     # Single vs. Multi-Prompt: Positive & Negative
     for prefix, items in (("positive", pos_list), ("negative", neg_list)):
@@ -788,31 +845,35 @@ def extract_conditioning_metadata(
             if prompts:
                 updates[f"{prefix}_prompts"] = prompts
 
-    regions = [
-        {"positive_prompt": p}
-        for item in pos_list
-        if _get(item, "mask") is not None and (p := _get(item, "prompt")) is not None
-    ]
+    regions: list[dict[str, str]] = []
+    for item in pos_list:
+        if _get(item, "mask") is not None and (p := _get(item, "prompt")) is not None:
+            regions.append({"positive_prompt": p})
+    for item in neg_list:
+        if _get(item, "mask") is not None and (p := _get(item, "prompt")) is not None:
+            regions.append({"negative_prompt": p})
     if regions:
         updates["regions"] = regions
 
     # SDXL style prompts & clip skip
-    if pos_list:
-        style_prompt = _get(pos_list[0], "style_prompt")
+    pos_primary = _first_unmasked(pos_list)
+    if pos_primary is not None:
+        style_prompt = _get(pos_primary, "style_prompt")
         if style_prompt is not None:
             updates["positive_style_prompt"] = style_prompt
-        skipped_layers = _get(pos_list[0], "skipped_layers")
+        skipped_layers = _get(pos_primary, "skipped_layers")
         if skipped_layers is not None:
             updates["clip_skip"] = skipped_layers
-        aesthetic_score = _get(pos_list[0], "aesthetic_score")
+        aesthetic_score = _get(pos_primary, "aesthetic_score")
         if aesthetic_score is not None:
             updates["positive_aesthetic_score"] = aesthetic_score
 
-    if neg_list:
-        style_prompt = _get(neg_list[0], "style_prompt")
+    neg_primary = _first_unmasked(neg_list)
+    if neg_primary is not None:
+        style_prompt = _get(neg_primary, "style_prompt")
         if style_prompt is not None:
             updates["negative_style_prompt"] = style_prompt
-        aesthetic_score = _get(neg_list[0], "aesthetic_score")
+        aesthetic_score = _get(neg_primary, "aesthetic_score")
         if aesthetic_score is not None:
             updates["negative_aesthetic_score"] = aesthetic_score
 
@@ -823,19 +884,23 @@ def extract_conditioning_metadata(
         "clip_l_model",
         "clip_g_model",
         "mistral_encoder",
+        "mistral_source",
         "qwen3_encoder",
         "qwen3_source",
         "qwen3_5_encoder",
         "qwen3_vl_encoder",
+        "qwen3_vl_vision_tower",
         "qwen_vl_encoder",
+        "qwen_image_qwen_vl_encoder",
+        "qwen_image_component_source",
         "glm_encoder",
-        "component_source",
         "wan_t5_encoder_model",
         "wan_component_source",
         "ltx2_text_encoder_model",
         "ltx2_component_source",
         "minimax_h3_text_encoder_model",
         "minimax_h3_component_source",
+        "minimax_h3_image_component_source",
     )
     for item in (*pos_list, *neg_list):
         for attr in standalone_attrs:
@@ -881,6 +946,10 @@ def extract_conditioning_metadata(
         if color_palette is not None and "ideogram4_color_palette" not in updates:
             updates["ideogram4_color_palette"] = color_palette
 
+        ideogram4_caption = _get(item, "ideogram4_caption")
+        if ideogram4_caption is not None and "ideogram4_caption" not in updates:
+            updates["ideogram4_caption"] = ideogram4_caption
+
         quantization = _get(item, "quantization")
         if quantization is not None and "qwen_image_quantization" not in updates:
             updates["qwen_image_quantization"] = quantization
@@ -907,28 +976,90 @@ def extract_conditioning_metadata(
     return updates
 
 
-def build_denoise_metadata(existing: Optional[MetadataField], updates: dict[str, Any]) -> MetadataField:
-    """Build a new MetadataField by copying existing metadata and merging denoise updates without mutating input."""
+def build_denoise_metadata(
+    existing: Optional[MetadataField],
+    updates: dict[str, Any],
+    *,
+    positive_conditioning: Union[Any, list[Any], None] = None,
+    negative_conditioning: Union[Any, list[Any], None] = None,
+    cond_updates: Optional[dict[str, Any]] = None,
+) -> MetadataField:
+    """Build a new MetadataField by copying existing metadata and merging denoise updates without mutating input.
+
+    When ``cond_updates`` is provided (e.g. after family-specific remapping such as SDXL refiner) or
+    ``positive_conditioning`` / ``negative_conditioning`` are passed, conditioning LoRAs are merged and
+    deduplicated with ``updates["loras"]`` and non-overridden conditioning keys fill into a copy of ``updates``."""
+    merged_updates = dict(updates)
+    resolved_cond_updates: Optional[dict[str, Any]] = None
+    if cond_updates is not None:
+        resolved_cond_updates = cond_updates
+    elif positive_conditioning is not None or negative_conditioning is not None:
+        resolved_cond_updates = extract_conditioning_metadata(positive_conditioning, negative_conditioning)
+
+    if resolved_cond_updates:
+        if "loras" in resolved_cond_updates and "loras" in merged_updates:
+            merged_updates["loras"] = serialize_lora_metadata(
+                merged_updates.get("loras"), resolved_cond_updates.get("loras")
+            )
+        for k, v in resolved_cond_updates.items():
+            if k not in merged_updates:
+                merged_updates[k] = v
+
+    # Drop redundant *_component_source / *_source keys when they merely point at the active main model.
+    main_keys: set[str] = set()
+    for mk in ("model", "minimax_h3_hybrid_base_model"):
+        mv = merged_updates.get(mk)
+        key = mv.get("key") if isinstance(mv, dict) else getattr(mv, "key", None)
+        if isinstance(key, str) and key:
+            main_keys.add(key)
+    if main_keys:
+        for src_key in (
+            "ltx2_component_source",
+            "minimax_h3_component_source",
+            "minimax_h3_image_component_source",
+            "wan_component_source",
+            "qwen_image_component_source",
+            "qwen3_source",
+            "mistral_source",
+        ):
+            sv = merged_updates.get(src_key)
+            s_key = sv.get("key") if isinstance(sv, dict) else getattr(sv, "key", None)
+            if isinstance(s_key, str) and s_key in main_keys:
+                merged_updates.pop(src_key, None)
+
     md: dict[str, Any] = {} if existing is None else existing.root.copy()
     existing_gen_mode = md.get("generation_mode")
-    md.update(updates)
-    if existing_gen_mode is not None and "generation_mode" in updates:
+    existing_pos_prompt = md.get("positive_prompt")
+    has_compiled_caption = any(
+        k in merged_updates for k in ("flux3_caption", "moss_image_layout_prompt", "ideogram4_caption")
+    )
+    md.update(merged_updates)
+    if existing_gen_mode is not None and "generation_mode" in merged_updates:
         md["generation_mode"] = existing_gen_mode
+    # Keep the user's typed positive_prompt when a caption/layout builder supplied the encoded string.
+    if (
+        has_compiled_caption
+        and isinstance(existing_pos_prompt, str)
+        and existing_pos_prompt.strip()
+        and "positive_prompt" in (resolved_cond_updates or {})
+        and "positive_prompt" not in updates
+    ):
+        md["positive_prompt"] = existing_pos_prompt
 
     # Clear stale regional and multi-prompt collections when switching to single-prompt / non-regional
-    if "positive_prompt" in updates:
-        if "positive_prompts" not in updates:
+    if "positive_prompt" in merged_updates:
+        if "positive_prompts" not in merged_updates:
             md.pop("positive_prompts", None)
-        if "regions" not in updates:
+        if "regions" not in merged_updates:
             md.pop("regions", None)
-    if "negative_prompt" in updates and "negative_prompts" not in updates:
+    if "negative_prompt" in merged_updates and "negative_prompts" not in merged_updates:
         md.pop("negative_prompts", None)
 
     # Denoise execution lists must be authoritative to the executing denoise node.
     authoritative_lists = ("loras", "controlnets", "t2iAdapters", "ref_images")
     for key in authoritative_lists:
-        if key in updates:
-            md[key] = updates[key]
+        if key in merged_updates:
+            md[key] = merged_updates[key]
             if key == "controlnets":
                 md.pop("control_layers", None)
             elif key == "ref_images":

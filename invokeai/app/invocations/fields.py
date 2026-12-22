@@ -409,6 +409,7 @@ class FluxConditioningField(BaseModel):
     mistral_encoder: Optional[ModelIdentifierField] = Field(
         default=None, description="Standalone Mistral encoder model"
     )
+    mistral_source: Optional[ModelIdentifierField] = Field(default=None, description="Source model for Mistral encoder")
     qwen3_encoder: Optional[ModelIdentifierField] = Field(default=None, description="Standalone Qwen3 encoder model")
     qwen3_source: Optional[ModelIdentifierField] = Field(default=None, description="Source model for Qwen3 encoder")
     loras: Optional[list[LoRAMetadataField]] = Field(default=None, description="LoRAs applied to text encoders")
@@ -472,7 +473,9 @@ class ZImageConditioningField(BaseModel):
     loras: Optional[list[LoRAMetadataField]] = Field(default=None, description="LoRAs applied to text encoders")
     seed_variance_enabled: Optional[bool] = Field(default=None, description="Whether seed variance is enabled")
     seed_variance_strength: Optional[float] = Field(default=None, description="Seed variance strength")
-    seed_variance_randomize_percent: Optional[int] = Field(default=None, description="Seed variance randomize percent")
+    seed_variance_randomize_percent: Optional[float] = Field(
+        default=None, description="Seed variance randomize percent"
+    )
 
 
 class ErnieImageConditioningField(BaseModel):
@@ -490,7 +493,8 @@ class Ideogram4ConditioningField(BaseModel):
 
     conditioning_name: str = Field(description="The name of conditioning tensor")
     prompt: Optional[str] = Field(default=None, description="The prompt text")
-    color_palette: Optional[str] = Field(default=None, description="Color palette")
+    color_palette: Optional[list[str]] = Field(default=None, description="Color palette")
+    ideogram4_caption: Optional[str] = Field(default=None, description="Structured JSON caption encoded for Ideogram 4")
     qwen3_vl_encoder: Optional[ModelIdentifierField] = Field(
         default=None, description="Standalone Qwen3-VL encoder model"
     )
@@ -503,10 +507,13 @@ class QwenImageConditioningField(BaseModel):
     conditioning_name: str = Field(description="The name of conditioning tensor")
     prompt: Optional[str] = Field(default=None, description="The prompt text")
     quantization: Optional[str] = Field(default=None, description="Quantization mode")
-    qwen_vl_encoder: Optional[ModelIdentifierField] = Field(
+    qwen_image_qwen_vl_encoder: Optional[ModelIdentifierField] = Field(
         default=None, description="Standalone Qwen-VL encoder model"
     )
-    component_source: Optional[ModelIdentifierField] = Field(default=None, description="Component source model")
+    qwen_image_component_source: Optional[ModelIdentifierField] = Field(
+        default=None, description="Qwen Image component source model"
+    )
+    loras: Optional[list[LoRAMetadataField]] = Field(default=None, description="LoRAs applied to text encoders")
 
 
 class Krea2ConditioningField(BaseModel):
@@ -522,13 +529,20 @@ class Krea2ConditioningField(BaseModel):
     qwen3_vl_encoder: Optional[ModelIdentifierField] = Field(
         default=None, description="Standalone Qwen3-VL encoder model"
     )
+    qwen3_vl_vision_tower: Optional[ModelIdentifierField] = Field(
+        default=None, description="Standalone Qwen3-VL vision tower model"
+    )
     loras: Optional[list[LoRAMetadataField]] = Field(default=None, description="LoRAs applied to text encoders")
     rebalance_enabled: Optional[bool] = Field(default=None, description="Whether conditioning rebalance is enabled")
     rebalance_multiplier: Optional[float] = Field(default=None, description="Conditioning rebalance multiplier")
-    rebalance_weights: Optional[list[str]] = Field(default=None, description="Conditioning rebalance weights")
+    rebalance_weights: Optional[str] = Field(
+        default=None, description="Conditioning rebalance weights (comma-separated string)"
+    )
     seed_variance_enabled: Optional[bool] = Field(default=None, description="Whether seed variance is enabled")
     seed_variance_strength: Optional[float] = Field(default=None, description="Seed variance strength")
-    seed_variance_randomize_percent: Optional[int] = Field(default=None, description="Seed variance randomize percent")
+    seed_variance_randomize_percent: Optional[float] = Field(
+        default=None, description="Seed variance randomize percent"
+    )
 
 
 class QwenImage21ConditioningField(BaseModel):
@@ -538,6 +552,9 @@ class QwenImage21ConditioningField(BaseModel):
     prompt: Optional[str] = Field(default=None, description="The prompt text")
     qwen3_vl_encoder: Optional[ModelIdentifierField] = Field(
         default=None, description="Standalone Qwen3-VL encoder model"
+    )
+    qwen3_vl_vision_tower: Optional[ModelIdentifierField] = Field(
+        default=None, description="Standalone Qwen3-VL vision tower model"
     )
 
 
@@ -674,6 +691,13 @@ class MiniMaxH3ImageConditioningField(BaseModel):
     """
 
     conditioning_name: str = Field(description="The name of conditioning tensor")
+    prompt: Optional[str] = Field(default=None, description="The prompt text")
+    minimax_h3_text_encoder_model: Optional[ModelIdentifierField] = Field(
+        default=None, description="Standalone MiniMax H3 text encoder model"
+    )
+    minimax_h3_image_component_source: Optional[ModelIdentifierField] = Field(
+        default=None, description="MiniMax-H3-Image component source model"
+    )
 
 
 class LTX2ConditioningField(BaseModel):

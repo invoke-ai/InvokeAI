@@ -110,6 +110,80 @@
             "name": "seed",
             "label": "",
             "value": 0
+          },
+          "noise": {
+            "name": "noise",
+            "label": ""
+          },
+          "add_noise": {
+            "name": "add_noise",
+            "label": "",
+            "value": true
+          },
+          "control_lora": {
+            "name": "control_lora",
+            "label": ""
+          },
+          "negative_text_conditioning": {
+            "name": "negative_text_conditioning",
+            "label": ""
+          },
+          "redux_conditioning": {
+            "name": "redux_conditioning",
+            "label": ""
+          },
+          "fill_conditioning": {
+            "name": "fill_conditioning",
+            "label": ""
+          },
+          "cfg_scale": {
+            "name": "cfg_scale",
+            "label": "",
+            "value": 1.0
+          },
+          "cfg_scale_start_step": {
+            "name": "cfg_scale_start_step",
+            "label": "",
+            "value": 0
+          },
+          "cfg_scale_end_step": {
+            "name": "cfg_scale_end_step",
+            "label": "",
+            "value": -1
+          },
+          "scheduler": {
+            "name": "scheduler",
+            "label": "",
+            "value": "euler"
+          },
+          "control": {
+            "name": "control",
+            "label": ""
+          },
+          "controlnet_vae": {
+            "name": "controlnet_vae",
+            "label": ""
+          },
+          "ip_adapter": {
+            "name": "ip_adapter",
+            "label": ""
+          },
+          "kontext_conditioning": {
+            "name": "kontext_conditioning",
+            "label": ""
+          },
+          "dype_preset": {
+            "name": "dype_preset",
+            "label": "",
+            "value": "off"
+          },
+          "dype_scale": {
+            "name": "dype_scale",
+            "label": ""
+          },
+          "dype_exponent": {
+            "name": "dype_exponent",
+            "label": ""
           }
         }
       },
@@ -138,6 +212,16 @@
           "vae": {
             "name": "vae",
             "label": ""
+          },
+          "tiled": {
+            "name": "tiled",
+            "label": "",
+            "value": false
+          },
+          "tile_size": {
+            "name": "tile_size",
+            "label": "",
+            "value": 0
           }
         }
       },
@@ -174,6 +258,16 @@
           "vae": {
             "name": "vae",
             "label": ""
+          },
+          "tiled": {
+            "name": "tiled",
+            "label": "",
+            "value": false
+          },
+          "tile_size": {
+            "name": "tile_size",
+            "label": "",
+            "value": 0
           }
         }
       },
@@ -248,6 +342,10 @@
             "name": "prompt",
             "label": "",
             "value": "a cat wearing a birthday hat"
+          },
+          "mask": {
+            "name": "mask",
+            "label": ""
           }
         }
       },

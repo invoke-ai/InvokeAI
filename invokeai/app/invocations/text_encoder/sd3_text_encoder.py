@@ -100,8 +100,6 @@ class Sd3TextEncoderInvocation(BaseInvocation):
 
         conditioning_name = context.conditioning.save(conditioning_data)
         all_loras = list(getattr(self.clip_l, "loras", []) or []) + list(getattr(self.clip_g, "loras", []) or [])
-        if self.t5_encoder is not None:
-            all_loras.extend(getattr(self.t5_encoder, "loras", []) or [])
         loras = extract_loras_metadata(all_loras)
         return SD3ConditioningOutput(
             conditioning=SD3ConditioningField(

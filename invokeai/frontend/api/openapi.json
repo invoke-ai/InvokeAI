@@ -20790,7 +20790,7 @@
         "tags": ["anima", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - Anima + Metadata",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -29491,7 +29491,7 @@
         "tags": ["primitives", "conditioning", "collection"],
         "title": "Conditioning Collection Primitive",
         "type": "object",
-        "version": "1.0.2",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ConditioningCollectionOutput"
         }
@@ -35814,7 +35814,7 @@
         "tags": ["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - SD1.5, SDXL + Metadata",
         "type": "object",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -43589,6 +43589,18 @@
             "default": null,
             "description": "Standalone Mistral encoder model"
           },
+          "mistral_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Source model for Mistral encoder"
+          },
           "qwen3_encoder": {
             "anyOf": [
               {
@@ -45039,7 +45051,7 @@
         "tags": ["flux", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "FLUX Denoise + Metadata",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -53401,7 +53413,10 @@
           "color_palette": {
             "anyOf": [
               {
-                "type": "string"
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
@@ -53410,6 +53425,19 @@
             "default": null,
             "description": "Color palette",
             "title": "Color Palette"
+          },
+          "ideogram4_caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Structured JSON caption encoded for Ideogram 4",
+            "title": "Ideogram4 Caption"
           },
           "qwen3_vl_encoder": {
             "anyOf": [
@@ -69755,6 +69783,18 @@
             "default": null,
             "description": "Standalone Qwen3-VL encoder model"
           },
+          "qwen3_vl_vision_tower": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL vision tower model"
+          },
           "loras": {
             "anyOf": [
               {
@@ -69800,17 +69840,14 @@
           "rebalance_weights": {
             "anyOf": [
               {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Conditioning rebalance weights",
+            "description": "Conditioning rebalance weights (comma-separated string)",
             "title": "Rebalance Weights"
           },
           "seed_variance_enabled": {
@@ -69842,7 +69879,7 @@
           "seed_variance_randomize_percent": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "number"
               },
               {
                 "type": "null"
@@ -72542,7 +72579,7 @@
         "tags": ["ltx", "ltx2", "video", "duration", "frames"],
         "title": "Duration - LTX-2",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LTX2DurationOutput"
         }
@@ -94834,7 +94871,6 @@
               "moss_image_uncond_skip_layers",
               "qwen_image_2_1_prefix_kv_cache",
               "qwen_image_component_source",
-              "component_source",
               "qwen_image_quantization",
               "qwen_image_qwen_vl_encoder",
               "qwen_image_shift",
@@ -95363,6 +95399,7 @@
               "ideogram4_guidance_scale",
               "ideogram4_mu",
               "krea2_rebalance_multiplier",
+              "krea2_seed_variance_randomize_percent",
               "krea2_seed_variance_strength",
               "krea2_style_strength",
               "ltx2_audio_cfg_scale",
@@ -95372,6 +95409,7 @@
               "ltx2_stg_scale",
               "qwen_image_shift",
               "wan_guidance_scale_low_noise",
+              "z_image_seed_variance_randomize_percent",
               "z_image_seed_variance_strength",
               "z_image_shift"
             ],
@@ -95430,7 +95468,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Float Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/FloatCollectionOutput"
         }
@@ -95512,6 +95550,7 @@
               "ideogram4_guidance_scale",
               "ideogram4_mu",
               "krea2_rebalance_multiplier",
+              "krea2_seed_variance_randomize_percent",
               "krea2_seed_variance_strength",
               "krea2_style_strength",
               "ltx2_audio_cfg_scale",
@@ -95521,6 +95560,7 @@
               "ltx2_stg_scale",
               "qwen_image_shift",
               "wan_guidance_scale_low_noise",
+              "z_image_seed_variance_randomize_percent",
               "z_image_seed_variance_strength",
               "z_image_shift"
             ],
@@ -95576,7 +95616,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Float",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/FloatOutput"
         }
@@ -95737,13 +95777,11 @@
               "source_video_start_frame",
               "source_video_end_frame",
               "ideogram4_steps",
-              "krea2_seed_variance_randomize_percent",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
-              "moss_image_uncond_skip_layers",
-              "z_image_seed_variance_randomize_percent"
+              "moss_image_uncond_skip_layers"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -95800,7 +95838,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Integer Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/IntegerCollectionOutput"
         }
@@ -95874,13 +95912,11 @@
               "source_video_start_frame",
               "source_video_end_frame",
               "ideogram4_steps",
-              "krea2_seed_variance_randomize_percent",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
-              "moss_image_uncond_skip_layers",
-              "z_image_seed_variance_randomize_percent"
+              "moss_image_uncond_skip_layers"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -95934,7 +95970,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Integer",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/IntegerOutput"
         }
@@ -98168,6 +98204,43 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "minimax_h3_text_encoder_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone MiniMax H3 text encoder model"
+          },
+          "minimax_h3_image_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MiniMax-H3-Image component source model"
           }
         },
         "required": ["conditioning_name"],
@@ -98395,7 +98468,7 @@
         "tags": ["latents", "image", "minimax"],
         "title": "Denoise - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -99191,7 +99264,7 @@
         "tags": ["prompt", "conditioning", "minimax", "image"],
         "title": "Prompt - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ImageConditioningOutput"
         }
@@ -112739,6 +112812,18 @@
             ],
             "default": null,
             "description": "Standalone Qwen3-VL encoder model"
+          },
+          "qwen3_vl_vision_tower": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL vision tower model"
           }
         },
         "required": ["conditioning_name"],
@@ -113796,7 +113881,7 @@
             "description": "Quantization mode",
             "title": "Quantization"
           },
-          "qwen_vl_encoder": {
+          "qwen_image_qwen_vl_encoder": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ModelIdentifierField"
@@ -113808,7 +113893,7 @@
             "default": null,
             "description": "Standalone Qwen-VL encoder model"
           },
-          "component_source": {
+          "qwen_image_component_source": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ModelIdentifierField"
@@ -113818,7 +113903,23 @@
               }
             ],
             "default": null,
-            "description": "Component source model"
+            "description": "Qwen Image component source model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -139669,7 +139770,7 @@
           "seed_variance_randomize_percent": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "number"
               },
               {
                 "type": "null"
@@ -140571,7 +140672,7 @@
         "tags": ["z-image", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - Z-Image + Metadata",
         "type": "object",
-        "version": "1.2.1",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }

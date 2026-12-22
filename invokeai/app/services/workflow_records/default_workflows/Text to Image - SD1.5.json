@@ -213,6 +213,11 @@
             "name": "use_cpu",
             "label": "",
             "value": true
+          },
+          "noise_type": {
+            "name": "noise_type",
+            "label": "",
+            "value": "SD"
           }
         },
         "isOpen": true,
@@ -331,6 +336,40 @@
           "denoise_mask": {
             "name": "denoise_mask",
             "label": ""
+          },
+          "metadata": {
+            "name": "metadata",
+            "label": ""
+          },
+          "hidiffusion": {
+            "name": "hidiffusion",
+            "label": "",
+            "value": false
+          },
+          "hidiffusion_raunet": {
+            "name": "hidiffusion_raunet",
+            "label": "",
+            "value": true
+          },
+          "hidiffusion_window_attn": {
+            "name": "hidiffusion_window_attn",
+            "label": "",
+            "value": true
+          },
+          "hidiffusion_auto_ratios": {
+            "name": "hidiffusion_auto_ratios",
+            "label": "",
+            "value": false
+          },
+          "hidiffusion_t1_ratio": {
+            "name": "hidiffusion_t1_ratio",
+            "label": "",
+            "value": 0.4
+          },
+          "hidiffusion_t2_ratio": {
+            "name": "hidiffusion_t2_ratio",
+            "label": "",
+            "value": 0
           }
         },
         "isOpen": true,

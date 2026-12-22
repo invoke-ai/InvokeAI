@@ -34,7 +34,6 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import (
     MetadataOutput,
     build_denoise_metadata,
-    extract_conditioning_metadata,
     serialize_lora_metadata,
 )
 from invokeai.app.invocations.model import MiniMaxH3TransformerField
@@ -348,16 +347,11 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
 
         updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
 
-        cond_updates = extract_conditioning_metadata(
-            self.positive_conditioning, getattr(self, "negative_conditioning", None)
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
         )
-        if "loras" in cond_updates and "loras" in updates:
-            updates["loras"] = serialize_lora_metadata(updates.get("loras"), cond_updates.get("loras"))
-        for k, v in cond_updates.items():
-            if k not in updates:
-                updates[k] = v
-
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> MiniMaxH3DenoiseOutput:

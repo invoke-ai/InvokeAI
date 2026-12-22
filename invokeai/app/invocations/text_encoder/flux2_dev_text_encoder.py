@@ -35,7 +35,7 @@ from invokeai.app.invocations.fields import (
     TensorField,
     UIComponent,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
+from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import MistralEncoderField
 from invokeai.app.invocations.primitives import FluxConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -126,12 +126,14 @@ class Flux2DevTextEncoderInvocation(BaseInvocation):
             )
             conditioning_name = context.conditioning.save(conditioning_data)
             loras = extract_loras_metadata(getattr(self.mistral_encoder, "loras", None))
+            mistral_encoder_model, mistral_source = extract_standalone_encoder_and_source(self.mistral_encoder)
             return FluxConditioningOutput(
                 conditioning=FluxConditioningField(
                     conditioning_name=conditioning_name,
                     mask=self.mask,
                     prompt=self.prompt,
-                    mistral_encoder=extract_encoder_model(self.mistral_encoder),
+                    mistral_encoder=mistral_encoder_model,
+                    mistral_source=mistral_source,
                     loras=loras,
                 )
             )

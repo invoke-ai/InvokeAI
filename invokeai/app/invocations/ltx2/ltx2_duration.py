@@ -45,7 +45,7 @@ class LTX2DurationOutput(BaseInvocationOutput):
     title="Duration - LTX-2",
     tags=["ltx", "ltx2", "video", "duration", "frames"],
     category="video",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
 )
 class LTX2DurationInvocation(BaseInvocation):

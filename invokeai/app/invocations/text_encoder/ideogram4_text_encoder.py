@@ -1,3 +1,4 @@
+import json
 from contextlib import ExitStack
 
 import torch
@@ -10,7 +11,7 @@ from invokeai.app.invocations.fields import (
     InputField,
     UIComponent,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
+from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import Qwen3EncoderField
 from invokeai.app.invocations.primitives import Ideogram4ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -76,13 +77,35 @@ class Ideogram4TextEncoderInvocation(BaseInvocation):
             conditionings=[Ideogram4ConditioningInfo(prompt_embeds=prompt_embeds)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(getattr(self.qwen3_encoder, "loras", None))
+        typed_prompt, ideogram4_caption, color_palette = self._extract_caption(self.prompt)
         return Ideogram4ConditioningOutput(
             conditioning=Ideogram4ConditioningField(
                 conditioning_name=conditioning_name,
-                prompt=self.prompt,
-                color_palette=getattr(self, "color_palette", None),
+                prompt=typed_prompt,
+                ideogram4_caption=ideogram4_caption,
+                color_palette=color_palette,
                 qwen3_vl_encoder=extract_encoder_model(self.qwen3_encoder),
-                loras=loras,
             )
         )
+
+    @staticmethod
+    def _extract_caption(prompt: str) -> tuple[str, str | None, list[str] | None]:
+        trimmed = prompt.strip()
+        if not trimmed.startswith("{"):
+            return prompt, None, None
+        try:
+            parsed = json.loads(trimmed)
+        except ValueError:
+            return prompt, None, None
+        if isinstance(parsed, dict) and "high_level_description" in parsed and "compositional_deconstruction" in parsed:
+            raw_desc = parsed.get("high_level_description")
+            typed_prompt = raw_desc if isinstance(raw_desc, str) else prompt
+            style_desc = parsed.get("style_description")
+            raw_palette = style_desc.get("color_palette") if isinstance(style_desc, dict) else None
+            palette = (
+                [c for c in raw_palette if isinstance(c, str)]
+                if isinstance(raw_palette, list) and all(isinstance(c, str) for c in raw_palette) and raw_palette
+                else None
+            )
+            return typed_prompt, prompt, palette
+        return prompt, None, None

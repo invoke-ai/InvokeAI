@@ -160,7 +160,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("krea2_rebalance_weights", T.STRING),
     ("krea2_reference_kv_cache", T.BOOLEAN),
     ("krea2_seed_variance_enabled", T.BOOLEAN),
-    ("krea2_seed_variance_randomize_percent", T.INTEGER),
+    ("krea2_seed_variance_randomize_percent", T.FLOAT),
     ("krea2_seed_variance_strength", T.FLOAT),
     ("krea2_style_strength", T.FLOAT),
     # LTX-Video
@@ -190,7 +190,6 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     # Qwen Image
     ("qwen_image_2_1_prefix_kv_cache", T.BOOLEAN),
     ("qwen_image_component_source", T.MODEL),
-    ("component_source", T.MODEL),
     ("qwen_image_quantization", T.STRING),
     ("qwen_image_qwen_vl_encoder", T.MODEL),
     ("qwen_image_shift", (T.STRING, T.FLOAT)),
@@ -202,7 +201,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("wan_transformer_low_noise", T.MODEL),
     # Z-Image
     ("z_image_seed_variance_enabled", T.BOOLEAN),
-    ("z_image_seed_variance_randomize_percent", T.INTEGER),
+    ("z_image_seed_variance_randomize_percent", T.FLOAT),
     ("z_image_seed_variance_strength", T.FLOAT),
     ("z_image_shift", (T.STRING, T.FLOAT)),
 )

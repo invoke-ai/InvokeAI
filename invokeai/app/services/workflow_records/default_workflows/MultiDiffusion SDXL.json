@@ -976,6 +976,11 @@
             "name": "fp32",
             "label": "",
             "value": false
+          },
+          "color_compensation": {
+            "name": "color_compensation",
+            "label": "",
+            "value": "None"
           }
         }
       },
@@ -1116,6 +1121,10 @@
           "control": {
             "name": "control",
             "label": ""
+          },
+          "metadata": {
+            "name": "metadata",
+            "label": ""
           }
         }
       },
@@ -1209,6 +1218,11 @@
             "name": "use_cpu",
             "label": "",
             "value": true
+          },
+          "noise_type": {
+            "name": "noise_type",
+            "label": "",
+            "value": "SD"
           }
         }
       },

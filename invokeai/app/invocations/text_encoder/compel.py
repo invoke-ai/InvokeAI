@@ -366,8 +366,6 @@ class SDXLRefinerCompelPromptInvocation(BaseInvocation, SDXLPromptInvocationBase
         return ConditioningOutput(
             conditioning=ConditioningField(
                 conditioning_name=conditioning_name,
-                mask=getattr(self, "mask", None),
-                prompt=getattr(self, "prompt", None),
                 style_prompt=self.style,
                 aesthetic_score=self.aesthetic_score,
                 loras=loras,

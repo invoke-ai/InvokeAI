@@ -137,6 +137,7 @@ class QwenImage21TextEncoderInvocation(BaseInvocation):
                 conditioning_name=name,
                 prompt=self.prompt,
                 qwen3_vl_encoder=extract_encoder_model(self.qwen3_vl_encoder),
+                qwen3_vl_vision_tower=extract_encoder_model(self.qwen3_vl_encoder.vision_tower),
             )
         )
 

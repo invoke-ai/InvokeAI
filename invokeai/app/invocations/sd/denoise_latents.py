@@ -990,11 +990,9 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         cond_updates = extract_conditioning_metadata(
             self.positive_conditioning, getattr(self, "negative_conditioning", None)
         )
-        if (
-            getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner
-            and getattr(self, "metadata", None) is not None
-            and "model" in self.metadata.root
-        ):
+        existing_md = getattr(self, "metadata", None)
+        existing_root = existing_md.root if existing_md is not None else {}
+        if getattr(self.unet.unet, "base", None) == BaseModelType.StableDiffusionXLRefiner:
             updates["refiner_model"] = self.unet.unet
             updates["refiner_cfg_scale"] = self.cfg_scale
             updates["refiner_steps"] = self.steps
@@ -1014,18 +1012,18 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
                 updates["refiner_positive_style_prompt"] = cond_updates.pop("positive_style_prompt")
             if "negative_style_prompt" in cond_updates:
                 updates["refiner_negative_style_prompt"] = cond_updates.pop("negative_style_prompt")
-            if "positive_prompt" in self.metadata.root:
+            has_base_pos = "positive_prompt" in existing_root or "positive_prompts" in existing_root
+            has_base_neg = "negative_prompt" in existing_root or "negative_prompts" in existing_root
+            if has_base_pos or "regions" in existing_root:
                 cond_updates.pop("positive_prompt", None)
-            if "negative_prompt" in self.metadata.root:
+                cond_updates.pop("positive_prompts", None)
+            if has_base_neg:
                 cond_updates.pop("negative_prompt", None)
+                cond_updates.pop("negative_prompts", None)
+            if has_base_pos or has_base_neg or "regions" in existing_root:
+                cond_updates.pop("regions", None)
 
-        if "loras" in cond_updates and "loras" in updates:
-            updates["loras"] = serialize_lora_metadata(updates.get("loras"), cond_updates.get("loras"))
-        for k, v in cond_updates.items():
-            if k not in updates:
-                updates[k] = v
-
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(existing_md, updates, cond_updates=cond_updates)
 
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         self.validate_hidiffusion_ratio_order()

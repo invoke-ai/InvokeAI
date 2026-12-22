@@ -17,7 +17,7 @@ from invokeai.app.invocations.fields import (
     OutputField,
     UIComponent,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model
+from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import LTX2TextEncoderField
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ltx2.constants import LTX2_DEFAULT_NEGATIVE_PROMPT, LTX2_MAX_SEQUENCE_LENGTH
@@ -109,8 +109,7 @@ class LTX2TextEncoderInvocation(BaseInvocation):
                 for state in hidden_states
             ]
 
-        encoder_model = extract_encoder_model(self.text_encoder)
-        component_source = getattr(self, "ltx2_component_source", None)
+        encoder_model, component_source = extract_standalone_encoder_and_source(self.text_encoder)
         cond = LTX2ConditioningField(
             conditioning_name=names[0],
             prompt=self.prompt,

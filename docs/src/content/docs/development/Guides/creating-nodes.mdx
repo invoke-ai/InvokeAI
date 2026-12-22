@@ -83,9 +83,13 @@ Instead, use Pydantic v2's `.model_copy(update={...})` method to preserve all up
 
 ```python
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
-from invokeai.app.invocations.fields import ConditioningField, InputField
+from invokeai.app.invocations.fields import ConditioningField, Input, InputField
 from invokeai.app.invocations.primitives import ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
+    BasicConditioningInfo,
+    ConditioningFieldData,
+)
 
 
 @invocation(
@@ -97,14 +101,18 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 class CustomConditioningModifierInvocation(BaseInvocation):
     """Modifies a conditioning tensor while preserving upstream metadata."""
 
-    conditioning: ConditioningField = InputField(description="Input conditioning to modify")
+    conditioning: ConditioningField = InputField(description="Input conditioning to modify", input=Input.Connection)
 
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
-        # Perform your tensor transformation...
-        new_tensor_name = context.tensors.save(tensor=modified_tensor)
+        cond_data = context.conditioning.load(self.conditioning.conditioning_name)
+        # Perform your tensor transformation on cond_data.conditionings...
+        new_data = ConditioningFieldData(
+            conditionings=[BasicConditioningInfo(embeds=modified_tensor)]
+        )
+        new_conditioning_name = context.conditioning.save(new_data)
 
         # Preserve upstream prompt, LoRAs, and text encoder metadata:
-        output_cond = self.conditioning.model_copy(update={"conditioning_name": new_tensor_name})
+        output_cond = self.conditioning.model_copy(update={"conditioning_name": new_conditioning_name})
         return ConditioningOutput(conditioning=output_cond)
 ```
 

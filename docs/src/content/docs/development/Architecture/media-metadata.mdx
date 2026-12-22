@@ -87,7 +87,7 @@ H3Reference     = { kind: "image" | "video", image_name?, video_name?, detail?, 
 
 | Key | Type | Meaning |
 |---|---|---|
-| `metadata_version` | semver string | The record schema version, currently `1.5.0`. Absent on records written before versioning; they are read with the same rules plus the aliases listed below. |
+| `metadata_version` | semver string | The record schema version, currently `1.6.0`. Absent on records written before versioning; they are read with the same rules plus the aliases listed below. |
 | `app_version` | string | The InvokeAI release that wrote the record. Informational. |
 
 The version is over the **record**, not the node that writes it. A **minor** bump adds keys or
@@ -101,7 +101,7 @@ The current value is `CORE_METADATA_VERSION` in `invokeai/app/invocations/metada
 | Key | Type |
 |---|---|
 | `generation_mode` | string. Video values: `wan_t2v`, `wan_i2v`, `wan_interpolate`, `wan_extend_video`, `minimax_h3_t2v`, `minimax_h3_i2v`, `minimax_h3_lf2v`, `minimax_h3_flf2v`, `minimax_h3_extend_video`, `minimax_h3_ref2v`, `minimax_h3_ref2v_frames` (references together with a first and/or last frame), `ltx2_t2v`, `ltx2_i2v`, `ltx2_lf2v`, `ltx2_flf2v`, `ltx2_extend_video`, `ltx2_a2v`, `ltx2_v2a`. A record is video metadata iff this is one of them; builds older than the one that added `minimax_h3_ref2v_frames` do not recognize it as a video record. |
-| `positive_prompt`, `negative_prompt` | string; when multiple conditionings are collected, joins unmasked non-empty prompts with `", "` (falls back to joining all non-empty prompts with `", "` if all are masked). `negative_prompt` is absent for MiniMax H3, which has no CFG |
+| `positive_prompt`, `negative_prompt` | string; when multiple conditionings are collected, joins unmasked non-empty prompts with `", "` (falls back to all non-empty prompts only when every item is masked, returns `None` when unmasked items carry `prompt=None` alongside masked entries, and returns the first candidate when all candidates are blank). `negative_prompt` is absent for MiniMax H3, which has no CFG |
 | `positive_prompts`, `negative_prompts` | `string[]`: complete list of prompts when multiple conditionings are collected, e.g. via `Collect` node |
 | `positive_style_prompt`, `negative_style_prompt` | `string`: SDXL style prompts |
 | `seed`, `steps` | integer |

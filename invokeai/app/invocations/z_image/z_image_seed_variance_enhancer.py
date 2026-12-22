@@ -74,7 +74,7 @@ class ZImageSeedVarianceEnhancerInvocation(BaseInvocation):
                     update={
                         "seed_variance_enabled": False,
                         "seed_variance_strength": 0.0,
-                        "seed_variance_randomize_percent": int(self.randomize_percent),
+                        "seed_variance_randomize_percent": self.randomize_percent,
                     }
                 )
             )
@@ -120,7 +120,7 @@ class ZImageSeedVarianceEnhancerInvocation(BaseInvocation):
                     "conditioning_name": conditioning_name,
                     "seed_variance_enabled": True,
                     "seed_variance_strength": self.strength,
-                    "seed_variance_randomize_percent": int(self.randomize_percent),
+                    "seed_variance_randomize_percent": self.randomize_percent,
                 }
             )
         )

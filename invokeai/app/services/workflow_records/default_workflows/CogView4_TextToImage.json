@@ -217,6 +217,7 @@
           },
           "metadata": { "name": "metadata", "label": "", "description": "" },
           "latents": { "name": "latents", "label": "", "description": "" },
+          "noise": { "name": "noise", "label": "", "description": "" },
           "denoise_mask": {
             "name": "denoise_mask",
             "label": "",

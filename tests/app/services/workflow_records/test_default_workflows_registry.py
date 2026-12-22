@@ -161,3 +161,31 @@ def test_bundled_core_metadata_lists_every_field_the_invocation_declares(workflo
         }
         missing = [name for name in declared if name not in data["inputs"] and name not in wired]
         assert not missing, f"{workflow_path.name}: core_metadata {data['version']} embeds no input for {missing}"
+
+
+def test_bundled_denoise_latents_matches_backend_hidiffusion_defaults() -> None:
+    """Bundled workflows at the current denoise_latents version skip editor node migration, so missing
+    HiDiffusion fields would display as off while the backend defaults RAU-Net and Window Attention on."""
+    cls = InvocationRegistry.get_invocations_map()["denoise_latents"]
+    expected_fields = (
+        "hidiffusion",
+        "hidiffusion_raunet",
+        "hidiffusion_window_attn",
+        "hidiffusion_auto_ratios",
+        "hidiffusion_t1_ratio",
+        "hidiffusion_t2_ratio",
+    )
+    checked = 0
+    for workflow_path in sorted(WORKFLOW_DIR.glob("*.json")):
+        workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+        for node in workflow["nodes"]:
+            data = node["data"]
+            if data.get("type") != "denoise_latents":
+                continue
+            checked += 1
+            for field_name in expected_fields:
+                assert field_name in data["inputs"], f"{workflow_path.name}: denoise_latents missing {field_name}"
+                assert data["inputs"][field_name]["value"] == cls.model_fields[field_name].default, (
+                    f"{workflow_path.name}: denoise_latents.{field_name} mismatch"
+                )
+    assert checked > 0, "Expected at least one bundled workflow with denoise_latents"

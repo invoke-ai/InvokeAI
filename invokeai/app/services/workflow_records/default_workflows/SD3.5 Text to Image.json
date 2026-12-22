@@ -265,6 +265,28 @@
             "name": "seed",
             "label": "",
             "value": 0
+          },
+          "latents": {
+            "name": "latents",
+            "label": ""
+          },
+          "noise": {
+            "name": "noise",
+            "label": ""
+          },
+          "denoise_mask": {
+            "name": "denoise_mask",
+            "label": ""
+          },
+          "denoising_start": {
+            "name": "denoising_start",
+            "label": "",
+            "value": 0.0
+          },
+          "denoising_end": {
+            "name": "denoising_end",
+            "label": "",
+            "value": 1.0
           }
         }
       },

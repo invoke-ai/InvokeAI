@@ -10,10 +10,11 @@ from invokeai.app.invocations.fields import (
     InputField,
     UIComponent,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
+from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import Qwen3VLEncoderField
 from invokeai.app.invocations.primitives import Flux3ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.flux3.layout import _detect_box_table
 from invokeai.backend.flux3.text_encoding import encode_flux3_prompt
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
@@ -70,12 +71,12 @@ class Flux3TextEncoderInvocation(BaseInvocation):
             conditionings=[Flux3ConditioningInfo(prompt_embeds=prompt_embeds.detach().to("cpu"))]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        loras = extract_loras_metadata(getattr(self.qwen3_vl_encoder, "loras", None))
+        flux3_caption = self.prompt if _detect_box_table(self.prompt) is not None else None
         return Flux3ConditioningOutput(
             conditioning=Flux3ConditioningField(
                 conditioning_name=conditioning_name,
                 prompt=self.prompt,
+                flux3_caption=flux3_caption,
                 qwen3_vl_encoder=extract_encoder_model(self.qwen3_vl_encoder),
-                loras=loras,
             )
         )

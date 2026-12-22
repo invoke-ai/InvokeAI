@@ -11,11 +11,12 @@ from invokeai.app.invocations.fields import (
     MossImageConditioningField,
     UIComponent,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model, extract_loras_metadata
+from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import Qwen35EncoderField
 from invokeai.app.invocations.primitives import MossImageConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Qwen35VariantType
+from invokeai.backend.moss_image.layout import _parse_compiled_layout
 from invokeai.backend.moss_image.text_encoding import encode_moss_prompt
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
@@ -56,15 +57,16 @@ class MossImageTextEncoderInvocation(BaseInvocation):
             conditionings=[MossImageConditioningInfo(prompt_embeds=prompt_embeds)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        encoder_loras = getattr(self.qwen3_5_encoder, "loras", None)
-        loras = extract_loras_metadata(encoder_loras)
+        try:
+            is_layout = _parse_compiled_layout(self.prompt) is not None
+        except ValueError:
+            is_layout = False
         return MossImageConditioningOutput(
             conditioning=MossImageConditioningField(
                 conditioning_name=conditioning_name,
                 prompt=self.prompt,
-                layout_prompt=getattr(self, "layout_prompt", None),
+                layout_prompt=self.prompt if is_layout else None,
                 qwen3_5_encoder=extract_encoder_model(self.qwen3_5_encoder),
-                loras=loras,
             )
         )
 

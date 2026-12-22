@@ -3574,11 +3574,11 @@ def test_extract_conditioning_metadata() -> None:
         loras=[LoRAField(lora=lora_id, weight=0.75)],
         rebalance_enabled=True,
         rebalance_multiplier=1.2,
-        rebalance_weights=["high:1.5"],
+        rebalance_weights="1.0,1.0,1.0,1.0,1.0,1.0,1.0,2.5,5.0,1.1,4.0,1.0",
         seed_variance_enabled=True,
         seed_variance_strength=0.8,
-        seed_variance_randomize_percent=25,
-        color_palette="pastel",
+        seed_variance_randomize_percent=0.5,
+        color_palette=["#aabbcc", "#112233"],
         quantization="int8",
         flux3_caption="detailed flux3 caption",
         layout_prompt="moss layout json",
@@ -3592,11 +3592,12 @@ def test_extract_conditioning_metadata() -> None:
     assert res_special["loras"][0]["weight"] == 0.75
     assert res_special["krea2_rebalance_enabled"] is True
     assert res_special["krea2_rebalance_multiplier"] == 1.2
-    assert res_special["krea2_rebalance_weights"] == ["high:1.5"]
+    assert res_special["krea2_rebalance_weights"] == "1.0,1.0,1.0,1.0,1.0,1.0,1.0,2.5,5.0,1.1,4.0,1.0"
     assert res_special["krea2_seed_variance_enabled"] is True
     assert res_special["krea2_seed_variance_strength"] == 0.8
-    assert res_special["krea2_seed_variance_randomize_percent"] == 25
-    assert res_special["ideogram4_color_palette"] == "pastel"
+    assert isinstance(res_special["krea2_seed_variance_randomize_percent"], float)
+    assert res_special["krea2_seed_variance_randomize_percent"] == 0.5
+    assert res_special["ideogram4_color_palette"] == ["#aabbcc", "#112233"]
     assert res_special["qwen_image_quantization"] == "int8"
     assert res_special["flux3_caption"] == "detailed flux3 caption"
     assert res_special["moss_image_layout_prompt"] == "moss layout json"
@@ -3607,12 +3608,13 @@ def test_extract_conditioning_metadata() -> None:
         qwen3_source=enc_id,
         seed_variance_enabled=True,
         seed_variance_strength=0.6,
-        seed_variance_randomize_percent=50,
+        seed_variance_randomize_percent=12.5,
     )
     res_z = extract_conditioning_metadata(pos_zimage)
     assert res_z["z_image_seed_variance_enabled"] is True
     assert res_z["z_image_seed_variance_strength"] == 0.6
-    assert res_z["z_image_seed_variance_randomize_percent"] == 50
+    assert isinstance(res_z["z_image_seed_variance_randomize_percent"], float)
+    assert res_z["z_image_seed_variance_randomize_percent"] == 12.5
 
 
 def test_metadata_to_string_collection() -> None:
@@ -3879,3 +3881,180 @@ def test_build_denoise_metadata_preserves_single_masked_region_and_pops_stale_li
     assert unmasked_md["positive_prompt"] == "plain prompt"
     assert "positive_prompts" not in unmasked_md
     assert "regions" not in unmasked_md
+
+
+def test_denoise_sdxl_refiner_preserves_base_collections_and_prefixes_without_base_model() -> None:
+    base_model = _make_model_id(key="sdxl-base", base=BaseModelType.StableDiffusionXL)
+    refiner_model = _make_model_id(key="sdxl-refiner", base=BaseModelType.StableDiffusionXLRefiner)
+    mask = TensorField(tensor_name="ref-mask")
+
+    # 1. With incoming base model, prompts, collections, and regions: base stays coherent (no refiner mixing)
+    base_md = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(),
+            "positive_prompt": "base hero",
+            "positive_prompts": ["base hero", "base sky"],
+            "negative_prompt": "base blur",
+            "negative_prompts": ["base blur"],
+            "regions": [{"positive_prompt": "base sky"}],
+            "positive_style_prompt": "base style",
+            "negative_style_prompt": "base neg style",
+            "cfg_scale": 7.5,
+            "steps": 30,
+            "scheduler": "euler",
+        }
+    )
+    refiner_pos = [
+        SimpleNamespace(prompt="refiner global", style_prompt="refiner style", aesthetic_score=7.2, mask=None),
+        SimpleNamespace(prompt="refiner masked", style_prompt="ignored", aesthetic_score=1.0, mask=mask),
+    ]
+    refiner_neg = [
+        SimpleNamespace(prompt="refiner neg", style_prompt="refiner neg style", aesthetic_score=2.1, mask=None),
+        SimpleNamespace(prompt="refiner neg masked", mask=mask),
+    ]
+    refiner_with_base = (
+        DenoiseLatentsInvocation.model_construct(
+            unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[]),
+            positive_conditioning=refiner_pos,
+            negative_conditioning=refiner_neg,
+            steps=12,
+            cfg_scale=5.5,
+            scheduler="dpmpp_2m",
+            denoising_start=0.8,
+            denoising_end=1.0,
+            cfg_rescale_multiplier=0.0,
+            hidiffusion=False,
+            hidiffusion_raunet=False,
+            hidiffusion_window_attn=False,
+            hidiffusion_t1_ratio=0.4,
+            hidiffusion_t2_ratio=0.0,
+            control=None,
+            metadata=base_md,
+        )
+        ._build_metadata(width=1024, height=1024)
+        .root
+    )
+
+    assert refiner_with_base["model"] == base_model.model_dump()
+    assert refiner_with_base["positive_prompt"] == "base hero"
+    assert refiner_with_base["positive_prompts"] == ["base hero", "base sky"]
+    assert refiner_with_base["negative_prompt"] == "base blur"
+    assert refiner_with_base["negative_prompts"] == ["base blur"]
+    assert refiner_with_base["regions"] == [{"positive_prompt": "base sky"}]
+    assert refiner_with_base["positive_style_prompt"] == "base style"
+    assert refiner_with_base["negative_style_prompt"] == "base neg style"
+    assert refiner_with_base["refiner_model"] == refiner_model
+    assert refiner_with_base["refiner_cfg_scale"] == 5.5
+    assert refiner_with_base["refiner_steps"] == 12
+    assert refiner_with_base["refiner_scheduler"] == "dpmpp_2m"
+    assert refiner_with_base["refiner_start"] == 0.8
+    assert refiner_with_base["refiner_positive_style_prompt"] == "refiner style"
+    assert refiner_with_base["refiner_negative_style_prompt"] == "refiner neg style"
+    assert refiner_with_base["refiner_positive_aesthetic_score"] == 7.2
+    assert refiner_with_base["refiner_negative_aesthetic_score"] == 2.1
+
+    # 2. Without incoming model (empty dict AND None): refiner fields still land under refiner_* only
+    for empty_md in (MetadataField.model_validate({}), None):
+        md = (
+            DenoiseLatentsInvocation.model_construct(
+                unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[]),
+                positive_conditioning=refiner_pos[0],
+                negative_conditioning=refiner_neg[0],
+                steps=10,
+                cfg_scale=4.5,
+                scheduler="heun",
+                denoising_start=0.75,
+                denoising_end=1.0,
+                cfg_rescale_multiplier=0.0,
+                hidiffusion=False,
+                hidiffusion_raunet=False,
+                hidiffusion_window_attn=False,
+                hidiffusion_t1_ratio=0.4,
+                hidiffusion_t2_ratio=0.0,
+                control=None,
+                metadata=empty_md,
+            )
+            ._build_metadata(width=1024, height=1024)
+            .root
+        )
+
+        assert md["refiner_model"] == refiner_model
+        assert md["refiner_cfg_scale"] == 4.5
+        assert md["refiner_steps"] == 10
+        assert md["refiner_scheduler"] == "heun"
+        assert md["refiner_start"] == 0.75
+        assert md["refiner_positive_style_prompt"] == "refiner style"
+        assert md["refiner_negative_style_prompt"] == "refiner neg style"
+        assert md["refiner_positive_aesthetic_score"] == 7.2
+        assert md["refiner_negative_aesthetic_score"] == 2.1
+        for forbidden in (
+            "model",
+            "cfg_scale",
+            "steps",
+            "scheduler",
+            "denoising_start",
+            "denoising_end",
+            "positive_style_prompt",
+            "negative_style_prompt",
+            "positive_aesthetic_score",
+            "negative_aesthetic_score",
+        ):
+            assert forbidden not in md, f"Unexpected unprefixed key {forbidden} on refiner metadata"
+
+    # 3. Regions-only base metadata (no prompt keys, no model) must not have its regions wiped by refiner
+    regions_only_md = MetadataField.model_validate({"regions": [{"positive_prompt": "base sky"}]})
+    regions_result = (
+        DenoiseLatentsInvocation.model_construct(
+            unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[]),
+            positive_conditioning=refiner_pos[0],
+            negative_conditioning=refiner_neg[0],
+            steps=10,
+            cfg_scale=4.5,
+            scheduler="heun",
+            denoising_start=0.75,
+            denoising_end=1.0,
+            cfg_rescale_multiplier=0.0,
+            hidiffusion=False,
+            hidiffusion_raunet=False,
+            hidiffusion_window_attn=False,
+            hidiffusion_t1_ratio=0.4,
+            hidiffusion_t2_ratio=0.0,
+            control=None,
+            metadata=regions_only_md,
+        )
+        ._build_metadata(width=1024, height=1024)
+        .root
+    )
+    assert regions_result["regions"] == [{"positive_prompt": "base sky"}]
+    assert "positive_prompt" not in regions_result
+    assert regions_result["refiner_model"] == refiner_model
+
+    # 4. positive_prompt without incoming model: base prompt stays intact, refiner fields stay prefixed
+    prompt_only_md = MetadataField.model_validate({"positive_prompt": "base hero"})
+    prompt_only_result = (
+        DenoiseLatentsInvocation.model_construct(
+            unet=UNetField(unet=refiner_model, scheduler=base_model, loras=[]),
+            positive_conditioning=refiner_pos,
+            negative_conditioning=refiner_neg[0],
+            steps=10,
+            cfg_scale=4.5,
+            scheduler="heun",
+            denoising_start=0.75,
+            denoising_end=1.0,
+            cfg_rescale_multiplier=0.0,
+            hidiffusion=False,
+            hidiffusion_raunet=False,
+            hidiffusion_window_attn=False,
+            hidiffusion_t1_ratio=0.4,
+            hidiffusion_t2_ratio=0.0,
+            control=None,
+            metadata=prompt_only_md,
+        )
+        ._build_metadata(width=1024, height=1024)
+        .root
+    )
+    assert prompt_only_result["positive_prompt"] == "base hero"
+    assert "positive_prompts" not in prompt_only_result
+    assert "regions" not in prompt_only_result
+    assert prompt_only_result["refiner_model"] == refiner_model
+    assert prompt_only_result["refiner_positive_style_prompt"] == "refiner style"

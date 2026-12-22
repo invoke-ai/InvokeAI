@@ -2,6 +2,7 @@ import json
 import mmap
 import traceback
 from contextlib import ExitStack
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Iterator, Literal
 
@@ -17,7 +18,7 @@ from invokeai.app.invocations.fields import (
     QwenImageConditioningField,
     UIComponent,
 )
-from invokeai.app.invocations.metadata import extract_encoder_model
+from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import QwenVLEncoderField
 from invokeai.app.invocations.primitives import QwenImageConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -43,6 +44,8 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     QwenImageConditioningInfo,
 )
 from invokeai.backend.util.devices import TorchDevice
+
+_APPLIED_LORAS: ContextVar[list[Any] | None] = ContextVar("_qwen_image_applied_loras", default=None)
 
 # Prompt templates and drop indices for the two Qwen Image model modes.
 # These are taken directly from the diffusers pipelines.
@@ -203,7 +206,12 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             pil_img = self._resize_for_vl_encoder(pil_img.convert("RGB"))
             pil_images.append(pil_img)
 
-        prompt_embeds, prompt_mask = self._encode(context, pil_images)
+        applied_loras: list[Any] = []
+        token = _APPLIED_LORAS.set(applied_loras)
+        try:
+            prompt_embeds, prompt_mask = self._encode(context, pil_images)
+        finally:
+            _APPLIED_LORAS.reset(token)
         prompt_embeds = prompt_embeds.detach().to("cpu")
         prompt_mask = prompt_mask.detach().to("cpu") if prompt_mask is not None else None
 
@@ -211,13 +219,15 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             conditionings=[QwenImageConditioningInfo(prompt_embeds=prompt_embeds, prompt_embeds_mask=prompt_mask)]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
+        qwen_vl_encoder_model, component_source = extract_standalone_encoder_and_source(self.qwen_vl_encoder)
         return QwenImageConditioningOutput(
             conditioning=QwenImageConditioningField(
                 conditioning_name=conditioning_name,
                 prompt=self.prompt,
                 quantization=self.quantization,
-                qwen_vl_encoder=extract_encoder_model(self.qwen_vl_encoder),
-                component_source=getattr(self, "component_source", None),
+                qwen_image_qwen_vl_encoder=qwen_vl_encoder_model,
+                qwen_image_component_source=component_source,
+                loras=extract_loras_metadata(applied_loras),
             )
         )
 
@@ -452,12 +462,15 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
 
     def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
         """Iterate over the LoRA models to apply to the Qwen2.5-VL text encoder."""
+        applied_loras = _APPLIED_LORAS.get()
         for lora in self.qwen_vl_encoder.loras:
             lora_info = context.models.load(lora.lora)
             if not isinstance(lora_info.model, ModelPatchRaw):
                 raise TypeError(
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
                 )
+            if applied_loras is not None:
+                applied_loras.append(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())
 
     def _apply_lora_patches(

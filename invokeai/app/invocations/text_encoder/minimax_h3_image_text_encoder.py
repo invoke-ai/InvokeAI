@@ -1,7 +1,15 @@
 import torch
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
-from invokeai.app.invocations.fields import FieldDescriptions, ImageField, Input, InputField, UIComponent
+from invokeai.app.invocations.fields import (
+    FieldDescriptions,
+    ImageField,
+    Input,
+    InputField,
+    MiniMaxH3ImageConditioningField,
+    UIComponent,
+)
+from invokeai.app.invocations.metadata import extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import MiniMaxH3TextEncoderField
 from invokeai.app.invocations.primitives import MiniMaxH3ImageConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -23,7 +31,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Prompt - MiniMax-H3-Image",
     tags=["prompt", "conditioning", "minimax", "image"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -90,4 +98,12 @@ class MiniMaxH3ImageTextEncoderInvocation(BaseInvocation):
             ]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return MiniMaxH3ImageConditioningOutput.build(conditioning_name)
+        encoder_model, component_source = extract_standalone_encoder_and_source(self.text_encoder)
+        return MiniMaxH3ImageConditioningOutput(
+            conditioning=MiniMaxH3ImageConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                minimax_h3_text_encoder_model=encoder_model,
+                minimax_h3_image_component_source=component_source,
+            )
+        )

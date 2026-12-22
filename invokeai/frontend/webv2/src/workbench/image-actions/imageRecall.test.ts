@@ -3280,4 +3280,82 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(componentsOf(recallOnto(model, panel, upscaled))).toEqual(componentsOf(panel));
     });
   });
+
+  describe('Krea-2 rebalance and fractional seed variance recall', () => {
+    const zImageModel: MainModelConfig = { base: 'z-image', key: 'z-model', name: 'Z-Image', type: 'main' };
+
+    it.each([0, -1, 4])(
+      'restores the full comma-separated rebalance weights string and multiplier %s',
+      (multiplier) => {
+        const weights = '1.0,1.2,0.8,1.5,0.5,2.0,1.0,2.5,5.0,1.1,4.0,0.75';
+        const result = buildImageRecallSettings({
+          mayBeWorkflowRun: false,
+          currentValues: createValues({
+            krea2RebalanceEnabled: false,
+            krea2RebalanceMultiplier: 2,
+            krea2RebalanceWeights: '1,1,1,1,1,1,1,1,1,1,1,1',
+            model: krea2Model,
+            modelKey: krea2Model.key,
+          }),
+          image,
+          kind: 'all',
+          metadata: {
+            generation_mode: 'krea2_txt2img',
+            krea2_rebalance_enabled: true,
+            krea2_rebalance_multiplier: multiplier,
+            krea2_rebalance_weights: weights,
+            model: { key: krea2Model.key },
+          },
+          models: [krea2Model],
+          supportedModels: [krea2Model],
+          vaeModels: [],
+        });
+
+        expect(result?.values).toMatchObject({
+          krea2RebalanceEnabled: true,
+          krea2RebalanceMultiplier: multiplier,
+          krea2RebalanceWeights: weights,
+        });
+        expect(result?.fields).toContain('krea2Rebalance');
+      }
+    );
+
+    it('preserves fractional seed variance randomize percentages for Krea-2 and Z-Image', () => {
+      const kreaResult = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model: krea2Model, modelKey: krea2Model.key }),
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'krea2_txt2img',
+          krea2_seed_variance_enabled: true,
+          krea2_seed_variance_randomize_percent: 0.5,
+          krea2_seed_variance_strength: 0.2,
+          model: { key: krea2Model.key },
+        },
+        models: [krea2Model],
+        supportedModels: [krea2Model],
+        vaeModels: [],
+      });
+      expect(kreaResult?.values.krea2SeedVarianceRandomizePercent).toBe(0.5);
+
+      const zResult = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model: zImageModel, modelKey: zImageModel.key }),
+        image,
+        kind: 'all',
+        metadata: {
+          generation_mode: 'z_image_txt2img',
+          model: { key: zImageModel.key },
+          z_image_seed_variance_enabled: true,
+          z_image_seed_variance_randomize_percent: 12.5,
+          z_image_seed_variance_strength: 0.3,
+        },
+        models: [zImageModel],
+        supportedModels: [zImageModel],
+        vaeModels: [],
+      });
+      expect(zResult?.values.zImageSeedVarianceRandomizePercent).toBe(12.5);
+    });
+  });
 });

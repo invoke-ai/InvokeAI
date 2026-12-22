@@ -179,7 +179,7 @@ def test_unwrap_metadata_value_for_new_core_model_labels() -> None:
         "loras": [{"lora": lora_id.model_dump(), "weight": 0.75}],
     }
 
-    for core_label in ("anima_inpaint_adapter", "qwen3_vl_vision_tower", "flux3_prompt_upsampler", "component_source"):
+    for core_label in ("anima_inpaint_adapter", "qwen3_vl_vision_tower", "flux3_prompt_upsampler"):
         assert core_label in CORE_MODEL_LABELS
         unwrapped_field = unwrap_metadata_value(wrapper_field, label=core_label)
         assert isinstance(unwrapped_field, ModelIdentifierField)
@@ -190,7 +190,10 @@ def test_unwrap_metadata_value_for_new_core_model_labels() -> None:
         assert unwrapped_dict["key"] == model_id.key
         assert "loras" not in unwrapped_dict
 
-    for custom_label in (CUSTOM_LABEL, "user_custom_model_label"):
+    assert "component_source" not in CORE_MODEL_LABELS
+    assert "component_source" not in {label for label, _ in CORE_METADATA_REGISTRY}
+
+    for custom_label in (CUSTOM_LABEL, "user_custom_model_label", "component_source"):
         kept_field = unwrap_metadata_value(wrapper_field, label=custom_label)
         assert isinstance(kept_field, TransformerField)
         assert len(kept_field.loras) == 1
@@ -251,13 +254,6 @@ def test_metadata_linked_and_extractors_support_new_core_keys() -> None:
             "Wan UMT5-XXL",
             BaseModelType.Any,
             ModelType.T5Encoder,
-        ),
-        (
-            "component_source",
-            "component-source-key",
-            "Qwen Image Component Source",
-            BaseModelType.QwenImage,
-            ModelType.Main,
         ),
     )
 
@@ -451,7 +447,7 @@ def test_core_metadata_cfg_scale_schedule_and_hidiffusion_auto_ratios_parity() -
         MetadataToFloatInvocation,
     )
 
-    assert CORE_METADATA_VERSION == "1.5.0"
+    assert CORE_METADATA_VERSION == "1.6.0"
     assert "hidiffusion_auto_ratios" in get_args(CORE_LABELS_BOOL)
     assert "hidiffusion_auto_ratios" in CORE_BOOL_LABELS
 
@@ -664,3 +660,52 @@ def test_unwrap_metadata_value_custom_label_preserves_extra_wrapper_fields_witho
     assert unwrap_metadata_value(vae_seamless, label="vae") == vae_id
     assert isinstance(unwrap_metadata_value(vae_seamless, label=CUSTOM_LABEL), VAEField)
     assert unwrap_metadata_value(vae_seamless.model_dump(), label=CUSTOM_LABEL)["seamless_axes"] == ["x", "y"]
+
+
+def test_custom_component_source_preserves_lora_bearing_wrapper_in_metadata_items() -> None:
+    from invokeai.app.invocations.metadata import MetadataItemInvocation
+    from invokeai.app.invocations.metadata_linked import MetadataItemLinkedInvocation
+
+    assert "component_source" not in CORE_MODEL_LABELS
+    assert "component_source" not in {label for label, _ in CORE_METADATA_REGISTRY}
+
+    model_id = ModelIdentifierField(
+        key="enc-key",
+        hash="enc-hash",
+        name="Qwen VL Encoder",
+        base=BaseModelType.QwenImage,
+        type=ModelType.Main,
+    )
+    lora_id = ModelIdentifierField(
+        key="lora-key",
+        hash="lora-hash",
+        name="Encoder LoRA",
+        base=BaseModelType.QwenImage,
+        type=ModelType.LoRA,
+    )
+    wrapper_dict = {
+        "text_encoder": model_id.model_dump(),
+        "tokenizer": model_id.model_dump(),
+        "loras": [{"lora": lora_id.model_dump(), "weight": 0.9}],
+    }
+    ctx = SimpleNamespace()
+
+    # Bare "component_source" is not a registered core label.
+    with pytest.raises(ValidationError):
+        MetadataItemLinkedInvocation(id="bad-src", label="component_source", value=wrapper_dict)  # type: ignore[arg-type]
+
+    item_out = MetadataItemInvocation(id="item-src", label="component_source", value=wrapper_dict).invoke(ctx)
+    assert isinstance(item_out.item.value, dict)
+    assert item_out.item.value["text_encoder"]["key"] == "enc-key"
+    assert item_out.item.value["loras"] == [{"lora": lora_id.model_dump(), "weight": 0.9}]
+
+    linked_out = MetadataItemLinkedInvocation(
+        id="linked-src",
+        label=CUSTOM_LABEL,
+        custom_label="component_source",
+        value=wrapper_dict,
+    ).invoke(ctx)
+    saved = linked_out.metadata.root["component_source"]
+    assert isinstance(saved, dict)
+    assert saved["text_encoder"]["key"] == "enc-key"
+    assert saved["loras"] == [{"lora": lora_id.model_dump(), "weight": 0.9}]
