@@ -16,6 +16,11 @@ UPSCALE_FACTORS = (1, 2, 4)
 TILE_SIZE = 1024
 """Output tile side in pixels: the baked transformer's 128x128 latent at the VAE's 8x."""
 
+LATENT_SCALE = 8
+LATENT_CHANNELS = 16
+LATENT_SIZE = TILE_SIZE // LATENT_SCALE
+"""The FLUX.1 VAE's latent of one tile: 16 channels at 8x down, the only latent the baked transformer accepts."""
+
 TILE_OVERLAP = 0.25
 """Overlap of neighbouring input tiles, as a fraction of the input tile side."""
 

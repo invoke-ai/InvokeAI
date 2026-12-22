@@ -18,6 +18,7 @@ from diffusers import AutoencoderKL
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     build_empty_transformer,
+    check_marked_layer,
     is_table_layout,
     keeps_float32,
     transformer_config_from_metadata,
@@ -42,12 +43,14 @@ from invokeai.backend.quantization.fp8_scaled import (
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
     load_safetensors_checkpoint,
+    safetensors_backend,
     split_fp8_scaled_layers,
     warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
+    dequantize_convrot_weight,
     extract_int8_convrot_markers,
     install_int8_convrot_layers,
     reject_unmarked_int8_weights,
@@ -87,9 +90,18 @@ class KandinskyImageSRDiffusersLoader(_KandinskyImageSRLoader):
         dtype = self._decision(config, submodel_type).dtype
         match submodel_type:
             case SubModelType.Transformer:
-                return KandinskyImageSRBakedTransformer3DModel.from_pretrained(
-                    model_path / "transformer", torch_dtype=dtype, local_files_only=True
+                model, info = KandinskyImageSRBakedTransformer3DModel.from_pretrained(
+                    model_path / "transformer", torch_dtype=dtype, local_files_only=True, output_loading_info=True
                 )
+                # Identification holds the folder to its config's state dict, but files change after install. The
+                # tables are persistent buffers: a missing one only warns and stays at its initial zeros.
+                incomplete = {name: keys for name, keys in info.items() if keys and name != "error_msgs"}
+                if incomplete:
+                    raise ValueError(
+                        f"The Kandinsky ImageSR transformer in {model_path.name} does not match its config: "
+                        + "; ".join(f"{name} {sorted(map(str, keys))[:3]}" for name, keys in incomplete.items())
+                    )
+                return model
             case SubModelType.VAE:
                 return AutoencoderKL.from_pretrained(model_path / "vae", torch_dtype=dtype, local_files_only=True)
             case _:
@@ -102,6 +114,8 @@ class KandinskyImageSRDiffusersLoader(_KandinskyImageSRLoader):
 class KandinskyImageSRGGUFLoader(_KandinskyImageSRLoader):
     """Loads a GGUF Kandinsky ImageSR transformer. Its quantized block Linears stay packed and dequantize per
     forward; every other tensor is unpacked at load."""
+
+    _default_submodel_type = SubModelType.Transformer
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, KandinskyImageSR_GGUF_Config):
@@ -136,6 +150,9 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
     # not run faster on it. Both flags only act on fp8 weights; the INT8 build's are unchanged.
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
     _encoder_fp8_storage = True
+    # The file is read through a mapping unless it holds float8 weights, which the size estimate has to know to admit
+    # the mapping's commit cost on integrated CUDA under Windows.
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, KandinskyImageSR_Checkpoint_Config):
@@ -148,16 +165,17 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         if is_table_layout(metadata):
             return self._load_table_layout(config, model_path, metadata)
         model_config = transformer_config_from_metadata(metadata)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         sd = load_safetensors_checkpoint(model_path)
         model = build_empty_transformer(model_config, sd.keys())
         markers = extract_int8_convrot_markers(sd)
         reject_unmarked_int8_weights(sd, markers, _ARCHITECTURE, model)
-        # `install_int8_convrot_layers` casts every dense tensor to bf16; these keep their float32. A marked layer's
-        # tensors stay for it to decode.
-        float32 = {
-            key: sd.pop(key)
-            for key in [key for key in sd if keeps_float32(key) and key.rsplit(".", 1)[0] not in markers]
-        }
+        # `install_int8_convrot_layers` casts every dense tensor to bf16; these keep their float32. That includes a
+        # marked layer of those modules (the published build leaves them dense, a repack may not): decoded to float32
+        # here, since the install would widen it to bf16.
+        for layer in [layer for layer in markers if keeps_float32(f"{layer}.weight")]:
+            _decode_to_float32(sd, layer, markers.pop(layer))
+        float32 = {key: sd.pop(key) for key in [key for key in sd if keeps_float32(key)]}
         install_int8_convrot_layers(
             model,
             sd,
@@ -167,6 +185,7 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             reserve=self._ram_cache.memory_manager.admit_construction,
             skip_patterns=_model_declared_skip_patterns(model),
             extra_reserved_bytes=sum(tensor.nelement() * 4 for tensor in float32.values()),
+            source_tensors_mapped=source_tensors_mapped,
         )
         sd.update({key: tensor.to(torch.float32) for key, tensor in float32.items()})
         model.load_state_dict(sd, strict=True, assign=True)
@@ -228,6 +247,15 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         elif scaled:
             self._logger.info(f"{_ARCHITECTURE}: folded {scaled} fp8 layer(s) into bf16 (this device cannot store fp8)")
         return model
+
+
+def _decode_to_float32(sd: dict[str, torch.Tensor], layer: str, marker: dict) -> None:
+    """Replace the marked layer's int8 weight and scale in `sd` by its decoded float32 weight."""
+    weight, scale = sd.pop(f"{layer}.weight"), sd.pop(f"{layer}.weight_scale")
+    layout = check_marked_layer(layer, marker, weight, scale)
+    sd[f"{layer}.weight"] = dequantize_convrot_weight(
+        weight, scale, layout.convrot, torch.float32, layout.group_size, packed_int4=layout.packed_int4
+    )
 
 
 def _raise_unless_transformer(submodel_type: Optional[SubModelType]) -> None:

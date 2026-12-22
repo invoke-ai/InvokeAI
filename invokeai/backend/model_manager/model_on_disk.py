@@ -318,6 +318,17 @@ class ModelOnDisk:
                 return ModelRepoVariant.ONNX
         return ModelRepoVariant.Default
 
+    def safetensors_shapes(self, path: Path) -> dict[str, tuple[int, ...]]:
+        """The tensor names and shapes of a safetensors file, from its header alone.
+
+        Unlike `load_state_dict`, a header that cannot be parsed is an error here, never a reason to read the whole
+        file, and a dtype this build does not know is no matter.
+
+        Raises:
+            ValueError: The file is not safetensors. OSError: It could not be read.
+        """
+        return {key: tuple(info["shape"]) for key, info in read_safetensors_header(path).items()}
+
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
         path = self.resolve_weight_file(path)
         key = _cache_key(path)
