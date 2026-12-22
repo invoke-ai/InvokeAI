@@ -372,6 +372,21 @@ const soundsOutOfOrder = (next: SequenceDocument, prev?: SequenceDocument): Edit
   return undefined;
 };
 
+/** `clip` in `doc`, its fades fitted: one a transition hides, by fading that side itself, goes when both no longer fit. */
+const withoutUnfitHiddenFades = (doc: SequenceDocument, clip: Clip): Clip => {
+  if ((clip.fadeIn ?? 0) + (clip.fadeOut ?? 0) <= clip.source.out - clip.source.in) {
+    return clip;
+  }
+  const blend = soundBlend(doc, clip);
+  const fitted = { ...clip };
+  for (const key of ['fadeIn', 'fadeOut'] as const) {
+    if (blend[key] !== undefined) {
+      delete fitted[key];
+    }
+  }
+  return fitted;
+};
+
 /** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. A partner lined up at that edge trims alike. */
 export const trimClip = (
   doc: SequenceDocument,
@@ -414,7 +429,10 @@ export const trimClip = (
     }
     return other;
   });
-  return soundsOutOfOrder({ ...doc, clips }, doc) ?? commit(doc, { ...doc, clips });
+  const fitted = clips.map((other, index) =>
+    other === doc.clips[index] ? other : withoutUnfitHiddenFades(doc, other)
+  );
+  return soundsOutOfOrder({ ...doc, clips: fitted }, doc) ?? commit(doc, { ...doc, clips: fitted });
 };
 
 /** Splits a clip, and its linked partner when it spans the same point, at a timeline time. */
@@ -653,8 +671,9 @@ export const setTransitionDuration = (doc: SequenceDocument, transitionId: strin
 
 /**
  * The duration `setTransitionDuration` takes for `wanted`, found by trying it: `wanted` (kept to a frame up to the
- * shorter clip) where it fits, else the last one that does on the way there from the current duration, and `stopped`.
- * What fits can have gaps, as a sound slides over a shorter one and clears it again. Null when the transition or its
+ * shorter clip) where it fits, else one on the way there from the current duration whose next frame is refused, and
+ * `stopped`. What fits can have gaps, as a sound slides over a shorter one and clears it again: the search halves
+ * between a duration that fits and one that does not, so it ends at the edge of a gap all the same. Null when the transition or its
  * clips are missing, or the current duration itself is refused (a document saved with its sounds out of order).
  */
 export const fitTransitionDuration = (
@@ -672,13 +691,20 @@ export const fitTransitionDuration = (
   const frame = frameTicks(doc);
   const longest = Math.min(from.source.out - from.source.in, to.source.out - to.source.in);
   const target = Math.max(frame, Math.min(Math.floor(longest / frame) * frame, snap(doc, wanted)));
-  if (fits(target)) {
+  const met = setTransitionDuration(doc, transitionId, target);
+  // A locked track refuses every duration alike: nothing on the way there is the reason, and the edit names the lock.
+  if (met.ok || met.error.code === 'locked') {
     return { duration: target, stopped: false };
   }
-  const step = Math.sign(target - transition.duration) * frame;
   let duration = transition.duration;
-  while (fits(duration + step)) {
-    duration += step;
+  let refused = target;
+  while (Math.abs(refused - duration) > frame) {
+    const middle = snap(doc, (duration + refused) / 2);
+    if (fits(middle)) {
+      duration = middle;
+    } else {
+      refused = middle;
+    }
   }
   return { duration, stopped: true };
 };
@@ -1066,10 +1092,8 @@ export const setClipSound = (
   if (fadeOut !== undefined) {
     assign('fadeOut', fade(fadeOut, length - kept('fadeIn')));
   }
-  if ((next.fadeIn ?? 0) + (next.fadeOut ?? 0) > length) {
-    blended.forEach((key) => delete next[key]);
-  }
-  return commit(doc, { ...doc, clips: doc.clips.map((other) => (other.id === target.id ? next : other)) });
+  const fitted = withoutUnfitHiddenFades(doc, next);
+  return commit(doc, { ...doc, clips: doc.clips.map((other) => (other.id === target.id ? fitted : other)) });
 };
 
 /** Shows or hides a region's title on the timeline, even on a locked track. */

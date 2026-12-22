@@ -116,16 +116,19 @@ const fitProblems = (doc: SequenceDocument, transitionId: string): string[] => {
   }
   for (let wanted = 0; wanted <= longest + F; wanted += F) {
     const target = Math.max(F, Math.min(longest, wanted));
-    let expected = target;
-    if (!accepted.has(target)) {
-      expected = current;
-      while (accepted.has(expected + Math.sign(target - current) * F)) {
-        expected += Math.sign(target - current) * F;
-      }
-    }
     const fit = fitTransitionDuration(doc, transitionId, wanted);
-    if (fit?.duration !== expected || fit.stopped !== (expected !== target)) {
-      problems.push(`${wanted} fitted to ${JSON.stringify(fit)}, not ${expected}`);
+    // Met where it can be; else on the way there, against a duration that is refused.
+    const met = fit && !fit.stopped && fit.duration === target && accepted.has(target);
+    const way = Math.sign(target - current) * F;
+    const stopped =
+      fit?.stopped &&
+      !accepted.has(target) &&
+      accepted.has(fit.duration) &&
+      !accepted.has(fit.duration + way) &&
+      Math.min(current, target) <= fit.duration &&
+      fit.duration <= Math.max(current, target);
+    if (!met && !stopped) {
+      problems.push(`${wanted} fitted to ${JSON.stringify(fit)}`);
     }
   }
   return problems;

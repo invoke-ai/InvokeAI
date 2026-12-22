@@ -1211,7 +1211,11 @@ describe('setClipSound', () => {
     const set = clipById(expectDocument(setClipSound(blended, 'a', { fadeIn: SECOND })), 'a');
     expect([set.fadeIn, set.fadeOut]).toEqual([SECOND, undefined]);
     // A change that does not need its room leaves it, for when the transition goes.
-    expect(clipById(expectDocument(setClipSound(blended, 'a', { gainDb: -6 })), 'a').fadeOut).toBe(2 * SECOND);
+    const louder = expectDocument(setClipSound(blended, 'a', { gainDb: -6 }));
+    expect(clipById(louder, 'a').fadeOut).toBe(2 * SECOND);
+    // Nor does it hold back a trim it no longer fits after.
+    const trimmed = clipById(expectDocument(trimClip(louder, 'v', 'in', SECOND)), 'a');
+    expect([trimmed.source.in, trimmed.fadeOut]).toEqual([SECOND, undefined]);
   });
 
   it('is refused on a locked track', () => {

@@ -2712,6 +2712,13 @@ describe('inspector', () => {
     );
     expect(doc().transitions[0]!.duration).toBe(SECOND);
     expect(inspectorField('Duration').value).toBe('00:01.00');
+
+    // On a locked track the lock is why, not what sits there.
+    await act(() => void store.edit((current) => updateTrack(current, current.tracks[0]!.id, { locked: true })));
+    notice.mockClear();
+    await typeIn('Duration', '00:00.12');
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledOnce());
+    expect(notice.mock.calls[0]![0].title).toBe('V1 is locked');
     notice.mockRestore();
   });
 
