@@ -203,9 +203,14 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
     }
     // An extension's take continues its clip from where the clip ended when it was made.
     const extended = region.kind === 'extend' ? nextClips.get(region.attach?.clipId ?? '') : undefined;
+    const clipOutBefore = region.kind === 'extend' ? prevClips.get(region.attach?.clipId ?? '')?.source.out : undefined;
+    // True when the take no longer continues the clip's out, false when this edit brings the out back to it.
     const stale = (segment: Region['segments'][number]) => {
       const sourceOut = segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.sourceOut;
-      return extended !== undefined && sourceOut !== undefined && sourceOut !== extended.source.out;
+      if (extended === undefined || sourceOut === undefined) {
+        return undefined;
+      }
+      return sourceOut !== extended.source.out ? true : clipOutBefore !== sourceOut ? false : undefined;
     };
     return {
       ...region,
@@ -214,9 +219,10 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
           ? { ...keyframe, sourceChanged: true }
           : keyframe
       ),
-      segments: region.segments.map((segment) =>
-        stale(segment) && !segment.outOfDate ? { ...segment, outOfDate: true } : segment
-      ),
+      segments: region.segments.map((segment) => {
+        const outOfDate = stale(segment);
+        return outOfDate !== undefined && outOfDate !== segment.outOfDate ? { ...segment, outOfDate } : segment;
+      }),
     };
   });
 
@@ -419,6 +425,21 @@ const soundsOutOfOrder = (next: SequenceDocument, prev?: SequenceDocument): Edit
   return undefined;
 };
 
+/** `clip` in `doc`, its fades fitted: one a transition hides, by fading that side itself, goes when both no longer fit. */
+const withoutUnfitHiddenFades = (doc: SequenceDocument, clip: Clip): Clip => {
+  if ((clip.fadeIn ?? 0) + (clip.fadeOut ?? 0) <= clip.source.out - clip.source.in) {
+    return clip;
+  }
+  const blend = soundBlend(doc, clip);
+  const fitted = { ...clip };
+  for (const key of ['fadeIn', 'fadeOut'] as const) {
+    if (blend[key] !== undefined) {
+      delete fitted[key];
+    }
+  }
+  return fitted;
+};
+
 /** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. A partner lined up at that edge trims alike. */
 export const trimClip = (
   doc: SequenceDocument,
@@ -461,7 +482,10 @@ export const trimClip = (
     }
     return other;
   });
-  return soundsOutOfOrder({ ...doc, clips }, doc) ?? commit(doc, { ...doc, clips });
+  const fitted = clips.map((other, index) =>
+    other === doc.clips[index] ? other : withoutUnfitHiddenFades(doc, other)
+  );
+  return soundsOutOfOrder({ ...doc, clips: fitted }, doc) ?? commit(doc, { ...doc, clips: fitted });
 };
 
 /** Splits a clip, and its linked partner when it spans the same point, at a timeline time. */
@@ -535,8 +559,9 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
 };
 
 /**
- * Removes a clip and, unless `alone`, its linked partner, with their transitions and those transitions' bridge regions. The format and
- * in/out reset once no video clip or region remains, so the next picture may set another.
+ * Removes a clip and, unless `alone`, its linked partner, with their transitions and those transitions' bridge regions,
+ * with the sound the bridges' takes added. The format and in/out reset once no video clip or region remains, so the
+ * next picture may set another.
  */
 export const removeClip = (doc: SequenceDocument, clipId: string, alone = false): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
@@ -545,12 +570,13 @@ export const removeClip = (doc: SequenceDocument, clipId: string, alone = false)
   }
   const partnerId = partnerOf(doc, clip)?.id;
   const removed = new Set([clipId, alone ? undefined : partnerId]);
-  const clips = doc.clips
-    .filter((other) => !removed.has(other.id))
-    .map((other) => (other.id === partnerId ? { ...other, linkId: null } : other));
   const kept = (transition: Transition) => !removed.has(transition.fromClipId) && !removed.has(transition.toClipId);
   const transitions = doc.transitions.filter(kept);
   const droppedRegionIds = new Set(doc.transitions.filter((transition) => !kept(transition)).map((t) => t.regionId));
+  // A dropped bridge's take sound goes with it, as on setTransitionType.
+  const sounds = new Set(
+    doc.regions.filter((region) => droppedRegionIds.has(region.id)).flatMap((region) => bridgeSounds(doc, region))
+  );
   // A keyframe keeps its copied image but no longer follows a clip that is gone; it stays flagged until dismissed.
   const regions = doc.regions
     .filter((region) => !droppedRegionIds.has(region.id))
@@ -560,6 +586,9 @@ export const removeClip = (doc: SequenceDocument, clipId: string, alone = false)
         keyframe.link && removed.has(keyframe.link.clipId) ? { ...keyframe, link: null, sourceChanged: true } : keyframe
       ),
     }));
+  const clips = doc.clips
+    .filter((other) => !removed.has(other.id) && !sounds.has(other.id))
+    .map((other) => (other.id === partnerId ? { ...other, linkId: null } : other));
   const result = commit(doc, {
     ...doc,
     clips,
@@ -699,16 +728,17 @@ export const setTransitionDuration = (doc: SequenceDocument, transitionId: strin
 };
 
 /**
- * The durations `setTransitionDuration` takes, found by trying it: from the current duration up and down the frame
- * grid. Each end returned is accepted and the frame past it is refused. Null when the transition or its clips are
- * missing, or the current duration itself is refused (a document saved with its sounds out of order).
- * shortcut: a binary search assumes what is accepted is one interval, as moving items only collide further away; if
- * a gap inside it ever shows up, step frame by frame instead.
+ * The duration `setTransitionDuration` takes for `wanted`, found by trying it: `wanted` (kept to a frame up to the
+ * shorter clip) where it fits, else one on the way there from the current duration whose next frame is refused, and
+ * `stopped`. What fits can have gaps, as a sound slides over a shorter one and clears it again: the search halves
+ * between a duration that fits and one that does not, so it ends at the edge of a gap all the same. Null when the transition or its
+ * clips are missing, or the current duration itself is refused (a document saved with its sounds out of order).
  */
-export const transitionDurationBounds = (
+export const fitTransitionDuration = (
   doc: SequenceDocument,
-  transitionId: string
-): { min: number; max: number } | null => {
+  transitionId: string,
+  wanted: number
+): { duration: number; stopped: boolean } | null => {
   const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
   const from = doc.clips.find((clip) => clip.id === transition?.fromClipId);
   const to = doc.clips.find((clip) => clip.id === transition?.toClipId);
@@ -717,21 +747,24 @@ export const transitionDurationBounds = (
     return null;
   }
   const frame = frameTicks(doc);
-  // `fitting` is accepted and `refused` is not; they close in until a frame apart.
-  const edge = (refused: number) => {
-    let fitting = transition.duration;
-    while (Math.abs(refused - fitting) > frame) {
-      const middle = fitting + Math.trunc((refused - fitting) / 2 / frame) * frame;
-      if (fits(middle)) {
-        fitting = middle;
-      } else {
-        refused = middle;
-      }
-    }
-    return fitting;
-  };
   const longest = Math.min(from.source.out - from.source.in, to.source.out - to.source.in);
-  return { max: edge(longest + frame), min: edge(0) };
+  const target = Math.max(frame, Math.min(Math.floor(longest / frame) * frame, snap(doc, wanted)));
+  const met = setTransitionDuration(doc, transitionId, target);
+  // A locked track refuses every duration alike: nothing on the way there is the reason, and the edit names the lock.
+  if (met.ok || met.error.code === 'locked') {
+    return { duration: target, stopped: false };
+  }
+  let duration = transition.duration;
+  let refused = target;
+  while (Math.abs(refused - duration) > frame) {
+    const middle = snap(doc, (duration + refused) / 2);
+    if (fits(middle)) {
+      duration = middle;
+    } else {
+      refused = middle;
+    }
+  }
+  return { duration, stopped: true };
 };
 
 /** A blending transition lets linked sounds overlap, so a link change that leaves them overlapping unlinked is refused. */
@@ -771,11 +804,7 @@ export const setTransitionType = (doc: SequenceDocument, transitionId: string, t
   }
   // The bridge goes, and the sound its takes added with it.
   const bridge = doc.regions.find((region) => region.id === transition.regionId);
-  const sounds = new Set(
-    (bridge ? acceptedSegments(bridge) : []).flatMap(
-      (segment) => doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start))?.id ?? []
-    )
-  );
+  const sounds = new Set(bridge ? bridgeSounds(doc, bridge) : []);
   const unbridged = {
     ...doc,
     clips: doc.clips.filter((clip) => !sounds.has(clip.id)),
@@ -1098,8 +1127,6 @@ export const setClipSound = (
   const length = target.source.out - target.source.in;
   // Assigned in place, so a value that does not change leaves the clip's JSON, and so the undo history, alone.
   const next: Clip = { ...target };
-  // The render ignores a fade on a blended side, so a stored one goes rather than limit the other fade.
-  blended.forEach((key) => delete next[key]);
   const assign = (key: 'gainDb' | 'fadeIn' | 'fadeOut', value: number) => {
     if (value === 0) {
       delete next[key];
@@ -1107,17 +1134,20 @@ export const setClipSound = (
       next[key] = value;
     }
   };
+  // The render ignores a fade on a blended side: a stored one waits for the transition to go, and gives way below.
+  const kept = (key: 'fadeIn' | 'fadeOut') => (blend[key] === undefined ? (next[key] ?? 0) : 0);
   const fade = (ticks: number, room: number) => Math.min(Math.max(0, snap(doc, ticks)), room);
   if (gainDb !== undefined) {
     assign('gainDb', gainDb);
   }
   if (fadeIn !== undefined) {
-    assign('fadeIn', fade(fadeIn, length - (fadeOut === undefined ? (next.fadeOut ?? 0) : 0)));
+    assign('fadeIn', fade(fadeIn, length - (fadeOut === undefined ? kept('fadeOut') : 0)));
   }
   if (fadeOut !== undefined) {
-    assign('fadeOut', fade(fadeOut, length - (next.fadeIn ?? 0)));
+    assign('fadeOut', fade(fadeOut, length - kept('fadeIn')));
   }
-  return commit(doc, { ...doc, clips: doc.clips.map((other) => (other.id === target.id ? next : other)) });
+  const fitted = withoutUnfitHiddenFades(doc, next);
+  return commit(doc, { ...doc, clips: doc.clips.map((other) => (other.id === target.id ? fitted : other)) });
 };
 
 /** Shows or hides a region's title on the timeline, even on a locked track. */
@@ -1675,6 +1705,19 @@ export const removeRegion = (doc: SequenceDocument, regionId: string): EditResul
 const isTakeSound = (clip: Clip, videoName: string | null | undefined, start: number) =>
   clip.source.stream === 'audio' && clip.linkId === null && clip.source.videoName === videoName && clip.start === start;
 
+/**
+ * The ids of the sound clips a bridge's accepted takes added, to go with it. Sound on a locked track stays, an ordinary
+ * clip now, rather than refuse the edit, as a ripple leaves it in `commit`.
+ */
+const bridgeSounds = (doc: SequenceDocument, bridge: Region): string[] => {
+  const locked = new Set(doc.tracks.filter((track) => track.locked).map((track) => track.id));
+  return acceptedSegments(bridge).flatMap(
+    (segment) =>
+      doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start) && !locked.has(clip.trackId))?.id ??
+      []
+  );
+};
+
 const segmentStart = (region: Region, segmentId: string): number => {
   const index = region.segments.findIndex((segment) => segment.id === segmentId);
   return region.start + segmentBounds(region)[index]!;
@@ -1777,10 +1820,6 @@ export const addSoundtrack = (doc: SequenceDocument, clipId: string): EditResult
 };
 
 /**
- * Accepts a soundtrack take: its sound replaces the clip's linked sound (Undo brings that back), lined up with the
- * frames the clip shows, which a trim since the run may have moved.
- */
-/**
  * The sound an accepted soundtrack take placed: the clip's partner when it plays the take, else, once unlinked (by
  * Unlink or a cut), an unlinked sound of the take's video.
  */
@@ -1808,6 +1847,10 @@ const soundtrackSound = (doc: SequenceDocument, clip: Clip & { soundtrack: Regio
         );
 };
 
+/**
+ * Accepts a soundtrack take: its sound replaces the clip's linked sound (Undo brings that back), lined up with the
+ * frames the clip shows, which a trim since the run may have moved.
+ */
 const acceptSoundtrack = (
   doc: SequenceDocument,
   clip: Clip & { soundtrack: Region['segments'][number] },

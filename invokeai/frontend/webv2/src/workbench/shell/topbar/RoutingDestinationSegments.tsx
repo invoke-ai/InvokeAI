@@ -2,9 +2,10 @@ import type { ResultDestination } from '@workbench/invocationContracts';
 
 import { SegmentGroup } from '@chakra-ui/react';
 import { WidgetIcon } from '@workbench/iconResolver';
-import { getDestinationLabel } from '@workbench/invocation';
+import { ROUTE_LABEL_KEYS } from '@workbench/invocation';
 import { getWidgetById } from '@workbench/widgetRegistry';
 import { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 
 export const RoutingDestinationSegments = ({
   ariaLabel,
@@ -23,6 +24,7 @@ export const RoutingDestinationSegments = ({
   size?: 'xs';
   value: ResultDestination | null;
 }) => {
+  const { t } = useTranslation();
   const handleChange = useCallback(
     (event: { value: string | null }) => {
       if (event.value) {
@@ -46,7 +48,7 @@ export const RoutingDestinationSegments = ({
           <SegmentGroup.ItemHiddenInput />
           <SegmentGroup.ItemText alignItems="center" display="flex" fontSize={size} gap={size === 'xs' ? '1' : '1.5'}>
             <WidgetIcon boxSize={size === 'xs' ? '3' : '3.5'} icon={getWidgetById(destination)?.manifest.icon} />
-            {getDestinationLabel(destination)}
+            {t(ROUTE_LABEL_KEYS[destination])}
           </SegmentGroup.ItemText>
         </SegmentGroup.Item>
       ))}

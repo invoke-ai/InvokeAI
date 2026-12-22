@@ -59,7 +59,7 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useExtendClip, useGenerateAfterClip, useGenerateTransition } from './regionActions';
-import { useSoundtrackGenerate } from './regionGeneration';
+import { useRegionRemovingEdit, useSoundtrackGenerate } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 import { TIMELINE_ITEM_ATTRIBUTE } from './timelineDnd';
@@ -202,11 +202,10 @@ export const TimelineClip = ({
   const frames = useTimeline((state) => clipFrames(state, clip, collapsed), sameFrames);
   const wave = useTimeline((state) => waveWindow(state, clip, collapsed));
   // Asked for once the clip's waveform is on screen; every clip of a video shares one read.
-  const { data: peaks } = useQuery({
-    ...galleryVideoAudioPeaksOptions(captureAccountScope(), clip.source.videoName),
-    enabled: wave !== null,
-  });
-  const drawsWave = wave !== null && peaks !== undefined && peaks.peaks.length > 0;
+  const { data: peaks } = useQuery(
+    galleryVideoAudioPeaksOptions(captureAccountScope(), clip.source.videoName, wave !== null)
+  );
+  const drawsWave = wave !== null && peaks !== undefined;
   // A blended edge fades as its transition does, whatever the clip's own fade.
   // shortcut: drawn as a linear ramp over the blend; the render's is a qsin curve, and a dip's covers its second half.
   const blend = useTimeline((state) => soundBlend(state.document, clip), Object.is);
@@ -545,6 +544,13 @@ const subscribeResize = (onChange: () => void) => {
   return () => window.removeEventListener('resize', onChange);
 };
 const readDevicePixelRatio = () => window.devicePixelRatio || 1;
+// Root data-theme and the light/dark class carry the theme.
+const subscribeTheme = (onChange: () => void) => {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme'] });
+  return () => observer.disconnect();
+};
+const readTheme = () => `${document.documentElement.dataset.theme ?? ''} ${document.documentElement.className}`;
 
 const ClipWaveform = ({
   fadeIn,
@@ -560,6 +566,7 @@ const ClipWaveform = ({
   wave: WaveWindow;
 }) => {
   const devicePixelRatio = useSyncExternalStore(subscribeResize, readDevicePixelRatio);
+  const theme = useSyncExternalStore(subscribeTheme, readTheme);
   const draw = useCallback(
     (canvas: HTMLCanvasElement | null) => {
       const context = canvas?.getContext('2d');
@@ -577,19 +584,21 @@ const ClipWaveform = ({
       canvas.height = Math.round(FRAME_TILE_HEIGHT * devicePixelRatio);
       context.fillStyle = getComputedStyle(canvas).color;
       const middle = canvas.height / 2;
+      // A centre line tells loaded silence from a waveform still loading or failed.
+      const line = Math.max(1, Math.round(devicePixelRatio));
+      context.fillRect(0, Math.round(middle - line / 2), canvas.width, line);
       columns.forEach((level, x) => context.fillRect(x, middle * (1 - level), 1, middle * level * 2));
     },
     [devicePixelRatio, fadeIn, fadeOut, gainDb, peaks, wave]
   );
-  const drawing = `${wave.fromPx}:${wave.toPx}:${wave.in}:${wave.length}:${wave.pps}:${gainDb}:${fadeIn}:${fadeOut}:${devicePixelRatio}`;
   const style = useMemo(() => ({ left: wave.fromPx, width: wave.toPx - wave.fromPx }), [wave]);
 
   return (
-    // A ref callback runs only when its element or identity changes, so the drawing's inputs key the element.
+    // The colour is read once per draw: a new canvas per theme repaints it; other inputs redraw through `draw`.
     <chakra.canvas
-      key={drawing}
+      key={theme}
       ref={draw}
-      color="green.solid"
+      color="green.fg"
       data-waveform=""
       h="full"
       pointerEvents="none"
@@ -673,9 +682,11 @@ const ClipMenu = ({
     () => edit((doc) => splitClip(doc, clip.id, store.getSnapshot().playhead)),
     [clip.id, edit, store]
   );
+  // Its bridges go with it; their runs still queued stop quietly.
+  const removingEdit = useRegionRemovingEdit();
   const remove = useCallback(
-    () => edit((doc) => removeClip(doc, clip.id, !store.getSnapshot().linkedSelection)),
-    [clip.id, edit, store]
+    () => removingEdit((doc) => removeClip(doc, clip.id, !store.getSnapshot().linkedSelection)),
+    [clip.id, removingEdit, store]
   );
   const markSelection = useCallback(
     () => edit((doc) => setInOut(doc, { end: clipEnd(clip), start: clip.start })),

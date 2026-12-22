@@ -1,3 +1,5 @@
+import { createLogger } from '@platform/logging/logger';
+
 import type { SequenceDocument } from './document';
 import type { TimelineStore } from './timelineStore';
 
@@ -10,8 +12,11 @@ import { createEmptySequence } from './timelineStore';
 export interface SequenceProjectPort {
   /** The stored value, unparsed; undefined while the project has none. */
   read(): unknown;
-  /** False while the project is saved whole: no document floor would keep older builds from dropping a sequence. */
-  canSave(): boolean;
+  /**
+   * The name of the workflow that keeps the project saved whole, where no document floor would keep older builds from
+   * dropping a sequence; null when the sequence can be saved.
+   */
+  blockingWorkflow(): string | null;
   subscribe(listener: () => void): () => void;
   write(document: SequenceDocument): void;
 }
@@ -19,28 +24,30 @@ export interface SequenceProjectPort {
 /** A clip's source length in ticks, or null when its media cannot be measured. */
 export type MeasureMedia = (videoName: string) => Promise<number | null>;
 
+const log = createLogger({ area: 'sequence', namespace: 'persistence' });
+
 const hasContent = (document: SequenceDocument): boolean => document.clips.length > 0 || document.regions.length > 0;
 
 /**
  * Keeps a timeline store and its project's stored sequence in step. Construction loads what the project holds;
- * `start` writes the store's edits through the port and reloads on a change made elsewhere (another tab, a server
- * load), which drops the undo history. A project without a sequence gets one only once it has a clip or region, so
- * opening the timeline never raises the project's document floor. A stored value that does not parse is never written
- * over.
+ * `start` writes the store's edits through the port and reloads when a server copy is applied to this tab (conflict
+ * resolution, a load), which drops the undo history. A project without a sequence gets one only once it has a clip or
+ * region, so opening the timeline never raises the project's document floor. A stored value that does not parse is
+ * never written over.
  */
 export const createTimelineProjectSync = (store: TimelineStore, port: SequenceProjectPort, measure: MeasureMedia) => {
   // What the project holds as far as this store knows: what it loaded or last wrote.
   let held: unknown;
-  let saveable: boolean;
+  let blocker: string | null;
   // The store document that matches `held`; a different one is an edit to write.
   let synced: SequenceDocument | undefined;
 
   const accept = (value: unknown) => {
     const shown = store.getSnapshot().refusal ? undefined : synced;
     held = value;
-    saveable = port.canSave();
-    if (!saveable) {
-      store.refuse('wholeProject');
+    blocker = port.blockingWorkflow();
+    if (blocker !== null) {
+      store.refuse('wholeProject', blocker);
       synced = store.getSnapshot().document;
       return;
     }
@@ -60,6 +67,7 @@ export const createTimelineProjectSync = (store: TimelineStore, port: SequencePr
       return;
     }
     if (!parsed.ok) {
+      log.warn({ context: { issues: parsed.issues }, message: 'The stored sequence cannot be read by this build' });
       store.refuse('unreadable');
       synced = store.getSnapshot().document;
       return;
@@ -88,7 +96,7 @@ export const createTimelineProjectSync = (store: TimelineStore, port: SequencePr
     start: (): (() => void) => {
       const pull = () => {
         const next = port.read();
-        if (next !== held || port.canSave() !== saveable) {
+        if (next !== held || port.blockingWorkflow() !== blocker) {
           accept(next);
         }
       };

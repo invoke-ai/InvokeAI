@@ -334,6 +334,19 @@ describe('createFrameImageSetter', () => {
 describe('normalizeVideoSettings — the conditioning clip', () => {
   const clip = { clip: CONDITIONING_CLIP, fpsKnown: true, role: 'audio' as const };
 
+  it.each([
+    [{ endFrame: 20, startFrame: 4 }, true],
+    [{ endFrame: 4, startFrame: 20 }, false],
+    [{ endFrame: 20, startFrame: -1 }, false],
+    [{ endFrame: 20.5, startFrame: 4 }, false],
+    [{ startFrame: 4 }, false],
+  ])('keeps a clip trimmed to %o: %s', (trim, kept) => {
+    const trimmed = { ...clip, role: 'video' as const, trim };
+    expect(normalizeVideoSettings({ ...createSettings(), conditioningClip: trimmed })?.conditioningClip).toEqual(
+      kept ? trimmed : null
+    );
+  });
+
   it('drops a clip stored beside a slot that claims the same conditioning mask', () => {
     const picture = { ...clip, role: 'video' as const };
 

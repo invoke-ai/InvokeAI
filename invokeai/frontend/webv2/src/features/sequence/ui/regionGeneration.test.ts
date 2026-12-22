@@ -20,6 +20,7 @@ import { describe, expect, it } from 'vitest';
 
 import { stubGenerationPort } from './generation.testing';
 import {
+  clipShownFrames,
   blocker,
   extendRun,
   extendSource,
@@ -145,21 +146,48 @@ describe('extendSource', () => {
       source: { in: inSeconds * SECOND, out: outSeconds * SECOND, stream: 'video', videoName: 'fox.mp4' },
     });
 
-  it('runs from the first frame the clip shows to the last, on media at another rate than the sequence', () => {
-    // 30 fps media in a 24 fps sequence: 1.02 s-3.02 s shows frames 30 (1.0-1.033 s) to 90 (3.0-3.033 s).
-    expect(extendSource(clip(1.02, 3.02), media, 2)).toMatchObject({ endFrame: 90, startFrame: 30 });
-    expect(extendSource(clip(0, 3), media, 2)).toMatchObject({ endFrame: 89, startFrame: 0 });
+  describe('clipShownFrames', () => {
+    it('is every frame the clip shows, on media at another rate than the sequence', () => {
+      // 30 fps media in a 24 fps sequence: 1.02 s-3.02 s shows frames 30 (1.0-1.033 s) to 90 (3.0-3.033 s).
+      expect(clipShownFrames(clip(1.02, 3.02), media)).toEqual({ endFrame: 90, startFrame: 30 });
+      expect(clipShownFrames(clip(0, 3), media)).toEqual({ endFrame: 89, startFrame: 0 });
+    });
+
+    it('stops at the media’s last frame', () => {
+      // 10 frames (0-0.333 s) under a clip whose out says 1 s.
+      expect(clipShownFrames(clip(0, 1), { ...media, numFrames: 10 })).toEqual({ endFrame: 9, startFrame: 0 });
+    });
   });
 
-  it('ends on the last frame of a whole clip whose duration × fps rounds down', () => {
-    // 5.042 s at 24 fps: 121.008 frames, so the gallery counts 121 and the out lands just past frame 120.
-    const whole = makeClip('c', { source: { in: 0, out: 5.042 * SECOND, stream: 'video', videoName: 'fox.mp4' } });
-    const media = { ...source(24, 0, 120), numFrames: 121 };
-    expect(extendSource(whole, media, 1)).toMatchObject({ endFrame: 120, startFrame: 0 });
+  it('keeps only the last frames the join blends and a margin of two, ending on the clip’s last shown frame', () => {
+    // Wan and H3 blend 2: frames 87-90 of 30-90, and 86-89 of 0-89.
+    expect(extendSource(clip(1.02, 3.02), media, 2)).toMatchObject({ endFrame: 90, startFrame: 87 });
+    expect(extendSource(clip(0, 3), media, 2)).toMatchObject({ endFrame: 89, startFrame: 86 });
+    // LTX-2 with 17 context frames: 19 frames, 71-89.
+    expect(extendSource(clip(0, 3), media, 17)).toMatchObject({ endFrame: 89, startFrame: 71 });
   });
 
-  it('reaches back before the clip for the frames the join blends', () => {
+  it('reaches back before the clip for the frames the join blends, but no margin', () => {
+    // 2.9-3 s shows 87-89; 17 frames back from 89 start at 73.
     expect(extendSource(clip(2.9, 3), media, 17)).toMatchObject({ endFrame: 89, startFrame: 73 });
+  });
+
+  it('is null, never reaching past the clip’s last shown frame, when the media has too few frames before it', () => {
+    // One frame at the media's start, 17 needed.
+    expect(extendSource(clip(0, 1 / 30), media, 17)).toBeNull();
+    // Media of 10 frames: 17 cannot be found, 2 end on its last frame.
+    const short = { ...media, numFrames: 10 };
+    expect(extendSource(clip(0, 1), short, 17)).toBeNull();
+    expect(extendSource(clip(0, 1), short, 2)).toMatchObject({ endFrame: 9, startFrame: 6 });
+  });
+
+  it('starts the take right after the clip’s last shown frame', () => {
+    // Wan on 0-3 s at 30 fps: frames 86-89 joined, the take 3 frames in (0.1 s), 2 s of new frames need 61.
+    const tail = extendSource(clip(0, 3), media, 2)!;
+    expect(extendRun('wan', gridOf(16, 5, 4, 81), tail, 17, 2 * SECOND, FPS_30)).toEqual({
+      in: 0.1 * SECOND,
+      numFrames: 61,
+    });
   });
 });
 
@@ -460,6 +488,9 @@ describe('an extension on a model that extends by reference (H3 Ref2VA)', () => 
   const runValues = (values: VideoWidgetValues, doc = extendDoc(), shown = clip, gallery: typeof media = media) => {
     const model = { ...values, model: values.model! };
     const extension = extensionOf(model, shown, gallery);
+    if ('problem' in extension) {
+      throw new Error(extension.problem);
+    }
     const { numFrames } = extension.run(doc.regions[0]!.duration, FORMAT_24.fps);
     return segmentValues(model, doc.regions[0]!, () => null, {
       numFrames,

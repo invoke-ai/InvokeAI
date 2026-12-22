@@ -8,7 +8,7 @@ This page describes the Video editor's Timeline in detail. For an introduction a
 
 ## Tracks and clips
 
-The toolbar shows the sequence's format, its size and frame rate; the first clip sets it. The Timeline's sequence is saved with the project, so closing the Timeline, switching presets or reloading the page keeps it; only its undo history starts over. A project whose sequence has a clip or region opens only in this version of **Invoke** or a newer one.
+The toolbar shows the sequence's format, its size and frame rate; the first clip sets it. The Timeline's sequence is saved with the project, so closing the Timeline, switching presets or reloading the page keeps it; only its undo history starts over. Once a project's timeline has held a clip or region, the project opens only in **Invoke** 7.1 or newer, even if the timeline is emptied again.
 
 To add a video, drag it from the Gallery onto a track, or choose **Add element** › **Import video** on the Timeline's toolbar and pick it from the Gallery: it goes in at the playhead, on the first unlocked video track with room for it, or on a new video track. The same **Add element** menu adds a **Video track** or an **Audio track**.
 
@@ -50,17 +50,17 @@ To add one:
 - Choose **Add element** › **Generation region** on the Timeline's toolbar, which puts a five-second region after the last clip or region of the only video track, or of the one you pick when there are several.
 - Right-click a video clip and choose **New generation starting from last frame** for one that starts from the clip's last frame, or **Continue this clip** (see [Continuing a clip](#continuing-a-clip)).
 
-Drag a region to move it, or its right edge to change its length. Drop a single image from the Gallery onto a region to make it the region's start or end keyframe, whichever edge is nearer; hover a keyframe to see it larger or remove it. **Prompt…** on the region's menu also sets the region's prompt. **Hide name** on the region's menu hides its name, as on a clip.
+Drag a region to move it, or its right edge to change its length. Drop a single image from the Gallery onto a region to make it the region's start or end keyframe, whichever edge is nearer; hover or focus a keyframe to see it larger. Click it, or press <kbd>Enter</kbd> or <kbd>Space</kbd> on it, to keep the larger view open with **Remove** focused (on a keyframe whose source changed, its **Update from source** or **Unlink** first); <kbd>Esc</kbd> or a click elsewhere closes it. **Prompt…** on the region's menu also sets the region's prompt. **Hide name** on the region's menu hides its name, as on a clip.
 
 Regions show a sparkle before their name and a dashed purple outline, striped where no take is accepted yet and tinted over an accepted take's frames. While a run is going, the region shows its live preview, drawn over its name and start keyframe, and the queue's progress message. The region is also the run's progress bar: a purple fill grows across the part being made, and a band sweeps over it during steps without a percentage, such as loading the model.
 
-A keyframe taken from a clip follows it: when the clip no longer shows that frame where it did (it was trimmed, or deleted), the keyframe is marked with a warning, and hovering it offers **Update from source**, which takes the frame the clip shows there now, or **Unlink**, which keeps the image and stops following the clip. Updating a keyframe marks the takes made from the old one **Out of date**; **Regenerate** in the strip below the tracks generates that part again, and accepting a new take clears the mark.
+A keyframe taken from a clip follows it: when the clip no longer shows that frame where it did (it was trimmed, or deleted), the keyframe is marked with a warning icon and its name says the source changed, and its larger view offers **Update from source**, which takes the frame the clip shows there now, or **Unlink**, which keeps the image and stops following the clip. Updating a keyframe marks the takes made from the old one **Out of date**; **Regenerate** in the strip below the tracks generates that part again, and accepting a new take clears the mark.
 
 Once every part of a region has an accepted take, **Convert to clip** on its menu replaces the region with ordinary clips, each linked to its take's sound, so you can trim it or add a transition to it like any other clip; the other takes stay in the Gallery, and **Undo** brings the region back.
 
 ## Takes
 
-**Generate** fits the region to the longest clip the model can make and queues the region's batch count of takes, with the region's settings, prompt and keyframes. The takes appear in a strip below the tracks, as on the Canvas, while the region is selected: step through them, **Accept** one to place it in the sequence (its sound, if any, goes on a free audio track right below the region's track, or on a new one added there), or **Discard** the ones you do not want. Accepting stops what is still generating for that region.
+**Generate** fits the region to the longest clip the model can make and queues the region's batch count of takes, with the region's settings, prompt and keyframes. The takes appear in a strip below the tracks, as on the Canvas, while the region is selected: step through them, **Accept** one to place it in the sequence (its sound, if any, goes on a free audio track right below the region's track, or on a new one added there), or **Discard** the ones you do not want. Accepting a take also stops the takes of that part of the region still generating, since the accepted take now fills it; while any are, **Accept** says how many it will stop. Let them finish first if you want to compare them.
 
 To watch a take before you accept it, double-click it in the strip, or click **Play take** for the highlighted one; double-clicking the region with the **Select** tool plays the highlighted take of the part under the pointer. Each new take is highlighted as it arrives, so **Play take** plays the newest one; a preview already playing goes on.
 
@@ -85,7 +85,7 @@ Runs from the timeline, for regions and soundtracks alike, leave out the Video p
 
 ## Continuing a clip
 
-**Continue this clip** on a video clip's menu adds a region that continues the clip from its last frame, the frame at its out point even when the clip is trimmed shorter than its video, as long as the Video panel's clip (cut short by whatever follows on the track); the model must be able to extend a video. MiniMax H3 Ref2VA continues from a video reference to the clip's end rather than from its last frame, so the seam can be looser, and it cannot use the region's keyframes. The run plays at the clip's frame rate (24 fps for MiniMax H3), and asks for as many frames as fill the region. Trimming the clip after a take is made marks that take **Out of date**, since it continues the old last frame.
+**Continue this clip** on a video clip's menu adds a region that continues the clip from its last frame, the frame at its out point even when the clip is trimmed shorter than its video, as long as the Video panel's clip (cut short by whatever follows on the track); the model must be able to extend a video, and the clip's video must have a known frame rate and, counting back from the clip's last frame, as many frames as the model blends. MiniMax H3 Ref2VA continues from a video reference to the clip's end rather than from its last frame, so the seam can be looser, and it cannot use the region's keyframes. The run plays at the clip's frame rate (24 fps for MiniMax H3), and asks for as many frames as fill the region. Trimming the clip after a take is made marks that take **Out of date**, since it continues the old last frame; trimming the clip back to where it ended clears the mark.
 
 A region made after a clip, with **New generation starting from last frame** or **Continue this clip**, is attached to it: trimming or moving the clip moves the region with the clip's end, and a notice names any attached region that could not follow because something was in the way. **Detach from clip** on the region's menu stops that, except for an extension, which always follows its clip.
 
@@ -126,7 +126,7 @@ Times are typed as `MM:SS.FF`.
 
 ## Rendering
 
-**Render sequence** on the Timeline's toolbar queues the sequence as one video, at half size for a quick **Preview** or at full size for **High quality**, either whole or between its in and out points; the video goes to the Gallery's current board. Hidden or muted tracks and regions without an accepted take are left out, and while an audio track is soloed, the other audio tracks are left out too.
+**Render sequence** on the Timeline's toolbar queues the sequence as one video, at half size for a quick **Preview** or at full size for **High quality**, either whole or between its in and out points; the video goes to the Gallery's current board. Hidden or muted tracks are left out, and soloing an audio track leaves the other audio tracks out. A generation region's accepted takes render like clips; a region without an accepted take is left out: whatever plays under it still shows, and where nothing does the render is black and silent.
 
 Right-click a rendered video in the Gallery and choose **Edit sequence** to open its project in Video Edit, or **Restore sequence as new project** when that project is gone or not yours to open.
 
