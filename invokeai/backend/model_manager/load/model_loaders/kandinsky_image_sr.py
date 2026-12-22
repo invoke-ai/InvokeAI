@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
     KandinskyImageSR_Checkpoint_Config,
     KandinskyImageSR_Diffusers_Config,
     KandinskyImageSR_GGUF_Config,
+    raise_for_unloadable_transformer_folder,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
@@ -50,6 +51,7 @@ from invokeai.backend.quantization.fp8_scaled import (
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
+    dequantize_convrot_host_bytes,
     dequantize_convrot_weight,
     extract_int8_convrot_markers,
     install_int8_convrot_layers,
@@ -57,6 +59,7 @@ from invokeai.backend.quantization.int8_convrot import (
 )
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import HostMemoryReserver
 
 _ARCHITECTURE = "Kandinsky ImageSR"
 
@@ -90,18 +93,19 @@ class KandinskyImageSRDiffusersLoader(_KandinskyImageSRLoader):
         dtype = self._decision(config, submodel_type).dtype
         match submodel_type:
             case SubModelType.Transformer:
-                model, info = KandinskyImageSRBakedTransformer3DModel.from_pretrained(
-                    model_path / "transformer", torch_dtype=dtype, local_files_only=True, output_loading_info=True
-                )
-                # Identification holds the folder to its config's state dict, but files change after install. The
-                # tables are persistent buffers: a missing one only warns and stays at its initial zeros.
-                incomplete = {name: keys for name, keys in info.items() if keys and name != "error_msgs"}
-                if incomplete:
+                # Files change after install, and `from_pretrained` neither fails on a missing table (a persistent
+                # buffer, left at zeros) nor on a tensor a shard holds beyond what the index assigns to it.
+                transformer_folder = model_path / "transformer"
+                try:
+                    raise_for_unloadable_transformer_folder(ModelOnDisk(model_path))
+                except ValueError as e:
                     raise ValueError(
-                        f"The Kandinsky ImageSR transformer in {model_path.name} does not match its config: "
-                        + "; ".join(f"{name} {sorted(map(str, keys))[:3]}" for name, keys in incomplete.items())
-                    )
-                return model
+                        f"{transformer_folder} no longer matches what was installed as a Kandinsky ImageSR "
+                        f"transformer: {e}. Reinstall or re-download the model."
+                    ) from None
+                return KandinskyImageSRBakedTransformer3DModel.from_pretrained(
+                    transformer_folder, torch_dtype=dtype, local_files_only=True
+                )
             case SubModelType.VAE:
                 return AutoencoderKL.from_pretrained(model_path / "vae", torch_dtype=dtype, local_files_only=True)
             case _:
@@ -174,7 +178,7 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         # marked layer of those modules (the published build leaves them dense, a repack may not): decoded to float32
         # here, since the install would widen it to bf16.
         for layer in [layer for layer in markers if keeps_float32(f"{layer}.weight")]:
-            _decode_to_float32(sd, layer, markers.pop(layer))
+            _decode_to_float32(sd, layer, markers.pop(layer), self._ram_cache.memory_manager.admit_construction)
         float32 = {key: sd.pop(key) for key in [key for key in sd if keeps_float32(key)]}
         install_int8_convrot_layers(
             model,
@@ -249,10 +253,12 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         return model
 
 
-def _decode_to_float32(sd: dict[str, torch.Tensor], layer: str, marker: dict) -> None:
-    """Replace the marked layer's int8 weight and scale in `sd` by its decoded float32 weight."""
+def _decode_to_float32(sd: dict[str, torch.Tensor], layer: str, marker: dict, admit: HostMemoryReserver) -> None:
+    """Replace the marked layer's int8 weight and scale in `sd` by its decoded float32 weight. The decode's peak is
+    admitted first: the weight it leaves is already counted by the caller, as the cache entry's reserved bytes."""
     weight, scale = sd.pop(f"{layer}.weight"), sd.pop(f"{layer}.weight_scale")
     layout = check_marked_layer(layer, marker, weight, scale)
+    admit(0, host_bytes_needed=dequantize_convrot_host_bytes(weight, scale, layout, torch.float32))
     sd[f"{layer}.weight"] = dequantize_convrot_weight(
         weight, scale, layout.convrot, torch.float32, layout.group_size, packed_int4=layout.packed_int4
     )

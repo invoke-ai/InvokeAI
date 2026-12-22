@@ -282,11 +282,27 @@ def test_a_run_loads_the_selected_models_runs_the_three_phases_and_saves_the_ups
     assert np.abs(result - source).mean() > 1
 
 
-def test_a_cancellation_during_the_last_decode_saves_nothing_and_releases_every_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("stage", ["last decode", "conversion"])
+def test_a_cancellation_during_the_last_decode_or_the_conversion_saves_nothing_and_releases_every_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
-    """The last cancellation check used to precede the final tile's decode, so a run canceled in it still saved."""
-    ctx, locks, _ = _one_tile_run(tmp_path, monkeypatch, ModelFormat.Diffusers, _CancelingVAE)
+    """The last cancellation check used to precede the final tile's decode, and then the conversion to an image, so a
+    run canceled in either still saved."""
+    ctx, locks, _ = _one_tile_run(
+        tmp_path, monkeypatch, ModelFormat.Diffusers, _CancelingVAE if stage == "last decode" else AutoencoderKL
+    )
+    if stage == "conversion":
+        canceled = False
+        convert = node_module.tensor_to_pil
+
+        def cancel_while_converting(output: torch.Tensor) -> Image.Image:
+            nonlocal canceled
+            image = convert(output)
+            canceled = True
+            return image
+
+        monkeypatch.setattr(node_module, "tensor_to_pil", cancel_while_converting)
+        ctx.util.is_canceled.side_effect = lambda: canceled
 
     model = identifier(f"Kandinsky ImageSR ({ModelFormat.Diffusers.value})", ModelType.KandinskyImageSR)
     with pytest.raises(CanceledException):
