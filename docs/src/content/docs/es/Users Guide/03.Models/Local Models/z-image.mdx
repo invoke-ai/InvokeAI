@@ -151,17 +151,19 @@ un solo condicionamiento o una colección de ellos.
 
 Los LoRA de Z-Image se aplican al transformer y, si el archivo tiene capas del codificador de texto (bajo
 `text_encoder.` o `base_model.model.text_encoder.`), al codificador Qwen3. InvokeAI lee archivos ai-toolkit y ComfyUI (`diffusion_model.`), diffusers y PEFT
-(`transformer.`, `base_model.model.transformer.`), kohya (`lora_unet__…`) y los archivos LyCORIS `lycoris_` de SimpleTuner. En el
+(`transformer.`, `base_model.model.transformer.`), kohya (`lora_unet__…`), musubi-tuner (`lora_unet_…`, tal como se entrenan y tras su paso
+«convert to ComfyUI») y los archivos LyCORIS `lycoris_` de SimpleTuner. Los módulos pueden llevar los nombres de diffusers o los nombres originales de ComfyUI de Z-Image
+(`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`). Un `attention.qkv` fusionado se aplica como las capas de query, key y value a las que equivale. En el
 editor de workflows, usa **Apply LoRA - Z-Image** o **Apply LoRA Collection - Z-Image**.
 
-Cada clave de un archivo debe nombrar una capa Linear del transformer diffusers de Z-Image o de su codificador Qwen3,
+Cada clave de un archivo debe nombrar una capa Linear del transformer de Z-Image o de su codificador Qwen3,
 como parte de un par de bajo rango completo con `alpha` opcional y magnitud DoRA opcional. Un archivo con otras claves se
-rechaza al instalarlo, y la cola de instalación indica el motivo: los nombres de módulo originales de ComfyUI de Z-Image
-(`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`), capas LoKr, LoHa o de diferencia completa en nombres con
-puntos, claves sin ninguno de los prefijos que usan los LoRA de Z-Image, medio par, una capa cuya forma no encaja con el Linear que
-nombra, o tensores que no son parámetros de LoRA (un peso completo, un sesgo, una norma). Los archivos
-`lora_unet_layers_N_attention_qkv` de musubi-tuner usan los nombres originales y no se reconocen como LoRA de Z-Image.
-Un LoRA de Z-Image instalado antes que ahora se rechaza falla con el mismo motivo cuando una generación lo usa. Un archivo en el que ninguna capa nombra un Linear del transformer o del codificador de Z-Image con la forma adecuada, por ejemplo uno con solo `attention.qkv` y `attention.out`, no se reconoce como LoRA de Z-Image.
+rechaza al instalarlo, y la cola de instalación indica el motivo: capas LoKr, LoHa o de diferencia completa con
+cualquier escritura, la atención de un bloque nombrada a la vez fusionada (`attention.qkv`) y dividida (`attention.to_q`, ...), un `dora_scale` por columna de entrada en `attention.qkv`
+(`lora_magnitude_vector` de PEFT, `.magnitude` de ai-toolkit y `dora_scale` de LyCORIS con forma `(out, 1)` o `(out,)` se dividen por filas y funcionan), claves sin ninguno de los prefijos que usan los LoRA de Z-Image, medio par, una capa cuya forma no encaja con el Linear que
+nombra, o tensores que no son parámetros de LoRA (un peso completo, un sesgo, una norma).
+Un archivo formado solo por esas capas no se reconoce como LoRA de Z-Image. Un LoRA de Z-Image instalado antes que ahora se rechaza falla con el mismo motivo cuando una generación lo usa. Un archivo en el que ninguna capa nombra un Linear del transformer o del codificador de Z-Image con la forma adecuada no se aplica como LoRA de Z-Image (entre ellos, los archivos de Lumina 2, cuyas capas son más estrechas).
+Un LoRA de Z-Image instalado antes como modelo desconocido, por ejemplo un archivo de musubi-tuner, se reconoce como tal tras **Re-identify model** en el Model Manager.
 
 Los LoRA DoRA se aplican con sus magnitudes en la estructura `lora_A`/`lora_B` (`dora_scale` de LyCORIS,
 `lora_magnitude_vector` de PEFT, `.magnitude` de ai-toolkit) así como en la estructura de kohya. DoRA funciona en las versiones GGUF, SDNQ, NVFP4, fp8 e int8, pero no con pesos bitsandbytes NF4 ni LLM.int8.

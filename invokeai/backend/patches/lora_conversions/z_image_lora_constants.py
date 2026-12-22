@@ -7,14 +7,17 @@ Z-Image LoRAs patch the S3-DiT transformer, and sometimes its Qwen3 text encoder
 - the transformer's diffusers module paths under `diffusion_model.` (ai-toolkit, ComfyUI conversions), `transformer.`
   (diffusers, OneTrainer) or either under PEFT's `base_model.model.`, with `lora_A`/`lora_B` or `lora_down`/`lora_up`,
   an optional per-layer `alpha` and an optional DoRA magnitude;
-- kohya's `lora_unet__` + the module path with its dots written as underscores (`lora_unet__layers_0_attention_to_q`);
+- Z-Image's original (ComfyUI) module names, which the diffusers transformer renames: `attention.qkv` (the three
+  projections fused, cut in rows into `to_q`, `to_k` and `to_v`), `attention.out`, `x_embedder` and `final_layer`;
+- kohya's `lora_unet__` and musubi-tuner's `lora_unet_` + the module path with its dots written as underscores, in
+  either spelling (`lora_unet__layers_0_attention_to_q`, `lora_unet_layers_0_attention_qkv`);
 - the text encoder under `text_encoder.` (or `base_model.model.text_encoder.`), with or without the `model.` its
   module paths start with in `Qwen3ForCausalLM` (`text_encoder.layers.0...` is `text_encoder.model.layers.0...`).
 
 Every key of a file is a layer of one of these, a key that is known and harmless (`bundle_emb`), or a reason to refuse
-the file: applying the rest would make a partial LoRA that passes for a whole one. Z-Image's original (ComfyUI) module
-names, which the diffusers transformer does not have (`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`),
-are refused for that, as are LoKr/LoHa/diff layers in dotted names and keys under no prefix Z-Image LoRAs use.
+the file: applying the rest would make a partial LoRA that passes for a whole one. LoKr/LoHa/diff layers in any
+spelling, a fused `attention.qkv` with a `dora_scale` per input column (which does not split by rows), a layer named
+both fused and split, and keys under no prefix Z-Image LoRAs use are refused.
 
 Every layer is also held to the shape of the weight it updates in the released models, by identification and by the
 conversion alike: a layer of another width is refused, not applied in part.
@@ -25,7 +28,7 @@ loaders, which import the identification.
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from invokeai.backend.patches.lora_conversions.dora_magnitude_keys import DORA_MAGNITUDE_SUFFIX_TO_VALUE_KEY
 from invokeai.backend.patches.lora_conversions.lora_key_parse import (
@@ -34,6 +37,7 @@ from invokeai.backend.patches.lora_conversions.lora_key_parse import (
     is_bundled_embedding,
     layer_fits_weight,
     lora_layer_value_sets,
+    tensor_shape,
 )
 
 # Prefix for Z-Image transformer (S3-DiT architecture) LoRA layers
@@ -112,17 +116,36 @@ _TRANSFORMER_PREFIXES = (
     "diffusion_model.",
 )
 _TEXT_ENCODER_PREFIXES = ("base_model.model.text_encoder.", "text_encoder.")
-_KOHYA_PREFIX = "lora_unet__"
-# musubi-tuner's spelling, one underscore, of Z-Image's original module names.
-_KOHYA_SINGLE_PREFIX = "lora_unet_"
+# kohya's `lora_unet__` and musubi-tuner's `lora_unet_`, longest first.
+_KOHYA_PREFIXES = ("lora_unet__", "lora_unet_")
 
-# kohya's module names: the table's, dots written as underscores.
-_KOHYA_MODULES = {module.replace(".", "_"): module for module in Z_IMAGE_TRANSFORMER_LINEARS}
 
-# Z-Image's original (ComfyUI) module names, dotted and in kohya's spelling.
+def _original_name(module: str) -> str:
+    """The name Z-Image's original (ComfyUI) checkpoint gives a module of the diffusers transformer
+    (`_convert_z_image_gguf_to_diffusers` in `model_loaders/z_image.py` is the way back)."""
+    return (
+        module.replace(".attention.to_out.0", ".attention.out")
+        .replace("all_x_embedder.2-1", "x_embedder")
+        .replace("all_final_layer.2-1.", "final_layer.")
+    )
+
+
+# A block's attention fused as the original checkpoint holds it: `layers.0.attention.qkv` and the Linears it is cut
+# into, in rows of the same width each.
+_FUSED_QKV: dict[str, tuple[str, str, str]] = {
+    f"{block}.attention.qkv": (f"{block}.attention.to_q", f"{block}.attention.to_k", f"{block}.attention.to_v")
+    for stack, depth in _STACK_DEPTHS.items()
+    for block in (f"{stack}.{index}" for index in range(depth))
+}
+
+# Every module name a LoRA may use, dotted, and the table entry or fused module it is.
+_SPELLINGS: dict[str, str] = {
+    **{module: module for module in (*Z_IMAGE_TRANSFORMER_LINEARS, *_FUSED_QKV)},
+    **{_original_name(module): module for module in Z_IMAGE_TRANSFORMER_LINEARS if _original_name(module) != module},
+}
+# The same in kohya's names: the dots written as underscores.
+_KOHYA_SPELLINGS = {spelling.replace(".", "_"): module for spelling, module in _SPELLINGS.items()}
 _STACKS = "|".join(_STACK_DEPTHS)
-_NATIVE_MODULE = re.compile(rf"(?:(?:{_STACKS})\.\d+\.attention\.(?:qkv|out)|x_embedder|final_layer(?:\..+)?)")
-_NATIVE_KOHYA_MODULE = re.compile(rf"(?:(?:{_STACKS})_\d+_attention_(?:qkv|out)|x_embedder|final_layer(?:_.+)?)")
 
 # Each recognized parameter name and the value key the layer classes read. DoRA magnitudes come in two orientations
 # (see `DoRALayer`): LyCORIS's `dora_scale` may index either axis, PEFT's and ai-toolkit's the output dim.
@@ -150,12 +173,12 @@ _LAYERS = frozenset(layer for layer in lora_layer_value_sets() if "lora_down.wei
 # Where a file names the S3-DiT's stacks: what makes a state dict Z-Image's. The names alone, no shapes, and only the
 # transformer's: Qwen3-4B is FLUX.2 Klein 4B's text encoder too, so a text-encoder-only file is not Z-Image's.
 _STACK_PREFIXES = tuple(f"{prefix}{stack}." for prefix in _TRANSFORMER_PREFIXES for stack in _STACK_DEPTHS)
-_KOHYA_STACK = re.compile(rf"{_KOHYA_PREFIX}(?:{_STACKS})_\d+_")
+_KOHYA_STACK = re.compile(rf"lora_unet__?(?:{_STACKS})_\d+_")
 
 
 def names_z_image_module(keys: Iterable[str | int]) -> bool:
     """Whether a key names one of Z-Image's transformer stacks (`layers`, `context_refiner`, `noise_refiner`) under a
-    prefix its LoRAs use, or in kohya's spelling.
+    prefix its LoRAs use, or in kohya's or musubi-tuner's spelling.
 
     Says which family a file belongs to, not whether it applies: `read_z_image_lora_keys` decides that.
     """
@@ -167,23 +190,24 @@ NOT_A_LORA_PARAMETER = (
     "are not LoRA parameters InvokeAI applies (a full weight, a bias or norm weight, or another adapter kind)"
 )
 OTHER_LAYER_KIND = (
-    "are LoKr, LoHa or full-diff parameters in dotted names, which InvokeAI does not convert for Z-Image (it applies "
-    "low-rank layers, with an optional alpha or DoRA magnitude)"
-)
-NATIVE_NAMES = (
-    "name modules by Z-Image's original (ComfyUI) names (attention.qkv, attention.out, x_embedder, final_layer), "
-    "which the diffusers transformer InvokeAI runs does not have"
+    "belong to LoKr, LoHa or full-diff layers, which InvokeAI does not convert for Z-Image (it applies low-rank "
+    "layers, with an optional alpha or DoRA magnitude)"
 )
 NO_Z_IMAGE_LINEAR = (
     "name no Linear layer of Z-Image's transformer or its Qwen3 text encoder (another model's, a norm's, "
     "or a block they do not have)"
 )
-NO_KNOWN_PREFIX = (
-    "are not under a prefix Z-Image LoRAs use (diffusion_model., transformer., text_encoder., lora_unet__)"
+NO_KNOWN_PREFIX = "are not under a prefix Z-Image LoRAs use (diffusion_model., transformer., text_encoder., lora_unet_)"
+NAMED_TWICE = (
+    "name one layer more than once (under two prefixes or spellings, as both lora_A/B and lora_down/up, or as both "
+    "the fused attention.qkv and attention.to_q/to_k/to_v)"
 )
-NAMED_TWICE = "name one layer more than once (under two prefixes, or as both lora_A/B and lora_down/up)"
 NOT_ONE_LAYER = "do not make exactly one complete layer (half a pair, a lone alpha or magnitude, two kinds at once)"
 WRONG_SHAPE = "do not update a weight of the shape the Z-Image layer they name has"
+FUSED_COLUMN_MAGNITUDE = (
+    "give the fused attention.qkv a DoRA dora_scale with one entry per input column, which does not split into the "
+    "query, key and value layers (one per output row, as (11520, 1) or (11520,), does)"
+)
 
 
 def _split_param(key: str) -> tuple[str, str] | None:
@@ -198,46 +222,79 @@ def _without_prefix(name: str, prefixes: tuple[str, ...]) -> str | None:
     return next((name[len(prefix) :] for prefix in prefixes if name.startswith(prefix)), None)
 
 
-def _target(name: str) -> tuple[str, tuple[int, int]] | str:
-    """`(patch layer key, weight shape)` of the Linear a layer name addresses, or why it addresses none."""
+class _Target(NamedTuple):
+    layer_key: str
+    # The patch keys of the Linears the layer updates: its own, or for the fused attention.qkv the three it is cut into.
+    updates: tuple[str, ...]
+    shape: tuple[int, int]
+
+
+def _target(name: str) -> _Target | str:
+    """The patch layer a layer name addresses, or why it addresses none."""
     if (module := _without_prefix(name, _TEXT_ENCODER_PREFIXES)) is not None:
         module = module if module.startswith("model.") else f"model.{module}"
         if (shape := Z_IMAGE_QWEN3_LINEARS.get(module)) is not None:
-            return f"{Z_IMAGE_LORA_QWEN3_PREFIX}{module}", shape
+            layer_key = f"{Z_IMAGE_LORA_QWEN3_PREFIX}{module}"
+            return _Target(layer_key, (layer_key,), shape)
         return NO_Z_IMAGE_LINEAR
     if (module := _without_prefix(name, _TRANSFORMER_PREFIXES)) is not None:
-        native = _NATIVE_MODULE.fullmatch(module)
-    elif name.startswith(_KOHYA_PREFIX):
-        flat = name.removeprefix(_KOHYA_PREFIX)
-        if (module := _KOHYA_MODULES.get(flat)) is None:
-            return NATIVE_NAMES if _NATIVE_KOHYA_MODULE.fullmatch(flat) else NO_Z_IMAGE_LINEAR
-        native = None
-    elif name.startswith(_KOHYA_SINGLE_PREFIX):
-        return (
-            NATIVE_NAMES if _NATIVE_KOHYA_MODULE.fullmatch(name.removeprefix(_KOHYA_SINGLE_PREFIX)) else NO_KNOWN_PREFIX
-        )
+        module = _SPELLINGS.get(module)
+    elif (flat := _without_prefix(name, _KOHYA_PREFIXES)) is not None:
+        module = _KOHYA_SPELLINGS.get(flat)
     else:
         return NO_KNOWN_PREFIX
-    if (shape := Z_IMAGE_TRANSFORMER_LINEARS.get(module)) is not None:
-        return f"{Z_IMAGE_LORA_TRANSFORMER_PREFIX}{module}", shape
-    return NATIVE_NAMES if native else NO_Z_IMAGE_LINEAR
+    if module is None:
+        return NO_Z_IMAGE_LINEAR
+    layer_key = f"{Z_IMAGE_LORA_TRANSFORMER_PREFIX}{module}"
+    if module in _FUSED_QKV:
+        rows, columns = Z_IMAGE_TRANSFORMER_LINEARS[_FUSED_QKV[module][0]]
+        return _Target(layer_key, split_qkv_keys(layer_key), (3 * rows, columns))
+    return _Target(layer_key, (layer_key,), Z_IMAGE_TRANSFORMER_LINEARS[module])
+
+
+def is_fused_qkv(layer_key: str) -> bool:
+    """Whether a patch layer key from `LoRAKeys.layers` is a block's fused `attention.qkv`, which the conversion cuts
+    into the three Linears of `split_qkv_keys`."""
+    return layer_key.removeprefix(Z_IMAGE_LORA_TRANSFORMER_PREFIX) in _FUSED_QKV
+
+
+def split_qkv_keys(layer_key: str) -> tuple[str, str, str]:
+    """The patch keys of the `to_q`, `to_k` and `to_v` Linears a fused `attention.qkv` layer updates."""
+    q, k, v = _FUSED_QKV[layer_key.removeprefix(Z_IMAGE_LORA_TRANSFORMER_PREFIX)]
+    return (
+        f"{Z_IMAGE_LORA_TRANSFORMER_PREFIX}{q}",
+        f"{Z_IMAGE_LORA_TRANSFORMER_PREFIX}{k}",
+        f"{Z_IMAGE_LORA_TRANSFORMER_PREFIX}{v}",
+    )
+
+
+def _fits(tensors: Mapping[str, Any], shape: tuple[int, int], fused: bool) -> bool:
+    """Whether a layer's values update a weight of this shape. On a fused qkv a `dora_scale` per output row fits as
+    `(out, 1)` or 1-D `(out,)`: on that non-square weight `DoRALayer` reads the 1-D one per row, and the split hands its
+    thirds on as per-row magnitudes."""
+    if fused and tensor_shape(tensors.get("dora_scale")) == (shape[0],):
+        tensors = {**tensors, "dora_scale": tensors["dora_scale"].reshape(-1, 1)}
+    return layer_fits_weight(tensors, shape, fused=fused)
 
 
 def read_z_image_lora_keys(state_dict: Mapping[str | int, Any]) -> LoRAKeys:
     """Sort a Z-Image LoRA's keys into layers, ignored keys and the keys that keep it from applying in full.
 
     A key is refused when it is no LoRA parameter or belongs to another adapter kind, names a module this transformer
-    and text encoder have no Linear for (Z-Image's original names among them), sits under no prefix Z-Image LoRAs use,
-    names its layer as another key does under another prefix or spelling, or belongs to a layer that is not exactly one
-    complete low-rank layer with an optional alpha and DoRA magnitude, or whose update, DoRA magnitude or alpha does not
-    fit the weight of the Linear it names (a refused layer is not a mapped one).
+    and text encoder have no Linear for, sits under no prefix Z-Image LoRAs use, names its layer as another key does
+    under another prefix or spelling (a block's attention as both `qkv` and `to_q` too), or belongs to a layer that is
+    not exactly one complete low-rank layer with an optional alpha and DoRA magnitude, or whose update, DoRA magnitude
+    or alpha does not fit the weight of the Linear it names (a refused layer is not a mapped one). A fused
+    `attention.qkv` is one layer of 3 x 3840 rows, cut into its three Linears by the conversion.
     """
     refused: dict[str, str] = {}
     ignored: dict[str, str] = {}
     modules: dict[str, dict[str, list[str]]] = {}
     # The names each layer is reached by: one layer under two prefixes or spellings is refused.
     names: dict[str, set[str]] = {}
-    shapes: dict[str, tuple[int, int]] = {}
+    targets: dict[str, _Target] = {}
+    # The layers with a LoKr, LoHa or full-diff parameter.
+    other_kind: set[str] = set()
     for key in state_dict:
         if is_bundled_embedding(key):
             ignored[str(key)] = BUNDLED_EMBEDDING
@@ -247,29 +304,46 @@ def read_z_image_lora_keys(state_dict: Mapping[str | int, Any]) -> LoRAKeys:
             continue
         split = _split_param(key)
         if split is None:
-            refused[key] = OTHER_LAYER_KIND if key.endswith(_OTHER_KIND_SUFFIXES) else NOT_A_LORA_PARAMETER
+            if suffix := next((s for s in _OTHER_KIND_SUFFIXES if key.endswith(s)), None):
+                refused[key] = OTHER_LAYER_KIND
+                # The rest of that layer (its alpha) is refused for the same reason.
+                if isinstance(target := _target(key.removesuffix(suffix)), _Target):
+                    other_kind.add(target.layer_key)
+            else:
+                refused[key] = NOT_A_LORA_PARAMETER
             continue
         name, value_key = split
         target = _target(name)
         if isinstance(target, str):
             refused[key] = target
             continue
-        layer_key, shape = target
-        shapes[layer_key] = shape
-        modules.setdefault(layer_key, {}).setdefault(value_key, []).append(key)
-        names.setdefault(layer_key, set()).add(name)
+        targets[target.layer_key] = target
+        modules.setdefault(target.layer_key, {}).setdefault(value_key, []).append(key)
+        names.setdefault(target.layer_key, set()).add(name)
+
+    # Two layers that update one Linear: a block's fused attention.qkv and its attention.to_q, say.
+    updated_by: dict[str, set[str]] = {}
+    for layer_key, target in targets.items():
+        for update in target.updates:
+            updated_by.setdefault(update, set()).add(layer_key)
+    overlapping = {layer_key for layer_keys in updated_by.values() if len(layer_keys) > 1 for layer_key in layer_keys}
 
     layers: dict[str, dict[str, str]] = {}
     for layer_key, values in modules.items():
         sources = [key for spellings in values.values() for key in spellings]
-        if len(names[layer_key]) > 1 or any(len(spellings) > 1 for spellings in values.values()):
+        tensors = {value_key: state_dict[spellings[0]] for value_key, spellings in values.items()}
+        shape = targets[layer_key].shape
+        fused = is_fused_qkv(layer_key)
+        if layer_key in other_kind:
+            refused.update(dict.fromkeys(sources, OTHER_LAYER_KIND))
+        elif len(names[layer_key]) > 1 or layer_key in overlapping or any(len(s) > 1 for s in values.values()):
             refused.update(dict.fromkeys(sources, NAMED_TWICE))
         elif frozenset(values) not in _LAYERS:
             refused.update(dict.fromkeys(sources, NOT_ONE_LAYER))
-        elif not layer_fits_weight(
-            {value_key: state_dict[spellings[0]] for value_key, spellings in values.items()}, shapes[layer_key]
-        ):
-            refused.update(dict.fromkeys(sources, WRONG_SHAPE))
+        elif not _fits(tensors, shape, fused):
+            # A dora_scale per input column fits the whole weight but cannot be cut into rows.
+            column_magnitude = fused and layer_fits_weight(tensors, shape)
+            refused.update(dict.fromkeys(sources, FUSED_COLUMN_MAGNITUDE if column_magnitude else WRONG_SHAPE))
         else:
             layers[layer_key] = {value_key: spellings[0] for value_key, spellings in values.items()}
     return LoRAKeys(layers=layers, refused=refused, ignored=ignored)

@@ -352,7 +352,7 @@ def _convert_bfl_layer_patch_to_diffusers(
 
         # Fused QKV → split into separate Q, K, V
         if rest == "img_attn.qkv":
-            return _split_qkv_layer_patch(
+            return split_qkv_layer_patch(
                 layer,
                 q_key=f"{diff_prefix}.attn.to_q",
                 k_key=f"{diff_prefix}.attn.to_k",
@@ -360,7 +360,7 @@ def _convert_bfl_layer_patch_to_diffusers(
                 unsplittable=unsplittable,
             )
         if rest == "txt_attn.qkv":
-            return _split_qkv_layer_patch(
+            return split_qkv_layer_patch(
                 layer,
                 q_key=f"{diff_prefix}.attn.add_q_proj",
                 k_key=f"{diff_prefix}.attn.add_k_proj",
@@ -660,7 +660,7 @@ def _split_qkv_factorized_dora_layer(
     third of the update with its third of the magnitude. An input-axis magnitude normalizes across the rows of all
     three projections, which needs their base weights; that update applies as the plain LoKr or LoHa instead, and
     `q_key` is appended to `unsplittable`."""
-    parts = _split_qkv_layer_patch(layer.layer, q_key=q_key, k_key=k_key, v_key=v_key, unsplittable=unsplittable)
+    parts = split_qkv_layer_patch(layer.layer, q_key=q_key, k_key=k_key, v_key=v_key, unsplittable=unsplittable)
     if not layer.magnitude_is_out_dim:
         unsplittable.append(q_key)
         return parts
@@ -671,13 +671,19 @@ def _split_qkv_factorized_dora_layer(
     ]
 
 
-def _split_qkv_layer_patch(
+def split_qkv_layer_patch(
     layer: BaseLayerPatch,
     q_key: str,
     k_key: str,
     v_key: str,
     unsplittable: list[str],
 ) -> list[tuple[str, BaseLayerPatch]]:
+    """Cut a fused QKV layer into the layers for `q_key`, `k_key` and `v_key`: each takes one third of the rows of the
+    update (and of an output-axis DoRA magnitude); the factors that have no row per output are shared.
+
+    An input-axis DoRA magnitude on a factorized LoKr/LoHa does not split; such a layer applies as the plain LoKr or
+    LoHa and its `q_key` is appended to `unsplittable`. A layer of a type this cannot split is skipped with a warning
+    and `[]` is returned."""
     if isinstance(layer, DoRALayer):
         return _split_qkv_dora_layer(layer, q_key=q_key, k_key=k_key, v_key=v_key)
     if isinstance(layer, FactorizedDoRALayer):

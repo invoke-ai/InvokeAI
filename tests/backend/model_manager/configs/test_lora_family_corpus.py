@@ -6,6 +6,7 @@ a key parse that is a conversion in full: no key is refused, every key of the fi
 the patch holds exactly the layers the parse maps.
 """
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,15 @@ _CLAIMED = [
 ]
 
 
+def _applied_as(layer_keys: Iterable[str]) -> set[str]:
+    """The patch keys a parse's layers apply as: a fused `attention.qkv` is cut into query, key and value Linears."""
+    return {
+        f"{key.removesuffix('qkv')}{leaf}" if key.endswith(".attention.qkv") else key
+        for key in layer_keys
+        for leaf in (("to_q", "to_k", "to_v") if key.endswith(".attention.qkv") else ("",))
+    }
+
+
 @pytest.mark.parametrize("case", _CLAIMED)
 def test_a_claimed_lora_converts(case: Case) -> None:
     """Converts as `LoRALoader._load_model` does after reading the file (it has no function to share)."""
@@ -139,4 +149,4 @@ def test_a_claimed_lora_converts(case: Case) -> None:
         assert not keys.refused
         sources = [source for layer in keys.layers.values() for source in layer.values()]
         assert sorted([*sources, *keys.ignored]) == sorted(seen_by_identification), "every key exactly once"
-        assert set(patch.layers) == set(keys.layers)
+        assert set(patch.layers) == _applied_as(keys.layers)
