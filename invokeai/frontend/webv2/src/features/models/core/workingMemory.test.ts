@@ -450,8 +450,8 @@ describe('describeCoverage', () => {
     state,
     version,
   });
-  const coverage = (lines: Line[], runs: WorkingMemoryRun[] = []) =>
-    describeCoverage({ current_env_id: 'current', lines, runs });
+  const coverage = (lines: Line[], runs: WorkingMemoryRun[] = [], decodeLines: string[] = []) =>
+    describeCoverage({ current_env_id: 'current', decode_lines: decodeLines, lines, runs });
 
   it("takes the headline from the current environment's lines, else from all lines", () => {
     expect(coverage([line('unusable', { envId: 'old' }), line('in_use')])).toMatchObject({
@@ -478,9 +478,48 @@ describe('describeCoverage', () => {
 
     expect(coverage([whole, strips('in_use')]).state).toBe('in_use');
     expect(coverage([whole, strips('insufficient')]).state).toBe('unusable');
+    // Without the decode's own lines, another dtype's line supersedes nothing.
     expect(coverage([whole, line('in_use', { estimator: 'vae.strips', lineName: 'decode_fp32' })]).state).toBe(
       'unusable'
     );
+  });
+
+  describe('with the lines the decode prices with now', () => {
+    const strips = (state: WorkingMemoryLine['state'], lineName: string) =>
+      line(state, { estimator: 'vae.strips', lineName });
+
+    it('shows a VAE recalibrated from bf16 to fp32 by its current decode, not by the historical bf16 lines', () => {
+      const lines = [
+        line('unusable', { estimator: 'vae.flux2', lineName: 'decode_bf16' }),
+        strips('unusable', 'decode_bf16'),
+        strips('in_use', 'decode_fp32'),
+      ];
+
+      expect(coverage(lines, [], ['decode_fp32']).state).toBe('in_use');
+      expect(coverage(lines).state).toBe('unusable');
+    });
+
+    it('still asks to recalibrate when only a dtype the decode no longer runs in was measured', () => {
+      const lines = [
+        strips('unusable', 'decode_bf16'),
+        line('unusable', { estimator: 'vae.flux2', lineName: 'decode_bf16' }),
+      ];
+
+      expect(coverage(lines, [], ['decode_fp32']).state).toBe('unusable');
+    });
+
+    it('keeps the warning of an unusable line in a dtype the decode still runs in', () => {
+      const lines = [line('unusable', { lineName: 'decode_fp16' }), line('in_use', { lineName: 'decode_fp32' })];
+
+      expect(coverage(lines, [], ['decode_fp16', 'decode_fp32']).state).toBe('unusable');
+    });
+
+    it('reports other models’ measurements when the own windows sit only on historical lines', () => {
+      const lines = [strips('unusable', 'decode_bf16'), { ...strips('in_use', 'decode_fp32'), own_windows: 0 }];
+
+      expect(coverage(lines, [], ['decode_fp32'])).toMatchObject({ state: 'in_use', usesOthersOnly: true });
+      expect(coverage(lines).usesOthersOnly).toBe(false);
+    });
   });
 
   it('tells lines only other models measured from the model’s own', () => {

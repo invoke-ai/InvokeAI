@@ -28,7 +28,7 @@ import math
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import torch
 import torch.nn.functional as F
@@ -109,18 +109,24 @@ def runs_in_strips(vae: torch.nn.Module, device: torch.device, *, seamless: bool
         device.type == "cuda"
         and not seamless
         and isinstance(vae, (AutoencoderKL, AutoencoderKLFlux2))
-        and _has_only_handled_layers(vae)
+        and layers_run_in_strips(vae.config)
     )
 
 
-def _has_only_handled_layers(vae: StripsVae) -> bool:
-    """Whether `vae` is built of the blocks and the activation that `decode_in_strips` and `encode_in_strips` run."""
-    config = vae.config
+def layers_run_in_strips(config: Mapping[str, Any]) -> bool:
+    """Whether an `AutoencoderKL` or `AutoencoderKLFlux2` with this diffusers config (its `config.json`, or
+    `vae.config`) is built of only the layers the strips run: SiLU and plain encoder and decoder blocks. The check
+    compares the sets of block types, so the number of blocks does not matter. A key the config omits takes the default
+    of both classes' `__init__` (SiLU, plain blocks), which is what a stock VAE has."""
     return (
-        config.act_fn in ("silu", "swish")
-        and set(config.down_block_types) == {"DownEncoderBlock2D"}
-        and set(config.up_block_types) == {"UpDecoderBlock2D"}
+        config.get("act_fn", "silu") in ("silu", "swish")
+        and set(config.get("down_block_types", _STOCK_DOWN_BLOCKS)) == {"DownEncoderBlock2D"}
+        and set(config.get("up_block_types", _STOCK_UP_BLOCKS)) == {"UpDecoderBlock2D"}
     )
+
+
+_STOCK_DOWN_BLOCKS: Final = ("DownEncoderBlock2D",)
+_STOCK_UP_BLOCKS: Final = ("UpDecoderBlock2D",)
 
 
 @torch.no_grad()

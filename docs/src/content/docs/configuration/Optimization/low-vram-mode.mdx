@@ -361,10 +361,16 @@ on.
   on the GPU, are left out, and the Model Manager shows those sizes as not counted. Larger decodes use whichever of the
   measured and the built-in estimate is larger. A tiled decode uses the measurements for each tile where they
   need more than the built-in values, and keeps the built-in values for what tiling adds. A model whose untiled decode
-  runs in [strips](#tiled-vae-decode-and-encode) (on NVIDIA and AMD GPUs, every calibrated model except CogView4) is
-  measured in strips only: its tiled decodes keep the built-in values. Other models that decode the same way (for
-  example, SD1.5 and SDXL models when you calibrate an SDXL model) use the measurements too. Because the estimate decides
-  when a large decode is split into tiles up front, a calibration can change which large images are decoded in tiles.
+  runs in [strips](#tiled-vae-decode-and-encode) (on NVIDIA and AMD GPUs, every calibrated model except CogView4, unless its VAE is a tiny autoencoder (TAESD) or its
+  configuration names other layers, which run the whole pass instead) is measured in strips, and strip measurements do not change its tiled
+  decodes: those are priced on the whole-pass measurements, so an older calibration from before strips, or one that
+  another model sharing that line measured, can still raise the memory reserved per tile. Without any whole-pass
+  measurement, tiles use the built-in values. Other models that decode the same way (for example, SD1.5 and SDXL models when you
+  calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is split into
+  tiles up front, a calibration can change which large images are decoded in tiles.
+  When a setting changes the dtype of a VAE's decode (for example `precision: float32`), measurements in the old
+  precision stay listed in the Model Manager as Not used, with the reason. They stop setting the model's status once
+  the precision it runs in now is measured; until then the model shows the Not used badge and a Recalibrate button.
 - **Where it applies**: on this kind of GPU only (identical cards share it), and only while the software that affects
   memory stays the same: the operating system, the PyTorch and GPU runtime versions, the memory-related environment
   variables and Invoke's memory settings. After such a change Invoke goes back to the built-in values until you
@@ -411,7 +417,7 @@ the result matches a pass over the whole image, and at 2048x2048 a decode needs 
 (measured on an RTX 4090 in half precision). In fp32, the default **VAE Precision** of SD 1.5 and SDXL, it needs about
 7 GiB. FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a standalone VAE use the FLUX.2 VAE. Where tiling is
 automatic (see the table below), it then only starts at very large images. The VAE still runs whole on the CPU, Apple
-GPUs and Intel GPUs, and for an image with seamless tiling.
+GPUs and Intel GPUs, and for an image with seamless tiling. A VAE that is not a stock autoencoder runs whole too: a tiny autoencoder (TAESD), or one whose configuration names other layers than the stock VAE has (another activation, or attention blocks in its up or down blocks).
 
 | Model | Automatic (`auto_tiled_decode`) | Always (`force_tiled_decode`) | Per node (**Tiled** field) | Retried tiled after out of memory |
 | --- | --- | --- | --- | --- |

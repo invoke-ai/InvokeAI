@@ -109,20 +109,54 @@ STRIPS_CONV_BACKENDS: Final = ("cudnn", "miopen")
 decodes whole all the same; the plan's cases have none."""
 
 
-def decode_estimator(model: ModelConfig, platform: Optional[Platform]) -> str:
+def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[str]:
+    """The key of the model whose VAE decodes `model`'s generations: the one rule the plan, the summary and the sharing
+    all read. A VAE decodes as itself. A main model decodes with, in this order: the VAE a calibration case picks
+    (`_gpu_vae_pick`, only where Generate's own fill could land on a CPU VAE); its default VAE (`default_vae`); a
+    pipeline's own VAE (`vae_source`); else the VAE Generate fills into the required `vae` slot, the first installed one
+    the model accepts in `models`' order (`withFirstRequiredComponent` in `graphExport.ts`: `fitsSlot` reads the slot's
+    model type and `isVaeAcceptedByBase`, which is `_accepts`; a CPU-only VAE qualifies, which is what `_gpu_vae_pick`
+    guards). A non-Diffusers Ideogram 4 model has a required `vae` slot too (`baseGenerationPolicies.ts`) and applies its
+    default VAE (`resolveModelDefaultVae`), so it takes its default VAE, else the first VAE it accepts. None: no VAE is
+    installed for it, or its graph sends none (a Diffusers Ideogram 4 pipeline decodes with its own autoencoder)."""
+    if _is_vae(model):
+        return model.key
+    if pick := _gpu_vae_pick(model, models):
+        return pick["vae"]
+    if (vae := default_vae(model, models)) is not None:
+        return vae.key
+    if (source := vae_source(model, models)) is not None:
+        return source.key
+    if model.base == BaseModelType.Ideogram4 and not _is_diffusers(model):
+        key = getattr(getattr(model, "default_settings", None), "vae", None)
+        accepted = _accepted_vaes(model, models)
+        return next((vae.key for vae in accepted if vae.key == key), accepted[0].key if accepted else None)
+    if model.base in VAE_SLOT_BASES and (accepted := _accepted_vaes(model, models)):
+        return accepted[0].key
+    return None
+
+
+def decode_estimator(
+    model: ModelConfig, platform: Optional[Platform], models: Sequence[ModelConfig], whole_pass: frozenset[str]
+) -> str:
     """The estimator the decode node prices `model`'s decode with on `platform`: the strips' where it runs over row
     strips, else the whole pass's, which is also the answer for no platform (`platform` None: no GPU to say).
 
+    `whole_pass` holds the keys of the installed FLUX.2 VAEs and pipelines whose VAE does not run in strips
+    (`vae_strips.layers_run_in_strips`, or another class than the FLUX.2 autoencoder), so their decode is the whole pass
+    on every device. The VAE that decodes is `decoder_key`'s.
+
     A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device.
-    Its single files and GGUFs have no VAE of their own: the standalone FLUX.2 VAE the node takes decodes, in strips on
-    a GPU. A Diffusers pipeline decodes with such a VAE too when one is picked on the model loader node, which the
-    model's config does not show."""
+    Its single files and GGUFs have no VAE of their own: the standalone FLUX.2 VAE `decoder_key` names decodes, in strips
+    on a GPU unless its layers are not run in strips (`whole_pass`). A Diffusers pipeline decodes with such a VAE too when
+    one is picked on the model loader node, which the model's config does not show."""
     lines = DECODE_LINES[model.base]
     if (
         lines.strips_estimator is not None
         and platform is not None
         and platform.conv_backend in STRIPS_CONV_BACKENDS
         and not (lines.own_decoder_in_diffusers and _is_diffusers(model))
+        and decoder_key(model, models) not in whole_pass
     ):
         return lines.strips_estimator
     return lines.estimator
@@ -536,7 +570,12 @@ def _square(reservation: ReservationFunction, estimator: str, dtype: str, side: 
 
 
 def decode_lines_of(
-    model: ModelConfig, precision: str, vae: VaeDtypes, models: Sequence[ModelConfig], platform: Optional[Platform]
+    model: ModelConfig,
+    precision: str,
+    vae: VaeDtypes,
+    models: Sequence[ModelConfig],
+    platform: Optional[Platform],
+    whole_pass: frozenset[str],
 ) -> list[tuple[str, str]]:
     """The (estimator, ``decode_<dtype>``) lines a model's decode prices on `platform`: a main model or a GPU VAE of a
     base in `DECODE_LINES`; none for any other model."""
@@ -544,7 +583,7 @@ def decode_lines_of(
         return []
     if not (_is_main(model) or (_is_vae(model) and _runs_on_gpu(model))):
         return []
-    estimator = decode_estimator(model, platform)
+    estimator = decode_estimator(model, platform, models, whole_pass)
     return [(estimator, f"decode_{dtype}") for dtype in decode_dtypes(model, precision, vae, models)]
 
 
@@ -569,9 +608,10 @@ def _lines(
     models: Sequence[ModelConfig],
     platform: Platform,
     specs: Mapping[str, EstimatorSpec],
+    whole_pass: frozenset[str],
 ) -> set[tuple[EntryKey, str]]:
     """The lines a model's decode prices with on `platform`."""
-    estimator = decode_estimator(model, platform)
+    estimator = decode_estimator(model, platform, models, whole_pass)
     spec = specs.get(estimator)
     carrier = user_fit.carrier_key(estimator, spec.version, platform) if spec is not None else None
     if carrier is None:
@@ -586,18 +626,21 @@ def shared_with(
     vae: VaeDtypes,
     platform: Platform,
     specs: Mapping[str, EstimatorSpec],
+    whole_pass: frozenset[str],
 ) -> list[WorkingMemoryCalibrationSharedModel]:
     """The other installed main models and GPU VAEs of a covered base whose decode prices with a line the target's
     does, on this platform: a line is the shipped entry that carries the values (one estimator may borrow another's)
     and the operation and dtype."""
-    mine = _lines(target, precision, vae, models, platform, specs)
+    mine = _lines(target, precision, vae, models, platform, specs, whole_pass)
     shared = []
     for model in models:
         if model.key == target.key or model.base not in DECODE_LINES:
             continue
         if not (_is_main(model) or (_is_vae(model) and _runs_on_gpu(model))):
             continue
-        common = sorted(suffix for _, suffix in mine & _lines(model, precision, vae, models, platform, specs))
+        common = sorted(
+            suffix for _, suffix in mine & _lines(model, precision, vae, models, platform, specs, whole_pass)
+        )
         if common:
             shared.append(
                 WorkingMemoryCalibrationSharedModel(
@@ -693,6 +736,7 @@ def build_plan(
     capacity_bytes: Optional[int] = None,
     working_memory_floor_bytes: int = 0,
     force_tiled_decode: bool = False,
+    whole_pass: frozenset[str],
 ) -> WorkingMemoryCalibrationPlan:
     """The plan for calibrating `target`, among the installed `models`, on the GPU of `device_class`.
 
@@ -701,10 +745,11 @@ def build_plan(
     `precision` setting; `vae_dtypes` are the dtypes the VAE loaders choose on the device, so each case sizes the
     decode in the dtype it runs in; `capacity_bytes` is what the cache can give on the device (`decode_budget`), and
     `working_memory_floor_bytes` the least working memory a lock reserves there (`device_working_mem_gb`);
-    `force_tiled_decode` is the setting, under which the decode nodes of `FORCE_TILED_BASES` run no untiled decode.
+    `force_tiled_decode` is the setting, under which the decode nodes of `FORCE_TILED_BASES` run no untiled decode;
+    `whole_pass` the keys of the FLUX.2 VAEs and pipelines whose layers the strips do not run (`decode_estimator`).
     """
     covered = target.base in DECODE_LINES and (_is_main(target) or _is_vae(target))
-    estimators = [decode_estimator(target, platform)] if covered else []
+    estimators = [decode_estimator(target, platform, models, whole_pass)] if covered else []
     if not covered:
         kind = f"{_value(target.base)} {_value(target.type)}"
         return _unsupported(
@@ -809,7 +854,7 @@ def build_plan(
         components = _gpu_vae_pick(main, models)
 
     lines = DECODE_LINES[target.base]
-    estimator = decode_estimator(target, platform)
+    estimator = decode_estimator(target, platform, models, whole_pass)
     budget = decode_budget(device_class, capacity_bytes)
     cases: list[WorkingMemoryCalibrationCase] = []
     # A standalone VAE target decodes as itself; a main model with a pipeline's own VAE, or what fills its slot.
@@ -857,6 +902,6 @@ def build_plan(
         cases=cases,
         repetitions=REPETITIONS,
         estimated_seconds=estimated_seconds(cases),
-        shared_with=shared_with(target, models, precision, vae_dtypes, platform, specs),
+        shared_with=shared_with(target, models, precision, vae_dtypes, platform, specs, whole_pass),
         not_covered=[ENCODE_NOT_COVERED],
     )

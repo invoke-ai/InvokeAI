@@ -7,6 +7,7 @@ the same blocks, and its passes are compared at every strip budget too. The stri
 `STRIP_ELEMENTS`, set small enough that every layer takes several strips.
 """
 
+import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -34,6 +35,7 @@ from invokeai.backend.util.vae_strips import (
     encode,
     encode_image,
     encode_in_strips,
+    layers_run_in_strips,
     runs_in_strips,
 )
 from tests.fixtures.device_allocations import PeakDeviceBytes
@@ -527,3 +529,32 @@ def test_the_tiny_autoencoder_runs_its_own_pass() -> None:
     tiny, latents = AutoencoderTiny().eval(), _latents(channels=4)
 
     assert torch.equal(decode(tiny, latents), tiny.decode(latents, return_dict=False)[0])
+
+
+@pytest.mark.parametrize(
+    "config, runs",
+    [
+        ({}, True),
+        ({"act_fn": "swish"}, True),
+        ({"act_fn": "gelu"}, False),
+        ({"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}, False),
+        ({"down_block_types": ["DownEncoderBlock2D"] * 3 + ["AttnDownEncoderBlock2D"]}, False),
+    ],
+    ids=["defaults", "swish", "gelu", "attention-up", "attention-down"],
+)
+def test_the_layers_a_config_json_names_decide_whether_strips_run(config: dict[str, object], runs: bool) -> None:
+    """A key the file omits takes the default of the autoencoder: SiLU and plain blocks."""
+    assert layers_run_in_strips(config) is runs
+    for cls in (AutoencoderKLFlux2, AutoencoderKL):
+        assert layers_run_in_strips(_vae(cls, **config).config) is runs
+
+
+@pytest.mark.parametrize("cls", [AutoencoderKL, AutoencoderKLFlux2])
+def test_the_layers_a_config_omits_are_the_ones_both_autoencoders_default_to(cls: type[StripsVae]) -> None:
+    """A stock VAE's `config.json` may omit the layer keys: what the check assumes for them is what the class builds."""
+    parameters = inspect.signature(cls.__init__).parameters
+
+    assert parameters["act_fn"].default in ("silu", "swish")
+    assert set(parameters["down_block_types"].default) == {"DownEncoderBlock2D"}
+    assert set(parameters["up_block_types"].default) == {"UpDecoderBlock2D"}
+    assert layers_run_in_strips({})

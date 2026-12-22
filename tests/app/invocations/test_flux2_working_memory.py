@@ -22,6 +22,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 from diffusers import attention_backend
+from diffusers.configuration_utils import FrozenDict
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 
 from invokeai.app.invocations.flux2.flux2_denoise import FLUX2_MAX_HIDDEN_SIZE, Flux2DenoiseInvocation
@@ -58,10 +59,14 @@ def _mock_bf16_vae() -> MagicMock:
     layers, which run in strips."""
     vae = MagicMock(spec=AutoencoderKLFlux2)
     vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
-    vae.config.block_out_channels = (128, 256, 512, 512)
-    vae.config.act_fn = "silu"
-    vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
-    vae.config.up_block_types = ("UpDecoderBlock2D",) * 4
+    vae.config = FrozenDict(
+        {
+            "block_out_channels": (128, 256, 512, 512),
+            "act_fn": "silu",
+            "down_block_types": ("DownEncoderBlock2D",) * 4,
+            "up_block_types": ("UpDecoderBlock2D",) * 4,
+        }
+    )
     vae.tile_overlap_factor = 0.25
     return vae
 

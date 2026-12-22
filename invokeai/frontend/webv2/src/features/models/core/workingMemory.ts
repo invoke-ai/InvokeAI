@@ -363,9 +363,18 @@ export interface CalibrationCoverage {
   usesOthersOnly: boolean;
 }
 
+/**
+ * Whether a decode line is in a dtype the model's decode no longer runs in here (a VAE recalibrated from bf16 to fp32):
+ * it stays in the details, but says nothing about the current decode. `decodeLines` empty: nothing is known.
+ */
+export const isHistoricalLine = (line: Pick<WorkingMemoryLine, 'line'>, decodeLines: readonly string[]): boolean =>
+  decodeLines.length > 0 && !decodeLines.includes(line.line);
+
 export const describeCoverage = (
   summary: {
     current_env_id: string | null;
+    /** The lines the model's decode prices with here; empty: no line is historical. */
+    decode_lines: readonly string[];
     lines: readonly Pick<
       WorkingMemoryLine,
       'env_id' | 'estimator' | 'line' | 'own_windows' | 'sizes' | 'state' | 'version'
@@ -378,16 +387,24 @@ export const describeCoverage = (
   const hasOwnWindows = lines.some((line) => line.own_windows > 0);
   const applies = (line: (typeof lines)[number]) => line.state === 'in_use' || line.state === 'stale';
   // An estimator or version update leaves the old line unusable; once another line of the same operation and dtype
-  // applies, the old one is superseded.
+  // applies, the old one is superseded. A line of a dtype the decode no longer runs in is history.
   const headline = current.filter(
-    (line) => line.state !== 'unusable' || !current.some((other) => other.line === line.line && applies(other))
+    (line) =>
+      line.state !== 'unusable' ||
+      !(
+        isHistoricalLine(line, summary?.decode_lines ?? []) ||
+        current.some((other) => other.line === line.line && applies(other))
+      )
   );
+  // Nothing current left (a calibration of an old dtype only): its lines are what the model has, and need renewing.
+  const shown = headline.length > 0 ? headline : current;
 
   return {
     hasCurrentLines: current.length > 0,
     hasOwnMeasurements: hasOwnWindows || (summary?.runs.length ?? 0) > 0,
-    state: summarizeLineStates((current.length > 0 ? headline : lines).map(lineDisplayState)),
-    usesOthersOnly: !hasOwnWindows && current.some(applies),
+    state: summarizeLineStates((current.length > 0 ? shown : lines).map(lineDisplayState)),
+    // Other models' measurements are what sets the status where the model's own windows sit on lines outside it.
+    usesOthersOnly: !shown.some((line) => line.own_windows > 0) && current.some(applies),
   };
 };
 
