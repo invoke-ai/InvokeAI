@@ -1016,6 +1016,12 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
         ? {
             ltx2_conditioning_role: conditioningClip.role,
             ltx2_conditioning_video: { video_name: conditioningClip.clip.video_name },
+            ...(conditioningClip.role === 'video' && conditioningClip.trim
+              ? {
+                  ltx2_conditioning_end_frame: conditioningClip.trim.endFrame,
+                  ltx2_conditioning_start_frame: conditioningClip.trim.startFrame,
+                }
+              : {}),
             num_frames: timing.numFrames,
           }
         : {}),

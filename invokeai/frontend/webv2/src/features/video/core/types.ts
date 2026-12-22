@@ -43,8 +43,8 @@ export interface VideoConditioningClip {
   /** False when the gallery record had no frame rate and `clip.fps` is the panel's guess. */
   fpsKnown: boolean;
   /**
-   * Inclusive frame bounds the `video` role conditions on, through `extract_video_range`. Set only by the sequence
-   * (a clip's Generate soundtrack); the panel conditions on the whole clip, and recall restores it whole.
+   * Inclusive frame bounds the `video` role conditions on, through `extract_video_range`. Set by the sequence
+   * (a clip's Generate soundtrack) and by recall of such a run; the panel shows it but cannot edit it.
    */
   trim?: { startFrame: number; endFrame: number };
 }

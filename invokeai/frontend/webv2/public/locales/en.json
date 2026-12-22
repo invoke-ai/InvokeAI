@@ -7244,6 +7244,7 @@
       "markSelection": "Mark selection",
       "loop": "Loop playback",
       "monitor": {
+        "timecode": "Timecode",
         "label": "Monitor",
         "play": "Play",
         "pause": "Pause",

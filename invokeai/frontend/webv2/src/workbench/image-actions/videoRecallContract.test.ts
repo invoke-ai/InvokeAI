@@ -121,7 +121,11 @@ const SOURCE_TRIM: MediaEntry = {
 
 const CONDITIONING_CLIP: MediaEntry = {
   media: ({ tuned }) => ({
-    conditioningClip: { name: tuned.conditioningClip!.clip.video_name, role: tuned.conditioningClip!.role },
+    conditioningClip: {
+      name: tuned.conditioningClip!.clip.video_name,
+      role: tuned.conditioningClip!.role,
+      trim: tuned.conditioningClip!.trim ?? null,
+    },
   }),
 };
 
@@ -165,7 +169,9 @@ const VIDEO_RECALL_CONTRACT: Readonly<Record<string, Entry>> = {
     ignored: "Informational: a two-stage run's base pass is half its canvas, and recall recovers the preset from it.",
   },
   ltx2_component_source: { reports: 'components', restores: ['componentSourceModel'] },
+  ltx2_conditioning_end_frame: CONDITIONING_CLIP,
   ltx2_conditioning_role: CONDITIONING_CLIP,
+  ltx2_conditioning_start_frame: CONDITIONING_CLIP,
   ltx2_conditioning_video: CONDITIONING_CLIP,
   ltx2_context_frames: { reports: 'extendContext', restores: ['ltx2ExtendContextFrames'] },
   ltx2_modality_scale: { reports: 'cfg', restores: ['modalityScale'] },

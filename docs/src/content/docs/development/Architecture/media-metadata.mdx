@@ -155,6 +155,7 @@ The video builders read explicit component selections from the compiled graph's 
 | `ltx2_context_frames` | integer | Source frames an extension reproduces and crossfades |
 | `ltx2_two_stage`, `ltx2_base_width`, `ltx2_base_height` | boolean, integer | Informational: a two-stage run's half-size base pass |
 | `ltx2_conditioning_role`, `ltx2_conditioning_video` | string, `VideoRef` | The clip conditioning audio-to-video (`audio`) or video-to-audio (`video`) |
+| `ltx2_conditioning_start_frame`, `ltx2_conditioning_end_frame` | integer | Inclusive bounds a video-to-audio run conditioned on; absent when it used the whole clip |
 | `media_origin` | string | Set by the upload route, not the graph: `audio_upload` marks an audio file wrapped into a video |
 
 ### Aliases read for pre-1.0 records

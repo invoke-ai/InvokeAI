@@ -212,8 +212,35 @@ describe('sequence monitor', () => {
     await userEvent.keyboard(' ');
     expect(button('Pause')).not.toBeNull();
     expect(store.getSnapshot().selectedId).toBeNull();
+    // Firefox selects on the keyup unless it is prevented too.
+    const keyup = new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key: ' ' });
+    document.activeElement!.dispatchEvent(keyup);
+    expect(keyup.defaultPrevented).toBe(true);
     await userEvent.keyboard('{Enter}');
     expect(store.getSnapshot().selectedId).toBe('one');
+  });
+
+  it('pauses when its tab is hidden', async () => {
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(shown()?.paused).toBe(false));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(() => document.dispatchEvent(new Event('visibilitychange')));
+    visibility.mockRestore();
+    expect(button('Play')).not.toBeNull();
+    expect(shown()?.paused).toBe(true);
+  });
+
+  it('lets go of its media and its clock when it closes while playing', async () => {
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(playhead()).toBeGreaterThan(0));
+    const media = [...host.querySelectorAll<HTMLMediaElement>('video, audio')];
+    await act(() => root.unmount());
+    expect(media.map((el) => [el.hasAttribute('src'), el.paused])).toEqual(media.map(() => [false, true]));
+    const stopped = playhead();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+    expect(playhead()).toBe(stopped);
   });
 
   it('marks in to out with I and O, and loops over it with Loop on', async () => {
@@ -324,7 +351,7 @@ describe('sequence monitor', () => {
       expect(playhead()).toBeGreaterThanOrEqual(END - FRAME_24);
       expect(playhead()).toBeLessThan(END);
     };
-    const notice = () => host.querySelector('[data-testid="timeline-monitor"] [role="status"]')?.textContent ?? null;
+    const notice = () => host.querySelector('[data-testid="timeline-monitor"] [role="status"]')!.textContent || null;
     const named = (name: string) =>
       [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === name)!;
     const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });

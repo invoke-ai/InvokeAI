@@ -1558,10 +1558,6 @@ export const addSoundtrack = (doc: SequenceDocument, clipId: string): EditResult
 };
 
 /**
- * Accepts a soundtrack take: its sound replaces the clip's linked sound (Undo brings that back), lined up with the
- * frames the clip shows, which a trim since the run may have moved.
- */
-/**
  * The sound an accepted soundtrack take placed: the clip's partner when it plays the take, else, once unlinked (by
  * Unlink or a cut), an unlinked sound of the take's video.
  */
@@ -1589,6 +1585,10 @@ const soundtrackSound = (doc: SequenceDocument, clip: Clip & { soundtrack: Regio
         );
 };
 
+/**
+ * Accepts a soundtrack take: its sound replaces the clip's linked sound (Undo brings that back), lined up with the
+ * frames the clip shows, which a trim since the run may have moved.
+ */
 const acceptSoundtrack = (
   doc: SequenceDocument,
   clip: Clip & { soundtrack: Region['segments'][number] },

@@ -342,8 +342,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       }
       // A focused clip, region or transition is a button, so the hotkey runtime leaves Space to it; as in other
       // editors, Space plays or pauses there too (Enter selects it).
-      const bare = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
-      if (event.key === ' ' && bare && target.matches(`[${TIMELINE_ITEM_ATTRIBUTE}]`)) {
+      if (isBareSpaceOnItem(event)) {
         event.preventDefault();
         if (!event.repeat) {
           player.toggle();
@@ -352,6 +351,13 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
     },
     [player, store]
   );
+
+  // Firefox clicks a focused button on Space's keyup, whatever became of its keydown.
+  const handleKeyUp = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (isBareSpaceOnItem(event)) {
+      event.preventDefault();
+    }
+  }, []);
 
   return (
     <Flex
@@ -365,6 +371,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       role="region"
       w="full"
       onKeyDown={handleKeyDown}
+      onKeyUp={handleKeyUp}
     >
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
@@ -392,6 +399,14 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
     </Flex>
   );
 };
+
+const isBareSpaceOnItem = (event: KeyboardEvent<HTMLDivElement>) =>
+  event.key === ' ' &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.shiftKey &&
+  (event.target as Element).matches(`[${TIMELINE_ITEM_ATTRIBUTE}]`);
 
 /** Registers the timeline's rebindable keys; the workbench routes them here only while a press is aimed at it. */
 const TimelineHotkeys = ({ run, runtime }: { run: (id: TimelineCommandId) => void; runtime: TimelineRuntimeApi }) => {

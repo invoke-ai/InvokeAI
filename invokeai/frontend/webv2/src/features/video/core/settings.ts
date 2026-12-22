@@ -106,7 +106,9 @@ export const isVideoConditioningClip = (value: unknown): value is VideoCondition
   isRecord(value) &&
   isVideoClipRef(value.clip) &&
   isVideoConditioningRole(value.role) &&
-  typeof value.fpsKnown === 'boolean';
+  typeof value.fpsKnown === 'boolean' &&
+  (value.trim === undefined ||
+    (isRecord(value.trim) && Number.isInteger(value.trim.startFrame) && Number.isInteger(value.trim.endFrame)));
 
 /** Upstream Ref2VA's reference caps (mirrored by the backend's validate_reference_kinds). */
 export const VIDEO_REFERENCE_MAX_VIDEOS = 3;
