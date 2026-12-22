@@ -49,7 +49,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import VaeDtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_SD_SPEC, VAE_STRIPS_SPEC
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.fingerprint import DeviceClass, Environment
@@ -2530,8 +2530,8 @@ def _install_flux2(monkeypatch: pytest.MonkeyPatch, key: str = "flux2") -> None:
     monkeypatch.setitem(MODELS, key, model)
 
 
-def _flux2_window(run_id: str, spec, side: int, demand: int, model_key: str = "flux2:vae"):
-    features = {"operation": "decode", "height": side, "width": side, "tile": None, "batch_size": 1, "dtype": "bf16",
+def _flux2_window(run_id: str, spec, side: int, demand: int, model_key: str = "flux2:vae", dtype: str = "bf16"):
+    features = {"operation": "decode", "height": side, "width": side, "tile": None, "batch_size": 1, "dtype": dtype,
                 "score_matrix_bytes": 0}  # fmt: skip
     window = measured_window(run_id, model_key=model_key, estimator=spec.id, version=spec.version)
     return window.model_copy(update={"features": features, "demand_bytes": demand})
@@ -2591,6 +2591,136 @@ def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(
     assert line.measured_range is None and [size.user_bytes for size in line.sizes] == [None] * 3
 
 
+def test_a_recalibration_in_another_dtype_leaves_the_old_dtypes_lines_historical(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FLUX.2 VAE recalibrated after it moved from bf16 to fp32 measured the strips' fp32 line. The bf16 lines, of the
+    whole pass and of the strips, are measurements of a dtype its decode no longer runs in: they stay listed, unusable
+    with their reasons, and `decode_lines` names the dtype the decode runs in now."""
+    _install_flux2(monkeypatch)
+    service = started(tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32"))
+    old = _create(service, "flux2")
+    service.record_windows(
+        old,
+        [_flux2_window(old, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)]
+        + [_flux2_window(old, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)],
+    )
+    new = _create(service, "flux2")
+    service.record_windows(
+        new,
+        [
+            _flux2_window(new, VAE_STRIPS_SPEC, side, 1800 * side**2 + 240 * MIB, dtype="fp32")
+            for side in (1024, 1408, 2048)
+        ],
+    )
+
+    summary = service.get_model_summary("flux2")
+
+    lines = {(line.estimator, line.line): line for line in summary.lines}
+    assert {key: line.state for key, line in lines.items()} == {
+        ("vae.flux2", "decode_bf16"): "unusable",
+        ("vae.strips", "decode_bf16"): "unusable",
+        ("vae.strips", "decode_fp32"): "in_use",
+    }
+    assert "vae.flux2" in (lines["vae.flux2", "decode_bf16"].problem or "")
+    assert "bf16" in (lines["vae.strips", "decode_bf16"].problem or "") and "dtype" not in (
+        lines["vae.strips", "decode_bf16"].problem or ""
+    )
+    assert lines["vae.strips", "decode_bf16"].measured_range is None
+    assert lines["vae.strips", "decode_fp32"].measured_range is not None
+    assert summary.decode_lines == ["decode_fp32"]
+
+
+def test_a_decode_that_still_runs_in_both_precisions_keeps_both_lines_priced(tmp_path: Path, started) -> None:
+    """An SD model casts its VAE to fp16 or fp32 by the `vaePrecision` setting: a calibration of one dtype leaves the
+    other dtype's line priced, not historical."""
+    service = started(tmp_path)
+    run_id = _create(service)
+    service.record_windows(
+        run_id,
+        _on_the_line(run_id)
+        + [
+            _window(run_id, side, 1800 * side**2 + 400 * MIB, features=_features(side, dtype="fp32"))
+            for side in (512, 768, 1024)
+        ],
+    )
+
+    summary = service.get_model_summary("model-a")
+
+    assert {line.line: line.state for line in summary.lines} == {"decode_fp16": "in_use", "decode_fp32": "in_use"}
+    assert summary.decode_lines == ["decode_fp16", "decode_fp32"]
+
+
+def test_a_flux2_vae_of_other_layers_counts_the_whole_pass_windows_as_its_own_line(
+    tmp_path: Path, started, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The config.json names GELU, so the VAE decodes the whole pass: windows on vae.flux2 are the line its decode
+    prices with, where a stock VAE dismisses them as an estimator it no longer reads."""
+    models_dir = tmp_path / "models"
+    layers = {"gelu": "gelu", "stock": "silu", "pipe-gelu": "gelu", "pipe-stock": "silu"}
+    for name, act_fn in layers.items():
+        pipeline = name.startswith("pipe-")
+        folder = models_dir / name
+        (folder / "vae" if pipeline else folder).mkdir(parents=True)
+        (folder / "vae" / "config.json" if pipeline else folder / "config.json").write_text(
+            json.dumps({"_class_name": "AutoencoderKLFlux2", "act_fn": act_fn})
+        )
+        if pipeline:
+            (folder / "model_index.json").write_text(json.dumps({"vae": ["diffusers", "AutoencoderKLFlux2"]}))
+        monkeypatch.setitem(
+            MODELS,
+            name,
+            SimpleNamespace(
+                key=name,
+                name=name.upper(),
+                hash=None,
+                base=BaseModelType.Flux2,
+                type=ModelType.Main if pipeline else ModelType.VAE,
+                format=ModelFormat.Diffusers,
+                path=name,
+            ),  # fmt: skip
+        )
+    # A [dev] GGUF with no default VAE has no fitting component source (the pipelines are no [dev] models) and no
+    # standalone encoder to borrow one: it decodes with the first VAE Generate fills in, the GELU one before the stock.
+    monkeypatch.setitem(
+        MODELS,
+        "gguf",
+        SimpleNamespace(
+            key="gguf",
+            name="GGUF",
+            hash=None,
+            base=BaseModelType.Flux2,
+            type=ModelType.Main,
+            format="gguf_quantized",
+            path="gguf",
+        ),
+    )
+    monkeypatch.setattr(mock_invoker.services.configuration, "models_dir", models_dir)
+    mock_invoker.services.model_manager.store.all_models.return_value = list(MODELS.values())
+    service = started(tmp_path)
+    states = {}
+    for key in (*layers, "gguf"):
+        run_id = _create(service, key)
+        service.record_windows(
+            run_id,
+            [
+                _flux2_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB, f"{key}:vae")
+                for side in (512, 768, 1024)
+            ],
+        )
+        summary = service.get_model_summary(key)
+        [line] = summary.lines
+        states[key] = (line.estimator, line.state, summary.decode_lines)
+
+    assert states == {
+        "gelu": ("vae.flux2", "in_use", ["decode_bf16"]),
+        "stock": ("vae.flux2", "unusable", ["decode_bf16"]),
+        "pipe-gelu": ("vae.flux2", "in_use", ["decode_bf16"]),
+        "pipe-stock": ("vae.flux2", "unusable", ["decode_bf16"]),
+        "gguf": ("vae.flux2", "in_use", ["decode_bf16"]),
+    }
+
+
 @pytest.mark.parametrize("spec", [VAE_FLUX2_SPEC, VAE_STRIPS_SPEC], ids=["whole pass", "strips"])
 def test_the_lines_of_a_gpu_that_is_not_here_keep_their_range_and_estimates(
     tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch, spec
@@ -2606,7 +2736,9 @@ def test_the_lines_of_a_gpu_that_is_not_here_keep_their_range_and_estimates(
     )
 
     with_another_gpu = started(tmp_path, device_class=OTHER_CLASS)
-    [line] = with_another_gpu.get_model_summary("flux2", GPU_CLASS.id).lines
+    summary = with_another_gpu.get_model_summary("flux2", GPU_CLASS.id)
+    [line] = summary.lines
+    assert summary.current_env_id is None and summary.decode_lines == []
 
     assert (line.estimator, line.state, line.problem) == (
         spec.id,

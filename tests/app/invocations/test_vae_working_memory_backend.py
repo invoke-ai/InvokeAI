@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
+from diffusers.configuration_utils import FrozenDict
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
@@ -75,15 +76,18 @@ MEASURED = [
 def _vae(cls=AutoencoderKL, dtype: torch.dtype = torch.float16, numel: int = 1, params=None) -> MagicMock:
     vae = MagicMock(spec=cls)
     vae.parameters.side_effect = lambda: iter(params if params is not None else [torch.zeros(numel, dtype=dtype)])
-    vae.config.latent_channels = 16
     # The stock geometry a tiled estimate snaps its tile with, as the tiling helpers do: an 8x downsample and the
-    # overlap the VAE carries.
-    vae.config.block_out_channels = (128, 256, 512, 512)
+    # overlap the VAE carries, and the stock layers, which a FLUX.2 VAE runs in strips on a GPU.
+    vae.config = FrozenDict(
+        {
+            "latent_channels": 16,
+            "block_out_channels": (128, 256, 512, 512),
+            "act_fn": "silu",
+            "down_block_types": ("DownEncoderBlock2D",) * 4,
+            "up_block_types": ("UpDecoderBlock2D",) * 4,
+        }
+    )
     vae.tile_overlap_factor = 0.25
-    # The stock layers, which a FLUX.2 VAE runs in strips on a GPU.
-    vae.config.act_fn = "silu"
-    vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
-    vae.config.up_block_types = ("UpDecoderBlock2D",) * 4
     return vae
 
 

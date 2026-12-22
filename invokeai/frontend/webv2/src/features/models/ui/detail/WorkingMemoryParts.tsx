@@ -9,7 +9,13 @@ import type {
 
 import { Badge, chakra, HStack, Icon, Popover, Portal, Stack, Table, Text } from '@chakra-ui/react';
 import { getModelBaseLabel } from '@features/models/core/baseIdentity';
-import { describeFact, lineDisplayState, orderContributors, splitLine } from '@features/models/core/workingMemory';
+import {
+  describeFact,
+  isHistoricalLine,
+  lineDisplayState,
+  orderContributors,
+  splitLine,
+} from '@features/models/core/workingMemory';
 import { formatBytes, formatCount } from '@platform/i18n/languages';
 import { IconButton } from '@platform/ui/Button';
 import { PopoverContent } from '@platform/ui/Popover';
@@ -129,7 +135,15 @@ const useFactLabel = () => {
 };
 
 /** The state help of a line: why it applies or not, naming the facts that changed or differ. */
-const LineStateHelp = ({ currentEnvId, line }: { currentEnvId: string | null; line: WorkingMemoryLine }) => {
+const LineStateHelp = ({
+  currentEnvId,
+  decodeLines,
+  line,
+}: {
+  currentEnvId: string | null;
+  decodeLines: readonly string[];
+  line: WorkingMemoryLine;
+}) => {
   const { t } = useTranslation();
   const factLabel = useFactLabel();
   const facts = line.changed_facts.map(factLabel).join(', ');
@@ -145,7 +159,11 @@ const LineStateHelp = ({ currentEnvId, line }: { currentEnvId: string | null; li
             ? facts
               ? t('models.workingMemory.helpUnusable', { facts })
               : line.env_id === currentEnvId
-                ? t('models.workingMemory.helpUnusableEstimator')
+                ? t(
+                    isHistoricalLine(line, decodeLines)
+                      ? 'models.workingMemory.helpUnusableDtype'
+                      : 'models.workingMemory.helpUnusableEstimator'
+                  )
                 : t('models.workingMemory.helpUnusableNoFacts')
             : (line.problem ?? t('models.workingMemory.helpInsufficient'));
 
@@ -237,10 +255,12 @@ const useNotCountedLabel = () => {
  */
 export const LineMeasurements = ({
   currentEnvId,
+  decodeLines,
   line,
   modelKey,
 }: {
   currentEnvId: string | null;
+  decodeLines: readonly string[];
   line: WorkingMemoryLine;
   modelKey: string;
 }) => {
@@ -260,7 +280,7 @@ export const LineMeasurements = ({
         </Text>
         <LineStateBadge state={lineDisplayState(line)} />
       </HStack>
-      <LineStateHelp currentEnvId={currentEnvId} line={line} />
+      <LineStateHelp currentEnvId={currentEnvId} decodeLines={decodeLines} line={line} />
       {isShared ? (
         <Text color="fg.muted" fontSize="xs" overflowWrap="anywhere">
           {t('models.workingMemory.measuredBy', { models: contributors })}

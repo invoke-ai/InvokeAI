@@ -28,6 +28,7 @@ from invokeai.backend.util.vae_strips import (
     decode_latents,
     encode_image,
     encode_in_strips,
+    layers_run_in_strips,
     runs_in_strips,
 )
 from tests.fixtures.device_allocations import PeakDeviceBytes
@@ -457,3 +458,20 @@ def test_an_untiled_pass_disables_tiling_the_vae_was_left_with(vae, latents) -> 
 
     assert seen == []
     assert vae.use_tiling, "the state it was left with is restored"
+
+
+@pytest.mark.parametrize(
+    "config, runs",
+    [
+        ({}, True),
+        ({"act_fn": "swish"}, True),
+        ({"act_fn": "gelu"}, False),
+        ({"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}, False),
+        ({"down_block_types": ["DownEncoderBlock2D"] * 3 + ["AttnDownEncoderBlock2D"]}, False),
+    ],
+    ids=["defaults", "swish", "gelu", "attention-up", "attention-down"],
+)
+def test_the_layers_a_config_json_names_decide_whether_strips_run(config: dict[str, object], runs: bool) -> None:
+    """A key the file omits takes the autoencoder's default: SiLU and four plain blocks each."""
+    assert layers_run_in_strips(config) is runs
+    assert layers_run_in_strips(_vae(**config).config) is runs

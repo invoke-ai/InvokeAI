@@ -329,7 +329,7 @@ an.
 
 - **Was ausgeführt wird**: einige kurze Text-zu-Bild-Generierungen des Modells in drei Größen, bis zur größten, die Ihre GPU
   in einem Stück dekodieren kann, wenn das VAE vollständig in den Speicher geladen ist, der bei der Planung der Kalibrierung auf ihr frei ist, in jeder VAE-Präzision,
-  in der das Modell dekodieren kann. FLUX.2-Modelle enden bei 2048 px. Vor jeder gemessenen Operation verschiebt Invoke die anderen Modelle von der GPU, sodass das
+  in der das Modell dekodieren kann. FLUX.2-Modelle, die in Streifen dekodieren, enden bei 2048 px. Vor jeder gemessenen Operation verschiebt Invoke die anderen Modelle von der GPU, sodass das
   gemessene Modell vollständig geladen ist. Jede Größe läuft einmal zum Aufwärmen und zwei weitere Male. Die Generierungen laufen über die normale
   Warteschlange, warten also hinter anstehender Arbeit und erscheinen dort wie jede andere Generierung. Ihre Bilder sind Intermediates:
   Sie erscheinen nie in der Galerie oder auf einem Board, und Clear Intermediates entfernt sie, sobald die Kalibrierung
@@ -349,10 +349,18 @@ an.
   Messung und eingebauter Schätzung. Eine gekachelte Dekodierung verwendet die Messungen für jede Kachel, wo diese
   mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Ein
   Modell, dessen ungekachelte Dekodierung in [Streifen](#tiled-vae-decode-and-encode) läuft (FLUX.2 auf NVIDIA- und
-  AMD-GPUs), wird nur in Streifen gemessen: Seine gekachelten Dekodierungen behalten die eingebauten Werte. Andere
+  AMD-GPUs, es sei denn, die Konfiguration seines VAE nennt andere Layer, dann läuft stattdessen der ganze Durchlauf), wird
+  in Streifen gemessen, und Streifenmessungen ändern seine gekachelten Dekodierungen nicht: Diese werden mit den
+  Messungen des ganzen Durchlaufs bewertet, sodass eine ältere Kalibrierung aus der Zeit vor den Streifen oder eine, die
+  ein anderes Modell mit derselben Zeile gemessen hat, den Speicher pro Kachel weiterhin erhöhen kann. Ohne eine Messung des ganzen Durchlaufs gelten für Kacheln die
+  eingebauten Werte. Andere
   Modelle, die auf dieselbe Weise dekodieren (zum Beispiel SD1.5- und SDXL-Modelle,
   wenn Sie ein SDXL-Modell kalibrieren), verwenden die Messungen ebenfalls. Da die Schätzung entscheidet, wann eine große Dekodierung
   von vornherein in Kacheln aufgeteilt wird, kann eine Kalibrierung ändern, welche großen Bilder gekachelt dekodiert werden.
+  Ändert eine Einstellung den Dtype der Dekodierung eines VAE (zum Beispiel `precision: float32`), bleiben Messungen in
+  der alten Präzision im Model Manager als „Not used“ mit Begründung aufgelistet. Sie bestimmen den Status des Modells
+  nicht mehr, sobald die Präzision gemessen ist, in der es jetzt läuft; bis dahin zeigt das Modell das Badge „Not used“
+  und eine Schaltfläche „Recalibrate“.
 - **Wo sie gilt**: nur auf dieser Art von GPU (identische Karten teilen sie sich) und nur, solange die Software, die den
   Speicher beeinflusst, gleich bleibt: das Betriebssystem, die Versionen von PyTorch und der GPU-Laufzeit, die speicherbezogenen Umgebungsvariablen
   und die Speichereinstellungen von Invoke. Nach einer solchen Änderung kehrt Invoke zu den eingebauten Werten zurück, bis Sie
@@ -394,7 +402,7 @@ dekodierten Kacheln und zwei Kopien des Bildes gleichzeitig gehalten, etwa 23 By
 Nachbearbeitung kommen hinzu. Eine FLUX.1-Dekodierung mit 24576x24576 bei 512-px-Kacheln wurde auf einer RX 9060 XT mit 13,4 GiB und auf einer RTX 4090 mit 16,5 GiB
 gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren Bildern etwas Geschwindigkeit, und ein gekacheltes Ergebnis ist nicht pixelidentisch mit einem ungekachelten.
 
-Auf NVIDIA- und AMD-GPUs läuft der FLUX.2-VAE bei ausgeschalteten Kacheln in Streifen: Das Ergebnis entspricht einem ungekachelten Durchlauf, und bei 2048x2048 braucht eine Dekodierung etwa 3,6 GiB statt 16,6 GiB (gemessen auf einer RTX 4090). FLUX.3, ERNIE-Image, MOSS-Image und Ideogram 4 mit einem eigenständigen VAE nutzen denselben VAE. Wo automatisch gekachelt wird (siehe die Tabelle unten), beginnt das dann erst bei sehr großen Bildern. Auf der CPU, auf Apple-GPUs und auf Intel-GPUs läuft der VAE weiterhin als Ganzes.
+Auf NVIDIA- und AMD-GPUs läuft der FLUX.2-VAE bei ausgeschalteten Kacheln in Streifen: Das Ergebnis entspricht einem ungekachelten Durchlauf, und bei 2048x2048 braucht eine Dekodierung etwa 3,6 GiB statt 16,6 GiB (gemessen auf einer RTX 4090). FLUX.3, ERNIE-Image, MOSS-Image und Ideogram 4 mit einem eigenständigen VAE nutzen denselben VAE. Wo automatisch gekachelt wird (siehe die Tabelle unten), beginnt das dann erst bei sehr großen Bildern. Auf der CPU, auf Apple-GPUs und auf Intel-GPUs läuft der VAE weiterhin als Ganzes, ebenso ein VAE, dessen Konfiguration andere Layer nennt, als der Standard-FLUX.2-VAE hat (eine andere Aktivierung oder Attention-Blöcke in den Up- oder Down-Blöcken).
 
 | Modell | Automatisch (`auto_tiled_decode`) | Immer (`force_tiled_decode`) | Pro Node (Feld **Tiled**) | Nach Out-of-Memory gekachelt wiederholt |
 | --- | --- | --- | --- | --- |

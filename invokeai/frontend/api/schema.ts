@@ -62486,6 +62486,11 @@ export type components = {
             excluded_windows: number;
             /** Runs */
             runs: components["schemas"]["WorkingMemoryCalibrationModelRun"][];
+            /**
+             * Decode Lines
+             * @description The `line` names (<operation>_<dtype>, such as decode_fp32) the model's untiled decode prices with in the current environment. Empty without a current environment, or for a model whose decode no GPU calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here
+             */
+            decode_lines: string[];
         };
         /** WorkingMemoryCalibrationPixelRange */
         WorkingMemoryCalibrationPixelRange: {

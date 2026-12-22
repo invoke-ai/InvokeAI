@@ -26,7 +26,7 @@ import math
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import torch
 import torch.nn.functional as F
@@ -84,17 +84,22 @@ def runs_in_strips(vae: torch.nn.Module, device: torch.device) -> bool:
 
     On the CPU strips measured up to 50 % slower in bf16, and on MPS and XPU nothing is measured.
     """
-    return device.type == "cuda" and isinstance(vae, AutoencoderKLFlux2) and _has_only_handled_layers(vae)
+    return device.type == "cuda" and isinstance(vae, AutoencoderKLFlux2) and layers_run_in_strips(vae.config)
 
 
-def _has_only_handled_layers(vae: AutoencoderKLFlux2) -> bool:
-    """Whether `vae` is built of the blocks and the activation that `decode_in_strips` and `encode_in_strips` run."""
-    config = vae.config
+def layers_run_in_strips(config: Mapping[str, Any]) -> bool:
+    """Whether a FLUX.2 VAE with this diffusers config (its `config.json`, or `vae.config`) is built of only the layers
+    the strips run: SiLU and the plain encoder and decoder blocks. A key the config omits takes the default of
+    `AutoencoderKLFlux2.__init__` (SiLU, four plain blocks each), which is what a stock VAE has."""
     return (
-        config.act_fn in ("silu", "swish")
-        and set(config.down_block_types) == {"DownEncoderBlock2D"}
-        and set(config.up_block_types) == {"UpDecoderBlock2D"}
+        config.get("act_fn", "silu") in ("silu", "swish")
+        and set(config.get("down_block_types", _STOCK_DOWN_BLOCKS)) == {"DownEncoderBlock2D"}
+        and set(config.get("up_block_types", _STOCK_UP_BLOCKS)) == {"UpDecoderBlock2D"}
     )
+
+
+_STOCK_DOWN_BLOCKS: Final = ("DownEncoderBlock2D",) * 4
+_STOCK_UP_BLOCKS: Final = ("UpDecoderBlock2D",) * 4
 
 
 @torch.no_grad()

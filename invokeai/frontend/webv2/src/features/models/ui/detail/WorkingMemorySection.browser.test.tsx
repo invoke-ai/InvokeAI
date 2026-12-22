@@ -188,6 +188,7 @@ const line = (
 
 const summary = (overrides: Partial<WorkingMemorySummary> = {}): WorkingMemorySummary => ({
   current_env_id: 'env',
+  decode_lines: [],
   device_class_id: DEVICE.id,
   excluded_windows: 0,
   lines: [],
@@ -626,6 +627,24 @@ describe('WorkingMemorySection', () => {
     await renderSection();
 
     await vi.waitFor(() => expect(sectionText()).toContain(help));
+  });
+
+  it('says a line of a precision the decode no longer runs in is history, and whose measurements set the status', async () => {
+    serveSummary(
+      summary({
+        decode_lines: ['decode_fp32'],
+        lines: [
+          line('unusable', [], { estimator: 'vae.strips', line: 'decode_bf16' }),
+          line('in_use', [], { estimator: 'vae.strips', line: 'decode_fp32', own_windows: 0, measured_by: [] }),
+        ],
+      })
+    );
+
+    await renderSection();
+
+    await vi.waitFor(() => expect(sectionText()).toContain('models.workingMemory.helpUnusableDtype'));
+    expect(sectionText()).not.toContain('models.workingMemory.helpUnusableEstimator');
+    expect(sectionText()).toContain('models.workingMemory.usesOthers');
   });
 
   it('disables Calibrate for an unsupported model, naming the reason', async () => {

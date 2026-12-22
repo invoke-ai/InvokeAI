@@ -137462,6 +137462,14 @@
             },
             "type": "array",
             "title": "Runs"
+          },
+          "decode_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decode Lines",
+            "description": "The `line` names (<operation>_<dtype>, such as decode_fp32) the model's untiled decode prices with in the current environment. Empty without a current environment, or for a model whose decode no GPU calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here"
           }
         },
         "type": "object",
@@ -137475,7 +137483,8 @@
           "measurement_verified",
           "lines",
           "excluded_windows",
-          "runs"
+          "runs",
+          "decode_lines"
         ],
         "title": "WorkingMemoryCalibrationModelSummary",
         "description": "What one model's calibration runs measured on one device class, and what estimates make of it."

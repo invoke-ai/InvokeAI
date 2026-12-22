@@ -757,6 +757,11 @@ class WorkingMemoryCalibrationModelSummary(BaseModel):
         "window measured it"
     )
     runs: list[WorkingMemoryCalibrationModelRun]
+    decode_lines: list[str] = Field(
+        description="The `line` names (<operation>_<dtype>, such as decode_fp32) the model's untiled decode prices "
+        "with in the current environment. Empty without a current environment, or for a model whose decode no GPU "
+        "calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here",
+    )
 
 
 # endregion
