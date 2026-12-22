@@ -55,7 +55,9 @@ def _context(overlay_file: Path, config: object) -> MagicMock:
     context.models.get_config.return_value = config
     context.models.get_absolute_path.return_value = overlay_file
     # The real loader runs against the real file; only the cache is stood in for.
-    context.models.load_local_model.side_effect = lambda path, loader: SimpleNamespace(model=loader(path))
+    context.models.load_local_model.side_effect = lambda path, loader, *, estimate_host_bytes: SimpleNamespace(
+        model=loader(path)
+    )
     return context
 
 
@@ -84,7 +86,9 @@ def test_resolves_the_recorded_range_through_the_local_model_cache(overlay_file:
     assert isinstance(info.model, MiniMaxH3AdaLNOverlay)
     # One cache record per selection: the range rides on the path the cache keys by.
     context.models.load_local_model.assert_called_once_with(
-        MiniMaxH3AdaLNOverlay.selection_path(overlay_file, 1, 49, False), MiniMaxH3AdaLNOverlay.load_model
+        MiniMaxH3AdaLNOverlay.selection_path(overlay_file, 1, 49, False),
+        MiniMaxH3AdaLNOverlay.load_model,
+        estimate_host_bytes=MiniMaxH3AdaLNOverlay.estimate_host_bytes,
     )
     assert set(params) == {f"transformer_blocks.{i}.adaln_proj.linear.{p}" for i in (1, 2) for p in ("weight", "bias")}
     assert torch.equal(params["transformer_blocks.2.adaln_proj.linear.bias"], torch.full((4,), 2.0))

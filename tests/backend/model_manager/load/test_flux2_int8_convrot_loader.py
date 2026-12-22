@@ -147,6 +147,7 @@ def _driver(
 ):
     checkpoint = tmp_path / "flux-2-klein-9b-int8-convrot.safetensors"
     checkpoint.touch()
+    monkeypatch.setattr(flux, "safetensors_backend", lambda _path: "mmap")
     config = Main_Checkpoint_Flux2_Config.model_construct(
         path=str(checkpoint),
         name="klein-9b-int8",
@@ -461,6 +462,41 @@ def test_a_header_hint_reaches_every_projection_the_fused_qkv_became(monkeypatch
         marked = model.get_submodule(f"transformer_blocks.0.attn.{projection}")
         assert marked._fp8_full_precision_matmul is True, projection
     assert model.get_submodule("transformer_blocks.0.attn.to_out.0")._fp8_full_precision_matmul is False
+
+
+def test_a_mapped_bfloat16_checkpoint_has_no_cast_host_demand(monkeypatch, tmp_path) -> None:
+    state_dict, originals = _checkpoint()
+    for path in QUANTIZED:
+        del state_dict[f"{path}.comfy_quant"]
+        del state_dict[f"{path}.weight_scale"]
+        state_dict[f"{path}.weight"] = originals[path].to(torch.bfloat16)
+    state_dict = {
+        key: value.to(torch.bfloat16) if value.is_floating_point() else value for key, value in state_dict.items()
+    }
+
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
+    host_bytes: list[int] = []
+    original_make_room = run.loader._ram_cache.make_room
+
+    def record_make_room(*args, **kwargs):
+        host_bytes.append(kwargs.get("host_bytes_needed", 0))
+        return original_make_room(*args, **kwargs)
+
+    run.loader._ram_cache.make_room = record_make_room
+    run.load(config)
+
+    assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
+    assert host_bytes == [0]
+
+
+def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint()
+    fp8 = quantize_scaled_fp8(state_dict["final_layer.linear.weight"].float())
+    state_dict["final_layer.linear.weight"] = fp8.codes
+    state_dict["final_layer.linear.weight_scale"] = fp8.scale
+
+    with pytest.raises(ValueError, match="mixing convrot layers with scaled fp8"):
+        _load(monkeypatch, tmp_path, state_dict)
 
 
 def test_the_fold_reserves_once_for_the_load_and_the_recovered_scales(monkeypatch, tmp_path) -> None:

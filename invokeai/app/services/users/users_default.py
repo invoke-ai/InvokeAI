@@ -1,5 +1,6 @@
 """Default implementation of the user service."""
 
+import functools
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -9,17 +10,28 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import UniqueViolation
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.queries.users import UNCHANGED, Unchanged
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.services.users.users_common import (
+    ACCOUNT_EXISTS_DETAIL,
     LAST_ADMIN_DETAIL,
+    NEEDS_IDENTIFIER_DETAIL,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
+    ClientStateTransfer,
     LastAdministratorError,
+    SingleUserWork,
+    SingleUserWorkTransfer,
     SystemUserProtectedError,
     UserCreateRequest,
     UserDTO,
     UserUpdateRequest,
+    normalize_username,
+    validate_email_with_special_domains,
 )
+from invokeai.backend.util.logging import InvokeAILogger
+
+_logger = InvokeAILogger.get_logger()
 
 
 class UserService(UserServiceBase):
@@ -51,36 +63,60 @@ class UserService(UserServiceBase):
         elif not user_data.password:
             raise ValueError("Password cannot be empty")
 
-        # Check if email already exists
-        if self._queries.users.get_by_email(user_data.email) is not None:
+        if user_data.email is None and user_data.username is None:
+            raise ValueError(NEEDS_IDENTIFIER_DETAIL)
+        if user_data.email is not None and self._queries.users.get_by_email(user_data.email) is not None:
             raise ValueError(f"User with email {user_data.email} already exists")
+        if user_data.username is not None and self._queries.users.get_by_username(user_data.username) is not None:
+            raise ValueError(f"User with username {user_data.username} already exists")
 
         user_id = str(uuid4())
         # Hash before opening the transaction: hashing is deliberately slow, and on SQLite a transaction holds
         # the database's process-wide lock.
         password_hash = hash_password(user_data.password)
 
-        def insert_user(q: Queries) -> UserDTO | None:
+        def insert_user(q: Queries) -> tuple[UserDTO | None, SingleUserWorkTransfer | None, int]:
             if user_data.is_admin:
-                # A setup that runs meanwhile waits here until this transaction ends, then counts its admin.
-                q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
+                # A setup that runs meanwhile waits here until this transaction ends, then counts its admin. Setup
+                # also moves work, so it holds off enqueues as `transfer_single_user_work` does.
+                admission = (DatabaseLock.SESSION_QUEUE_ADMISSION,) if require_no_admin else ()
+                q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS, *admission)
                 if require_no_admin and q.users.count_active_admins() > 0:
                     raise ValueError("Admin user already exists")
             try:
                 q.users.insert(
                     user_id=user_id,
                     email=user_data.email,
-                    display_name=user_data.display_name,
+                    username=user_data.username,
                     password_hash=password_hash,
                     is_admin=user_data.is_admin,
                 )
             except UniqueViolation as e:
-                raise ValueError(f"Failed to create user: {e}") from e
-            return q.users.get(user_id)
+                raise ValueError(ACCOUNT_EXISTS_DETAIL) from e
+            # The first administrator receives the work of single-user mode with the account: a failed transfer
+            # leaves no administrator, and setup open to try again. While a job of `system`'s runs, nothing moves:
+            # the administrator is still created, and the Users page offers the work once the job is done. Interface
+            # state moves regardless: no job reads it, and the Users page never moves it.
+            if not require_no_admin:
+                return q.users.get(user_id), None, 0
+            client_state = q.users.transfer_client_state(SYSTEM_USER_ID, user_id).moved
+            if q.users.queue_started(SYSTEM_USER_ID):
+                return q.users.get(user_id), None, client_state
+            transfer = q.users.transfer_work(SYSTEM_USER_ID, user_id)
+            return q.users.get(user_id), transfer, client_state
 
-        user = self._queries.run(insert_user)
+        if require_no_admin:
+            _logger.info("Creating the first administrator, who receives the work of single-user mode")
+        user, transfer, client_state = self._queries.run(insert_user)
         if user is None:
             raise RuntimeError("Failed to retrieve created user")
+        if transfer is not None:
+            _log_transfer(transfer, SYSTEM_USER_ID, user.user_id, client_state)
+        elif require_no_admin:
+            _logger.warning(
+                "A job from single-user mode is running, so its work stays with the system account for now. "
+                "When it finishes, transfer the work from the Users page."
+            )
         return user
 
     def get(self, user_id: str) -> UserDTO | None:
@@ -94,8 +130,20 @@ class UserService(UserServiceBase):
         return self._queries.users.get_many(user_ids)
 
     def get_by_email(self, email: str) -> UserDTO | None:
-        """Get user by email."""
+        """Get user by email; the email is normalized as a stored one is."""
+        try:
+            email = validate_email_with_special_domains(email.strip())
+        except ValueError:
+            return None
         return self._queries.users.get_by_email(email)
+
+    def get_by_username(self, username: str) -> UserDTO | None:
+        """Get user by username, ignoring case; the username is normalized as a stored one is."""
+        try:
+            username = normalize_username(username)
+        except ValueError:
+            return None
+        return self._queries.users.get_by_username(username)
 
     def update(self, user_id: str, changes: UserUpdateRequest, strict_password_checking: bool = True) -> UserDTO:
         """Update user."""
@@ -105,7 +153,11 @@ class UserService(UserServiceBase):
             raise ValueError(f"User {user_id} not found")
 
         self._assert_system_user_protected(
-            user_id, is_admin=changes.is_admin, is_active=changes.is_active, password=changes.password
+            user_id,
+            is_admin=changes.is_admin,
+            is_active=changes.is_active,
+            password=changes.password,
+            changes_identifier=bool(changes.username or changes.email or changes.clear_username or changes.clear_email),
         )
 
         # Validate password if provided
@@ -117,7 +169,11 @@ class UserService(UserServiceBase):
             elif not changes.password:
                 raise ValueError("Password cannot be empty")
 
-        if (changes.display_name, changes.password, changes.is_admin, changes.is_active) == (None, None, None, None):
+        sets_username = changes.username is not None or changes.clear_username
+        sets_email = changes.email is not None or changes.clear_email
+        if (changes.password, changes.is_admin, changes.is_active) == (None, None, None) and not (
+            sets_username or sets_email
+        ):
             return user
 
         # Rotating the password revokes every token issued under the old one (the query raises the token
@@ -129,19 +185,47 @@ class UserService(UserServiceBase):
             if changes.is_admin is not None or changes.is_active is not None:
                 q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
                 self._assert_not_last_admin(q, user_id, is_admin=changes.is_admin, is_active=changes.is_active)
-            q.users.update(
-                user_id,
-                display_name=changes.display_name,
-                password_hash=password_hash,
-                is_admin=changes.is_admin,
-                is_active=changes.is_active,
-            )
+            if sets_username or sets_email:
+                # What the account keeps is decided from its row: two requests that each clear one of its two
+                # identifiers must not both pass.
+                q.users.lock(user_id)
+                self._assert_identifiers(q, user_id, changes)
+            try:
+                q.users.update(
+                    user_id,
+                    username=_change(changes.username, changes.clear_username),
+                    email=_change(changes.email, changes.clear_email),
+                    password_hash=password_hash,
+                    is_admin=changes.is_admin,
+                    is_active=changes.is_active,
+                )
+            except UniqueViolation as e:
+                raise ValueError(ACCOUNT_EXISTS_DETAIL) from e
             return q.users.get(user_id)
 
         updated_user = self._queries.run(apply_changes)
         if updated_user is None:
             raise RuntimeError("Failed to retrieve updated user")
         return updated_user
+
+    @staticmethod
+    def _assert_identifiers(q: Queries, user_id: str, changes: UserUpdateRequest) -> None:
+        """Reject a change that leaves the account without a username and an email, or takes one another account has."""
+        current = q.users.get(user_id)
+        if current is None:
+            raise ValueError(f"User {user_id} not found")
+        username = None if changes.clear_username else changes.username or current.username
+        email = None if changes.clear_email else changes.email or current.email
+        if username is None and email is None:
+            raise ValueError(NEEDS_IDENTIFIER_DETAIL)
+        if changes.username is not None:
+            holder = q.users.get_by_username(changes.username)
+            if holder is not None and holder.user_id != user_id:
+                raise ValueError(f"User with username {username} already exists")
+        if changes.email is not None:
+            holder = q.users.get_by_email(email)
+            if holder is not None and holder.user_id != user_id:
+                raise ValueError(f"User with email {email} already exists")
 
     def delete(self, user_id: str) -> None:
         """Delete user."""
@@ -168,10 +252,22 @@ class UserService(UserServiceBase):
 
         self._queries.run(delete_user)
 
-    def authenticate(self, email: str, password: str) -> UserDTO | None:
-        """Authenticate user credentials."""
-        credentials = self._queries.users.get_credentials(email)
+    def verify_password(self, user_id: str, password: str) -> bool:
+        """Whether this is the account's password. Looks the account up by id and records no login."""
+        password_hash = self._queries.users.get_password_hash(user_id)
+        if password_hash is None or user_id == SYSTEM_USER_ID:
+            return False
+        return verify_password(password, password_hash)
+
+    def authenticate(self, identifier: str, password: str) -> UserDTO | None:
+        """Authenticate by username or email. An identifier with an `@` is an email, any other a username.
+
+        Every way to fail runs one bcrypt verification (an unknown or invalid identifier and the system account
+        against a dummy hash), so that what a failure costs does not say which accounts exist.
+        """
+        credentials = self._credentials(identifier.strip())
         if credentials is None:
+            _verify_against_dummy(password)
             return None
         user, password_hash = credentials
 
@@ -183,6 +279,7 @@ class UserService(UserServiceBase):
         # direct SQL afterwards. Refusing here makes "system cannot authenticate" hold
         # regardless of what the row contains.
         if user.user_id == SYSTEM_USER_ID:
+            _verify_against_dummy(password)
             return None
 
         if not verify_password(password, password_hash):
@@ -193,6 +290,19 @@ class UserService(UserServiceBase):
 
         # Report the login just recorded rather than the one the row was read with.
         return user.model_copy(update={"last_login_at": last_login_at})
+
+    def _credentials(self, identifier: str) -> tuple[UserDTO, str] | None:
+        if "@" in identifier:
+            try:
+                email = validate_email_with_special_domains(identifier)
+            except ValueError:
+                return None
+            return self._queries.users.get_credentials(email)
+        try:
+            username = normalize_username(identifier)
+        except ValueError:
+            return None
+        return self._queries.users.get_credentials_by_username(username)
 
     def has_admin(self) -> bool:
         """Check if any admin user exists."""
@@ -210,7 +320,7 @@ class UserService(UserServiceBase):
         # Force is_admin to True
         admin_data = UserCreateRequest(
             email=user_data.email,
-            display_name=user_data.display_name,
+            username=user_data.username,
             password=user_data.password,
             is_admin=True,
         )
@@ -220,13 +330,79 @@ class UserService(UserServiceBase):
         """List all users."""
         return self._queries.users.page(limit, offset)
 
-    def get_admin_email(self) -> str | None:
-        """Get the email address of the first active admin user."""
-        return self._queries.users.first_active_admin_email()
+    def get_first_admin(self) -> UserDTO | None:
+        """The first active administrator, by creation; None if there is none."""
+        return self._queries.users.first_active_admin()
 
     def has_single_user_work(self) -> bool:
         """Whether work made in single-user mode exists that no signed-in account sees."""
-        return self._queries.users.owns_private_work(SYSTEM_USER_ID)
+        return self._queries.users.has_movable_work(SYSTEM_USER_ID)
+
+    def single_user_work(self, admin_id: str) -> SingleUserWork:
+        """What `transfer_single_user_work` would move to this administrator."""
+        return self._queries.users.movable_work(SYSTEM_USER_ID, admin_id)
+
+    def transfer_single_user_work(
+        self, admin_id: str, with_client_state: bool = False
+    ) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+        """Move the work of single-user mode to this administrator; what moved, and what a conflict left behind."""
+
+        def transfer(q: Queries) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+            # Every transfer and every change of who administers the instance takes this lock: two administrators
+            # transferring at once cannot split the work, and the recipient is still an administrator when it lands.
+            # Admission holds off an enqueue (on MySQL), whose item would otherwise stay behind with the old owner.
+            q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS, DatabaseLock.SESSION_QUEUE_ADMISSION)
+            admin = q.users.get(admin_id)
+            if admin is None or admin.user_id == SYSTEM_USER_ID or not (admin.is_admin and admin.is_active):
+                raise PermissionError("Only an active administrator can receive the work of single-user mode")
+            # A running job reads and saves as `system`: once its media moved, it would fail.
+            if q.users.queue_started(SYSTEM_USER_ID):
+                raise ValueError(
+                    "A job from single-user mode is still running, so nothing was moved. Try again when it finishes. "
+                    "If the server is stopped, start it once: it clears jobs a crash interrupted."
+                )
+            client_state = (
+                q.users.transfer_client_state(SYSTEM_USER_ID, admin_id)
+                if with_client_state
+                else ClientStateTransfer(0, 0)
+            )
+            return q.users.transfer_work(SYSTEM_USER_ID, admin_id), client_state
+
+        _logger.info(f"Transferring the work of single-user mode to administrator {admin_id}")
+        try:
+            moved, client_state = self._queries.run(transfer)
+        except UniqueViolation as e:
+            # The administrator created a row under a key the transfer was moving (a wildcard name, say) meanwhile.
+            raise ValueError("Your work changed during the transfer; nothing was moved. Try again.") from e
+        _log_transfer(moved, SYSTEM_USER_ID, admin_id, client_state.moved, client_state.skipped)
+        return moved, client_state
+
+    def return_work_to_single_user(self, user_id: str) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+        """Move an account's work to the internal `system` account, so that single-user mode lists it again."""
+
+        def transfer(q: Queries) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+            # The same locks as a transfer to an administrator: the two cannot interleave, and no job of the
+            # account's is enqueued meanwhile (MySQL writers read committed rows, so `queue_started` cannot see it).
+            q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS, DatabaseLock.SESSION_QUEUE_ADMISSION)
+            if user_id == SYSTEM_USER_ID or q.users.get(user_id) is None:
+                raise ValueError("No such account")
+            # A running job reads and saves as its owner, and a queued one would run as `system`, which may not read
+            # what the account could (a board another account shared with it): either would fail.
+            if q.users.queue_started(user_id, pending_counts=True):
+                raise ValueError(
+                    "This account has queued jobs, so nothing was moved. Let them finish or cancel them first."
+                )
+            return q.users.transfer_work(user_id, SYSTEM_USER_ID), q.users.transfer_client_state(
+                user_id, SYSTEM_USER_ID
+            )
+
+        _logger.info(f"Returning the work of account {user_id} to single-user mode")
+        try:
+            moved, client_state = self._queries.run(transfer)
+        except UniqueViolation as e:
+            raise ValueError("The account's work changed during the transfer; nothing was moved. Try again.") from e
+        _log_transfer(moved, user_id, SYSTEM_USER_ID, client_state.moved, client_state.skipped)
+        return moved, client_state
 
     def count_admins(self) -> int:
         """Count active admin users."""
@@ -275,6 +451,7 @@ class UserService(UserServiceBase):
         is_admin: bool | None = None,
         is_active: bool | None = None,
         password: str | None = None,
+        changes_identifier: bool = False,
     ) -> None:
         """Reject changes to the ``system`` account that no legitimate operation needs.
 
@@ -299,5 +476,34 @@ class UserService(UserServiceBase):
         """
         if user_id != SYSTEM_USER_ID:
             return
-        if is_deleting or is_active is False or is_admin is True or password is not None:
+        if is_deleting or is_active is False or is_admin is True or password is not None or changes_identifier:
             raise SystemUserProtectedError(SYSTEM_USER_PROTECTED_DETAIL)
+
+
+@functools.cache
+def _dummy_hash() -> str:
+    # Made on first use, with the cost every real hash has.
+    return hash_password("dummy")
+
+
+def _verify_against_dummy(password: str) -> None:
+    verify_password(password, _dummy_hash())
+
+
+def _change(value: str | None, clear: bool) -> str | None | Unchanged:
+    """The value for `UserQueries.update`: cleared, set, or left."""
+    return None if clear else UNCHANGED if value is None else value
+
+
+def _log_transfer(
+    transfer: SingleUserWorkTransfer, from_user: str, to_user: str, client_state: int = 0, client_state_skipped: int = 0
+) -> None:
+    moved = ", ".join(f"{kind}={count}" for kind, count in transfer.moved.model_dump().items() if count)
+    if client_state:
+        moved = ", ".join(filter(None, (moved, f"client_state={client_state}")))
+    skipped = ", ".join(f"{kind}={count}" for kind, count in transfer.skipped.model_dump().items() if count)
+    if client_state_skipped:
+        skipped = ", ".join(filter(None, (skipped, f"client_state={client_state_skipped}")))
+    _logger.info(f"Transferred work from {from_user} to {to_user}: {moved or 'nothing'}")
+    if skipped:
+        _logger.info(f"Left work with {from_user}, {to_user} holding the same keys: {skipped}")

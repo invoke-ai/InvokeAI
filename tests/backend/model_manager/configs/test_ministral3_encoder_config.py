@@ -10,8 +10,6 @@ import json
 from pathlib import Path
 
 import pytest
-import torch
-from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
@@ -21,9 +19,9 @@ from invokeai.backend.model_manager.configs.mistral_encoder import (
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import MistralVariantType, ModelFormat, ModelType
+from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
 
-# The released geometries. Widths are what separate the families; the tensors below are toy-sized
-# in every other dimension so the fixtures stay small.
+# The released geometries.
 _TEKKEN_VOCAB = 131072
 _MINISTRAL_3B = (3072, 26)
 _COW = (5120, 30)
@@ -32,43 +30,35 @@ _MISTRAL_24B = (5120, 40)
 _MISTRAL_3_MLP = 32768
 
 
-def _encoder_tensors(
+def _encoder_keys(
     hidden_size: int,
     num_layers: int,
     vocab_size: int = _TEKKEN_VOCAB,
     *,
     mlp_width: int | None = None,
     with_vision_stack: bool = False,
-) -> dict[str, torch.Tensor]:
-    """A Mistral-family state dict at the given geometry, with one column per row kept tiny.
-
-    Only the embedding carries the real width and the layer-0 gate projection the MLP width --
-    those and the layer count are what the probe reads. `torch.zeros` keeps the fixture a few MB
-    rather than the size of a real encoder.
-
-    `with_vision_stack` reproduces the Mistral3 multimodal layout the released Ministral 3B
-    encoder ships. The FLUX.2 encoders are text-only, so it stays off for them.
+) -> dict[str, tuple[list[int], str]]:
+    """Identification reads only the header. Keep the real vocabulary, widths and layer counts
+    without materializing the embedding, which alone can reach 1.25 GiB.
     """
-    tensors = {"model.embed_tokens.weight": torch.zeros(vocab_size, hidden_size, dtype=torch.bfloat16)}
+    keys = {"model.embed_tokens.weight": ([vocab_size, hidden_size], "BF16")}
     for layer in range(num_layers):
-        tensors[f"model.layers.{layer}.self_attn.q_proj.weight"] = torch.zeros(4, 4, dtype=torch.bfloat16)
+        keys[f"model.layers.{layer}.self_attn.q_proj.weight"] = ([4, 4], "BF16")
     if mlp_width is not None:
-        tensors["model.layers.0.mlp.gate_proj.weight"] = torch.zeros(mlp_width, 4, dtype=torch.bfloat16)
+        keys["model.layers.0.mlp.gate_proj.weight"] = ([mlp_width, hidden_size], "BF16")
     if with_vision_stack:
-        tensors["vision_tower.transformer.layers.0.attention.q_proj.weight"] = torch.zeros(4, 4, dtype=torch.bfloat16)
-        tensors["multi_modal_projector.linear_1.weight"] = torch.zeros(4, 4, dtype=torch.bfloat16)
-    return tensors
+        keys["vision_tower.transformer.layers.0.attention.q_proj.weight"] = ([4, 4], "BF16")
+        keys["multi_modal_projector.linear_1.weight"] = ([4, 4], "BF16")
+    return keys
 
 
-def _identify(path: Path, tensors: dict[str, torch.Tensor]):
-    save_file(tensors, str(path))
+def _identify(path: Path, keys: dict[str, tuple[list[int], str]]):
+    write_header_only_safetensors(path, keys)
     return ModelConfigFactory.from_model_on_disk(path, allow_unknown=True).config
 
 
 def test_ministral_3b_is_identified_as_its_own_variant(tmp_path: Path) -> None:
-    config = _identify(
-        tmp_path / "ministral-3-3b.safetensors", _encoder_tensors(*_MINISTRAL_3B, with_vision_stack=True)
-    )
+    config = _identify(tmp_path / "ministral-3-3b.safetensors", _encoder_keys(*_MINISTRAL_3B, with_vision_stack=True))
 
     assert isinstance(config, MistralEncoder_Checkpoint_Config)
     assert config.type is ModelType.MistralEncoder
@@ -84,7 +74,7 @@ def test_the_flux2_encoders_keep_their_variants(
     tmp_path: Path, geometry: tuple[int, int], expected: MistralVariantType
 ) -> None:
     """Widening the probe must not reclassify the encoders that already installed."""
-    config = _identify(tmp_path / "mistral.safetensors", _encoder_tensors(*geometry, mlp_width=_MISTRAL_3_MLP))
+    config = _identify(tmp_path / "mistral.safetensors", _encoder_keys(*geometry, mlp_width=_MISTRAL_3_MLP))
 
     assert isinstance(config, MistralEncoder_Checkpoint_Config)
     assert config.variant is expected
@@ -102,9 +92,7 @@ def test_a_geometry_between_the_families_is_refused(tmp_path: Path, hidden_size:
     """The pairs are matched as pairs. Accepting a loose combination would hand the loader a
     variant whose model class does not fit the weights. The MLP is Mistral Small 3's, so the depth is
     what refuses the 5120-wide case."""
-    config = _identify(
-        tmp_path / "mixed.safetensors", _encoder_tensors(hidden_size, num_layers, mlp_width=_MISTRAL_3_MLP)
-    )
+    config = _identify(tmp_path / "mixed.safetensors", _encoder_keys(hidden_size, num_layers, mlp_width=_MISTRAL_3_MLP))
 
     assert not isinstance(config, MistralEncoder_Checkpoint_Config)
 
@@ -118,7 +106,7 @@ def test_a_small_vocabulary_is_still_refused_at_ministral_geometry(tmp_path: Pat
     """
     config = _identify(
         tmp_path / "other-lm.safetensors",
-        _encoder_tensors(*_MINISTRAL_3B, vocab_size=32000, with_vision_stack=True),
+        _encoder_keys(*_MINISTRAL_3B, vocab_size=32000, with_vision_stack=True),
     )
 
     assert not isinstance(config, MistralEncoder_Checkpoint_Config)
@@ -155,7 +143,7 @@ def test_the_prompt_enhancer_is_not_claimed_as_an_encoder(tmp_path: Path) -> Non
     condition every prompt with the wrong weights, so the missing vision tower has to refuse it."""
     config = _identify(
         tmp_path / "ernie-image-prompt-enhancer.safetensors",
-        _encoder_tensors(*_MINISTRAL_3B, with_vision_stack=False),
+        _encoder_keys(*_MINISTRAL_3B, with_vision_stack=False),
     )
 
     assert not isinstance(config, MistralEncoder_Checkpoint_Config)
@@ -166,7 +154,7 @@ def test_the_prompt_enhancer_refusal_says_which_file_to_install(tmp_path: Path) 
     among the *expected* geometries, which is precisely what this file has. Whoever grabbed the
     wrong one of two files from the same folder has to be told so."""
     path = tmp_path / "ernie-image-prompt-enhancer.safetensors"
-    save_file(_encoder_tensors(*_MINISTRAL_3B, with_vision_stack=False), str(path))
+    write_header_only_safetensors(path, _encoder_keys(*_MINISTRAL_3B, with_vision_stack=False))
 
     with pytest.raises(NotAMatchError, match="prompt enhancer"):
         MistralEncoder_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), {})
