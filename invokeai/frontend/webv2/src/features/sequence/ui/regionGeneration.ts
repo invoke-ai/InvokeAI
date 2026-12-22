@@ -684,6 +684,10 @@ export const useRegionRemovingEdit = () => {
     (command: (document: SequenceDocument) => EditResult) => {
       const before = store.getSnapshot().document.regions;
       const error = edit(command);
+      // The timeline closed during the caller's awaits: the edit is never saved, so the project keeps the regions.
+      if (!isTimelineSessionOpen(store)) {
+        return error;
+      }
       const kept = new Set(store.getSnapshot().document.regions.map((region) => region.id));
       const segmentIds = new Set(
         before.filter((region) => !kept.has(region.id)).flatMap((region) => region.segments.map(({ id }) => id))
@@ -1185,7 +1189,7 @@ export const useSoundtrackGenerate = () => {
           toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
           return;
         }
-        if (edit((doc) => addSoundtrack(doc, clipId))) {
+        if (!isTimelineSessionOpen(store) || edit((doc) => addSoundtrack(doc, clipId))) {
           return;
         }
         store.select(clipId);

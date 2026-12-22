@@ -56,7 +56,7 @@ import {
   SequenceGenerationProvider,
   SequenceProjectProvider,
 } from './SequenceProjectContext';
-import { TimelineStoreProvider } from './TimelineContext';
+import { closeTimelineSession, TimelineStoreProvider } from './TimelineContext';
 import { TRACK_HEADER_WIDTH } from './TimelineToolbar';
 import { TimelineEditor, type TimelineRuntimeApi, TimelineWidgetView } from './TimelineWidgetView';
 
@@ -2626,6 +2626,29 @@ describe('soundtracks', () => {
     expect(doc()).toEqual(before);
   });
 
+  it('queues nothing when the timeline closed while the clip’s video was looked up', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([LTX2]) });
+    withFox();
+    const before = doc();
+    await render();
+    await rightClick(videoClip());
+    const item = await anyMenuItem('Generate soundtrack');
+    let release = () => {};
+    videoGate.wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await userEvent.click(item);
+    closeTimelineSession(store);
+    await act(() => release());
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(doc()).toBe(before);
+  });
+
   it('queues a run for the clip, stages its takes, and accepts one in place of the clip’s linked sound', async () => {
     const submit = vi.fn();
     generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([LTX2]) });
@@ -3249,6 +3272,35 @@ describe('range spans in regions', () => {
     await act(() => void removingEdit!((current) => removeRegion(current, regionId)));
     expect(doc().regions).toEqual([]);
     expect(cancel).toHaveBeenCalledExactlyOnceWith(['late'], true);
+  });
+
+  it('leaves a region’s queued runs alone when the timeline closed before the action that removes it', async () => {
+    const regionId = withRegionAt5();
+    const cancel = vi.fn();
+    generation = stubGenerationPort({
+      cancel,
+      pending: [{ queueItemId: 'q', segmentId: doc().regions[0]!.segments[0]!.id }],
+    });
+    let removingEdit: ReturnType<typeof useRegionRemovingEdit> | null = null;
+    const Capture = () => {
+      const current = useRegionRemovingEdit();
+      removingEdit ??= current;
+      return null;
+    };
+    await act(() =>
+      root?.render(
+        <Harness>
+          <TimelineStoreProvider value={store}>
+            <Capture />
+          </TimelineStoreProvider>
+        </Harness>
+      )
+    );
+
+    // The edit lands in a store nothing saves: the project still holds the region.
+    closeTimelineSession(store);
+    await act(() => void removingEdit!((current) => removeRegion(current, regionId)));
+    expect(cancel).not.toHaveBeenCalled();
   });
 
   it('says why a part without an accepted take cannot be regenerated', async () => {
