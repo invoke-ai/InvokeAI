@@ -19,9 +19,10 @@ import {
   snapVideoNumFrames,
 } from '@features/video';
 import { createItemId } from '@platform/browser/randomUuid';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { SequenceGenerationPort } from './SequenceProjectContext';
@@ -595,14 +596,15 @@ export const useNewRegionInvoke = () => {
           : t('widgets.timeline.region.cannotGenerate'),
     region
   );
-  // Released with the claim: a session swapped or closed during the lookup holds a store nothing saves or shows.
+  // A session swapped or closed during the lookup holds a store nothing saves or shows. Not the claim's release: a claim
+  // is also published anew when its words change, which must not drop a run already under way.
   const mounted = useRef(true);
-  useEffect(() => {
+  useMountEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
-  }, []);
+  });
   const run = useCallback(
     async (prepend: boolean) => {
       const owner = captureAccountScope();
