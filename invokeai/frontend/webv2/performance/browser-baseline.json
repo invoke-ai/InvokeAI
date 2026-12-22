@@ -1,6 +1,6 @@
 {
-  "browserExecutable": "/home/lstein/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome",
-  "capturedAt": "2026-12-16",
+  "browserExecutable": "/Users/corbett/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "capturedAt": "2026-12-14",
   "routes": [
     {
       "activatedResourceBaseline": {

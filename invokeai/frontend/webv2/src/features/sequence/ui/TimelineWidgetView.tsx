@@ -149,11 +149,12 @@ const TimelineSession = ({ port, runtime }: { port: SequenceProjectPort; runtime
 
 const TimelineContent = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
   const refusal = useTimeline((state) => state.refusal, Object.is);
+  const workflow = useTimeline((state) => state.blockingWorkflow, Object.is);
   const { t } = useTranslation();
   return refusal ? (
     <EmptyState
       bg="bg.panel"
-      description={t(`widgets.timeline.notices.${refusal}Description`)}
+      description={t(`widgets.timeline.notices.${refusal}Description`, { workflow })}
       h="full"
       title={t(`widgets.timeline.notices.${refusal}`)}
     />
@@ -294,9 +295,9 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.redo') {
         store.redo();
       } else if (id === 'timeline.deleteClip' && selected) {
-        edit((doc) => removeClip(doc, selected.id, !linkedSelection));
+        removingEdit((doc) => removeClip(doc, selected.id, !linkedSelection));
       } else if (id === 'timeline.deleteClip' && region) {
-        removingEdit(region.id, (doc) => removeRegion(doc, region.id));
+        removingEdit((doc) => removeRegion(doc, region.id));
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
         // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
         rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();
@@ -343,8 +344,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       }
       // A focused clip, region or transition is a button, so the hotkey runtime leaves Space to it; as in other
       // editors, Space plays or pauses there too (Enter selects it).
-      const bare = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
-      if (event.key === ' ' && bare && target.matches(`[${TIMELINE_ITEM_ATTRIBUTE}]`)) {
+      if (isBareSpaceOnItem(event)) {
         event.preventDefault();
         if (!event.repeat) {
           player.toggle();
@@ -396,6 +396,14 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
     </Flex>
   );
 };
+
+const isBareSpaceOnItem = (event: KeyboardEvent<HTMLDivElement>) =>
+  event.key === ' ' &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.shiftKey &&
+  (event.target as Element).matches(`[${TIMELINE_ITEM_ATTRIBUTE}]`);
 
 /** Registers the timeline's rebindable keys; the workbench routes them here only while a press is aimed at it. */
 const TimelineHotkeys = ({ run, runtime }: { run: (id: TimelineCommandId) => void; runtime: TimelineRuntimeApi }) => {

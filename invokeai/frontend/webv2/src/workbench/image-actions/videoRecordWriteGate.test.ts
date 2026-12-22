@@ -160,11 +160,19 @@ const VARIATIONS = {
   modelKey: ({ settings }) => [`${settings.modelKey}-gate`],
 
   // Conditioning media. A medium that switches the mode to one the model lacks is refused.
-  conditioningClip: ({ settings }) =>
-    media<NonNullable<VideoSettings['conditioningClip']>>(
-      { clip: GATE_CLIP_REF, fpsKnown: true, role: 'audio' },
-      (current) => ({ ...current, role: current.role === 'audio' ? 'video' : 'audio' })
-    )(settings.conditioningClip),
+  conditioningClip: ({ settings }) => {
+    const current = settings.conditioningClip;
+    // One frame short of the whole clip at the start: the snapped length, and so `num_frames`, can stay the same.
+    const trim = current && { endFrame: current.clip.numFrames - 1, startFrame: 1 };
+
+    return [
+      ...media<NonNullable<VideoSettings['conditioningClip']>>(
+        { clip: GATE_CLIP_REF, fpsKnown: true, role: 'audio' },
+        (clip) => ({ ...clip, role: clip.role === 'audio' ? 'video' : 'audio' })
+      )(current),
+      ...(current && trim ? [{ ...current, trim }] : []),
+    ];
+  },
   firstFrameImage: ({ settings }) =>
     media(GATE_IMAGE, (current) => ({ ...current, image_name: `${current.image_name}-gate` }))(
       settings.firstFrameImage

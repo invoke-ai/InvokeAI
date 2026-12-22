@@ -64,7 +64,7 @@ describe('addSegmentCandidates', () => {
     let value: unknown = withRegion();
     const listeners = new Set<() => void>();
     const port: SequenceProjectPort = {
-      canSave: () => true,
+      blockingWorkflow: () => null,
       read: () => value,
       subscribe: (listener) => {
         listeners.add(listener);
@@ -96,7 +96,7 @@ describe('candidates arriving while the timeline is hidden', () => {
     let writes = 0;
     const listeners = new Set<() => void>();
     const port: SequenceProjectPort = {
-      canSave: () => true,
+      blockingWorkflow: () => null,
       read: () => value,
       subscribe: (listener) => {
         listeners.add(listener);

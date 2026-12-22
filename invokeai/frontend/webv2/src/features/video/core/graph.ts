@@ -159,11 +159,14 @@ const addSourceJoin = (
   newClip: BackendInvocationContract,
   options: { extractFps?: number } = {}
 ) => {
+  // Both bounds convert together: a tail-relative end with an absolute start would make the length (and the timeline's
+  // `in`, counted from it) depend on the frame-count estimate.
+  const endFrame = toTailAwareIndex(sourceVideo.endFrame, sourceVideo.numFrames);
   const extract = addNode(graph, {
-    end_frame: toTailAwareIndex(sourceVideo.endFrame, sourceVideo.numFrames),
+    end_frame: endFrame,
     id: 'source_video',
     is_intermediate: true,
-    start_frame: toTailAwareIndex(sourceVideo.startFrame, sourceVideo.numFrames),
+    start_frame: toReferenceStartIndex(sourceVideo, endFrame),
     type: 'extract_video_range',
     use_cache: false,
     video: { video_name: sourceVideo.video_name },
@@ -1016,6 +1019,12 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
         ? {
             ltx2_conditioning_role: conditioningClip.role,
             ltx2_conditioning_video: { video_name: conditioningClip.clip.video_name },
+            ...(conditioningClip.role === 'video' && conditioningClip.trim
+              ? {
+                  ltx2_conditioning_end_frame: conditioningClip.trim.endFrame,
+                  ltx2_conditioning_start_frame: conditioningClip.trim.startFrame,
+                }
+              : {}),
             num_frames: timing.numFrames,
           }
         : {}),

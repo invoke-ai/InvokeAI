@@ -160,6 +160,17 @@ describe('refreshProjectLibrary', () => {
     expect(api.getProject).not.toHaveBeenCalled();
   });
 
+  it('opens a project with a timeline (document floor 5) and marks floor 6 as needing a newer version', async () => {
+    api.listProjects.mockResolvedValue([
+      { ...summaryDto('timeline', 'Timeline', '2026-06-10 10:00:00.000'), minimum_document_schema_version: 5 },
+      { ...summaryDto('future', 'Future', '2026-06-09 10:00:00.000'), minimum_document_schema_version: 6 },
+    ]);
+
+    await library.refreshProjectLibrary();
+
+    expect(library.getProjectLibrary().summaries.map(library.isProjectSummaryCompatible)).toEqual([true, false]);
+  });
+
   it('keeps the previous summaries and reports the failure on error', async () => {
     api.listProjects.mockResolvedValue([summaryDto('kept', 'Kept', '2026-06-10 10:00:00.000')]);
     await library.refreshProjectLibrary();

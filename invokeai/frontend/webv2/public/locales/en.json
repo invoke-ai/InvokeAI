@@ -7245,6 +7245,7 @@
       "markSelection": "Mark selection",
       "loop": "Loop playback",
       "monitor": {
+        "timecode": "Timecode",
         "label": "Monitor",
         "play": "Play",
         "pause": "Pause",
@@ -7298,14 +7299,13 @@
         "hiddenTracks": "Hidden tracks are left out: {{tracks}}",
         "mutedTracks": "Muted tracks are left out: {{tracks}}",
         "unsoloedTracks": "An audio track is soloed, so these are left out: {{tracks}}",
-        "gapRegions_one": "{{count}} region has no accepted take and renders as a gap",
-        "gapRegions_other": "{{count}} regions have no accepted take and render as gaps",
+        "gapRegions_one": "{{count}} region has no accepted take, so what plays under it shows",
+        "gapRegions_other": "{{count}} regions have no accepted take, so what plays under them shows",
         "submit": "Render",
         "queueLabel": "Sequence render",
         "blockers": {
           "tooManyClips": "A render takes at most {{clips}} clips",
           "emptyRange": "In to out lies past the last clip",
-          "tooManyStacked": "More than {{clips}} video clips play at once; hide some video tracks",
           "tooLong": "A render can be at most {{hours}} hours long"
         }
       },
@@ -7402,10 +7402,10 @@
         "unknownFps": "{{name}} has no known frame rate",
         "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",
         "loadFailed": "Could not load {{name}}",
-        "unreadable": "This sequence can't be opened by this version",
+        "unreadable": "This sequence needs a newer version of Invoke",
         "unreadableDescription": "It is kept as it was saved. Open the project in a newer version of Invoke to edit it.",
         "wholeProject": "This project can't hold a sequence yet",
-        "wholeProjectDescription": "One of its workflows repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow or save it again as a new one to use the timeline here.",
+        "wholeProjectDescription": "The workflow “{{workflow}}” repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow from the project to use the timeline here.",
         "regionBlocked_one": "A region could not follow its clip",
         "regionBlocked_other": "{{count}} regions could not follow their clips",
         "regionBlockedDescription": "{{names}} stayed where it was, as something is in the way. Its linked keyframe is marked as changed."
@@ -7442,6 +7442,7 @@
         "showName": "Show name",
         "removeKeyframe": "Remove",
         "keyframeLabel": "Keyframe at {{time}}",
+        "keyframeChangedLabel": "Keyframe at {{time}}, source changed",
         "convert": "Convert to clip",
         "convertNeedsTakes": "Accept a take for every part first",
         "convertTakeMissing": "A take could not be read from the gallery, so the region was not converted.",
@@ -7461,11 +7462,13 @@
         "playTake": "Play take",
         "playTakeHint": "Double-click to play",
         "accept": "Accept",
+        "acceptStops_one": "Accepting stops the take still generating",
+        "acceptStops_other": "Accepting stops the {{count}} takes still generating",
         "discard": "Discard",
         "discardAll": "Discard all",
         "stop": "Stop",
         "sourceChanged": "Source changed",
-        "sourceChangedHint": "Its clip no longer shows this frame where it did.",
+        "sourceChangedHint": "Its clip was trimmed, so it no longer shows this frame where it did.",
         "sourceDeleted": "Its source clip was deleted.",
         "sourceGone": "Its clip no longer shows this frame.",
         "updateFromSource": "Update from source",
@@ -7475,7 +7478,9 @@
         "detach": "Detach from clip",
         "needsSource": "Attach this region to a clip to extend it",
         "sourceMissing": "The clip's video could not be read from the gallery",
-        "sourceFpsUnknown": "The gallery doesn't know this video's frame rate, so its frames can't be matched"
+        "sourceFpsUnknown": "The gallery doesn't know this video's frame rate, so its frames can't be matched",
+        "sourceUnknownFps": "The clip's video has no known frame rate, so its last frame cannot be found to continue it",
+        "sourceTooShort": "The clip's video has too few frames for the Video panel's model to continue it"
       }
     }
   },

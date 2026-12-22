@@ -77,7 +77,14 @@ export const TUNED_MEDIA: Record<VideoGenerationMode, Partial<VideoSettings>> = 
     ],
   },
   txt2vid: {},
-  'video-to-audio': { conditioningClip: { clip: CONDITIONING_VIDEO, fpsKnown: true, role: 'video' } },
+  'video-to-audio': {
+    conditioningClip: {
+      clip: CONDITIONING_VIDEO,
+      fpsKnown: true,
+      role: 'video',
+      trim: { endFrame: 100, startFrame: 4 },
+    },
+  },
 };
 
 /** A concept every family loads, at a weight other than the default; named so no accelerator claims it. */

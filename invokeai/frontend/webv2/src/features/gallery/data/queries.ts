@@ -41,6 +41,7 @@ import {
 import {
   type GalleryItemLocation,
   type GalleryItemNames,
+  type GalleryVideoAudioPeaks,
   fetchImageIndexAvailability,
   getGalleryImageMetadata,
   getGalleryImageWorkflow,
@@ -239,8 +240,12 @@ const releaseAudioPeakSlot = () => {
  * A video's audio peak table, which never changes. At most two requests run at once; the rest queue, and a cancelled
  * query leaves the queue. Kept outside the `gallery` root so gallery invalidations never ask for one again.
  */
-export const galleryVideoAudioPeaksOptions = (owner: AccountScope, videoName: string) =>
+export const galleryVideoAudioPeaksOptions = (owner: AccountScope, videoName: string, wanted: boolean) =>
   queryOptions({
+    // The server's permanent answers are kept while the entry lives: a query without data is stale and would ask again
+    // on every mount or re-enable. Transport and proxy failures may ask again; only a busy server (503) is retried.
+    enabled: (query: Query<GalleryVideoAudioPeaks>) =>
+      wanted && !(query.state.error instanceof ApiError && [403, 404, 500].includes(query.state.error.status)),
     queryFn: async ({ signal }) => {
       const requestSignal = AbortSignal.any([signal, owner.signal]);
       await takeAudioPeakSlot(requestSignal);

@@ -418,6 +418,8 @@ const VIDEO_NOT_ROWS: Readonly<Record<string, string>> = {
   height: 'shown with width as the size row',
   ltx2_base_height: BASE_PASS,
   ltx2_base_width: BASE_PASS,
+  ltx2_conditioning_end_frame: 'shown in the conditioning video row',
+  ltx2_conditioning_start_frame: 'shown in the conditioning video row',
   width: 'shown with height as the size row',
 };
 const VIDEO_ROW_OF: Readonly<Record<string, string>> = {
