@@ -125,6 +125,20 @@ def test_retry_items_by_id_retries_root_once_for_child_chain_item(
     assert retry_events[0].retried_items == retry_result.retried_items
 
 
+def test_retry_keeps_the_intermediate_only_rule_of_the_run(session_queue: SessionQueue) -> None:
+    # The retry rebuilds a fresh session from the root graph, so the rule must live on the graph.
+    item_id = _insert_queue_item(
+        session_queue,
+        session=GraphExecutionState(graph=Graph(intermediate_only=True)),
+        user_id="user-1",
+        status="failed",
+    )
+
+    [retried] = session_queue.retry_items_by_id("default", [item_id]).retried_items
+
+    assert session_queue.get_queue_item(retried.item_id).session.graph.intermediate_only is True
+
+
 def test_retrying_a_retry_pairs_it_with_its_own_rerun_and_keeps_the_original_lineage(
     session_queue: SessionQueue,
 ) -> None:

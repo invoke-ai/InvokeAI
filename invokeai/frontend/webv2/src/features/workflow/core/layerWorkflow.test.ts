@@ -389,7 +389,6 @@ describe('buildLayerWorkflowGraph', () => {
     expect(doc).toEqual(before);
     expect(built.graph.nodes.processor).toMatchObject({
       image: { image_name: 'layer.png' },
-      is_intermediate: true,
       type: 'processor',
     });
     expect(built.graph.nodes[built.outputNodeId]).toMatchObject({
@@ -402,10 +401,10 @@ describe('buildLayerWorkflowGraph', () => {
       source: { field: 'result', node_id: 'processor' },
       type: 'default',
     });
-    expect(Object.values(built.graph.nodes).every((graphNode) => graphNode.is_intermediate === true)).toBe(true);
+    expect(built.graph.intermediate_only).toBe(true);
   });
 
-  it('drops an edge into Save to Gallery, which would put the layer run in the Gallery', () => {
+  it('leaves edges into Save to Gallery to the server, which keeps the whole layer run intermediate', () => {
     const flagTemplate = template(
       'flag',
       {},
@@ -444,9 +443,7 @@ describe('buildLayerWorkflowGraph', () => {
       templatesSnapshot: loaded({ flag: flagTemplate, processor: processorTemplate }),
     });
 
-    expect(built.graph.edges.map((edge) => edge.destination.field)).not.toContain('is_intermediate');
-    expect(built.graph.edges.map((edge) => edge.destination.field)).toContain('use_cache');
-    expect(built.graph.nodes.processor?.is_intermediate).toBe(true);
+    expect(built.graph.intermediate_only).toBe(true);
   });
 
   it('writes planned seeds into the built graph without touching the document', () => {

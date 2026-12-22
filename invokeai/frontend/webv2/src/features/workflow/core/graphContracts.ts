@@ -6,6 +6,7 @@ export interface WorkflowBackendInvocation {
 
 export interface WorkflowBackendGraph {
   id: string;
+  intermediate_only?: boolean;
   nodes: Record<string, WorkflowBackendInvocation>;
   edges: Array<{
     type: 'default' | 'loop_linkage';

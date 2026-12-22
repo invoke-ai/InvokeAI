@@ -174,6 +174,8 @@ A container for declared nodes and edges. Does **not** perform iteration expansi
 
 - `nodes: dict[str, AnyInvocation]` - key must equal `node.id`.
 - `edges: list[Edge]` - zero or more.
+- `intermediate_only: bool` (default `False`) - run every node as intermediate, whatever its own `is_intermediate` or an
+  edge into it says. Called workflows inherit it; retry keeps it because it rebuilds from the graph.
 - Utility: `_get_input_edges(node_id, field?)`, `_get_output_edges(node_id, field?)` These use cached per-node
   adjacency indexes rebuilt when the edge list changes.
 
@@ -335,6 +337,8 @@ mutation helpers. Those helpers reject changes once the affected nodes have alre
   - `waiting_workflow_call_execution` - the active parent/child workflow-call relationship record for the waiting call.
   - `waiting_workflow_call_child_session` - attached child execution state for the waiting workflow call, if any.
   - `max_workflow_call_depth` - runtime guardrail for nested or recursive workflow calls.
+  - `create_child_workflow_execution_state` turns `intermediate_only` on in a child's graph when the parent's graph has
+    it, for plain and batched children alike, so nested calls inherit it transitively.
 - Prepared exec metadata caches:
   - source node id
   - iteration path
@@ -796,6 +800,8 @@ Run `C` -> `D:0` -> enqueue `D`. Run `D` -> done.
   stored runtime output. In normal scheduling this path should be unreachable.
 - For all others: deep-copy each incoming edge's value into the destination field. This prevents cross-node mutation
   through shared references.
+- After hydration of any node type, when the state's graph has `intermediate_only`, the node runs with
+  `is_intermediate=True`. It is applied after the edges, so an edge into the flag cannot undo it.
 
 ### 4.7 Lazy `If` semantics
 

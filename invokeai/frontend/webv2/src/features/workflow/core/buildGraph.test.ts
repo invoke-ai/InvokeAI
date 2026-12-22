@@ -22,6 +22,7 @@ import {
   projectGraphReducer,
 } from './document';
 import { isNamedAutoBoard } from './fields';
+import { judgeWorkflowFields } from './fieldState';
 import { formatWorkflowReadinessReason } from './readinessIssues';
 
 vi.mock('./connectors', async (importOriginal) => {
@@ -295,6 +296,7 @@ describe('compileProjectGraph', () => {
 
     expect(backendGraph).toBeDefined();
     expect(Object.keys(backendGraph?.nodes ?? {}).sort()).toEqual([sinkId, sourceId].sort());
+    expect(backendGraph).not.toHaveProperty('intermediate_only');
     expect(backendGraph?.nodes[sourceId]).toMatchObject({ type: 'source', use_cache: true, value: 'hello' });
     // The connected input's direct value must not be sent alongside the edge.
     expect(backendGraph?.nodes[sinkId]).not.toHaveProperty('text');
@@ -794,5 +796,34 @@ describe('node settings in a compiled graph', () => {
     const compiled = compileProjectGraph(buildSettingsDocument([]), real);
 
     expect(compiled.backendGraph?.nodes.image).toMatchObject({ is_intermediate: false, use_cache: true });
+  });
+
+  it('agrees across footer and compiler on a connector that nothing feeds, and follows its upstream', () => {
+    const connector = { ...buildConnectorNode({ x: 5, y: 0 }), id: 'conn' };
+    const base = buildSettingsDocument([edge('c-out', 'conn', 'is_intermediate')]);
+    const withConnector = {
+      ...base,
+      edges: [{ ...base.edges[0]!, sourceHandle: 'out' }],
+      nodes: [...base.nodes, connector],
+    };
+    const fed = {
+      ...withConnector,
+      edges: [...withConnector.edges, { ...edge('c-in', 'flag', 'in'), target: 'conn' }],
+    };
+    const state = (document: ProjectGraphState) => ({
+      compiledEdges: (compileProjectGraph(document, real).backendGraph?.edges ?? []).map(
+        ({ destination }) => destination.field
+      ),
+      compiledValue: compileProjectGraph(document, real).backendGraph?.nodes.image?.is_intermediate,
+      footerConnected: judgeWorkflowFields(document, real, { hasAutoBoard: false }).connectedInputs.get('image') ?? [],
+    });
+
+    expect(state(withConnector)).toEqual({ compiledEdges: [], compiledValue: false, footerConnected: [] });
+    expect(state(fed)).toEqual({
+      compiledEdges: ['is_intermediate'],
+      compiledValue: undefined,
+      footerConnected: ['is_intermediate'],
+    });
+    expect(state({ ...fed, edges: withConnector.edges })).toEqual(state(withConnector));
   });
 });

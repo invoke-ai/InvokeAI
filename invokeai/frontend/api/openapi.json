@@ -50096,6 +50096,12 @@
             "type": "array",
             "title": "Edges",
             "description": "The connections between nodes and their fields in this graph"
+          },
+          "intermediate_only": {
+            "type": "boolean",
+            "title": "Intermediate Only",
+            "description": "Run every node as intermediate, whatever its own is_intermediate or an edge into it says. Workflows called from this graph inherit it.",
+            "default": false
           }
         },
         "type": "object",

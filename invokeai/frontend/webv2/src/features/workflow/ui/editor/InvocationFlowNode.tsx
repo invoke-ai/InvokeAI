@@ -1008,6 +1008,7 @@ const NodeSettingRow = memo(function NodeSettingRow({
           <Checkbox.Root
             checked={checked}
             colorPalette="accent"
+            disabled={!canEdit}
             minW="0"
             size="sm"
             onCheckedChange={(event) =>
@@ -1518,7 +1519,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
       });
   const { tone } = getWorkflowNodeAppearance({ ...chrome, selected: false });
   const isCompact = data.isCompact && !selected && !isWorkflowImageExport;
-  const settingNames = getShownNodeSettingNames(template, data.canUseCache, data.connectedTargetHandles);
+  const settingNames = getShownNodeSettingNames(template, data.canUseCache, data.edgedSettingNames);
   const settingTemplates = settingNames.map(getNodeSettingTemplate);
   const connectedNames = new Set(data.connectedTargetHandles);
   const withFooter = !isWorkflowImageExport && settingNames.length > 0;

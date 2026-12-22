@@ -24,7 +24,7 @@ from PIL import Image
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.fields import BoardField, InputField, WithBoard
-from invokeai.app.invocations.primitives import ImageOutput, IntegerOutput
+from invokeai.app.invocations.primitives import BooleanInvocation, ImageOutput, IntegerOutput
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.names.names_default import SimpleNameService
@@ -48,6 +48,7 @@ from invokeai.backend.util.vae_working_memory import VAE_SD_SPEC
 from invokeai.backend.working_memory import probe
 from tests.fixtures.sqlite_database import sqlite_cursor_of
 from tests.fixtures.working_memory_calibration import GPU, GPU_CLASS, OTHER_CLASS, calibration_service, measured_window
+from tests.test_nodes import create_edge
 
 # What each test node saw: the scope it ran in, or None.
 _SEEN: list[Optional[tuple[str, int, str, str]]] = []
@@ -355,6 +356,48 @@ def test_a_calibration_items_images_are_intermediates_on_no_board(
     assert services.image_records.get(name).is_intermediate is True
     assert services.board_image_records.get_board_for_image(name) is None
     assert services.images.get_image_names(is_intermediate=False, is_admin=True).image_names == []
+
+
+@pytest.mark.parametrize(("intermediate_only", "gallery_images"), [(True, 0), (False, 1)])
+def test_a_called_workflow_saves_to_the_gallery_only_when_its_caller_is_not_intermediate_only(
+    queue: SessionQueue,
+    runner,
+    mock_invoker: Invoker,
+    image_storage: None,
+    intermediate_only: bool,
+    gallery_images: int,
+) -> None:
+    """The child drives `false` into its image node's `is_intermediate`. Run normally, the image lands in the Gallery;
+    called from a graph that is `intermediate_only`, the same child saves it as an intermediate."""
+    services = mock_invoker.services
+    graph = Graph(intermediate_only=intermediate_only)
+    graph.add_node(CallSavedWorkflowInvocation(id="call", workflow_id="workflow"))
+    root = GraphExecutionState(graph=graph)
+    call = root.next()
+    assert isinstance(call, CallSavedWorkflowInvocation)
+    frame = root.build_workflow_call_frame(call.id, "workflow")
+    root.begin_waiting_on_workflow_call(frame)
+    child_graph = Graph()
+    child_graph.add_node(BooleanInvocation(id="flag", value=False))
+    child_graph.add_node(CalibrationImageNodeInvocation(id="image", is_intermediate=True))
+    child_graph.add_edge(create_edge("flag", "value", "image", "is_intermediate"))
+    child_session = root.create_child_workflow_execution_state(child_graph, frame)
+    root.attach_waiting_workflow_call_child_sessions([child_session])
+    with sqlite_cursor_of(queue) as cursor:
+        cursor.execute(
+            "INSERT INTO session_queue (queue_id, session, session_id, batch_id, priority, user_id, status)"
+            " VALUES ('default', ?, ?, ?, 0, 'system', 'in_progress');",
+            (root.model_dump_json(), root.id, uuid.uuid4().hex),
+        )
+        root_id = int(cursor.lastrowid or 0)
+    [child] = queue.enqueue_workflow_call_children(queue.get_queue_item(root_id), [(child_session, None)])
+
+    item = _run_next(queue, runner[0])
+
+    assert item.item_id == child.item_id and item.status == "completed"
+    [name] = _SAVED
+    assert services.image_records.get(name).is_intermediate is (gallery_images == 0)
+    assert len(services.images.get_image_names(is_intermediate=False, is_admin=True).image_names) == gallery_images
 
 
 _ESTIMATED: list[str] = []

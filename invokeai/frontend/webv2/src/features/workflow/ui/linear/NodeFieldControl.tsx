@@ -50,9 +50,8 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
     hasAutoBoard: isNamedAutoBoard(project.autoBoardId),
     projectId: project.id,
   }));
-  const fieldState = judgeWorkflowFields(projectGraph, templates, { hasAutoBoard })
-    .nodes.get(nodeId)
-    ?.fields.get(fieldName);
+  const judgement = judgeWorkflowFields(projectGraph, templates, { hasAutoBoard });
+  const fieldState = judgement.nodes.get(nodeId)?.fields.get(fieldName);
   const template = fieldState?.nodeTemplate;
   const instance = invocationNode?.data.inputs[fieldName];
   const formSettings = template ? getNodeFieldFormSettings(element.data.settings, template) : null;
@@ -68,6 +67,8 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
   // A node setting has no field instance or judged state; it is bound while its node still offers it.
   const setting =
     invocationNode && nodeOffersSetting(templates[invocationNode.data.type], fieldName) ? fieldName : null;
+  // The edges the compiler resolves, not the raw ones: a connector nothing feeds provides no value.
+  const isSettingConnected = judgement.connectedInputs.get(nodeId)?.includes(fieldName) ?? false;
 
   return {
     fieldName,
@@ -75,6 +76,7 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
     formSettings,
     instance,
     invocationNode,
+    isSettingConnected,
     nodeContext,
     nodeId,
     projectId,
@@ -207,6 +209,7 @@ export const NodeFieldControl = ({
     formSettings,
     instance,
     invocationNode,
+    isSettingConnected,
     nodeContext,
     nodeId,
     projectId,
@@ -277,7 +280,7 @@ export const NodeFieldControl = ({
       <NodeSettingFieldControl
         element={element}
         invocationNode={invocationNode}
-        isConnected={projectGraph.edges.some((edge) => edge.target === nodeId && edge.targetHandle === setting)}
+        isConnected={isSettingConnected}
         isLabelEditable={isLabelEditable}
         nodeContext={nodeContext}
         setting={setting}

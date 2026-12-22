@@ -6,7 +6,12 @@ import type { ProjectGraphAction } from '@features/workflow/utility';
 import { ChakraProvider } from '@chakra-ui/react';
 import { useDroppable } from '@dnd-kit/core';
 import { WorkflowUiProvider } from '@features/workflow/react';
-import { buildInvocationNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
+import {
+  buildConnectorNode,
+  buildInvocationNode,
+  createProjectGraph,
+  projectGraphReducer,
+} from '@features/workflow/utility';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act, useCallback, useMemo, useState } from 'react';
@@ -963,12 +968,15 @@ describe('Node settings in the form', () => {
   const render = async ({
     canUseCache = true,
     connected = [],
+    connector = false,
     exposed = ['use_cache', 'is_intermediate'],
     mode = 'view',
     nodeTemplate = pictureTemplate,
   }: {
     canUseCache?: boolean;
     connected?: string[];
+    /** A connector between a Boolean and Save to Gallery, with buttons that feed or starve it. */
+    connector?: boolean;
     exposed?: string[];
     mode?: 'builder' | 'view';
     nodeTemplate?: InvocationTemplate;
@@ -992,6 +1000,24 @@ describe('Node settings in the form', () => {
           sourceHandle: 'value',
           target: node.id,
           targetHandle,
+          type: 'default',
+        },
+        type: 'addEdge',
+      });
+    }
+
+    if (connector) {
+      latest = projectGraphReducer(latest, {
+        node: { ...buildConnectorNode({ x: 0, y: 0 }), id: 'conn' },
+        type: 'addNode',
+      });
+      latest = projectGraphReducer(latest, {
+        edge: {
+          id: 'e-conn-out',
+          source: 'conn',
+          sourceHandle: 'out',
+          target: node.id,
+          targetHandle: 'is_intermediate',
           type: 'default',
         },
         type: 'addEdge',
@@ -1026,6 +1052,28 @@ describe('Node settings in the form', () => {
       return (
         <I18nextProvider i18n={i18n}>
           <WorkflowUiProvider adapter={adapter}>
+            {connector ? (
+              <>
+                <button
+                  onClick={() =>
+                    editGraph({
+                      edge: {
+                        id: 'e-feed',
+                        source: 'flag',
+                        sourceHandle: 'value',
+                        target: 'conn',
+                        targetHandle: 'in',
+                        type: 'default',
+                      },
+                      type: 'addEdge',
+                    })
+                  }
+                >
+                  feed
+                </button>
+                <button onClick={() => editGraph({ edgeIds: ['e-feed'], type: 'removeEdges' })}>starve</button>
+              </>
+            ) : null}
             {mode === 'view' ? (
               <LinearFormView projectGraph={projectGraph} />
             ) : (
@@ -1075,6 +1123,24 @@ describe('Node settings in the form', () => {
     expect(host.textContent).toContain('Provided by connection.');
     expect(host.textContent).toContain('Intermediate: true keeps the image out of the Gallery.');
     expect(host.querySelector('input[aria-label="Use cache"]')).not.toBeNull();
+  });
+
+  it('shows the switch while a connector wired to Save to Gallery has nothing feeding it, and follows its upstream', async () => {
+    const { nodeData, switchFor } = await render({ connector: true });
+    const press = (name: string) =>
+      act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === name)!.click());
+
+    expect(switchFor('Save to Gallery')).toHaveProperty('checked', false);
+    expect(nodeData()?.isIntermediate).toBe(true);
+    expect(host.textContent).not.toContain('Provided by connection.');
+
+    await press('feed');
+    expect(switchFor('Save to Gallery')).toBeNull();
+    expect(host.textContent).toContain('Provided by connection.');
+
+    await press('starve');
+    expect(switchFor('Save to Gallery')).toHaveProperty('checked', false);
+    expect(host.textContent).not.toContain('Provided by connection.');
   });
 
   it('shows the unavailable alert once the node no longer offers the setting', async () => {

@@ -24,6 +24,7 @@ import {
   getFieldTypeLabel,
   getEdgesWithLoopLinkageAliases,
   getNodeInputTemplates,
+  isNodeSettingName,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   judgeWorkflowFields,
@@ -42,6 +43,8 @@ export type InvocationFlowNode = FlowNode<
     documentNode: WorkflowInvocationNode;
     connectedSourceHandles: string[];
     connectedTargetHandles: readonly string[];
+    /** Node settings any stored edge targets, even one the compiler resolves to nothing: their rows and handles stay. */
+    edgedSettingNames: readonly string[];
     exposedFieldNames: string[];
     /** Null without a template. */
     fieldStates: WorkflowNodeFieldStates | null;
@@ -167,6 +170,30 @@ const getConnectedSourceHandlesByNode = (document: ProjectGraphState): Map<strin
   return byNode;
 };
 
+const getEdgedSettingNamesByNode = (document: ProjectGraphState): Map<string, string[]> => {
+  const byNode = new Map<string, string[]>();
+
+  for (const edge of document.edges) {
+    if (!isNodeSettingName(edge.targetHandle)) {
+      continue;
+    }
+
+    const names = byNode.get(edge.target);
+
+    if (!names) {
+      byNode.set(edge.target, [edge.targetHandle]);
+    } else if (!names.includes(edge.targetHandle)) {
+      names.push(edge.targetHandle);
+    }
+  }
+
+  for (const names of byNode.values()) {
+    names.sort();
+  }
+
+  return byNode;
+};
+
 const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string[]> => {
   const byNode = new Map<string, string[]>();
 
@@ -208,6 +235,7 @@ export const toFlowNodes = (
   const previousById = new Map(previousNodes.map((node) => [node.id, node]));
   const judgement = judgeWorkflowFields(document, templates ?? NO_TEMPLATES, { hasAutoBoard });
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
+  const edgedSettingsByNode = getEdgedSettingNamesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
 
@@ -220,6 +248,7 @@ export const toFlowNodes = (
     if (documentNode.type === 'invocation') {
       const connectedSourceHandles = connectedSourcesByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const connectedTargetHandles = judgement.connectedInputs.get(documentNode.id) ?? EMPTY_NAMES;
+      const edgedSettingNames = edgedSettingsByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const exposedFieldNames = exposedByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const baseTemplate = templateViews.get(documentNode.data.type);
       const template = baseTemplate ? getInvocationNodeTemplateView(baseTemplate, documentNode) : null;
@@ -235,6 +264,7 @@ export const toFlowNodes = (
         previous.data.templateStatus === templateStatus &&
         sameNames(previous.data.connectedSourceHandles, connectedSourceHandles) &&
         sameNames(previous.data.connectedTargetHandles, connectedTargetHandles) &&
+        sameNames(previous.data.edgedSettingNames, edgedSettingNames) &&
         sameNames(previous.data.exposedFieldNames, exposedFieldNames)
       ) {
         return previous;
@@ -246,6 +276,7 @@ export const toFlowNodes = (
           connectedSourceHandles,
           connectedTargetHandles,
           documentNode,
+          edgedSettingNames,
           exposedFieldNames,
           fieldStates,
           isCompact,

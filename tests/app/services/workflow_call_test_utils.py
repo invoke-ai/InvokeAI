@@ -789,6 +789,27 @@ class _DummyWorkflowRecords:
                 ],
             )
 
+        elif workflow_id == "workflow-batch-node-settings":
+            batch_dump = self.get("workflow-batch-direct").workflow.model_dump()
+            workflow_dump = {
+                **batch_dump,
+                "nodes": [
+                    *batch_dump["nodes"],
+                    self._invocation_node("child-flag", "boolean", {"value": {"value": False}}),
+                ],
+                "edges": [
+                    *batch_dump["edges"],
+                    {
+                        "id": "edge-flag-is-intermediate",
+                        "type": "default",
+                        "source": "child-flag",
+                        "sourceHandle": "value",
+                        "target": "child-int",
+                        "targetHandle": "is_intermediate",
+                    },
+                ],
+            }
+
         workflow = SimpleNamespace(
             name="Child Workflow",
             author="Tester",
@@ -3418,3 +3439,56 @@ def test_run_fails_call_saved_workflow_when_depth_limit_is_exceeded(
     assert events.completed == []
     assert len(events.errors) == 1
     assert events.errors[0][2] == "ValueError"
+
+
+def _run_calling_workflow(
+    monkeypatch: pytest.MonkeyPatch, workflow_id: str, *, intermediate_only: bool
+) -> tuple[_DummySessionQueue, _DummyEvents]:
+    session_queue = _DummySessionQueue()
+    runner, events, _workflow_records = _build_workflow_runner(monkeypatch, session_queue=session_queue)
+    processor = DefaultSessionProcessor(session_runner=runner)
+
+    graph = Graph(intermediate_only=intermediate_only)
+    graph.add_node(CallSavedWorkflowInvocation(id="call-node", workflow_id=workflow_id))
+    session = GraphExecutionState(graph=graph)
+    queue_item = type(
+        "QueueItem",
+        (),
+        {
+            "item_id": 1,
+            "status": "in_progress",
+            "session": session,
+            "session_id": "session-id",
+            "user_id": "user-1",
+            "queue_id": "default",
+            "batch_id": "batch-1",
+        },
+    )()
+    _drain_workflow_call_queue(processor.session_runner.workflow_call_queue_lifecycle, session_queue, queue_item)
+    assert events.errors == []
+    return session_queue, events
+
+
+def _executed_child_nodes(events: _DummyEvents, *invocation_types: str) -> dict[str, list[bool]]:
+    """`is_intermediate` of every executed child node per source id: what the invocation context stamps on its images."""
+    executed: dict[str, list[bool]] = {}
+    for executed_node, queue_item, _output in events.completed:
+        if executed_node.get_type() not in invocation_types:
+            continue
+        source_id = queue_item.session.prepared_source_mapping[executed_node.id]
+        executed.setdefault(source_id, []).append(executed_node.is_intermediate)
+    return executed
+
+
+def test_run_batched_child_workflow_inherits_the_intermediate_only_rule(
+    monkeypatch: pytest.MonkeyPatch, intermediate_only: bool, expected: bool
+) -> None:
+    queue, events = _run_calling_workflow(
+        monkeypatch, "workflow-batch-node-settings", intermediate_only=intermediate_only
+    )
+
+    assert queue.enqueued_child_item_ids == [100, 101, 102]
+    assert _executed_child_nodes(events, "integer") == {"child-int": [expected] * 3}
+    assert all(
+        queue.items[item_id].session.graph.intermediate_only is expected for item_id in queue.enqueued_child_item_ids
+    )

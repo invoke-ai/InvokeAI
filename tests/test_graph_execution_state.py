@@ -5962,3 +5962,28 @@ def test_a_connected_node_setting_is_on_the_node_handed_out_for_execution(field:
 
     [add] = [node for node in handed_out if isinstance(node, AddInvocation)]
     assert getattr(add, field) is value
+
+
+def test_an_intermediate_only_graph_runs_every_node_intermediate_whatever_an_edge_says():
+    # `edge` has its own `true` but an edge feeds it `false`; `own` has its own `false`; `flag` is a plain node.
+    # Without the rule the edge value is what `edge` runs with.
+    def handed_out(intermediate_only: bool) -> dict[str, bool]:
+        graph = Graph(intermediate_only=intermediate_only)
+        graph.add_node(BooleanInvocation(id="flag", value=False))
+        graph.add_node(AddInvocation(id="edge", a=1, b=2, is_intermediate=True))
+        graph.add_node(AddInvocation(id="own", a=1, b=2, is_intermediate=False))
+        graph.add_edge(create_edge("flag", "value", "edge", "is_intermediate"))
+        services = SimpleNamespace(
+            configuration=SimpleNamespace(node_cache_size=0), invocation_cache=None, logger=Mock(), intermediates=Mock()
+        )
+        state = GraphExecutionState(graph=graph)
+        nodes: dict[str, bool] = {}
+        node = state.next()
+        while node is not None:
+            nodes[state.prepared_source_mapping[node.id]] = node.is_intermediate
+            state.complete(node.id, node.invoke_internal(Mock(InvocationContext), services))
+            node = state.next()
+        return nodes
+
+    assert handed_out(True) == {"flag": True, "edge": True, "own": True}
+    assert handed_out(False) == {"flag": False, "edge": False, "own": False}

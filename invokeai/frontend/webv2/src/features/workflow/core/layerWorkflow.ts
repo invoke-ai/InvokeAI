@@ -12,7 +12,6 @@ import { compileProjectGraph, getProjectGraphReadiness, type WorkflowSeedAssignm
 import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import { createWorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
-import { IS_INTERMEDIATE_SETTING } from './nodeSettings';
 import { formatWorkflowReadinessReason } from './readinessIssues';
 import { isInvocationNode } from './types';
 
@@ -281,12 +280,9 @@ export const buildLayerWorkflowGraph = (options: BuildLayerWorkflowGraphOptions)
     throw new Error('Workflow compilation did not produce a backend graph.');
   }
 
-  for (const graphNode of Object.values(graph.nodes)) {
-    graphNode.is_intermediate = true;
-  }
-
-  // An edge into the flag is applied after the node's own value; it would put a layer run's images in the Gallery.
-  graph.edges = graph.edges.filter((edge) => edge.destination.field !== IS_INTERMEDIATE_SETTING);
+  // The run keeps nothing in the Gallery: the server runs every node of this graph, and of every workflow it calls,
+  // as intermediate, whatever a node's own flag or an edge into `is_intermediate` says.
+  graph.intermediate_only = true;
 
   if (isConnectionOnly) {
     const sourceNodeId = allocateNodeId(graph, SOURCE_NODE_ID);

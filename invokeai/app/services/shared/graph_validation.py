@@ -633,6 +633,13 @@ class Graph(BaseModel):
         description="The connections between nodes and their fields in this graph",
         default_factory=list,
     )
+    intermediate_only: bool = Field(
+        description=(
+            "Run every node as intermediate, whatever its own is_intermediate or an edge into it says. "
+            "Workflows called from this graph inherit it."
+        ),
+        default=False,
+    )
     _edge_indexes: _GraphEdgeIndexes = PrivateAttr(default_factory=_GraphEdgeIndexes)
 
     def _rebind_edge_list(self) -> None:
@@ -675,7 +682,12 @@ class Graph(BaseModel):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Graph):
             return NotImplemented
-        return self.id == other.id and self.nodes == other.nodes and self.edges == other.edges
+        return (
+            self.id == other.id
+            and self.nodes == other.nodes
+            and self.edges == other.edges
+            and self.intermediate_only == other.intermediate_only
+        )
 
     def _invalidate_edge_indexes(self) -> None:
         indexes = self.__pydantic_private__["_edge_indexes"]

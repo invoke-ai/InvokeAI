@@ -22,6 +22,8 @@ export interface QueueBackendGraphEdge {
 export interface QueueBackendGraph {
   edges: QueueBackendGraphEdge[];
   id: string;
+  /** Set by a layer run: every image of the graph, called workflows included, stays out of the Gallery. */
+  intermediate_only?: boolean;
   nodes: Record<string, QueueBackendInvocation>;
 }
 

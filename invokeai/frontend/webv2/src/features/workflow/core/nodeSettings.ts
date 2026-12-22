@@ -31,14 +31,14 @@ export const getNodeSettingNames = (template: InvocationTemplate | undefined): r
 export const nodeOffersSetting = (template: InvocationTemplate | undefined, name: string): name is NodeSettingName =>
   isNodeSettingName(name) && nodeOffersSettings(template);
 
-/** Use cache is the administrators' switch: without the right it shows only while an edge already feeds it. */
+/** Use cache is the administrators' switch: without the right it shows only while a stored edge targets it. */
 export const getShownNodeSettingNames = (
   template: InvocationTemplate | undefined,
   canUseCache: boolean,
-  connectedNames: readonly string[]
+  edgedNames: readonly string[]
 ): readonly NodeSettingName[] =>
   getNodeSettingNames(template).filter(
-    (name) => name !== USE_CACHE_SETTING || canUseCache || connectedNames.includes(name)
+    (name) => name !== USE_CACHE_SETTING || canUseCache || edgedNames.includes(name)
   );
 
 const booleanSetting = (name: NodeSettingName, title: string, description: string): FieldInputTemplate => ({

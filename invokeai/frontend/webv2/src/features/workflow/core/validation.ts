@@ -562,9 +562,66 @@ const getEdgesWithoutIgnored = (edges: WorkflowEdge[], ignoredEdgeId: string): W
 
 export interface ValidateConnectionOptions {
   ignoredEdgeId?: string;
-  /** False when the account may not use the cache switch: no new connection into a node's `use_cache`. */
+  /** False when the account may not use the cache switch: nothing new may feed a node's `use_cache`. */
   canUseCache?: boolean;
 }
+
+/**
+ * The rule that keeps Use cache an administrator's switch while a connection can drive it: without the right, no
+ * connect gesture may feed `use_cache`, directly or through connectors, or change what already does. Re-dropping an
+ * existing edge on its own two ends is a no-op and stays valid. Independent of the Validate connections preference.
+ */
+export const getUseCacheConnectionRefusal = (
+  candidate: ConnectionCandidate,
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  templates: InvocationTemplates,
+  options?: ValidateConnectionOptions
+): string | null => {
+  if (options?.canUseCache !== false) {
+    return null;
+  }
+
+  const { sourceHandle, sourceNodeId, targetHandle, targetNodeId } = candidate;
+  const targetNode = document.nodes.find((node) => node.id === targetNodeId);
+  const feedsUseCache = !targetNode
+    ? false
+    : isConnectorNode(targetNode)
+      ? resolveConnectorTargetsIndexed(
+          targetNodeId,
+          createWorkflowGraphIndex(document.nodes, document.edges),
+          templates
+        ).some((target) => target.fieldName === USE_CACHE_SETTING)
+      : targetHandle === USE_CACHE_SETTING;
+
+  if (!feedsUseCache) {
+    return null;
+  }
+
+  const isUnchanged = document.edges.some(
+    (edge) =>
+      edge.id === options.ignoredEdgeId &&
+      edge.source === sourceNodeId &&
+      edge.sourceHandle === sourceHandle &&
+      edge.target === targetNodeId &&
+      edge.targetHandle === targetHandle
+  );
+
+  return isUnchanged ? null : 'Use cache can only be connected by an administrator.';
+};
+
+/**
+ * What the editor asks for every connect gesture. The Validate connections preference only switches the structural
+ * checks off; the Use cache permission holds either way (and `validateConnection` already includes it).
+ */
+export const getEditorConnectionRefusal = (
+  candidate: ConnectionCandidate,
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  templates: InvocationTemplates,
+  options: ValidateConnectionOptions & { validateConnections: boolean }
+): string | null =>
+  options.validateConnections
+    ? validateConnection(candidate, document, templates, options)
+    : getUseCacheConnectionRefusal(candidate, document, templates, options);
 
 /** Returns a human-readable rejection reason, or null when the connection is valid. */
 export const validateConnection = (
@@ -578,6 +635,12 @@ export const validateConnection = (
 
   if (sourceNodeId === targetNodeId) {
     return 'A node cannot connect to itself.';
+  }
+
+  const useCacheRefusal = getUseCacheConnectionRefusal(candidate, document, templates, options);
+
+  if (useCacheRefusal) {
+    return useCacheRefusal;
   }
 
   const baseIndex = createWorkflowGraphIndex(document.nodes, document.edges);
@@ -670,16 +733,6 @@ export const validateConnection = (
 
   if (targetField.input === 'direct') {
     return `${targetField.title} only accepts direct values, not connections.`;
-  }
-
-  if (targetHandle === USE_CACHE_SETTING && options?.canUseCache === false) {
-    const keepsExistingEdge = document.edges.some(
-      (edge) => edge.id === ignoredEdgeId && edge.target === targetNodeId && edge.targetHandle === targetHandle
-    );
-
-    if (!keepsExistingEdge) {
-      return `${targetField.title} can only be connected by an administrator.`;
-    }
   }
 
   const isDuplicate = index.edgesBySource
