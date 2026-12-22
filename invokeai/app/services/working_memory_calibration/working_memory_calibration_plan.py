@@ -2,8 +2,9 @@
 
 Covered: the decode of main models whose decode node prices with one of the six AutoencoderKL estimators of
 `backend/util/vae_working_memory.py` (`DECODE_LINES`), and standalone VAEs of those bases, calibrated by generating
-with a compatible installed main model. Each case is a two-step text-to-image generation, which runs the whole
-pipeline and ends in an untiled decode; image-to-image would add an encode, which v1 does not plan.
+with a compatible installed main model. A decode on a CUDA or ROCm GPU prices with the strips' estimator unless the VAE
+that decodes runs the whole pass (`decode_estimator`). Each case is a two-step text-to-image generation, which runs the
+whole pipeline and ends in an untiled decode; image-to-image would add an encode, which v1 does not plan.
 """
 
 import math
@@ -118,7 +119,10 @@ def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[s
     model type and `isVaeAcceptedByBase`, which is `_accepts`; a CPU-only VAE qualifies, which is what `_gpu_vae_pick`
     guards). A non-Diffusers Ideogram 4 model has a required `vae` slot too (`baseGenerationPolicies.ts`) and applies its
     default VAE (`resolveModelDefaultVae`), so it takes its default VAE, else the first VAE it accepts. None: no VAE is
-    installed for it, or its graph sends none (a Diffusers Ideogram 4 pipeline decodes with its own autoencoder)."""
+    installed for it, or its graph sends none (a Diffusers Ideogram 4 pipeline decodes with its own autoencoder).
+
+    An SD1, SD2 or SDXL model has no `vae` slot: with no default VAE it decodes with the VAE of its own files, which is
+    its own key."""
     if _is_vae(model):
         return model.key
     if pick := _gpu_vae_pick(model, models):
@@ -131,8 +135,10 @@ def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[s
         key = getattr(getattr(model, "default_settings", None), "vae", None)
         accepted = _accepted_vaes(model, models)
         return next((vae.key for vae in accepted if vae.key == key), accepted[0].key if accepted else None)
-    if model.base in VAE_SLOT_BASES and (accepted := _accepted_vaes(model, models)):
-        return accepted[0].key
+    if model.base in VAE_SLOT_BASES:
+        return accepted[0].key if (accepted := _accepted_vaes(model, models)) else None
+    if model.base in OWN_VAE_BASES:
+        return model.key
     return None
 
 
@@ -142,13 +148,13 @@ def decode_estimator(
     """The estimator the decode node prices `model`'s decode with on `platform`: the strips' where it runs over row
     strips, else the whole pass's, which is also the answer for no platform (`platform` None: no GPU to say).
 
-    `whole_pass` holds the keys of the installed FLUX.2 VAEs and pipelines whose VAE does not run in strips
-    (`vae_strips.layers_run_in_strips`, or another class than the FLUX.2 autoencoder), so their decode is the whole pass
-    on every device. The VAE that decodes is `decoder_key`'s.
+    `whole_pass` holds the keys of the installed VAEs and pipelines whose VAE does not run in strips (another class than
+    `AutoencoderKL` or `AutoencoderKLFlux2`, or layers `vae_strips.layers_run_in_strips` does not run), so their decode
+    is the whole pass on every device. The VAE that decodes is `decoder_key`'s.
 
     A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device.
     Its single files and GGUFs have no VAE of their own: the standalone FLUX.2 VAE `decoder_key` names decodes, in strips
-    on a GPU unless its layers are not run in strips (`whole_pass`). A Diffusers pipeline decodes with such a VAE too when
+    on a GPU unless it is one of `whole_pass`. A Diffusers pipeline decodes with such a VAE too when
     one is picked on the model loader node, which the model's config does not show."""
     lines = DECODE_LINES[model.base]
     if (
@@ -190,6 +196,16 @@ PLANNABLE_BASES: Final = frozenset(
 )
 """Bases whose main models a text-to-image case can calibrate. The SDXL refiner generates from no text, and Ideogram 4
 from structured prompts only."""
+
+OWN_VAE_BASES: Final = frozenset(
+    {
+        BaseModelType.StableDiffusion1,
+        BaseModelType.StableDiffusion2,
+        BaseModelType.StableDiffusionXL,
+        BaseModelType.StableDiffusionXLRefiner,
+    }
+)
+"""Bases with no `vae` slot in Generate: a default VAE setting names the VAE, else the model's own files hold it."""
 
 VAE_SLOT_BASES: Final = frozenset(
     {BaseModelType.Flux, BaseModelType.Flux2, BaseModelType.StableDiffusion3, BaseModelType.ZImage}
@@ -746,7 +762,7 @@ def build_plan(
     decode in the dtype it runs in; `capacity_bytes` is what the cache can give on the device (`decode_budget`), and
     `working_memory_floor_bytes` the least working memory a lock reserves there (`device_working_mem_gb`);
     `force_tiled_decode` is the setting, under which the decode nodes of `FORCE_TILED_BASES` run no untiled decode;
-    `whole_pass` the keys of the FLUX.2 VAEs and pipelines whose layers the strips do not run (`decode_estimator`).
+    `whole_pass` the keys of the VAEs and pipelines whose VAE the strips do not run (`decode_estimator`).
     """
     covered = target.base in DECODE_LINES and (_is_main(target) or _is_vae(target))
     estimators = [decode_estimator(target, platform, models, whole_pass)] if covered else []
@@ -785,6 +801,23 @@ def build_plan(
                 device_class,
                 estimators,
             )
+        if target.base not in VAE_SLOT_BASES:
+            # A case cannot pick a VAE for these models: the main's own or default VAE decodes. Only a main whose decode
+            # prices on the target's estimator measures the line the plan names.
+            matching = [
+                model for model in candidates if decode_estimator(model, platform, models, whole_pass) == estimators[0]
+            ]
+            if not matching:
+                return _unsupported(
+                    target,
+                    "A calibration cannot pick a VAE for SD1, SD2 or SDXL models: each decodes with its own or its "
+                    "default VAE, and none of the installed ones runs the same pass (in strips, or the whole pass) "
+                    "as this VAE. Install a model that decodes with a VAE like this one, or set this VAE as the "
+                    "default VAE of a model.",
+                    device_class,
+                    estimators,
+                )
+            candidates = matching
         # Prefer a runnable graph that decodes on the GPU. Otherwise the first candidate supplies the reason.
         main = next(
             (

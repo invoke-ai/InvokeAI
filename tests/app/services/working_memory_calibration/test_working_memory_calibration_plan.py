@@ -10,19 +10,23 @@ from unittest.mock import MagicMock, patch
 import psutil
 import pytest
 import torch
-from diffusers import AutoencoderKL, AutoencoderKLFlux2
+from diffusers import AutoencoderKL, AutoencoderKLFlux2, AutoencoderTiny
 from diffusers.configuration_utils import FrozenDict
 
 from invokeai.app.services.config import get_config
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records.missing_models import is_model_missing
-from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import _vae_dtypes
+from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import (
+    _vae_dtypes,
+    _vae_runs_whole_pass,
+)
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
     DECODE_LINES,
     FLUX_PIPELINE_VAE_DTYPE,
     FORCE_TILED_BASES,
     MAX_SIDE,
     MAX_STRIPS_SIDE,
+    OWN_VAE_BASES,
     VAE_WEIGHTS_ALLOWANCE_BYTES,
     VaeDtypes,
     build_plan,
@@ -993,27 +997,36 @@ def _decode_node_cases() -> list:
         else:
             vae = _stock_vae(AutoencoderKLFlux2 if base == BaseModelType.Flux2 else AutoencoderKL)
             cases.append(pytest.param(base, _model("main", base, format="diffusers"), vae, id=str(base.value)))
-    # A FLUX.2 VAE whose config names layers the strips do not run decodes the whole pass: standalone, or as the
-    # own VAE of a Diffusers pipeline.
-    for name, layers in (("gelu", _GELU), ("attention", _ATTENTION)):
-        base = BaseModelType.Flux2
-        cases.append(
-            pytest.param(
-                base,
-                _model("vae", base, ModelType.VAE),
-                _stock_vae(AutoencoderKLFlux2, **layers),
-                id=f"flux2-{name}-vae",
-            )
-        )
-        cases.append(
-            pytest.param(
-                base,
-                _model("main", base, format="diffusers"),
-                _stock_vae(AutoencoderKLFlux2, **layers),
-                id=f"flux2-{name}-pipeline-vae",
-            )
-        )
+    # A VAE whose class or config names layers the strips do not run decodes the whole pass: standalone, or as the own
+    # VAE of a Diffusers pipeline (FLUX.1 pipelines have none of their own: they decode with a standalone VAE).
+    own_vae_bases = {BaseModelType.Flux2, *OWN_VAE_BASES, BaseModelType.StableDiffusion3, BaseModelType.ZImage}
+    for base in sorted({*own_vae_bases, BaseModelType.Flux}, key=str):
+        vae_class = AutoencoderKLFlux2 if base == BaseModelType.Flux2 else AutoencoderKL
+        unstripped = {"gelu": _stock_vae(vae_class, **_GELU), "attention": _stock_vae(vae_class, **_ATTENTION)}
+        if base in OWN_VAE_BASES:
+            unstripped["tiny"] = _stock_vae(AutoencoderTiny)
+        for name, vae in unstripped.items():
+            if base != BaseModelType.ZImage:
+                cases.append(pytest.param(base, _model("vae", base, ModelType.VAE), vae, id=f"{base.value}-{name}-vae"))
+            if base in own_vae_bases:
+                cases.append(
+                    pytest.param(
+                        base, _model("main", base, format="diffusers"), vae, id=f"{base.value}-{name}-pipeline"
+                    )
+                )
     return cases
+
+
+def _decode_node_estimate(base: BaseModelType):
+    """The working-memory estimator the decode node of `base` calls."""
+    assert set(DECODE_LINES) == set(_DECODE_NODES)
+    node = importlib.import_module(f"invokeai.app.invocations.vae.{_DECODE_NODES[base]}")
+    [estimate] = [
+        value
+        for name, value in vars(node).items()
+        if name.startswith("estimate_vae_working_memory_") and value is getattr(vae_working_memory, name, None)
+    ]
+    return estimate
 
 
 @pytest.mark.parametrize(
@@ -1027,13 +1040,7 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(
 ) -> None:
     """`DECODE_LINES` and `decode_estimator` restate what the decode nodes do, on CUDA, ROCm, MPS and the CPU; a node
     that switches its estimator, or a decode that stops running in strips, must fail here."""
-    assert set(DECODE_LINES) == set(_DECODE_NODES)
-    node = importlib.import_module(f"invokeai.app.invocations.vae.{_DECODE_NODES[base]}")
-    [estimate] = [
-        value
-        for name, value in vars(node).items()
-        if name.startswith("estimate_vae_working_memory_") and value is getattr(vae_working_memory, name, None)
-    ]
+    estimate = _decode_node_estimate(base)
     monkeypatch.setattr(torch.version, "hip", hip)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
@@ -1044,9 +1051,11 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
         priced = estimate("decode", torch.zeros(1, 16, 64, 64), vae, **kwargs)
 
-    # The VAE the node is handed names the layers: the plan is told what the service reads from that config.
-    whole_pass = frozenset() if not hasattr(vae, "config") or layers_run_in_strips(vae.config) else {model.key}
-    assert priced.estimator == decode_estimator(model, platform_for(device), [model], frozenset(whole_pass))
+    # The VAE the node is handed names the class and layers: the plan is told what the service reads from its files.
+    is_strips_class = isinstance(vae, (AutoencoderKL, AutoencoderKLFlux2))
+    unstripped = isinstance(vae, AutoencoderTiny) or (is_strips_class and not layers_run_in_strips(vae.config))
+    whole_pass = frozenset({model.key}) if unstripped else frozenset()
+    assert priced.estimator == decode_estimator(model, platform_for(device), [model], whole_pass)
 
 
 def test_the_sd_decode_precisions_are_the_dtypes_the_sd_nodes_cast_to() -> None:
@@ -1108,7 +1117,8 @@ def _flux2_vae_service(tmp_path: Path, mock_invoker: Invoker, models: list, **fi
 
 def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     """Installed FLUX.2 VAEs and pipelines, each with the files its loader reads, and what that loader builds in the
-    name: `gelu`, `attention` and `class` run the whole pass; `stock` ones run strips (or fail to load)."""
+    name: `gelu`, `attention` and `class` run the whole pass (`WHOLE_PASS`); `stock` ones run strips (or fail to
+    load)."""
     diffusers = ModelFormat.Diffusers
     vaes = {
         "vae-gelu": {"act_fn": "gelu"},
@@ -1133,7 +1143,9 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     pipelines = {
         "pipe-stock": (_model_index(), {}),
         "pipe-gelu": (_model_index(), {"act_fn": "gelu"}),
-        "pipe-class": (_model_index("AutoencoderKL"), {}),
+        "pipe-class": (_model_index("AutoencoderTiny"), {}),
+        # AutoencoderKL runs in strips as well, with the stock layers of its config.
+        "pipe-kl-class": (_model_index("AutoencoderKL"), {}),
         "pipe-no-index": (None, {"act_fn": "gelu"}),
         "pipe-bad-index": ({"vae": "AutoencoderKL"}, {}),
     }
@@ -1155,12 +1167,15 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
         )
     )
 
-    # A self-contained SDNQ pipeline: the class is the VAE folder's `_class_name`, AutoencoderKL where it has none.
+    # A self-contained SDNQ pipeline: its loader builds AutoencoderKLFlux2, or AutoencoderKL for any other class name or
+    # none, and both run in strips: only the folder's layers decide.
     sdnq = {
         "sdnq-stock": {"_class_name": _AE},
         "sdnq-gelu": {"_class_name": _AE, "act_fn": "gelu"},
         "sdnq-no-class": {},
         "sdnq-class": {"_class_name": "AutoencoderKL"},
+        "sdnq-other-class": {"_class_name": "AutoencoderTiny"},
+        "sdnq-gelu-other-class": {"_class_name": "AutoencoderTiny", "act_fn": "gelu"},
     }
     for name, config in sdnq.items():
         _write_json(models_dir, f"{name}/vae/config.json", config)
@@ -1202,52 +1217,196 @@ WHOLE_PASS = {
     "pipe-gelu",
     "pipe-class",
     "sdnq-gelu",
-    "sdnq-no-class",
-    "sdnq-class",
-    "sdnq-broken",
+    "sdnq-gelu-other-class",
 }
 """The layouts of `_flux2_vae_layouts` whose loader builds a VAE that runs the whole pass."""
+
+
+def _strips_base_vae_layouts(models_dir: Path) -> tuple[list[SimpleNamespace], set[str]]:
+    """Installed VAEs and pipelines of the other bases the strips cover (SD1, SDXL, SD3, FLUX.1, Z-Image), each with the
+    files its loader reads, and the keys whose loader builds a VAE the strips do not run: `AutoencoderTiny` or another
+    class, or layers they do not run. The name says which loader reads which files."""
+    sd1, sdxl, sd3 = BaseModelType.StableDiffusion1, BaseModelType.StableDiffusionXL, BaseModelType.StableDiffusion3
+    flux, zimage = BaseModelType.Flux, BaseModelType.ZImage
+    diffusers, checkpoint = ModelFormat.Diffusers, ModelFormat.Checkpoint
+    kl, tiny = {"_class_name": "AutoencoderKL"}, {"_class_name": "AutoencoderTiny"}
+    gelu = {**kl, "act_fn": "gelu"}
+    models: list[SimpleNamespace] = []
+    whole: set[str] = set()
+
+    def install(model: SimpleNamespace, runs_whole_pass: bool) -> None:
+        models.append(model)
+        if runs_whole_pass:
+            whole.add(model.key)
+
+    # A standalone Diffusers VAE folder: the class is `config.json`'s (the generic loader), but an SDNQ folder
+    # (`quantization_config.json`) and a FLUX.1 VAE are always AutoencoderKL.
+    folders = {
+        "sdxl-vae-kl": (sdxl, kl, False),
+        "sdxl-vae-tiny": (sdxl, tiny, True),
+        "sdxl-vae-gelu": (sdxl, gelu, True),
+        "sdxl-vae-attention": (
+            sdxl,
+            {**kl, "up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]},
+            True,
+        ),
+        "sd1-vae-asymmetric": (sd1, {"_class_name": "AsymmetricAutoencoderKL"}, True),
+        # No class the generic loader can resolve: the load fails, which no decode runs on.
+        "sdxl-vae-unknown-class": (sdxl, {"_class_name": "NoSuchAutoencoder"}, False),
+        "sdxl-vae-no-class": (sdxl, {"act_fn": "gelu"}, False),
+        # Malformed files: the loader fails on them, so they count as stock and nothing may raise.
+        "sdxl-vae-list-class": (sdxl, {"_class_name": ["AutoencoderTiny"]}, False),
+        "sdxl-vae-dict-class": (sdxl, {"_class_name": {"AutoencoderTiny": 1}}, False),
+        "sd3-vae-tiny": (sd3, tiny, True),
+        "sd3-vae-gelu": (sd3, gelu, True),
+        "flux-vae-stock": (flux, kl, False),
+        "flux-vae-gelu": (flux, gelu, True),
+        "flux-vae-tiny-class": (flux, tiny, False),
+    }
+    for name, (base, config, runs_whole_pass) in folders.items():
+        _write_json(models_dir, f"{name}/config.json", config)
+        install(_model(name, base, ModelType.VAE, format=diffusers), runs_whole_pass)
+    sdnq_folders = {"sdxl-vae-sdnq-tiny": (tiny, False), "sdxl-vae-sdnq-gelu": (gelu, True)}
+    for name, (config, runs_whole_pass) in sdnq_folders.items():
+        _write_json(models_dir, f"{name}/config.json", config)
+        _write_json(models_dir, f"{name}/quantization_config.json", {"quant_method": "sdnq"})
+        install(_model(name, sdxl, ModelType.VAE, format=diffusers), runs_whole_pass)
+    # A marker file the SDNQ check cannot read makes the loader fail on the folder: JSON that is no object, no JSON.
+    for name, marker in (("sdxl-vae-sdnq-marker-list", b"[]"), ("sdxl-vae-sdnq-marker-binary", b"\xff\xfe\x00")):
+        _write_json(models_dir, f"{name}/config.json", tiny)
+        (models_dir / name / "quantization_config.json").write_bytes(marker)
+        install(_model(name, sdxl, ModelType.VAE, format=diffusers), False)
+    # A single-file VAE builds the stock layers.
+    for name, base in (("sdxl-vae-file", sdxl), ("sd3-vae-file", sd3), ("flux-vae-file", flux)):
+        _write_json(models_dir, name, "weights")
+        install(_model(name, base, ModelType.VAE, format=checkpoint), False)
+
+    # A Diffusers pipeline: the class is `model_index.json`'s; the folder is `<path>/vae`, except for Z-Image, which
+    # follows the folder identification recorded.
+    pipelines = {
+        "sdxl-pipe-stock": (sdxl, "AutoencoderKL", {}),
+        "sdxl-pipe-tiny": (sdxl, "AutoencoderTiny", {}),
+        "sdxl-pipe-gelu": (sdxl, "AutoencoderKL", {"act_fn": "gelu"}),
+        "sd1-pipe-tiny": (sd1, "AutoencoderTiny", {}),
+        "sd3-pipe-stock": (sd3, "AutoencoderKL", {}),
+        "sd3-pipe-gelu": (sd3, "AutoencoderKL", {"act_fn": "gelu"}),
+        "zimage-pipe-stock": (zimage, "AutoencoderKL", {}),
+        "zimage-pipe-tiny": (zimage, "AutoencoderTiny", {}),
+    }
+    for name, (base, vae_class, layers) in pipelines.items():
+        _write_json(models_dir, f"{name}/model_index.json", {"vae": ["diffusers", vae_class]})
+        _write_json(models_dir, f"{name}/vae/config.json", {"_class_name": vae_class, **layers})
+        install(_model(name, base, format=diffusers), vae_class != "AutoencoderKL" or bool(layers))
+    # Only Z-Image follows the recorded folder: the SD loader reads `vae`, whatever submodel paths say.
+    for name, base, whole_pass in (("sdxl-pipe-recorded", sdxl, False), ("zimage-pipe-recorded", zimage, True)):
+        _write_json(models_dir, f"{name}/model_index.json", {"vae": ["diffusers", "AutoencoderKL"]})
+        _write_json(models_dir, f"{name}/vae/config.json", kl)
+        _write_json(models_dir, f"{name}/elsewhere/config.json", gelu)
+        recorded = {SubModelType.VAE: SimpleNamespace(path_or_prefix="elsewhere")}
+        install(_model(name, base, format=diffusers, submodels=recorded), whole_pass)
+    # A FLUX.1 pipeline never decodes with its own VAE, so the loader's files are not read for it.
+    _write_json(models_dir, "flux-pipe-gelu/model_index.json", {"vae": ["diffusers", "AutoencoderKL"]})
+    _write_json(models_dir, "flux-pipe-gelu/vae/config.json", gelu)
+    install(_model("flux-pipe-gelu", flux, format=diffusers), False)
+    # SD checkpoints carry the stock layers.
+    _write_json(models_dir, "sdxl-checkpoint", "weights")
+    install(_model("sdxl-checkpoint", sdxl, format=checkpoint), False)
+
+    # Self-contained SDNQ pipelines: AutoencoderKL whatever `_class_name` says (also where it names the tiny one), from
+    # the folder `resolve_submodel_path` names.
+    for name, base, config, runs_whole_pass in (
+        ("flux-sdnq-stock", flux, kl, False),
+        ("flux-sdnq-gelu", flux, gelu, True),
+        ("flux-sdnq-tiny-class", flux, tiny, False),
+        ("zimage-sdnq-stock", zimage, kl, False),
+        ("zimage-sdnq-gelu", zimage, gelu, True),
+        ("zimage-sdnq-tiny-class", zimage, tiny, False),
+    ):
+        _write_json(models_dir, f"{name}/vae/config.json", config)
+        install(_sdnq_pipeline(name, base), runs_whole_pass)
+
+    # A model decodes with its default VAE, before the pipeline's own: an SDXL pipeline with a stock VAE of its own and
+    # a tiny default, and the other way round; and a FLUX.1 model, which has none of its own.
+    for name, default, own_class in (
+        ("sdxl-default-tiny", "sdxl-vae-tiny", "AutoencoderKL"),
+        ("sdxl-default-kl", "sdxl-vae-kl", "AutoencoderTiny"),
+    ):
+        _write_json(models_dir, f"{name}/model_index.json", {"vae": ["diffusers", own_class]})
+        _write_json(models_dir, f"{name}/vae/config.json", {"_class_name": own_class})
+        defaults = SimpleNamespace(vae=default, components=None)
+        install(_model(name, sdxl, format=diffusers, default_settings=defaults), default in whole)
+    for name, default in (("flux-default-gelu", "flux-vae-gelu"), ("flux-default-stock", "flux-vae-stock")):
+        _write_json(models_dir, name, "weights")
+        defaults = SimpleNamespace(vae=default, components=None)
+        install(_model(name, flux, format=checkpoint, default_settings=defaults), default in whole)
+    return models, whole
 
 
 def test_the_plan_prices_the_pass_the_loader_built_vae_runs_whatever_files_the_models_have(
     tmp_path: Path, mock_invoker: Invoker
 ) -> None:
-    """The service reads each installed FLUX.2 VAE and each Diffusers or SDNQ pipeline's own VAE the way its loader
-    does (`_flux2_vae_runs_whole_pass`): a VAE whose layers or class the strips do not run plans `vae.flux2`, the others
-    `vae.strips`, and no file, however malformed, makes the plan fail."""
-    models = [*_flux2_vae_layouts(tmp_path / "models"), QWEN3_4B, QWEN3_8B]
+    """The service reads each installed VAE and each Diffusers or SDNQ pipeline's own VAE of the bases the strips cover
+    the way its loader does (`_vae_runs_whole_pass`): a VAE whose class or layers the strips do not run plans its
+    base's whole-pass estimator, the others `vae.strips`, and no file, however malformed, makes the plan fail."""
+    other, other_whole = _strips_base_vae_layouts(tmp_path / "models")
+    models = [*_flux2_vae_layouts(tmp_path / "models"), *other, QWEN3_4B, QWEN3_8B]
+    whole_pass = WHOLE_PASS | other_whole
     service = _flux2_vae_service(tmp_path, mock_invoker, models)
     try:
         estimators = {
-            model.key: service.get_plan(model.key).estimators for model in models if model.base == BaseModelType.Flux2
+            model.key: service.get_plan(model.key).estimators
+            for model in models
+            if model.base in DECODE_LINES and DECODE_LINES[model.base].strips_estimator
         }
     finally:
         service.stop(mock_invoker)
 
-    assert {key: estimators[key] for key in sorted(estimators)} == {
-        key: ["vae.flux2"] if key in WHOLE_PASS else ["vae.strips"] for key in sorted(estimators)
+    expected = {
+        model.key: [DECODE_LINES[model.base].estimator if model.key in whole_pass else "vae.strips"]
+        for model in models
+        if model.key in estimators
     }
-    assert WHOLE_PASS < set(estimators)
+    assert {key: estimators[key] for key in sorted(estimators)} == {key: expected[key] for key in sorted(expected)}
+    own = [model for model in models if not hasattr(model, "default_settings")]
+    assert {model.key for model in own if _vae_runs_whole_pass(model, tmp_path / "models")} == whole_pass & {
+        model.key for model in own
+    }
+    assert whole_pass < set(estimators) and {"vae.sd", "vae.sd3", "vae.flux", "vae.flux2"} == {
+        estimator for [estimator] in estimators.values() if estimator != "vae.strips"
+    }
 
 
-def test_an_sd3_target_shares_its_strips_line_with_the_flux2_vaes_that_run_in_strips(
+def test_a_target_shares_its_line_with_the_models_whose_vae_runs_the_same_pass_whatever_their_base(
     tmp_path: Path, mock_invoker: Invoker
 ) -> None:
-    """On a CUDA or ROCm GPU the SD3 VAE runs in strips too, so its decode prices on the line every stock FLUX.2 VAE
-    does (`vae.strips`), and not on the whole pass's, which a FLUX.2 VAE of other layers borrows from SD3's entry."""
-    models = [
-        *_flux2_vae_layouts(tmp_path / "models"),
-        _model("sd3", BaseModelType.StableDiffusion3, format="diffusers"),
-    ]
+    """The strips' line serves every base, and the whole pass's untiled decode lines are one entry's (`vae.sd` and
+    `vae.flux`, `vae.flux2` borrow SD3's values), so a decode shares its line with every model of any base whose VAE
+    runs the same pass in the same dtype, and with none that runs the other."""
+    other, other_whole = _strips_base_vae_layouts(tmp_path / "models")
+    models = [*_flux2_vae_layouts(tmp_path / "models"), *other]
+    whole_pass = WHOLE_PASS | other_whole
     mock_invoker.services.configuration.precision = "bfloat16"
     service = _flux2_vae_service(tmp_path, mock_invoker, models)
     try:
-        shared = {model.key for model in service.get_plan("sd3").shared_with}
+        shared = {
+            key: {model.key for model in service.get_plan(key).shared_with}
+            for key in ("sd3-pipe-stock", "sd3-pipe-gelu", "sdxl-vae-tiny", "sdxl-vae-kl")
+        }
     finally:
         service.stop(mock_invoker)
 
-    assert "vae-stock-whatever-class" in shared
-    assert "vae-gelu" not in shared
+    # bf16 decodes: SD3 with the `precision` setting, FLUX.1, FLUX.2 and Z-Image.
+    assert {"flux-vae-stock", "vae-stock-whatever-class", "zimage-pipe-stock", "sd3-vae-file"} <= shared[
+        "sd3-pipe-stock"
+    ]
+    assert not shared["sd3-pipe-stock"] & whole_pass
+    assert {"flux-vae-gelu", "vae-gelu", "pipe-gelu", "sd3-vae-gelu", "zimage-pipe-tiny"} <= shared["sd3-pipe-gelu"]
+    assert shared["sd3-pipe-gelu"] <= whole_pass
+    # SD1, SD2 and SDXL decode in fp16 or fp32: they share with each other, never with the bf16 decodes of the others.
+    assert {"sd1-vae-asymmetric", "sdxl-pipe-tiny", "sdxl-vae-gelu"} <= shared["sdxl-vae-tiny"]
+    assert shared["sdxl-vae-tiny"] <= whole_pass and not shared["sdxl-vae-tiny"] & shared["sd3-pipe-gelu"]
+    assert {"sdxl-vae-file", "sdxl-pipe-stock", "sdxl-checkpoint"} <= shared["sdxl-vae-kl"]
+    assert not shared["sdxl-vae-kl"] & whole_pass
 
 
 @pytest.mark.parametrize(
@@ -1285,6 +1444,94 @@ def test_the_planned_estimator_is_the_one_the_node_prices_the_vae_built_from_the
 
     assert planned == [priced.estimator]
     assert priced.estimator == ("vae.strips" if not layers else "vae.flux2")
+
+
+@pytest.mark.parametrize(
+    "base, built, layers, estimator",
+    [
+        (BaseModelType.StableDiffusionXL, "AutoencoderKL", {}, "vae.strips"),
+        (BaseModelType.StableDiffusionXL, "AutoencoderKL", {"act_fn": "gelu"}, "vae.sd"),
+        (BaseModelType.StableDiffusionXL, "AutoencoderTiny", {}, "vae.sd"),
+        (BaseModelType.StableDiffusion3, "AutoencoderKL", {}, "vae.strips"),
+        (BaseModelType.StableDiffusion3, "AutoencoderKL", {"act_fn": "gelu"}, "vae.sd3"),
+        (BaseModelType.Flux, "AutoencoderKL", {}, "vae.strips"),
+        (BaseModelType.Flux, "AutoencoderKL", {"act_fn": "gelu"}, "vae.flux"),
+    ],
+    ids=["sdxl-stock", "sdxl-gelu", "sdxl-tiny", "sd3-stock", "sd3-gelu", "flux-stock", "flux-gelu"],
+)
+def test_the_planned_estimator_is_the_one_the_node_prices_the_vae_built_from_a_folder_of_any_base_with(
+    tmp_path: Path,
+    mock_invoker: Invoker,
+    monkeypatch: pytest.MonkeyPatch,
+    base: BaseModelType,
+    built: str,
+    layers: dict[str, object],
+    estimator: str,
+) -> None:
+    """Independent of the service's own rule: the VAE a loader builds from the folder's `config.json` is built by
+    diffusers (`from_config` of the class it names; FLUX.1's loader forces AutoencoderKL), and the decode estimate its
+    node asks for names the estimator the plan says its cases measure."""
+    config = {"_class_name": built, **layers}
+    _write_json(tmp_path / "models", "vae/config.json", config)
+    loaded = built if base != BaseModelType.Flux else "AutoencoderKL"
+    vae = {"AutoencoderKL": AutoencoderKL, "AutoencoderTiny": AutoencoderTiny}[loaded].from_config(layers)
+    models = [_model("vae", base, ModelType.VAE, format=ModelFormat.Diffusers)]
+    service = _flux2_vae_service(tmp_path, mock_invoker, models)
+    try:
+        planned = service.get_plan("vae").estimators
+    finally:
+        service.stop(mock_invoker)
+    estimate = _decode_node_estimate(base)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
+    defaults = {"tile_size": None, "fp32": False, "device": torch.device("cuda")}
+    kwargs = {name: defaults[name] for name in inspect.signature(estimate).parameters if name in defaults}
+
+    with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
+        priced = estimate("decode", torch.zeros(1, vae.config.latent_channels, 8, 8), vae, **kwargs)
+
+    assert planned == [priced.estimator] == [estimator]
+
+
+def test_an_sd_vae_is_calibrated_only_through_a_model_whose_decode_runs_the_same_pass() -> None:
+    """A case cannot pick a VAE for an SD model: the model's own or default VAE decodes. A VAE target takes a main model
+    that prices on its estimator, and where none does, says so instead of measuring another line."""
+    tiny = _model("tiny", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    stock = _model("stock", BaseModelType.StableDiffusionXL, ModelType.VAE)
+    own_tiny = _model("b-own-tiny", BaseModelType.StableDiffusionXL, format="diffusers")
+    own_stock = _model("a-own-stock", BaseModelType.StableDiffusionXL, format="diffusers")
+    whole = frozenset({"tiny", "b-own-tiny"})
+
+    # The stock pipeline sorts first and decodes in strips, which is not the line of a whole-pass VAE.
+    plan = _plan(tiny, [own_stock, own_tiny], whole_pass=whole)
+    assert plan.supported and plan.estimators == ["vae.sd"] and plan.calibrated_through == "b-own-tiny"
+    assert {case.estimator for case in plan.cases} == {"vae.sd"}
+    plan = _plan(stock, [own_tiny, own_stock], whole_pass=whole)
+    assert plan.supported and plan.estimators == ["vae.strips"] and plan.calibrated_through == "a-own-stock"
+    assert {case.estimator for case in plan.cases} == {"vae.strips"}
+
+    # Only a stock model installed for a whole-pass VAE, and the other way round.
+    for target, main, estimator in ((tiny, own_stock, "vae.sd"), (stock, own_tiny, "vae.strips")):
+        plan = _plan(target, [main], whole_pass=whole)
+        assert not plan.supported and plan.cases == [] and plan.estimators == [estimator]
+        assert "cannot pick a VAE" in (plan.reason or "")
+    # A model whose default VAE is the target decodes with it, whatever its own is.
+    defaulted = _model(
+        "defaulted",
+        BaseModelType.StableDiffusionXL,
+        format="diffusers",
+        default_settings=SimpleNamespace(vae="tiny", components=None),
+    )
+    plan = _plan(tiny, [own_stock, defaulted], whole_pass=whole)
+    assert plan.supported and plan.calibrated_through == "defaulted"
+    # Without a GPU both sides are the whole pass's estimator: the plan says there is no GPU, not that no model matches.
+    plan = _plan(stock, [own_tiny], unavailable="This machine has no GPU to calibrate.", whole_pass=whole)
+    assert not plan.supported and "no GPU" in (plan.reason or "")
+    # A base with a `vae` slot picks the VAE per case: any main model will do.
+    flux_vae = _model("flux-vae", BaseModelType.Flux, ModelType.VAE)
+    plan = _plan(flux_vae, [_model("flux", BaseModelType.Flux), *FLUX1_ENCODERS], whole_pass=frozenset({"flux-vae"}))
+    assert plan.supported and plan.estimators == ["vae.flux"]
 
 
 def test_the_vae_that_decodes_a_model_is_the_one_every_reader_of_the_plan_names() -> None:

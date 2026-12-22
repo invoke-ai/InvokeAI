@@ -50,7 +50,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import VaeDtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
-from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_STRIPS_SPEC
+from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_SD_SPEC, VAE_STRIPS_SPEC
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.fingerprint import DeviceClass, Environment
 from invokeai.backend.working_memory.platform import platform_for
@@ -2725,6 +2725,75 @@ def test_a_flux2_vae_of_other_layers_counts_the_whole_pass_windows_as_its_own_li
         "pipe-gelu": ("vae.flux2", "in_use", ["decode_bf16"]),
         "pipe-stock": ("vae.flux2", "unusable", ["decode_bf16"]),
         "gguf": ("vae.flux2", "in_use", ["decode_bf16"]),
+    }
+
+
+def test_an_sd_model_whose_vae_runs_the_whole_pass_counts_the_whole_pass_windows_as_its_own_line(
+    tmp_path: Path, started, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tiny autoencoder, or layers the strips do not run, decode the whole pass whatever the base: windows on vae.sd
+    are the line the decode prices with, where a stock VAE dismisses them as an estimator it no longer reads, and a
+    model decodes with its default VAE before its own."""
+    models_dir = tmp_path / "models"
+    vaes = {"tiny": "AutoencoderTiny", "stock": "AutoencoderKL"}
+    for name, vae_class in vaes.items():
+        for folder in (models_dir / f"pipe-{name}" / "vae", models_dir / f"vae-{name}"):
+            folder.mkdir(parents=True)
+            (folder / "config.json").write_text(json.dumps({"_class_name": vae_class}))
+        (models_dir / f"pipe-{name}" / "model_index.json").write_text(json.dumps({"vae": ["diffusers", vae_class]}))
+        for key, type_ in ((f"pipe-{name}", ModelType.Main), (f"vae-{name}", ModelType.VAE)):
+            monkeypatch.setitem(
+                MODELS,
+                key,
+                SimpleNamespace(
+                    key=key,
+                    name=key.upper(),
+                    hash=None,
+                    base=BaseModelType.StableDiffusionXL,
+                    type=type_,
+                    format=ModelFormat.Diffusers,
+                    path=key,
+                ),  # fmt: skip
+            )
+    # A stock pipeline whose default VAE is the tiny one decodes whole.
+    monkeypatch.setitem(
+        MODELS,
+        "stock-with-tiny-default",
+        SimpleNamespace(
+            key="stock-with-tiny-default",
+            name="STOCK-WITH-TINY-DEFAULT",
+            hash=None,
+            base=BaseModelType.StableDiffusionXL,
+            type=ModelType.Main,
+            format=ModelFormat.Diffusers,
+            path="pipe-stock",
+            default_settings=SimpleNamespace(vae="vae-tiny"),
+        ),
+    )
+    monkeypatch.setattr(mock_invoker.services.configuration, "models_dir", models_dir)
+    mock_invoker.services.model_manager.store.all_models.return_value = list(MODELS.values())
+    service = started(tmp_path)
+    states = {}
+    for key in ("pipe-tiny", "pipe-stock", "vae-tiny", "vae-stock", "stock-with-tiny-default"):
+        run_id = _create(service, key)
+        service.record_windows(
+            run_id,
+            [
+                _window(run_id, side, 2900 * side**2 + 300 * MIB, estimator=VAE_SD_SPEC.id, version=VAE_SD_SPEC.version)
+                for side in (512, 768, 1024)
+            ],
+        )
+        summary = service.get_model_summary(key)
+        [line] = summary.lines
+        states[key] = (line.estimator, line.state, summary.decode_lines)
+
+    both = ["decode_fp16", "decode_fp32"]
+    assert states == {
+        "pipe-tiny": ("vae.sd", "in_use", both),
+        "pipe-stock": ("vae.sd", "unusable", both),
+        "vae-tiny": ("vae.sd", "in_use", both),
+        "vae-stock": ("vae.sd", "unusable", both),
+        "stock-with-tiny-default": ("vae.sd", "in_use", both),
     }
 
 
