@@ -504,6 +504,9 @@ const RegionKeyframe = ({
   const updateFromSource = useUpdateKeyframeFromSource();
   const update = useCallback(() => void updateFromSource(regionId, keyframe), [keyframe, regionId, updateFromSource]);
   const changed = keyframe.sourceChanged;
+  const label = t(changed ? 'widgets.timeline.region.keyframeChangedLabel' : 'widgets.timeline.region.keyframeLabel', {
+    time: formatTimecode(keyframe.at, fps),
+  });
   // The thumbnail hangs inside the region from its tick: right of a start keyframe, left of an end one.
   const style = useMemo(
     () => ({ left: left - (compact ? 5 : atEnd ? KEYFRAME_THUMB.width : 0) }),
@@ -583,7 +586,7 @@ const RegionKeyframe = ({
             ref={triggerRef}
             aria-expanded={pinned}
             aria-haspopup="dialog"
-            aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
+            aria-label={label}
             bottom="2"
             data-keyframe-id={keyframe.id}
             data-source-changed={changed || undefined}
@@ -609,11 +612,12 @@ const RegionKeyframe = ({
                 w={`${KEYFRAME_THUMB.width}px`}
               />
             )}
-            {changed && !compact ? (
+            {/* Not by colour alone: the diamond carries the warning too. */}
+            {changed ? (
               <Icon
                 as={TriangleAlertIcon}
                 bg="orange.solid"
-                boxSize="3.5"
+                boxSize={compact ? '3' : '3.5'}
                 color="orange.contrast"
                 p="0.5"
                 position="absolute"
@@ -641,12 +645,7 @@ const RegionKeyframe = ({
       >
         <Portal>
           <Popover.Positioner>
-            <PopoverContent
-              aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
-              p="2"
-              showArrow={false}
-              w="auto"
-            >
+            <PopoverContent aria-label={label} p="2" showArrow={false} w="auto">
               {preview}
             </PopoverContent>
           </Popover.Positioner>
@@ -675,10 +674,7 @@ const RegionMenu = ({
   const generate = useRegionGenerate(region.id);
   const run = useCallback(() => void generate.run(), [generate]);
   const removingEdit = useRegionRemovingEdit();
-  const remove = useCallback(
-    () => removingEdit(region.id, (doc) => removeRegion(doc, region.id)),
-    [region.id, removingEdit]
-  );
+  const remove = useCallback(() => removingEdit((doc) => removeRegion(doc, region.id)), [region.id, removingEdit]);
   const convert = useConvertRegion(region);
   const edit = useTimelineEdit();
   const toggleName = useCallback(
@@ -773,10 +769,7 @@ const useConvertRegion = (region: Region) => {
           store.rememberMedia(missing[index]!, Math.round(item.durationSeconds * TICKS_PER_SECOND));
         }
         const first = accepted[0];
-        if (
-          !first ||
-          removingEdit(region.id, (doc) => convertRegionToClips(doc, region.id, store.getSnapshot().mediaTicks))
-        ) {
+        if (!first || removingEdit((doc) => convertRegionToClips(doc, region.id, store.getSnapshot().mediaTicks))) {
           return;
         }
         const clip = store

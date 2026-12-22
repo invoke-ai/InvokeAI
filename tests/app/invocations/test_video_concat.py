@@ -98,6 +98,13 @@ class TestCrossfadeTransitionLength:
         # 20 input - 5 frames consumed from each side (10 total) + 5 blended emitted = 15.
         assert len(out) == 15
 
+    def test_extension_join_is_source_plus_new_less_the_blend(self) -> None:
+        # The timeline's extensions: a source tail of a frames, b new frames, a 2-frame crossfade; the frontend places
+        # the take a - 1 frames in and plays b - 1 new frames after it, so the join must be a + b - 2 frames.
+        a, b = 4, 81
+        out = list(_invocation("crossfade", 2)._iter_joined_frames([_clip(200, a), _clip(100, b)]))
+        assert len(out) == a + b - 2
+
 
 class TestCutNoTransitionFrames:
     """transition='cut' or tf=0 returns the raw concatenation."""

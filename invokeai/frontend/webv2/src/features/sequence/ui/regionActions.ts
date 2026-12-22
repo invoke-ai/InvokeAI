@@ -220,7 +220,12 @@ export const useExtendClip = () => {
           return;
         }
         // As long as the run's new frames: the panel's frames less those the join spends on the source.
-        const grid = extensionOf({ ...values, model: values.model }, clip, media).grid;
+        const extension = extensionOf({ ...values, model: values.model }, clip, media);
+        if ('problem' in extension) {
+          toaster.create({ title: t(`widgets.timeline.region.${extension.problem}`), type: 'warning' });
+          return;
+        }
+        const { grid } = extension;
         const length = modelSpanTicks(
           (values.numFrames / modelGrid({ ...values, model: values.model }).fps) * TICKS_PER_SECOND,
           roomAt(doc, clip.trackId, clipEnd(clip)),
@@ -489,7 +494,7 @@ export const useRegenerateSpan = () => {
             ? regenerateSpan(latest, span.itemId, span.start, planned.end, { after, before })
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
-        if (!(region ? removingEdit(region.id, cut) : edit(cut))) {
+        if (!(region ? removingEdit(cut) : edit(cut))) {
           const region = store
             .getSnapshot()
             .document.regions.find((candidate) => candidate.trackId === clip.trackId && candidate.start === span.start);

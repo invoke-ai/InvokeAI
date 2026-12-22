@@ -190,10 +190,10 @@ const TransitionMenu = ({
     ({ value }: { value: string }) => {
       const type = BLENDING_TYPES.find((candidate) => candidate === value);
       if (type) {
-        removingEdit(transition.regionId ?? '', (doc) => setTransitionType(doc, transition.id, type));
+        removingEdit((doc) => setTransitionType(doc, transition.id, type));
       }
     },
-    [removingEdit, transition.id, transition.regionId]
+    [removingEdit, transition.id]
   );
 
   return (

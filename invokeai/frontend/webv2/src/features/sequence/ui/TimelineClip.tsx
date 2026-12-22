@@ -54,6 +54,7 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useExtendClip, useGenerateAfterClip, useGenerateTransition } from './regionActions';
+import { useRegionRemovingEdit } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -655,7 +656,9 @@ const ClipMenu = ({
     () => edit((doc) => splitClip(doc, clip.id, store.getSnapshot().playhead)),
     [clip.id, edit, store]
   );
-  const remove = useCallback(() => edit((doc) => removeClip(doc, clip.id)), [clip.id, edit]);
+  // Its bridges go with it; their runs still queued stop quietly.
+  const removingEdit = useRegionRemovingEdit();
+  const remove = useCallback(() => removingEdit((doc) => removeClip(doc, clip.id)), [clip.id, removingEdit]);
   const hasRoomAfter = useTimeline((state) => roomAt(state.document, clip.trackId, clipEnd(clip)) > 0);
   const lockedTrack = useTimeline((state) => {
     const track = state.document.tracks.find((candidate) => candidate.id === clip.trackId);

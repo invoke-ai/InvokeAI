@@ -695,6 +695,16 @@ describe('a stale extension', () => {
     expect(regionOf(trimmed)).toMatchObject({ segments: [{ outOfDate: true }], start: SECOND });
   });
 
+  it('is up to date again once its clip is trimmed back to where the take continued from', () => {
+    const trimmed = expectDocument(trimClip(accepted(1.5 * SECOND), 'c', 'out', SECOND));
+    const back = expectDocument(trimClip(trimmed, 'c', 'out', 1.5 * SECOND));
+    expect(regionOf(back).segments[0]!.outOfDate).toBe(false);
+    // An edit that leaves the clip's out alone keeps the mark of a take made before a trim.
+    const early = accepted(2 * SECOND);
+    const renamed = expectDocument(setRegionHideName(early, regionOf(early).id, true));
+    expect(regionOf(renamed).segments[0]!.outOfDate).toBe(true);
+  });
+
   it('is out of date when accepted, if made before its clip was trimmed', () => {
     expect(regionOf(accepted(2 * SECOND)).segments[0]!.outOfDate).toBe(true);
   });
@@ -844,6 +854,18 @@ describe('generated transitions and their region, after later edits', () => {
     expect(soundOf(doc)).toMatchObject({ start: 2 * SECOND });
     const blended = expectDocument(setTransitionType(doc, doc.transitions[0]!.id, 'wipe'));
     expect(soundOf(blended)).toBeUndefined();
+  });
+
+  it('removes the bridge and its take’s sound when either clip is deleted, keeping other sound', () => {
+    const bridged = generated();
+    const doc = withTake(bridged, regionOf(bridged).id, SECOND);
+    for (const clipId of ['v', 'w']) {
+      const removed = expectDocument(removeClip(doc, clipId));
+      expect(removed).toMatchObject({ regions: [], transitions: [] });
+      expect(soundOf(removed)).toBeUndefined();
+      // Only the deleted clip's own linked sound goes besides.
+      expect(removed.clips.map((clip) => clip.id).sort()).toEqual(clipId === 'v' ? ['b', 'w'] : ['a', 'v']);
+    }
   });
 
   it('moves a take’s sound with its region when a ripple or its clip moves the region', () => {

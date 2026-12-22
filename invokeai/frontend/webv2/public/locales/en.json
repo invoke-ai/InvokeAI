@@ -7381,6 +7381,7 @@
         "showName": "Show name",
         "removeKeyframe": "Remove",
         "keyframeLabel": "Keyframe at {{time}}",
+        "keyframeChangedLabel": "Keyframe at {{time}}, source changed",
         "convert": "Convert to clip",
         "convertNeedsTakes": "Accept a take for every part first",
         "convertTakeMissing": "A take could not be read from the gallery, so the region was not converted.",
@@ -7403,7 +7404,7 @@
         "discardAll": "Discard all",
         "stop": "Stop",
         "sourceChanged": "Source changed",
-        "sourceChangedHint": "Its clip no longer shows this frame where it did.",
+        "sourceChangedHint": "Its clip was trimmed, so it no longer shows this frame where it did.",
         "sourceDeleted": "Its source clip was deleted.",
         "sourceGone": "Its clip no longer shows this frame.",
         "updateFromSource": "Update from source",
@@ -7412,7 +7413,9 @@
         "regenerate": "Regenerate",
         "detach": "Detach from clip",
         "needsSource": "Attach this region to a clip to extend it",
-        "sourceMissing": "The clip's video could not be read from the gallery"
+        "sourceMissing": "The clip's video could not be read from the gallery",
+        "sourceUnknownFps": "The clip's video has no known frame rate, so its last frame cannot be found to continue it",
+        "sourceTooShort": "The clip's video has too few frames for the Video panel's model to continue it"
       }
     }
   },
