@@ -15,10 +15,12 @@ import {
   addTrack,
   addTransition,
   createFreeRegion,
+  extendClip,
   generateTransition,
   moveClip,
   placeVideo,
   removeClip,
+  removeRegion,
   setKeyframe,
   setRegionPrompt,
   trimClip,
@@ -41,6 +43,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commands, userEvent } from 'vitest/browser';
 
 import { stubGenerationPort } from './generation.testing';
+import { useRegionRemovingEdit } from './regionGeneration';
 import {
   type RunProgress,
   type SequenceGenerationPort,
@@ -75,7 +78,11 @@ const FOX = {
 };
 
 /** What the gallery says of the dropped video's sound; unset, as for a video saved before it was recorded. */
-const sound = vi.hoisted(() => ({ fpsUnknown: false, hasAudio: undefined as boolean | undefined, unreachable: false }));
+const sound = vi.hoisted(() => ({
+  fps: 24 as number | undefined,
+  hasAudio: undefined as boolean | undefined,
+  unreachable: false,
+}));
 const uploads = vi.hoisted(() => ({ count: 0 }));
 /** Held open, frame grabs wait on it, so a test can edit the timeline while they run. */
 const frameGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
@@ -93,7 +100,7 @@ vi.mock('@features/gallery', async (importOriginal) => ({
       (sound.unreachable ? Promise.reject(new Error('offline')) : Promise.resolve()).then(() => ({
         ...FOX,
         ...(sound.hasAudio === undefined ? {} : { hasAudio: sound.hasAudio }),
-        ...(sound.fpsUnknown ? { fps: undefined } : {}),
+        fps: sound.fps,
         name: ref.name,
       })),
   },
@@ -299,7 +306,7 @@ const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc(
 beforeEach(() => {
   sound.hasAudio = undefined;
   sound.unreachable = false;
-  sound.fpsUnknown = false;
+  sound.fps = 24;
   frameGate.wait = Promise.resolve();
   imageGate.wait = Promise.resolve();
   peaks.fetch = peaks.loud;
@@ -1984,10 +1991,14 @@ describe('linked keyframes', () => {
     await userEvent.keyboard('{Enter}');
     await reachByTab('Update from source');
     await userEvent.keyboard('{Enter}');
+    // Its button goes once the keyframe is up to date: focus stays in the open preview, on Remove.
+    expect(focused()).toBe('Remove');
     await vi.waitFor(() =>
       expect(doc().regions[0]!.keyframes[0]).toMatchObject({ link: { sourceAt: 3 * SECOND }, sourceChanged: false })
     );
     await vi.waitFor(() => expect(keyframe().getAttribute('aria-label')).toBe('Keyframe at 00:00.00'));
+    expect(focused()).toBe('Remove');
+    expect(document.activeElement!.closest('[role="dialog"]')).not.toBeNull();
     await userEvent.keyboard('{Escape}');
 
     await act(() => store.edit((current) => removeClip(current, fox.id)));
@@ -1995,6 +2006,8 @@ describe('linked keyframes', () => {
     await userEvent.keyboard(' ');
     await reachByTab('Unlink');
     await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(focused()).toBe('Remove'));
+    expect(document.activeElement!.closest('[role="dialog"]')).not.toBeNull();
     await vi.waitFor(() => expect(doc().regions[0]!.keyframes[0]).toMatchObject({ link: null, sourceChanged: false }));
   });
 
@@ -2114,23 +2127,42 @@ describe('extending a clip', () => {
       title: "The clip's video has no known frame rate, so its last frame cannot be found to continue it",
     });
 
-    sound.fpsUnknown = true;
+    sound.fps = undefined;
     await rightClick(videoClip());
     await userEvent.click(await anyMenuItem('Continue this clip'));
     await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(refused));
     expect(doc().regions).toEqual([]);
 
     // Made while the rate was known, then Generate once the gallery no longer says it.
-    sound.fpsUnknown = false;
+    sound.fps = 24;
     await rightClick(videoClip());
     await userEvent.click(await anyMenuItem('Continue this clip'));
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
     toast.mockClear();
-    sound.fpsUnknown = true;
+    sound.fps = undefined;
     await userEvent.click(await anyButton('Generate a video take'));
     await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(refused));
     expect(submit).not.toHaveBeenCalled();
     toast.mockRestore();
+  });
+
+  it('leaves the media’s frame count to the run: Generate stays available where the sequence’s rate finds too few', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) });
+    withFox();
+    const fox = clipsOf('video')[0]!;
+    // One frame at the sequence's 24 fps, too few for the join's two; the media's 30 fps shows two.
+    sound.fps = 30;
+    store.edit((current) => trimClip(current, fox.id, 'out', SECOND / 24));
+    store.edit((current) => extendClip(current, fox.id, SECOND));
+    store.select(doc().regions[0]!.id);
+    await render();
+
+    const generate = await anyButton('Generate a video take');
+    expect(generate.disabled).toBe(false);
+    await userEvent.click(generate);
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]![0][0].values.sourceVideo).toMatchObject({ endFrame: 1, startFrame: 0 });
   });
 
   it('says why a model without extension cannot extend', async () => {
@@ -2323,6 +2355,34 @@ describe('range spans in regions', () => {
 
     await run('timeline.undo');
     expect(doc()).toEqual(before);
+  });
+
+  it('stops the runs queued for a removed region by the time it is removed, for actions that ran past their render', async () => {
+    const regionId = withRegionAt5();
+    const segmentId = doc().regions[0]!.segments[0]!.id;
+    // Kept from the first render, as an action that awaited frames or the gallery still holds it.
+    let removingEdit: ReturnType<typeof useRegionRemovingEdit> | null = null;
+    const Capture = () => {
+      const current = useRegionRemovingEdit();
+      removingEdit ??= current;
+      return null;
+    };
+    const tree = () => (
+      <Harness>
+        <TimelineStoreProvider value={store}>
+          <Capture />
+        </TimelineStoreProvider>
+      </Harness>
+    );
+    await act(() => root?.render(tree()));
+    // Queued meanwhile.
+    const cancel = vi.fn();
+    generation = stubGenerationPort({ cancel, pending: [{ queueItemId: 'late', segmentId }] });
+    await act(() => root?.render(tree()));
+
+    await act(() => void removingEdit!((current) => removeRegion(current, regionId)));
+    expect(doc().regions).toEqual([]);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(['late'], true);
   });
 
   it('says why a part without an accepted take cannot be regenerated', async () => {

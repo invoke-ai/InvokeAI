@@ -868,6 +868,24 @@ describe('generated transitions and their region, after later edits', () => {
     }
   });
 
+  it('leaves the bridge take’s sound on a locked track as an ordinary clip, rather than refuse', () => {
+    const bridged = generated();
+    const taken = withTake(bridged, regionOf(bridged).id, SECOND);
+    // The take's sound alone on a locked A2.
+    const a2 = { id: 'a2', kind: 'audio' as const, locked: true, name: 'A2', off: false, solo: false };
+    const doc = {
+      ...taken,
+      clips: taken.clips.map((clip) => (clip.id === soundOf(taken)!.id ? { ...clip, trackId: a2.id } : clip)),
+      tracks: [...taken.tracks, a2],
+    };
+    const removed = expectDocument(removeClip(doc, 'w'));
+    expect(removed.regions).toEqual([]);
+    expect(soundOf(removed)).toEqual(soundOf(doc));
+    const blended = expectDocument(setTransitionType(doc, doc.transitions[0]!.id, 'wipe'));
+    expect(blended.regions).toEqual([]);
+    expect(soundOf(blended)).toEqual(soundOf(doc));
+  });
+
   it('moves a take’s sound with its region when a ripple or its clip moves the region', () => {
     const doc = generated();
     const later = createFreeRegion('v1', 6 * SECOND, SECOND);

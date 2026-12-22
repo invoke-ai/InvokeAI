@@ -1335,11 +1335,18 @@ export const removeRegion = (doc: SequenceDocument, regionId: string): EditResul
 const isTakeSound = (clip: Clip, videoName: string | null | undefined, start: number) =>
   clip.source.stream === 'audio' && clip.linkId === null && clip.source.videoName === videoName && clip.start === start;
 
-/** The ids of the sound clips a bridge's accepted takes added. */
-const bridgeSounds = (doc: SequenceDocument, bridge: Region): string[] =>
-  acceptedSegments(bridge).flatMap(
-    (segment) => doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start))?.id ?? []
+/**
+ * The ids of the sound clips a bridge's accepted takes added, to go with it. Sound on a locked track stays, an ordinary
+ * clip now, rather than refuse the edit, as a ripple leaves it in `commit`.
+ */
+const bridgeSounds = (doc: SequenceDocument, bridge: Region): string[] => {
+  const locked = new Set(doc.tracks.filter((track) => track.locked).map((track) => track.id));
+  return acceptedSegments(bridge).flatMap(
+    (segment) =>
+      doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start) && !locked.has(clip.trackId))?.id ??
+      []
   );
+};
 
 const segmentStart = (region: Region, segmentId: string): number => {
   const index = region.segments.findIndex((segment) => segment.id === segmentId);

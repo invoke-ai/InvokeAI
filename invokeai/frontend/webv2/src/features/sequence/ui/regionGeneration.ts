@@ -167,7 +167,8 @@ export const extensionOf = (
 
 /**
  * The sequence's size and rate standing in for a clip's media until the gallery is read: only for the Generate blocker,
- * whose answer can then differ from the real run's, which validates again with the gallery's media.
+ * which therefore never blocks on the media's frame rate or frame count. The run reads the gallery's media and refuses
+ * (sourceUnknownFps, sourceTooShort) and validates again with it.
  */
 export const stubMedia = (doc: SequenceDocument, clip: Clip): GalleryVideo => ({
   durationSeconds: clip.source.out / TICKS_PER_SECOND,
@@ -229,8 +230,9 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
   }
   const size = doc.format ?? { height: 0, width: 0 };
   const extension = clip && doc.format && extensionOf(values, clip, stubMedia(doc, clip));
+  // The stub's rate and frame count are the sequence's, not the media's: what the media can give is the run's to say.
   if (extension && 'problem' in extension) {
-    return extension.problem;
+    return null;
   }
   const reasons = segmentValues(
     values,
@@ -259,9 +261,11 @@ export const useRegionRemovingEdit = () => {
       const segmentIds = new Set(
         before.filter((region) => !kept.has(region.id)).flatMap((region) => region.segments.map(({ id }) => id))
       );
-      const runs = port.pending.filter((item) => segmentIds.has(item.segmentId)).map((item) => item.queueItemId);
+      // Callers may run this after awaits, from a menu gone meanwhile: the runs queued since count too.
+      const { cancel, pending } = port.latest();
+      const runs = pending.filter((item) => segmentIds.has(item.segmentId)).map((item) => item.queueItemId);
       if (runs.length > 0) {
-        port.cancel(runs, true);
+        cancel(runs, true);
       }
       return error;
     },
@@ -337,11 +341,7 @@ export const useRegionGenerate = (regionId: string) => {
   const doc = useTimeline((state) => state.document, Object.is);
   const reason = region ? blocker(port, doc, region) : 'needsModel';
   const unavailableReason =
-    reason === 'needsModel' ||
-    reason === 'modeUnsupported' ||
-    reason === 'needsSource' ||
-    reason === 'sourceUnknownFps' ||
-    reason === 'sourceTooShort'
+    reason === 'needsModel' || reason === 'modeUnsupported' || reason === 'needsSource'
       ? t(`widgets.timeline.region.${reason}`, { mode: region ? regionMode(region) : '' })
       : (reason ?? undefined);
   const segments = region?.segments.length ?? 1;

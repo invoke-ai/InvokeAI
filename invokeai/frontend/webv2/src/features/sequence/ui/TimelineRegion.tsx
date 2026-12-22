@@ -460,6 +460,10 @@ const SegmentBadge = ({
   ) : null;
 };
 
+/** Focus to the preview's Remove before a fix that takes its own button away, so focus stays in the open preview. */
+const focusRemove = (event: MouseEvent<HTMLElement>) =>
+  event.currentTarget.closest('[data-keyframe-preview]')?.querySelector<HTMLElement>('[data-keyframe-remove]')?.focus();
+
 const RegionKeyframe = ({
   atEnd,
   compact,
@@ -488,7 +492,10 @@ const RegionKeyframe = ({
     edit((doc) => removeKeyframe(doc, regionId, keyframe.id));
   }, [edit, keyframe.id, onRemoved, regionId]);
   const unlink = useCallback(
-    () => edit((doc) => unlinkKeyframe(doc, regionId, keyframe.id)),
+    (event: MouseEvent<HTMLElement>) => {
+      focusRemove(event);
+      edit((doc) => unlinkKeyframe(doc, regionId, keyframe.id));
+    },
     [edit, keyframe.id, regionId]
   );
   const canUpdate = useTimeline((state) => {
@@ -502,7 +509,13 @@ const RegionKeyframe = ({
     );
   });
   const updateFromSource = useUpdateKeyframeFromSource();
-  const update = useCallback(() => void updateFromSource(regionId, keyframe), [keyframe, regionId, updateFromSource]);
+  const update = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      focusRemove(event);
+      void updateFromSource(regionId, keyframe);
+    },
+    [keyframe, regionId, updateFromSource]
+  );
   const changed = keyframe.sourceChanged;
   const label = t(changed ? 'widgets.timeline.region.keyframeChangedLabel' : 'widgets.timeline.region.keyframeLabel', {
     time: formatTimecode(keyframe.at, fps),
@@ -514,7 +527,8 @@ const RegionKeyframe = ({
   );
   const stop = useCallback((event: PointerEvent) => event.stopPropagation(), []);
   // Hover or focus shows the preview while it lasts. Enter, Space or a click pins it in a popover, which takes focus to
-  // Remove (hover alone never reaches it) and closes on Escape or a click outside, focus back on the keyframe.
+  // its first action (a changed keyframe's fix, else Remove; hover alone never reaches them) and closes on Escape or a
+  // click outside, focus back on the keyframe.
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -532,7 +546,7 @@ const RegionKeyframe = ({
   // A click on the keyframe while pinned keeps it open rather than closing and reopening it.
   const persistent = useMemo(() => [finalFocus], [finalFocus]);
   const preview = (
-    <Stack gap="2">
+    <Stack data-keyframe-preview="" gap="2">
       <Image alt="" fit="contain" h="135px" src={url} w="240px" />
       {changed ? (
         <Stack gap="1" maxW="240px">
@@ -564,7 +578,7 @@ const RegionKeyframe = ({
           )}
         </Stack>
       ) : null}
-      <Button size="xs" variant="outline" onClick={remove}>
+      <Button data-keyframe-remove="" size="xs" variant="outline" onClick={remove}>
         <XIcon />
         {t('widgets.timeline.region.removeKeyframe')}
       </Button>

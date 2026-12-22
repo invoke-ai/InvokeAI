@@ -4,7 +4,7 @@ import type { SequenceRenderPort } from '@features/sequence/core/render';
 import type { VideoWidgetValues } from '@features/video';
 import type { ReactNode } from 'react';
 
-import { createContext, use, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 const SequenceProjectContext = createContext<SequenceProjectPort | null>(null);
 
@@ -65,8 +65,10 @@ export interface SequenceGenerationPort {
   runProgress: RunProgressSource;
 }
 
-/** The port's region runs alone. */
-export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'runProgress'>;
+/** The port's region runs alone; `latest` gives them as last rendered, for callbacks that outlive their render. */
+export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'runProgress'> & {
+  latest: () => Pick<SequenceGenerationPort, 'cancel' | 'pending'>;
+};
 
 const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);
 const SequenceRunsContext = createContext<SequenceRuns | null>(null);
@@ -80,7 +82,13 @@ export const SequenceGenerationProvider = ({
   value: SequenceGenerationPort;
 }) => {
   const { cancel, pending, runProgress } = value;
-  const runs = useMemo(() => ({ cancel, pending, runProgress }), [cancel, pending, runProgress]);
+  // Held here, which outlives the menus whose actions read it after awaits.
+  const current = useRef({ cancel, pending });
+  useLayoutEffect(() => {
+    current.current = { cancel, pending };
+  }, [cancel, pending]);
+  const latest = useCallback(() => current.current, []);
+  const runs = useMemo(() => ({ cancel, latest, pending, runProgress }), [cancel, latest, pending, runProgress]);
   return (
     <SequenceGenerationContext.Provider value={value}>
       <SequenceRunsContext.Provider value={runs}>{children}</SequenceRunsContext.Provider>
