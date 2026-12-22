@@ -19,7 +19,15 @@ from typing import Any
 import accelerate
 import torch
 
+from invokeai.backend.kandinsky_image_sr.sampling import LATENT_CHANNELS, LATENT_SIZE
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
+from invokeai.backend.quantization.int8_convrot import (
+    ConvrotLayout,
+    check_int8_layer_layout,
+    check_int8_rotation_width,
+    check_int8_scale_layout,
+    marker_layout,
+)
 
 GGUF_ARCHITECTURE = "kandinsky-imagesr"
 TRANSFORMER_CONFIG_KEY = f"{GGUF_ARCHITECTURE}.transformer_config"
@@ -75,7 +83,11 @@ def transformer_config(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError(f"model_dim {config['model_dim']} is not a whole number of {sum(axes_dims)}-wide heads")
     if config["in_visual_dim"] != config["out_visual_dim"]:
         raise ValueError("in_visual_dim and out_visual_dim differ; the prediction corrects the latent it was given")
+    if config["in_visual_dim"] != LATENT_CHANNELS:
+        raise ValueError(f"in_visual_dim {config['in_visual_dim']} is not the FLUX.1 VAE's {LATENT_CHANNELS} channels")
     latent = config["baked_latent_size"]
+    if latent != LATENT_SIZE:
+        raise ValueError(f"baked_latent_size {latent} is not the {LATENT_SIZE} of a tile's FLUX.1 latent")
     if latent % patch_h or latent % patch_w or max(latent // patch_h, latent // patch_w) > _ROPE_POSITIONS:
         raise ValueError(f"a {latent}x{latent} latent does not divide into at most {_ROPE_POSITIONS} patches per side")
     timesteps = config["baked_timesteps"]
@@ -110,6 +122,35 @@ def transformer_config_from_metadata(metadata: Mapping[str, Any]) -> dict[str, A
     if not isinstance(parsed, dict):
         raise ValueError(f"its {TRANSFORMER_CONFIG_KEY} entry is not a JSON object")
     return transformer_config(parsed)
+
+
+def check_marked_layer(
+    path: str, marker: Mapping[str, Any], weight: torch.Tensor, scale: torch.Tensor
+) -> ConvrotLayout:
+    """Refuse a marked layer the loader cannot decode, by the rules it decodes by: int8 codes, and for a 2-D weight a
+    scale and a rotation that fit it. A weight of another rank is not a Linear, so the loader dequantizes it instead of
+    installing a linear: only a per-tensor or per-channel scale, and no rotation or int4 packing, fit that.
+
+    Only shapes and dtypes are read, so identification can ask it of header tensors.
+
+    Raises:
+        ValueError: The layer cannot be decoded.
+    """
+    if weight.dtype is not torch.int8:
+        # A repack that stored the weight dense but left its marker would be multiplied by a scale it no longer needs.
+        raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
+    if weight.dim() == 2:
+        layout = check_int8_layer_layout(path, marker, weight, scale)
+        check_int8_rotation_width(path, layout, weight)
+        return layout
+    check_int8_scale_layout(path, weight, scale)
+    layout = marker_layout(marker)
+    if layout.convrot or layout.packed_int4:
+        raise ValueError(
+            f"'{path}' is marked {'convrot' if layout.convrot else 'packed int4'} but its weight is "
+            f"{tuple(weight.shape)}, not 2-D."
+        )
+    return layout
 
 
 def keeps_float32(state_dict_key: str) -> bool:

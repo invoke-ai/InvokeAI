@@ -14,6 +14,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.kandinsky_image_sr.checkpoint import TRANSFORMER_CONFIG_KEY
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
@@ -24,13 +25,17 @@ from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import ModelFormat, ModelType
 from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
+    INT8_MARKER,
     TINY_CONFIG,
     embedded_config,
     int8_state_dict,
+    mark_layer,
     quantizable_weights,
+    rewrite_pipeline_weights,
     tiny_state_dict,
     write_gguf,
     write_int8,
+    write_pipeline,
 )
 from tests.model_identification.stripped_model_on_disk import StrippedModelOnDisk
 
@@ -57,8 +62,8 @@ def _is_kandinsky(metadata: dict) -> bool:
     return metadata.get("expected_config_attrs", {}).get("type") == ModelType.KandinskyImageSR.value
 
 
-def identify(path: Path, mod: ModelOnDisk | None = None):
-    return ModelConfigFactory.from_model_on_disk(mod or ModelOnDisk(path), dict(OVERRIDES), allow_unknown=False)
+def identify(path: Path, mod: ModelOnDisk | None = None, *, allow_unknown: bool = False):
+    return ModelConfigFactory.from_model_on_disk(mod or ModelOnDisk(path), dict(OVERRIDES), allow_unknown=allow_unknown)
 
 
 @pytest.mark.parametrize(
@@ -209,6 +214,18 @@ def _pipeline_folder(root: Path, transformer_config: dict) -> Path:
     return root
 
 
+def _write_shards(transformer: Path, weights: dict[str, torch.Tensor]) -> dict[str, str]:
+    """Split `weights` over two shard files and write the index naming them; returns the index's `weight_map`."""
+    names = sorted(weights)
+    shards = {"part-1.safetensors": names[::2], "part-2.safetensors": names[1::2]}
+    for shard, keys in shards.items():
+        save_file({key: weights[key] for key in keys}, str(transformer / shard))
+    weight_map = {key: shard for shard, keys in shards.items() for key in keys}
+    index = transformer / "diffusion_pytorch_model.safetensors.index.json"
+    index.write_text(json.dumps({"metadata": {}, "weight_map": weight_map}))
+    return weight_map
+
+
 @pytest.mark.parametrize("sharded", [False, True])
 def test_a_folder_declaring_more_blocks_than_its_weights_hold_is_refused_before_anything_builds_them(
     tmp_path: Path, sharded: bool
@@ -218,13 +235,7 @@ def test_a_folder_declaring_more_blocks_than_its_weights_hold_is_refused_before_
     folder = _pipeline_folder(tmp_path, {**TINY_CONFIG, "num_visual_blocks": 1_000_000})
     weights = tiny_state_dict()
     if sharded:
-        names = sorted(weights)
-        shards = {"part-1.safetensors": names[::2], "part-2.safetensors": names[1::2]}
-        for shard, keys in shards.items():
-            save_file({key: weights[key] for key in keys}, str(folder / "transformer" / shard))
-        weight_map = {key: shard for shard, keys in shards.items() for key in keys}
-        index = folder / "transformer" / "diffusion_pytorch_model.safetensors.index.json"
-        index.write_text(json.dumps({"metadata": {}, "weight_map": weight_map}))
+        _write_shards(folder / "transformer", weights)
     else:
         save_file(weights, str(folder / "transformer" / "diffusion_pytorch_model.safetensors"))
     with pytest.raises(InvalidMatchError, match="declares 1000000 blocks, but the file holds 2"):
@@ -255,3 +266,158 @@ def test_a_torchao_quantized_transformer_is_refused_by_name(tmp_path: Path) -> N
     )
     with pytest.raises(InvalidMatchError, match="transformer folder, which cannot be installed: .*torchao"):
         KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(transformer), dict(OVERRIDES))
+
+
+def test_a_saved_pipeline_folder_is_identified(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    result = identify(folder)
+    assert [type(m) for m in result.all_matches] == [KandinskyImageSR_Diffusers_Config]
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda tensors: tensors.pop("time_embed_table"), "missing tensor.*time_embed_table"),
+        (
+            lambda tensors: tensors.pop("visual_transformer_blocks.1.visual_modulation_table"),
+            "missing tensor.*visual_modulation_table",
+        ),
+        (lambda tensors: tensors.update(stray=torch.zeros(1)), "1 unexpected.*stray"),
+        (lambda tensors: tensors.update(time_embed_table=torch.zeros(3, 32)), r"'time_embed_table' is \(3, 32\)"),
+    ],
+    ids=["time table", "block modulation table", "stray tensor", "table shape"],
+)
+def test_a_folder_whose_weights_are_not_its_configs_state_dict_is_refused(tmp_path: Path, edit, message: str) -> None:
+    """A table is a persistent buffer: `from_pretrained` leaves a missing one at zeros with a warning, so the folder's
+    tensors have to be exactly the ones the config builds."""
+    folder = write_pipeline(tmp_path)
+    rewrite_pipeline_weights(folder, edit)
+    with pytest.raises(InvalidMatchError, match=message):
+        KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(folder), dict(OVERRIDES))
+
+
+def test_a_sharded_folder_missing_a_table_is_refused(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    (folder / "transformer" / "diffusion_pytorch_model.safetensors").unlink()
+    weights = tiny_state_dict()
+    del weights["time_embed_table"]
+    _write_shards(folder / "transformer", weights)
+    with pytest.raises(InvalidMatchError, match="missing tensor.*time_embed_table"):
+        KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(folder), dict(OVERRIDES))
+
+
+def test_a_shard_index_that_does_not_list_what_its_shards_hold_is_refused(tmp_path: Path) -> None:
+    """diffusers takes a sharded model's missing keys from the index, not from the shards."""
+    folder = write_pipeline(tmp_path)
+    (folder / "transformer" / "diffusion_pytorch_model.safetensors").unlink()
+    weight_map = _write_shards(folder / "transformer", tiny_state_dict())
+    del weight_map["time_embed_table"]
+    index = folder / "transformer" / "diffusion_pytorch_model.safetensors.index.json"
+    index.write_text(json.dumps({"metadata": {}, "weight_map": weight_map}))
+    with pytest.raises(InvalidMatchError, match="does not list the tensors its shards hold"):
+        KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(folder), dict(OVERRIDES))
+
+
+def test_only_the_file_from_pretrained_reads_counts_not_stray_safetensors_beside_it(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    save_file({"stray": torch.zeros(1)}, str(folder / "transformer" / "extra.safetensors"))
+    assert [type(m) for m in identify(folder).all_matches] == [KandinskyImageSR_Diffusers_Config]
+
+
+def test_a_truncated_weights_header_refuses_the_folder_instead_of_falling_back_to_unknown(tmp_path: Path) -> None:
+    folder = write_pipeline(tmp_path)
+    weights = folder / "transformer" / "diffusion_pytorch_model.safetensors"
+    weights.write_bytes(weights.read_bytes()[:40])
+    result = identify(folder, allow_unknown=True)
+    assert result.config is None
+    assert [("not readable safetensors" in str(e)) for e in result.invalid_matches] == [True]
+
+
+@pytest.mark.parametrize("target", ["transformer config", "shard index"])
+def test_a_folder_whose_json_is_not_an_object_is_refused_not_left_to_the_unknown_fallback(
+    tmp_path: Path, target: str
+) -> None:
+    folder = write_pipeline(tmp_path)
+    transformer = folder / "transformer"
+    if target == "transformer config":
+        (transformer / "config.json").write_text("[]")
+    else:
+        (transformer / "diffusion_pytorch_model.safetensors.index.json").write_text("[]")
+
+    result = identify(folder, allow_unknown=True)
+    assert result.config is None
+    assert [("is not a JSON object" in str(e)) for e in result.invalid_matches] == [True]
+
+
+# The latent a tile has: 16 channels, 128x128. Anything else only fails once the node has encoded every tile.
+INCOMPATIBLE_LATENTS = [
+    pytest.param({"baked_latent_size": 64}, "baked_latent_size 64 is not the 128", id="latent size"),
+    pytest.param(
+        {"in_visual_dim": 4, "out_visual_dim": 4}, "in_visual_dim 4 is not the FLUX.1 VAE's 16 channels", id="channels"
+    ),
+]
+
+
+@pytest.mark.parametrize(("change", "message"), INCOMPATIBLE_LATENTS)
+@pytest.mark.parametrize("layout", ["folder", "gguf", "int8"])
+def test_a_transformer_of_another_latent_than_the_tiles_is_refused_in_every_layout(
+    tmp_path: Path, layout: str, change: dict, message: str
+) -> None:
+    config = {**TINY_CONFIG, **change}
+    with pytest.raises(InvalidMatchError, match=message):
+        if layout == "folder":
+            KandinskyImageSR_Diffusers_Config.from_model_on_disk(
+                ModelOnDisk(write_pipeline(tmp_path, config)), dict(OVERRIDES)
+            )
+        elif layout == "gguf":
+            path = tmp_path / "other.gguf"
+            write_gguf(path, config)
+            KandinskyImageSR_GGUF_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
+        else:
+            path = tmp_path / "other.safetensors"
+            write_int8(path, int8_state_dict(config), metadata={TRANSFORMER_CONFIG_KEY: embedded_config(config)})
+            KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("blockwise scale", r"has a \(2, 2\) scale for a \(64, 64\) weight"),
+        ("rotation group not a power of 4", "rotated in groups of 512; a rotation is undone only in groups of a power"),
+        ("rotation group wider than the layer", "rotated in groups of 256, which do not divide its input width 64"),
+    ],
+)
+def test_an_int8_layer_the_linears_cannot_be_built_from_is_refused_at_install(
+    tmp_path: Path, damage: str, message: str
+) -> None:
+    tensors = int8_state_dict()
+    layer = "visual_transformer_blocks.0.self_attention.to_query"
+    assert f"{layer}.weight" in quantizable_weights()
+    if damage == "blockwise scale":
+        tensors[f"{layer}.weight_scale"] = torch.ones(2, 2)
+    else:
+        marker = {**INT8_MARKER, "convrot_groupsize": 512 if "power" in damage else 256}
+        tensors[f"{layer}.comfy_quant"] = torch.tensor(list(json.dumps(marker).encode()), dtype=torch.uint8)
+    path = tmp_path / "damaged.safetensors"
+    write_int8(path, tensors)
+
+    with pytest.raises(InvalidMatchError, match=message):
+        KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
+    result = identify(path, allow_unknown=True)
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+def test_a_one_dimensional_marked_tensor_is_identified_as_the_loader_dequantizes_it(tmp_path: Path) -> None:
+    """Only a 2-D weight becomes an int8 linear; a marked norm weight is decoded at load, if it is not rotated."""
+    layer = "visual_transformer_blocks.0.self_attention.query_norm"
+    unrotated = {"format": "int8_tensorwise", "convrot": False}
+    tensors = int8_state_dict()
+    mark_layer(tensors, layer, unrotated)
+    path = tmp_path / "marked_norm.safetensors"
+    write_int8(path, tensors)
+    assert [type(m) for m in identify(path).all_matches] == [KandinskyImageSR_Checkpoint_Config]
+
+    mark_layer(tensors, layer)  # rotated: there is no input dimension to undo it over
+    write_int8(path, tensors)
+    with pytest.raises(InvalidMatchError, match="not 2-D"):
+        KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))

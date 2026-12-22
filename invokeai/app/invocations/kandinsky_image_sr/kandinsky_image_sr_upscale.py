@@ -16,6 +16,8 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.util import is_flux_family_vae
 from invokeai.backend.kandinsky_image_sr.sampling import (
     DEFAULT_CREATIVITY,
+    LATENT_CHANNELS,
+    LATENT_SIZE,
     MAX_CREATIVITY,
     TILE_SIZE,
     resolve_timestep,
@@ -39,10 +41,6 @@ from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory
 
 # PIL's default `Image.MAX_IMAGE_PIXELS`: the bound that stays when something turns PIL's own check off.
 _DEFAULT_MAX_IMAGE_PIXELS = 89_478_485
-
-# The FLUX.1 VAE downsamples 8x into 16 channels.
-_LATENT_SCALE = 8
-_LATENT_CHANNELS = 16
 
 
 @invocation(
@@ -106,6 +104,9 @@ class KandinskyImageSRUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard)
             decode=_vae_phase(vae_info, "decode"),
             on_tile=on_tile,
         )
+        # The last check ran before the final tile's decode, which can be long.
+        if context.util.is_canceled():
+            raise CanceledException
         image_dto = context.images.save(image=tensor_to_pil(output))
         return ImageOutput.build(image_dto)
 
@@ -154,8 +155,8 @@ class KandinskyImageSRUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard)
 @contextmanager
 def _vae_phase(vae_info: LoadedModel, operation: Literal["encode", "decode"]) -> Iterator[TileFunction]:
     """The VAE locked on its device, untiled, for `encode_tile` or `decode_tile` one tile per call."""
-    side = TILE_SIZE if operation == "encode" else TILE_SIZE // _LATENT_SCALE
-    channels = 3 if operation == "encode" else _LATENT_CHANNELS
+    side = TILE_SIZE if operation == "encode" else LATENT_SIZE
+    channels = 3 if operation == "encode" else LATENT_CHANNELS
     device = vae_info.compute_device
     estimate = estimate_vae_working_memory_flux(
         operation, image_tensor=torch.empty(1, channels, side, side, device="meta"), vae=vae_info.model, device=device

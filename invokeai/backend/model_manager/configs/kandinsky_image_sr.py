@@ -7,8 +7,9 @@ a GGUF and an INT8 ConvRot safetensors, each with the transformer's config embed
 describes, which is what the loader builds. Everything is read from headers; no tensor data is loaded.
 """
 
-import json
 from abc import ABC
+from collections.abc import Collection, Mapping
+from pathlib import Path
 from typing import Any, Literal, Self
 
 import torch
@@ -17,8 +18,8 @@ from pydantic import BaseModel, Field
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     GGUF_ARCHITECTURE,
     TRANSFORMER_CONFIG_KEY,
+    check_marked_layer,
     expected_state_dict_shapes,
-    raise_for_block_count,
     transformer_config,
     transformer_config_from_metadata,
 )
@@ -38,7 +39,10 @@ from invokeai.backend.model_manager.configs.main import _raise_for_undecodable_i
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, StateDict
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX
-from invokeai.backend.quantization.int8_convrot import accepted_convrot_formats
+from invokeai.backend.quantization.int8_convrot import (
+    INT8_TENSORWISE_FORMAT,
+    accepted_convrot_formats,
+)
 
 PIPELINE_CLASS_NAME = "KandinskyImageSRPipeline"
 TRANSFORMER_CLASS_NAME = KandinskyImageSRBakedTransformer3DModel.__name__
@@ -62,7 +66,7 @@ class KandinskyImageSR_Diffusers_Config(Diffusers_Config_Base, KandinskyImageSR_
         if class_name == TRANSFORMER_CLASS_NAME:
             # The transformer's own folder, as the TorchAO FP8 build ships: recognized, so refused with the reason.
             try:
-                transformer_config(get_config_dict_or_raise(mod.path / "config.json"))
+                transformer_config(_json_object(mod.path / "config.json"))
                 reason = "it holds the transformer alone, without its VAE"
             except (NotAMatchError, ValueError) as e:
                 reason = str(e)
@@ -73,13 +77,16 @@ class KandinskyImageSR_Diffusers_Config(Diffusers_Config_Base, KandinskyImageSR_
         if class_name != PIPELINE_CLASS_NAME:
             raise NotAMatchError(f"invalid class name from config: {class_name}")
 
-        # Nothing is built here; the block count is held to the weights so that the loader's `from_pretrained` never
-        # builds the blocks a config declares beyond them.
+        # The folder is held to the exact state dict its config describes, as `from_pretrained` would otherwise leave
+        # a missing table (a persistent buffer) at its initial zeros with only a warning. The block count is checked
+        # first, so that a config declaring a million blocks is refused before they are built on the meta device.
         try:
-            config = transformer_config(get_config_dict_or_raise(mod.path / "transformer" / "config.json"))
-            raise_for_block_count(config, _transformer_weight_names(mod))
+            config = transformer_config(_json_object(mod.path / "transformer" / "config.json"))
+            shapes = _transformer_weight_shapes(mod)
+            expected = expected_state_dict_shapes(config, shapes)
         except (NotAMatchError, ValueError) as e:
             raise InvalidMatchError(f"{mod.path.name}: the transformer cannot be loaded: {e}") from None
+        _raise_for_state_dict_mismatch(mod, shapes, expected)
 
         repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
         return cls(**override_fields, repo_variant=repo_variant)
@@ -102,7 +109,7 @@ class KandinskyImageSR_GGUF_Config(Checkpoint_Config_Base, KandinskyImageSR_Conf
 
         state_dict = mod.load_state_dict()
         expected = _expected_shapes_or_raise(mod, metadata, state_dict)
-        _raise_for_state_dict_mismatch(mod, state_dict, expected)
+        _raise_for_state_dict_mismatch(mod, _shapes(state_dict), expected)
         return cls(**override_fields)
 
 
@@ -130,7 +137,7 @@ class KandinskyImageSR_Checkpoint_Config(Checkpoint_Config_Base, KandinskyImageS
             if isinstance(key, str) and key.endswith(COMFY_QUANT_SUFFIX)
         }
         sidecars = {f"{layer}{suffix}" for layer in layers for suffix in (COMFY_QUANT_SUFFIX, _WEIGHT_SCALE_SUFFIX)}
-        _raise_for_state_dict_mismatch(mod, {k: v for k, v in state_dict.items() if k not in sidecars}, expected)
+        _raise_for_state_dict_mismatch(mod, _shapes(state_dict, exclude=sidecars), expected)
         missing_sidecars = sorted(sidecars - state_dict.keys())
         if missing_sidecars:
             raise InvalidMatchError(f"{mod.path.name}: a marked layer lacks its {missing_sidecars[0]!r}")
@@ -151,22 +158,49 @@ class KandinskyImageSR_Checkpoint_Config(Checkpoint_Config_Base, KandinskyImageS
             what="Kandinsky ImageSR transformer",
             supported="Only the int8_tensorwise (INT8 ConvRot) build is supported.",
         )
+        _raise_for_undecodable_int8_layouts(mod, state_dict, layers)
         return cls(**override_fields)
 
 
-def _transformer_weight_names(mod: ModelOnDisk) -> set[str]:
-    """The tensor names of a folder's transformer weights, read from the shard index or the files' headers."""
+def _json_object(path: Path) -> dict[str, Any]:
+    """A JSON file holding an object. A file that parses as anything else is as unusable as one that does not parse."""
+    parsed = get_config_dict_or_raise(path)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{path.name} is not a JSON object")
+    return parsed
+
+
+def _transformer_weight_shapes(mod: ModelOnDisk) -> dict[str, tuple[int, ...]]:
+    """The tensor names and shapes of the files `from_pretrained` reads for the transformer, from their headers alone:
+    the shards the index names, or else `diffusion_pytorch_model.safetensors`. The index's `weight_map` is what
+    diffusers takes the missing keys from, so it has to name exactly the tensors the shards hold."""
     folder = mod.path / "transformer"
     index = folder / "diffusion_pytorch_model.safetensors.index.json"
+    weight_map: dict[str, str] | None = None
     if index.is_file():
-        weight_map = json.loads(index.read_text(encoding="utf-8")).get("weight_map")
-        if not isinstance(weight_map, dict):
-            raise ValueError(f"{index.name} has no weight_map")
-        return set(weight_map)
-    names: set[str] = set()
-    for path in sorted(folder.glob("*.safetensors")):
-        names.update(str(key) for key in mod.load_state_dict(path))
-    return names
+        weight_map = _json_object(index).get("weight_map")
+        if not isinstance(weight_map, dict) or not all(isinstance(shard, str) for shard in weight_map.values()):
+            raise ValueError(f"{index.name} has no weight_map of shard names")
+        shards = sorted(set(weight_map.values()))
+        if any(Path(shard).name != shard or not (folder / shard).is_file() for shard in shards):
+            raise ValueError(f"{index.name} names a shard that is not in the folder")
+    else:
+        shards = ["diffusion_pytorch_model.safetensors"]
+        if not (folder / shards[0]).is_file():
+            raise ValueError(f"the transformer folder has no {shards[0]}")
+    shapes: dict[str, tuple[int, ...]] = {}
+    for shard in shards:
+        try:
+            shapes.update(mod.safetensors_shapes(folder / shard))
+        except (OSError, ValueError) as e:
+            raise ValueError(f"{shard} is not readable safetensors ({e})") from None
+    if weight_map is not None and set(weight_map) != set(shapes):
+        raise ValueError(f"{index.name} does not list the tensors its shards hold")
+    return shapes
+
+
+def _shapes(state_dict: StateDict, exclude: Collection[str] = ()) -> dict[str, tuple[int, ...]]:
+    return {str(key): tuple(tensor.shape) for key, tensor in state_dict.items() if key not in exclude}
 
 
 def _expected_shapes_or_raise(
@@ -181,17 +215,35 @@ def _expected_shapes_or_raise(
 
 
 def _raise_for_state_dict_mismatch(
-    mod: ModelOnDisk, state_dict: StateDict, expected: dict[str, tuple[int, ...]]
+    mod: ModelOnDisk, shapes: Mapping[str, tuple[int, ...]], expected: Mapping[str, tuple[int, ...]]
 ) -> None:
     """Refuse a file whose tensors are not exactly the transformer's: the loader loads strictly."""
-    missing = sorted(expected.keys() - state_dict.keys())
-    unexpected = sorted(str(key) for key in state_dict.keys() - expected.keys())
+    missing = sorted(expected.keys() - shapes.keys())
+    unexpected = sorted(shapes.keys() - expected.keys())
     if missing or unexpected:
         raise InvalidMatchError(
             f"{mod.path.name} does not hold the transformer its config describes: "
             f"{len(missing)} missing tensor(s) (e.g. {missing[:2]}), {len(unexpected)} unexpected (e.g. {unexpected[:2]})"
         )
     for key, shape in expected.items():
-        actual = tuple(state_dict[key].shape)
-        if actual != shape:
-            raise InvalidMatchError(f"{mod.path.name}: {key!r} is {actual}, the config describes {shape}")
+        if shapes[key] != shape:
+            raise InvalidMatchError(f"{mod.path.name}: {key!r} is {shapes[key]}, the config describes {shape}")
+
+
+def _raise_for_undecodable_int8_layouts(mod: ModelOnDisk, state_dict: StateDict, layers: set[str]) -> None:
+    """Refuse the marked layers the int8 linears cannot be built from (a scale that is not per tensor or per row, a
+    rotation that does not fit the layer's width), which would otherwise install and fail at load."""
+    if not layers:
+        return
+    markers = mod.comfy_quant_markers()
+    for layer in sorted(layers):
+        marker = markers.get(layer)
+        if marker is None or marker.get("format") != INT8_TENSORWISE_FORMAT:
+            continue
+        weight, scale = state_dict.get(f"{layer}.weight"), state_dict.get(f"{layer}{_WEIGHT_SCALE_SUFFIX}")
+        try:
+            if weight is None or scale is None:
+                raise ValueError(f"'{layer}' is marked but is missing its weight or weight_scale.")
+            check_marked_layer(layer, marker, weight, scale)
+        except ValueError as e:
+            raise InvalidMatchError(f"{mod.path.name}: {e}") from None

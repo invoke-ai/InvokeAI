@@ -6,18 +6,24 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 import torch
+from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from PIL import Image
 
 from invokeai.app.invocations.fields import ImageField
+from invokeai.app.invocations.kandinsky_image_sr import kandinsky_image_sr_upscale as node_module
 from invokeai.app.invocations.kandinsky_image_sr.kandinsky_image_sr_upscale import (
     KandinskyImageSRUpscaleInvocation,
     _transformer_phase,
 )
 from invokeai.app.invocations.model import ModelIdentifierField, VAEField
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.backend.flux.util import get_flux_vae_diffusers_config
+from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
 from invokeai.backend.kandinsky_image_sr.working_memory import KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT
 from invokeai.backend.util.calc_tensor_size import largest_module_bytes
@@ -32,12 +38,8 @@ def identifier(name: str, model_type: ModelType) -> ModelIdentifierField:
 
 
 def node(**fields) -> KandinskyImageSRUpscaleInvocation:
-    return KandinskyImageSRUpscaleInvocation(
-        id="upscale",
-        image=ImageField(image_name="input.png"),
-        model=identifier("Kandinsky ImageSR 2.0 (GGUF Q8_0)", ModelType.KandinskyImageSR),
-        **fields,
-    )
+    fields.setdefault("model", identifier("Kandinsky ImageSR 2.0 (GGUF Q8_0)", ModelType.KandinskyImageSR))
+    return KandinskyImageSRUpscaleInvocation(id="upscale", image=ImageField(image_name="input.png"), **fields)
 
 
 def context(image_size: tuple[int, int], model_format: ModelFormat) -> MagicMock:
@@ -119,8 +121,8 @@ def test_the_transformer_reserves_its_forward_the_streamed_layer_the_dequantized
     with _sdpa_materializes(materializes), _transformer_phase(loaded, 0.1):
         pass
 
-    # The tiny config: 64 wide in heads of 16 + 8 + 8 = 32, so 2 heads; a 4x4 latent in 2x2 patches, so 4 tokens.
-    tokens = 4
+    # The tiny config: 64 wide in heads of 16 + 8 + 8 = 32, so 2 heads; a 128x128 latent in 16x16 patches, so 64 tokens.
+    tokens = 64
     per_token = shipped_coefficients(KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC, Platform("cudnn", "native", "linux")).values[
         "k_token"
     ]
@@ -129,3 +131,143 @@ def test_the_transformer_reserves_its_forward_the_streamed_layer_the_dequantized
     score_matrix = 2 * tokens * tokens * SDPA_MATH_BYTES_PER_SCORE_ELEMENT if materializes else 0
     expected = int(per_token * tokens) + largest_module_bytes(transformer) + dequantized + score_matrix
     assert requested["working_memory"].reservation_bytes == expected
+
+
+class _Locks:
+    """Records when each model's device lock is taken and released, as `LoadedModel.model_on_device` would hold it."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def loaded(self, label: str, model: torch.nn.Module) -> SimpleNamespace:
+        @contextmanager
+        def model_on_device(**_: WorkingMemoryEstimate) -> Iterator[tuple[None, torch.nn.Module]]:
+            self.events.append(f"lock {label}")
+            try:
+                yield None, model
+            finally:
+                self.events.append(f"release {label}")
+
+        return SimpleNamespace(model=model, compute_device=torch.device("cpu"), model_on_device=model_on_device)
+
+
+class _CancelingVAE(AutoencoderKL):
+    """A VAE that has the run canceled once it has decoded."""
+
+    canceled = False
+
+    def decode(self, *args, **kwargs):
+        result = super().decode(*args, **kwargs)
+        self.canceled = True
+        return result
+
+
+def _tiny_flux_vae(seed: int, vae_class: type[AutoencoderKL] = AutoencoderKL) -> AutoencoderKL:
+    config = {**get_flux_vae_diffusers_config(), "block_out_channels": [8] * 4, "norm_num_groups": 8}
+    torch.manual_seed(seed)
+    return vae_class(**{**config, "layers_per_block": 1}).eval()
+
+
+def _float32_predict_tile(
+    transformer: torch.nn.Module, latent: torch.Tensor, timestep: float, device: torch.device
+) -> torch.Tensor:
+    """Stands in for `predict_tile`, whose bf16 autocast forward the transformer's own tests cover; the node still
+    hands it the transformer it loaded."""
+    assert isinstance(transformer, KandinskyImageSRBakedTransformer3DModel)
+    return torch.sin(3 * latent)
+
+
+def _one_tile_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model_format: ModelFormat,
+    vae_class: type[AutoencoderKL] = AutoencoderKL,
+):
+    """The node over a 512px image at x2, which is one tile, at the creativity whose timestep (0.15) the tiny
+    transformer has baked: a tiny real FLUX.1-shaped VAE per VAE the run may choose, and a tiny real transformer."""
+    monkeypatch.setattr(node_module, "predict_tile", _float32_predict_tile)
+    gguf_path = tmp_path / "tiny.gguf"
+    write_gguf(gguf_path)
+    locks = _Locks()
+    folder_vae = _tiny_flux_vae(1, vae_class)
+    models = {
+        "transformer": locks.loaded("transformer", load_transformer(gguf_path)),
+        "folder vae": locks.loaded("folder vae", folder_vae),
+        "connected vae": locks.loaded("connected vae", _tiny_flux_vae(2)),
+    }
+    requested: list[ModelIdentifierField] = []
+
+    def load(identifier: ModelIdentifierField) -> SimpleNamespace:
+        requested.append(identifier)
+        if identifier.name == "Connected FLUX.1 VAE":
+            return models["connected vae"]
+        return models["folder vae" if identifier.submodel_type is SubModelType.VAE else "transformer"]
+
+    ctx = context((512, 512), model_format)
+    pixels = torch.rand(512, 512, 3, generator=torch.Generator().manual_seed(0)).mul(255).to(torch.uint8)
+    ctx.images.get_pil.return_value = Image.fromarray(pixels.numpy())
+    ctx.models.load.side_effect = load
+    ctx.util.is_canceled.side_effect = lambda: folder_vae.canceled if isinstance(folder_vae, _CancelingVAE) else False
+    ctx.images.save.return_value = SimpleNamespace(image_name="result.png", width=1024, height=1024)
+    return ctx, locks, requested
+
+
+@pytest.mark.parametrize(
+    ("model_format", "connect_vae"),
+    [(ModelFormat.Diffusers, False), (ModelFormat.Diffusers, True), (ModelFormat.GGUFQuantized, True)],
+)
+def test_a_run_loads_the_selected_models_runs_the_three_phases_and_saves_the_upscaled_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_format: ModelFormat, connect_vae: bool
+) -> None:
+    ctx, locks, requested = _one_tile_run(tmp_path, monkeypatch, model_format)
+    name = f"Kandinsky ImageSR ({model_format.value})"
+    fields = {"vae": VAEField(vae=identifier("Connected FLUX.1 VAE", ModelType.VAE))} if connect_vae else {}
+
+    output = node(model=identifier(name, ModelType.KandinskyImageSR), upscale_factor=2, **fields).invoke(ctx)
+
+    # The VAE first (a refusal costs no transformer load), then the transformer. A connected VAE wins over the folder's.
+    assert [(m.name, m.submodel_type) for m in requested] == [
+        (("Connected FLUX.1 VAE", None) if connect_vae else (name, SubModelType.VAE)),
+        (name, SubModelType.Transformer),
+    ]
+    vae = "connected vae" if connect_vae else "folder vae"
+    assert locks.events == [
+        f"lock {vae}",
+        f"release {vae}",
+        "lock transformer",
+        "release transformer",
+        f"lock {vae}",
+        f"release {vae}",
+    ]
+    ctx.images.save.assert_called_once()
+    saved = ctx.images.save.call_args.kwargs["image"]
+    assert (saved.mode, saved.size) == ("RGB", (1024, 1024))
+    assert (output.image.image_name, output.width, output.height) == ("result.png", 1024, 1024)
+    # Not blank, and not the input handed back.
+    result = np.asarray(saved, dtype=np.float32)
+    source = np.asarray(
+        ctx.images.get_pil.return_value.resize((1024, 1024), Image.Resampling.BICUBIC), dtype=np.float32
+    )
+    assert result.std() > 1
+    assert np.abs(result - source).mean() > 1
+
+
+def test_a_cancellation_during_the_last_decode_saves_nothing_and_releases_every_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last cancellation check used to precede the final tile's decode, so a run canceled in it still saved."""
+    ctx, locks, _ = _one_tile_run(tmp_path, monkeypatch, ModelFormat.Diffusers, _CancelingVAE)
+
+    model = identifier(f"Kandinsky ImageSR ({ModelFormat.Diffusers.value})", ModelType.KandinskyImageSR)
+    with pytest.raises(CanceledException):
+        node(model=model, upscale_factor=2).invoke(ctx)
+
+    ctx.images.save.assert_not_called()
+    assert locks.events == [
+        "lock folder vae",
+        "release folder vae",
+        "lock transformer",
+        "release transformer",
+        "lock folder vae",
+        "release folder vae",
+    ]
