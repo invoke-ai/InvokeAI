@@ -436,7 +436,7 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 # other 1.x, ignoring unknown keys); a major bump renames, removes or retypes one. A record
 # without the key predates versioning and is read with the same rules. Documented, with the
 # field table, in docs/development/Architecture/media-metadata.
-CORE_METADATA_VERSION = "1.5.0"
+CORE_METADATA_VERSION = "1.6.0"
 
 
 def _serialize_lora_entry(

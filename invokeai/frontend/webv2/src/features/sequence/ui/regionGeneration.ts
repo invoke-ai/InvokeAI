@@ -27,7 +27,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { SequenceGenerationPort } from './SequenceProjectContext';
 
-import { useSequenceGeneration } from './SequenceProjectContext';
+import { useSequenceGeneration, useSequenceRuns } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 type VideoModel = NonNullable<VideoWidgetValues['model']>;
@@ -106,30 +106,61 @@ export const extendRun = (
   return { in: start, numFrames };
 };
 
-/**
- * An extension's source: the media the clip shows, from its first frame to the last frame it shows (the one that starts
- * before its out point), widened back to `minFrames` when the clip shows fewer.
- */
-export const extendSource = (clip: Clip, media: VideoSourceClip, minFrames: number): VideoSourceClip => {
+/** The source frames a clip shows: from the first to the last one starting before its out point, within the media. */
+export const clipShownFrames = (clip: Clip, media: VideoSourceClip): { endFrame: number; startFrame: number } => {
   const at = (ticks: number) => (ticks / TICKS_PER_SECOND) * media.fps;
-  // The gallery's frame count rounds duration × fps, so the clip's out can land on a frame past the last.
-  const endFrame = Math.max(minFrames - 1, Math.min(media.numFrames - 1, Math.ceil(at(clip.source.out) - 1e-6) - 1));
-  return {
-    ...media,
-    endFrame,
-    startFrame: Math.max(0, Math.min(Math.floor(at(clip.source.in) + 1e-6), endFrame + 1 - minFrames)),
-  };
+  const endFrame = Math.max(0, Math.min(media.numFrames - 1, Math.ceil(at(clip.source.out) - 1e-6) - 1));
+  return { endFrame, startFrame: Math.max(0, Math.min(Math.floor(at(clip.source.in) + 1e-6), endFrame)) };
+};
+
+/** Frames an extension's source keeps past those its join blends, so an estimate a frame off still finds them. */
+const EXTEND_TAIL_MARGIN = 2;
+
+/**
+ * An extension's source: the clip's last shown frames, `minFrames` and a small margin (the join reads no more), reaching
+ * back before the clip when it shows fewer than `minFrames`; null when the media has no frames that far back.
+ */
+export const extendSource = (clip: Clip, media: VideoSourceClip, minFrames: number): VideoSourceClip | null => {
+  const shown = clipShownFrames(clip, media);
+  const startFrame = Math.min(
+    Math.max(shown.startFrame, shown.endFrame + 1 - minFrames - EXTEND_TAIL_MARGIN),
+    shown.endFrame + 1 - minFrames
+  );
+  return startFrame < 0 ? null : { ...media, endFrame: shown.endFrame, startFrame };
 };
 
 type VideoValues = VideoWidgetValues & { model: VideoModel };
 type GalleryVideo = { durationSeconds: number; fps?: number; height: number; name: string; width: number };
 
-/** What an extend region's run needs: its source, the frame rule its length fits, and the clip's out point it continues. */
-export const extensionOf = (values: VideoValues, clip: Clip, media: GalleryVideo) => {
+/** Why a clip cannot be extended from its media, as `widgets.timeline.region` keys. */
+export type ExtensionProblem = 'sourceUnknownFps' | 'sourceTooShort';
+
+/**
+ * What an extend region's run needs: its source, the frame rule its length fits, and the clip's out point it continues;
+ * or why the media cannot give it. Frame indices come from the media's rate, so an unknown one refuses the run.
+ */
+export const extensionOf = (
+  values: VideoValues,
+  clip: Clip,
+  media: GalleryVideo
+):
+  | { problem: ExtensionProblem }
+  | {
+      grid: ModelFrameGrid;
+      run: (duration: number, sequenceFps: FrameRate) => { in: number; numFrames: number };
+      source: VideoSourceClip;
+      sourceOut: number;
+    } => {
+  if (!media.fps || !Number.isFinite(media.fps) || media.fps <= 0) {
+    return { problem: 'sourceUnknownFps' };
+  }
   const base = getEffectiveVideoModel(values.model, values)?.base;
   const contextFrames = values.ltx2ExtendContextFrames;
   // The join needs its crossfade's frames from the source.
   const source = extendSource(clip, createVideoSourceClip(media), base === 'ltx-2' ? contextFrames : 2);
+  if (!source) {
+    return { problem: 'sourceTooShort' };
+  }
   return {
     grid: extendGrid(base, modelGrid(values), source, contextFrames),
     run: (duration: number, sequenceFps: FrameRate) =>
@@ -139,7 +170,11 @@ export const extensionOf = (values: VideoValues, clip: Clip, media: GalleryVideo
   };
 };
 
-/** The sequence's size and rate standing in for a clip's media until the gallery is read. */
+/**
+ * The sequence's size and rate standing in for a clip's media until the gallery is read: only for the Generate blocker,
+ * which therefore never blocks on the media's frame rate or frame count. The run reads the gallery's media and refuses
+ * (sourceUnknownFps, sourceTooShort) and validates again with it.
+ */
 export const stubMedia = (doc: SequenceDocument, clip: Clip): GalleryVideo => ({
   durationSeconds: clip.source.out / TICKS_PER_SECOND,
   fps: doc.format ? doc.format.fps.num / doc.format.fps.den : 1,
@@ -194,14 +229,13 @@ export const panelMediaIgnored = (values: VideoWidgetValues | null) =>
  * shows (the video role, which keeps the picture and generates sound); the panel's other conditioning is dropped.
  */
 export const soundtrackValues = (values: VideoValues, clip: Clip, media: GalleryVideo): VideoWidgetValues => {
-  const shown = extendSource(clip, createVideoSourceClip(media), 1);
   return {
     ...values,
     autoDuration: false,
     conditioningClip: {
       ...createVideoConditioningClip(media),
       role: 'video',
-      trim: { endFrame: shown.endFrame, startFrame: shown.startFrame },
+      trim: clipShownFrames(clip, createVideoSourceClip(media)),
     },
     dynamicPromptsEnabled: false,
     firstFrameImage: null,
@@ -253,6 +287,10 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
   }
   const size = doc.format ?? { height: 0, width: 0 };
   const extension = clip && doc.format && extensionOf(values, clip, stubMedia(doc, clip));
+  // The stub's rate and frame count are the sequence's, not the media's: what the media can give is the run's to say.
+  if (extension && 'problem' in extension) {
+    return null;
+  }
   const reasons = segmentValues(
     values,
     region,
@@ -264,23 +302,27 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
   return reasons[0] ?? null;
 };
 
-/** Runs an edit that removes a region; once it is gone, quietly stops its runs still queued, as Accept does. */
+/**
+ * Runs an edit that may remove regions (deleting one, or a clip with its bridges); once they are gone, quietly stops
+ * their runs still queued, as Accept does.
+ */
 export const useRegionRemovingEdit = () => {
   const edit = useTimelineEdit();
   const store = useTimelineStore();
-  const port = useSequenceGeneration();
+  const port = useSequenceRuns();
   return useCallback(
-    (regionId: string, command: (document: SequenceDocument) => EditResult) => {
-      const segmentIds = new Set(
-        store
-          .getSnapshot()
-          .document.regions.find((region) => region.id === regionId)
-          ?.segments.map((segment) => segment.id)
-      );
+    (command: (document: SequenceDocument) => EditResult) => {
+      const before = store.getSnapshot().document.regions;
       const error = edit(command);
-      const runs = port.pending.filter((item) => segmentIds.has(item.segmentId)).map((item) => item.queueItemId);
-      if (!store.getSnapshot().document.regions.some((region) => region.id === regionId) && runs.length > 0) {
-        port.cancel(runs, true);
+      const kept = new Set(store.getSnapshot().document.regions.map((region) => region.id));
+      const segmentIds = new Set(
+        before.filter((region) => !kept.has(region.id)).flatMap((region) => region.segments.map(({ id }) => id))
+      );
+      // Callers may run this after awaits, from a menu gone meanwhile: the runs queued since count too.
+      const { cancel, pending } = port.latest();
+      const runs = pending.filter((item) => segmentIds.has(item.segmentId)).map((item) => item.queueItemId);
+      if (runs.length > 0) {
+        cancel(runs, true);
       }
       return error;
     },
@@ -423,12 +465,11 @@ const useRegionRun = () => {
           toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
           return;
         }
-        // Its frames are matched by the rate; a guessed one would join the wrong frames.
-        if (clip && media?.kind === 'video' && !media.fps) {
-          toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
+        const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
+        if (extension && 'problem' in extension) {
+          toaster.create({ title: t(`widgets.timeline.region.${extension.problem}`), type: 'warning' });
           return;
         }
-        const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
         if (edit((current) => fitRegion(current, regionId, extension?.grid ?? modelGrid(values)))) {
           return;
         }

@@ -7,7 +7,7 @@ export const stubGenerationPort = (overrides: Partial<SequenceGenerationPort> = 
     claimInvoke: () => () => {},
     pending: [],
     readVideoValues: () => port.videoValues,
-    runProgress: { get: () => undefined, subscribeKey: () => () => {} },
+    runProgress: { get: () => undefined, subscribe: () => () => {} },
     submit: () => {},
     validate: () => [],
     videoValues: null,

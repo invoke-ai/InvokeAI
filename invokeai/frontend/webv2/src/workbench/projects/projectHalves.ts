@@ -160,6 +160,12 @@ export const findRepeatedWorkflowItem = (entries: unknown[]): string | null => {
   return null;
 };
 
+/** The name of the first workflow that repeats an item id, which keeps its project saved whole, or null. */
+export const findWorkflowKeepingProjectWhole = (entries: Pick<ProjectWorkflowEntry, 'document'>[]): string | null => {
+  const id = findRepeatedWorkflowItem(entries);
+  return id === null ? null : entries.find((entry) => entry.document.id === id)?.document.name || 'Untitled Workflow';
+};
+
 /**
  * Joins the two halves into the whole document the browser works on, which the ordinary migration and load path then
  * reads. A project with no workspace for the caller yet (a 7.1 member, or one never saved) gets `defaults`, the

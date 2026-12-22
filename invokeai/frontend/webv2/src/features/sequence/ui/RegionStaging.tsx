@@ -9,7 +9,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button, IconButton } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
-import { useCallback, useEffectEvent, useMemo } from 'react';
+import { useCallback, useEffectEvent, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -21,7 +21,7 @@ import {
   useSoundtrackGenerate,
   useTakeLookup,
 } from './regionGeneration';
-import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
+import { useRunProgress, useSequenceGeneration, useSequenceRuns, useShownRun } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 /** One height whatever it holds, with room for a horizontal scrollbar: the lanes above never move. */
@@ -220,7 +220,7 @@ const SegmentStaging = ({
   segment: Region['segments'][number];
 }) => {
   const { t } = useTranslation();
-  const port = useSequenceGeneration();
+  const port = useSequenceRuns();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const chosenId = useTimeline((state) => state.chosenTakes[segment.id]);
@@ -344,14 +344,11 @@ const SegmentStaging = ({
             <PlayIcon />
             {t('widgets.timeline.region.playTake')}
           </Button>
-          <Button
+          <AcceptButton
             disabled={shown.id === segment.acceptedCandidateId || !shown.videoName}
-            size="xs"
-            variant="solid"
+            stops={inFlight.length}
             onClick={accept}
-          >
-            {t('widgets.timeline.region.accept')}
-          </Button>
+          />
           <Button size="xs" variant="ghost" onClick={discard}>
             {t('widgets.timeline.region.discard')}
           </Button>
@@ -370,6 +367,34 @@ const SegmentStaging = ({
         </>
       ) : null}
     </HStack>
+  );
+};
+
+/** Accept; while it can accept and takes of the segment are still generating, it says it stops them. */
+const AcceptButton = ({ disabled, onClick, stops }: { disabled: boolean; onClick: () => void; stops: number }) => {
+  const { t } = useTranslation();
+  const descriptionId = useId();
+  const warning = stops > 0 && !disabled ? t('widgets.timeline.region.acceptStops', { count: stops }) : null;
+  const button = (
+    <Button
+      aria-describedby={warning ? descriptionId : undefined}
+      disabled={disabled}
+      size="xs"
+      variant="solid"
+      onClick={onClick}
+    >
+      {t('widgets.timeline.region.accept')}
+    </Button>
+  );
+  return warning ? (
+    <>
+      <Tooltip content={warning}>{button}</Tooltip>
+      <span hidden id={descriptionId}>
+        {warning}
+      </span>
+    </>
+  ) : (
+    button
   );
 };
 

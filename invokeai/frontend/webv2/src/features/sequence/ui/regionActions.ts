@@ -28,7 +28,7 @@ import { toaster } from '@platform/ui/toaster';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { grabVideoFrame } from './grabVideoFrame';
+import { grabVideoFrames } from './grabVideoFrame';
 import {
   extensionOf,
   modelFormat,
@@ -60,19 +60,33 @@ const useRegionFormat = () => {
   );
 };
 
-/** The frame of a video at source time `ticks`, kept in the gallery as an intermediate image; null when it fails. */
-const keepFrame = async (videoName: string, ticks: number, owner: AccountScope): Promise<string | null> => {
+/** The frames of a video at source times `ticks`, kept in the gallery as intermediate images; null for each that fails. */
+const keepFrames = async (
+  videoName: string,
+  ticks: readonly number[],
+  owner: AccountScope
+): Promise<(string | null)[]> => {
   const video = await galleryItems.resolve({ kind: 'video', name: videoName }).catch(() => null);
-  const frame = video?.kind === 'video' ? await grabVideoFrame(video.fullUrl, ticks / TICKS_PER_SECOND) : null;
-  const uploaded = frame
-    ? await galleryTransfers
-        .upload(new File([frame], `${videoName}-frame.png`, { type: 'image/png' }), 'none', {
-          isIntermediate: true,
-          signal: owner.signal,
-        })
-        .catch(() => null)
-    : null;
-  return uploaded?.imageName ?? null;
+  const frames =
+    video?.kind === 'video'
+      ? await grabVideoFrames(
+          video.fullUrl,
+          ticks.map((at) => at / TICKS_PER_SECOND)
+        )
+      : ticks.map(() => null);
+  return Promise.all(
+    frames.map(async (frame) => {
+      const uploaded = frame
+        ? await galleryTransfers
+            .upload(new File([frame], `${videoName}-frame.png`, { type: 'image/png' }), 'none', {
+              isIntermediate: true,
+              signal: owner.signal,
+            })
+            .catch(() => null)
+        : null;
+      return uploaded?.imageName ?? null;
+    })
+  );
 };
 
 /** Whether `clip` is still in the document exactly as it was when a grab for it began. */
@@ -128,7 +142,7 @@ export const useGenerateAfterClip = () => {
         }
         const { videoName } = clip.source;
         // Mid-frame, so the seek cannot land on the frame before.
-        const imageName = await keepFrame(videoName, clip.source.out - frameTicks(doc) / 2, owner);
+        const [imageName] = await keepFrames(videoName, [clip.source.out - frameTicks(doc) / 2], owner);
         if (!isAccountScopeCurrent(owner)) {
           return;
         }
@@ -204,18 +218,18 @@ export const useExtendClip = () => {
           toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
           return;
         }
-        // The join is matched by the source's rate; a guessed one would blend the wrong frames.
-        if (!media.fps) {
-          toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
-          return;
-        }
         const doc = store.getSnapshot().document;
         const values = port.videoValues;
         if (!('length' in plan(doc, clip)) || !values?.model || !doc.format) {
           return;
         }
         // As long as the run's new frames: the panel's frames less those the join spends on the source.
-        const grid = extensionOf({ ...values, model: values.model }, clip, media).grid;
+        const extension = extensionOf({ ...values, model: values.model }, clip, media);
+        if ('problem' in extension) {
+          toaster.create({ title: t(`widgets.timeline.region.${extension.problem}`), type: 'warning' });
+          return;
+        }
+        const { grid } = extension;
         const length = modelSpanTicks(
           (values.numFrames / modelGrid({ ...values, model: values.model }).fps) * TICKS_PER_SECOND,
           roomAt(doc, clip.trackId, clipEnd(clip)),
@@ -298,9 +312,9 @@ export const useGenerateTransition = () => {
           return;
         }
         const half = frameTicks(doc) / 2;
-        const [before, after] = await Promise.all([
-          keepFrame(from.source.videoName, from.source.out - half, owner),
-          keepFrame(to.source.videoName, to.source.in + half, owner),
+        const [[before], [after]] = await Promise.all([
+          keepFrames(from.source.videoName, [from.source.out - half], owner),
+          keepFrames(to.source.videoName, [to.source.in + half], owner),
         ]);
         if (!isAccountScopeCurrent(owner)) {
           return;
@@ -356,7 +370,11 @@ export const useUpdateKeyframeFromSource = () => {
         }
         // Mid-frame, inside the clip: an out point is the end of its last frame.
         const half = frameTicks(doc) / 2;
-        const imageName = await keepFrame(clip.source.videoName, link.edge === 'last' ? at - half : at + half, owner);
+        const [imageName] = await keepFrames(
+          clip.source.videoName,
+          [link.edge === 'last' ? at - half : at + half],
+          owner
+        );
         if (!isAccountScopeCurrent(owner)) {
           return;
         }
@@ -465,10 +483,11 @@ export const useRegenerateSpan = () => {
         const clip = doc.clips.find((candidate) => candidate.id === on.clipId)!;
         const half = frameTicks(doc) / 2;
         const source = (at: number) => clip.source.in + at - clip.start;
-        const [before, after] = await Promise.all([
-          keepFrame(clip.source.videoName, source(span.start) - half, owner),
-          keepFrame(clip.source.videoName, source(planned.end) + half, owner),
-        ]);
+        const [before, after] = await keepFrames(
+          clip.source.videoName,
+          [source(span.start) - half, source(planned.end) + half],
+          owner
+        );
         if (!isAccountScopeCurrent(owner)) {
           return;
         }
@@ -506,7 +525,7 @@ export const useRegenerateSpan = () => {
           return named.ok && made.ok ? { ...named, blockedRegionIds: made.blockedRegionIds } : made;
         };
         const cut = withRegionFit(port, prompted, regenerated);
-        if (!(region ? removingEdit(region.id, cut) : edit(cut))) {
+        if (!(region ? removingEdit(cut) : edit(cut))) {
           const regionId = regenerated(store.getSnapshot().document);
           store.setSpan(null);
           store.select(regionId ?? null);

@@ -147,23 +147,22 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
           {/* Generated and edited media carries no caption tracks. */}
           {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
           <audio ref={sound} preload="auto" />
-          {status.length > 0 ? (
-            <Text
-              bg="blackAlpha.700"
-              color="white"
-              fontSize="sm"
-              left="2"
-              position="absolute"
-              px="1.5"
-              py="0.5"
-              role="status"
-              rounded="sm"
-              top="2"
-              whiteSpace="pre-line"
-            >
-              {status.join('\n')}
-            </Text>
-          ) : null}
+          {/* Always there: a status that appears already filled is not announced by several screen readers. */}
+          <Text
+            bg="blackAlpha.700"
+            color="white"
+            fontSize="sm"
+            left="2"
+            position="absolute"
+            px={status.length > 0 ? '1.5' : '0'}
+            py={status.length > 0 ? '0.5' : '0'}
+            role="status"
+            rounded="sm"
+            top="2"
+            whiteSpace="pre-line"
+          >
+            {status.join('\n')}
+          </Text>
         </Box>
       </Flex>
       <HStack gap="1" justify="center" pb="1.5" px="2">
@@ -199,11 +198,13 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
         />
         <Text
           ref={bindTimecode}
+          aria-label={t('widgets.timeline.monitor.timecode')}
           color="fg.muted"
           data-testid="timeline-monitor-timecode"
           fontSize="sm"
           fontVariantNumeric="tabular-nums"
           ms="2"
+          role="timer"
         />
       </HStack>
     </Flex>

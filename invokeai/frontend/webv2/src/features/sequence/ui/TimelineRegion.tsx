@@ -7,6 +7,7 @@ import {
   Box,
   chakra,
   HoverCard,
+  Popover,
   HStack,
   Icon,
   Image,
@@ -42,6 +43,7 @@ import { Button, CloseButton } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { Field } from '@platform/ui/Field';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
+import { PopoverContent } from '@platform/ui/Popover';
 import { toaster } from '@platform/ui/toaster';
 import {
   BracketsIcon,
@@ -66,7 +68,7 @@ import { AnchoredMenu } from './AnchoredMenu';
 import { useUpdateKeyframeFromSource } from './regionActions';
 import { useOneAtATime, usePlayTake, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
-import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
+import { useRunProgress, useSequenceRuns, useShownRun } from './SequenceProjectContext';
 import { ClipFrame, FRAME_TILE_HEIGHT } from './TimelineClip';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 import { TIMELINE_ITEM_ATTRIBUTE } from './timelineDnd';
@@ -154,7 +156,7 @@ export const TimelineRegion = ({
   const format = useTimeline((state) => state.document.format);
   const frame = useTimeline((state) => frameTicks(state.document));
   const isSelected = useTimeline((state) => state.selectedId === region.id);
-  const pending = useSequenceGeneration().pending;
+  const pending = useSequenceRuns().pending;
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<{ edge: Drag['edge']; x0: number; y0: number; dragging: boolean } | null>(null);
   // Presses in a row that stayed clicks: the browser calls click-then-drag a double-click too.
@@ -297,6 +299,7 @@ export const TimelineRegion = ({
     [edit, frame, region.duration, region.id, region.start, store]
   );
   const handleFocus = useCallback(() => store.select(region.id), [region.id, store]);
+  const focusRegion = useCallback(() => regionRef.current?.focus(), []);
   const openMenu = useCallback(
     (event: MouseEvent<HTMLElement>) => {
       event.preventDefault();
@@ -420,6 +423,7 @@ export const TimelineRegion = ({
               left={style.left + at}
               regionId={region.id}
               onContextMenu={openMenu}
+              onRemoved={focusRegion}
             />
           ))}
       {drag?.edge === 'end' ? <ResizeReadout edgePx={style.left + width} fps={fps} ticks={duration} /> : null}
@@ -560,12 +564,17 @@ const SegmentBadge = ({
   ) : null;
 };
 
+/** Focus to the preview's Remove before a fix that takes its own button away, so focus stays in the open preview. */
+const focusRemove = (event: MouseEvent<HTMLElement>) =>
+  event.currentTarget.closest('[data-keyframe-preview]')?.querySelector<HTMLElement>('[data-keyframe-remove]')?.focus();
+
 const RegionKeyframe = ({
   atEnd,
   compact,
   keyframe,
   left,
   onContextMenu,
+  onRemoved,
   regionId,
 }: {
   atEnd: boolean;
@@ -574,18 +583,23 @@ const RegionKeyframe = ({
   left: number;
   // The region's own menu: the keyframe sits beside the region, so its right-click would not reach it.
   onContextMenu: (event: MouseEvent<HTMLElement>) => void;
+  onRemoved: () => void;
   regionId: string;
 }) => {
   const { t } = useTranslation();
   const edit = useTimelineEdit();
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
   const url = galleryImageUrls.thumbnail(keyframe.image.imageName);
-  const remove = useCallback(
-    () => edit((doc) => removeKeyframe(doc, regionId, keyframe.id)),
-    [edit, keyframe.id, regionId]
-  );
+  const remove = useCallback(() => {
+    // Back to the region: the keyframe, and the preview holding focus, go with it.
+    onRemoved();
+    edit((doc) => removeKeyframe(doc, regionId, keyframe.id));
+  }, [edit, keyframe.id, onRemoved, regionId]);
   const unlink = useCallback(
-    () => edit((doc) => unlinkKeyframe(doc, regionId, keyframe.id)),
+    (event: MouseEvent<HTMLElement>) => {
+      focusRemove(event);
+      edit((doc) => unlinkKeyframe(doc, regionId, keyframe.id));
+    },
     [edit, keyframe.id, regionId]
   );
   const canUpdate = useTimeline((state) => {
@@ -599,103 +613,163 @@ const RegionKeyframe = ({
     );
   });
   const updateFromSource = useUpdateKeyframeFromSource();
-  const update = useCallback(() => void updateFromSource(regionId, keyframe), [keyframe, regionId, updateFromSource]);
+  const update = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      focusRemove(event);
+      void updateFromSource(regionId, keyframe);
+    },
+    [keyframe, regionId, updateFromSource]
+  );
   const changed = keyframe.sourceChanged;
+  const label = t(changed ? 'widgets.timeline.region.keyframeChangedLabel' : 'widgets.timeline.region.keyframeLabel', {
+    time: formatTimecode(keyframe.at, fps),
+  });
   // The thumbnail hangs inside the region from its tick: right of a start keyframe, left of an end one.
   const style = useMemo(
     () => ({ left: left - (compact ? 5 : atEnd ? KEYFRAME_THUMB.width : 0) }),
     [atEnd, compact, left]
   );
   const stop = useCallback((event: PointerEvent) => event.stopPropagation(), []);
+  // Hover or focus shows the preview while it lasts. Enter, Space or a click pins it in a popover, which takes focus to
+  // its first action (a changed keyframe's fix, else Remove; hover alone never reaches them) and closes on Escape or a
+  // click outside, focus back on the keyframe.
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const hover = useCallback(({ open }: { open: boolean }) => setHovered(open), []);
+  const pin = useCallback(() => setPinned(true), []);
+  const changePinned = useCallback(({ open }: { open: boolean }) => setPinned(open), []);
+  const anchor = useMemo(
+    () => ({
+      ...KEYFRAME_PREVIEW_POSITIONING,
+      getAnchorRect: () => triggerRef.current?.getBoundingClientRect() ?? null,
+    }),
+    []
+  );
+  const finalFocus = useCallback(() => triggerRef.current, []);
+  // A click on the keyframe while pinned keeps it open rather than closing and reopening it.
+  const persistent = useMemo(() => [finalFocus], [finalFocus]);
+  const preview = (
+    <Stack data-keyframe-preview="" gap="2">
+      <Image alt="" fit="contain" h="135px" src={url} w="240px" />
+      {changed ? (
+        <Stack gap="1" maxW="240px">
+          <HStack color="orange.fg" gap="1">
+            <Icon as={TriangleAlertIcon} boxSize="3.5" />
+            <Text fontSize="sm" fontWeight="medium">
+              {t('widgets.timeline.region.sourceChanged')}
+            </Text>
+          </HStack>
+          <Text color="fg.muted" fontSize="sm">
+            {t(
+              keyframe.link === null
+                ? 'widgets.timeline.region.sourceDeleted'
+                : canUpdate
+                  ? 'widgets.timeline.region.sourceChangedHint'
+                  : 'widgets.timeline.region.sourceGone'
+            )}
+          </Text>
+          {canUpdate ? (
+            <Button size="xs" variant="solid" onClick={update}>
+              <RefreshCwIcon />
+              {t('widgets.timeline.region.updateFromSource')}
+            </Button>
+          ) : (
+            <Button size="xs" variant="outline" onClick={unlink}>
+              <UnlinkIcon />
+              {t('widgets.timeline.region.unlinkKeyframe')}
+            </Button>
+          )}
+        </Stack>
+      ) : null}
+      <Button data-keyframe-remove="" size="xs" variant="outline" onClick={remove}>
+        <XIcon />
+        {t('widgets.timeline.region.removeKeyframe')}
+      </Button>
+    </Stack>
+  );
 
   return (
-    <HoverCard.Root lazyMount openDelay={200} positioning={KEYFRAME_PREVIEW_POSITIONING} unmountOnExit>
-      <HoverCard.Trigger asChild>
-        <chakra.button
-          aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
-          bottom="2"
-          data-keyframe-id={keyframe.id}
-          data-source-changed={changed || undefined}
-          position="absolute"
-          style={style}
-          type="button"
-          onContextMenu={onContextMenu}
-          onPointerDown={stop}
-        >
-          {compact ? (
-            <Box bg={changed ? 'orange.solid' : 'purple.solid'} boxSize="2.5" transform="rotate(45deg)" />
-          ) : (
-            <Image
-              alt=""
-              borderColor={changed ? 'orange.solid' : 'purple.solid'}
-              borderWidth="1px"
-              draggable={false}
-              fit="cover"
-              h={`${KEYFRAME_THUMB.height}px`}
-              rounded="xs"
-              src={url}
-              w={`${KEYFRAME_THUMB.width}px`}
-            />
-          )}
-          {changed && !compact ? (
-            <Icon
-              as={TriangleAlertIcon}
-              bg="orange.solid"
-              boxSize="3.5"
-              color="orange.contrast"
-              p="0.5"
-              position="absolute"
-              right="-1"
-              rounded="full"
-              top="-1"
-            />
-          ) : null}
-        </chakra.button>
-      </HoverCard.Trigger>
-      <Portal>
-        <HoverCard.Positioner>
-          <HoverCard.Content p="2">
-            <Stack gap="2">
-              <Image alt="" fit="contain" h="135px" src={url} w="240px" />
-              {changed ? (
-                <Stack gap="1" maxW="240px">
-                  <HStack color="orange.fg" gap="1">
-                    <Icon as={TriangleAlertIcon} boxSize="3.5" />
-                    <Text fontSize="sm" fontWeight="medium">
-                      {t('widgets.timeline.region.sourceChanged')}
-                    </Text>
-                  </HStack>
-                  <Text color="fg.muted" fontSize="sm">
-                    {t(
-                      keyframe.link === null
-                        ? 'widgets.timeline.region.sourceDeleted'
-                        : canUpdate
-                          ? 'widgets.timeline.region.sourceChangedHint'
-                          : 'widgets.timeline.region.sourceGone'
-                    )}
-                  </Text>
-                  {canUpdate ? (
-                    <Button size="xs" variant="solid" onClick={update}>
-                      <RefreshCwIcon />
-                      {t('widgets.timeline.region.updateFromSource')}
-                    </Button>
-                  ) : (
-                    <Button size="xs" variant="outline" onClick={unlink}>
-                      <UnlinkIcon />
-                      {t('widgets.timeline.region.unlinkKeyframe')}
-                    </Button>
-                  )}
-                </Stack>
-              ) : null}
-              <Button size="xs" variant="outline" onClick={remove}>
-                <XIcon />
-                {t('widgets.timeline.region.removeKeyframe')}
-              </Button>
-            </Stack>
-          </HoverCard.Content>
-        </HoverCard.Positioner>
-      </Portal>
-    </HoverCard.Root>
+    <>
+      <HoverCard.Root
+        lazyMount
+        open={hovered && !pinned}
+        openDelay={200}
+        positioning={KEYFRAME_PREVIEW_POSITIONING}
+        unmountOnExit
+        onOpenChange={hover}
+      >
+        <HoverCard.Trigger asChild>
+          <chakra.button
+            ref={triggerRef}
+            aria-expanded={pinned}
+            aria-haspopup="dialog"
+            aria-label={label}
+            bottom="2"
+            data-keyframe-id={keyframe.id}
+            data-source-changed={changed || undefined}
+            position="absolute"
+            style={style}
+            type="button"
+            onClick={pin}
+            onContextMenu={onContextMenu}
+            onPointerDown={stop}
+          >
+            {compact ? (
+              <Box bg={changed ? 'orange.solid' : 'purple.solid'} boxSize="2.5" transform="rotate(45deg)" />
+            ) : (
+              <Image
+                alt=""
+                borderColor={changed ? 'orange.solid' : 'purple.solid'}
+                borderWidth="1px"
+                draggable={false}
+                fit="cover"
+                h={`${KEYFRAME_THUMB.height}px`}
+                rounded="xs"
+                src={url}
+                w={`${KEYFRAME_THUMB.width}px`}
+              />
+            )}
+            {/* Not by colour alone: the diamond carries the warning too. */}
+            {changed ? (
+              <Icon
+                as={TriangleAlertIcon}
+                bg="orange.solid"
+                boxSize={compact ? '3' : '3.5'}
+                color="orange.contrast"
+                p="0.5"
+                position="absolute"
+                right="-1"
+                rounded="full"
+                top="-1"
+              />
+            ) : null}
+          </chakra.button>
+        </HoverCard.Trigger>
+        <Portal>
+          <HoverCard.Positioner>
+            <HoverCard.Content p="2">{preview}</HoverCard.Content>
+          </HoverCard.Positioner>
+        </Portal>
+      </HoverCard.Root>
+      <Popover.Root
+        finalFocusEl={finalFocus}
+        persistentElements={persistent}
+        lazyMount
+        open={pinned}
+        positioning={anchor}
+        unmountOnExit
+        onOpenChange={changePinned}
+      >
+        <Portal>
+          <Popover.Positioner>
+            <PopoverContent aria-label={label} p="2" showArrow={false} w="auto">
+              {preview}
+            </PopoverContent>
+          </Popover.Positioner>
+        </Portal>
+      </Popover.Root>
+    </>
   );
 };
 
@@ -718,10 +792,7 @@ const RegionMenu = ({
   const generate = useRegionGenerate(region.id);
   const run = useCallback(() => void generate.run(), [generate]);
   const removingEdit = useRegionRemovingEdit();
-  const remove = useCallback(
-    () => removingEdit(region.id, (doc) => removeRegion(doc, region.id)),
-    [region.id, removingEdit]
-  );
+  const remove = useCallback(() => removingEdit((doc) => removeRegion(doc, region.id)), [region.id, removingEdit]);
   const convert = useConvertRegion(region);
   const edit = useTimelineEdit();
   const toggleName = useCallback(
@@ -826,10 +897,7 @@ const useConvertRegion = (region: Region) => {
           store.rememberMedia(missing[index]!, Math.round(item.durationSeconds * TICKS_PER_SECOND));
         }
         const first = accepted[0];
-        if (
-          !first ||
-          removingEdit(region.id, (doc) => convertRegionToClips(doc, region.id, store.getSnapshot().mediaTicks))
-        ) {
+        if (!first || removingEdit((doc) => convertRegionToClips(doc, region.id, store.getSnapshot().mediaTicks))) {
           return;
         }
         const clip = store

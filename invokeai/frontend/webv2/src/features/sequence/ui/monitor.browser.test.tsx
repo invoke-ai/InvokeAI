@@ -1,7 +1,15 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { acceptCandidate, markInOut, moveClip, setInOut, updateTrack } from '@features/sequence/core/edits';
+import {
+  acceptCandidate,
+  addClip,
+  markInOut,
+  moveClip,
+  setClipSound,
+  setInOut,
+  updateTrack,
+} from '@features/sequence/core/edits';
 import {
   FORMAT_24,
   FRAME_24,
@@ -216,6 +224,29 @@ describe('sequence monitor', () => {
     expect(store.getSnapshot().selectedId).toBe('one');
   });
 
+  it('pauses when its tab is hidden', async () => {
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(shown()?.paused).toBe(false));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(() => document.dispatchEvent(new Event('visibilitychange')));
+    visibility.mockRestore();
+    expect(button('Play')).not.toBeNull();
+    expect(shown()?.paused).toBe(true);
+  });
+
+  it('lets go of its media and its clock when it closes while playing', async () => {
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(playhead()).toBeGreaterThan(0));
+    const media = [...host.querySelectorAll<HTMLMediaElement>('video, audio')];
+    await act(() => root.unmount());
+    expect(media.map((el) => [el.hasAttribute('src'), el.paused])).toEqual(media.map(() => [false, true]));
+    const stopped = playhead();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+    expect(playhead()).toBe(stopped);
+  });
+
   it('marks in to out with I and O, and loops over it with Loop on', async () => {
     expect([keys.get('timeline.markIn'), keys.get('timeline.markOut')]).toEqual([['i'], ['o']]);
     await act(() => store.setPlayhead(0.5 * SECOND));
@@ -278,6 +309,17 @@ describe('sequence monitor', () => {
     expect(button('Pause')).not.toBeNull();
   });
 
+  it('plays a sound at its gain, following a change to it while it plays', async () => {
+    const heard = host.querySelector('audio')!;
+    const one = makeClip('sound', { source: { in: 0, out: SECOND, stream: 'audio', videoName: 'one.mp4' } }, 'audio');
+    await act(() => store.edit((doc) => addClip(doc, one, { fps: 24, height: 720, width: 1280 })));
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(heard.paused).toBe(false));
+    expect(heard.volume).toBe(1);
+    await act(() => store.edit((doc) => setClipSound(doc, 'sound', { gainDb: -20 })));
+    await vi.waitFor(() => expect(heard.volume).toBeCloseTo(0.1));
+  });
+
   it('keeps playing a one-frame loop, lap after lap', async () => {
     await act(() => store.setPlayhead(0.5 * SECOND));
     await act(() => void commands.get('timeline.markIn')!());
@@ -324,7 +366,7 @@ describe('sequence monitor', () => {
       expect(playhead()).toBeGreaterThanOrEqual(END - FRAME_24);
       expect(playhead()).toBeLessThan(END);
     };
-    const notice = () => host.querySelector('[data-testid="timeline-monitor"] [role="status"]')?.textContent ?? null;
+    const notice = () => host.querySelector('[data-testid="timeline-monitor"] [role="status"]')!.textContent || null;
     const named = (name: string) =>
       [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === name)!;
     const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });

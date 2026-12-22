@@ -12,6 +12,7 @@ import {
   addTrack,
   addTransition,
   discardCandidates,
+  fitTransitionDuration,
   linkClips,
   markInOut,
   moveClip,
@@ -27,7 +28,6 @@ import {
   setInOut,
   setTransitionDuration,
   soundBlend,
-  transitionDurationBounds,
   setTransitionType,
   splitClip,
   trimClip,
@@ -874,6 +874,9 @@ describe('blending transitions', () => {
   });
   const added = expectDocument(addTransition(doc, 'v', 'dissolve'));
   const transitionId = added.transitions[0]!.id;
+  /** Where a duration typed far past either end lands. */
+  const limitsOf = (sequence: SequenceDocument, id: string) =>
+    [0, 60 * SECOND].map((wanted) => fitTransitionDuration(sequence, id, wanted)?.duration);
 
   it('overlap the next clip by half the shorter clip at most, sliding it, later items and partners left', () => {
     expect(added.transitions).toEqual([
@@ -1011,7 +1014,7 @@ describe('blending transitions', () => {
   it('stop a shrink where the slid sound would reach the next item on its track', () => {
     // wa ends at 1_980_000; unlinked y starts two frames on, so the blend can shrink by two frames at most.
     const near = { ...added, clips: [...added.clips, makeClip('y', { start: 1_980_000 + 2 * FRAME_24 }, 'audio')] };
-    expect(transitionDurationBounds(near, transitionId)).toMatchObject({ min: 540_000 - 2 * FRAME_24 });
+    expect(fitTransitionDuration(near, transitionId, 0)).toEqual({ duration: 540_000 - 2 * FRAME_24, stopped: true });
     expect(setTransitionDuration(near, transitionId, 540_000 - 2 * FRAME_24).ok).toBe(true);
     expect(setTransitionDuration(near, transitionId, 540_000 - 3 * FRAME_24)).toMatchObject({
       error: { code: 'invalid' },
@@ -1032,7 +1035,7 @@ describe('blending transitions', () => {
     const trimmed = expectDocument(trimClip(pair, 'va', 'in', 1.5 * SECOND, true));
     const blended = expectDocument(addTransition(trimmed, 'v', 'dissolve', 0.25 * SECOND));
     const id = blended.transitions[0]!.id;
-    expect(transitionDurationBounds(blended, id)).toEqual({ max: 0.5 * SECOND, min: FRAME_24 });
+    expect(limitsOf(blended, id)).toEqual([FRAME_24, 0.5 * SECOND]);
     expect(clipById(expectDocument(setTransitionDuration(blended, id, 0.5 * SECOND)), 'wa').start).toBe(1.5 * SECOND);
     expect(setTransitionDuration(blended, id, SECOND)).toMatchObject({ error: { code: 'invalid' } });
   });
@@ -1045,7 +1048,7 @@ describe('blending transitions', () => {
       })
     );
     const many = { ...added, clips: [...added.clips, ...clips] };
-    expect(transitionDurationBounds(many, transitionId)).toEqual({ max: 1.5 * SECOND, min: FRAME_24 });
+    expect(limitsOf(many, transitionId)).toEqual([FRAME_24, 1.5 * SECOND]);
   });
 
   it('cap a duration where a slid sound would reach an unjoined sound before it', () => {
@@ -1062,7 +1065,7 @@ describe('blending transitions', () => {
     const trimmed = expectDocument(trimClip(pair, 'va', 'out', 1.5 * SECOND, true));
     const blended = expectDocument(addTransition(trimmed, 'v', 'dissolve', 0.25 * SECOND));
     const id = blended.transitions[0]!.id;
-    expect(transitionDurationBounds(blended, id)).toEqual({ max: 0.5 * SECOND, min: FRAME_24 });
+    expect(limitsOf(blended, id)).toEqual([FRAME_24, 0.5 * SECOND]);
     expect(setTransitionDuration(blended, id, 0.5 * SECOND).ok).toBe(true);
     expect(setTransitionDuration(blended, id, 0.5 * SECOND + FRAME_24)).toMatchObject({ error: { code: 'invalid' } });
   });
@@ -1079,7 +1082,7 @@ describe('blending transitions', () => {
       makeDocument({ clips: [four('a', 0), four('b', 4 * SECOND), four('c', 8 * SECOND)], format: FORMAT_24 })
     );
     const first = chain.transitions.find((transition) => transition.fromClipId === 'a')!.id;
-    expect(transitionDurationBounds(chain, first)).toEqual({ max: 3 * SECOND, min: FRAME_24 });
+    expect(limitsOf(chain, first)).toEqual([FRAME_24, 3 * SECOND]);
     expect(setTransitionDuration(chain, first, 3 * SECOND + FRAME_24)).toMatchObject({ error: { code: 'invalid' } });
     const grown = expectDocument(setTransitionDuration(chain, first, 3 * SECOND));
     expect(grown.clips.map((clip) => clip.start)).toEqual([0, SECOND, 4 * SECOND]);
@@ -1193,7 +1196,7 @@ describe('setClipSound', () => {
     expect(clipById(expectDocument(setClipSound(blended, 'w', { fadeOut: SECOND })), 'wa').fadeOut).toBe(SECOND);
   });
 
-  it('drops a stored fade on a side a transition comes to blend, so it no longer limits the other', () => {
+  it('drops a stored fade on a side a transition comes to blend only once it would limit the other', () => {
     // a's 2 s fade out fills the clip; then v blends into w, so the render fades a's end by the blend instead.
     const faded = makeDocument({
       clips: [
@@ -1207,6 +1210,12 @@ describe('setClipSound', () => {
     const blended = expectDocument(addTransition(faded, 'v', 'dissolve', 0.75 * SECOND));
     const set = clipById(expectDocument(setClipSound(blended, 'a', { fadeIn: SECOND })), 'a');
     expect([set.fadeIn, set.fadeOut]).toEqual([SECOND, undefined]);
+    // A change that does not need its room leaves it, for when the transition goes.
+    const louder = expectDocument(setClipSound(blended, 'a', { gainDb: -6 }));
+    expect(clipById(louder, 'a').fadeOut).toBe(2 * SECOND);
+    // Nor does it hold back a trim it no longer fits after.
+    const trimmed = clipById(expectDocument(trimClip(louder, 'v', 'in', SECOND)), 'a');
+    expect([trimmed.source.in, trimmed.fadeOut]).toEqual([SECOND, undefined]);
   });
 
   it('is refused on a locked track', () => {

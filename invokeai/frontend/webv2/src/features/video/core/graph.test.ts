@@ -225,6 +225,25 @@ describe('compileVideoGraph — Wan 2.2', () => {
     });
   });
 
+  it('extracts a tail window by indices counted from the same end, so its length never rests on the estimate', () => {
+    const model = wanModel('i2v_a14b');
+    // An LTX-2-sized window of an untrimmed 0-3 s clip at 30 fps: frames 71-89 of an estimated 90.
+    const tail = { ...SOURCE_VIDEO, endFrame: 89, numFrames: 90, startFrame: 71 };
+    const extract = nodeOfType(
+      compileVideoGraph(settingsFor(model, { sourceVideo: tail }), model).backendGraph,
+      'extract_video_range'
+    );
+    expect(extract).toMatchObject({ end_frame: -1, start_frame: -19 });
+    // Mid-clip bounds stay absolute.
+    const middle = { ...SOURCE_VIDEO, endFrame: 50, numFrames: 90, startFrame: 30 };
+    expect(
+      nodeOfType(
+        compileVideoGraph(settingsFor(model, { sourceVideo: middle }), model).backendGraph,
+        'extract_video_range'
+      )
+    ).toMatchObject({ end_frame: 50, start_frame: 30 });
+  });
+
   it('builds the extend graph: trim, last-frame conditioning, concat at the source fps', () => {
     const model = wanModel('i2v_a14b');
     const settings = settingsFor(model, { sourceVideo: SOURCE_VIDEO });
@@ -552,7 +571,12 @@ describe('compileVideoGraph — MiniMax H3 Ref2VA', () => {
       is_intermediate: true,
     });
     expect(nodeOfType(backendGraph, 'video_concat')).toMatchObject({ id: 'video_output', transition: 'crossfade' });
-    expect(nodeOfType(backendGraph, 'extract_video_range')).toMatchObject({ end_frame: -2, fps: 24, start_frame: 10 });
+    // 10-400 of an estimated 402: both counted from the end, -392 to -2, so 391 frames whatever the real count.
+    expect(nodeOfType(backendGraph, 'extract_video_range')).toMatchObject({
+      end_frame: -2,
+      fps: 24,
+      start_frame: -392,
+    });
     expect(hasEdge(backendGraph, 'source_video', 'video', 'source_clip_collect', 'item')).toBe(true);
     expect(hasEdge(backendGraph, 'extension_clip', 'video', 'clips_to_join', 'item')).toBe(true);
 

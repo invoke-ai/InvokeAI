@@ -185,6 +185,17 @@ const TransitionMenu = ({
     [onClose]
   );
   const remove = useCallback(() => edit((doc) => removeTransition(doc, transition.id)), [edit, transition.id]);
+  // Leaving a generated transition removes its bridge; its runs still queued stop quietly, as on Delete region.
+  const removingEdit = useRegionRemovingEdit();
+  const pickType = useCallback(
+    ({ value }: { value: string }) => {
+      const type = BLENDING_TYPES.find((candidate) => candidate === value);
+      if (type) {
+        removingEdit((doc) => setTransitionType(doc, transition.id, type));
+      }
+    },
+    [removingEdit, transition.id]
+  );
 
   return (
     <Menu.Root
@@ -198,9 +209,14 @@ const TransitionMenu = ({
       <Portal>
         <Menu.Positioner>
           <MenuContent minW="12rem">
-            {BLENDING_TYPES.map((type) => (
-              <TypeMenuItem key={type} transition={transition} type={type} />
-            ))}
+            <Menu.RadioItemGroup value={transition.type} onValueChange={pickType}>
+              {BLENDING_TYPES.map((type) => (
+                <Menu.RadioItem key={type} value={type}>
+                  <Menu.ItemIndicator />
+                  <Menu.ItemText>{t(`widgets.timeline.transitionTypes.${type}`)}</Menu.ItemText>
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioItemGroup>
             <MenuActionItem
               icon={transition.type === 'generate' ? CheckIcon : SparklesIcon}
               label={t('widgets.timeline.transitionTypes.generate')}
@@ -224,22 +240,3 @@ const TransitionMenu = ({
 };
 
 const noop = () => {};
-
-const TypeMenuItem = ({ transition, type }: { transition: Transition; type: BlendingType }) => {
-  const { t } = useTranslation();
-  // Leaving a generated transition removes its bridge; its runs still queued stop quietly, as on Delete region.
-  const removingEdit = useRegionRemovingEdit();
-  const select = useCallback(
-    () => removingEdit(transition.regionId ?? '', (doc) => setTransitionType(doc, transition.id, type)),
-    [removingEdit, transition.id, transition.regionId, type]
-  );
-
-  return (
-    <MenuActionItem
-      icon={type === transition.type ? CheckIcon : undefined}
-      label={t(`widgets.timeline.transitionTypes.${type}`)}
-      value={`type:${type}`}
-      onSelect={select}
-    />
-  );
-};
