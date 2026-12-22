@@ -7386,6 +7386,7 @@
         "duration": "Duration",
         "start": "Start",
         "end": "End",
+        "selection": { "start": "From", "end": "To" },
         "generatedDuration": "Lasts {{duration}}, the length of its bridge region."
       },
       "notices": {

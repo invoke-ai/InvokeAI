@@ -1649,8 +1649,6 @@ describe('range spans', () => {
 
   it('selects part of a clip with the range tool, shows and takes its exact edges, and lets Escape clear it', async () => {
     withFox();
-    // The edge row's fields, not the inspector's, which share their names.
-    store.setInspector(false);
     await render();
     await userEvent.click(button('Range'));
     const rect = videoClip().getBoundingClientRect();
@@ -2689,6 +2687,32 @@ describe('inspector', () => {
 
     await typeIn('Duration', '00:02.00');
     await vi.waitFor(() => expect(doc().clips.map((clip) => clip.start)).toEqual([0, 0, 2 * SECOND, 2 * SECOND]));
+  });
+
+  it('says why a dissolve typed shorter stays where what follows blocks it', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    store.edit((document) => addTransition(document, clipsOf('video')[0]!.id, 'dissolve'));
+    // Right after the second sound, on its track.
+    const sound = clipsOf('audio')[1]!;
+    store.load({ ...doc(), clips: [...doc().clips, { ...sound, id: 'after', linkId: null, start: 7 * SECOND }] });
+    store.select(doc().transitions[0]!.id);
+    await render();
+    const notice = vi.spyOn(toaster, 'create');
+
+    await typeIn('Duration', '00:00.12');
+    await vi.waitFor(() =>
+      expect(notice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: 'Something now sits where the clips would slide back to. Move it first.',
+        })
+      )
+    );
+    expect(doc().transitions[0]!.duration).toBe(SECOND);
+    expect(inspectorField('Duration').value).toBe('00:01.00');
+    notice.mockRestore();
   });
 
   it("moves a selected region's end", async () => {

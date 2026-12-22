@@ -4,6 +4,7 @@ import type { FrameRate } from '@features/sequence/core/ticks';
 import { Stack, Text } from '@chakra-ui/react';
 import { BLENDING_TYPES, isBlending } from '@features/sequence/core/document';
 import {
+  fitTransitionDuration,
   GAIN_DB_RANGE,
   setClipSound,
   setRegionEdge,
@@ -11,7 +12,6 @@ import {
   setTransitionType,
   soundBlend,
   soundClipOf,
-  transitionDurationBounds,
 } from '@features/sequence/core/edits';
 import { moveSpanEdge } from '@features/sequence/core/timelineGesture';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
@@ -19,6 +19,7 @@ import { Button } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
 import { ScrubberField, type ScrubberScale } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
+import { toaster } from '@platform/ui/toaster';
 import { SparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -53,7 +54,7 @@ export const TimelineInspector = () => {
   }
   return (
     <Stack
-      aria-label={selected ? t(`widgets.timeline.inspector.${selected.kind}`) : t('widgets.timeline.span.title')}
+      aria-label={t(`widgets.timeline.inspector.${selected ? selected.kind : 'toggle'}`)}
       borderColor="border.subtle"
       borderLeftWidth="1px"
       flex="none"
@@ -192,6 +193,7 @@ const ClipSound = ({
 
 const TransitionFields = ({ fps, transition }: { fps: FrameRate; transition: Transition }) => {
   const { t } = useTranslation();
+  const store = useTimelineStore();
   const edit = useTimelineEdit();
   const typeOptions = useMemo(
     () => BLENDING_TYPES.map((value) => ({ label: t(`widgets.timeline.transitionTypes.${value}`), value })),
@@ -203,13 +205,21 @@ const TransitionFields = ({ fps, transition }: { fps: FrameRate; transition: Tra
   );
   const target = useMemo(() => ({ id: transition.id }), [transition.id]);
   const commitDuration = useCallback(
-    ({ id }: { id: string }, at: number) =>
-      edit((doc) => {
-        // Typed past either end, the duration stops there, as a dragged region edge does.
-        const bounds = transitionDurationBounds(doc, id);
-        return setTransitionDuration(doc, id, bounds ? Math.min(bounds.max, Math.max(bounds.min, at)) : at);
-      }),
-    [edit]
+    ({ id }: { id: string }, at: number) => {
+      const fit = fitTransitionDuration(store.getSnapshot().document, id, at);
+      const refused = edit((doc) => setTransitionDuration(doc, id, fit?.duration ?? at));
+      // It stops where something is in the way, as a dragged region edge does, but a typed value left unmet says why.
+      if (!refused && fit?.stopped) {
+        toaster.create({
+          description: t(
+            `widgets.timeline.notices.${at < fit.duration ? 'slideBackDescription' : 'invalidDescription'}`
+          ),
+          title: t('widgets.timeline.notices.invalid'),
+          type: 'warning',
+        });
+      }
+    },
+    [edit, store, t]
   );
 
   if (!isBlending(transition)) {
@@ -315,10 +325,10 @@ const SelectionFields = ({ fps }: { fps: FrameRate }) => {
         {t('widgets.timeline.span.title')}
       </Text>
       {(['start', 'end'] as const).map((edge) => (
-        <Field key={edge} label={t(`widgets.timeline.edges.selection.${edge}`)}>
+        <Field key={edge} label={t(`widgets.timeline.inspector.selection.${edge}`)}>
           <TimecodeField
             fps={fps}
-            label={t(`widgets.timeline.edges.selection.${edge}`)}
+            label={t(`widgets.timeline.inspector.selection.${edge}`)}
             target={targets[edge]}
             ticks={span[edge]}
             onCommit={commitEdge}

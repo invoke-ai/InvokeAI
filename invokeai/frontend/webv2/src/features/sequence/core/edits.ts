@@ -652,16 +652,16 @@ export const setTransitionDuration = (doc: SequenceDocument, transitionId: strin
 };
 
 /**
- * The durations `setTransitionDuration` takes, found by trying it: from the current duration up and down the frame
- * grid. Each end returned is accepted and the frame past it is refused. Null when the transition or its clips are
- * missing, or the current duration itself is refused (a document saved with its sounds out of order).
- * shortcut: a binary search assumes what is accepted is one interval, as moving items only collide further away; if
- * a gap inside it ever shows up, step frame by frame instead.
+ * The duration `setTransitionDuration` takes for `wanted`, found by trying it: `wanted` (kept to a frame up to the
+ * shorter clip) where it fits, else the last one that does on the way there from the current duration, and `stopped`.
+ * What fits can have gaps, as a sound slides over a shorter one and clears it again. Null when the transition or its
+ * clips are missing, or the current duration itself is refused (a document saved with its sounds out of order).
  */
-export const transitionDurationBounds = (
+export const fitTransitionDuration = (
   doc: SequenceDocument,
-  transitionId: string
-): { min: number; max: number } | null => {
+  transitionId: string,
+  wanted: number
+): { duration: number; stopped: boolean } | null => {
   const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
   const from = doc.clips.find((clip) => clip.id === transition?.fromClipId);
   const to = doc.clips.find((clip) => clip.id === transition?.toClipId);
@@ -670,21 +670,17 @@ export const transitionDurationBounds = (
     return null;
   }
   const frame = frameTicks(doc);
-  // `fitting` is accepted and `refused` is not; they close in until a frame apart.
-  const edge = (refused: number) => {
-    let fitting = transition.duration;
-    while (Math.abs(refused - fitting) > frame) {
-      const middle = fitting + Math.trunc((refused - fitting) / 2 / frame) * frame;
-      if (fits(middle)) {
-        fitting = middle;
-      } else {
-        refused = middle;
-      }
-    }
-    return fitting;
-  };
   const longest = Math.min(from.source.out - from.source.in, to.source.out - to.source.in);
-  return { max: edge(longest + frame), min: edge(0) };
+  const target = Math.max(frame, Math.min(Math.floor(longest / frame) * frame, snap(doc, wanted)));
+  if (fits(target)) {
+    return { duration: target, stopped: false };
+  }
+  const step = Math.sign(target - transition.duration) * frame;
+  let duration = transition.duration;
+  while (fits(duration + step)) {
+    duration += step;
+  }
+  return { duration, stopped: true };
 };
 
 /** A blending transition lets linked sounds overlap, so a link change that leaves them overlapping unlinked is refused. */
@@ -1051,8 +1047,6 @@ export const setClipSound = (
   const length = target.source.out - target.source.in;
   // Assigned in place, so a value that does not change leaves the clip's JSON, and so the undo history, alone.
   const next: Clip = { ...target };
-  // The render ignores a fade on a blended side, so a stored one goes rather than limit the other fade.
-  blended.forEach((key) => delete next[key]);
   const assign = (key: 'gainDb' | 'fadeIn' | 'fadeOut', value: number) => {
     if (value === 0) {
       delete next[key];
@@ -1060,15 +1054,20 @@ export const setClipSound = (
       next[key] = value;
     }
   };
+  // The render ignores a fade on a blended side: a stored one waits for the transition to go, and gives way below.
+  const kept = (key: 'fadeIn' | 'fadeOut') => (blend[key] === undefined ? (next[key] ?? 0) : 0);
   const fade = (ticks: number, room: number) => Math.min(Math.max(0, snap(doc, ticks)), room);
   if (gainDb !== undefined) {
     assign('gainDb', gainDb);
   }
   if (fadeIn !== undefined) {
-    assign('fadeIn', fade(fadeIn, length - (fadeOut === undefined ? (next.fadeOut ?? 0) : 0)));
+    assign('fadeIn', fade(fadeIn, length - (fadeOut === undefined ? kept('fadeOut') : 0)));
   }
   if (fadeOut !== undefined) {
-    assign('fadeOut', fade(fadeOut, length - (next.fadeIn ?? 0)));
+    assign('fadeOut', fade(fadeOut, length - kept('fadeIn')));
+  }
+  if ((next.fadeIn ?? 0) + (next.fadeOut ?? 0) > length) {
+    blended.forEach((key) => delete next[key]);
   }
   return commit(doc, { ...doc, clips: doc.clips.map((other) => (other.id === target.id ? next : other)) });
 };

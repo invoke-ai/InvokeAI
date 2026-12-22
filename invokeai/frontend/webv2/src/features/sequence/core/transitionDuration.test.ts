@@ -8,9 +8,9 @@ import {
   addRegion,
   addTransition,
   extendClip,
+  fitTransitionDuration,
   moveClip,
   setTransitionDuration,
-  transitionDurationBounds,
   trimClip,
 } from './edits';
 import { FORMAT_24, FRAME_24 as F, makeClip, makeDocument, makeRegion } from './sequence.testing';
@@ -98,29 +98,35 @@ const ok = (result: EditResult) => {
   return result.document;
 };
 
-/** Every way the bounds can be wrong, as messages; empty when they are exact. */
-const boundsProblems = (doc: SequenceDocument, transitionId: string, random: () => number): string[] => {
-  const bounds = transitionDurationBounds(doc, transitionId);
-  if (!bounds) {
-    return ['no bounds'];
-  }
-  const problems = bounds.min > bounds.max ? [`inverted ${bounds.min}..${bounds.max}`] : [];
-  const check = (duration: number, fits: boolean) => {
+/** Every way a fitted duration can be wrong, as messages, for each duration a blend can be asked for. */
+const fitProblems = (doc: SequenceDocument, transitionId: string): string[] => {
+  const problems: string[] = [];
+  const { duration: current, fromClipId, toClipId } = doc.transitions.find((t) => t.id === transitionId)!;
+  const longest = Math.min(
+    ...doc.clips.filter((c) => c.id === fromClipId || c.id === toClipId).map((c) => c.source.out - c.source.in)
+  );
+  const accepted = new Set<number>();
+  for (let duration = 0; duration <= longest + F; duration += F) {
     const result = setTransitionDuration(doc, transitionId, duration);
-    if (result.ok !== fits) {
-      problems.push(`${duration} ${result.ok ? 'accepted' : 'refused'} with bounds ${bounds.min}..${bounds.max}`);
+    if (result.ok) {
+      accepted.add(duration);
+      const issues = [...validateSequence(result.document), ...renderIssues(result.document)];
+      problems.push(...issues.map((issue) => `${duration} made ${issue}`));
     }
-    const issues = result.ok ? [...validateSequence(result.document), ...renderIssues(result.document)] : [];
-    if (issues.length > 0) {
-      problems.push(`${duration} made ${issues.join('; ')}`);
+  }
+  for (let wanted = 0; wanted <= longest + F; wanted += F) {
+    const target = Math.max(F, Math.min(longest, wanted));
+    let expected = target;
+    if (!accepted.has(target)) {
+      expected = current;
+      while (accepted.has(expected + Math.sign(target - current) * F)) {
+        expected += Math.sign(target - current) * F;
+      }
     }
-  };
-  check(bounds.min, true);
-  check(bounds.max, true);
-  check(bounds.min - F, false);
-  check(bounds.max + F, false);
-  for (let i = 0; i < 3; i += 1) {
-    check(bounds.min + Math.floor(random() * ((bounds.max - bounds.min) / F + 1)) * F, true);
+    const fit = fitTransitionDuration(doc, transitionId, wanted);
+    if (fit?.duration !== expected || fit.stopped !== (expected !== target)) {
+      problems.push(`${wanted} fitted to ${JSON.stringify(fit)}, not ${expected}`);
+    }
   }
   return problems;
 };
@@ -204,8 +210,8 @@ const randomDocument = (random: () => number): SequenceDocument | null => {
   return doc;
 };
 
-describe('transitionDurationBounds', () => {
-  it('holds exactly what setTransitionDuration accepts, and that renders, across random sequences', () => {
+describe('fitTransitionDuration', () => {
+  it('finds what setTransitionDuration accepts, and that renders, across random sequences', () => {
     const random = seeded(20261217);
     const problems: string[] = [];
     let probed = 0;
@@ -215,15 +221,35 @@ describe('transitionDurationBounds', () => {
       expect(doc && renderIssues(doc)).not.toEqual(expect.arrayContaining([expect.any(String)]));
       for (const transition of doc?.transitions.filter(isBlending) ?? []) {
         probed += 1;
-        problems.push(...boundsProblems(doc!, transition.id, random).map((problem) => `run ${run}: ${problem}`));
+        problems.push(...fitProblems(doc!, transition.id).map((problem) => `run ${run}: ${problem}`));
       }
     }
     expect(probed).toBeGreaterThan(120);
     expect(problems).toEqual([]);
   });
 
-  const random = seeded(1);
-  const only = (doc: SequenceDocument) => boundsProblems(doc, doc.transitions[0]!.id, random);
+  const only = (doc: SequenceDocument) => fitProblems(doc, doc.transitions[0]!.id);
+
+  it('takes a duration past a gap where the slid sound sits on a shorter one, and stops before the gap', () => {
+    const doc = ok(
+      addTransition(
+        sequence([
+          picture('a', 0, 48, 'v1', 'L1'),
+          sound('as', 0, 48, 'a1', 'L1'),
+          picture('b', 48 * F, 48, 'v1', 'L2'),
+          sound('bs', 48 * F, 4, 'a2', 'L2'),
+          sound('x', 44 * F, 2, 'a2'),
+        ]),
+        'a',
+        'dissolve',
+        F
+      )
+    );
+    const fit = (frames: number) => fitTransitionDuration(doc, doc.transitions[0]!.id, frames * F);
+    expect(fit(5)).toEqual({ duration: 2 * F, stopped: true });
+    expect(fit(8)).toEqual({ duration: 8 * F, stopped: false });
+    expect(only(doc)).toEqual([]);
+  });
 
   it('holds when the later clip comes first in the document and the blend spans the earlier clip', () => {
     expect(
