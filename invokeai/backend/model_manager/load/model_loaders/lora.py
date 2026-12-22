@@ -23,6 +23,7 @@ from invokeai.backend.patches.lora_conversions.lora_families import (
     lora_family_for,
     raise_if_registered_by_an_earlier_version,
 )
+from invokeai.backend.patches.lora_conversions.lora_key_parse import is_bundled_embedding
 from invokeai.backend.patches.lora_conversions.lycoris_flat_lora_constants import lycoris_flat_family
 from invokeai.backend.patches.lora_conversions.lycoris_flat_lora_conversion_utils import (
     lora_model_from_lycoris_flat_state_dict,
@@ -57,7 +58,7 @@ class LoRALoader(ModelLoader):
 
         # Strip 'bundle_emb' keys - these are unused and currently cause downstream errors.
         # To revisit later to determine if they're needed/useful.
-        state_dict = {k: v for k, v in state_dict.items() if not k.startswith("bundle_emb")}
+        state_dict = {k: v for k, v in state_dict.items() if not is_bundled_embedding(k)}
 
         # Normalize PEFT named-adapter keys (e.g. `lora_A.default.weight` → `lora_A.weight`)
         # so the downstream format detectors and converters see canonical PEFT keys.

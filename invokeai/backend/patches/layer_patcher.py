@@ -5,7 +5,7 @@ from itertools import chain
 from typing import Dict, Iterable, Optional, Tuple
 
 import torch
-from transformers import CLIPTextModel
+from transformers import CLIPTextModel, Qwen3Model
 
 from invokeai.backend.model_manager.load.model_cache.model_cache import patch_transfer_lock
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
@@ -511,6 +511,11 @@ class LayerPatcher:
         # CLIPTextModel (CLIPTextModelWithProjection keeps it), so drop the prefix for that class.
         if isinstance(model, CLIPTextModel):
             layer_key = layer_key.removeprefix("text_model_" if layer_key_is_flattened else "text_model.")
+        # LoRA formats address a Qwen3 text encoder as `Qwen3ForCausalLM` does, under `model.`. `Qwen3Model` (what a
+        # diffusers pipeline folder's encoder loads as) is that inner model: its modules start at `layers`, so a key
+        # with `model.` never resolves there.
+        if isinstance(model, Qwen3Model):
+            layer_key = layer_key.removeprefix("model_" if layer_key_is_flattened else "model.")
 
         if not layer_key_is_flattened:
             return layer_key, model.get_submodule(layer_key)

@@ -255,7 +255,8 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | SD 1.x / 2.x | ✓ (LyCORIS, Diffusers) | ✓ | IP-Adapter, T2I-Adapter (SD 1.x), textual inversion |
 | SDXL | ✓ (LyCORIS, Diffusers, OMI) | ✓ | IP-Adapter, T2I-Adapter, textual inversion |
 | FLUX.1 | ✓ (LyCORIS, Diffusers, OMI) | ✓ | Control LoRA, IP-Adapter, Redux |
-| FLUX.2, Z-Image | ✓ (LyCORIS, Diffusers) | FLUX.2 [dev] (checkpoint de archivo único), Z-Image | |
+| FLUX.2 | ✓ (LyCORIS, Diffusers) | FLUX.2 [dev] (checkpoint de archivo único) | |
+| Z-Image | ✓ (archivos ai-toolkit/ComfyUI, diffusers/PEFT y kohya, LyCORIS de SimpleTuner, también DoRA; se rechazan los archivos con los nombres de módulo originales de Z-Image, LoKr o LoHa en nombres con puntos o claves sin prefijo, como se indica en la página de la familia) | Z-Image | |
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya y Diffusers PEFT, incluido LoKR, y para Qwen-Image LoHA, donde se indica en la página de la familia) | Qwen-Image (checkpoint de archivo único: ControlNet Unions de Fun e InstantX; InstantX Inpainting se rechaza), Anima (ControlNet-LLLite) | Control LoRA de Krea-2 |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT y kohya, incluidos LoKR, LoHA y DoRA, como se indica en la página de la familia) | ✗ | |
 | FLUX.3 | ✓ (archivos de diffusers/PEFT, ComfyUI y ai-toolkit y carpetas Diffusers, incluido DoRA, y LoKR y LoHA con nombres de módulo de diffusers o de BFL; los nombres aplanados `lycoris_…` de LyCORIS no se reconocen, y los adaptadores PEFT LoKr/LoHa con una cabecera de diffusers y los extractos de destilación se rechazan, como se indica en la página de la familia) | ✗ | |
@@ -323,6 +324,8 @@ Un Control LoRA de Krea-2 es un único archivo `.safetensors` con el formato de
 que lleva 128 características, el doble de la anchura latente de Krea-2, al estado oculto de 6144 de anchura de Krea-2. Se instala como **Control
 LoRA** para Krea-2; un archivo con cualquier otra clave, un `.A` o `.B` sin pareja, o una proyección que falta o tiene otra
 forma no se reconoce como tal. Consulta la [página de la familia](/users-guide/models/local-models/krea-2/#control-lora).
+
+Los LoRA de Z-Image solo pueden nombrar capas Linear del transformer diffusers de Z-Image (bajo `diffusion_model.`, `transformer.`, `base_model.model.transformer.` o el `lora_unet__` de kohya) o de su codificador de texto Qwen3 (bajo `text_encoder.` o `base_model.model.text_encoder.`), cada una como un par de bajo rango completo con `alpha` y magnitud DoRA opcionales. Un archivo con los nombres de módulo originales (ComfyUI) de Z-Image (`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`), con capas LoKr, LoHa o de diferencia completa en nombres con puntos, con claves sin un prefijo así, con medio par, con una capa que no encaja con el peso que nombra o con tensores que no son parámetros de LoRA se rechaza al instalarlo, con el motivo; uno instalado antes falla con el mismo motivo cuando una generación lo usa. Los archivos `lora_unet_layers_N_attention_qkv` de musubi-tuner usan los nombres originales y no se reconocen como LoRA de Z-Image. Un archivo en el que ninguna capa nombra un Linear del transformer o del codificador de Z-Image con la forma adecuada, por ejemplo uno con solo `attention.qkv` y `attention.out`, no se reconoce como LoRA de Z-Image.
 
 En Z-Image, Qwen-Image, Anima y MOSS-Image, el DoRA en el formato `lora_A`/`lora_B` (`dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) se aplica con su magnitud. DoRA funciona donde el peso del transformer se pueda descuantizar (GGUF, SDNQ, int8/int4-convrot, nvfp4, fp8), pero no

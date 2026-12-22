@@ -146,9 +146,20 @@ entweder eine einzelne Konditionierung oder eine Sammlung davon.
 
 ## LoRA
 
-Z-Image-LoRAs werden in den Formaten Kohya, PEFT/Diffusers und LyCORIS unterstützt. Sie werden sowohl auf den
-Transformer als auch auf den Qwen3-Encoder angewendet. Verwenden Sie im Workflow-Editor **Apply LoRA - Z-Image** oder **Apply LoRA
-Collection - Z-Image**.
+Z-Image-LoRAs werden auf den Transformer und, wenn die Datei Textencoder-Layer enthält (unter `text_encoder.` oder `base_model.model.text_encoder.`), auf den
+Qwen3-Encoder angewendet. InvokeAI liest ai-toolkit- und ComfyUI-Dateien (`diffusion_model.`), diffusers- und
+PEFT-Dateien (`transformer.`, `base_model.model.transformer.`), kohya-Dateien (`lora_unet__…`) und SimpleTuners LyCORIS-Dateien
+(`lycoris_`). Verwenden Sie im Workflow-Editor **Apply LoRA - Z-Image** oder **Apply LoRA Collection - Z-Image**.
+
+Jeder Schlüssel einer Datei muss einen Linear-Layer von Z-Images diffusers-Transformer oder seines Qwen3-Encoders
+benennen, als Teil eines vollständigen Low-Rank-Paars mit optionalem `alpha` und optionaler DoRA-Magnitude. Eine Datei
+mit anderen Schlüsseln wird bei der Installation abgelehnt, und die Installationswarteschlange nennt den Grund: Z-Images
+ursprüngliche ComfyUI-Modulnamen (`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`), LoKr-, LoHa- oder
+Full-Diff-Layer in Punkt-Namen, Schlüssel ohne ein Präfix, das Z-Image-LoRAs verwenden, ein halbes Paar, ein Layer, dessen
+Shape nicht zum benannten Linear passt, oder Tensoren, die keine LoRA-Parameter sind (ein volles Gewicht, ein Bias, eine
+Norm). Die Dateien `lora_unet_layers_N_attention_qkv` von musubi-tuner nutzen die ursprünglichen Namen und werden nicht als
+Z-Image-LoRAs erkannt. Eine früher installierte Z-Image-LoRA, die jetzt abgelehnt wird, scheitert mit demselben Grund,
+sobald eine Generierung sie verwendet. Eine Datei, in der kein Layer einen Linear von Z-Images Transformer oder Encoder in passender Shape benennt, etwa eine mit nur `attention.qkv` und `attention.out`, wird gar nicht als Z-Image-LoRA erkannt.
 
 DoRA-LoRAs werden mit ihren Magnituden im Layout `lora_A`/`lora_B` angewendet (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) sowie im kohya-Layout. DoRA läuft auf den GGUF-, SDNQ-, NVFP4-, fp8- und int8-Builds, aber nicht auf bitsandbytes-NF4- oder LLM.int8-Gewichten.

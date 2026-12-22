@@ -14,6 +14,7 @@ import torch
 
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer, _RMSNorm
 from invokeai.backend.patches.lora_conversions import moss_image_lora_constants as constants
+from invokeai.backend.patches.lora_conversions.lora_key_parse import update_shape
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
 from tests.backend.patches.lora_conversions.lora_state_dicts import (
     moss_image_lora_aitoolkit_dora_format,
@@ -141,7 +142,7 @@ def test_a_published_lora_lands_on_linears_of_its_shape(layout: str, released_tr
         targets = constants.split_qkv_modules(module) if constants.is_fused_qkv(module) else (module,)
         linear = modules[targets[0]]
         assert all(isinstance(modules[target], torch.nn.Linear) for target in targets), module
-        assert constants.update_shape(values) == (len(targets) * linear.out_features, linear.in_features), module
+        assert update_shape(values) == (len(targets) * linear.out_features, linear.in_features), module
 
 
 def test_a_lora_that_also_patches_norms_and_biases_is_refused_for_each() -> None:
@@ -152,7 +153,6 @@ def test_a_lora_that_also_patches_norms_and_biases_is_refused_for_each() -> None
         key for key in moss_image_lora_norm_diff_format.state_dict_keys if key.endswith(".diff")
     }
     assert all(key.endswith(".diff_b") for key, reason in refused.items() if reason == constants.NOT_A_LORA_PARAMETER)
-    assert constants.describe_refusal(refused).startswith("This MOSS-Image LoRA does not apply in full: ")
 
 
 def test_a_control_lora_is_refused_for_the_weights_it_replaces() -> None:

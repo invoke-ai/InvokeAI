@@ -22,8 +22,11 @@ from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
         pytest.param(
             (
                 lora_model_from_z_image_state_dict,
-                "diffusion_model.layers.0.attention.to_q",
-                "lora_transformer-layers.0.attention.to_q",
+                "diffusion_model.all_x_embedder.2-1",
+                "lora_transformer-all_x_embedder.2-1",
+                (3840, 64),
+                ValueError,
+                r"do not make exactly one complete layer.*'diffusion_model\.all_x_embedder\.2-1\.lora_A\.weight'",
             ),
             id="z-image",
         ),
@@ -32,6 +35,9 @@ from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
                 lora_model_from_qwen_image_state_dict,
                 "transformer_blocks.0.attn.to_q",
                 "lora_transformer-transformer_blocks.0.attn.to_q",
+                (18, 20),
+                KeyError,
+                r"lora_B\.weight",
             ),
             id="qwen-image",
         ),
@@ -40,6 +46,9 @@ from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
                 lora_model_from_anima_state_dict,
                 "diffusion_model.blocks.0.self_attn.q_proj",
                 "lora_transformer-blocks.0.self_attn.q_proj",
+                (18, 20),
+                KeyError,
+                r"lora_B\.weight",
             ),
             id="anima",
         ),
@@ -62,18 +71,18 @@ def converter_and_paths(request):
     ],
 )
 def test_lora_patch_applies_layer_alpha(converter_and_paths, weight_keys, file_alpha, fallback, expected_alpha):
-    convert, source, target = converter_and_paths
+    convert, source, target, (rows, cols), _, _ = converter_and_paths
     down_key, up_key = weight_keys
     state_dict = {
-        f"{source}.{down_key}.weight": torch.ones(16, 20, dtype=torch.float64),
-        f"{source}.{up_key}.weight": torch.ones(18, 16, dtype=torch.float64),
+        f"{source}.{down_key}.weight": torch.ones(16, cols, dtype=torch.float64),
+        f"{source}.{up_key}.weight": torch.ones(rows, 16, dtype=torch.float64),
     }
     if file_alpha is not None:
         state_dict[f"{source}.alpha"] = torch.tensor(file_alpha, dtype=torch.float64)
 
     layer = convert(state_dict, alpha=fallback).layers[target]
     assert isinstance(layer, LoRALayer)
-    original = torch.zeros(18, 20, dtype=torch.float64)
+    original = torch.zeros(rows, cols, dtype=torch.float64)
     actual = layer.get_parameters({"weight": original}, weight=0.5)["weight"]
 
     # Each entry of B @ A is the rank, so alpha/rank cancels the rank.
@@ -81,9 +90,9 @@ def test_lora_patch_applies_layer_alpha(converter_and_paths, weight_keys, file_a
 
 
 def test_incomplete_peft_pair_still_raises(converter_and_paths):
-    convert, source, _ = converter_and_paths
-    with pytest.raises(KeyError, match=r"lora_B\.weight"):
-        convert({f"{source}.lora_A.weight": torch.ones(16, 20)})
+    convert, source, _, (_, cols), error, message = converter_and_paths
+    with pytest.raises(error, match=message):
+        convert({f"{source}.lora_A.weight": torch.ones(16, cols)})
 
 
 def test_saved_alpha_scales_existing_lora_sidecar_on_packed_int8():
