@@ -9,6 +9,7 @@ from diffusers.models.transformers.transformer_kandinsky import (
 )
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import keeps_float32
+from invokeai.backend.kandinsky_image_sr.sampling import LATENT_CHANNELS, LATENT_SIZE
 from invokeai.backend.kandinsky_image_sr.transformer import (
     KandinskyImageSRBakedBlock,
     KandinskyImageSRBakedTransformer3DModel,
@@ -30,8 +31,10 @@ def tiny_model(dtype: torch.dtype = torch.float32) -> KandinskyImageSRBakedTrans
     return model.eval()
 
 
-def hidden_states(size: int = 4, batch: int = 1) -> torch.Tensor:
-    return torch.randn(batch, 1, size, size, 2, generator=torch.Generator().manual_seed(0)).to(torch.bfloat16)
+def hidden_states(size: int = LATENT_SIZE, batch: int = 1) -> torch.Tensor:
+    return torch.randn(batch, 1, size, size, LATENT_CHANNELS, generator=torch.Generator().manual_seed(0)).to(
+        torch.bfloat16
+    )
 
 
 # The baked tables only run under bf16 autocast, so bf16 itself is the subject; see tests/AGENTS.md on CPU bf16 GEMMs.
@@ -40,8 +43,8 @@ def test_forward_under_bf16_autocast_predicts_a_finite_tile_of_the_input_shape()
     model = tiny_model(torch.bfloat16)
     with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
         first = model(hidden_states(), 0.1)
-        second = model(hidden_states(), 0.2)
-    assert first.shape == (1, 1, 4, 4, 2)
+        second = model(hidden_states(), 0.15)
+    assert first.shape == (1, 1, LATENT_SIZE, LATENT_SIZE, LATENT_CHANNELS)
     assert bool(torch.isfinite(first.float()).all())
     # The timestep selects a different table row.
     assert not torch.equal(first, second)
@@ -58,16 +61,16 @@ def test_forward_without_bf16_autocast_is_refused() -> None:
 def test_a_timestep_without_a_table_row_is_refused() -> None:
     model = tiny_model()
     with pytest.raises(ValueError, match="not baked"):
-        model.baked_timestep_index(0.15)
+        model.baked_timestep_index(0.12)
     with torch.autocast("cpu", dtype=torch.bfloat16), pytest.raises(ValueError, match="not baked"):
-        model(hidden_states(), 0.15)
+        model(hidden_states(), 0.12)
 
 
 def test_a_latent_of_another_size_or_a_batch_is_refused() -> None:
     model = tiny_model()
     with torch.autocast("cpu", dtype=torch.bfloat16):
-        with pytest.raises(ValueError, match="4x4 latents"):
-            model(hidden_states(size=8), 0.1)
+        with pytest.raises(ValueError, match="128x128 latents"):
+            model(hidden_states(size=64), 0.1)
         with pytest.raises(ValueError, match="one tile per call"):
             model(hidden_states(batch=2), 0.1)
 

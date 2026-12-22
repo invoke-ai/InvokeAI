@@ -12,6 +12,7 @@ zero-initialised table can make a comparison vacuous.
 """
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -19,13 +20,14 @@ import gguf
 import numpy as np
 import torch
 from gguf.quants import dequantize, quantize
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     GGUF_ARCHITECTURE,
     TRANSFORMER_CONFIG_KEY,
     keeps_float32,
 )
+from invokeai.backend.kandinsky_image_sr.sampling import LATENT_CHANNELS, LATENT_SIZE
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
 from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
     KandinskyImageSR_Checkpoint_Config,
@@ -38,19 +40,20 @@ from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from tests.fixtures.loader_seams import admission_cache
 
+# The released latent contract (16 channels, 128x128 per tile) in 16x16 patches, so a tile is 64 tokens.
 TINY_CONFIG = {
-    "in_visual_dim": 2,
-    "out_visual_dim": 2,
+    "in_visual_dim": LATENT_CHANNELS,
+    "out_visual_dim": LATENT_CHANNELS,
     "time_dim": 32,
-    "patch_size": [1, 2, 2],
+    "patch_size": [1, 16, 16],
     "model_dim": 64,
     "ff_dim": 128,
     "num_visual_blocks": 2,
     "axes_dims": [16, 8, 8],
     "visual_cond": False,
     "attention_type": "regular",
-    "baked_timesteps": [0.1, 0.2],
-    "baked_latent_size": 4,
+    "baked_timesteps": [0.1, 0.15],
+    "baked_latent_size": LATENT_SIZE,
     "baked_visual_modulation": True,
 }
 
@@ -141,6 +144,22 @@ def int8_state_dict(config: dict = TINY_CONFIG, marker: dict = INT8_MARKER) -> d
     return state_dict
 
 
+def mark_layer(
+    tensors: dict[str, torch.Tensor], layer: str, marker: dict = INT8_MARKER, *, codes: bool = True
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Mark `layer` in an `int8_state_dict` as quantized: random int8 codes (left dense with `codes=False`, as a
+    repack that kept the marker would) with a per-row scale for a 2-D weight and a per-tensor one otherwise, and the
+    marker. Returns the weight and scale now in `tensors`."""
+    shape = tensors[f"{layer}.weight"].shape
+    generator = torch.Generator().manual_seed(2)
+    if codes:
+        tensors[f"{layer}.weight"] = torch.randint(-127, 128, shape, generator=generator, dtype=torch.int8)
+    scale = 0.01 + 0.01 * torch.rand(shape[0], 1, generator=generator) if len(shape) == 2 else torch.tensor(0.02)
+    tensors[f"{layer}.weight_scale"] = scale
+    tensors[f"{layer}.comfy_quant"] = torch.tensor(list(json.dumps(marker).encode()), dtype=torch.uint8)
+    return tensors[f"{layer}.weight"], scale
+
+
 def write_int8(
     path: Path, state_dict: dict[str, torch.Tensor] | None = None, *, metadata: dict[str, str] | None = None
 ) -> dict[str, torch.Tensor]:
@@ -150,6 +169,26 @@ def write_int8(
         tensors, str(path), metadata={TRANSFORMER_CONFIG_KEY: embedded_config()} if metadata is None else metadata
     )
     return tensors
+
+
+def write_pipeline(root: Path, config: dict = TINY_CONFIG) -> Path:
+    """A Diffusers pipeline folder as the release is laid out, its transformer saved by `save_pretrained` (the VAE is
+    not part of what identification and the transformer loader read). Returns `root`."""
+    model = KandinskyImageSRBakedTransformer3DModel.from_config(config)
+    model.load_state_dict(tiny_state_dict(config), assign=True)
+    model.save_pretrained(root / "transformer", safe_serialization=True)
+    (root / "model_index.json").write_text(
+        json.dumps({"_class_name": "KandinskyImageSRPipeline", "transformer": ["kandinsky_image_sr", "X"]})
+    )
+    return root
+
+
+def rewrite_pipeline_weights(root: Path, edit: Callable[[dict[str, torch.Tensor]], None]) -> None:
+    """Apply `edit` to the tensors of a `write_pipeline` folder's transformer file, in place."""
+    file = root / "transformer" / "diffusion_pytorch_model.safetensors"
+    tensors = load_file(file)
+    edit(tensors)
+    save_file(tensors, str(file), metadata={"format": "pt"})
 
 
 def load_transformer(path: Path) -> KandinskyImageSRBakedTransformer3DModel:
