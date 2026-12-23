@@ -106,6 +106,7 @@ export interface InvocationProgressEvent extends InvocationEventBase {
 }
 
 export interface InvocationCompleteEvent extends InvocationEventBase {
+  invocation?: { is_intermediate?: boolean };
   /** The invocation's output, discriminated by its `type` (e.g. `image_output`). */
   result: { type: string } & Record<string, unknown>;
 }

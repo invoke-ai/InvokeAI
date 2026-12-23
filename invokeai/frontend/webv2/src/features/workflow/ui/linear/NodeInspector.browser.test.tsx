@@ -3,6 +3,8 @@ import type { WorkflowNodeExecutionState } from '@features/workflow/ui/contracts
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { galleryImages } from '@features/gallery';
+import { claimGalleryNavigationSequence } from '@features/gallery/contracts';
 import { workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { createProjectGraph } from '@features/workflow/utility';
@@ -58,6 +60,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
+        'widgets.workflow.compareOutputs': 'Compare with previous',
         'widgets.workflow.inspectorTabs.outputs': 'Outputs',
         'widgets.workflow.latestOutput': 'Latest output',
         'widgets.workflow.noRunRecorded': 'This node has not run in this session.',
@@ -137,6 +140,7 @@ const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): Workf
       setWorkflowSource: vi.fn(),
       undo: vi.fn(),
     },
+    compareImages: vi.fn(),
     findInGallery: findInGalleryMock,
     getProjectGraph: () => projectGraph,
     nodeExecution,
@@ -164,8 +168,81 @@ describe('NodeInspector outputs tab', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await act(() => root.unmount());
     host.remove();
+  });
+
+  it('opens a complete pair in Preview, leaving selection alone for missing images or superseded requests', async () => {
+    const execution = createExecutionPort();
+    const adapter = createAdapter(execution.port);
+    const current = {
+      boardId: 'none',
+      height: 768,
+      imageCategory: 'general' as const,
+      imageName: 'current.png',
+      imageUrl: '/current.png',
+      queuedAt: '',
+      sourceQueueItemId: '2',
+      starred: false,
+      thumbnailUrl: '/thumbnail.png',
+      width: 1024,
+    };
+    const previous = { ...current, imageName: 'previous.png', imageUrl: '/previous.png' };
+    const resolve = vi.spyOn(galleryImages, 'resolveMany').mockResolvedValue([current, previous]);
+    execution.set({
+      error: null,
+      latestOutput: { type: 'image_output' },
+      outputImageName: current.imageName,
+      previousOutputImageName: previous.imageName,
+      progress: null,
+      progressMessage: null,
+      status: 'completed',
+    });
+    await act(() =>
+      root.render(
+        <ChakraProvider value={system}>
+          <WorkflowUiProvider adapter={adapter}>
+            <NodeInspector projectGraph={projectGraph} />
+          </WorkflowUiProvider>
+        </ChakraProvider>
+      )
+    );
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent === 'Compare with previous')!;
+    await act(() => button.click());
+    expect(resolve).toHaveBeenCalledWith(['current.png', 'previous.png'], expect.any(AbortSignal));
+    expect(adapter.compareImages).toHaveBeenCalledWith(current, previous);
+
+    resolve.mockResolvedValueOnce([current]);
+    await act(() => button.click());
+    expect(adapter.notifications.error).toHaveBeenCalledOnce();
+    await act(() => {
+      button.click();
+      claimGalleryNavigationSequence();
+    });
+    let finish!: () => void;
+    resolve.mockImplementationOnce(
+      () =>
+        new Promise((resolvePair) => {
+          finish = () => resolvePair([current, previous]);
+        })
+    );
+    await act(() => button.click());
+    await act(() =>
+      execution.set({
+        ...execution.port.get(node.id)!,
+        outputImageName: 'next.png',
+        previousOutputImageName: current.imageName,
+      })
+    );
+    await act(() => finish());
+    expect(adapter.compareImages).toHaveBeenCalledOnce();
+    await act(() => {
+      button.click();
+      workflowSelectionStore.patchSnapshot({ selectedNodeIds: [] });
+    });
+    expect(adapter.compareImages).toHaveBeenCalledOnce();
+    expect(adapter.commands.editGraph).not.toHaveBeenCalled();
   });
 
   it('shows the latest run: status, each declared output value, the saved image, and the raw result', async () => {
@@ -197,6 +274,7 @@ describe('NodeInspector outputs tab', () => {
 
     expect(host.textContent).not.toContain('This node has not run in this session.');
     expect(host.textContent).toContain('Completed');
+    expect(host.textContent).not.toContain('Compare with previous');
     expect(host.textContent).toContain('1024');
     expect(host.textContent).toContain('768');
     expect(host.querySelector('img')?.getAttribute('src')).toContain('/images/i/result.png/thumbnail');
