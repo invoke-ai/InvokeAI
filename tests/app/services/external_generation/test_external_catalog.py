@@ -51,7 +51,7 @@ def _load(directory: Path, invoke_version: str = "7.1.0") -> ExternalCatalog:
 def test_the_bundled_catalog_loads_without_errors() -> None:
     assert CATALOG.errors == []
     assert CATALOG.locked == []
-    assert set(CATALOG.providers) == {"openai", "gemini", "atlascloud", "alibabacloud", "seedream"}
+    assert set(CATALOG.providers) == {"openai", "gemini", "atlascloud", "alibabacloud", "seedream", "minimax"}
 
 
 def _post_url(provider: Any, monkeypatch: pytest.MonkeyPatch) -> str:

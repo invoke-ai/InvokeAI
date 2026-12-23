@@ -11,7 +11,7 @@ import type {
   GenerateSettings,
 } from './types';
 
-import { MAX_DIMENSION } from './dimensionLimits';
+import { DEFAULT_MAX_DIMENSION } from './dimensionLimits';
 import { getExternalOptionsMetadata, resolveExternalOptionValues } from './externalOptions';
 
 export const isExternalGenerationMode = (value: unknown): value is ExternalGenerationMode =>
@@ -23,6 +23,18 @@ const getCapabilities = (model: GenerateModelConfig | undefined): ExternalModelC
 /** Init, reference and output images of one request share this total; null when the model sets none. */
 export const getExternalMaxTotalImages = (model: GenerateModelConfig | undefined): number | null =>
   getCapabilities(model)?.max_total_images ?? null;
+
+/** Init and reference images of one request share this total; null when the model sets none. */
+export const getExternalMaxInputImages = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.max_input_images ?? null;
+
+/** The smallest output area (width times height) the provider accepts; null when the model sets none. */
+export const getExternalMinImagePixels = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.min_image_pixels ?? null;
+
+/** The largest output aspect ratio (long side over short side) the provider accepts; null when the model sets none. */
+export const getExternalMaxAspectRatio = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.max_aspect_ratio ?? null;
 
 export const getExternalResolutionPresets = (model: GenerateModelConfig | undefined): ExternalResolutionPreset[] => {
   const presets = getCapabilities(model)?.resolution_presets;
@@ -98,8 +110,8 @@ const getCanvasRequestSizes = (
 
     const scale = Math.min(
       Math.ceil(Math.max(frame.width / unit.width, frame.height / unit.height)),
-      Math.floor(Math.min(maxSize?.width ?? MAX_DIMENSION, MAX_DIMENSION) / unit.width),
-      Math.floor(Math.min(maxSize?.height ?? MAX_DIMENSION, MAX_DIMENSION) / unit.height)
+      Math.floor(Math.min(maxSize?.width ?? DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION) / unit.width),
+      Math.floor(Math.min(maxSize?.height ?? DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION) / unit.height)
     );
 
     return scale >= 1 ? [{ ratio, size: { height: unit.height * scale, width: unit.width * scale } }] : [];

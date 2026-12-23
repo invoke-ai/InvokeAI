@@ -11,6 +11,7 @@ import type {
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
+import { WIDGET_REGIONS } from '@workbench/layoutContracts';
 
 import type { FloatingWidgetPlacement } from './floatingWindows';
 import type { WidgetDragEndResolution } from './widgetDnd';
@@ -181,6 +182,9 @@ export const revealWidgetPlacement = ({
 
 const PANEL_OPEN_KEYS = { bottom: 'isBottomOpen', left: 'isLeftOpen', right: 'isRightOpen' } as const;
 
+const isRegionShown = (project: Pick<Project, 'layout' | 'widgetRegions'>, region: WidgetRegion): boolean =>
+  !project.widgetRegions[region].isCollapsed && (region === 'center' || project.layout.panels[PANEL_OPEN_KEYS[region]]);
+
 /** Rails before the center, so a widget docked beside the work surface is revealed there without replacing it. */
 const PLACED_REVEAL_ORDER: readonly WidgetRegion[] = ['right', 'left', 'bottom', 'center'];
 
@@ -191,14 +195,16 @@ export type PlacedWidgetReveal =
 /**
  * Bring a widget type to the front where the layout already has it, never moving it: raise (and unshade) its floating
  * window; leave it alone where it already shows; otherwise select its tab, expanding the region and opening its panel,
- * in a region that already fronts it, else a rail before the center. Null when the layout has none, for the caller's
- * own open.
+ * in a region that already fronts it, else a rail before the center, never switching `keepFrontRegion`'s tab. Null when
+ * the layout has none, for the caller's own open.
  */
 export const revealPlacedWidget = ({
+  keepFrontRegion,
   project,
   typeId,
   widgets,
 }: {
+  keepFrontRegion?: WidgetRegion;
   project: Pick<Project, 'floatingWidgets' | 'id' | 'layout' | 'widgetInstances' | 'widgetRegions'>;
   typeId: WidgetTypeId;
   widgets: Pick<WorkbenchWidgetCommands, 'open' | 'revealFloating'>;
@@ -214,17 +220,13 @@ export const revealPlacedWidget = ({
 
   const placed = PLACED_REVEAL_ORDER.filter((region) => project.widgetRegions[region].instanceIds.some(isTarget));
   const fronting = placed.filter((region) => isTarget(project.widgetRegions[region].activeInstanceId));
-  const shown = fronting.find(
-    (region) =>
-      !project.widgetRegions[region].isCollapsed &&
-      (region === 'center' || project.layout.panels[PANEL_OPEN_KEYS[region]])
-  );
+  const shown = fronting.find((region) => isRegionShown(project, region));
 
   if (shown) {
     return { kind: 'docked', region: shown };
   }
 
-  const region = fronting[0] ?? placed[0];
+  const region = fronting[0] ?? placed.find((candidate) => candidate !== keepFrontRegion);
 
   if (!region) {
     return null;
@@ -233,6 +235,78 @@ export const revealPlacedWidget = ({
   // Opening a type its region already holds activates that instance, expands the region and opens its panel.
   widgets.open({ projectId: project.id, region, widgetId: typeId });
   return { kind: 'docked', region };
+};
+
+/**
+ * Bring a widget type into view without moving focus or switching `keepFrontRegion`'s tab: raise its window, reveal it
+ * where the layout docks it, or open it when the layout has none. `'shown'` when it was already in view; null when it
+ * stays out of sight, the layout untouched.
+ */
+export const revealWidgetBeside = ({
+  getWidgetsForRegion,
+  keepFrontRegion,
+  keepFrontWindow,
+  project,
+  typeId,
+  widgets,
+}: {
+  getWidgetsForRegion: (region: WidgetRegion) => RegisteredWidget[];
+  keepFrontRegion?: WidgetRegion;
+  /** A window the key was pressed in; the target's window is not raised over it. */
+  keepFrontWindow?: WidgetInstanceId;
+  project: Pick<Project, 'floatingWidgets' | 'id' | 'layout' | 'widgetInstances' | 'widgetRegions'>;
+  typeId: WidgetTypeId;
+  widgets: WorkbenchWidgetCommands;
+}): 'revealed' | 'shown' | null => {
+  const isTarget = (instanceId: string) => project.widgetInstances[instanceId]?.typeId === typeId;
+  const windows = Object.entries(project.floatingWidgets ?? {});
+  const targetWindow = windows.find(([instanceId]) => isTarget(instanceId));
+
+  if (targetWindow) {
+    const [instanceId, { mode, stackOrder }] = targetWindow;
+
+    if (keepFrontWindow === undefined) {
+      widgets.revealFloating(instanceId);
+    } else if (windows.some(([, state]) => state.mode === 'maximized' && state.stackOrder > stackOrder)) {
+      return null;
+    } else if (mode === 'shaded') {
+      widgets.setFloatingMode(instanceId, 'windowed');
+    }
+
+    return mode === 'shaded' ? 'revealed' : 'shown';
+  }
+
+  // A maximized window covers the dock, so a docked tab cannot be brought into view under it.
+  if (windows.some(([, state]) => state.mode === 'maximized')) {
+    return null;
+  }
+
+  if (
+    WIDGET_REGIONS.some(
+      (region) => isTarget(project.widgetRegions[region].activeInstanceId) && isRegionShown(project, region)
+    )
+  ) {
+    return 'shown';
+  }
+
+  if (revealPlacedWidget({ keepFrontRegion, project, typeId, widgets })) {
+    return 'revealed';
+  }
+
+  // Docked only behind `keepFrontRegion`'s tab: opening it elsewhere would place the same instance in a second region.
+  if (WIDGET_REGIONS.some((region) => project.widgetRegions[region].instanceIds.some(isTarget))) {
+    return null;
+  }
+
+  const opened = openWidgetPlacement({
+    getWidgetsForRegion,
+    options: { preferredRegions: DEFAULT_OPEN_REGIONS.filter((region) => region !== keepFrontRegion) },
+    projectId: project.id,
+    typeId,
+    widgets,
+  });
+
+  return opened.ok ? 'revealed' : null;
 };
 
 /** Cycle docked panel views in their displayed order, leaving windows and toolbar/popover controls alone. */

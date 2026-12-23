@@ -893,22 +893,18 @@ class ModelsInterface(InvocationContextInterface):
         estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Load the model file located at the indicated path
-
-        If a loader callable is provided, it will be invoked to load the model. Otherwise,
-        `safetensors.torch.load_file()` or `torch.load()` will be called to load the model.
-
-        Be aware that the LoadedModelWithoutConfig object has no `config` attribute
+        Load and cache a local model using the default loader for its format or a custom loader.
 
         Args:
-            path: A model Path
-            loader: A Callable that expects a Path and returns a dict[str|int, Any]
+            model_path: Path to the model file or directory.
+            loader: Callable that takes a `Path`. For managed device placement, return a CPU `torch.nn.Module`.
+                A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.
             part_of: (model key, part name) for a part of an installed model, dropped along with that model.
             estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
                 the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
-            A LoadedModelWithoutConfig object.
+            A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """
 
         self._util.signal_progress(f"Loading model {model_path.name}")
@@ -922,21 +918,16 @@ class ModelsInterface(InvocationContextInterface):
         loader: Optional[Callable[[Path], AnyModel]] = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Download, cache, and load the model file located at the indicated URL or repo_id.
-
-        If the model is already downloaded, it will be loaded from the cache.
-
-        If the a loader callable is provided, it will be invoked to load the model. Otherwise,
-        `safetensors.torch.load_file()` or `torch.load()` will be called to load the model.
-
-        Be aware that the LoadedModelWithoutConfig object has no `config` attribute
+        Download and cache a model if needed, then load it as in `load_local_model()`.
 
         Args:
-            source: A URL or huggingface repoid.
-            loader: A Callable that expects a Path and returns a dict[str|int, Any]
+            source: A URL or Hugging Face repository ID.
+            loader: Callable that takes the downloaded `Path`. For managed device placement, return a CPU
+                `torch.nn.Module`. A plain checkpoint dictionary stays in RAM and its handle reports CPU as
+                `compute_device`.
 
         Returns:
-            A LoadedModelWithoutConfig object.
+            A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """
         model_path = self._services.model_manager.install.download_and_cache_model(source=str(source))
 

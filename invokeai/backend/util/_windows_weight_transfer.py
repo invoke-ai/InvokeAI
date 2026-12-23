@@ -3,6 +3,7 @@
 import ctypes
 import mmap
 from functools import cache
+from typing import Literal
 
 import numpy as np
 import torch
@@ -46,8 +47,8 @@ def _memory_api() -> tuple[ctypes.CDLL, ctypes.CDLL] | None:
         return None
 
 
-def is_mapped(start: int, nbytes: int) -> bool | None:
-    """Classify a live range contained in one allocation, even across private edits."""
+def mapped_allocation(start: int, nbytes: int) -> tuple[int, int] | Literal[False] | None:
+    """Return a file view's base and size, False for private storage, or None if uncertain."""
     api = _memory_api()
     if api is None or nbytes <= 0:
         return None
@@ -64,7 +65,13 @@ def is_mapped(start: int, nbytes: int) -> bool | None:
         return None
     if info.Flags == _PRIVATE:
         return False
-    return True if info.Flags == _MAPPED_DATA_FILE else None
+    return (info.AllocationBase, info.RegionSize) if info.Flags == _MAPPED_DATA_FILE else None
+
+
+def is_mapped(start: int, nbytes: int) -> bool | None:
+    """Classify a live range contained in one allocation, even across private edits."""
+    allocation = mapped_allocation(start, nbytes)
+    return None if allocation is None else bool(allocation)
 
 
 def copy_mapped(dst: torch.Tensor, src: torch.Tensor) -> None:

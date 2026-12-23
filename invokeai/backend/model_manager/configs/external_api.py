@@ -50,8 +50,20 @@ class ExternalModelCapabilities(BaseModel):
     max_total_images: int | None = Field(
         default=None, gt=0, description="Most images a request may carry, counting inputs and outputs together"
     )
+    max_input_images: int | None = Field(
+        default=None, gt=0, description="Most input images a request may send: the init image plus the references"
+    )
+    min_image_pixels: int | None = Field(default=None, gt=0, description="Smallest output area, width x height")
+    max_aspect_ratio: float | None = Field(
+        default=None, ge=1, description="Largest output aspect ratio, long side over short side"
+    )
 
     model_config = ConfigDict(extra="forbid")
+
+
+# Capability limits that only the catalog sets. They are never stored with a model record, so a build that predates
+# them still reads the record, and a record always follows the catalog's current value.
+EXTERNAL_CATALOG_ONLY_CAPABILITIES = ("max_total_images", "max_input_images", "min_image_pixels", "max_aspect_ratio")
 
 
 class ExternalApiModelDefaultSettings(BaseModel):

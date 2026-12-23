@@ -12,8 +12,9 @@ This guide covers:
 External generation splits into two parts:
 
 - **Protocols** (code) speak one wire format each: `invokeai/app/services/external_generation/protocols/`
-  (`openai_images`, `gemini_generate_content`, `atlas_predictions`, `dashscope`, `seedream`). A protocol builds the
-  request, polls, downloads and maps errors. It declares a `Profile`, the per-model settings it understands.
+  (`openai_images`, `gemini_generate_content`, `atlas_predictions`, `dashscope`, `seedream`,
+  `minimax_images`). A protocol builds the request, polls, downloads and maps errors. It declares a `Profile`, the
+  per-model settings it understands.
 - **Catalog files** (data) describe provider instances and their models, one file per provider. The official files
   live in `invokeai/app/services/external_generation/catalog/<provider_id>.json` and ship in the wheel. At startup
   Invoke copies them into `<INVOKEAI_ROOT>/external_models/` (see "The external models folder" below) and reads the
@@ -54,6 +55,7 @@ dialog shows.
 | `dashscope` | `endpoint` (`sync` or `async`) | the request is refused: the model needs a catalog entry with an `endpoint` |
 | `seedream` | `batch` | batch follows the model-ID prefix rule in `protocols/seedream.py` |
 | `gemini_generate_content` | none | none |
+| `minimax_images` | none | none |
 
 The web UI reads everything else from the model's catalog data. It needs no entry for a new model.
 
@@ -127,11 +129,26 @@ A load-time error in an option (a bad key, a duplicate key, a default outside th
 `values` on a non-enum option, a nullable boolean or string, a non-finite number, translated value labels for a value
 that does not exist, two options sharing a `request_field` or one inside the other (`a` and `a.b`), an unknown set name) skips only the models that use it.
 
-### Image limit
+### Image limits
 
-`capabilities.max_total_images` caps the images of one request, counting the init image, the reference images and the
-requested outputs together. The server refuses a request over the cap, and the UI limits references to it. Seedream's
-batch models declare 15.
+A model's `capabilities` can declare limits on one request. All are optional; a model without one has no such limit.
+The server refuses a request that breaks a limit before it calls the provider, and the UI checks the same values, so
+neither names a provider.
+
+| Field | Limit |
+| --- | --- |
+| `max_total_images` | The images of one request, counting the init image, the reference images and the requested outputs together. Seedream's batch models declare 15. |
+| `max_input_images` | The input images of one request, counting the init image and the references. MiniMax declares 16. |
+| `min_image_pixels` | The smallest output area, width times height. MiniMax declares 655360. |
+| `max_aspect_ratio` | The largest output aspect ratio, long side over short side. MiniMax declares 3, which allows 3:1 and 1:3. |
+
+`max_reference_images` caps the references alone. In an img2img request the Canvas composite is the init image, so
+the UI allows one reference fewer where `max_input_images` is the tighter limit. The generic node checks
+`max_input_images` before it loads any image. A protocol may still validate the wire format itself, because an
+administrator can edit the catalog files.
+
+Like `options`, these limits are read from the catalog at runtime and are never stored with an installed model. A
+model record whose `source` names no catalog model therefore cannot carry them.
 
 ### File format
 

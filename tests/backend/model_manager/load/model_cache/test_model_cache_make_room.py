@@ -107,7 +107,7 @@ def test_impossible_mapped_load_preserves_idle_cache(monkeypatch, tmp_path, mapp
         model.weight = torch.nn.Parameter(reader.get_tensor("weight"))
     cache.put("pread", model)
     if sys.platform != "win32":
-        monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: False)
+        monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: False)
     monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=physical))
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: commit)
     with pytest.raises(MemoryError):
@@ -163,9 +163,11 @@ def test_evicting_a_tensor_can_release_an_entire_windows_mapping(monkeypatch, tm
             model.weight = OpaqueParameter(model.weight)
         del model
         if owner == "unknown":
-            monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: None)
+            monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: None)
         elif sys.platform != "win32":
-            monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: True)
+            monkeypatch.setattr(
+                _windows_weight_transfer, "mapped_allocation", lambda start, nbytes: (start, path.stat().st_size)
+            )
         patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
         monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
         monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
@@ -175,6 +177,183 @@ def test_evicting_a_tensor_can_release_an_entire_windows_mapping(monkeypatch, tm
         )
         demand = memory_manager.MappedSafetensors(12 * kib, kib)
         result = cache.make_room(12 * kib, host_bytes_needed=demand)
+        assert result.ram_headroom_satisfied
+        assert result.models_cleared == 1
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("sibling", "host_mib", "evicted"),
+    [
+        ("absent", 4, set()),
+        ("idle", 4, set()),
+        ("opaque", 3, set()),
+        ("unknown", 3, set()),
+        ("detached", 3, set()),
+        ("held", 2, {"private"}),
+        ("cache-cap", 2, {"mapped", "private"}),
+        ("released", 3, {"mapped", "sibling", "private"}),
+        ("released", 2, {"mapped", "sibling", "private"}),
+        ("released-after-private", 2, {"mapped", "sibling", "private"}),
+        ("released-after-skip", 2, {"mapped", "sibling", "private"}),
+    ],
+)
+def test_make_room_counts_only_releasable_windows_mappings(monkeypatch, tmp_path, sibling, host_mib, evicted):
+    class OpaqueParameter(torch.nn.Parameter):
+        pass
+
+    cache = _make_cache(keep_ram_copy=False, enable_partial_loading=True)
+    try:
+        path = tmp_path / "shared.bin"
+        path.write_bytes(bytes(MB))
+        weights = torch.from_file(str(path), shared=False, size=MB // 4)
+        model = torch.nn.Module()
+        model.weight = torch.nn.Parameter(weights[: MB // 8])
+        cache.put("mapped", model, execution_device=CUDA0)
+        if sibling != "absent":
+            model = torch.nn.Module()
+            # An uninspectable first parameter must not hide the retained file view.
+            if sibling == "opaque":
+                model.first = OpaqueParameter(torch.zeros(1))
+            elif sibling == "unknown":
+                model.first = torch.nn.Parameter(torch.frombuffer(bytearray(4), dtype=torch.float32))
+            model.weight = torch.nn.Parameter(weights[MB // 8 :])
+            cache.put("sibling", model, execution_device=CUDA0)
+        del weights, model
+        cache.put("private", torch.nn.Linear(512, 512, bias=False), execution_device=CUDA0)
+        handle = None
+
+        def host_available():
+            nonlocal handle
+            if sibling.startswith("released-after") and "private" not in cache._cached_models:
+                handle = None
+            # An external owner can keep the private model alive even after its eviction.
+            ineffective = sibling.startswith("released") and host_mib == 2
+            available = MB if ineffective or "private" in cache._cached_models else 2 * MB
+            if handle is None and not {"mapped", "sibling"}.intersection(cache._cached_models):
+                available += MB
+            return available
+
+        def allocation(start, nbytes):
+            nonlocal handle
+            if sibling == "released":
+                handle = None
+            return None if nbytes == 4 else (start, MB)
+
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32", host_available=host_available)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+        if sibling in ("unknown", "released") or sys.platform != "win32":
+            monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", allocation)
+        if sibling not in ("absent", "idle"):
+            handle = LoadedModelWithoutConfig(cache.get("sibling"), cache)
+            handle._end_first_use_window()
+        if sibling in ("released", "released-after-private"):
+            cache.get("mapped")  # Visit the held sibling before probing the eligible mapping.
+        elif sibling == "detached":
+            assert cache.drop_model("sibling") == 1
+        elif sibling == "cache-cap":
+            cache.memory_manager.local_ram_cache_size_bytes = 2 * MB
+
+        before = set(cache._cached_models)
+        result = cache.make_room(
+            3 * MB // 2 if sibling == "cache-cap" else host_mib * MB, host_bytes_needed=host_mib * MB
+        )
+        assert result.ram_headroom_satisfied is bool(evicted)
+        assert result.models_cleared == len(evicted)
+        assert set(cache._cached_models) == before - evicted
+    finally:
+        cache.shutdown()
+
+
+def _put_mapped_siblings(cache, monkeypatch):
+    weights = torch.frombuffer(bytearray(MB), dtype=torch.float32)
+    for key, view in zip(("idle", "active"), weights.chunk(2), strict=True):
+        model = torch.nn.Module()
+        model.weight = torch.nn.Parameter(view)
+        cache.put(key, model)
+    monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: (start, MB))
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+
+
+@pytest.mark.parametrize("allocator", ["empty", "native", "already-trimmed"])
+def test_make_room_rechecks_possible_release_after_an_ineffective_drop(monkeypatch, allocator):
+    cache = _make_cache(keep_ram_copy=False)
+    try:
+        # This external owner prevents eviction from returning the expected 2 MiB.
+        private = torch.nn.Linear(512, 1024, bias=False)
+        cache.put("private", private)
+        _put_mapped_siblings(cache, monkeypatch)
+        expandable = allocator == "already-trimmed"
+        available = 0 if expandable else MB
+
+        def host_available():
+            nonlocal handle
+            if "private" not in cache._cached_models:
+                handle = None
+            return available + (0 if cache._cached_models else MB)
+
+        def trim():
+            nonlocal available
+            if allocator != "empty":
+                available += MB
+            return EmptyCacheOutcome.RAN
+
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32", host_available=host_available)
+        monkeypatch.setattr(memory_manager, "expandable_segments_enabled", lambda: expandable)
+        monkeypatch.setattr(cache.memory_manager, "_uses_cuda_async_pool", lambda: False)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0 if allocator == "empty" else MB)
+        monkeypatch.setattr(torch.cuda, "memory_stats", lambda device: {})
+        monkeypatch.setattr(TorchDevice, "empty_cache", trim)
+        handle = LoadedModelWithoutConfig(cache.get("active"), cache)
+        handle._end_first_use_window()
+        result = cache.make_room(3 * MB)
+        assert handle is None
+        assert result.ram_headroom_satisfied is (allocator != "empty")
+        assert result.models_cleared == (1 if allocator == "empty" else 3)
+        assert set(cache._cached_models) == ({"idle", "active"} if allocator == "empty" else set())
+        assert available <= 2 * MB  # At most one probe before the normal post-eviction trim.
+    finally:
+        cache.shutdown()
+
+
+def test_make_room_checks_only_the_cpu_copy_of_a_locked_mapping_owner(monkeypatch):
+    cache = _make_cache()
+    try:
+        _put_mapped_siblings(cache, monkeypatch)
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32", host_available=MB)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        handle = LoadedModelWithoutConfig(cache.get("active"), cache)
+        with handle.model_in_ram() as active, monkeypatch.context() as guard:
+            # A concurrent patch can change the live module while its CPU copy still pins the file.
+            guard.setattr(active, "parameters", lambda: pytest.fail("scanned locked parameters"))
+            guard.setattr(active, "buffers", lambda: pytest.fail("scanned locked buffers"))
+            result = cache.make_room(2 * MB)
+        assert not result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("registered", [True, False], ids=["parameter", "zero-accounted-module"])
+def test_make_room_can_release_private_storage_larger_than_the_weight_view(monkeypatch, registered):
+    cache = _make_cache(keep_ram_copy=False, enable_partial_loading=True)
+    try:
+        model = torch.nn.Module()
+        view = torch.empty(MB, dtype=torch.float32)[: MB // 4]
+        # An unregistered tensor keeps its storage alive even though the module is counted as zero bytes.
+        model.weight = torch.nn.Parameter(view) if registered else view
+        del view
+        cache.put("view", model, execution_device=CUDA0)
+        alive = weakref.ref(model)
+        del model
+        patch_integrated_cuda(
+            monkeypatch, cache=cache, platform="win32", host_available=lambda: MB if alive() else 5 * MB
+        )
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+        result = cache.make_room(5 * MB, host_bytes_needed=5 * MB)
         assert result.ram_headroom_satisfied
         assert result.models_cleared == 1
     finally:
@@ -463,7 +642,7 @@ def test_impossible_host_request_preserves_quantized_cache_entry(monkeypatch: py
         cache.put("quantized", module)
         patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
         monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: MB)
-        monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: False)
+        monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: False)
         monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
         monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
 
@@ -498,7 +677,7 @@ def test_quantized_device_wrapper_still_checks_its_cpu_side_payload_for_mapping(
         monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: MB)
         monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
         monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
-        monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: True)
+        monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: (start, GB))
 
         result = cache.make_room(0, host_bytes_needed=GB)
 
@@ -543,7 +722,7 @@ def test_int8_cpu_sidecars_control_mapped_file_eviction(monkeypatch: pytest.Monk
         )
         monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
         monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
-        monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: True)
+        monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: (start, GB))
 
         result = cache.make_room(0, host_bytes_needed=GB)
 

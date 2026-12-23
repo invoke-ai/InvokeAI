@@ -1,1 +1,664 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Geri"
+    },
+    "groups": {
+      "generation": "Oluşturma",
+      "queue": "Sıra",
+      "settings": "Seçenekler",
+      "workflows": "İş Akışları"
+    },
+    "providers": {
+      "uncategorized": "Kategorisiz",
+      "workflow": "İş Akışı",
+      "workflows": "İş Akışları"
+    },
+    "queueStatuses": {
+      "canceled": "Vazgeçildi",
+      "completed": "Bitti",
+      "failed": "Başarısız",
+      "in_progress": "İşleniyor",
+      "pending": "Sırada"
+    },
+    "settings": {
+      "current": "Şimdiki",
+      "on": "Açık",
+      "sections": {
+        "hotkeys": "Kısayol Tuşları",
+        "queue": "Sıra",
+        "workflow": "İş Akışı"
+      },
+      "values": {
+        "language": "Dil"
+      }
+    }
+  },
+  "common": {
+    "active": "etkin",
+    "auto": "Otomatik",
+    "cancel": "Vazgeç",
+    "canceled": "Vazgeçildi",
+    "clear": "Boşalt",
+    "clearSearch": "Aramayı Sil",
+    "learnMore": "Bilgi Edin",
+    "searchOptions": "Ara",
+    "copy": "Kopyala",
+    "created": "Yaratma",
+    "delete": "Kaldır",
+    "error": "Hata",
+    "failed": "Başarısız",
+    "item": "İş",
+    "managerQueue": {
+      "name": "Ad",
+      "status": "Durum"
+    },
+    "name": "Ad",
+    "none": "hiçbiri",
+    "reset": "Resetle",
+    "save": "Kaydet",
+    "seed": "Tohum",
+    "settings": "Seçenekler",
+    "somethingWentWrong": "Bir sorun oluştu",
+    "status": {
+      "canceled": "Vazgeçildi",
+      "completed": "Bitti",
+      "failed": "Başarısız",
+      "pending": "Sırada"
+    },
+    "unknownError": "Bilinmeyen Hata",
+    "loading": "Yükleniyor",
+    "seedMode": {
+      "random": "Rastgele"
+    },
+    "on": "Açık",
+    "videoPlayer": {
+      "pause": "Duraklat"
+    }
+  },
+  "app": {
+    "name": "Invoke"
+  },
+  "errorScreen": {
+    "title": "Bir sorun oluştu"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Hata",
+      "info": "Bilgi"
+    }
+  },
+  "topbar": {
+    "invoke": {
+      "addToQueue": "Sıraya Ekle",
+      "invoke": "Invoke",
+      "unableToQueue": "Sıraya Alınamadı"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "İş Akışı"
+      }
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "Ad"
+    }
+  },
+  "fonts": {
+    "details": "Ayrıntılar"
+  },
+  "graphPreview": {
+    "cfgScale": "CFG Ölçeği",
+    "model": "Model",
+    "scheduler": "Planlayıcı",
+    "seed": "Tohum",
+    "seedRandomValue": "Rastgele",
+    "steps": "Adım"
+  },
+  "hotkeys": {
+    "categories": {
+      "queue": "Sıra",
+      "workflows": "İş Akışları"
+    },
+    "disable": "Kapat",
+    "searchPlaceholder": "Kısayol Tuşlarında Ara",
+    "title": "Kısayol Tuşları"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "CFG Rescale Çarpanı"
+    },
+    "cfgScale": {
+      "heading": "CFG Ölçeği"
+    },
+    "clipSkip": {
+      "heading": "CLIP Atlama"
+    },
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "denoisingStrength": {
+      "heading": "Arındırma Ölçüsü"
+    },
+    "height": {
+      "heading": "Boy"
+    },
+    "model": {
+      "heading": "Model"
+    },
+    "negativePrompt": {
+      "heading": "Olumsuz İstem"
+    },
+    "positivePrompt": {
+      "heading": "Olumlu İstem"
+    },
+    "scheduler": {
+      "heading": "Planlayıcı"
+    },
+    "seed": {
+      "heading": "Tohum"
+    },
+    "steps": {
+      "heading": "Adım"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileSize": {
+      "heading": "Döşeme Boyutu"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "VAE Kesinliği"
+    },
+    "width": {
+      "heading": "En"
+    }
+  },
+  "models": {
+    "allModels": "Tüm Modeller",
+    "convert": "Dönüştür",
+    "defaultFields": {
+      "cfgScale": "CFG Ölçeği",
+      "height": "Boy",
+      "scheduler": "Planlayıcı",
+      "steps": "Adım",
+      "vae": "VAE",
+      "vaePrecision": "VAE Kesinliği",
+      "width": "En"
+    },
+    "defaultVae": "Varsayılan VAE",
+    "deleteModel": "Modeli Sil",
+    "description": "Tanım",
+    "format": "biçim",
+    "installed": "Yüklü",
+    "launchpad": {
+      "openQueue": "Sırayı Göster"
+    },
+    "modelDeleted": "Model Kaldırıldı",
+    "modelManager": "Model Yöneticisi",
+    "modelType": "Model Türü",
+    "modelUpdated": "Model Güncellendi",
+    "predictionType": "Saptama Türü",
+    "externalModes": {
+      "txt2img": "Yazıdan Görsel",
+      "img2img": "Görselden Görsel",
+      "inpaint": "içboyama"
+    },
+    "selectModel": "Model Seçin",
+    "sort": {
+      "format": "biçim",
+      "name": "Ad",
+      "type": "Tür"
+    },
+    "type": "Tür",
+    "variant": "Tür"
+  },
+  "nodes": {
+    "useCache": "Önbellek Kullan",
+    "batch": "Toplu İş",
+    "input": "Giriş",
+    "installed": "Yüklü",
+    "executionCompleted": "Bitti",
+    "executionFailed": "Başarısız",
+    "recordListLoading": "Yükleniyor...",
+    "generatorLoading": "Yükleniyor...",
+    "generatorLoadFromFile": "Dosyadan Yükle",
+    "generatorSeed": "Tohum",
+    "generatorInput": "Giriş",
+    "generatorSelectBoard": "Bir Pano Seç",
+    "sort": {
+      "name": "Ad"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Bağlantı Kesildi"
+    },
+    "help": {
+      "community": "Topluluk",
+      "discord": "Discord"
+    },
+    "home": {
+      "resumeAction": "Sürdür"
+    },
+    "openProjects": {
+      "current": "Şimdiki"
+    }
+  },
+  "settings": {
+    "title": "Seçenekler",
+    "language": "Dil",
+    "tabs": {
+      "about": "Hakkında",
+      "hotkeys": "Kısayol Tuşları",
+      "queue": "Sıra",
+      "workflow": "İş Akışı"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "Bitti",
+        "error": "Başarısız"
+      }
+    },
+    "catalog": {
+      "useCpuNoise": {
+        "label": "CPU Gürültüsü Kullan"
+      },
+      "language": {
+        "label": "Dil"
+      },
+      "options": {
+        "info": "Bilgi",
+        "error": "Hata"
+      },
+      "sections": {
+        "workflow": "İş Akışı",
+        "queue": "Sıra",
+        "about": "Hakkında"
+      }
+    }
+  },
+  "shell": {
+    "queueRecovery": {
+      "next": "Sonraki"
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Seçenekler",
+        "input": "Giriş"
+      },
+      "rows": {
+        "mode": "Kip"
+      }
+    },
+    "labels": {
+      "queue": "Sıra",
+      "workflow": "İş Akışı"
+    },
+    "generate": {
+      "activeStepsShort": "Adım",
+      "advanced": "Gelişmiş",
+      "clipSkip": "CLIP Atlama",
+      "compositing": "Birleştirme",
+      "compositingOptions": {
+        "infillMethod": "Doldurma Yöntemi",
+        "maskBlur": "Bulandırma"
+      },
+      "conceptMenu": {
+        "disable": "Kapat",
+        "enable": "Aç"
+      },
+      "cropZoomIn": "Yakınlaştır",
+      "cropZoomOut": "Uzaklaştır",
+      "denoisingStrength": "Arındırma Ölçüsü",
+      "dynamicPrompts": {
+        "wildcardName": "Ad",
+        "mode": "Kip"
+      },
+      "height": "Boy",
+      "ideogram4Steps": "Adım",
+      "krea2RebalancePresetSaveAction": "Kaydet",
+      "lockAspectRatio": "En-Boy Oranını Koru",
+      "mode": "Kip",
+      "model": "Model",
+      "negativePrompt": "Olumsuz İstem",
+      "negativePromptAdd": "Olumsuz İstem",
+      "positivePrompt": "Olumlu İstem",
+      "savePresetAction": "Kaydet",
+      "systemPrompts": {
+        "name": "Ad"
+      },
+      "promptTemplates": {
+        "clear": "Boşalt",
+        "name": "Ad"
+      },
+      "scheduler": "Planlayıcı",
+      "selectModel": "Model Seçin",
+      "steps": "Adım",
+      "strength": "Güç",
+      "upload": "Yükle",
+      "usePrompt": "İstemi Kullan",
+      "useSize": "Boyutu Kullan",
+      "vae": "VAE",
+      "vaePrecision": "VAE Kesinliği",
+      "width": "En",
+      "providerOptions": {
+        "openaiQualityOptions": {
+          "auto": "Otomatik"
+        },
+        "openaiBackgroundOptions": {
+          "auto": "Otomatik"
+        }
+      },
+      "refinerNone": "hiçbiri",
+      "issueFixes": {
+        "clear": "Boşalt"
+      },
+      "switchSubjects": {
+        "clipSkip": "CLIP Atlama",
+        "vae": "VAE",
+        "vaePrecision": "VAE Kesinliği"
+      }
+    },
+    "upscale": {
+      "advanced": "Gelişmiş",
+      "cfgScale": "CFG Ölçeği",
+      "clipSkip": "CLIP Atlama",
+      "generation": "Oluşturma",
+      "inputSize": "Giriş",
+      "negativePrompt": "Olumsuz İstem",
+      "negativePromptAdd": "Olumsuz İstem",
+      "positivePrompt": "Olumlu İstem",
+      "mode": "Kip",
+      "scheduler": "Planlayıcı",
+      "seed": "Tohum",
+      "steps": "Adım",
+      "tileSize": "Döşeme Boyutu",
+      "vae": "VAE",
+      "vaePrecision": "VAE Kesinliği"
+    },
+    "preview": {
+      "details": "Ayrıntılar",
+      "fields": {
+        "cfgScale": "CFG Ölçeği",
+        "clipSkip": "CLIP Atlama",
+        "model": "Model",
+        "negativePrompt": "Olumsuz İstem",
+        "scheduler": "Planlayıcı",
+        "seed": "Tohum",
+        "steps": "Adım"
+      },
+      "workflow": "İş Akışı",
+      "imageActions": "Görsel İşlemleri",
+      "metadataLabels": {
+        "cfg_rescale_multiplier": "CFG Rescale Çarpanı",
+        "strength": "Arındırma Ölçüsü",
+        "image_size": "Görsel Boyutu",
+        "vae": "VAE"
+      }
+    },
+    "queue": {
+      "batch": "Toplu İş",
+      "cancelBatch": "Toplu İşten Vazgeç",
+      "cache": {
+        "clear": "Boşalt",
+        "disable": "Kapat",
+        "enable": "Aç",
+        "loading": "Yükleniyor..."
+      },
+      "cancelCurrentItem": "Bu İşi Geri Çek",
+      "detailViews": {
+        "error": "Hata",
+        "item": "İş",
+        "workflow": "İş Akışı"
+      },
+      "openQueue": "Sırayı Göster",
+      "pauseProcessor": "İşlemi Duraklat",
+      "processorPaused": "İşlem Duraklatıldı",
+      "processorResumed": "İşlem Sürdürüldü",
+      "queueCleared": "Sıra Boşaltıldı",
+      "resumeProcessor": "İşlemi Sürdür"
+    },
+    "autosaveStatus": {
+      "error": "Başarısız"
+    },
+    "canvas": {
+      "staging": {
+        "autoSwitchProgress": "İşleniyor"
+      },
+      "toolOptions": {
+        "gradientLinear": "Doğrusal"
+      },
+      "tools": {
+        "move": "Taşı"
+      }
+    },
+    "workflow": {
+      "about": "Hakkında",
+      "addNodeDialog": {
+        "currentImageTitle": "İşlemdeki Görsel",
+        "notesTitle": "Notlar"
+      },
+      "author": "Yaratıcı",
+      "contact": "İletişim",
+      "description": "Tanım",
+      "details": "Ayrıntılar",
+      "detailsWithEllipsis": "Ayrıntılar",
+      "formBuilder": {
+        "control": "Yönetim",
+        "controlNumberInput": "Giriş",
+        "controlTextInput": "Giriş"
+      },
+      "inspectorTabs": {
+        "data": "Veri",
+        "details": "Ayrıntılar",
+        "outputs": "Çıktılar",
+        "template": "Şablon"
+      },
+      "library": "Depo",
+      "libraryWithEllipsis": "Depo",
+      "newWorkflow": "Yeni İş Akışı",
+      "notes": "Notlar",
+      "runStatus": {
+        "completed": "Bitti",
+        "failed": "Başarısız"
+      },
+      "status": "Durum",
+      "tags": "Etiketler",
+      "toolbar": {
+        "zoomIn": "Yakınlaştır",
+        "zoomOut": "Uzaklaştır"
+      },
+      "type": "Tür",
+      "version": "Sürüm"
+    },
+    "layers": {
+      "control": {
+        "cancel": "Vazgeç",
+        "filterParams": {
+          "tile_size": "Döşeme Boyutu"
+        },
+        "kinds": {
+          "controlnet": "ControlNet",
+          "t2i_adapter": "T2I Aracı"
+        },
+        "model": "Model",
+        "modelAction": {
+          "reset": "Resetle"
+        },
+        "priorityModes": {
+          "more_control": "Yönetim"
+        },
+        "rows": {
+          "image": "Görsel",
+          "type": "Tür",
+          "steps": "Adım"
+        },
+        "source": {
+          "upload": "Yükle"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Vazgeç",
+        "copy": "Kopyala"
+      },
+      "selectObject": {
+        "model": "Model",
+        "saveAs": "Farklı Kaydet"
+      },
+      "runWorkflow": {
+        "cancel": "Vazgeç"
+      },
+      "adjustments": {
+        "channels": {
+          "r": "Kırmızı",
+          "g": "Yeşil",
+          "b": "Mavi"
+        }
+      },
+      "labels": {
+        "none": "hiçbiri",
+        "red": "Kırmızı",
+        "green": "Yeşil",
+        "blue": "Mavi"
+      },
+      "regionalGuidance": {
+        "model": "Model",
+        "negativePrompt": "Olumsuz İstem",
+        "negativePromptAdd": "Olumsuz İstem",
+        "positivePrompt": "Olumlu İstem",
+        "selectModel": "Model Seçin"
+      },
+      "types": {
+        "control": "Yönetim",
+        "image": "Görsel",
+        "inpaint_mask": "içboyama"
+      },
+      "vector": {
+        "cancel": "Vazgeç",
+        "reset": "Resetle",
+        "delete": "Kaldır"
+      },
+      "colorPane": {
+        "channels": {
+          "blue": "Mavi",
+          "green": "Yeşil",
+          "red": "Kırmızı"
+        }
+      },
+      "modifiers": {
+        "disable": "Kapat",
+        "enable": "Aç"
+      }
+    },
+    "gallery": {
+      "deleteBoard": "Panoyu Sil",
+      "deleteConfirmLabel": "Kaldır",
+      "deleteSelection": "Seçileni Sil",
+      "downloadSelection": "Seçileni İndir",
+      "imageSize": "Görsel Boyutu",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "İş Akışı Yükle"
+        },
+        "recall": {
+          "fields": {
+            "seed": "Tohum",
+            "steps": "Adım"
+          },
+          "verbs": {
+            "dimensions": "Boyutu Kullan",
+            "prompts": "İstemi Kullan",
+            "seed": "Tohumu Kullan"
+          }
+        }
+      },
+      "picker": {
+        "upload": "Yükle"
+      },
+      "missingFile": {
+        "remove": "Görseli Sil"
+      },
+      "settings": "Galeri Düzeni",
+      "uncategorized": "Kategorisiz",
+      "inProgress": "İşleniyor",
+      "itemMenu": {
+        "deleteImage": "Görseli Sil",
+        "openInNewTab": "Yeni Sekmede Aç"
+      }
+    },
+    "video": {
+      "mainModel": "Model",
+      "seed": "Tohum",
+      "steps": "Adım",
+      "uploadImageReference": "Görsel Yükle",
+      "clearStaleMedia": "Boşalt"
+    },
+    "diagnostics": {
+      "details": "Ayrıntılar"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "etkin",
+    "clearTags": "Boşalt",
+    "delete": "Kaldır",
+    "deleteConfirmTitle": "İş Akışını Sil",
+    "preview": {
+      "downloadJson": "İş Akışını İndir (JSON)",
+      "kindTemplate": "Şablon",
+      "valueOn": "Açık",
+      "zoomIn": "Yakınlaştır",
+      "zoomOut": "Uzaklaştır"
+    },
+    "loading": "İş Akışları Yükleniyor",
+    "newWorkflow": "Yeni İş Akışı",
+    "copyChoice": {
+      "copy": "Kopyala"
+    },
+    "requirementInstalled": "Yüklü",
+    "saveToLibraryConfirm": "Kaydet",
+    "saved": "İş Akışı Kaydedildi",
+    "tags": "Etiketler",
+    "title": "İş Akışı Düzenleyici",
+    "workflowName": "İş Akışı Adı",
+    "sortName": "Ad",
+    "factCreated": "Yaratma",
+    "factUpdated": "Güncelleme",
+    "projectCopiesNone": "hiçbiri",
+    "sortDirectionGroup": "Yön"
+  },
+  "settingsDialog": {
+    "clearSearch": "Aramayı Sil",
+    "fields": {
+      "clusterStrengthAuto": "Otomatik"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Kaldır"
+    },
+    "operation": {
+      "failed": "Başarısız"
+    },
+    "list": {
+      "delete": "Kaldır"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Sonraki Görsel",
+        "invoke": "Invoke"
+      }
+    }
+  }
+}
