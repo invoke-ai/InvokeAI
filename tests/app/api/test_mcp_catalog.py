@@ -38,7 +38,8 @@ class _CatalogInvocation(BaseModel):
     zero: int = Field(default=3, ge=0, description="Schema zero description", json_schema_extra=_input_extra())
     seed: int = Field(default=0, ge=0, le=4294967295, json_schema_extra=_input_extra())
     enabled: bool = Field(default=True, description="Schema enabled description", json_schema_extra=_input_extra())
-    nullable: str | None = InputField(default="schema nullable", input=Input.Any)
+    nullable: str | None = InputField(default=None, input=Input.Any)
+    non_null_default: str | None = InputField(default="", input=Input.Direct)
     required_any: int | None = InputField(input=Input.Any)
     required_any_saved: int | None = InputField(input=Input.Any)
     union_any: int | str = InputField(default=1, input=Input.Any)
@@ -273,6 +274,7 @@ def test_catalog_lists_only_shared_metadata(catalog_records: Any) -> None:
     names = [item["name"] for item in result["items"]]
 
     assert public.workflow_id in ids
+    assert all("revision" not in item for item in result["items"])
     assert {item.workflow_id for item in defaults}.issubset(ids)
     assert "Aardvark private" not in names
     assert result["total"] == len(defaults) + 1
@@ -305,7 +307,7 @@ def test_describe_hides_private_workflows_from_owner_and_admin(catalog_records: 
     assert owner_result == admin_result == missing_result == {"status": "not_found"}
     assert public_result["status"] == "ok"
     assert public_result["workflow_id"] == public.workflow_id
-    assert public_result["revision"] == public.revision
+    assert isinstance(public_result["revision"], str)
     assert set(public_result) == {
         "status",
         "workflow_id",
@@ -322,6 +324,17 @@ def test_describe_hides_private_workflows_from_owner_and_admin(catalog_records: 
     }
     assert default_result["status"] == "ok"
     assert default_result["workflow_id"] == default.workflow_id
+
+
+def test_described_revision_identifies_the_workflow_independently_of_the_reader(catalog_records: Any) -> None:
+    describe_workflow, _ = _catalog_tools()
+    workflow = _workflow("Duplicate")
+    first = catalog_records.create(workflow, user_id="owner", is_public=True)
+    second = catalog_records.create(workflow, user_id="owner", is_public=True)
+    revision = describe_workflow(_ctx("owner"), first.workflow_id)["revision"]
+
+    assert revision == describe_workflow(_ctx(), first.workflow_id)["revision"]
+    assert revision != describe_workflow(_ctx(), second.workflow_id)["revision"]
 
 
 def test_describe_skips_connected_and_nested_board_inputs(catalog_records: Any) -> None:
@@ -525,6 +538,7 @@ def test_submit_rejects_a_saved_type_that_would_hide_a_board_destination(
 ) -> None:
     from invokeai.app.services.session_queue.session_queue_common import DEFAULT_QUEUE_ID
     from invokeai.app.services.session_queue.session_queue_default import SessionQueue
+    from invokeai.mcp.catalog import workflow_revision
     from invokeai.mcp.submission import submit_workflow
 
     services = mock_invoker.services
@@ -539,7 +553,9 @@ def test_submit_rejects_a_saved_type_that_would_hide_a_board_destination(
     workflow = catalog_records.create(_workflow("Hidden output", nodes=[node]), user_id="owner", is_public=True)
 
     with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be submitted"):
-        asyncio.run(submit_workflow(_ctx("system"), workflow.workflow_id, workflow.revision, {}, "hidden-output"))
+        asyncio.run(
+            submit_workflow(_ctx("system"), workflow.workflow_id, workflow_revision(workflow), {}, "hidden-output")
+        )
     assert queue.get_queue_item_ids(DEFAULT_QUEUE_ID).item_ids == []
     assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "hidden-output", "system") is None
 
@@ -682,7 +698,7 @@ def test_describe_uses_cycle_safe_form_order_and_registered_safe_inputs(
     assert "user_id" not in result and "workflow" not in result
 
 
-def test_describe_removes_transport_null_from_required_any_but_preserves_optional_unions(
+def test_describe_only_offers_null_when_the_queue_can_restore_it(
     catalog_records: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _register_catalog_invocation(monkeypatch)
@@ -695,11 +711,12 @@ def test_describe_removes_transport_null_from_required_any_but_preserves_optiona
                     {
                         "required_any_saved": {"value": 0},
                         "nullable": {"value": None},
+                        "non_null_default": {"value": None},
                         "union_any": {"value": "text"},
                     },
                 )
             ],
-            form=_form(["required_any", "required_any_saved", "nullable", "union_any"]),
+            form=_form(["required_any", "required_any_saved", "nullable", "non_null_default", "union_any"]),
         ),
         user_id="owner",
         is_public=True,
@@ -712,6 +729,7 @@ def test_describe_removes_transport_null_from_required_any_but_preserves_optiona
     required_schema = parameters["required_any"]["input_schema"]
     saved_required_schema = parameters["required_any_saved"]["input_schema"]
     nullable_schema = parameters["nullable"]["input_schema"]
+    non_null_schema = parameters["non_null_default"]["input_schema"]
     union_schema = parameters["union_any"]["input_schema"]
     assert parameters["required_any"]["required"] is True
     assert "default" not in required_schema
@@ -720,6 +738,8 @@ def test_describe_removes_transport_null_from_required_any_but_preserves_optiona
     assert all(option.get("type") != "null" for option in saved_required_schema["anyOf"])
     assert nullable_schema["default"] is None
     assert any(option.get("type") == "null" for option in nullable_schema["anyOf"])
+    assert non_null_schema["default"] == ""
+    assert all(option.get("type") != "null" for option in non_null_schema["anyOf"])
     assert {option.get("type") for option in union_schema["anyOf"]} == {"integer", "string"}
 
 

@@ -36,6 +36,7 @@ from invokeai.app.services.workflow_records.workflow_records_common import (
 )
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.mcp.auth import MCP_USER_SCOPE_KEY
+from invokeai.mcp.catalog import workflow_revision
 from tests.fixtures.database import capture_statements
 
 _WORKFLOW_ID = "3fc66a9c-b113-4224-bd38-72ac01edf4a4"
@@ -170,12 +171,14 @@ def _call_submit(
     *,
     ctx: Any | None = None,
     workflow_id: str = _WORKFLOW_ID,
-    revision: int = 1,
+    revision: str | None = None,
     idempotency_key: str = "mcp-submit-key",
     parameters: dict[str, Any] | None = None,
 ) -> Any:
     from invokeai.mcp.submission import submit_workflow
 
+    if revision is None:
+        revision = workflow_revision(ApiDependencies.invoker.services.workflow_records.get(workflow_id))
     return asyncio.run(
         submit_workflow(
             ctx=ctx or _ctx("submission-owner"),
@@ -199,14 +202,14 @@ def server_without_services(monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_submit_workflow_accepts_a_valid_request_through_registered_tool(services: InvocationServices) -> None:
     from invokeai.mcp.server import create_mcp_server
 
-    _save_workflow(services)
+    record = _save_workflow(services)
 
     result = asyncio.run(
         create_mcp_server().call_tool(
             "submit_workflow",
             {
                 "workflow_id": _WORKFLOW_ID,
-                "revision": 1,
+                "revision": workflow_revision(record),
                 "parameters": {},
                 "idempotency_key": "mcp-submit-key",
             },
@@ -252,6 +255,28 @@ def test_described_schema_default_replaces_invalid_saved_value_when_omitted(
     _call_submit()
 
     assert _queued_graph(services).nodes["noise-1"].seed == seed_parameter["input_schema"]["default"]
+
+
+def test_wan_guidance_only_accepts_null_when_the_queue_preserves_it(services: InvocationServices) -> None:
+    field = "guidance_scale_low_noise"
+    workflow = _submission_workflow(
+        nodes=[
+            _workflow_node("video", "wan_video_denoise", {field: {"value": None}}),
+            _workflow_node("image", "wan_denoise", {field: {"value": 1.0}}),
+        ],
+        exposed_fields=[{"nodeId": node, "fieldName": field} for node in ("video", "image")],
+    )
+    _save_workflow(services, workflow)
+
+    with pytest.raises(ToolError, match="Invalid value for workflow parameter: video::guidance_scale_low_noise"):
+        _call_submit(parameters={"video::guidance_scale_low_noise": None})
+    _assert_no_submission(services)
+
+    _call_submit(parameters={"image::guidance_scale_low_noise": None})
+    [item] = services.session_queue.list_all_queue_items(DEFAULT_QUEUE_ID)
+    assert item.workflow.nodes[0]["data"]["inputs"][field]["value"] == 4.0
+    assert item.session.graph.nodes["video"].guidance_scale_low_noise == 4.0
+    assert item.session.graph.nodes["image"].guidance_scale_low_noise is None
 
 
 def test_submission_accepts_union_array_values_and_rejects_invalid_items(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -329,9 +354,9 @@ def test_omitted_narrowed_random_seed_is_generated_once_and_replayed(
     assert seed_parameter["input_schema"]["minimum"] == 10
     assert "default" not in seed_parameter["input_schema"]
     assert seed_parameter["required"] is False
-    first = _call_submit()
+    first = _call_submit(revision=description["revision"])
     services.workflow_records.update_is_public(_WORKFLOW_ID, False)
-    replay = _call_submit()
+    replay = _call_submit(revision=description["revision"])
 
     assert first == replay
     assert _queued_graph(services).nodes["noise-1"].seed == 12
@@ -371,7 +396,7 @@ def test_submit_resolves_public_workflow_output_boards_for_the_caller(services: 
     # A description grants no rights. A new submission checks the current permissions.
     boards.update(shared, BoardChanges(general_access=GeneralAccess.Viewer))
     with capture_statements(services.database) as statements:
-        accepted = _call_submit()
+        accepted = _call_submit(revision=description["revision"])
     assert shared not in str(describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID))
     [item] = queue.list_all_queue_items(DEFAULT_QUEUE_ID)
     nodes = item.session.graph.nodes
@@ -386,7 +411,7 @@ def test_submit_resolves_public_workflow_output_boards_for_the_caller(services: 
 
     boards.update(shared, BoardChanges(general_access=GeneralAccess.Contributor))
     with capture_statements(services.database) as replay_statements:
-        assert _call_submit() == accepted
+        assert _call_submit(revision=description["revision"]) == accepted
     assert not any("boards" in sql for sql, _ in replay_statements)
     assert _queued_graph(services).nodes["shared"].board is None
 
@@ -548,17 +573,15 @@ def test_submit_workflow_schema_requires_identity_revision_and_bounded_key(serve
     properties = schema["properties"]
 
     assert {"workflow_id", "revision", "parameters", "idempotency_key"}.issubset(schema["required"])
-    assert properties["revision"]["type"] == "integer"
-    assert properties["revision"]["exclusiveMinimum"] == 0
+    assert properties["revision"]["type"] == "string"
+    assert properties["revision"]["pattern"] == r"^[0-9a-f]{64}$"
     assert properties["parameters"]["type"] == "object"
     assert properties["idempotency_key"]["minLength"] == 1
     assert properties["idempotency_key"]["maxLength"] == 255
 
 
-@pytest.mark.parametrize("revision", [True, 0, -1])
-def test_submit_workflow_schema_rejects_bool_and_nonpositive_revision(
-    server_without_services: Any, revision: Any
-) -> None:
+@pytest.mark.parametrize("revision", [True, 0, -1, 1, "1", "x" * 64])
+def test_submit_workflow_schema_rejects_invalid_revision_tokens(server_without_services: Any, revision: Any) -> None:
     with pytest.raises(ToolError) as exc_info:
         asyncio.run(
             server_without_services.call_tool(
@@ -601,21 +624,22 @@ def test_submit_workflow_replays_reordered_parameters_after_edit_and_unpublish(
         exposed_fields=[{"nodeId": "add-1", "fieldName": "a"}, {"nodeId": "add-1", "fieldName": "b"}]
     )
     record = _save_workflow(services, workflow)
-    first = _call_submit(parameters={"add-1::a": 6, "add-1::b": 7})
+    revision = workflow_revision(record)
+    first = _call_submit(revision=revision, parameters={"add-1::a": 6, "add-1::b": 7})
     records = services.workflow_records
     assert records.get(_WORKFLOW_ID).workflow.nodes == workflow.nodes
     records.update(record.workflow.model_copy(update={"name": "Edited"}))
     records.update_is_public(_WORKFLOW_ID, False)
 
     with capture_statements(services.database) as statements:
-        replay = _call_submit(parameters={"add-1::b": 7, "add-1::a": 6})
+        replay = _call_submit(revision=revision, parameters={"add-1::b": 7, "add-1::a": 6})
 
     assert replay == first
     assert not any("workflow_library" in sql for sql, _ in statements)
     added = _queued_graph(services).nodes["add-1"]
     assert (added.a, added.b) == (6, 7)
     with pytest.raises(ToolError, match="not available"):
-        _call_submit(idempotency_key="new-key")
+        _call_submit(revision=revision, idempotency_key="new-key")
 
 
 def test_submit_remains_accepted_if_workflow_is_unpublished_after_authorized_read(
@@ -663,7 +687,7 @@ def test_submit_workflow_rejects_invalid_parameters_before_receipt_lookup(
 ) -> None:
     monkeypatch.delattr(ApiDependencies, "invoker", raising=False)
     with pytest.raises(ToolError, match=message):
-        _call_submit(parameters={"add-1::a": value})
+        _call_submit(revision="0" * 64, parameters={"add-1::a": value})
 
 
 def test_submit_workflow_rejects_invalid_unicode_in_idempotency_key_before_receipt_lookup(
@@ -675,7 +699,7 @@ def test_submit_workflow_rejects_invalid_unicode_in_idempotency_key_before_recei
                 "submit_workflow",
                 {
                     "workflow_id": _WORKFLOW_ID,
-                    "revision": 1,
+                    "revision": "0" * 64,
                     "parameters": {},
                     "idempotency_key": "\ud800",
                 },
@@ -688,15 +712,15 @@ def test_submit_workflow_rejects_invalid_unicode_in_idempotency_key_before_recei
 
 @pytest.mark.parametrize(
     "changes",
-    [{"parameters": {"add-1::a": 7}}, {"workflow_id": "missing-workflow"}, {"revision": 2}],
+    [{"parameters": {"add-1::a": 7}}, {"workflow_id": "missing-workflow"}, {"revision": "0" * 64}],
     ids=["parameter", "workflow", "revision"],
 )
 def test_submit_workflow_conflicting_key_fails_before_workflow_lookup(
     services: InvocationServices, changes: dict[str, Any]
 ) -> None:
     workflow = _submission_workflow(exposed_fields=[{"nodeId": "add-1", "fieldName": "a"}])
-    _save_workflow(services, workflow)
-    request = {"parameters": {"add-1::a": 6}}
+    record = _save_workflow(services, workflow)
+    request = {"revision": workflow_revision(record), "parameters": {"add-1::a": 6}}
     first = _call_submit(**request)
     services.workflow_records.update_is_public(_WORKFLOW_ID, False)
 
@@ -745,14 +769,49 @@ def test_submit_workflow_allows_private_bundled_workflow(services: InvocationSer
 
 
 def test_submit_workflow_rejects_stale_revision_before_enqueue(services: InvocationServices) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
     record = _save_workflow(services)
-    updated = services.workflow_records.update(record.workflow.model_copy(update={"name": "Updated"}))
+    ctx = _ctx("submission-owner")
+    revision = describe_workflow(ctx, _WORKFLOW_ID)["revision"]
+    services.workflow_records.update(record.workflow)
 
     with pytest.raises(ToolError, match="revision is stale"):
-        _call_submit(revision=record.revision)
+        _call_submit(revision=revision)
 
     _assert_no_submission(services)
-    assert _call_submit(revision=updated.revision)["status"] == "accepted"
+    assert _call_submit(revision=describe_workflow(ctx, _WORKFLOW_ID)["revision"])["status"] == "accepted"
+
+
+@pytest.mark.parametrize("change", ["hidden-input", "owner"])
+def test_reused_workflow_id_requires_a_new_description_but_preserves_accepted_retries(
+    services: InvocationServices, change: str
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    ctx = _ctx("submission-owner")
+    workflow = _submission_workflow(exposed_fields=[{"nodeId": "add-1", "fieldName": "a"}])
+    original = _save_workflow(services, workflow)
+    revision = describe_workflow(ctx, _WORKFLOW_ID)["revision"]
+    parameters = {"add-1::a": 8}
+    accepted = _call_submit(revision=revision, parameters=parameters)
+    services.workflow_records.delete(_WORKFLOW_ID)
+    if change == "hidden-input":
+        workflow.nodes[0]["data"]["inputs"]["b"]["value"] = 999
+    owner = "submission-other" if change == "owner" else original.user_id
+    replacement = _save_workflow(services, workflow, user_id=owner)
+    assert original.revision == replacement.revision == 1
+
+    with capture_statements(services.database) as statements:
+        assert _call_submit(revision=revision, parameters=parameters) == accepted
+    assert not any("workflow_library" in sql for sql, _ in statements)
+    with pytest.raises(ToolError, match="revision is stale"):
+        _call_submit(revision=revision, parameters=parameters, idempotency_key="fresh")
+    current = describe_workflow(ctx, _WORKFLOW_ID)["revision"]
+    with pytest.raises(ToolError, match="different request"):
+        _call_submit(revision=current, parameters=parameters)
+    assert _queued_graph(services).nodes["add-1"].b == 3
+    assert services.session_queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "fresh", "submission-owner") is None
 
 
 @pytest.mark.parametrize(
@@ -771,14 +830,14 @@ def test_submit_workflow_accepts_collection_invocations_through_registered_tool(
     from invokeai.mcp.server import create_mcp_server
 
     workflow = _submission_workflow(nodes=[_workflow_node(f"{node_type}-1", node_type, inputs)])
-    _save_workflow(services, workflow)
+    record = _save_workflow(services, workflow)
 
     result = asyncio.run(
         create_mcp_server().call_tool(
             "submit_workflow",
             {
                 "workflow_id": _WORKFLOW_ID,
-                "revision": 1,
+                "revision": workflow_revision(record),
                 "parameters": {},
                 "idempotency_key": "mcp-collection-key",
             },
@@ -992,6 +1051,34 @@ def test_submit_uses_resolved_connector_edges_for_seed_policy(
     ]
 
 
+@pytest.mark.parametrize("with_other_node", [False, True], ids=["only-invocation", "partial-graph"])
+def test_submit_rejects_workflows_that_drop_an_exposed_invocation(
+    services: InvocationServices, with_other_node: bool
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    node = _workflow_node("prompt", "string", {"value": {"value": "saved"}})
+    del node["data"]["id"]
+    nodes = [node]
+    if with_other_node:
+        nodes.append(_workflow_node("other", "integer", {}))
+    workflow = _submission_workflow(nodes=nodes, exposed_fields=[{"nodeId": "prompt", "fieldName": "value"}])
+    _save_workflow(services, workflow)
+    [parameter] = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)["parameters"]
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid"):
+        _call_submit(parameters={parameter["name"]: "override"})
+    _assert_no_submission(services)
+
+
+def test_submit_rejects_workflows_without_invocations(services: InvocationServices) -> None:
+    _save_workflow(services, _submission_workflow(nodes=[{"id": "note", "type": "notes", "data": {"notes": "text"}}]))
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid"):
+        _call_submit()
+    _assert_no_submission(services)
+
+
 def test_submit_rejects_duplicate_noise_ids_with_hidden_advancing_seed_before_enqueue(
     services: InvocationServices,
 ) -> None:
@@ -1024,9 +1111,8 @@ def test_submit_maps_malformed_stored_workflows_to_safe_tool_errors(
             meta=workflow.meta,
             model_dump=lambda **_: malformed_workflow,
         )
-        monkeypatch.setattr(
-            services.workflow_records, "get", lambda _: record.model_copy(update={"workflow": malformed})
-        )
+        record = record.model_copy(update={"workflow": malformed})
+        monkeypatch.setattr(services.workflow_records, "get", lambda _: record)
     else:
         workflow.nodes = [
             _workflow_node("outer-target", "add", {"a": {"value": 1}, "b": {"value": 2}})
@@ -1042,7 +1128,7 @@ def test_submit_maps_malformed_stored_workflows_to_safe_tool_errors(
                 "targetHandle": "a",
             }
         ]
-        _save_workflow(services, workflow)
+        record = _save_workflow(services, workflow)
 
     with pytest.raises(ToolError) as exc_info:
         asyncio.run(
@@ -1050,7 +1136,7 @@ def test_submit_maps_malformed_stored_workflows_to_safe_tool_errors(
                 "submit_workflow",
                 {
                     "workflow_id": _WORKFLOW_ID,
-                    "revision": 1,
+                    "revision": workflow_revision(record),
                     "parameters": {},
                     "idempotency_key": "mcp-submit-key",
                 },
@@ -1097,7 +1183,8 @@ def test_submit_workflow_draws_random_seed_once_and_replays_without_redrawing(
 ) -> None:
     from invokeai.mcp import submission
 
-    _save_workflow(services, _seed_workflow("random", exposed=exposed))
+    record = _save_workflow(services, _seed_workflow("random", exposed=exposed))
+    revision = workflow_revision(record)
     draws: list[int] = []
 
     def draw_seed(upper: int) -> int:
@@ -1105,9 +1192,9 @@ def test_submit_workflow_draws_random_seed_once_and_replays_without_redrawing(
         return 123456
 
     monkeypatch.setattr(submission.secrets, "randbelow", draw_seed)
-    first = _call_submit()
+    first = _call_submit(revision=revision)
     services.workflow_records.update_is_public(_WORKFLOW_ID, False)
-    replay = _call_submit()
+    replay = _call_submit(revision=revision)
 
     assert first == replay
     assert _queued_graph(services).nodes["noise-1"].seed == 123456
@@ -1782,10 +1869,11 @@ def test_flux2_loader_filters_described_variants_discovery_and_submission(
         ),
     )
     ctx = _ctx("submission-owner")
-    [field] = describe_workflow(ctx, _WORKFLOW_ID)["parameters"]
+    description = describe_workflow(ctx, _WORKFLOW_ID)
+    [field] = description["parameters"]
     variants = field["model_filters"].get("variant", [])
     assert valid in variants and invalid not in variants
-    result = list_models(ctx, workflow_id=_WORKFLOW_ID, revision=1, field_name=field["name"])
+    result = list_models(ctx, workflow_id=_WORKFLOW_ID, revision=description["revision"], field_name=field["name"])
     assert [item["key"] for item in result["items"]] == [valid]
     with pytest.raises(ToolError, match="compatible installed model"):
         _call_submit(parameters={field["name"]: {"key": invalid}})
@@ -1819,7 +1907,7 @@ def test_lora_collections_without_picker_hints_use_the_loader_family(
     assert field["input_schema"]["default"] == []
     assert field["model_filters"]["base"] == [base]
     valid = "dev" if base == "flux2" else "krea"
-    result = list_models(ctx, workflow_id=_WORKFLOW_ID, revision=1, field_name=field["name"])
+    result = list_models(ctx, workflow_id=_WORKFLOW_ID, revision=description["revision"], field_name=field["name"])
     expected = {"dev", "unmarked"} if base == "flux2" else {"krea"}
     assert {item["key"] for item in result["items"]} == expected
     with pytest.raises(ToolError, match="compatible installed model"):

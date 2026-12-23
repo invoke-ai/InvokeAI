@@ -92,19 +92,21 @@ Rufe zum Beispiel `list_models` mit `{"model_type":"main","base":"sd-1"}` auf. �
 
 Um Modelle für eine Workflow-Eingabe zu filtern, rufe zuerst `describe_workflow` auf. Es gibt die `model_filters` jeder freigegebenen Modelleingabe zurück. Übermittle danach dessen `workflow_id`, aktuelle `revision` und den exakten Parameternamen (`name`) als `field_name` an `list_models`. Namen haben die Form `node_id::field_name`. Der Filter gilt nur für integrierte oder veröffentlichte Workflows, die dem Aufrufer zur Verfügung stehen. Gespeicherte Auswahlen verwenden lokale Modellschlüssel und Gewichte. `missing_parameters` nennt erforderliche Eingaben ohne gespeicherten Wert, `selection_error` kennzeichnet eine ungültige gespeicherte Auswahl. Verborgene, nicht unterstützte Modelleingaben können die Übermittlung verhindern. `list_models` zeigt nur lokal installierte Modelle, keine externen Provider-Modelle. Ein Treffer garantiert keinen erfolgreichen Lauf.
 
+`describe_workflow` liefert eine opake `revision`, die an Root-Dokument, Besitzer und gespeicherte Version gebunden ist. Übernimm sie unverändert in Workflow-gefilterte `list_models`- und `submit_workflow`-Aufrufe. `list_shared_workflows` und REST-Antworten enthalten sie nicht. Beschreibe einen bearbeiteten oder ersetzten Workflow für eine neue Anfrage erneut. Bei einem akzeptierten Retry bleiben ursprüngliche Revision, `idempotency_key` und Anfragewerte erhalten.
+
 Beschreibe den integrierten Workflow **Text to Image - SD1.5, LoRA** zuerst und verwende die zurückgegebene `workflow_id` und `revision` durchgehend. `describe_workflow` gibt die `model_filters` der Modelleingaben zurück. Filtere das LoRA-Feld mit `list_models` und übergib den Schlüssel des ausgewählten SD-1-Hauptmodells als `compatible_with`, um bekannte Inkompatibilitäten auszuschließen. Verwende bei der Übermittlung einen eindeutigen zulässigen Modellnamen oder dessen Schlüssel. Ein Name muss exakt übereinstimmen und genau ein zulässiges lokales Modell bezeichnen. LoRA-Eingaben akzeptieren auch eine gewichtete Liste wie `[ {"key":"<lora-key>","weight":1} ]` mit bis zu 100 LoRAs.
 
 ```json
-{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
 ```
 
 Der integrierte Workflow hat kein gespeichertes Ausgabe-Board. Daher meldet `describe_workflow` `output_destinations: [{"type":"auto"}]`. Das Ergebnis geht an das normale Auto-Ziel des Aufrufers und nicht auf ein geteiltes Board. Alle Personen mit Zugriff auf ein Board können dessen Ausgaben sehen. Die Übermittlung bietet keine Möglichkeit, das Ausgabe-Board zu überschreiben. Geteilte Workflows können Boards oder Modelle referenzieren, die der Aufrufer nicht sehen kann. Beschreiben und übermitteln lassen sich nur integrierte oder veröffentlichte Workflows, die dem Aufrufer zur Verfügung stehen.
 
 ```json
-{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
 ```
 
-Die Revision `1` dient nur als Beispiel. Verwende die von `describe_workflow` zurückgegebene Revision. Behalte beim Wiederholen dieser logischen Übermittlung denselben `idempotency_key` und dieselben Anfragewerte bei. Für eine neue Übermittlung ist ein neuer Schlüssel erforderlich.
+Verwende für jede neue Anfrage einen neuen `idempotency_key`.
 
 `describe_workflow` gibt die aktuelle Revision und die unterstützten freigegebenen Eingaben an, einschließlich Schema, Pflichtangabe und Standardwert jeder Eingabe. Ein gespeicherter Wert wird als Standardwert angegeben, wenn er für dieses Schema gültig ist; andernfalls wird der Schema-Standardwert verwendet. Seed-Eingaben geben außerdem ihren gespeicherten Seed-Modus an; fehlt er, gilt `fixed`.
 

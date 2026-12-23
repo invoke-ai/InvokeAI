@@ -1,5 +1,6 @@
 """Workflow catalog tools for MCP clients."""
 
+import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -27,6 +28,7 @@ from invokeai.app.services.shared.media_references import MediaKind
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.shared.workflow_graph_builder import InvalidWorkflowInputError, resolve_workflow_edges
 from invokeai.app.services.workflow_records.workflow_records_common import (
+    Workflow,
     WorkflowCategory,
     WorkflowNotFoundError,
     WorkflowRecordDTO,
@@ -35,6 +37,10 @@ from invokeai.app.services.workflow_records.workflow_records_common import (
 from invokeai.mcp.auth import require_mcp_user
 from invokeai.mcp.media import MediaBatch, MediaUnavailable, media_input_schema
 from invokeai.mcp.model_inputs import ModelInputs
+
+WorkflowRevision = Annotated[
+    str, Field(strict=True, pattern=r"^[0-9a-f]{64}$", description="The opaque revision returned by describe_workflow.")
+]
 
 _MAX_PAGE = 1_000
 _MAX_PER_PAGE = 100
@@ -112,7 +118,6 @@ def list_shared_workflows(
                 "tags": _tags(item.tags),
                 "is_public": item.is_public,
                 "updated_at": str(item.updated_at),
-                "revision": item.revision,
             }
             for item in records.items
         ],
@@ -664,7 +669,6 @@ def _field_parameter(
     ):
         return None
 
-    input_kind = extra.get("input")
     original_required = extra.get("orig_required")
 
     inputs = node_data.get("inputs")
@@ -693,7 +697,8 @@ def _field_parameter(
         return None
 
     input_schema = _public_schema(field_schema, definitions)
-    if input_kind == "any" and original_required is True:
+    # The queue omits null fields, so reloading the graph restores the invocation default.
+    if original_required is True or field_info.default is not None:
         schema_type = input_schema.get("type")
         if isinstance(schema_type, list):
             input_schema["type"] = [value for value in schema_type if value != "null"]
@@ -797,6 +802,21 @@ def get_shared_workflow(workflow_id: str) -> WorkflowRecordDTO | None:
     return record
 
 
+def workflow_revision(record: WorkflowRecordDTO) -> str:
+    # A deleted workflow's ID can be reused with a fresh revision counter.
+    payload = record.model_dump_json(include={"workflow", "user_id", "revision"}, warnings="error")
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def require_workflow_revision(workflow_id: str, revision: str) -> Workflow:
+    record = get_shared_workflow(workflow_id)
+    if record is None:
+        raise ToolError("Workflow not found or not available")
+    if workflow_revision(record) != revision:
+        raise ToolError("Workflow revision is stale. Describe the workflow again")
+    return record.workflow
+
+
 def writable_board(token: TokenData, board_id: str) -> BoardAccess | None:
     try:
         return ApiDependencies.invoker.services.board_access.require(
@@ -865,7 +885,7 @@ def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str,
     return {
         "status": "ok",
         "workflow_id": record.workflow_id,
-        "revision": record.revision,
+        "revision": workflow_revision(record),
         "name": workflow.name,
         "description": workflow.description,
         "version": workflow.version,

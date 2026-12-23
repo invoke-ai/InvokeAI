@@ -286,7 +286,7 @@ def test_bundled_lora_filter_intersects_field_and_selected_main(
     with pytest.raises(ToolError, match="field_name"):
         _list(**selection, field_name=fields["weight"])
     with pytest.raises(ToolError, match="stale"):
-        _list(**{**lora, "revision": description["revision"] + 1})
+        _list(**{**lora, "revision": "0" * 64})
 
 
 def test_public_encoder_filter_requires_the_exact_exposed_role_and_current_visibility(
@@ -311,13 +311,21 @@ def test_public_encoder_filter_requires_the_exact_exposed_role_and_current_visib
     )
     model = inventory.add_model(text_llm_qwen3_folder("multi"))
     (tmp_path / model.path).mkdir(parents=True)
-    selection = {"workflow_id": record.workflow_id, "revision": record.revision}
+    description = _call("describe_workflow", workflow_id=record.workflow_id)
+    selection = {"workflow_id": record.workflow_id, "revision": description["revision"]}
     role = {**selection, "field_name": "loader::qwen3_encoder_model"}
     assert [m["key"] for m in _list(**role, variant="qwen3_4b")["items"]] == ["multi"]
+    with pytest.raises(ToolError, match="revision"):
+        _list(**{**role, "revision": record.revision})
     assert _list(**role, model_type="text_llm")["items"] == []
     for name in ["loader::model", "qwen3_encoder_model"]:
         with pytest.raises(ToolError, match="field_name"):
             _list(**selection, field_name=name)
+    records.delete(record.workflow_id)
+    workflow = WorkflowWithoutID.model_validate(record.workflow.model_dump(exclude={"id"}))
+    records.create(workflow.model_copy(update={"notes": "replacement"}), workflow_id=record.workflow_id, is_public=True)
+    with pytest.raises(ToolError, match="revision is stale"):
+        _list(**role)
     records.update_is_public(record.workflow_id, False)
     for workflow_id in [record.workflow_id, "missing"]:
         with pytest.raises(ToolError, match="not found or not available"):
@@ -326,7 +334,7 @@ def test_public_encoder_filter_requires_the_exact_exposed_role_and_current_visib
 
 @pytest.mark.parametrize("missing", ["revision", "workflow_id", "field_name"])
 def test_workflow_filter_requires_all_three_arguments(missing: str) -> None:
-    selection = {"workflow_id": "id", "revision": 1, "field_name": "node::model"}
+    selection = {"workflow_id": "id", "revision": "0" * 64, "field_name": "node::model"}
     del selection[missing]
     with pytest.raises(ToolError, match="together"):
         _list(**selection)

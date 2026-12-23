@@ -35,12 +35,13 @@ from invokeai.app.services.workflow_records.workflow_records_common import Workf
 from invokeai.app.util.misc import SEED_MAX
 from invokeai.mcp.auth import require_mcp_user
 from invokeai.mcp.catalog import (
+    WorkflowRevision,
     _check_media_inputs,
     _model_inputs,
     _schema_value_matches,
     _workflow_parameters,
     _workflow_seed_parameters,
-    get_shared_workflow,
+    require_workflow_revision,
     writable_board,
 )
 from invokeai.mcp.model_inputs import ModelInputs
@@ -53,7 +54,7 @@ _RECEIPT_LIMIT_TOOL_ERROR = (
 )
 
 
-def _request_fingerprint(workflow_id: str, revision: int, parameters: Mapping[str, Any]) -> str:
+def _request_fingerprint(workflow_id: str, revision: str, parameters: Mapping[str, Any]) -> str:
     try:
         canonical_request = json.dumps(
             {"workflow_id": workflow_id, "revision": revision, "parameters": parameters},
@@ -196,7 +197,7 @@ def _apply_parameters(
 def _prepare_submission(
     token: TokenData,
     workflow_id: str,
-    revision: int,
+    revision: str,
     parameters: Mapping[str, Any],
     idempotency_key: str,
 ) -> tuple[str, EnqueueBatchReceipt | Batch]:
@@ -214,18 +215,15 @@ def _prepare_submission(
     if receipt is not None:
         return request_fingerprint, receipt
 
-    record = get_shared_workflow(workflow_id)
-    if record is None:
-        raise ToolError("Workflow not found or not available")
-    if record.revision != revision:
-        raise ToolError("Workflow revision is stale; describe the workflow again before submitting")
-
     try:
-        workflow = WorkflowWithoutID.model_validate(record.workflow.model_dump(exclude={"id"}))
+        stored = require_workflow_revision(workflow_id, revision)
+        workflow = WorkflowWithoutID.model_validate(stored.model_dump(exclude={"id"}))
         _reject_unsupported_nodes(workflow)
         models, exposed = _apply_parameters(workflow, parameters)
         _check_media_inputs(models, exposed, token, parameters)
         graph = build_graph_from_workflow(workflow.model_dump(mode="python"), workflow_mode="root")
+        if not graph.nodes or len(graph.nodes) != sum(node.get("type") == "invocation" for node in workflow.nodes):
+            raise ValueError("Workflow compiled to an empty graph or dropped an invocation")
         graph.validate_self()
     except (ValueError, KeyError, TypeError) as error:
         raise ToolError("Workflow graph is invalid or cannot be submitted") from error
@@ -263,9 +261,7 @@ def _accepted(batch_id: str, item_ids: list[int], requested: int, enqueued: int)
 async def submit_workflow(
     ctx: Context[Any, Request],
     workflow_id: Annotated[str, Field(min_length=1, description="The workflow to submit.")],
-    revision: Annotated[
-        int, Field(strict=True, gt=0, description="The workflow revision returned by describe_workflow.")
-    ],
+    revision: WorkflowRevision,
     parameters: Annotated[
         dict[str, Any], Field(description="Values keyed by the exact parameter names returned by describe_workflow.")
     ],
@@ -285,8 +281,8 @@ async def submit_workflow(
     Record the accepted batch and item IDs, then immediately call acknowledge_submission with the same key.
     """
     token = require_mcp_user(ctx)
-    if isinstance(revision, bool) or not isinstance(revision, int) or revision <= 0:
-        raise ToolError("revision must be a positive integer")
+    if not isinstance(revision, str):
+        raise ToolError("Use the revision returned by describe_workflow")
     if not isinstance(parameters, Mapping) or any(not isinstance(key, str) for key in parameters):
         raise ToolError("parameters must be an object with string keys")
     try:

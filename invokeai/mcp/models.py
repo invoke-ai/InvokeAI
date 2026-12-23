@@ -18,7 +18,14 @@ from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.mcp.auth import require_mcp_user
-from invokeai.mcp.catalog import _MAX_PAGE, _MAX_PER_PAGE, _bounded_page, _workflow_parameters, get_shared_workflow
+from invokeai.mcp.catalog import (
+    _MAX_PAGE,
+    _MAX_PER_PAGE,
+    WorkflowRevision,
+    _bounded_page,
+    _workflow_parameters,
+    require_workflow_revision,
+)
 from invokeai.mcp.model_compatibility import is_local_model, is_main_model, model_compatibility
 from invokeai.mcp.model_inputs import match_model_field, model_field_compatibility
 
@@ -67,19 +74,15 @@ def _summary(model: AnyModelConfig) -> dict[str, Any]:
 
 
 def _workflow_model_field(
-    workflow_id: str | None, revision: int | None, field_name: str | None
+    workflow_id: str | None, revision: str | None, field_name: str | None
 ) -> dict[str, Any] | None:
     if workflow_id is None and revision is None and field_name is None:
         return None
     if workflow_id is None or revision is None or field_name is None:
         raise ToolError("Provide workflow_id, revision and field_name together")
-    record = get_shared_workflow(workflow_id)
-    if record is None:
-        raise ToolError("Workflow not found or not available")
-    if record.revision != revision:
-        raise ToolError("Workflow revision is stale. Describe the workflow again")
+    workflow = require_workflow_revision(workflow_id, revision)
     try:
-        for parameter in _workflow_parameters(record.workflow):
+        for parameter in _workflow_parameters(workflow):
             if parameter["name"] == field_name and "model_filters" in parameter:
                 return parameter
     except InvalidWorkflowInputError as error:
@@ -95,7 +98,7 @@ def list_models(
     query: Annotated[str, Field(min_length=1, max_length=255)] | None = None,
     compatible_with: Annotated[str, Field(min_length=1, max_length=MAX_KEY_LENGTH)] | None = None,
     workflow_id: Annotated[str, Field(min_length=1)] | None = None,
-    revision: Annotated[int, Field(strict=True, gt=0)] | None = None,
+    revision: WorkflowRevision | None = None,
     field_name: Annotated[str, Field(min_length=1)] | None = None,
     page: Annotated[int, Field(strict=True, ge=0, le=_MAX_PAGE)] = 0,
     per_page: Annotated[int, Field(strict=True, ge=1, le=_MAX_PER_PAGE)] = 20,

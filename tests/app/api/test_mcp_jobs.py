@@ -297,7 +297,7 @@ def test_system_job_transfer_preserves_mcp_access_and_scopes_its_receipt(
     _save_image(job_env, foreign_image_name, b"private image", user_id="other-user")
     submit_args = {
         "workflow_id": "public-workflow",
-        "revision": 4,
+        "revision": "4" * 64,
         "parameters": {},
         "idempotency_key": "system-mcp-transfer",
     }

@@ -92,19 +92,21 @@ Por ejemplo, llama a `list_models` con `{"model_type":"main","base":"sd-1"}`. Co
 
 Para filtrar modelos para una entrada de flujo de trabajo, llama primero a `describe_workflow`. Esta herramienta devuelve los `model_filters` de cada entrada de modelo expuesta. Después, pasa a `list_models` su `workflow_id`, la `revision` actual y el nombre exacto del parámetro (`name`) como `field_name`. Los nombres tienen el formato `node_id::field_name`. El filtro solo sirve para flujos integrados o publicados disponibles para quien realiza la solicitud. Las selecciones guardadas usan claves y pesos de modelos locales. `missing_parameters` enumera entradas obligatorias sin valor guardado y `selection_error` señala una selección guardada no válida. Las entradas ocultas no compatibles pueden impedir el envío. `list_models` solo muestra modelos instalados localmente y no ofrece modelos de proveedores externos. Una coincidencia no garantiza que la generación termine correctamente.
 
+`describe_workflow` devuelve una `revision` opaca vinculada al documento raíz, su propietario y la versión guardada. Cópiala sin cambios en `list_models` filtrado por flujo y en `submit_workflow`. `list_shared_workflows` y las respuestas REST no la incluyen. Vuelve a describir un flujo editado o sustituido para una solicitud nueva. Un reintento aceptado conserva la revisión, `idempotency_key` y los valores originales.
+
 Primero, describe el flujo incluido **Text to Image - SD1.5, LoRA** y usa el `workflow_id` y la `revision` devueltos en todas las llamadas. `describe_workflow` devuelve los `model_filters` de las entradas de modelo. Filtra el campo LoRA con `list_models` y pasa la clave del modelo principal SD 1 elegido como `compatible_with` para excluir incompatibilidades conocidas. Al enviar, usa un nombre de modelo elegible y único o su clave. El nombre debe coincidir exactamente e identificar un solo modelo local elegible. Las entradas LoRA también aceptan una colección ponderada como `[ {"key":"<lora-key>","weight":1} ]`, con un máximo de 100 LoRA.
 
 ```json
-{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
 ```
 
 El flujo incluido no tiene un tablero de salida guardado, así que `describe_workflow` informa `output_destinations: [{"type":"auto"}]`. El resultado va al destino Auto habitual de quien realiza la solicitud, no a un tablero compartido. Cualquiera que tenga acceso a un tablero puede ver sus resultados. El envío no permite cambiar el tablero de salida. Los flujos compartidos pueden hacer referencia a tableros o modelos que quien realiza la solicitud no puede ver. Solo se pueden describir y enviar flujos integrados o publicados disponibles para quien realiza la solicitud.
 
 ```json
-{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
 ```
 
-La revisión `1` es solo un ejemplo. Usa la revisión devuelta por `describe_workflow`. Al reintentar este envío lógico, conserva el mismo `idempotency_key` y los mismos valores de la solicitud. Usa una clave nueva para un envío nuevo.
+Usa un `idempotency_key` nuevo para cada solicitud nueva.
 
 `describe_workflow` informa de la revisión actual y de las entradas expuestas compatibles, incluido el esquema, si cada entrada es obligatoria y su valor predeterminado. Un valor guardado se anuncia como predeterminado si es válido para ese esquema; de lo contrario, se utiliza el valor predeterminado del esquema. Las entradas de semilla también indican el modo de semilla guardado; si falta, se considera `fixed`.
 
