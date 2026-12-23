@@ -19,6 +19,7 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers import board_images as board_image_routes
 from invokeai.app.api.routers import boards as board_routes
 from invokeai.app.api.routers import gallery as gallery_routes
+from invokeai.app.api.routers import image_map as image_map_routes
 from invokeai.app.api.routers import images as image_routes
 from invokeai.app.api.routers import projects as project_routes
 from invokeai.app.api.routers import videos as video_routes
@@ -36,6 +37,7 @@ from invokeai.app.services.board_access.board_access_common import GeneralAccess
 from invokeai.app.services.board_records.board_records_common import BoardChanges, BoardRecordOrderBy
 from invokeai.app.services.boards.boards_common import BoardDTO
 from invokeai.app.services.gallery.gallery_base import GalleryMediaKind
+from invokeai.app.services.image_records.image_records_common import ImageRecordNotFoundException
 from invokeai.app.services.model_records.model_records_base import UnknownModelException
 from invokeai.app.services.session_queue.session_queue_common import Batch, SessionQueueItemNotFoundError
 from invokeai.app.services.shared.pagination import SQLiteDirection
@@ -44,6 +46,7 @@ from invokeai.app.services.shared.workflow_graph_builder import (
     build_graph_from_workflow,
     get_exposed_workflow_input_names,
 )
+from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowRecordOrderBy, WorkflowWithoutID
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
@@ -561,6 +564,60 @@ def search_gallery(
             {field: value for field in fields if (value := getattr(item, field)) is not None} for item in page.items
         ],
     }
+
+
+_ITEM_FIELDS = ("kind", "name", "width", "height", "starred", "board_id", "created_at", "duration")
+
+
+def _item(kind: str, name: str) -> Optional[dict[str, Any]]:
+    """One gallery item as search_gallery lists it, or None once it is gone."""
+    services = _services()
+    try:
+        if kind == "video":
+            record: Any = services.video_records.get(name)
+            board_id = services.board_video_records.get_board_for_video(name)
+        else:
+            record = services.image_records.get(name)
+            board_id = services.board_image_records.get_board_for_image(name)
+    except (ImageRecordNotFoundException, VideoRecordNotFoundException):
+        return None  # deleted since it was ranked
+    values = {"kind": kind, "name": name, "board_id": board_id, **record.model_dump()}
+    return {field: values[field] for field in _ITEM_FIELDS if values.get(field) is not None}
+
+
+async def search_gallery_by_content(
+    user: TokenData,
+    query: Optional[str] = None,
+    image_name: Optional[str] = None,
+    video_name: Optional[str] = None,
+    board_id: Optional[str] = None,
+    media_kind: Optional[GalleryMediaKind] = None,
+    created_date: Optional[date] = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """The items most similar to a text or a gallery item, through the image map's search route (its scoping and
+    errors), with each item's gallery fields and similarity score."""
+    found = await image_map_routes.search_image_map(
+        current_user=user,
+        q=query,
+        image_name=image_name,
+        video_name=video_name,
+        limit=limit,
+        include_videos=media_kind is None,
+        media_kind=media_kind,
+        board_id=board_id,
+        created_date=created_date,
+    )
+
+    def described() -> list[dict[str, Any]]:
+        items = []
+        for result in found.results:
+            item = _item(result.kind, result.image_name)
+            if item is not None:
+                items.append({**item, "score": round(result.score, 4)})
+        return items
+
+    return {"items": await anyio.to_thread.run_sync(described)}
 
 
 def create_board(user: TokenData, name: str, project_id: Optional[str] = None) -> dict[str, Any]:

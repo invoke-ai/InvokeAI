@@ -93,8 +93,8 @@ always refused.
 - Every queueing tool returns queue item ids: pass one to wait_for_result, then show results with get_image. A \
 generate_* call that returns status "unconfirmed" may still be queued: call wait_for_result with its invoke_id before \
 generating again.
-- Boards (the gallery's folders): list_boards, search_gallery (images and videos by text, board, starred, kind or \
-date), list_projects, create_board, update_board (rename, archive, cover image, general_access, move between the \
+- Boards (the gallery's folders): list_boards, search_gallery (images and videos by metadata text such as the \
+prompt, board, starred, kind or date), search_gallery_by_content (by what they show, ranked by similarity), list_projects, create_board, update_board (rename, archive, cover image, general_access, move between the \
 Library and a project), delete_board, and for media move_to_board, set_starred and delete_media. general_access is \
 the role every other account gets: restricted, viewer or contributor; only a board's owner can change it. Ask the \
 user before delete_media, and before delete_board, especially with delete_media, which deletes the owner's items on \
@@ -237,8 +237,9 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
     ) -> dict[str, Any]:
         """Find gallery images and videos you can see, newest first (an admin's searches without a board, and with
-        "none", cover every account's items). search_term matches as the gallery's search box
-        does (prompts and other metadata). Without board_id it searches your own items; board_id narrows to one board you can open, "all" adds every board
+        "none", cover every account's items). search_term matches text in the items' metadata (prompts and other
+        recorded settings), as the gallery's search box does, not what the pictures show: use
+        search_gallery_by_content to find items by their visual content. Without board_id it searches your own items; board_id narrows to one board you can open, "all" adds every board
         shared with you, and "none" means your items on no board.
         Dates are YYYY-MM-DD, inclusive. Returns total and a page of items; show one with get_image."""
         return await anyio.to_thread.run_sync(
@@ -252,6 +253,28 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
             created_to,
             offset,
             limit,
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def search_gallery_by_content(
+        ctx: Context,
+        query: Annotated[Optional[str], Field(min_length=1, max_length=500)] = None,
+        image_name: Optional[str] = None,
+        video_name: Optional[str] = None,
+        board_id: Optional[str] = None,
+        media_kind: Optional[GalleryMediaKind] = None,
+        created_date: Optional[date] = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+    ) -> dict[str, Any]:
+        """Find gallery images and videos by what they show (semantic search with the image index), given exactly one
+        of: query (a text description), image_name or video_name (items that look like it; the item itself ranks
+        first). Results are ranked by similarity, most similar first, with each item's score: there are always
+        results, even when nothing in the gallery matches, so judge the scores and look at items with get_image
+        before treating them as matches. board_id narrows to one board ("none": items on no board), created_date to
+        one day (YYYY-MM-DD). Needs the image index enabled in InvokeAI, and for query a model with a text encoder.
+        The first text query after a restart loads the text encoder and can take a while."""
+        return await tools.search_gallery_by_content(
+            _user(ctx), query, image_name, video_name, board_id, media_kind, created_date, limit
         )
 
     @mcp.tool()

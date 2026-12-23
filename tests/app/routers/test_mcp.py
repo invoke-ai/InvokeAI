@@ -1162,6 +1162,7 @@ async def test_gallery_tools_refuse_out_of_bounds_arguments(services: Any, user1
                 "create_board": {"name": "x" * 301},
                 "delete_media": {"image_names": ["x"] * 1001},
                 "list_workflows": {"query": "x" * 4001},
+                "search_gallery_by_content": {"query": "x" * 501},
             }
             results = {
                 name: (
