@@ -12,6 +12,7 @@ import pytest
 import torch
 from diffusers import AutoencoderKL, AutoencoderKLFlux2, AutoencoderTiny
 from diffusers.configuration_utils import FrozenDict
+from safetensors.torch import save_file
 
 from invokeai.app.services.config import get_config
 from invokeai.app.services.invoker import Invoker
@@ -343,6 +344,79 @@ def test_a_plan_lists_the_models_whose_decode_shares_its_line(base, platform, sh
 
 FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
 """`precision: float32`: the standalone FLUX VAE loaders keep it; a Z-Image pipeline's own VAE still loads in bf16."""
+
+
+def _ideogram_pipeline(key: str, default_vae: str | None = None) -> SimpleNamespace:
+    return _model(
+        key,
+        BaseModelType.Ideogram4,
+        format="diffusers",
+        default_settings=SimpleNamespace(vae=default_vae, components=None),
+    )
+
+
+IDEOGRAM_VAES = [
+    _model("stock", BaseModelType.Flux2, ModelType.VAE),
+    _model("gelu", BaseModelType.Flux2, ModelType.VAE),
+    _model("sdxl-vae", BaseModelType.StableDiffusionXL, ModelType.VAE),
+]
+IDEOGRAM_WHOLE_PASS = frozenset({"gelu"})
+
+
+@pytest.mark.parametrize(
+    ("default_vae", "line"),
+    [
+        ("stock", "vae.strips"),
+        ("gelu", "vae.flux2"),
+        (None, "vae.flux2"),
+        ("", "vae.flux2"),
+        ("not-installed", "vae.flux2"),
+        ("sdxl-vae", "vae.flux2"),
+    ],
+    ids=["stock-vae", "gelu-vae", "no-default", "empty-default", "not-installed", "not-accepted"],
+)
+def test_a_diffusers_ideogram_pipeline_decodes_with_its_default_vae_where_it_has_one(
+    default_vae: str | None, line: str
+) -> None:
+    """Generate applies `default_settings.vae` to a Diffusers pipeline too, and the model loader node takes the picked
+    VAE over the bundled autoencoder: a stock one runs in strips on a GPU, one whose layers are not run in strips and
+    the bundled autoencoder run the whole pass."""
+    pipeline = _ideogram_pipeline("pipeline", default_vae)
+    models = [pipeline, *IDEOGRAM_VAES]
+
+    assert decode_lines_of(pipeline, "auto", GPU_VAE_DTYPES, models, CUDNN, IDEOGRAM_WHOLE_PASS) == [
+        (line, "decode_bf16")
+    ]
+
+
+def test_a_diffusers_ideogram_pipeline_with_a_default_vae_shares_the_line_of_the_models_that_decode_alike() -> None:
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    gelu_klein = _model("gelu-klein", BaseModelType.Flux2, format="diffusers")
+    pipelines = [
+        _ideogram_pipeline("with-stock", "stock"),
+        _ideogram_pipeline("with-gelu", "gelu"),
+        _ideogram_pipeline("without"),
+    ]
+    models = [*pipelines, *IDEOGRAM_VAES]
+    whole_pass = IDEOGRAM_WHOLE_PASS | {"gelu-klein"}
+
+    def sharing_ideogram(target) -> set[str]:
+        plan = _plan(target, models, whole_pass=whole_pass)
+        return {model.key for model in plan.shared_with if model.base == "ideogram-4"}
+
+    assert sharing_ideogram(klein) == {"with-stock"}
+    assert sharing_ideogram(gelu_klein) == {"with-gelu", "without"}
+
+
+def test_a_diffusers_ideogram_pipeline_decodes_in_the_dtype_of_the_vae_that_decodes() -> None:
+    """A standalone FLUX.2 VAE keeps the configured dtype; the vendored autoencoder is loaded in bfloat16-safe one."""
+    models = [_ideogram_pipeline("with-stock", "stock"), _ideogram_pipeline("without"), *IDEOGRAM_VAES]
+
+    def dtypes(model) -> list[tuple[str, str]]:
+        return decode_lines_of(model, "auto", FP32_VAES, models, CUDNN, frozenset())
+
+    assert dtypes(models[0]) == [("vae.strips", "decode_fp32")]
+    assert dtypes(models[1]) == [("vae.flux2", "decode_bf16")]
 
 
 def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str) -> int:
@@ -1115,6 +1189,19 @@ def _flux2_vae_service(tmp_path: Path, mock_invoker: Invoker, models: list, **fi
     return service
 
 
+def _checkpoint_widths(
+    final_norm: str, *, encoder: tuple[int, int], decoder: tuple[int, int]
+) -> dict[str, torch.Tensor]:
+    """The tensors of a FLUX.2 VAE checkpoint that carry its widths, as (first, last) of each side: `final_norm` names
+    the final norm in diffusers (`conv_norm_out`) or BFL (`norm_out`) style."""
+    return {
+        "encoder.conv_in.weight": torch.zeros(encoder[0], 1),
+        f"encoder.{final_norm}.weight": torch.zeros(encoder[1]),
+        f"decoder.{final_norm}.weight": torch.zeros(decoder[0]),
+        "decoder.conv_in.weight": torch.zeros(decoder[1], 1),
+    }
+
+
 def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     """Installed FLUX.2 VAEs and pipelines, each with the files its loader reads, and what that loader builds in the
     name: `gelu`, `attention` and `class` run the whole pass (`WHOLE_PASS`); `stock` ones run strips (or fail to
@@ -1131,9 +1218,27 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     }
     for name, layers in vaes.items():
         _write_json(models_dir, f"{name}/config.json", {"_class_name": _AE, **layers})
+    models_dir.mkdir(parents=True, exist_ok=True)
+    checkpoints = {
+        "ckpt-stock": _checkpoint_widths("conv_norm_out", encoder=(128, 512), decoder=(128, 512)),
+        "ckpt-small-decoder": _checkpoint_widths("conv_norm_out", encoder=(128, 512), decoder=(96, 384)),
+        "ckpt-bfl-small-decoder": _checkpoint_widths("norm_out", encoder=(128, 512), decoder=(96, 384)),
+        "ckpt-wider-decoder": _checkpoint_widths("conv_norm_out", encoder=(128, 512), decoder=(192, 512)),
+        "ckpt-bfl-wider-decoder": _checkpoint_widths("norm_out", encoder=(128, 512), decoder=(192, 512)),
+        "ckpt-wider-encoder": _checkpoint_widths("conv_norm_out", encoder=(192, 512), decoder=(128, 512)),
+        "ckpt-without-the-tensors": {"decoder.post_quant_conv.weight": torch.zeros(1)},
+    }
+    for name, tensors in checkpoints.items():
+        save_file(tensors, str(models_dir / f"{name}.safetensors"))
+    # Files the loader fails on count as the stock VAE; none of these may raise.
+    (models_dir / "ckpt-not-safetensors.safetensors").write_bytes(b"not a safetensors file")
+    models = [
+        _model(name, BaseModelType.Flux2, ModelType.VAE, format=ModelFormat.Checkpoint, path=f"{name}.safetensors")
+        for name in (*checkpoints, "ckpt-not-safetensors")
+    ]
     _write_json(models_dir, "vae-broken/config.json", "{")
     _write_json(models_dir, "vae-not-an-object/config.json", "[1]")
-    models = [
+    models += [
         _model(name, BaseModelType.Flux2, ModelType.VAE, format=diffusers)
         for name in (*vaes, "vae-broken", "vae-not-an-object")
     ]
@@ -1212,6 +1317,9 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
 
 
 WHOLE_PASS = {
+    "ckpt-wider-decoder",
+    "ckpt-bfl-wider-decoder",
+    "ckpt-wider-encoder",
     "vae-gelu",
     "vae-attention",
     "pipe-gelu",

@@ -104,6 +104,8 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 from invokeai.app.util.misc import uuid_string
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.load_default import resolve_submodel_path
+from invokeai.backend.model_manager.load.model_loaders.flux import FLUX2_VAE_STOCK_WIDTHS, flux2_vae_widths
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.util.devices import TorchDevice
@@ -152,6 +154,18 @@ def _is_loadable_class(name: str) -> bool:
     return inspect.isclass(cls) and callable(getattr(cls, "from_pretrained", None))
 
 
+def _checkpoint_vae_config(path: Path) -> dict[str, Any]:
+    """The widths a FLUX.2 VAE checkpoint's loader builds, as the `config.json` entries `layers_run_in_strips` reads:
+    the stock widths where the file's header cannot be read or lacks the tensors that give them."""
+    try:
+        header = read_safetensors_header(path)
+        shapes = {key: entry["shape"] for key, entry in header.items()}
+        encoder, decoder = flux2_vae_widths(shapes)
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        encoder = decoder = FLUX2_VAE_STOCK_WIDTHS
+    return {"block_out_channels": encoder, "decoder_block_out_channels": decoder}
+
+
 def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path, Optional[str]]]:
     """The folder the loader reads the VAE of `model` from and the class it builds there: a class name, or None where
     the loader builds `AutoencoderKL` or `AutoencoderKLFlux2` whatever the files say. None where the loader builds the
@@ -164,7 +178,8 @@ def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path,
     | FLUX.1 VAE, Diffusers | `VAELoader` | the model's | `AutoencoderKL` |
     | SD, SD3 VAE, SDNQ folder | `VAELoader._load_sdnq_vae` | the model's | `AutoencoderKL` |
     | SD, SD3 VAE, Diffusers | `VAELoader` -> `GenericDiffusersLoader` | the model's | `config.json` `_class_name` |
-    | VAE, checkpoint | `VAELoader`, `FluxVAELoader`, `Flux2VAELoader` | none: stock layers | |
+    | VAE, checkpoint | `VAELoader`, `FluxVAELoader` | none: stock layers | |
+    | FLUX.2 VAE, checkpoint | `Flux2VAELoader` | none: the widths its tensors give (`_checkpoint_vae_config`) | |
     | SD, SD3, FLUX.2 pipeline, Diffusers | `StableDiffusionDiffusersModel`, `Flux2DiffusersModel` | `<path>/vae` |
     `model_index.json` `vae` entry |
     | FLUX.1 pipeline, Diffusers | `FluxDiffusersModel` | none: its VAE never decodes (a standalone one does) | |
@@ -220,11 +235,17 @@ def _recorded_vae_folder(model: AnyModelConfig, folder: Path) -> Path:
 
 def _vae_runs_whole_pass(model: AnyModelConfig, models_path: Path) -> bool:
     """Whether the VAE the loaders build for `model` (a Diffusers VAE folder, or a Diffusers or self-contained SDNQ
-    pipeline's own; `_built_vae` lists which) runs the whole pass instead of strips: a class the strips do not run
-    (`AutoencoderTiny`), or layers they do not run (`layers_run_in_strips`). A file the loader cannot use counts as the
+    pipeline's own, or a FLUX.2 VAE checkpoint; `_built_vae` lists which) runs the whole pass instead of strips: a
+    class the strips do not run (`AutoencoderTiny`), or layers or widths they do not run (`layers_run_in_strips`). A file the loader cannot use counts as the
     stock VAE, where the loader fails anyway, and as the loader's own fallback where it has one. Never raises."""
     if getattr(model, "base", None) not in _STRIPS_BASES:
         return False
+    if (
+        model.type == ModelType.VAE
+        and getattr(model, "format", None) == ModelFormat.Checkpoint
+        and model.base == BaseModelType.Flux2
+    ):
+        return not layers_run_in_strips(_checkpoint_vae_config(models_path / model.path))
     built = _built_vae(model, models_path)
     if built is None:
         return False

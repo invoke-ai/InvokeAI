@@ -820,7 +820,8 @@ VAE_FLUX2_SPEC = register(
 # whole pass needs little as it is, up to 65% at 1024 px and less for larger images). So it has lines of its own,
 # one per operation and dtype for all of these VAEs, and only the untiled pass is priced on them. The mid block's
 # attention runs whole in either, so a score matrix that is materialized still counts (`_strips_terms`). The line is the
-# stock block widths' (128, 256, 512, 512), which a narrower decoder stays below.
+# stock block widths' (128, 256, 512, 512); a VAE runs in strips only at widths that hold no more
+# (`layers_run_in_strips`).
 VAE_STRIPS_SPEC = register(
     EstimatorSpec(
         id="vae.strips",

@@ -60,7 +60,8 @@ class DecodeLines:
     """The estimator the decode prices with instead on a GPU where the node runs it over row strips
     (`STRIPS_CONV_BACKENDS`)."""
     own_decoder_in_diffusers: bool = False
-    """Whether a Diffusers pipeline decodes with an autoencoder of its own that never runs in strips."""
+    """Whether a Diffusers pipeline decodes with an autoencoder of its own that never runs in strips, while no
+    standalone VAE decodes it instead."""
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,8 @@ class VaeDtypes:
     """A standalone FLUX.1 or FLUX.2 VAE, and the FLUX.1 VAE Z-Image decodes with: the configured dtype, except fp16
     (`TorchDevice.dtype_avoiding_float16`). A configured fp32 stays fp32."""
     z_image_pipeline: str
-    """The VAE of a Z-Image Diffusers or SDNQ pipeline: `TorchDevice.choose_bfloat16_safe_dtype`."""
+    """The VAE of a Z-Image Diffusers or SDNQ pipeline, and the vendored autoencoder of a Diffusers Ideogram 4 pipeline
+    (`Ideogram4DiffusersModel._load_vae`): `TorchDevice.choose_bfloat16_safe_dtype`."""
 
 
 FLUX_PIPELINE_VAE_DTYPE: Final = "bf16"
@@ -97,8 +99,8 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
     BaseModelType.ZImage: _FLUX,
     BaseModelType.Flux2: _FLUX2,
     # Decodes with the FLUX.2 VAE; shares its lines, but generates from structured prompts the plan does not write.
-    # Its Diffusers pipelines decode with the vendored autoencoder, which runs the whole pass on every device; its
-    # single files and GGUFs decode with a standalone FLUX.2 VAE.
+    # Its Diffusers pipelines decode with the vendored autoencoder, which runs the whole pass on every device, unless a
+    # standalone FLUX.2 VAE is set (`decoder_key`); its single files and GGUFs always decode with one.
     BaseModelType.Ideogram4: DecodeLines("vae.flux2", strips_estimator="vae.strips", own_decoder_in_diffusers=True),
     # The CogView4 loader forces bf16.
     BaseModelType.CogView4: DecodeLines("vae.cogview4", ("bf16",)),
@@ -117,9 +119,11 @@ def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[s
     pipeline's own VAE (`vae_source`); else the VAE Generate fills into the required `vae` slot, the first installed one
     the model accepts in `models`' order (`withFirstRequiredComponent` in `graphExport.ts`: `fitsSlot` reads the slot's
     model type and `isVaeAcceptedByBase`, which is `_accepts`; a CPU-only VAE qualifies, which is what `_gpu_vae_pick`
-    guards). A non-Diffusers Ideogram 4 model has a required `vae` slot too (`baseGenerationPolicies.ts`) and applies its
-    default VAE (`resolveModelDefaultVae`), so it takes its default VAE, else the first VAE it accepts. None: no VAE is
-    installed for it, or its graph sends none (a Diffusers Ideogram 4 pipeline decodes with its own autoencoder).
+    guards). An Ideogram 4 model has a `vae` slot too (`baseGenerationPolicies.ts`) and applies its default VAE
+    (`resolveModelDefaultVae`; the model loader node takes a picked VAE over a pipeline's own, `_resolve_vae`), so it
+    takes its default VAE where that is an installed VAE it accepts. Else a non-Diffusers one, whose slot is required,
+    takes the first VAE it accepts. None: no VAE is installed for it, or its graph sends none (a Diffusers Ideogram 4
+    pipeline without a default VAE decodes with its own autoencoder).
 
     An SD1, SD2 or SDXL model has no `vae` slot: with no default VAE it decodes with the VAE of its own files, which is
     its own key."""
@@ -131,10 +135,12 @@ def decoder_key(model: ModelConfig, models: Sequence[ModelConfig]) -> Optional[s
         return vae.key
     if (source := vae_source(model, models)) is not None:
         return source.key
-    if model.base == BaseModelType.Ideogram4 and not _is_diffusers(model):
+    if model.base == BaseModelType.Ideogram4:
         key = getattr(getattr(model, "default_settings", None), "vae", None)
         accepted = _accepted_vaes(model, models)
-        return next((vae.key for vae in accepted if vae.key == key), accepted[0].key if accepted else None)
+        if any(vae.key == key for vae in accepted):
+            return key
+        return accepted[0].key if accepted and not _is_diffusers(model) else None
     if model.base in VAE_SLOT_BASES:
         return accepted[0].key if (accepted := _accepted_vaes(model, models)) else None
     if model.base in OWN_VAE_BASES:
@@ -152,17 +158,19 @@ def decode_estimator(
     `AutoencoderKL` or `AutoencoderKLFlux2`, or layers `vae_strips.layers_run_in_strips` does not run), so their decode
     is the whole pass on every device. The VAE that decodes is `decoder_key`'s.
 
-    A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device.
-    Its single files and GGUFs have no VAE of their own: the standalone FLUX.2 VAE `decoder_key` names decodes, in strips
-    on a GPU unless it is one of `whole_pass`. A Diffusers pipeline decodes with such a VAE too when
-    one is picked on the model loader node, which the model's config does not show."""
+    A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device,
+    unless `decoder_key` names a standalone FLUX.2 VAE for it (its default VAE). Its single files and GGUFs have no VAE
+    of their own: the standalone VAE `decoder_key` names decodes, in strips on a GPU unless it is one of `whole_pass`. A
+    VAE picked on the model loader node by hand, which the model's config does not show, decodes a pipeline in strips
+    too."""
     lines = DECODE_LINES[model.base]
+    key = decoder_key(model, models)
     if (
         lines.strips_estimator is not None
         and platform is not None
         and platform.conv_backend in STRIPS_CONV_BACKENDS
-        and not (lines.own_decoder_in_diffusers and _is_diffusers(model))
-        and decoder_key(model, models) not in whole_pass
+        and not (lines.own_decoder_in_diffusers and _is_diffusers(model) and key is None)
+        and key not in whole_pass
     ):
         return lines.strips_estimator
     return lines.estimator
@@ -502,6 +510,9 @@ def decode_dtypes(model: ModelConfig, precision: str, vae: VaeDtypes, models: Se
         return lines.dtypes
     if model.base == BaseModelType.StableDiffusion3:
         return (sd3_dtype(precision),)
+    if lines.own_decoder_in_diffusers and _is_diffusers(model) and decoder_key(model, models) is None:
+        # The vendored autoencoder loads in `choose_bfloat16_safe_dtype`; a standalone VAE keeps the configured dtype.
+        return (vae.z_image_pipeline,)
     source = vae_source(model, models)
     return (vae.standalone_flux if source is None else own_vae_dtype(source, vae),)
 
