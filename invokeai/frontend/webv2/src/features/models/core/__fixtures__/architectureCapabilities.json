@@ -1326,7 +1326,7 @@
       "regional_negative": true,
       "clip_skip_max": null,
       "supports_seamless": true,
-      "supports_cfg_rescale": false,
+      "supports_cfg_rescale": true,
       "sd_vae_override": true,
       "color_compensation": true,
       "vae_precision": true
