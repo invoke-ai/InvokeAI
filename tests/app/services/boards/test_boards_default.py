@@ -90,7 +90,7 @@ def test_admin_board_listing_batches_owner_lookup(mock_invoker: Invoker) -> None
     mock_invoker.services.users.get = MagicMock()  # type: ignore[method-assign]
     mock_invoker.services.users.get_many = MagicMock(  # type: ignore[method-assign]
         return_value={
-            name: SimpleNamespace(display_name=name.title(), email=f"{name}@example.com")
+            name: SimpleNamespace(username=name.title(), email=f"{name}@example.com")
             for name in ("alice", "bob", "carol")
         }
     )
@@ -112,7 +112,7 @@ def test_admin_board_listing_batches_owner_lookup(mock_invoker: Invoker) -> None
 def test_a_listing_names_each_owner_with_one_lookup(mock_invoker: Invoker, is_admin: bool, nameless_owner: str) -> None:
     """Every reader sees whose board it is; only admins see an email for an owner without a display name."""
     users = mock_invoker.services.users
-    named = users.create(UserCreateRequest(email="named@example.com", display_name="Named", password="TestPass123"))
+    named = users.create(UserCreateRequest(email="named@example.com", username="Named", password="TestPass123"))
     nameless = users.create(UserCreateRequest(email="nameless@example.com", password="TestPass123"))
     reader = users.create(UserCreateRequest(email="reader@example.com", password="TestPass123", is_admin=is_admin))
     for owner in (named, nameless):

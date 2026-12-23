@@ -1,7 +1,7 @@
 ---
 title: Multi-User Guide
 description: Sign in to a shared InvokeAI server, share boards and workflows, and work alongside other users.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-14
 sidebar:
   order: 3
 ---
@@ -14,7 +14,7 @@ In multi-user mode, several people share one InvokeAI server. Everyone signs in 
 
 ## Signing in
 
-Your administrator gives you an email address and a password. Open the server's address in your browser and enter them on **Welcome to Invoke**. Select **Keep me signed in for a week** on a computer only you use.
+Your administrator gives you a username or an email address, and a password. Open the server's address in your browser and enter the username or the email in **Username or email**, with the password, on **Welcome to Invoke**. Select **Keep me signed in for a week** on a computer only you use.
 
 You stay signed in for 24 hours after your last change, or a week with **Keep me signed in for a week**. Each change you make renews it, and five minutes before an idle session would end, Invoke shows **Your session ends soon** with the time. Signing back in with the same account returns you to the page you were on, with your open projects; signing in as someone else starts at Home. You can sign in from several browsers and devices at once.
 
@@ -22,7 +22,7 @@ You stay signed in for 24 hours after your last change, or a week with **Keep me
 
 Open the account menu: your name at the bottom of the Launchpad's sidebar (only your initials when the sidebar is narrow). From inside a project, go to the Launchpad first: open the app menu (the Invoke logo at the top left) and choose **Launchpad**. The menu has:
 
-- **Account settings**: change your display name, which other users see instead of your email, and your password. Changing the password needs your current one, and signs out your other browsers and devices. Your email cannot be changed.
+- **Account settings**: change your username, which other users see, your email (optional) and your password. An account keeps a username or an email. Changing the password needs your current one, and signs out your other browsers and devices. Changing your username or email asks for your current password.
 - **Manage users**: shown only to administrators, who also see an **Admin** badge under their name.
 - **Sign out**.
 
@@ -100,13 +100,13 @@ You see your own jobs in full and can cancel them. Other users' jobs show only t
 
 ### Switching Between Single-User and Multi-User Mode
 
-The first administrator receives the work made in single-user mode; before switching back, an administrator returns it with `invoke-usermod --email <their email> --return-to-single-user`. Apart from that, switching modes does not change who owns what, but it changes who can see it. The administrator guide lists [what happens to existing data](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
+The first administrator receives the work made in single-user mode; before switching back, an administrator returns it with `invoke-usermod --user <their username or email> --return-to-single-user`. Apart from that, switching modes does not change who owns what, but it changes who can see it. The administrator guide lists [what happens to existing data](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| "Incorrect email or password" | Check the email address and Caps Lock. If you forgot your password, ask an administrator to reset it; the sign-in screen says so under the form. |
+| "Incorrect username, email or password" | Check the username or email address and Caps Lock. If you forgot your password, ask an administrator to reset it; the sign-in screen says so under the form. |
 | "User account is disabled" | An administrator deactivated your account. Ask one to reactivate it. |
 | "Your session expired. Sign in again to pick up where you left off." | You were inactive for 24 hours (a week with **Keep me signed in for a week**), your password was changed, or your account was deactivated or deleted. Sign in again; a deactivated account shows "User account is disabled". |
 | No **Models**, **Nodes** or **Users** in the Launchpad | They are for administrators. You can still generate with every installed model; ask an administrator to install or change one. A link to one of these pages opens **Projects**, with a notice that it needs permission you don't have. While no models are installed, **Home** tells you to ask an administrator, and the **Start something** tiles note that generating needs a model. |
