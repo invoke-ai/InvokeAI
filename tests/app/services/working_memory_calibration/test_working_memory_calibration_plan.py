@@ -1127,7 +1127,9 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(
 
     # The VAE the node is handed names the class and layers: the plan is told what the service reads from its files.
     is_strips_class = isinstance(vae, (AutoencoderKL, AutoencoderKLFlux2))
-    unstripped = isinstance(vae, AutoencoderTiny) or (is_strips_class and not layers_run_in_strips(vae.config))
+    unstripped = isinstance(vae, AutoencoderTiny) or (
+        is_strips_class and not layers_run_in_strips(vae.config, vae.__class__)
+    )
     whole_pass = frozenset({model.key}) if unstripped else frozenset()
     assert priced.estimator == decode_estimator(model, platform_for(device), [model], whole_pass)
 
@@ -1202,6 +1204,10 @@ def _checkpoint_widths(
     }
 
 
+_KL_WIDTHS = {"block_out_channels": [128, 256, 512, 512]}
+"""What a stock `AutoencoderKL` config.json names; `AutoencoderKL.__init__` defaults to one level."""
+
+
 def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     """Installed FLUX.2 VAEs and pipelines, each with the files its loader reads, and what that loader builds in the
     name: `gelu`, `attention` and `class` run the whole pass (`WHOLE_PASS`); `stock` ones run strips (or fail to
@@ -1209,6 +1215,10 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     diffusers = ModelFormat.Diffusers
     vaes = {
         "vae-gelu": {"act_fn": "gelu"},
+        "vae-wider-decoder": {"decoder_block_out_channels": [192, 384, 512, 512]},
+        "vae-wider-encoder": {"block_out_channels": [192, 384, 512, 512]},
+        "vae-widening-decoder": {"decoder_block_out_channels": [128, 256, 128, 512]},
+        "vae-small-decoder": {"decoder_block_out_channels": [96, 192, 384, 384]},
         "vae-attention": {"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]},
         # The standalone loader builds AutoencoderKLFlux2 whatever the file's `_class_name` says.
         "vae-stock-whatever-class": {"_class_name": "AutoencoderKL"},
@@ -1249,8 +1259,10 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
         "pipe-stock": (_model_index(), {}),
         "pipe-gelu": (_model_index(), {"act_fn": "gelu"}),
         "pipe-class": (_model_index("AutoencoderTiny"), {}),
-        # AutoencoderKL runs in strips as well, with the stock layers of its config.
-        "pipe-kl-class": (_model_index("AutoencoderKL"), {}),
+        # AutoencoderKL runs in strips as well, with the stock layers of its config: one level unless it names four.
+        "pipe-kl-class": (_model_index("AutoencoderKL"), _KL_WIDTHS),
+        "pipe-kl-class-no-widths": (_model_index("AutoencoderKL"), {}),
+        "pipe-kl-class-wider": (_model_index("AutoencoderKL"), {"block_out_channels": [192, 384, 512, 512]}),
         "pipe-no-index": (None, {"act_fn": "gelu"}),
         "pipe-bad-index": ({"vae": "AutoencoderKL"}, {}),
     }
@@ -1273,13 +1285,17 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
     )
 
     # A self-contained SDNQ pipeline: its loader builds AutoencoderKLFlux2, or AutoencoderKL for any other class name or
-    # none, and both run in strips: only the folder's layers decide.
+    # none, and both run in strips: only the folder's layers and widths decide, where AutoencoderKL has one level of
+    # 64 channels unless the file names four.
     sdnq = {
         "sdnq-stock": {"_class_name": _AE},
         "sdnq-gelu": {"_class_name": _AE, "act_fn": "gelu"},
-        "sdnq-no-class": {},
-        "sdnq-class": {"_class_name": "AutoencoderKL"},
-        "sdnq-other-class": {"_class_name": "AutoencoderTiny"},
+        "sdnq-wider": {"_class_name": _AE, "block_out_channels": [192, 384, 512, 512]},
+        "sdnq-no-class": _KL_WIDTHS,
+        "sdnq-no-class-no-widths": {},
+        "sdnq-class": {"_class_name": "AutoencoderKL", **_KL_WIDTHS},
+        "sdnq-class-no-widths": {"_class_name": "AutoencoderKL"},
+        "sdnq-other-class": {"_class_name": "AutoencoderTiny", **_KL_WIDTHS},
         "sdnq-gelu-other-class": {"_class_name": "AutoencoderTiny", "act_fn": "gelu"},
     }
     for name, config in sdnq.items():
@@ -1317,6 +1333,14 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
 
 
 WHOLE_PASS = {
+    "vae-wider-decoder",
+    "vae-wider-encoder",
+    "vae-widening-decoder",
+    "pipe-kl-class-no-widths",
+    "pipe-kl-class-wider",
+    "sdnq-wider",
+    "sdnq-no-class-no-widths",
+    "sdnq-class-no-widths",
     "ckpt-wider-decoder",
     "ckpt-bfl-wider-decoder",
     "ckpt-wider-encoder",
@@ -1337,7 +1361,9 @@ def _strips_base_vae_layouts(models_dir: Path) -> tuple[list[SimpleNamespace], s
     sd1, sdxl, sd3 = BaseModelType.StableDiffusion1, BaseModelType.StableDiffusionXL, BaseModelType.StableDiffusion3
     flux, zimage = BaseModelType.Flux, BaseModelType.ZImage
     diffusers, checkpoint = ModelFormat.Diffusers, ModelFormat.Checkpoint
-    kl, tiny = {"_class_name": "AutoencoderKL"}, {"_class_name": "AutoencoderTiny"}
+    kl, tiny = {"_class_name": "AutoencoderKL", **_KL_WIDTHS}, {"_class_name": "AutoencoderTiny"}
+    # Where the loader builds AutoencoderKL whatever the class says, the widths decide, not the tiny one's name.
+    forced_kl = {**tiny, **_KL_WIDTHS}
     gelu = {**kl, "act_fn": "gelu"}
     models: list[SimpleNamespace] = []
     whole: set[str] = set()
@@ -1353,6 +1379,14 @@ def _strips_base_vae_layouts(models_dir: Path) -> tuple[list[SimpleNamespace], s
         "sdxl-vae-kl": (sdxl, kl, False),
         "sdxl-vae-tiny": (sdxl, tiny, True),
         "sdxl-vae-gelu": (sdxl, gelu, True),
+        # Widths: wider than the stock VAE's, a decoder that widens toward the image, and none (one level of 64).
+        "sdxl-vae-wider": (sdxl, {**kl, "block_out_channels": [192, 384, 512, 512]}, True),
+        "sdxl-vae-widening": (sdxl, {**kl, "block_out_channels": [128, 256, 128, 512]}, True),
+        "sdxl-vae-narrower": (sdxl, {**kl, "block_out_channels": [96, 192, 384, 384]}, False),
+        "sdxl-vae-no-widths": (sdxl, {"_class_name": "AutoencoderKL"}, True),
+        "sdxl-vae-malformed-widths": (sdxl, {**kl, "block_out_channels": "128"}, True),
+        # A decoder key an AutoencoderKL has no parameter for is dropped by `from_config`.
+        "sdxl-vae-flux2-key": (sdxl, {**kl, "decoder_block_out_channels": [192, 384, 512, 512]}, False),
         "sdxl-vae-attention": (
             sdxl,
             {**kl, "up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]},
@@ -1369,12 +1403,12 @@ def _strips_base_vae_layouts(models_dir: Path) -> tuple[list[SimpleNamespace], s
         "sd3-vae-gelu": (sd3, gelu, True),
         "flux-vae-stock": (flux, kl, False),
         "flux-vae-gelu": (flux, gelu, True),
-        "flux-vae-tiny-class": (flux, tiny, False),
+        "flux-vae-tiny-class": (flux, forced_kl, False),
     }
     for name, (base, config, runs_whole_pass) in folders.items():
         _write_json(models_dir, f"{name}/config.json", config)
         install(_model(name, base, ModelType.VAE, format=diffusers), runs_whole_pass)
-    sdnq_folders = {"sdxl-vae-sdnq-tiny": (tiny, False), "sdxl-vae-sdnq-gelu": (gelu, True)}
+    sdnq_folders = {"sdxl-vae-sdnq-tiny": (forced_kl, False), "sdxl-vae-sdnq-gelu": (gelu, True)}
     for name, (config, runs_whole_pass) in sdnq_folders.items():
         _write_json(models_dir, f"{name}/config.json", config)
         _write_json(models_dir, f"{name}/quantization_config.json", {"quant_method": "sdnq"})
@@ -1402,9 +1436,14 @@ def _strips_base_vae_layouts(models_dir: Path) -> tuple[list[SimpleNamespace], s
         "zimage-pipe-tiny": (zimage, "AutoencoderTiny", {}),
     }
     for name, (base, vae_class, layers) in pipelines.items():
+        config = {"_class_name": vae_class, **(_KL_WIDTHS if vae_class == "AutoencoderKL" else {}), **layers}
         _write_json(models_dir, f"{name}/model_index.json", {"vae": ["diffusers", vae_class]})
-        _write_json(models_dir, f"{name}/vae/config.json", {"_class_name": vae_class, **layers})
+        _write_json(models_dir, f"{name}/vae/config.json", config)
         install(_model(name, base, format=diffusers), vae_class != "AutoencoderKL" or bool(layers))
+    # An AutoencoderKL config.json that names no widths builds one level of 64 channels: the whole pass.
+    _write_json(models_dir, "sdxl-pipe-no-widths/model_index.json", {"vae": ["diffusers", "AutoencoderKL"]})
+    _write_json(models_dir, "sdxl-pipe-no-widths/vae/config.json", {"_class_name": "AutoencoderKL"})
+    install(_model("sdxl-pipe-no-widths", sdxl, format=diffusers), True)
     # Only Z-Image follows the recorded folder: the SD loader reads `vae`, whatever submodel paths say.
     for name, base, whole_pass in (("sdxl-pipe-recorded", sdxl, False), ("zimage-pipe-recorded", zimage, True)):
         _write_json(models_dir, f"{name}/model_index.json", {"vae": ["diffusers", "AutoencoderKL"]})
@@ -1425,10 +1464,10 @@ def _strips_base_vae_layouts(models_dir: Path) -> tuple[list[SimpleNamespace], s
     for name, base, config, runs_whole_pass in (
         ("flux-sdnq-stock", flux, kl, False),
         ("flux-sdnq-gelu", flux, gelu, True),
-        ("flux-sdnq-tiny-class", flux, tiny, False),
+        ("flux-sdnq-tiny-class", flux, forced_kl, False),
         ("zimage-sdnq-stock", zimage, kl, False),
         ("zimage-sdnq-gelu", zimage, gelu, True),
-        ("zimage-sdnq-tiny-class", zimage, tiny, False),
+        ("zimage-sdnq-tiny-class", zimage, forced_kl, False),
     ):
         _write_json(models_dir, f"{name}/vae/config.json", config)
         install(_sdnq_pipeline(name, base), runs_whole_pass)
@@ -1554,18 +1593,63 @@ def test_the_planned_estimator_is_the_one_the_node_prices_the_vae_built_from_the
     assert priced.estimator == ("vae.strips" if not layers else "vae.flux2")
 
 
+_FOUR_LEVELS = {"down_block_types": ["DownEncoderBlock2D"] * 4, "up_block_types": ["UpDecoderBlock2D"] * 4}
+_STOCK_KL = {**_KL_WIDTHS, **_FOUR_LEVELS}
+
+
 @pytest.mark.parametrize(
     "base, built, layers, estimator",
     [
-        (BaseModelType.StableDiffusionXL, "AutoencoderKL", {}, "vae.strips"),
-        (BaseModelType.StableDiffusionXL, "AutoencoderKL", {"act_fn": "gelu"}, "vae.sd"),
+        (BaseModelType.StableDiffusionXL, "AutoencoderKL", _STOCK_KL, "vae.strips"),
+        (BaseModelType.StableDiffusionXL, "AutoencoderKL", {**_STOCK_KL, "act_fn": "gelu"}, "vae.sd"),
+        (
+            BaseModelType.StableDiffusionXL,
+            "AutoencoderKL",
+            {**_STOCK_KL, "block_out_channels": [96, 192, 384, 384]},
+            "vae.strips",
+        ),
+        (
+            BaseModelType.StableDiffusionXL,
+            "AutoencoderKL",
+            {**_STOCK_KL, "block_out_channels": [192, 384, 512, 512]},
+            "vae.sd",
+        ),
+        (
+            BaseModelType.StableDiffusionXL,
+            "AutoencoderKL",
+            {**_STOCK_KL, "block_out_channels": [128, 256, 128, 512]},
+            "vae.sd",
+        ),
+        # No widths: diffusers builds one level of 64 channels.
+        (BaseModelType.StableDiffusionXL, "AutoencoderKL", {}, "vae.sd"),
         (BaseModelType.StableDiffusionXL, "AutoencoderTiny", {}, "vae.sd"),
-        (BaseModelType.StableDiffusion3, "AutoencoderKL", {}, "vae.strips"),
-        (BaseModelType.StableDiffusion3, "AutoencoderKL", {"act_fn": "gelu"}, "vae.sd3"),
-        (BaseModelType.Flux, "AutoencoderKL", {}, "vae.strips"),
-        (BaseModelType.Flux, "AutoencoderKL", {"act_fn": "gelu"}, "vae.flux"),
+        (BaseModelType.StableDiffusion3, "AutoencoderKL", _STOCK_KL, "vae.strips"),
+        (BaseModelType.StableDiffusion3, "AutoencoderKL", {**_STOCK_KL, "act_fn": "gelu"}, "vae.sd3"),
+        (
+            BaseModelType.StableDiffusion3,
+            "AutoencoderKL",
+            {**_STOCK_KL, "block_out_channels": [192, 384, 512, 512]},
+            "vae.sd3",
+        ),
+        (BaseModelType.Flux, "AutoencoderKL", _STOCK_KL, "vae.strips"),
+        (BaseModelType.Flux, "AutoencoderKL", {**_STOCK_KL, "act_fn": "gelu"}, "vae.flux"),
+        (BaseModelType.Flux, "AutoencoderKL", {**_STOCK_KL, "block_out_channels": [192, 384, 512, 512]}, "vae.flux"),
     ],
-    ids=["sdxl-stock", "sdxl-gelu", "sdxl-tiny", "sd3-stock", "sd3-gelu", "flux-stock", "flux-gelu"],
+    ids=[
+        "sdxl-stock",
+        "sdxl-gelu",
+        "sdxl-narrower",
+        "sdxl-wider",
+        "sdxl-widening",
+        "sdxl-no-widths",
+        "sdxl-tiny",
+        "sd3-stock",
+        "sd3-gelu",
+        "sd3-wider",
+        "flux-stock",
+        "flux-gelu",
+        "flux-wider",
+    ],
 )
 def test_the_planned_estimator_is_the_one_the_node_prices_the_vae_built_from_a_folder_of_any_base_with(
     tmp_path: Path,

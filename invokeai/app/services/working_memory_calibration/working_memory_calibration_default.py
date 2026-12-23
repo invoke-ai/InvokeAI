@@ -166,11 +166,11 @@ def _checkpoint_vae_config(path: Path) -> dict[str, Any]:
     return {"block_out_channels": encoder, "decoder_block_out_channels": decoder}
 
 
-def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path, Optional[str]]]:
-    """The folder the loader reads the VAE of `model` from and the class it builds there: a class name, or None where
-    the loader builds `AutoencoderKL` or `AutoencoderKLFlux2` whatever the files say. None where the loader builds the
-    stock layers of one of them (a checkpoint or a single file), is no loader of one (an SDNQ pipeline of another
-    base), or fails on the files, which no decode runs on. The loaders' rules, in one place:
+def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path, str]]:
+    """The folder the loader reads the VAE of `model` from and the name of the class it builds there. None where the
+    loader builds a VAE of fixed layers (a checkpoint or a single file, `_vae_runs_whole_pass` for FLUX.2's), is no
+    loader of one (an SDNQ pipeline of another base), or fails on the files, which no decode runs on. The loaders'
+    rules, in one place:
 
     | Model | Loader | Folder | Class |
     | --- | --- | --- | --- |
@@ -178,14 +178,15 @@ def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path,
     | FLUX.1 VAE, Diffusers | `VAELoader` | the model's | `AutoencoderKL` |
     | SD, SD3 VAE, SDNQ folder | `VAELoader._load_sdnq_vae` | the model's | `AutoencoderKL` |
     | SD, SD3 VAE, Diffusers | `VAELoader` -> `GenericDiffusersLoader` | the model's | `config.json` `_class_name` |
-    | VAE, checkpoint | `VAELoader`, `FluxVAELoader` | none: stock layers | |
+    | VAE, checkpoint | `VAELoader`, `FluxVAELoader` | none: stock layers (diffusers' LDM config, FLUX.1's, SD3's) | |
     | FLUX.2 VAE, checkpoint | `Flux2VAELoader` | none: the widths its tensors give (`_checkpoint_vae_config`) | |
     | SD, SD3, FLUX.2 pipeline, Diffusers | `StableDiffusionDiffusersModel`, `Flux2DiffusersModel` | `<path>/vae` |
     `model_index.json` `vae` entry |
     | FLUX.1 pipeline, Diffusers | `FluxDiffusersModel` | none: its VAE never decodes (a standalone one does) | |
     | Z-Image pipeline, Diffusers | `ZImageDiffusersModel` | `resolve_submodel_path` | `model_index.json` `vae` entry |
     | FLUX.1, FLUX.2, Z-Image pipeline, self-contained SDNQ | `FluxSDNQDiffusersModel`, `Flux2SDNQCheckpointModel`,
-    `ZImageSDNQCheckpointModel` | `resolve_submodel_path` | `AutoencoderKL`, FLUX.2's `AutoencoderKLFlux2` too |
+    `ZImageSDNQCheckpointModel` | `resolve_submodel_path` | `AutoencoderKL`; FLUX.2's `AutoencoderKLFlux2` where
+    `config.json` names it |
     | any other main model (checkpoints, GGUF, SDNQ single files) | | none: no VAE of its own, or stock layers | |
     """
     file_format = getattr(model, "format", None)
@@ -204,7 +205,7 @@ def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path,
         except (AttributeError, ValueError):
             return None
         if is_sdnq or model.base == BaseModelType.Flux:
-            return folder, None
+            return folder, "AutoencoderKL"
         return (folder, vae_class) if vae_class is not None else None
     if model.type != ModelType.Main:
         return None
@@ -223,7 +224,12 @@ def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path,
         else is_self_contained_sdnq_pipeline(model)
     )
     if model.base in _SDNQ_PIPELINE_BASES and self_contained:
-        return _recorded_vae_folder(model, models_path / model.path), None
+        vae_dir = _recorded_vae_folder(model, models_path / model.path)
+        if model.base == BaseModelType.Flux2:
+            config = _read_json(vae_dir / "config.json")
+            if isinstance(config, dict) and config.get("_class_name") == "AutoencoderKLFlux2":
+                return vae_dir, "AutoencoderKLFlux2"
+        return vae_dir, "AutoencoderKL"
     return None
 
 
@@ -236,8 +242,9 @@ def _recorded_vae_folder(model: AnyModelConfig, folder: Path) -> Path:
 def _vae_runs_whole_pass(model: AnyModelConfig, models_path: Path) -> bool:
     """Whether the VAE the loaders build for `model` (a Diffusers VAE folder, or a Diffusers or self-contained SDNQ
     pipeline's own, or a FLUX.2 VAE checkpoint; `_built_vae` lists which) runs the whole pass instead of strips: a
-    class the strips do not run (`AutoencoderTiny`), or layers or widths they do not run (`layers_run_in_strips`). A file the loader cannot use counts as the
-    stock VAE, where the loader fails anyway, and as the loader's own fallback where it has one. Never raises."""
+    class the strips do not run (`AutoencoderTiny`), or layers or widths they do not run (`layers_run_in_strips`). A
+    file the loader cannot use counts as the stock VAE, where the loader fails anyway, and as the loader's own fallback
+    where it has one. Never raises."""
     if getattr(model, "base", None) not in _STRIPS_BASES:
         return False
     if (
@@ -245,18 +252,18 @@ def _vae_runs_whole_pass(model: AnyModelConfig, models_path: Path) -> bool:
         and getattr(model, "format", None) == ModelFormat.Checkpoint
         and model.base == BaseModelType.Flux2
     ):
-        return not layers_run_in_strips(_checkpoint_vae_config(models_path / model.path))
+        return not layers_run_in_strips(_checkpoint_vae_config(models_path / model.path), diffusers.AutoencoderKLFlux2)
     built = _built_vae(model, models_path)
     if built is None:
         return False
     vae_dir, vae_class = built
-    if vae_class is not None and vae_class not in _STRIPS_CLASSES:
+    if vae_class not in _STRIPS_CLASSES:
         return _is_loadable_class(vae_class)
     config = _read_json(vae_dir / "config.json")
     if not isinstance(config, dict):
         return False
     try:
-        return not layers_run_in_strips(config)
+        return not layers_run_in_strips(config, getattr(diffusers, vae_class))
     except TypeError:
         # A layer list that is not a list of names: the loader fails on it.
         return False

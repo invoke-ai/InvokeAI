@@ -7,7 +7,6 @@ the same blocks, and its passes are compared at every strip budget too. The stri
 `STRIP_ELEMENTS`, set small enough that every layer takes several strips.
 """
 
-import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -302,6 +301,8 @@ def test_no_strip_exceeds_the_budget(budget: int, monkeypatch: pytest.MonkeyPatc
 
 
 STOCK_WIDTHS = (128, 256, 512, 512)
+FOUR_LEVELS = {"down_block_types": ("DownEncoderBlock2D",) * 4, "up_block_types": ("UpDecoderBlock2D",) * 4}
+"""`AutoencoderKL` defaults to one level."""
 STRIPS_IN_FLIGHT = 8 * STRIP_ELEMENTS * torch.bfloat16.itemsize
 SMALL_DECODER = {"decoder_block_out_channels": (96, 192, 384, 384)}
 WIDER_DECODER = {"decoder_block_out_channels": (192, 384, 512, 512)}
@@ -310,15 +311,18 @@ WIDENING_DECODER = {"decoder_block_out_channels": (128, 256, 128, 512)}
 """No level wider than the stock one's, but the decoder widens from 128 to 256 channels on its way to the image."""
 
 
-def _peak_of(config: dict[str, object], operation: str, height: int, width: int) -> int:
+def _peak_of(
+    config: dict[str, object], operation: str, height: int, width: int, cls: type[StripsVae] = AutoencoderKLFlux2
+) -> int:
     """The peak bytes of the strip pass of a VAE of `config` in bf16, counted on the meta device."""
     meta, dtype = torch.device("meta"), torch.bfloat16
     with meta:
         # The meta device materializes the whole score matrix of the mid block's attention, which CUDA's kernel does
         # not and Invoke's ROCm path computes in chunks.
-        vae = AutoencoderKLFlux2(**{"block_out_channels": STOCK_WIDTHS, **config}, mid_block_add_attention=False).to(
-            dtype
-        )
+        vae = cls(
+            **{**FOUR_LEVELS, "block_out_channels": STOCK_WIDTHS, "latent_channels": 32, **config},
+            mid_block_add_attention=False,
+        ).to(dtype)
     with PeakDeviceBytes(meta) as allocated:
         if operation == "decode":
             decode_in_strips(vae, torch.empty(1, 32, height // 8, width // 8, device=meta, dtype=dtype))
@@ -331,55 +335,73 @@ def _held(operation: str, height: int, width: int) -> int:
     return HELD_VALUES_PER_PIXEL[operation] * height * width * torch.bfloat16.itemsize
 
 
+@pytest.mark.parametrize("cls", [AutoencoderKL, AutoencoderKLFlux2])
 @pytest.mark.parametrize(("height", "width"), [(1024, 1024), (2048, 512)])
 @pytest.mark.parametrize("operation", OPERATIONS)
-def test_the_pass_holds_the_tensors_its_estimate_counts(operation: str, height: int, width: int) -> None:
+def test_the_pass_holds_the_tensors_its_estimate_counts(
+    operation: str, height: int, width: int, cls: type[StripsVae]
+) -> None:
     """At the stock widths, counted on the meta device. A few strips of 16 MiB come on top; one more tensor of the
     image's size, 128 channels wide, would be 256 MiB."""
     held = _held(operation, height, width)
-    assert held <= _peak_of({}, operation, height, width) <= held + STRIPS_IN_FLIGHT
+    assert held <= _peak_of({}, operation, height, width, cls) <= held + STRIPS_IN_FLIGHT
+
+
+NARROWER = [
+    (AutoencoderKLFlux2, SMALL_DECODER),
+    (AutoencoderKLFlux2, {"block_out_channels": (96, 192, 384, 384)}),
+    (
+        AutoencoderKLFlux2,
+        {"block_out_channels": (128, 256, 256, 256), "decoder_block_out_channels": (64, 128, 512, 512)},
+    ),
+    # The encoder's resnets widen at an eighth of the image's pixels or fewer, below what its first level holds.
+    (AutoencoderKLFlux2, {"block_out_channels": (128, 64, 512, 512), "decoder_block_out_channels": STOCK_WIDTHS}),
+    (AutoencoderKL, {"block_out_channels": (96, 192, 384, 384)}),
+    (AutoencoderKL, {"block_out_channels": (128, 256, 256, 256)}),
+]
 
 
 @pytest.mark.parametrize(
-    "config",
-    [
-        SMALL_DECODER,
-        {"block_out_channels": (96, 192, 384, 384)},
-        {"block_out_channels": (128, 256, 256, 256), "decoder_block_out_channels": (64, 128, 512, 512)},
-        # The encoder's resnets widen at an eighth of the image's pixels or fewer, below what its first level holds.
-        {"block_out_channels": (128, 64, 512, 512), "decoder_block_out_channels": STOCK_WIDTHS},
-    ],
-    ids=["small-decoder", "narrow-all", "narrow-mixed", "encoder-narrowing-midway"],
+    ("cls", "config"),
+    NARROWER,
+    ids=["small-decoder", "narrow-all", "narrow-mixed", "encoder-narrowing-midway", "kl-narrow-all", "kl-narrow-deep"],
 )
 @pytest.mark.parametrize("operation", OPERATIONS)
 def test_a_narrower_vae_runs_in_strips_and_holds_no_more_than_the_stock_estimate(
-    operation: str, config: dict[str, object]
+    operation: str, cls: type[StripsVae], config: dict[str, object]
 ) -> None:
     height = width = 1024
-    assert layers_run_in_strips(_config_of(config))
-    assert _peak_of(config, operation, height, width) <= _held(operation, height, width) + STRIPS_IN_FLIGHT
+    assert layers_run_in_strips(_config_of(cls, config), cls)
+    assert _peak_of(config, operation, height, width, cls) <= _held(operation, height, width) + STRIPS_IN_FLIGHT
 
 
 @pytest.mark.parametrize(
-    ("config", "operation"),
-    [(WIDER_DECODER, "decode"), (WIDER_ENCODER, "encode"), (WIDENING_DECODER, "decode")],
-    ids=["wider-decoder", "wider-encoder", "widening-decoder"],
+    ("cls", "config", "operation"),
+    [
+        (AutoencoderKLFlux2, WIDER_DECODER, "decode"),
+        (AutoencoderKLFlux2, WIDER_ENCODER, "encode"),
+        (AutoencoderKLFlux2, WIDENING_DECODER, "decode"),
+        (AutoencoderKL, WIDER_ENCODER, "decode"),
+        (AutoencoderKL, WIDER_ENCODER, "encode"),
+        (AutoencoderKL, {"block_out_channels": WIDENING_DECODER["decoder_block_out_channels"]}, "decode"),
+    ],
+    ids=["wider-decoder", "wider-encoder", "widening-decoder", "kl-wider-decode", "kl-wider-encode", "kl-widening"],
 )
 def test_a_vae_whose_strips_would_hold_more_than_the_estimate_counts_runs_the_whole_pass(
-    config: dict[str, object], operation: str
+    cls: type[StripsVae], config: dict[str, object], operation: str
 ) -> None:
     """The reservation covers the stock widths' tensors only: the strip pass of a wider VAE needs more than that (at
     2048 px, 3.00 and 1.50 GiB for the decoder's two buffers against the 3.96 GiB the shipped estimate reserves), and
     a decoder resnet that widens takes a tensor for its shortcut, so such a VAE takes diffusers' pass, which is priced
     as such."""
-    assert not layers_run_in_strips(_config_of(config))
-    assert _peak_of(config, operation, 1024, 1024) > _held(operation, 1024, 1024) + STRIPS_IN_FLIGHT
+    assert not layers_run_in_strips(_config_of(cls, config), cls)
+    assert _peak_of(config, operation, 1024, 1024, cls) > _held(operation, 1024, 1024) + STRIPS_IN_FLIGHT
 
 
-def _config_of(config: dict[str, object]) -> dict[str, object]:
+def _config_of(cls: type[StripsVae], config: dict[str, object]) -> dict[str, object]:
     """The `config` a VAE built from it records: what `vae.config` holds, defaults included."""
     with torch.device("meta"):
-        return dict(AutoencoderKLFlux2(**{"block_out_channels": STOCK_WIDTHS, **config}).config)
+        return dict(cls(**{**FOUR_LEVELS, "block_out_channels": STOCK_WIDTHS, **config}).config)
 
 
 def test_the_convolution_padding_is_restored_after_an_exception() -> None:
@@ -592,59 +614,87 @@ def test_the_tiny_autoencoder_runs_its_own_pass() -> None:
     assert torch.equal(decode(tiny, latents), tiny.decode(latents, return_dict=False)[0])
 
 
+KL, FLUX2 = AutoencoderKL, AutoencoderKLFlux2
+_STOCK = {"block_out_channels": [128, 256, 512, 512]}
+
+
 @pytest.mark.parametrize(
-    "config, runs",
+    ("cls", "config", "runs"),
     [
-        ({}, True),
-        ({"act_fn": "swish"}, True),
-        ({"act_fn": "gelu"}, False),
-        ({"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}, False),
-        ({"down_block_types": ["DownEncoderBlock2D"] * 3 + ["AttnDownEncoderBlock2D"]}, False),
-        ({"block_out_channels": [128, 256, 512, 512]}, True),
-        ({"decoder_block_out_channels": [96, 192, 384, 384]}, True),
-        ({"block_out_channels": [96, 192, 384, 384], "decoder_block_out_channels": None}, True),
-        ({"decoder_block_out_channels": []}, True),
-        ({"decoder_block_out_channels": [192, 384, 512, 512]}, False),
-        ({"block_out_channels": [192, 384, 512, 512]}, False),
-        ({"block_out_channels": [192, 384, 512, 512], "decoder_block_out_channels": [128, 256, 512, 512]}, False),
-        ({"block_out_channels": [128, 256, 768, 512]}, False),
-        ({"decoder_block_out_channels": [128, 256, 512, 768]}, False),
-        ({"decoder_block_out_channels": [128, 256, 128, 512]}, False),
+        (FLUX2, {}, True),
+        (KL, {}, False),  # `AutoencoderKL.__init__` defaults to one level of 64
+        (FLUX2, {"act_fn": "swish"}, True),
+        (KL, {**_STOCK, "act_fn": "swish"}, True),
+        (KL, _STOCK, True),
+        (FLUX2, {"act_fn": "gelu"}, False),
+        (KL, {**_STOCK, "act_fn": "gelu"}, False),
+        (FLUX2, {"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}, False),
+        (KL, {**_STOCK, "up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}, False),
+        (FLUX2, {"down_block_types": ["DownEncoderBlock2D"] * 3 + ["AttnDownEncoderBlock2D"]}, False),
+        (KL, {**_STOCK, "down_block_types": ["DownEncoderBlock2D"] * 3 + ["AttnDownEncoderBlock2D"]}, False),
+        (FLUX2, _STOCK, True),
+        (FLUX2, {"decoder_block_out_channels": [96, 192, 384, 384]}, True),
+        (FLUX2, {"block_out_channels": [96, 192, 384, 384], "decoder_block_out_channels": None}, True),
+        (FLUX2, {"decoder_block_out_channels": []}, True),
+        (FLUX2, {"decoder_block_out_channels": [192, 384, 512, 512]}, False),
+        (FLUX2, {"block_out_channels": [192, 384, 512, 512]}, False),
+        (
+            FLUX2,
+            {"block_out_channels": [192, 384, 512, 512], "decoder_block_out_channels": [128, 256, 512, 512]},
+            False,
+        ),
+        (FLUX2, {"block_out_channels": [128, 256, 768, 512]}, False),
+        (FLUX2, {"decoder_block_out_channels": [128, 256, 512, 768]}, False),
+        (FLUX2, {"decoder_block_out_channels": [128, 256, 128, 512]}, False),
+        (KL, {"block_out_channels": [96, 192, 384, 384]}, True),
+        (KL, {"block_out_channels": [192, 384, 512, 512]}, False),
+        (KL, {"block_out_channels": [128, 256, 768, 512]}, False),
+        (KL, {"block_out_channels": [128, 256, 128, 512]}, False),
+        (KL, {"block_out_channels": [64]}, False),
+        # An `AutoencoderKL` has no `decoder_block_out_channels`: `from_config` drops the key, and the decoder takes the
+        # encoder's widths.
+        (KL, {**_STOCK, "decoder_block_out_channels": [192, 384, 512, 512]}, True),
+        (KL, {"block_out_channels": [192, 384, 512, 512], "decoder_block_out_channels": [128, 256, 512, 512]}, False),
     ],
     ids=[
-        "defaults",
-        "swish",
-        "gelu",
-        "attention-up",
-        "attention-down",
-        "stock-widths",
-        "small-decoder",
-        "decoder-falls-back-to-the-encoder",
-        "empty-decoder-falls-back",
-        "wider-decoder",
-        "wider-encoder",
-        "wider-encoder-stock-decoder",
-        "wider-deeper-encoder-level",
-        "wider-deeper-decoder-level",
-        "decoder-widening-toward-the-image",
+        "flux2-defaults",
+        "kl-defaults-one-level",
+        "flux2-swish",
+        "kl-swish",
+        "kl-stock-widths",
+        "flux2-gelu",
+        "kl-gelu",
+        "flux2-attention-up",
+        "kl-attention-up",
+        "flux2-attention-down",
+        "kl-attention-down",
+        "flux2-stock-widths",
+        "flux2-small-decoder",
+        "flux2-decoder-falls-back-to-the-encoder",
+        "flux2-empty-decoder-falls-back",
+        "flux2-wider-decoder",
+        "flux2-wider-encoder",
+        "flux2-wider-encoder-stock-decoder",
+        "flux2-wider-deeper-encoder-level",
+        "flux2-wider-deeper-decoder-level",
+        "flux2-decoder-widening-toward-the-image",
+        "kl-narrow",
+        "kl-wider",
+        "kl-wider-deeper-level",
+        "kl-widening",
+        "kl-one-level",
+        "kl-ignores-the-decoder-key",
+        "kl-wider-encoder-ignoring-the-decoder-key",
     ],
 )
-def test_the_layers_a_config_json_names_decide_whether_strips_run(config: dict[str, object], runs: bool) -> None:
-    """A key the file omits takes the default of the autoencoder: SiLU and plain blocks."""
-    assert layers_run_in_strips(config) is runs
-    for cls in (AutoencoderKLFlux2, AutoencoderKL):
-        assert layers_run_in_strips(_vae(cls, **config).config) is runs
-
-
-@pytest.mark.parametrize("cls", [AutoencoderKL, AutoencoderKLFlux2])
-def test_the_layers_a_config_omits_are_the_ones_both_autoencoders_default_to(cls: type[StripsVae]) -> None:
-    """A stock VAE's `config.json` may omit the layer keys: what the check assumes for them is what the class builds."""
-    parameters = inspect.signature(cls.__init__).parameters
-
-    assert parameters["act_fn"].default in ("silu", "swish")
-    assert set(parameters["down_block_types"].default) == {"DownEncoderBlock2D"}
-    assert set(parameters["up_block_types"].default) == {"UpDecoderBlock2D"}
-    assert layers_run_in_strips({})
+def test_the_layers_a_config_json_names_decide_whether_strips_run(
+    cls: type[StripsVae], config: dict[str, object], runs: bool
+) -> None:
+    """A key the file omits takes the default of the class the loader builds, and the class built from the file
+    (`from_config`) records the same config."""
+    assert layers_run_in_strips(config, cls) is runs
+    with torch.device("meta"):
+        assert layers_run_in_strips(cls.from_config(config).config, cls) is runs
 
 
 @pytest.mark.parametrize(
@@ -663,8 +713,13 @@ def test_the_layers_a_config_omits_are_the_ones_both_autoencoders_default_to(cls
     ],
     ids=lambda widths: repr(widths),
 )
-@pytest.mark.parametrize("key", ["block_out_channels", "decoder_block_out_channels"])
-def test_a_config_json_whose_widths_are_not_four_integers_runs_diffusers_pass(key: str, widths: object) -> None:
+@pytest.mark.parametrize(
+    ("cls", "key"),
+    [(FLUX2, "block_out_channels"), (FLUX2, "decoder_block_out_channels"), (KL, "block_out_channels")],
+)
+def test_a_config_json_whose_widths_are_not_four_integers_runs_diffusers_pass(
+    cls: type[StripsVae], key: str, widths: object
+) -> None:
     """Three or five levels, or an entry that is no positive integer: the loader fails or builds another VAE, and a
     config.json read by the calibration plan must not raise."""
-    assert layers_run_in_strips({key: widths}) is False
+    assert layers_run_in_strips({**_STOCK, key: widths}, cls) is False

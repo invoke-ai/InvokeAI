@@ -27,6 +27,7 @@ a decoder that never widens toward the image: the working-memory estimate counts
 padding it.
 """
 
+import inspect
 import math
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -113,16 +114,19 @@ def runs_in_strips(vae: torch.nn.Module, device: torch.device, *, seamless: bool
         device.type == "cuda"
         and not seamless
         and isinstance(vae, (AutoencoderKL, AutoencoderKLFlux2))
-        and layers_run_in_strips(vae.config)
+        and layers_run_in_strips(vae.config, vae.__class__)
     )
 
 
-def layers_run_in_strips(config: Mapping[str, Any]) -> bool:
-    """Whether an `AutoencoderKL` or `AutoencoderKLFlux2` with this diffusers config (its `config.json`, or
-    `vae.config`) runs over strips: it is built of only the layers the strips run (SiLU and the plain encoder and
-    decoder blocks), none of its four levels is wider than the stock VAE's, and its decoder's levels never widen toward
-    the image, as the stock ones do not. A key the config omits takes the default of both classes' `__init__` (SiLU,
-    plain blocks, the stock widths), which is what a stock VAE has.
+def layers_run_in_strips(config: Mapping[str, Any], vae_class: type[StripsVae]) -> bool:
+    """Whether a `vae_class` built from this diffusers config (its `config.json`, or `vae.config`) runs over strips: it
+    is built of only the layers the strips run (SiLU and the plain encoder and decoder blocks), none of its four levels
+    is wider than the stock VAE's, and its decoder's levels never widen toward the image, as the stock ones do not.
+
+    A key the config omits takes the default of `vae_class.__init__`, which differs between the classes: an
+    `AutoencoderKL` with no `block_out_channels` has one level of 64, a FLUX.2 one the four stock widths. A key the
+    class has no parameter for is ignored, as diffusers' `from_config` does: an `AutoencoderKL` has no
+    `decoder_block_out_channels`, its decoder takes the widths of its encoder.
 
     The widths keep the working-memory estimate true: `HELD_VALUES_PER_PIXEL` and the shipped `vae.strips` lines are
     the stock widths'. Each tensor a pass holds is as large as the widest of the levels that share it, and grows with
@@ -131,12 +135,17 @@ def layers_run_in_strips(config: Mapping[str, Any]) -> bool:
     count. Any other VAE runs diffusers' pass. Never raises on a width the diffusers config would not accept: such a VAE
     does not run in strips.
     """
-    encoder_widths = config.get("block_out_channels", _STOCK_WIDTHS)
-    decoder_widths = config.get("decoder_block_out_channels") or encoder_widths  # diffusers' own fallback
+    parameters = inspect.signature(vae_class.__init__).parameters
+
+    def value(key: str) -> Any:
+        return config.get(key, parameters[key].default) if key in parameters else None
+
+    encoder_widths = value("block_out_channels")
+    decoder_widths = value("decoder_block_out_channels") or encoder_widths  # diffusers' own fallback
     return (
-        config.get("act_fn", "silu") in ("silu", "swish")
-        and set(config.get("down_block_types", _STOCK_DOWN_BLOCKS)) == {"DownEncoderBlock2D"}
-        and set(config.get("up_block_types", _STOCK_UP_BLOCKS)) == {"UpDecoderBlock2D"}
+        value("act_fn") in ("silu", "swish")
+        and set(value("down_block_types")) == {"DownEncoderBlock2D"}
+        and set(value("up_block_types")) == {"UpDecoderBlock2D"}
         and _within_stock_widths(encoder_widths)
         and _within_stock_widths(decoder_widths)
         # The decoder runs its levels from the last to the first.
@@ -153,8 +162,6 @@ def _within_stock_widths(widths: object) -> bool:
 
 
 _STOCK_WIDTHS: Final = (128, 256, 512, 512)
-_STOCK_DOWN_BLOCKS: Final = ("DownEncoderBlock2D",) * 4
-_STOCK_UP_BLOCKS: Final = ("UpDecoderBlock2D",) * 4
 
 
 @torch.no_grad()

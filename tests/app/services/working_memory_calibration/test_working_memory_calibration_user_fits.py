@@ -2739,7 +2739,9 @@ def test_an_sd_model_whose_vae_runs_the_whole_pass_counts_the_whole_pass_windows
     for name, vae_class in vaes.items():
         for folder in (models_dir / f"pipe-{name}" / "vae", models_dir / f"vae-{name}"):
             folder.mkdir(parents=True)
-            (folder / "config.json").write_text(json.dumps({"_class_name": vae_class}))
+            # A stock AutoencoderKL config.json names its four widths: with none, diffusers builds one level of 64.
+            widths = {"block_out_channels": [128, 256, 512, 512]} if vae_class == "AutoencoderKL" else {}
+            (folder / "config.json").write_text(json.dumps({"_class_name": vae_class, **widths}))
         (models_dir / f"pipe-{name}" / "model_index.json").write_text(json.dumps({"vae": ["diffusers", vae_class]}))
         for key, type_ in ((f"pipe-{name}", ModelType.Main), (f"vae-{name}", ModelType.VAE)):
             monkeypatch.setitem(
