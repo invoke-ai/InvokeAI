@@ -110,7 +110,8 @@ const keepAliveMocks = vi.hoisted(() => {
 });
 
 vi.mock('@features/models', () => ({ useModelLoads: () => [] }));
-vi.mock('@features/queue/contracts', () => ({
+vi.mock('@features/queue/contracts', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   getProjectQueueIndicatorState: () => ({ hasOpenQueueWork: false, progressState: null, runningQueueItemId: null }),
 }));
 vi.mock('@features/queue/react', async (importOriginal) => ({

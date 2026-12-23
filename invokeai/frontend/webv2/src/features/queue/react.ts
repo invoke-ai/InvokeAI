@@ -11,8 +11,6 @@ export {
 export { type ItemProgress, useActiveProgressItemIds, useItemProgress } from './data/itemProgressStore';
 export {
   consumeQueueItemSwapProgressImage,
-  type LatestProgressImageSnapshot,
-  useProgressImage,
   useQueueItemProgressImage,
   useQueueItemSlotProgress,
   useQueueItemSwapProgressImage,

@@ -195,13 +195,13 @@ describe('mergePreviewBoardItems', () => {
 
 describe('getVideoFrameCopyNotice', () => {
   it.each([
-    [{ ok: true } as const, 'success', 'widgets.preview.copyCurrentFrameSuccess'],
-    [{ ok: false, reason: 'unsupported' } as const, 'error', 'widgets.preview.copyCurrentFrameUnsupported'],
-    [{ ok: false, reason: 'not-ready' } as const, 'error', 'widgets.preview.copyCurrentFrameNotReady'],
-    [{ ok: false, reason: 'draw-failed' } as const, 'error', 'widgets.preview.copyCurrentFrameDrawFailed'],
-    [{ ok: false, reason: 'encode-failed' } as const, 'error', 'widgets.preview.copyCurrentFrameEncodeFailed'],
-    [{ ok: false, reason: 'clipboard-failed' } as const, 'error', 'widgets.preview.copyCurrentFrameWriteFailed'],
-    [{ ok: false, reason: 'stale' } as const, 'error', 'widgets.preview.copyCurrentFrameStale'],
+    [{ ok: true } as const, 'success', 'common.videoPlayer.copyCurrentFrameSuccess'],
+    [{ ok: false, reason: 'unsupported' } as const, 'error', 'common.videoPlayer.copyCurrentFrameUnsupported'],
+    [{ ok: false, reason: 'not-ready' } as const, 'error', 'common.videoPlayer.copyCurrentFrameNotReady'],
+    [{ ok: false, reason: 'draw-failed' } as const, 'error', 'common.videoPlayer.copyCurrentFrameDrawFailed'],
+    [{ ok: false, reason: 'encode-failed' } as const, 'error', 'common.videoPlayer.copyCurrentFrameEncodeFailed'],
+    [{ ok: false, reason: 'clipboard-failed' } as const, 'error', 'common.videoPlayer.copyCurrentFrameWriteFailed'],
+    [{ ok: false, reason: 'stale' } as const, 'error', 'common.videoPlayer.copyCurrentFrameStale'],
   ])('maps %o to one localized notification', (result, kind, key) => {
     expect(getVideoFrameCopyNotice(result, (translationKey) => translationKey)).toEqual({ kind, title: key });
   });

@@ -63,7 +63,6 @@ vi.mock('@features/queue/react', () => ({
   useFramedProgressTargets: () => [],
   useQueueItemProgress: () => null,
   useActiveProgressItemIds: () => [],
-  useProgressImage: () => null,
 }));
 
 vi.mock('@features/queue/devices', async (importOriginal) => {
