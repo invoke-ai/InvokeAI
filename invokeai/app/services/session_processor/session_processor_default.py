@@ -155,6 +155,8 @@ def queue_owner_is_active(
     between nodes on a path with no exception handling of its own, and letting it escape
     would abandon the session without its normal teardown.
     """
+    if not services.configuration.multiuser:
+        return True
     return execution_owner_is_active(
         services, queue_item.user_id, item_id=queue_item.item_id, unreadable_is_active=unreadable_is_active
     )
