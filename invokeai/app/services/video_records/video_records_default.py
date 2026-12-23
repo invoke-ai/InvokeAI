@@ -6,8 +6,10 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
+from invokeai.app.services.shared.media_uploads import admit_upload
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_base import VideoRecordStorageBase
 from invokeai.app.services.video_records.video_records_common import (
@@ -128,10 +130,13 @@ class VideoRecordStorage(VideoRecordStorageBase):
         video_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> datetime:
         created_text = timestamp_text(created_at) if created_at is not None else None
 
         def insert(q: Queries) -> Optional[str]:
+            if upload is not None:
+                admit_upload(q, user_id, upload, "video", video_name)
             q.videos.insert(
                 video_name=video_name,
                 video_origin=video_origin,
@@ -150,7 +155,10 @@ class VideoRecordStorage(VideoRecordStorageBase):
                 video_subfolder=video_subfolder,
                 project_id=project_id,
                 created_at=created_text,
+                strict=upload is not None,
             )
+            if upload is not None and upload.board_id is not None:
+                q.board_videos.add(upload.board_id, video_name)
             # Read back: a video of that name that exists already keeps its row, and its time is the one returned.
             return q.videos.created_at(video_name)
 

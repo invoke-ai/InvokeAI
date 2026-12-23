@@ -13,6 +13,7 @@ from invokeai.app.services.image_records.image_records_common import (
     ResourceOrigin,
 )
 from invokeai.app.services.images.images_common import ImageDTO
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard, IntermediateDeleteResult
 from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
@@ -62,6 +63,7 @@ class ImageServiceABC(ABC):
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> ImageDTO:
         """Creates an image, storing its metadata and optional per-image resolved-input Graph JSON."""
         pass

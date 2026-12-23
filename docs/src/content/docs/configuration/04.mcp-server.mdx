@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI can expose a Model Context Protocol (MCP) server for listing installed models and shared workflows, submitting one workflow run, and checking that run's status and image results. The server is opt-in and uses the existing InvokeAI API listener.
+InvokeAI can expose a Model Context Protocol (MCP) server for listing installed models and shared workflows, submitting one workflow run, and checking that run's status and media results. The server is opt-in and uses the existing InvokeAI API listener.
 
 ## Enable the server
 
@@ -18,11 +18,13 @@ The Streamable HTTP endpoint is `/api/mcp`. It uses the API listener's existing 
 
 Enabling the server is a CLI-only setting.
 
+The `2026_10_30_add_media_upload_receipts` database migration runs during upgrade even when MCP is disabled. Before upgrading, quiesce writes and back up the database (including an external database) and associated media files. Older InvokeAI versions reject unknown migration IDs. If rollback is needed, stop writes, preserve new data, and reconcile it before returning to an older version. Disabling MCP alone avoids a database downgrade.
+
 ## Authentication
 
 In multi-user mode, each request must include an InvokeAI bearer token for the user making the request. A missing or invalid token receives HTTP `401`. [Sign in through the API](/configuration/multi-user-mode/api-guide/#login-endpoint) to get a token. Tokens expire after 24 hours by default or 7 days with `remember_me: true`.
 
-MCP does not provide OAuth sign-in or token renewal. InvokeAI's API adds an `X-Refreshed-Token` header to successful authenticated `POST`, `PUT`, `PATCH`, and `DELETE` responses, including successful MCP HTTP `POST` responses. A client that adopts this replacement token can keep its session active. In a local check with Codex CLI 0.166.0 configured with `bearer_token_env_var`, Codex reused the previous bearer token after receiving `X-Refreshed-Token`. Reconnect or reconfigure after token expiry when using this setup. Other MCP clients have not been verified.
+MCP does not provide OAuth sign-in or token renewal. InvokeAI's API adds an `X-Refreshed-Token` header to successful authenticated `POST`, `PUT`, `PATCH`, and `DELETE` responses, including successful MCP HTTP `POST` responses. A client that adopts this replacement token can keep its session active. In a local app-server test, Codex CLI 0.180.0 with `bearer_token_env_var` ignored `X-Refreshed-Token` across two synthetic tool calls. Reconnect or reconfigure after token expiry when using this setup. A native file picker has not been verified.
 
 In single-user mode, InvokeAI supplies its system identity and does not require a token. Any client that can reach the MCP endpoint receives that identity, so protect network access with the same care as the API, including TLS and reverse-proxy access controls.
 
@@ -51,6 +53,30 @@ MCP tools use the caller's InvokeAI permissions. The workflow catalog includes D
 `list_boards` lists boards you can read, alphabetically. Use `offset` (default 0) and `limit` (default 20, maximum 100) to page through results; `has_more` indicates another page. Archived boards are omitted unless `include_archived` is `true`. Each board reports `can_read` and `can_add_media`; `project_id` is shown only to its owner or an administrator.
 
 `search_gallery` searches final images and videos, newest first. It supports `offset` and `limit` (1–100), plus `media_kind`, `search_term`, inclusive `created_from` and `created_to` dates, and `starred`. The response includes `total`. Omit `board_id` to search your media, or all media for an administrator. Use `none` for unboarded media, `all` for unboarded media and readable active boards, or a readable board ID. Shared-board results follow your board permissions.
+
+`upload_media` accepts `kind`, `mime_type`, client-generated `data_base64`, a unique `upload_key`, and optional `board_id`. Supported MIME types are PNG, JPEG, WebP, and MP4. Decoded data is limited to 2 MiB and images or video frames to 16,777,216 pixels. Direct uploads reject 16-bit grayscale PNGs with transparency keys to prevent silent transparency loss. Convert explicitly to RGBA first if appropriate. Direct MP4 uploads accept common MP4 major brands and require an actual video track. If another container brand is rejected, use the authenticated multipart converter. The client reads and base64-encodes the user's chosen file; the tool accepts bytes, not a path or URL. Reuse an upload key only to retry identical bytes with the same kind, MIME type, and board within seven days. A different upload under that key conflicts. Uploads require permission to add media to the optional board. Pending uploads or the 10,000-receipt per-user limit can block retries; wait and retry with the same key. An interrupted write with an uncertain result may reserve its key for up to seven days, so check the gallery before retrying. If a retry reports that the original media is unavailable, it does not recreate deleted media. Larger files and images above the pixel limit need the authenticated multipart API.
+
+For a 4K image that exceeds the direct limits, upload the user's chosen file through the normal authenticated multipart route. The header file must be protected. These examples print only the canonical reference accepted by workflow inputs.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-4k.png;type=image/png' \
+  'https://invoke.example.com/invoke/api/v1/images/upload?image_category=user&is_intermediate=false' \
+  | jq '{image_name}'
+```
+
+Use the same approach for an MP4. The multipart upload endpoint streams the file and accepts up to 1 GiB.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-clip.mp4;type=video/mp4' \
+  'https://invoke.example.com/invoke/api/v1/videos/upload?video_category=user&is_intermediate=false' \
+  | jq '{video_name}'
+```
+
+Do not replay multipart uploads blindly after a timeout. They have no upload-key replay protection. Check the gallery for the result before deciding whether to send another upload.
 
 Use `get_media` to fetch one accessible gallery item by its exact stored `name`, with `kind` set to `image` or `video`. Names are not file paths or URLs. `content` defaults to `preview`, which returns the saved gallery thumbnail or video poster. It does not stream transient generation previews, and those previews are distinct from saved intermediate media. Use `none` for URLs only or `original` to embed an image or video up to 16 MiB. Larger originals return metadata and URLs without embedded data. The result includes dimensions, same-origin media and thumbnail URLs, embedding status, and JSON metadata as the last text block. Videos also include duration and frame rate. Returned URLs include the configured `base_url`; fetch them from the same InvokeAI origin and, in multi-user mode, with the same bearer token. Unavailable or inaccessible items return only `status: "unavailable"`. In workflow inputs, use `{"image_name":"<stored-name>"}` for image fields and `{"video_name":"<stored-name>"}` for video fields. Use the exact stored name returned by `search_gallery` or `get_media`.
 
@@ -94,7 +120,7 @@ Give each logical submission an idempotency key. Repeating an accepted request w
 
 Unacknowledged receipts remain stored and count toward a per-account quota shared with the web queue. If that quota is full, new submissions are rejected rather than evicting receipts. Record the accepted batch and item IDs, then call `acknowledge_submission` immediately. Do not wait for generation or results. Acknowledged receipts remain replayable for seven days, subject to the overall retention limits. During image-storage maintenance, retrying an accepted submission still returns its receipt. New submissions fail immediately without adding a job to the queue. Retry them after maintenance ends.
 
-## Check jobs and image results
+## Check jobs and media results
 
 `get_job_status` and `get_job_results` take the batch ID and exact item IDs returned by submission. Provide 1–1000 unique item IDs per call. They only report items in the default queue that belong to the authenticated caller and that batch. If even one requested item is missing, inaccessible, or in another batch, both tools return `unavailable` for the entire job without any item details.
 

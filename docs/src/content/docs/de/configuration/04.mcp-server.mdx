@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI kann einen Model Context Protocol (MCP)-Server bereitstellen, um installierte Modelle und gemeinsam genutzte Workflows aufzulisten, einen Workflow-Lauf zu übermitteln und dessen Status sowie Bildergebnisse abzurufen. Der Server ist standardmäßig deaktiviert und verwendet den vorhandenen InvokeAI-API-Listener.
+InvokeAI kann einen Model Context Protocol (MCP)-Server bereitstellen, um installierte Modelle und gemeinsam genutzte Workflows aufzulisten, einen Workflow-Lauf zu übermitteln und dessen Status sowie Medienergebnisse abzurufen. Der Server ist standardmäßig deaktiviert und verwendet den vorhandenen InvokeAI-API-Listener.
 
 ## Server aktivieren
 
@@ -18,11 +18,13 @@ Der Streamable-HTTP-Endpunkt ist `/api/mcp`. Er verwendet Host und Port des API-
 
 Das Aktivieren des Servers ist ausschließlich über die CLI möglich.
 
+Die Migration `2026_10_30_add_media_upload_receipts` läuft beim Upgrade auch bei deaktiviertem MCP. Vor dem Upgrade Schreibvorgänge anhalten und Datenbank (auch externe Datenbank) sowie Mediendateien sichern. Ältere InvokeAI-Versionen lehnen unbekannte Migrations-IDs ab. Bei einem Rollback Schreibvorgänge stoppen, neue Daten sichern und vor der Rückkehr zu einer älteren Version abgleichen. MCP zu deaktivieren erfordert allein kein Datenbank-Downgrade.
+
 ## Authentifizierung
 
 Im Mehrbenutzermodus muss jede Anfrage ein InvokeAI-Bearer-Token des anfragenden Benutzers enthalten. Fehlt ein gültiges Token, antwortet der Server mit HTTP `401`. [Melde dich über die API an](/configuration/multi-user-mode/api-guide/#login-endpoint), um ein Token zu erhalten. Tokens sind standardmäßig 24 Stunden gültig, mit `remember_me: true` sieben Tage.
 
-MCP bietet keine OAuth-Anmeldung und keine Token-Erneuerung. InvokeAIs API fügt erfolgreichen authentifizierten `POST`-, `PUT`-, `PATCH`- und `DELETE`-Antworten den Header `X-Refreshed-Token` hinzu, auch erfolgreichen MCP-HTTP-`POST`-Antworten. Ein Client, der dieses Ersatz-Token übernimmt, kann seine Sitzung aktiv halten. Bei einem lokalen Test mit Codex CLI 0.166.0 und konfiguriertem `bearer_token_env_var` verwendete Codex nach Erhalt von `X-Refreshed-Token` erneut das vorherige Bearer-Token. Stelle bei dieser Konfiguration nach Ablauf des Tokens die Verbindung wieder her oder konfiguriere Codex neu. Andere MCP-Clients wurden nicht überprüft.
+MCP bietet keine OAuth-Anmeldung und keine Token-Erneuerung. InvokeAIs API fügt erfolgreichen authentifizierten `POST`-, `PUT`-, `PATCH`- und `DELETE`-Antworten den Header `X-Refreshed-Token` hinzu, auch erfolgreichen MCP-HTTP-`POST`-Antworten. Ein Client, der dieses Ersatz-Token übernimmt, kann seine Sitzung aktiv halten. In einem lokalen App-Server-Test ignorierte Codex CLI 0.180.0 mit `bearer_token_env_var` `X-Refreshed-Token` bei zwei synthetischen Tool-Aufrufen. Stelle bei dieser Konfiguration nach Ablauf des Tokens die Verbindung wieder her oder konfiguriere Codex neu. Ein nativer Dateiauswahldialog wurde nicht überprüft.
 
 Im Einzelbenutzermodus stellt InvokeAI seine Systemidentität bereit und verlangt kein Token. Jeder Client, der den MCP-Endpunkt erreichen kann, erhält diese Identität. Schütze den Netzwerkzugriff daher genauso sorgfältig wie den API-Zugriff, einschließlich TLS und Zugriffskontrollen am Reverse-Proxy.
 
@@ -51,6 +53,30 @@ MCP-Tools verwenden die InvokeAI-Berechtigungen des Aufrufers. Der Workflow-Kata
 `list_boards` listet die Boards auf, die du lesen darfst, alphabetisch sortiert. Mit `offset` (Standard 0) und `limit` (Standard 20, höchstens 100) blätterst du durch die Ergebnisse; `has_more` zeigt eine weitere Seite an. Archivierte Boards werden nur mit `include_archived: true` angezeigt. Jedes Board enthält `can_read` und `can_add_media`; `project_id` wird nur dem Besitzer oder einem Administrator angezeigt.
 
 `search_gallery` durchsucht endgültige Bilder und Videos, beginnend mit den neuesten. Unterstützt werden `offset`, `limit` (1–100), `media_kind`, `search_term`, inklusive Datumsgrenzen `created_from` und `created_to` sowie `starred`. Die Antwort enthält `total`. Ohne `board_id` werden deine Medien durchsucht, bei Administratoren alle Medien. Mit `none` suchst du nach Medien ohne Board, mit `all` nach solchen Medien und zugänglichen aktiven Boards oder mit einer lesbaren Board-ID nach einem bestimmten Board. Ergebnisse geteilter Boards richten sich nach deinen Board-Berechtigungen.
+
+`upload_media` nimmt clientseitig codierte PNG-, JPEG-, WebP- oder MP4-Bytes bis 2 MiB und 16.777.216 Pixel pro Bild oder Videobild an. Direkte Uploads lehnen 16-Bit-Graustufen-PNGs mit Transparenzschlüssel ab, damit Transparenz nicht unbemerkt verloren geht. Falls passend, vorher ausdrücklich in RGBA umwandeln. Direkte MP4-Uploads unterstützen gängige MP4-Marken und erfordern eine echte Videospur. Wird eine andere Container-Marke abgelehnt, verwende den authentifizierten Multipart-Konverter. Der Client liest und codiert die ausgewählte Datei als Base64; das Tool akzeptiert weder Pfad noch URL. Verwende einen eindeutigen `upload_key` und wiederhole damit innerhalb von sieben Tagen nur identische Bytes mit gleicher Medienart, MIME-Typ und gleichem Board. Ein anderer Upload führt zum Konflikt. Für ein optionales Board ist Schreibberechtigung nötig. Laufende Uploads oder das Kontingent von 10.000 Belegen pro Benutzer können Wiederholungen blockieren; warte und versuche es mit demselben Schlüssel erneut. Ein unterbrochener Schreibvorgang mit unklarem Ergebnis kann den Schlüssel bis zu sieben Tage reservieren. Prüfe nach einer Unterbrechung zuerst die Galerie. Meldet ein Wiederholungsversuch, dass das ursprüngliche Medium nicht verfügbar ist, stellt er gelöschte Medien nicht wieder her. Größere Dateien und Bilder über dem Pixellimit benötigen die authentifizierte Multipart-API.
+
+Für ein größeres 4K-Bild lade die vom Benutzer ausgewählte Datei über die normale authentifizierte Multipart-Route hoch. Die Header-Datei muss geschützt sein. Die Beispiele geben nur die kanonische Workflow-Referenz aus.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-4k.png;type=image/png' \
+  'https://invoke.example.com/invoke/api/v1/images/upload?image_category=user&is_intermediate=false' \
+  | jq '{image_name}'
+```
+
+MP4-Dateien lassen sich ebenso hochladen. Die Multipart-Route streamt die Datei und akzeptiert bis zu 1 GiB.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-clip.mp4;type=video/mp4' \
+  'https://invoke.example.com/invoke/api/v1/videos/upload?video_category=user&is_intermediate=false' \
+  | jq '{video_name}'
+```
+
+Multipart-Uploads nach einem Timeout nicht blind wiederholen. Prüfe zuerst die Galerie; diese Route hat keinen Upload-Schlüssel für Wiederholungen.
 
 Mit `get_media` rufst du ein zugängliches Galerieelement über seinen exakten gespeicherten `name` ab. `kind` ist `image` oder `video`. Namen sind weder Dateipfade noch URLs. `content` verwendet standardmäßig `preview` und liefert die gespeicherte Galerieminiatur oder das Videoposter. Es streamt keine vorübergehenden Generierungsvorschauen; diese sind von gespeicherten Zwischenmedien zu unterscheiden. Mit `none` erhältst du nur URLs, mit `original` das Originalbild oder ein Video bis 16 MiB. Größere Originale liefern Metadaten und URLs ohne eingebettete Daten. Das Ergebnis enthält Maße, gleichursprüngliche Medien- und Miniatur-URLs, den Einbettungsstatus und JSON-Metadaten als letzten Textblock. Videos enthalten außerdem Dauer und Bildrate. Die konfigurierten `base_url`-Präfixe stehen in den URLs. Rufe sie über denselben InvokeAI-Ursprung und im Mehrbenutzermodus mit demselben Bearer-Token ab. Nicht verfügbare oder unzugängliche Elemente liefern nur `status: "unavailable"`. Für Workflow-Eingaben verwende bei Bildfeldern `{"image_name":"<gespeicherter-name>"}` und bei Videofeldern `{"video_name":"<gespeicherter-name>"}`. Verwende den exakten Namen aus `search_gallery` oder `get_media`.
 
@@ -94,7 +120,7 @@ Gib jeder logischen Übermittlung einen Idempotenzschlüssel. Wird eine angenomm
 
 Nicht bestätigte Belege bleiben gespeichert und zählen zu einem Kontingent pro Konto, das mit der Web-Warteschlange geteilt wird. Ist dieses ausgeschöpft, werden neue Übermittlungen abgelehnt, statt Belege zu entfernen. Speichere die angenommenen Batch- und Element-IDs und rufe danach sofort `acknowledge_submission` auf. Warte damit nicht auf die Generierung oder Ergebnisse. Bestätigte Belege können sieben Tage lang erneut abgerufen werden; die allgemeinen Aufbewahrungsgrenzen gelten weiterhin. Wenn du eine bereits angenommene Anfrage während der Wartung des Bildspeichers wiederholst, erhältst du weiterhin ihren Beleg. Neue Übermittlungen schlagen sofort fehl, ohne dass ein Auftrag in die Warteschlange gelangt. Wiederhole sie nach Ende der Wartung.
 
-## Aufträge und Bildergebnisse prüfen
+## Aufträge und Medienergebnisse prüfen
 
 `get_job_status` und `get_job_results` benötigen die Batch-ID und die exakten Element-IDs, die bei der Übermittlung zurückgegeben wurden. Gib pro Aufruf 1 bis 1000 eindeutige Element-IDs an. Die Tools melden nur Elemente aus der Standardwarteschlange, die dem authentifizierten Aufrufer und diesem Batch gehören. Wenn auch nur ein angefordertes Element fehlt, nicht zugänglich ist oder zu einem anderen Batch gehört, geben beide Tools für den gesamten Auftrag `unavailable` ohne Elementdetails zurück.
 

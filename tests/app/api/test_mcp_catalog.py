@@ -231,6 +231,7 @@ def test_registered_tools_advertise_catalog_pagination_limits() -> None:
         "list_boards",
         "search_gallery",
         "get_media",
+        "upload_media",
     }
     for tool in ("list_shared_workflows", "list_models"):
         properties = tools[tool].input_schema["properties"]

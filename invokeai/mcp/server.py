@@ -8,6 +8,7 @@ from invokeai.mcp.jobs import get_job_results, get_job_status
 from invokeai.mcp.media import get_media
 from invokeai.mcp.models import list_models
 from invokeai.mcp.submission import acknowledge_submission, submit_workflow
+from invokeai.mcp.uploads import upload_media
 
 
 def create_mcp_server() -> MCPServer:
@@ -22,4 +23,5 @@ def create_mcp_server() -> MCPServer:
     server.add_tool(list_boards)
     server.add_tool(search_gallery)
     server.add_tool(get_media)
+    server.add_tool(upload_media)
     return server

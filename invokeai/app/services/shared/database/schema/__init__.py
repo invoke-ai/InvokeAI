@@ -23,6 +23,7 @@ from invokeai.app.services.shared.database.schema import (  # noqa: F401
     session_queue,
     style_presets,
     system_prompts,
+    uploads,
     users,
     videos,
     wildcards,

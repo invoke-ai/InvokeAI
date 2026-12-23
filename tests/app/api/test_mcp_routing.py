@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -12,6 +13,12 @@ from starlette.responses import JSONResponse
 from invokeai.app.api.no_cache_staticfiles import NoCacheStaticFiles
 from invokeai.app.api.routers import app_info, projects, session_queue
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
+
+_CLIENT_META = {
+    PROTOCOL_VERSION_META_KEY: "2026-07-28",
+    CLIENT_CAPABILITIES_META_KEY: {},
+    CLIENT_INFO_META_KEY: {"name": "test", "version": "1"},
+}
 
 
 def _guarded_api(enabled: bool, after_snapshot: Any | None = None, frontend: Any | None = None) -> tuple[Any, Any]:
@@ -183,13 +190,7 @@ def test_mcp_is_exact_public_endpoint_and_server_state_is_not_exposed(
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/list",
-        "params": {
-            "_meta": {
-                PROTOCOL_VERSION_META_KEY: "2026-07-28",
-                CLIENT_CAPABILITIES_META_KEY: {},
-                CLIENT_INFO_META_KEY: {"name": "test", "version": "1"},
-            }
-        },
+        "params": {"_meta": _CLIENT_META},
     }
 
     async def send() -> list[httpx.Response]:
@@ -236,6 +237,7 @@ def test_mcp_is_exact_public_endpoint_and_server_state_is_not_exposed(
         "list_boards",
         "search_gallery",
         "get_media",
+        "upload_media",
     }
     assert {tool["name"] for tool in stripped_mcp.json()["result"]["tools"]} == names
     assert adjacent.status_code == 404
@@ -246,3 +248,73 @@ def test_mcp_is_exact_public_endpoint_and_server_state_is_not_exposed(
     assert trailing_slash.headers["location"].endswith("/invoke/api/mcp")
     assert alias.status_code == 404
     assert alias.json() == {"detail": "Not Found"}
+
+
+def test_legacy_mcp_streams_are_bounded_without_blocking_tool_calls(
+    monkeypatch: pytest.MonkeyPatch, mock_invoker: Any
+) -> None:
+    from invokeai.app.api.dependencies import ApiDependencies
+    from invokeai.app.services.auth.token_service import TokenData, create_access_token, set_jwt_secret
+    from invokeai.app.services.users.users_common import UserCreateRequest
+
+    set_jwt_secret("mcp-stream-capacity-test-secret-only")
+    monkeypatch.setattr(ApiDependencies, "invoker", mock_invoker, raising=False)
+    mock_invoker.services.configuration.multiuser = True
+    tokens: list[str] = []
+    for index in range(5):
+        user = mock_invoker.services.users.create(UserCreateRequest(username=f"listener{index}", password="Secret123"))
+        tokens.append(create_access_token(TokenData(user_id=user.user_id, is_admin=False)))
+    app, manager = _guarded_api(enabled=True)
+
+    async def listen(token: str, *, task_status: anyio.abc.TaskStatus[int]) -> None:
+        # HTTPX buffers a response until completion. Observe the stream opening at the ASGI boundary instead.
+        async def observe(scope: Any, receive: Any, send: Any) -> None:
+            async def forward(message: Any) -> None:
+                if message["type"] == "http.response.start":
+                    task_status.started(message["status"])
+                await send(message)
+
+            await app(scope, receive, forward)
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=observe), base_url="http://localhost") as client:
+            await client.get("/api/mcp", headers={"Authorization": f"Bearer {token}", "Accept": "text/event-stream"})
+
+    async def run() -> None:
+        async with (
+            manager.run(),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://localhost",
+                headers={"Authorization": f"Bearer {tokens[0]}"},
+            ) as client,
+        ):
+            async with anyio.create_task_group() as streams:
+                for token in tokens[:4]:
+                    assert await streams.start(listen, token) == 200
+                    assert await streams.start(listen, token) == 200
+                    assert await streams.start(listen, token) == 429
+                assert await streams.start(listen, tokens[4]) == 429
+                assert await streams.start(listen, "invalid") == 401
+                response = await client.post(
+                    "/api/mcp",
+                    headers={
+                        "Accept": "application/json, text/event-stream",
+                        "MCP-Protocol-Version": "2026-07-28",
+                        "MCP-Method": "tools/call",
+                        "MCP-Name": "list_boards",
+                    },
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "list_boards", "arguments": {}, "_meta": _CLIENT_META},
+                    },
+                )
+                assert response.status_code == 200, response.text
+                assert response.json()["result"]["structuredContent"]["items"] == []
+                assert (await client.delete("/api/mcp")).status_code == 405
+                streams.cancel_scope.cancel()
+            # With the listeners gone, a GET without SSE negotiation reaches the SDK again.
+            assert (await client.get("/api/mcp", headers={"Accept": "application/json"})).status_code == 406
+
+    asyncio.run(asyncio.wait_for(run(), timeout=10))

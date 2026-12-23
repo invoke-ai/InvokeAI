@@ -14,6 +14,7 @@ from invokeai.app.services.image_records.image_records_common import (
 )
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -76,6 +77,7 @@ class VideoService(VideoServiceABC):
         move_source: bool = True,
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> VideoDTO:
         if video_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -114,9 +116,10 @@ class VideoService(VideoServiceABC):
                 video_subfolder=video_subfolder,
                 project_id=project_id,
                 created_at=stated_created_at,
+                upload=upload,
             )
             record_saved = True
-            if board_id is not None:
+            if board_id is not None and upload is None:
                 # Board attachment is deliberately best-effort, mirroring ImageService.create:
                 # this is reachable when the board is deleted between the caller's access
                 # check and this insert, and failing the whole create here would destroy a
@@ -146,12 +149,15 @@ class VideoService(VideoServiceABC):
             self._record_file_size(video_name, video_subfolder)
 
             video_dto = self.get_dto(video_name)
-            self._on_changed(video_dto)
-            return video_dto
+            if upload is None:
+                self._on_changed(video_dto)
         except VideoRecordSaveException:
             self.__invoker.services.logger.error("Failed to save video record")
             raise
         except Exception as e:
+            if upload is not None and not record_saved:
+                # A rejected reservation did not create these files. They may belong to someone else.
+                raise
             # Roll back any DB-side state we created so the gallery doesn't end up with a
             # ghost record whose file endpoints 404. Most commonly triggered by
             # VideoFileSaveException (disk save or sidecar write failure), but we also
@@ -165,11 +171,16 @@ class VideoService(VideoServiceABC):
                     )
             if record_saved:
                 try:
-                    self.__invoker.services.video_records.delete(video_name)
+                    if upload is None:
+                        self.__invoker.services.video_records.delete(video_name)
+                    else:
+                        self.__invoker.services.database.queries.uploads.rollback(user_id, upload, video_name)
                 except Exception as rollback_err:
                     self.__invoker.services.logger.error(
                         f"Failed to roll back video record for {video_name}: {str(rollback_err)}"
                     )
+                    if upload is not None:
+                        raise e from rollback_err
             # The disk layer cleans up after itself when the save fails, but a failure
             # after a successful file save (e.g. building the DTO) would still leave the
             # files on disk with no record pointing at them. delete() skips files that
@@ -185,6 +196,11 @@ class VideoService(VideoServiceABC):
             else:
                 self.__invoker.services.logger.error(f"Problem saving video record and file: {str(e)}")
             raise
+
+        if upload is not None:
+            self.__invoker.services.database.queries.uploads.complete(user_id, upload, video_name)
+            self._on_changed(video_dto)
+        return video_dto
 
     def _record_file_size(self, video_name: str, video_subfolder: str) -> None:
         """Best-effort size accounting; an unmeasured row reads as unknown, never zero."""

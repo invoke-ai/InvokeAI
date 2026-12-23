@@ -240,7 +240,7 @@ def test_a_path_parameter_that_is_only_a_newline_stays_bounded():
 def test_concurrency_bound_returns_429():
     app, calls = _build_app()
     middleware = VideoUploadLimitASGIMiddleware(app, max_body_bytes=MAX_BODY, max_concurrent=MAX_CONCURRENT)
-    middleware._active = MAX_CONCURRENT  # simulate saturated uploads
+    middleware.capacity._active = MAX_CONCURRENT  # simulate saturated uploads
     client = TestClient(middleware)
 
     response = client.post("/api/v1/videos/upload", content=b"x")
@@ -257,7 +257,7 @@ def test_active_count_released_after_request():
 
     client.post("/api/v1/videos/upload", content=b"x")
 
-    assert middleware._active == 0
+    assert middleware.capacity._active == 0
 
 
 def test_idle_chunked_upload_releases_capacity():
@@ -296,7 +296,7 @@ def test_idle_chunked_upload_releases_capacity():
 
     asyncio.run(asyncio.wait_for(middleware(scope, receive, send), timeout=1))  # type: ignore[arg-type]
 
-    assert middleware._active == 0
+    assert middleware.capacity._active == 0
     assert any(message.get("status") == 400 for message in messages)
 
 
@@ -339,7 +339,7 @@ def test_drip_feed_upload_cannot_hold_capacity_past_absolute_timeout():
     asyncio.run(asyncio.wait_for(middleware(scope, receive, send), timeout=5))  # type: ignore[arg-type]
 
     assert receive_calls > 1
-    assert middleware._active == 0
+    assert middleware.capacity._active == 0
 
 
 def _identify_by_bearer(scope: Any) -> tuple[bool, str | None]:
@@ -358,13 +358,13 @@ def test_unauthenticated_upload_is_rejected_without_consuming_capacity():
         max_concurrent=MAX_CONCURRENT,
         identify_user=_identify_by_bearer,
     )
-    middleware._active = MAX_CONCURRENT
+    middleware.capacity._active = MAX_CONCURRENT
 
     status_code = _call_asgi(middleware, "/api/v1/videos/upload")
 
     assert status_code == 401
-    assert middleware._active == MAX_CONCURRENT
-    assert middleware._active_by_user == {}
+    assert middleware.capacity._active == MAX_CONCURRENT
+    assert middleware.capacity._active_by_user == {}
     assert calls == []
 
 
@@ -376,7 +376,7 @@ def test_authenticated_upload_still_obeys_concurrency_bound():
         max_concurrent=MAX_CONCURRENT,
         identify_user=_identify_by_bearer,
     )
-    middleware._active = MAX_CONCURRENT
+    middleware.capacity._active = MAX_CONCURRENT
 
     status_code = _call_asgi(middleware, "/api/v1/videos/upload", authorization="Bearer valid")
 
@@ -395,8 +395,8 @@ def test_per_user_quota_blocks_only_the_saturating_user():
         max_concurrent_per_user=2,
         identify_user=_identify_by_bearer,
     )
-    middleware._active = 2
-    middleware._active_by_user = {"alice": 2}
+    middleware.capacity._active = 2
+    middleware.capacity._active_by_user = {"alice": 2}
 
     status_a = _call_asgi(middleware, "/api/v1/videos/upload", authorization="Bearer alice")
     status_b = _call_asgi(middleware, "/api/v1/videos/upload", authorization="Bearer bob")
@@ -419,8 +419,8 @@ def test_per_user_count_released_after_request():
     status = _call_asgi(middleware, "/api/v1/videos/upload", authorization="Bearer alice")
 
     assert status == 200
-    assert middleware._active == 0
-    assert middleware._active_by_user == {}
+    assert middleware.capacity._active == 0
+    assert middleware.capacity._active_by_user == {}
 
 
 def test_single_user_mode_has_no_per_user_quota():
@@ -434,7 +434,7 @@ def test_single_user_mode_has_no_per_user_quota():
         max_concurrent_per_user=2,
         identify_user=lambda scope: (True, None),
     )
-    middleware._active = 3  # above the per-user cap, below the global cap
+    middleware.capacity._active = 3  # above the per-user cap, below the global cap
 
     status = _call_asgi(middleware, "/api/v1/videos/upload")
 
@@ -955,7 +955,7 @@ def test_upload_answered_before_the_body_ends_closes_the_connection(query_string
     assert (b"connection", b"close") in headers
     # The point of closing rather than draining: answered immediately, slot given straight back.
     assert sent_at_response < total
-    assert middleware._active == 0
+    assert middleware.capacity._active == 0
 
 
 def test_close_does_not_trust_a_client_supplied_content_length():
@@ -1003,7 +1003,7 @@ def test_aborting_a_still_uploading_client_closes_the_connection(limits: dict[st
     # A client-side abort, reported as such rather than as a server fault.
     assert status == 400
     assert (b"connection", b"close") in headers
-    assert middleware._active == 0
+    assert middleware.capacity._active == 0
 
 
 def test_close_is_not_sent_on_http2():
@@ -1076,7 +1076,7 @@ def test_completed_upload_does_not_close_the_connection():
     assert status == 415
     assert sent_at_response == total
     assert not any(name == b"connection" for name, _ in headers)
-    assert middleware._active == 0
+    assert middleware.capacity._active == 0
 
 
 def test_rejections_the_middleware_makes_itself_also_close_the_connection():

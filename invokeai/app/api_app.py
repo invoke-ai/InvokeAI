@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import invokeai.frontend.webv2 as webv2_dir
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.frontend import mount_frontend
+from invokeai.app.api.request_capacity import RequestCapacity
 from invokeai.app.api.routers import (
     app_info,
     auth,
@@ -569,26 +570,28 @@ class RequestBodyLimitASGIMiddleware:
         too_large_detail: Callable[[int, int], str | dict[str, object]],
         capacity_refusal_detail: Callable[[bool], str | dict[str, object]],
         max_body_bytes: int,
-        max_concurrent: int,
+        max_concurrent: int | None = None,
         max_concurrent_per_user: int | None = None,
         identify_user: Callable[[Scope], tuple[bool, str | None] | Awaitable[tuple[bool, str | None]]] | None = None,
         idle_timeout_seconds: float = 120.0,
         max_upload_duration_seconds: float = 30 * 60,
         retry_after_seconds: int = 5,
+        capacity: RequestCapacity | None = None,
     ) -> None:
         self.app = app
         self.matches_request = matches_request
         self.too_large_detail = too_large_detail
         self.capacity_refusal_detail = capacity_refusal_detail
         self.max_body_bytes = max_body_bytes
-        self.max_concurrent = max_concurrent
-        self.max_concurrent_per_user = max_concurrent_per_user
+        if capacity is None:
+            if max_concurrent is None:
+                raise ValueError("Request capacity or a concurrency limit is required")
+            capacity = RequestCapacity(max_concurrent, max_concurrent_per_user)
+        self.capacity = capacity
         self.identify_user = identify_user
         self.idle_timeout_seconds = idle_timeout_seconds
         self.max_upload_duration_seconds = max_upload_duration_seconds
         self.retry_after_seconds = retry_after_seconds
-        self._active = 0
-        self._active_by_user: dict[str, int] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -634,30 +637,15 @@ class RequestBodyLimitASGIMiddleware:
             )
             return await response(scope, receive, send)
 
-        def has_capacity() -> bool:
-            return self._active < self.max_concurrent and (
-                per_user_key is None
-                or self.max_concurrent_per_user is None
-                or self._active_by_user.get(per_user_key, 0) < self.max_concurrent_per_user
-            )
-
-        if self._active >= self.max_concurrent:
+        refused = self.capacity.claim(per_user_key)
+        if refused is not None:
             response = JSONResponse(
-                {"detail": self.capacity_refusal_detail(False)},
+                {"detail": self.capacity_refusal_detail(refused == "user")},
                 status_code=429,
                 headers={"Retry-After": str(self.retry_after_seconds), **close_header},
             )
             return await response(scope, receive, send)
 
-        if not has_capacity():
-            response = JSONResponse(
-                {"detail": self.capacity_refusal_detail(True)},
-                status_code=429,
-                headers={"Retry-After": str(self.retry_after_seconds), **close_header},
-            )
-            return await response(scope, receive, send)
-
-        self._claim_capacity(per_user_key)
         received = 0
         # Only reading the body to its end proves the client has finished sending. This must
         # NOT be seeded from Content-Length: h11 accepts `Content-Length: 0` alongside
@@ -709,22 +697,7 @@ class RequestBodyLimitASGIMiddleware:
         try:
             await self.app(scope, limited_receive, close_if_answered_early)
         finally:
-            self._release_capacity(per_user_key)
-
-    def _claim_capacity(self, per_user_key: str | None) -> None:
-        self._active += 1
-        if per_user_key is not None:
-            self._active_by_user[per_user_key] = self._active_by_user.get(per_user_key, 0) + 1
-
-    def _release_capacity(self, per_user_key: str | None) -> None:
-        self._active -= 1
-        if per_user_key is None:
-            return
-        remaining = self._active_by_user.get(per_user_key, 0) - 1
-        if remaining > 0:
-            self._active_by_user[per_user_key] = remaining
-        else:
-            self._active_by_user.pop(per_user_key, None)
+            self.capacity.release(per_user_key)
 
 
 # The video-recall routes that take an upload ingest it exactly as /videos/upload does, so they
@@ -748,14 +721,16 @@ class VideoUploadLimitASGIMiddleware(RequestBodyLimitASGIMiddleware):
         self,
         app: ASGIApp,
         max_body_bytes: int,
-        max_concurrent: int,
+        max_concurrent: int | None = None,
         max_concurrent_per_user: int | None = None,
         identify_user: Callable[[Scope], tuple[bool, str | None] | Awaitable[tuple[bool, str | None]]] | None = None,
         idle_timeout_seconds: float = 120.0,
         max_upload_duration_seconds: float = 30 * 60,
+        capacity: RequestCapacity | None = None,
     ) -> None:
         super().__init__(
             app=app,
+            capacity=capacity,
             matches_request=_is_video_upload,
             too_large_detail=lambda _actual, limit: f"Video upload exceeds maximum request size ({limit} bytes)",
             capacity_refusal_detail=lambda per_user: (
@@ -871,8 +846,7 @@ app.add_middleware(SlidingWindowTokenMiddleware)
 app.add_middleware(
     VideoUploadLimitASGIMiddleware,
     max_body_bytes=videos.MAX_UPLOAD_REQUEST_SIZE,
-    max_concurrent=videos.MAX_CONCURRENT_VIDEO_UPLOADS,
-    max_concurrent_per_user=videos.MAX_CONCURRENT_VIDEO_UPLOADS_PER_USER,
+    capacity=videos.VIDEO_UPLOAD_CAPACITY,
     identify_user=_identify_video_upload_user_async,
 )
 app.add_middleware(

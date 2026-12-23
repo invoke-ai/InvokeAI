@@ -29,6 +29,7 @@ from invokeai.app.services.images.images_base import ImageServiceABC
 from invokeai.app.services.images.images_common import ImageDTO, image_record_to_dto
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -100,6 +101,7 @@ class ImageService(ImageServiceABC):
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> ImageDTO:
         if image_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -147,8 +149,9 @@ class ImageService(ImageServiceABC):
                     image_subfolder=image_subfolder,
                     project_id=project_id,
                     created_at=stated_created_at,
+                    upload=upload,
                 )
-                if board_id is not None:
+                if board_id is not None and upload is None:
                     try:
                         self.__invoker.services.board_image_records.add_image_to_board(
                             board_id=board_id, image_name=image_name
@@ -164,6 +167,8 @@ class ImageService(ImageServiceABC):
                     resolved_inputs=resolved_inputs,
                     image_subfolder=image_subfolder,
                 )
+                if upload is not None:
+                    self.__invoker.services.database.queries.uploads.complete(user_id, upload, image_name)
                 self._record_file_size(image_name, image_subfolder)
             image_dto = self.get_dto(image_name)
 
@@ -174,7 +179,7 @@ class ImageService(ImageServiceABC):
             raise
         except ImageFileSaveException:
             self.__invoker.services.logger.error("Failed to save image file")
-            self.__clean_up_failed_save(image_name, image_subfolder)
+            self.__clean_up_failed_save(image_name, image_subfolder, user_id, upload)
             raise
         except Exception as e:
             self.__invoker.services.logger.error(f"Problem saving image record and file: {str(e)}")
@@ -192,7 +197,9 @@ class ImageService(ImageServiceABC):
         except Exception as e:
             self.__invoker.services.logger.warning(f"Failed to record the file size of image {image_name}: {e}")
 
-    def __clean_up_failed_save(self, image_name: str, image_subfolder: str) -> None:
+    def __clean_up_failed_save(
+        self, image_name: str, image_subfolder: str, user_id: str | None = None, upload: UploadRequest | None = None
+    ) -> None:
         """Removes the half-created image left by a failed save, record first.
 
         Record-then-files is the order every delete path uses, and it is load-bearing rather than
@@ -238,7 +245,10 @@ class ImageService(ImageServiceABC):
             try:
                 # Deleting the record also removes any board association through the database foreign
                 # key cascade.
-                self.__invoker.services.image_records.delete(image_name)
+                if upload is None:
+                    self.__invoker.services.image_records.delete(image_name)
+                else:
+                    self.__invoker.services.database.queries.uploads.rollback(user_id, upload, image_name)
             except Exception as cleanup_error:
                 self.__invoker.services.logger.error(
                     f"Failed to clean up image record after save failure: {str(cleanup_error)}"

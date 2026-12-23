@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI puede ofrecer un servidor de Model Context Protocol (MCP) para listar modelos instalados y flujos de trabajo compartidos, enviar la ejecución de un flujo de trabajo y consultar su estado y los resultados de imágenes. El servidor es opcional y utiliza el listener de API existente de InvokeAI.
+InvokeAI puede ofrecer un servidor de Model Context Protocol (MCP) para listar modelos instalados y flujos de trabajo compartidos, enviar la ejecución de un flujo de trabajo y consultar su estado y los resultados de medios. El servidor es opcional y utiliza el listener de API existente de InvokeAI.
 
 ## Activar el servidor
 
@@ -18,11 +18,13 @@ El endpoint HTTP Streamable es `/api/mcp`. Utiliza el host y el puerto del liste
 
 La activación del servidor es una opción exclusiva de la línea de comandos.
 
+La migración `2026_10_30_add_media_upload_receipts` se ejecuta al actualizar aunque MCP esté desactivado. Antes, detén las escrituras y respalda la base de datos (también si es externa) y los archivos multimedia. Las versiones anteriores de InvokeAI rechazan identificadores de migración desconocidos. Si hay que revertir, detén las escrituras, conserva los datos nuevos y reconcilíalos antes de volver a una versión anterior. Desactivar MCP por sí solo evita revertir la base de datos.
+
 ## Autenticación
 
 En el modo multiusuario, cada solicitud debe incluir un token bearer de InvokeAI del usuario que la realiza. Si falta un token válido, la respuesta es HTTP `401`. [Inicia sesión a través de la API](/configuration/multi-user-mode/api-guide/#login-endpoint) para obtener un token. Los tokens caducan a las 24 horas de forma predeterminada o a los 7 días con `remember_me: true`.
 
-MCP no ofrece inicio de sesión OAuth ni renovación de tokens. La API de InvokeAI añade el encabezado `X-Refreshed-Token` a las respuestas autenticadas correctas de `POST`, `PUT`, `PATCH` y `DELETE`, incluidas las respuestas correctas de solicitudes HTTP `POST` de MCP. Un cliente que adopte este token de reemplazo puede mantener activa su sesión. En una comprobación local con Codex CLI 0.166.0 y `bearer_token_env_var` configurado, Codex reutilizó el token bearer anterior después de recibir `X-Refreshed-Token`. Con esta configuración, vuelve a conectarte o configura Codex de nuevo cuando caduque el token. No se han verificado otros clientes MCP.
+MCP no ofrece inicio de sesión OAuth ni renovación de tokens. La API de InvokeAI añade el encabezado `X-Refreshed-Token` a las respuestas autenticadas correctas de `POST`, `PUT`, `PATCH` y `DELETE`, incluidas las respuestas correctas de solicitudes HTTP `POST` de MCP. Un cliente que adopte este token de reemplazo puede mantener activa su sesión. En una prueba local del servidor de aplicaciones, Codex CLI 0.180.0 con `bearer_token_env_var` ignoró `X-Refreshed-Token` en dos llamadas sintéticas a herramientas. Con esta configuración, vuelve a conectarte o configura Codex de nuevo cuando caduque el token. No se ha verificado un selector de archivos nativo.
 
 En el modo de usuario único, InvokeAI proporciona su identidad del sistema y no exige un token. Cualquier cliente que pueda acceder al endpoint MCP recibe esa identidad, así que protege el acceso a la red con el mismo cuidado que el de la API, incluido TLS y los controles de acceso del proxy inverso.
 
@@ -51,6 +53,30 @@ Las herramientas MCP utilizan los permisos de InvokeAI de quien las llama. El ca
 `list_boards` enumera alfabéticamente los tableros que puedes consultar. Usa `offset` (0 de forma predeterminada) y `limit` (20 de forma predeterminada, máximo 100) para paginar; `has_more` indica si hay otra página. Los tableros archivados se omiten salvo que `include_archived` sea `true`. Cada tablero indica `can_read` y `can_add_media`; `project_id` solo se muestra a su propietario o a un administrador.
 
 `search_gallery` busca imágenes y vídeos finales, empezando por los más recientes. Admite `offset`, `limit` (1–100), `media_kind`, `search_term`, fechas inclusivas `created_from` y `created_to`, y `starred`. La respuesta incluye `total`. Si omites `board_id`, busca tus archivos o, si eres administrador, todos. Usa `none` para archivos sin tablero, `all` para esos archivos y los tableros activos que puedes consultar, o un ID de tablero accesible. Los resultados de tableros compartidos respetan tus permisos.
+
+`upload_media` acepta bytes PNG, JPEG, WebP o MP4 codificados por el cliente, hasta 2 MiB y 16.777.216 píxeles por imagen o fotograma de vídeo. Las cargas directas rechazan PNG en escala de grises de 16 bits con clave de transparencia para evitar perderla silenciosamente. Si corresponde, conviértelo explícitamente a RGBA primero. Las cargas MP4 directas admiten marcas MP4 comunes y requieren una pista de vídeo real. Si se rechaza otra marca de contenedor, usa el conversor multipart autenticado. El cliente lee y codifica en Base64 el archivo elegido; la herramienta no acepta rutas ni URL. Usa un `upload_key` único y reutilízalo durante siete días solo para reintentar los mismos bytes, tipo de medio, MIME y tablero. Otro contenido con esa clave entra en conflicto. Para un tablero opcional se requieren permisos de escritura. Las cargas pendientes o el límite de 10.000 recibos por usuario pueden bloquear el reintento; espera y vuelve a usar la misma clave. Una escritura interrumpida con resultado incierto puede reservar la clave hasta siete días; comprueba la galería antes de reintentar. Si el reintento indica que el medio original no está disponible, no lo vuelve a crear. Los archivos grandes y las imágenes que superen el límite de píxeles requieren la API multipart autenticada.
+
+Para una imagen 4K grande, carga el archivo elegido por el usuario mediante la ruta multipart autenticada normal. Protege el archivo de encabezados. Los ejemplos solo imprimen la referencia canónica del flujo.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-4k.png;type=image/png' \
+  'https://invoke.example.com/invoke/api/v1/images/upload?image_category=user&is_intermediate=false' \
+  | jq '{image_name}'
+```
+
+Para MP4, usa el mismo método. La ruta multipart transmite el archivo y acepta hasta 1 GiB.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-clip.mp4;type=video/mp4' \
+  'https://invoke.example.com/invoke/api/v1/videos/upload?video_category=user&is_intermediate=false' \
+  | jq '{video_name}'
+```
+
+No repitas a ciegas una carga multipart tras un tiempo de espera. Comprueba primero la galería; esta ruta no protege los reintentos con una clave.
 
 Usa `get_media` para recuperar un elemento accesible de la galería por su `name` exacto guardado, con `kind` en `image` o `video`. Los nombres no son rutas de archivo ni URL. `content` usa `preview` de forma predeterminada y devuelve la miniatura guardada en la galería o el póster del vídeo. No transmite vistas previas transitorias de generación, que son distintas de los medios intermedios guardados. Usa `none` para obtener solo URL u `original` para incrustar una imagen o un vídeo de hasta 16 MiB. Los originales más grandes devuelven metadatos y URL sin datos incrustados. El resultado contiene dimensiones, URL de medios y miniatura del mismo origen, estado de incrustación y metadatos JSON como último bloque de texto. Los vídeos incluyen duración y frecuencia de fotogramas. Las URL incluyen el prefijo `base_url` configurado. Ábrelas desde el mismo origen de InvokeAI y, en modo multiusuario, con el mismo token bearer. Los elementos inaccesibles o no disponibles solo devuelven `status: "unavailable"`. En entradas de flujo, usa `{"image_name":"<nombre-guardado>"}` para imágenes y `{"video_name":"<nombre-guardado>"}` para vídeos. Usa el nombre exacto que devuelve `search_gallery` o `get_media`.
 
@@ -94,7 +120,7 @@ Asigna una clave de idempotencia a cada envío lógico. Si se repite una solicit
 
 Los recibos sin confirmar permanecen guardados y cuentan para una cuota por cuenta compartida con la cola web. Si esa cuota está llena, se rechazan los nuevos envíos en vez de eliminar recibos. Guarda los ID de lote y de elemento aceptados y llama enseguida a `acknowledge_submission`. No esperes a que termine la generación ni a recibir los resultados. Los recibos confirmados se pueden reproducir durante siete días, sujetos a los límites generales de retención. Si repites un envío ya aceptado durante el mantenimiento del almacenamiento de imágenes, seguirás recibiendo su recibo. Los envíos nuevos fallan de inmediato sin añadir ningún trabajo a la cola. Vuelve a intentarlo cuando termine el mantenimiento.
 
-## Consultar trabajos y resultados de imágenes
+## Consultar trabajos y resultados de medios
 
 `get_job_status` y `get_job_results` reciben el ID de lote y los ID exactos de los elementos devueltos al enviar el trabajo. Proporciona entre 1 y 1000 ID de elemento únicos por llamada. Solo informan de elementos de la cola predeterminada que pertenecen a quien realizó la solicitud autenticada y a ese lote. Si falta un solo elemento solicitado, no tienes acceso a él o pertenece a otro lote, ambas herramientas devuelven `unavailable` para todo el trabajo sin detalles de ningún elemento.
 

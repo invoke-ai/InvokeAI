@@ -16,8 +16,10 @@ from invokeai.app.services.image_records.image_records_common import (
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
+from invokeai.app.services.shared.media_uploads import admit_upload
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
 
@@ -155,10 +157,13 @@ class ImageRecordStorage(ImageRecordStorageBase):
         image_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> datetime:
         created_text = timestamp_text(created_at) if created_at is not None else None
 
         def insert(q: Queries) -> Optional[str]:
+            if upload is not None:
+                admit_upload(q, user_id, upload, "image", image_name)
             q.images.insert(
                 image_name=image_name,
                 image_origin=image_origin,
@@ -175,7 +180,10 @@ class ImageRecordStorage(ImageRecordStorageBase):
                 image_subfolder=image_subfolder,
                 project_id=project_id,
                 created_at=created_text,
+                strict=upload is not None,
             )
+            if upload is not None and upload.board_id is not None:
+                q.board_images.add(upload.board_id, image_name)
             # Read back: an image of that name that exists already keeps its row, and its time is the one returned.
             return q.images.created_at(image_name)
 
