@@ -7,9 +7,9 @@ make the block-to-position rename observable, and the patch embedding's two temp
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import numpy as np
 import pytest
 import torch
 
@@ -17,8 +17,10 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLVisio
 from invokeai.backend.model_manager.load.model_loaders.qwen3_vl_vision_tower import Qwen3VLVisionTowerGGUFLoader
 from invokeai.backend.model_manager.taxonomy import Qwen3VLVariantType
 from invokeai.backend.model_manager.util.qwen3_vl_mmproj import mmproj_to_vision_tower_state_dict
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from tests.backend.model_manager.load.qwen3vl_gguf_fixture import tiny_qwen3vl_config
 from tests.fixtures.loader_seams import admission_cache
+from tests.fixtures.quantized_payloads import write_gguf
 
 _MODULE = "invokeai.backend.model_manager.load.model_loaders.qwen3_vl_vision_tower"
 _DEEPSTACK_BLOCKS = [1, 2]
@@ -83,30 +85,59 @@ def _llamacpp_tensors(tower: torch.nn.Module) -> dict[str, torch.Tensor]:
 
 
 def _write_mmproj(path: Path, tensors: dict[str, torch.Tensor]) -> Path:
-    import gguf
-
-    writer = gguf.GGUFWriter(str(path), "clip")
-    writer.add_string("general.type", "mmproj")
-    writer.add_string("clip.projector_type", "qwen3vl_merger")
-    for name, tensor in tensors.items():
-        # Weights are F16 and biases and norms F32 in the released files; both read back through the same path.
-        dtype = np.float16 if name.endswith(".weight") and tensor.ndim > 1 else np.float32
-        writer.add_tensor(name, tensor.contiguous().numpy().astype(dtype))
-    writer.write_header_to_file()
-    writer.write_kv_data_to_file()
-    writer.write_tensors_to_file()
-    writer.close()
+    # Weights are F16 and biases and norms F32 in the released files.
+    write_gguf(
+        path,
+        {
+            name: tensor.contiguous().to(
+                torch.float16 if name.endswith(".weight") and tensor.ndim > 1 else torch.float32
+            )
+            for name, tensor in tensors.items()
+        },
+        architecture="clip",
+        metadata={"general.type": "mmproj", "clip.projector_type": "qwen3vl_merger"},
+    )
     return path
 
 
-def _load(path: Path) -> torch.nn.Module:
+def _load(path: Path, make_room=None) -> torch.nn.Module:
     loader = object.__new__(Qwen3VLVisionTowerGGUFLoader)
-    loader._ram_cache = admission_cache()
+    loader._ram_cache = admission_cache(make_room)
     loader._logger = MagicMock()
     config = Qwen3VLVisionTower_GGUF_Config.model_construct(
         path=str(path), variant=Qwen3VLVariantType.Qwen3VL_8B, name="tiny-mmproj"
     )
     return loader._load_model(config, None)
+
+
+@pytest.mark.parametrize("quantized", [True, False], ids=["q8-decode", "dense-patch-stack"])
+def test_mmproj_admits_expansion_before_allocating(tiny_config, tmp_path: Path, monkeypatch, quantized: bool) -> None:
+    reference = _reference_tower(tiny_config)
+    tensors = {name: t.contiguous() for name, t in _llamacpp_tensors(reference).items()}
+    # All FP32 sources alias their output. Only a Q8 matrix and the temporal stack allocate new storage.
+    q8 = {"mm.0.weight": tensors.pop("mm.0.weight")} if quantized else {}
+    path = tmp_path / "mmproj.gguf"
+    write_gguf(path, tensors, q8_0=q8, architecture="clip")
+    stack_bytes = reference.patch_embed.proj.weight.nbytes
+    # The one-slice decode needs the destination plus six copies of scratch.
+    peak = 7 * q8["mm.0.weight"].nbytes if quantized else stack_bytes
+
+    def make_room(_cache_bytes: int, *, host_bytes_needed: int):
+        return SimpleNamespace(ram_headroom_satisfied=host_bytes_needed <= available)
+
+    available = peak - 1
+    with monkeypatch.context() as guard:
+        if quantized:
+            guard.setattr(GGMLTensor, "get_dequantized_tensor", lambda _: pytest.fail("decoded before admission"))
+        else:
+            guard.setattr(torch, "stack", lambda *a, **kw: pytest.fail("stacked before admission"))
+        with pytest.raises(MemoryError, match="Insufficient host memory"):
+            _load(path, make_room)
+
+    available = peak
+    tower = _load(path, make_room)
+    assert torch.equal(tower.patch_embed.proj.weight, reference.patch_embed.proj.weight)
+    torch.testing.assert_close(tower.merger.linear_fc1.weight, reference.merger.linear_fc1.weight, atol=0.025, rtol=0)
 
 
 def test_the_mmproj_loads_into_the_huggingface_tower_weight_for_weight(tiny_config, tmp_path: Path) -> None:

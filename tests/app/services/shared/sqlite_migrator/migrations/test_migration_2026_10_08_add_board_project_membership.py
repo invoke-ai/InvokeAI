@@ -11,11 +11,10 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.schema.boards import boards
 from invokeai.app.services.shared.database.schema.migrator import applied_migrations
 from invokeai.app.services.shared.database.schema.projects import projects
+from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.sqlite_migrator.migration_loader import MigrationBuildContext, build_migrations
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator
-from invokeai.app.services.users.users_common import UserCreateRequest
-from invokeai.app.services.users.users_default import UserService
 from tests.fixtures.database import migrate_to_newest
 
 MIGRATION_ID = "2026_10_08_add_board_project_membership"
@@ -70,27 +69,28 @@ def test_inboxes_join_their_projects_and_other_boards_stay_in_the_library(tmp_pa
     assert not _has_column(db)
 
     # Two accounts, each with a project: every inbox joins the project that names it.
-    alice = UserService(database=db).create(
-        UserCreateRequest(email="alice@example.com", display_name="Alice", password="TestPass123", is_admin=False)
-    )
-    bob = UserService(database=db).create(
-        UserCreateRequest(email="bob@example.com", display_name="Bob", password="TestPass123", is_admin=False)
-    )
     with db.begin(write=True) as conn:
+        conn.execute(
+            insert(users),
+            [
+                {"user_id": name, "email": f"{name}@example.com", "username": name.title(), "password_hash": "x"}
+                for name in ("alice", "bob")
+            ],
+        )
         conn.exec_driver_sql(
             "INSERT INTO boards (board_id, board_name, user_id) VALUES (?, ?, ?);",
             [
-                ("alice-inbox", "Alice's project", alice.user_id),
-                ("bob-inbox", "Bob's project", bob.user_id),
-                ("alice-loose", "References", alice.user_id),
+                ("alice-inbox", "Alice's project", "alice"),
+                ("bob-inbox", "Bob's project", "bob"),
+                ("alice-loose", "References", "alice"),
                 ("system-loose", "Legacy", "system"),
             ],
         )
         conn.exec_driver_sql(
             "INSERT INTO projects (project_id, user_id, name, data, board_id) VALUES (?, ?, ?, '{}', ?);",
             [
-                ("alice-project", alice.user_id, "Alice's project", "alice-inbox"),
-                ("bob-project", bob.user_id, "Bob's project", "bob-inbox"),
+                ("alice-project", "alice", "Alice's project", "alice-inbox"),
+                ("bob-project", "bob", "Bob's project", "bob-inbox"),
             ],
         )
 

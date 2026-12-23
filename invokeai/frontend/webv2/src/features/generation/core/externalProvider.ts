@@ -11,11 +11,19 @@ import type {
   GenerateSettings,
 } from './types';
 
-import { MAX_DIMENSION } from './dimensionLimits';
+import { DEFAULT_MAX_DIMENSION } from './dimensionLimits';
 import { getExternalOptionsMetadata, resolveExternalOptionValues } from './externalOptions';
 
 export const isExternalGenerationMode = (value: unknown): value is ExternalGenerationMode =>
   value === 'txt2img' || value === 'img2img' || value === 'inpaint';
+
+// MiniMax H3-Image's free-form output and edit limits. The backend also validates workflow requests.
+export const MINIMAX_H3_IMAGE_MIN_PIXELS = 655_360;
+export const MINIMAX_H3_IMAGE_MAX_ASPECT = 3;
+export const MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES = 16;
+
+export const isMiniMaxImageModel = (model: GenerateModelConfig): boolean =>
+  model.type === 'external_image_generator' && model.provider_id === 'minimax';
 
 const getCapabilities = (model: GenerateModelConfig | undefined): ExternalModelCapabilities | null =>
   model?.type === 'external_image_generator' ? (model.capabilities ?? null) : null;
@@ -98,8 +106,8 @@ const getCanvasRequestSizes = (
 
     const scale = Math.min(
       Math.ceil(Math.max(frame.width / unit.width, frame.height / unit.height)),
-      Math.floor(Math.min(maxSize?.width ?? MAX_DIMENSION, MAX_DIMENSION) / unit.width),
-      Math.floor(Math.min(maxSize?.height ?? MAX_DIMENSION, MAX_DIMENSION) / unit.height)
+      Math.floor(Math.min(maxSize?.width ?? DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION) / unit.width),
+      Math.floor(Math.min(maxSize?.height ?? DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION) / unit.height)
     );
 
     return scale >= 1 ? [{ ratio, size: { height: unit.height * scale, width: unit.width * scale } }] : [];

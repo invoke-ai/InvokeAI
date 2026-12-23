@@ -1818,7 +1818,7 @@ const runNativeUsersRecoveryJourney = async (browser) => {
   });
   try {
     await page.goto(origin);
-    await page.getByLabel('Email', { exact: true }).fill('fixture-admin@example.com');
+    await page.getByLabel('Username or email', { exact: true }).fill('fixture-admin@example.com');
     await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('link', { name: 'Users', exact: true }).waitFor();

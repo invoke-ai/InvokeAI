@@ -12,8 +12,9 @@ This guide covers:
 External generation splits into two parts:
 
 - **Protocols** (code) speak one wire format each: `invokeai/app/services/external_generation/protocols/`
-  (`openai_images`, `gemini_generate_content`, `atlas_predictions`, `dashscope`, `seedream`). A protocol builds the
-  request, polls, downloads and maps errors. It declares a `Profile`, the per-model settings it understands.
+  (`openai_images`, `gemini_generate_content`, `atlas_predictions`, `dashscope`, `seedream`, `minimax_images`).
+  A protocol builds the request, polls, downloads and maps errors. It declares a `Profile`, the per-model settings
+  it understands.
 - **Catalog files** (data) describe provider instances and their models, one file per provider:
   `invokeai/app/services/external_generation/catalog/<provider_id>.json`. They ship in the wheel and are read once at
   startup.
@@ -53,6 +54,7 @@ dialog shows.
 | `dashscope` | `endpoint` (`sync` or `async`) | the request is refused: the model needs a catalog entry with an `endpoint` |
 | `seedream` | `batch` | batch follows the model-ID prefix rule in `protocols/seedream.py` |
 | `gemini_generate_content` | none | none |
+| `minimax_images` | none | none |
 
 The web UI reads everything else from the model's catalog data. It needs no entry for a new model.
 

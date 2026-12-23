@@ -61,17 +61,22 @@ const SOURCE_FIELDS = ['component_source', 'mistral_source_model', 'qwen3_source
  * - `qwen_image/qwen_image_model_loader.py`, `wan/wan_model_loader.py`, `flux2/flux2_dev_model_loader.py`,
  *   `flux2/flux2_klein_model_loader.py`: the main when it bundles its components, else the source.
  * - `z_image/z_image_model_loader.py`: the source, else the main when it is a self-contained pipeline.
+ * - `minimax_h3_image/minimax_h3_image_model_loader.py`: the main for the encoder when its folder holds one, else the source.
  */
 const MAIN_FIRST_LOADERS = new Set([
   'flux2_dev_model_loader',
   'flux2_klein_model_loader',
+  'minimax_h3_image_model_loader',
   'qwen_image_model_loader',
   'wan_model_loader',
 ]);
 
 /** Whether the loader reads submodels from this main: a Diffusers folder, or a self-contained SDNQ pipeline. */
-const mainBundles = (model: MainModelConfig): boolean =>
-  model.format === 'diffusers' ||
+const mainBundles = (model: MainModelConfig, loaderType: string): boolean =>
+  // A MiniMax-H3-Image folder without encoder weights is a Diffusers main that bundles no encoder.
+  (loaderType === 'minimax_h3_image_model_loader'
+    ? Boolean((model.submodels as Record<string, unknown> | undefined)?.text_encoder)
+    : model.format === 'diffusers') ||
   (model.format === 'sdnq_quantized' &&
     ['text_encoder', 'tokenizer', 'transformer', 'vae'].every((name) =>
       Boolean((model.submodels as Record<string, unknown> | undefined)?.[name])
@@ -263,7 +268,7 @@ describe('empty component supplier', () => {
             sourceKey === undefined
               ? model.key
               : MAIN_FIRST_LOADERS.has(String(loader.type))
-                ? mainBundles(model)
+                ? mainBundles(model, String(loader.type))
                   ? model.key
                   : sourceKey
                 : sourceKey;
@@ -299,6 +304,7 @@ describe('empty component supplier', () => {
         'flux3',
         'ideogram-4',
         'krea-2',
+        'minimax-h3-image',
         'moss-image',
         'qwen-image',
         'qwen-image-2-1',
