@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Optional
+from typing import BinaryIO, Optional
 
 from PIL.Image import Image as PILImageType
 
@@ -108,13 +108,15 @@ class ImageService(ImageServiceABC):
 
         image_name = self.__invoker.services.names.create_image_name()
 
-        # Compute subfolder based on configured strategy
-        strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
-        strategy = create_subfolder_strategy(strategy_name)
+        # A backend that cannot move files keeps every image flat, so a later strategy change never strands old ones.
         stated_created_at = resolve_created_at(created_at, is_intermediate)
-        image_subfolder = strategy.get_subfolder(
-            image_name, image_category, is_intermediate or False, created_at=stated_created_at
-        )
+        if self.__invoker.services.image_files.supports_moves:
+            strategy = create_subfolder_strategy(self.__invoker.services.configuration.image_subfolder_strategy)
+            image_subfolder = strategy.get_subfolder(
+                image_name, image_category, is_intermediate or False, created_at=stated_created_at
+            )
+        else:
+            image_subfolder = ""
 
         (width, height) = image.size
 
@@ -399,6 +401,18 @@ class ImageService(ImageServiceABC):
             self.__invoker.services.logger.error("Problem getting image file")
             raise e
 
+    def open_stream(self, image_name: str, thumbnail: bool = False) -> BinaryIO:
+        record = self.__invoker.services.image_records.get(image_name)
+        return self.__invoker.services.image_files.open_stream(
+            image_name, thumbnail, image_subfolder=record.image_subfolder
+        )
+
+    def get_content_length(self, image_name: str, thumbnail: bool = False) -> Optional[int]:
+        record = self.__invoker.services.image_records.get(image_name)
+        return self.__invoker.services.image_files.get_content_length(
+            image_name, thumbnail, image_subfolder=record.image_subfolder
+        )
+
     def get_record(self, image_name: str) -> ImageRecord:
         try:
             return self.__invoker.services.image_records.get(image_name)
@@ -515,7 +529,7 @@ class ImageService(ImageServiceABC):
                 if not files.validate_path(original):
                     # Best effort: an unmounted drive that leaves the folders absent. The storage recreates them in
                     # `__init__`, `save()` and `copy()`, so after a restart or a save the same drive answers 410 again.
-                    if not files.image_root.is_dir() or not files.thumbnail_root.is_dir():
+                    if not files.is_storage_available():
                         raise ImageStorageUnavailableException(f"Image storage folder not found: {files.image_root}")
                     raise ImageFileNotFoundException(f"Image file not found: {image_name}")
         if not thumbnail:

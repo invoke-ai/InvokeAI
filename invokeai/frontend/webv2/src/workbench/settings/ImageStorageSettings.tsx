@@ -4,6 +4,7 @@ import { createListCollection, HStack, Spinner, Stack, Text } from '@chakra-ui/r
 import {
   IMAGE_STORAGE_LAYOUTS,
   imageMoveStatusQueryOptions,
+  imageStorageBackendQueryOptions,
   imageStorageLayoutQueryOptions,
   isImageStorageLayout,
   startImageMove,
@@ -96,6 +97,25 @@ export const ImageStorageSettings = () => {
     return (
       <Text color="fg.muted" fontSize="md">
         {t(tKey('adminOnly'))}
+      </Text>
+    );
+  }
+
+  return <ImageStorageBackendGate />;
+};
+
+/** Object storage keeps images flat and cannot move them, so neither the layout nor the move job applies there. */
+const ImageStorageBackendGate = () => {
+  const { t } = useTranslation();
+  const backendQuery = useQuery(imageStorageBackendQueryOptions());
+
+  if (backendQuery.isPending) {
+    return <Spinner size="md" />;
+  }
+  if (backendQuery.data === 's3') {
+    return (
+      <Text color="fg.muted" fontSize="md">
+        {t(tKey('objectStorage'))}
       </Text>
     );
   }

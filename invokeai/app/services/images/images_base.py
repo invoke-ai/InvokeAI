@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Callable, Optional
+from typing import BinaryIO, Callable, Optional
 
 from PIL.Image import Image as PILImageType
 
@@ -98,6 +98,16 @@ class ImageServiceABC(ABC):
     @abstractmethod
     def get_pil_image(self, image_name: str) -> PILImageType:
         """Gets an image as a PIL image."""
+        pass
+
+    @abstractmethod
+    def open_stream(self, image_name: str, thumbnail: bool = False) -> BinaryIO:
+        """Opens a readable binary stream of the image's bytes. The caller is responsible for closing it."""
+        pass
+
+    @abstractmethod
+    def get_content_length(self, image_name: str, thumbnail: bool = False) -> Optional[int]:
+        """Gets the byte length of an image or thumbnail when cheaply available."""
         pass
 
     @abstractmethod

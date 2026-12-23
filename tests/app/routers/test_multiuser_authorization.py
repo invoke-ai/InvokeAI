@@ -1069,6 +1069,8 @@ class TestImageReadAuth:
         media_path.write_bytes(b"media")
         get_served_path = MagicMock(return_value=str(media_path))
         monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
+        open_stream = MagicMock(side_effect=lambda *args: open(media_path, "rb"))
+        monkeypatch.setattr(mock_invoker.services.images, "open_stream", open_stream)
         client.cookies.clear()
         login = client.post(
             "/api/v1/auth/login",
@@ -1084,6 +1086,8 @@ class TestImageReadAuth:
             get_served_path.assert_called_once_with("owned-image", thumbnail=True)
         else:
             get_served_path.assert_called_once_with("owned-image")
+        assert r.content == b"media"
+        open_stream.assert_called_once_with("owned-image", thumbnail)
 
     def test_non_owner_cannot_load_private_image_media(
         self,
@@ -2701,6 +2705,7 @@ class TestBulkDownloadAccessControl:
         """Request a board download, run the queued job, fetch the ZIP as the caller and list its images."""
         import io
         import zipfile
+        from types import SimpleNamespace
 
         from fastapi import BackgroundTasks
 
@@ -2709,12 +2714,12 @@ class TestBulkDownloadAccessControl:
             BackgroundTasks, "add_task", lambda _self, fn, *args, **kwargs: queued.append((fn, args, kwargs))
         )
 
-        def image_path(image_name: str, thumbnail: bool = False) -> str:
+        def image_path(image_name: str, thumbnail: bool = False, image_subfolder: str = "") -> Path:
             path = tmp_path / image_name
             path.write_bytes(image_name.encode())
-            return str(path)
+            return path
 
-        monkeypatch.setattr(mock_invoker.services.images, "get_path", image_path)
+        monkeypatch.setattr(mock_invoker.services, "image_files", SimpleNamespace(get_local_path=image_path))
 
         r = client.post("/api/v1/images/download", json={"board_id": board_id}, headers=_auth(token))
         assert r.status_code == status.HTTP_202_ACCEPTED

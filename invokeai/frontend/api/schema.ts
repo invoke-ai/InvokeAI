@@ -1675,7 +1675,7 @@ export type paths = {
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
          *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-         *     when the image storage folder itself is unavailable.
+         *     when the image storage itself is unavailable (a missing folder or an object storage outage).
          */
         get: operations["get_image_full"];
         put?: never;
@@ -1688,7 +1688,7 @@ export type paths = {
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
          *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-         *     when the image storage folder itself is unavailable.
+         *     when the image storage itself is unavailable (a missing folder or an object storage outage).
          */
         head: operations["get_image_full_head"];
         patch?: never;
@@ -1707,7 +1707,7 @@ export type paths = {
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
          *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
-         *     when the image storage folder itself is unavailable.
+         *     when the image storage itself is unavailable (a missing folder or an object storage outage).
          */
         get: operations["get_image_thumbnail"];
         put?: never;
@@ -25983,7 +25983,7 @@ export type components = {
             max_file_library_bytes?: number;
             /**
              * Image Subfolder Strategy
-             * @description Strategy for organizing images into subfolders. 'flat' stores all images in a single folder. 'date' organizes by YYYY/MM/DD. 'type' organizes by image category. 'hash' uses first 2 characters of UUID for filesystem performance.
+             * @description Strategy for organizing images into subfolders. 'flat' stores all images in a single folder. 'date' organizes by YYYY/MM/DD. 'type' organizes by image category. 'hash' uses first 2 characters of UUID for filesystem performance. Disk backend only: has no effect when storage_backend="s3" (S3 always stores images flat, since object storage cannot be reorganized in place).
              * @default flat
              * @enum {string}
              */
@@ -26016,6 +26016,28 @@ export type components = {
              * @default workflow_thumbnails
              */
             workflow_thumbnails_dir?: string;
+            /**
+             * Storage Backend
+             * @description Backend for storing gallery images and thumbnails. "disk" uses the local filesystem; "s3" uses an S3-compatible object store that supports conditional writes. Everything else stays on local disk. Choose this once at deploy time: there is no migration between backends, and images written to one are not visible to the other.
+             * @default disk
+             * @enum {string}
+             */
+            storage_backend?: "disk" | "s3";
+            /**
+             * S3 Bucket
+             * @description Bucket name for the s3 storage backend. Required when storage_backend="s3".
+             */
+            s3_bucket?: string | null;
+            /**
+             * S3 Endpoint Url
+             * @description Endpoint URL for the s3 storage backend, for example https://s3.example-region.example.com. Leave unset for Amazon S3.
+             */
+            s3_endpoint_url?: string | null;
+            /**
+             * S3 Region
+             * @description Region name for the s3 storage backend, used for request signing. Optional; if unset, the standard AWS region resolution applies (AWS_REGION / AWS_DEFAULT_REGION / AWS config).
+             */
+            s3_region?: string | null;
             /**
              * Log Handlers
              * @description Log handler. Valid options are "console", "file=<path>", "syslog=path|address:host:port", "http=<url>".
@@ -67178,7 +67200,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -67233,7 +67255,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -67288,7 +67310,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save), the storage is busy, or remote object storage failed */
             503: {
                 headers: {
                     [name: string]: unknown;

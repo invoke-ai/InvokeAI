@@ -30,7 +30,9 @@ from invokeai.app.services.files.files_disk import DiskFileService
 from invokeai.app.services.fonts.fonts_default import FontService
 from invokeai.app.services.gallery.gallery_default import GalleryService
 from invokeai.app.services.gallery_maintenance.gallery_maintenance_default import GalleryMaintenanceService
+from invokeai.app.services.image_files.image_files_base import ImageFileStorageBase
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
+from invokeai.app.services.image_files.image_files_s3 import S3CompatibleImageFileStorage
 from invokeai.app.services.image_index.image_index_default import ImageIndexService, warm_up_attention
 from invokeai.app.services.image_index.image_index_records_default import ImageIndexRecords
 from invokeai.app.services.image_moves.image_moves_default import ImageMoveService
@@ -136,7 +138,16 @@ class ApiDependencies:
         if output_folder is None:
             raise ValueError("Output folder is not set")
 
-        image_files = DiskImageFileStorage(f"{output_folder}/images")
+        image_files: ImageFileStorageBase
+        if config.storage_backend == "s3":
+            image_files = S3CompatibleImageFileStorage(
+                bucket=config.s3_bucket,
+                endpoint_url=config.s3_endpoint_url,
+                region_name=config.s3_region,
+                pil_compress_level=config.pil_compress_level,
+            )
+        else:
+            image_files = DiskImageFileStorage(f"{output_folder}/images")
         files = DiskFileService(
             output_folder / "files",
             max_file_size=config.max_file_upload_size_bytes,
@@ -166,13 +177,20 @@ class ApiDependencies:
         events = FastAPIEventService(event_handler_id, loop=loop)
         bulk_download = BulkDownloadService()
         image_records = ImageRecordStorage(database)
-        image_moves = ImageMoveService(database, image_files=image_files, config=configuration, logger=logger)
+        # Moves and gallery maintenance need a local filesystem; their routes answer 503 when they are not created.
+        image_moves: "ImageMoveService | None" = (
+            ImageMoveService(database, image_files=image_files, config=configuration, logger=logger)
+            if image_files.supports_moves
+            else None
+        )
         images = ImageService()
         video_records = VideoRecordStorage(database)
         videos = VideoService()
         board_video_records = BoardVideoRecordStorage(database)
         gallery = GalleryService(database)
-        gallery_maintenance = GalleryMaintenanceService()
+        gallery_maintenance: "GalleryMaintenanceService | None" = (
+            GalleryMaintenanceService() if image_files.supports_local_paths else None
+        )
         invocation_cache = MemoryInvocationCache(max_cache_size=config.node_cache_size)
         tensors = ObjectSerializerForwardCache(
             ObjectSerializerDisk[torch.Tensor](

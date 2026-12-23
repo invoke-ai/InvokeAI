@@ -16,6 +16,7 @@ vi.mock('./queryCache', () => ({
 
 import {
   imageMoveStatusQueryOptions,
+  imageStorageBackendQueryOptions,
   imageStorageKeys,
   imageStorageLayoutQueryOptions,
   startImageMove,
@@ -65,6 +66,17 @@ describe('image storage layout', () => {
 
     mocks.apiFetchJson.mockResolvedValueOnce({ config: {} });
     await expect(new QueryClient().fetchQuery(imageStorageLayoutQueryOptions())).resolves.toBe('flat');
+  });
+
+  it('reads the storage backend, treating anything but s3 as a local disk', async () => {
+    mocks.apiFetchJson.mockResolvedValueOnce({ config: { storage_backend: 's3' } });
+    await expect(new QueryClient().fetchQuery(imageStorageBackendQueryOptions())).resolves.toBe('s3');
+
+    mocks.apiFetchJson.mockResolvedValueOnce({ config: { storage_backend: 'disk' } });
+    await expect(new QueryClient().fetchQuery(imageStorageBackendQueryOptions())).resolves.toBe('disk');
+
+    mocks.apiFetchJson.mockResolvedValueOnce({ config: {} });
+    await expect(new QueryClient().fetchQuery(imageStorageBackendQueryOptions())).resolves.toBe('disk');
   });
 
   it('patches only the layout field, caches the answer, and refreshes the move count', async () => {

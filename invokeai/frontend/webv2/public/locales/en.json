@@ -2552,6 +2552,7 @@
     },
     "imageStorage": {
       "adminOnly": "Only an administrator can change where images are stored.",
+      "objectStorage": "This server stores images in object storage, which keeps them flat. The folder layout and image moves apply only to images stored on a local disk.",
       "layoutLabel": "Folder layout for new images",
       "layoutHelp": "Applies to images saved from now on. Existing images stay where they are until you run Start Move.",
       "layoutLoadFailed": "The storage layout could not be loaded.",
@@ -2596,6 +2597,7 @@
     },
     "galleryMaintenance": {
       "heading": "Gallery maintenance",
+      "objectStorage": "Gallery maintenance compares records with files on a local disk, so it is not available while this server stores images in object storage.",
       "removeMissing": "Remove records for missing images",
       "removeMissingDescription": "Remove gallery entries whose original image files are missing. Remaining thumbnails are moved to the archive.",
       "removeMissingTitle": "Remove records for missing images?",

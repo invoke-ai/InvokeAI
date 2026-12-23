@@ -1,0 +1,61 @@
+# Manual S3-compatible object storage integration tests.
+#
+# Runs the real-bucket tests in tests/integration against an S3-compatible object
+# store, using credentials from repository secrets. This is intentionally NOT part
+# of normal PR CI: it is opt-in (workflow_dispatch).
+#
+# Required repository secrets:
+#   CI_TEST_S3_BUCKET             e.g. invokeai-ci
+#   CI_TEST_S3_ENDPOINT_URL       e.g. https://s3.example-region.example.com (leave empty for Amazon S3)
+#   CI_TEST_S3_REGION             e.g. example-region
+#   CI_TEST_S3_ACCESS_KEY_ID      access key id
+#   CI_TEST_S3_SECRET_ACCESS_KEY  secret access key
+#
+# Without the secrets the tests skip cleanly.
+
+name: 's3 integration'
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  s3-integration:
+    name: 's3 integration (real bucket)'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PIP_USE_PEP517: '1'
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: setup uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: '0.11.28'
+          enable-cache: true
+          python-version: '3.12'
+
+      - name: install dependencies
+        env:
+          UV_INDEX: 'https://download.pytorch.org/whl/cpu'
+        run: uv sync --no-progress --locked --extra test --extra s3
+
+      - name: run s3 integration tests
+        env:
+          CI_TEST_S3_BUCKET: ${{ secrets.CI_TEST_S3_BUCKET }}
+          CI_TEST_S3_ENDPOINT_URL: ${{ secrets.CI_TEST_S3_ENDPOINT_URL }}
+          CI_TEST_S3_REGION: ${{ secrets.CI_TEST_S3_REGION }}
+          CI_TEST_S3_ACCESS_KEY_ID: ${{ secrets.CI_TEST_S3_ACCESS_KEY_ID }}
+          CI_TEST_S3_SECRET_ACCESS_KEY: ${{ secrets.CI_TEST_S3_SECRET_ACCESS_KEY }}
+        run: uv run --no-sync pytest -m s3_integration tests/integration/test_image_files_s3_real.py -v

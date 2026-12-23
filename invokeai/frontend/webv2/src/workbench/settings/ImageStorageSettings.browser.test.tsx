@@ -146,6 +146,21 @@ describe('image storage settings', () => {
     expect(mocks.apiFetchJson).not.toHaveBeenCalled();
   });
 
+  it('shows only a notice for object storage, without the layout select or the move job', async () => {
+    installRoutes({
+      [`GET ${CONFIG_ROUTE}`]: () => ({ config: { image_subfolder_strategy: 'hash', storage_backend: 's3' } }),
+      [`GET ${STATUS_ROUTE}`]: () => new ApiError(JSON.stringify({ detail: 'Image moves are unavailable' }), 503),
+    });
+    await render();
+
+    await expect.poll(() => text()).toContain('settings.imageStorage.objectStorage');
+    expect(trigger()).toBeNull();
+    expect(maintenanceGroup()).toBeNull();
+    expect(button('settings.imageStorage.startMove')).toBeUndefined();
+    expect(button('settings.imageStorage.recover')).toBeUndefined();
+    expect(calls('GET', STATUS_ROUTE)).toHaveLength(0);
+  });
+
   it('reads the layout and move status, and patches only the layout when it changes', async () => {
     let layout = 'flat';
     installRoutes({
