@@ -146,7 +146,8 @@ the UI allows one reference fewer where `max_input_images` is the tighter limit.
 `max_input_images` before it loads any image. A protocol may still validate the wire format itself, because an
 administrator can edit the catalog files.
 
-Like `options`, these limits are read from the catalog at runtime and are never stored with an installed model.
+Like `options`, these limits are read from the catalog at runtime and are never stored with an installed model. A
+model record whose `source` names no catalog model therefore cannot carry them.
 
 ### File format
 

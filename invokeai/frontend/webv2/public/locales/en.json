@@ -3765,7 +3765,7 @@
         "pidUnsupported": "{{name}} does not support PiD. Turn PiD off to generate with it.",
         "providerMaxSize": "{{name}} supports at most {{width}}×{{height}}.",
         "providerMaxAspect": "{{name}} supports an aspect ratio of at most {{ratio}}:1.",
-        "providerMinArea": "{{name}} requires an image area of at least {{pixels}} pixels.",
+        "providerMinArea": "{{name}} requires an image area of at least {{pixels, number}} pixels.",
         "referenceImageLimit_one": "{{name}} supports at most {{count}} reference image. Turn off or remove the extra ones.",
         "referenceImageLimit_other": "{{name}} supports at most {{count}} reference images. Turn off or remove the extra ones.",
         "referenceImageNeedsImage": "{{reference}} needs an image.",

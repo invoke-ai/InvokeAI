@@ -753,6 +753,31 @@ def test_the_node_check_counts_inputs_against_the_catalog_limit_not_the_stored_r
         service.check_input_images(stored, 17)
 
 
+def test_a_stored_record_without_the_size_limits_is_refused_by_the_catalog_limits(
+    mock_sqlite_database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A MiniMax record stored before the limits existed follows the catalog through the service's overlay."""
+    stored = ExternalApiModelConfig(
+        key="minimax_stored",
+        name="MiniMax H3-Image",
+        provider_id="minimax",
+        provider_model_id="MiniMax-H3-Image",
+        capabilities=ExternalModelCapabilities(modes=["txt2img", "img2img"], supports_reference_images=True),
+    )
+    store = ModelRecordServiceSQL(mock_sqlite_database, LOGGER)
+    store.add_model(stored)
+    calls = _post(monkeypatch, {"data": [{"b64_json": _png()}]})
+    config = InvokeAIAppConfig(external_minimax_api_key="key")
+    service = ExternalGenerationService(
+        {"minimax": build_provider("minimax", config, LOGGER)}, LOGGER, record_store=store, catalog=CATALOG
+    )
+    request = _request("minimax", "MiniMax-H3-Image", {}, model=stored, width=512, height=512)
+
+    with pytest.raises(ExternalProviderCapabilityError, match="requires an image area of at least 655,360 pixels"):
+        service.generate(request)
+    assert calls == []
+
+
 def test_a_stored_record_without_options_still_gets_the_catalog_options_and_the_total_limit_and_keeps_the_flags(
     mock_sqlite_database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
