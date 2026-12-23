@@ -17,6 +17,7 @@ import {
   resolveConnectorTargetsIndexed,
   resolveLoopLinkagePath,
 } from './connectors';
+import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate } from './inputTemplates';
 import { isConnectorNode, isInvocationNode } from './types';
@@ -85,6 +86,25 @@ export const validateConnectionTypes = (sourceType: FieldType, targetType: Field
 };
 
 /**
+ * Whether an output with known choices (an enum) fits an external option input: every value the output can
+ * take must be one the option accepts. Other enum inputs keep connecting to any enum output. An output whose values are not known in advance is not judged here; the server
+ * checks the value when the node runs.
+ */
+export const areOutputChoicesAccepted = (
+  source: Pick<FieldOutputTemplate, 'options'> | undefined,
+  target: Pick<FieldInputTemplate, 'options'>
+): boolean => {
+  const sourceChoices = source?.options;
+  const targetChoices = target.options;
+
+  if (!sourceChoices?.length || !targetChoices?.length) {
+    return true;
+  }
+
+  return sourceChoices.every((choice) => targetChoices.includes(choice));
+};
+
+/**
  * Edges into the node's dynamic inputs (handles `isDynamicHandle` accepts) that the next templates cannot take: into
  * an input they lack or that is direct-only, or from a source type they refuse. An edge from a connector with nothing
  * upstream has no type, so it stays while its input does.
@@ -94,7 +114,8 @@ export const getDynamicInputEdgeIdsToRemove = (
   nodeId: string,
   isDynamicHandle: (handle: string) => boolean,
   nextTemplates: ReadonlyMap<string, FieldInputTemplate>,
-  templates: InvocationTemplates
+  templates: InvocationTemplates,
+  { checkChoices = false }: { checkChoices?: boolean } = {}
 ): string[] => {
   const candidates = document.edges.filter(
     (edge) => edge.type === 'default' && edge.target === nodeId && isDynamicHandle(edge.targetHandle)
@@ -127,7 +148,11 @@ export const getDynamicInputEdgeIdsToRemove = (
     const sourceField = sourceTemplate?.outputs[resolved.sourceHandle];
 
     // A source whose type is unknown (a missing node pack, a renamed output) is not judged.
-    return !sourceField || validateConnectionTypes(sourceField.type, targetTemplate.type) ? [] : [edge.id];
+    return !sourceField ||
+      (validateConnectionTypes(sourceField.type, targetTemplate.type) &&
+        (!checkChoices || areOutputChoicesAccepted(sourceField, targetTemplate)))
+      ? []
+      : [edge.id];
   });
 };
 
@@ -742,6 +767,14 @@ export const validateConnection = (
 
   if (sourceFieldType && !validateConnectionTypes(sourceFieldType, targetField.type)) {
     return `${sourceFieldType.name} cannot connect to ${targetField.type.name}.`;
+  }
+
+  if (
+    isInvocationNode(sourceNode) &&
+    targetHandle.startsWith(EXTERNAL_OPTION_FIELD_PREFIX) &&
+    !areOutputChoicesAccepted(templates[sourceNode.data.type]?.outputs[sourceHandle], targetField)
+  ) {
+    return `${targetField.title} does not accept every value ${sourceFieldType?.name ?? 'the source'} can output.`;
   }
 
   if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {

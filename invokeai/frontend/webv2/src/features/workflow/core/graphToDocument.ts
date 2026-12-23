@@ -10,7 +10,8 @@ import {
   migrateMiniMaxH3NumFramesValue,
   nodeAcceptsExtraInputs,
 } from './document';
-import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, EXTERNAL_OPTION_FIELD_PREFIX } from './externalImageOptions';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE } from './externalImageOptions';
+import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
 import { isInvocationNode } from './types';

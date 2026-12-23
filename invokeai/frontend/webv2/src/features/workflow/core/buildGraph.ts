@@ -21,11 +21,8 @@ import {
 } from './batch';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
-import {
-  EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
-  EXTERNAL_OPTION_FIELD_PREFIX,
-  getWorkflowNodeProviderOptions,
-} from './externalImageOptions';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, getWorkflowNodeProviderOptions } from './externalImageOptions';
+import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import {
   isDirectInputField,
   isNamedAutoBoard,

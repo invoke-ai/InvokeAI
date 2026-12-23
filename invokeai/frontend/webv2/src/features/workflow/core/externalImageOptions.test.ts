@@ -48,7 +48,11 @@ const field = (name: string, typeName: string, overrides: Partial<FieldInputTemp
   ...overrides,
 });
 
-const primitive = (type: string, typeName: string): InvocationTemplates[string] => ({
+const primitive = (
+  type: string,
+  typeName: string,
+  output: { options?: string[]; originalTypeName?: string } = {}
+): InvocationTemplates[string] => ({
   category: 'primitives',
   classification: 'stable',
   description: '',
@@ -60,7 +64,15 @@ const primitive = (type: string, typeName: string): InvocationTemplates[string] 
       description: '',
       name: 'value',
       title: 'Value',
-      type: { batch: false, cardinality: 'SINGLE', name: typeName },
+      ...(output.options ? { options: output.options } : {}),
+      type: {
+        batch: false,
+        cardinality: 'SINGLE',
+        name: typeName,
+        ...(output.originalTypeName
+          ? { originalType: { batch: false, cardinality: 'SINGLE', name: output.originalTypeName } }
+          : {}),
+      },
     },
   },
   tags: [],
@@ -85,9 +97,17 @@ const templates: InvocationTemplates = {
     useCache: false,
     version: '1.0.0',
   },
+  // An Iterate item: its values are not known in advance.
+  iterate_item: primitive('iterate_item', 'CollectionItemField'),
   float: primitive('float', 'FloatField'),
   image: primitive('image', 'ImageField'),
+  scheduler: primitive('scheduler', 'SchedulerField', {
+    options: ['euler', 'ddim', 'heun'],
+    originalTypeName: 'EnumField',
+  }),
   string: primitive('string', 'StringField'),
+  // An enum output whose three choices are all among QUALITY's.
+  tier: primitive('tier', 'EnumField', { options: ['auto', 'high'] }),
 };
 
 const QUALITY: ExternalModelOption = {
@@ -389,6 +409,60 @@ describe('external image generation option inputs', () => {
       // The server checks an enum value against its choices, so a String may drive it.
       expect(check('string-1', 'external_option::quality')).toBeNull();
       expect(check('image-1', 'external_option::quality')).toMatch(/cannot connect/);
+    });
+
+    it('connects an enum source only when every one of its choices is one of the option, and judges unknown values on the server', () => {
+      const document = ['scheduler', 'tier', 'string', 'iterate_item'].reduce(addSource, withNode([QUALITY, FIDELITY]));
+      const check = (sourceNodeId: string, targetHandle: string) =>
+        validateConnection(
+          { sourceHandle: 'value', sourceNodeId, targetHandle, targetNodeId: 'external-1' },
+          document,
+          templates
+        );
+
+      expect(check('scheduler-1', 'external_option::quality')).toMatch(/does not accept every value/);
+      expect(check('scheduler-1', 'external_option::input_fidelity')).toMatch(/does not accept every value/);
+      expect(check('tier-1', 'external_option::quality')).toBeNull();
+      // A nullable option's provider-default choice does not widen what a source may send.
+      expect(check('tier-1', 'external_option::input_fidelity')).toMatch(/does not accept every value/);
+      expect(check('string-1', 'external_option::quality')).toBeNull();
+      expect(check('iterate_item-1', 'external_option::quality')).toBeNull();
+    });
+
+    it('leaves ordinary enum inputs alone: an enum output still connects to one with fewer choices', () => {
+      const sink: InvocationTemplates[string] = {
+        ...primitive('enum_sink', 'EnumField'),
+        inputs: { value: field('value', 'EnumField', { options: ['euler'] }) },
+      };
+      const sinkTemplates = { ...templates, enum_sink: sink };
+      const document = addSource(
+        { ...createProjectGraph('wf'), nodes: [buildInvocationNode(sink, { x: 0, y: 0 })] },
+        'scheduler'
+      );
+
+      expect(
+        validateConnection(
+          {
+            sourceHandle: 'value',
+            sourceNodeId: 'scheduler-1',
+            targetHandle: 'value',
+            targetNodeId: document.nodes[0]!.id,
+          },
+          document,
+          sinkTemplates
+        )
+      ).toBeNull();
+    });
+
+    it('removes the edge of an enum source when a new model narrows the option below its choices', () => {
+      const document = connectTo(withNode([QUALITY]), 'tier', 'external_option::quality');
+      const widened = getExternalOptionFields([{ ...QUALITY, values: ['auto', 'high', 'low'] }], LABELS);
+      const narrowed = getExternalOptionFields([{ ...QUALITY, values: ['auto', 'low'] }], LABELS);
+
+      expect(getExternalOptionEdgeIdsToRemove(document, 'external-1', widened, templates)).toEqual([]);
+      expect(getExternalOptionEdgeIdsToRemove(document, 'external-1', narrowed, templates)).toEqual([
+        'edge-tier-1-external_option::quality',
+      ]);
     });
 
     it('sends a connected option as an edge and leaves it out of provider_options, a stale direct value included', () => {

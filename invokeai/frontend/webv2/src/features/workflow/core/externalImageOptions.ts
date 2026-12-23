@@ -8,15 +8,13 @@ import type {
   WorkflowInvocationNode,
 } from './types';
 
+import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import { isWorkflowFieldValueValid } from './fields';
 import { removeFormElement } from './formElements';
 import { isInvocationNode } from './types';
 import { getDynamicInputEdgeIdsToRemove } from './validation';
 
 export const EXTERNAL_IMAGE_GENERATION_NODE_TYPE = 'external_image_generation';
-
-/** Prefix of the per-node inputs derived from the selected model's catalog options. */
-export const EXTERNAL_OPTION_FIELD_PREFIX = 'external_option::';
 
 /** The choice of a nullable enum option that sends nothing: the provider decides. */
 export const EXTERNAL_OPTION_PROVIDER_DEFAULT = '__provider_default__';
@@ -240,7 +238,8 @@ export const getExternalOptionEdgeIdsToRemove = (
     nodeId,
     (handle) => handle.startsWith(EXTERNAL_OPTION_FIELD_PREFIX),
     new Map(fields.map((field) => [field.fieldName, field.fieldTemplate])),
-    templates
+    templates,
+    { checkChoices: true }
   );
 
 /**

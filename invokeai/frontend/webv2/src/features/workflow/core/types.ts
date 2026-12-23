@@ -51,6 +51,8 @@ export interface FieldOutputTemplate {
   type: FieldType;
   outputScope?: 'iteration' | 'final';
   uiHidden?: boolean;
+  /** Every value an enum output can take; absent when the values are not known in advance. */
+  options?: unknown[] | null;
 }
 
 export interface InvocationTemplate {
