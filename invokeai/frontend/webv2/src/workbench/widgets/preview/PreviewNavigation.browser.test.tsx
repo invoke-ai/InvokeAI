@@ -2638,6 +2638,9 @@ describe('preview video comparison', () => {
       await expect.poll(() => primary!.currentTime).toBeGreaterThan(0.5);
       await expect.poll(() => Math.abs(primary!.currentTime - follower!.currentTime)).toBeLessThan(0.04);
 
+      // Loop the one-second clips so they cannot end before the Pause click or pass the assertion on their own.
+      primary!.loop = true;
+      follower!.loop = true;
       await act(() => userEvent.click(play));
       await expect.poll(() => !primary!.paused && !follower!.paused).toBe(true);
       await act(() => userEvent.click(comparison().getByRole('button', { name: 'Pause', exact: true })));
