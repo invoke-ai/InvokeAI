@@ -273,6 +273,9 @@ export interface InvocationTemplatesSnapshot {
   templates: InvocationTemplates;
 }
 
+/** Prefix of the per-node inputs of `external_image_generation` derived from the selected model's catalog options. */
+export const EXTERNAL_OPTION_FIELD_PREFIX = 'external_option::';
+
 export const isInvocationNode = (node: WorkflowNode): node is WorkflowInvocationNode => node.type === 'invocation';
 
 export const isNotesNode = (node: WorkflowNode): node is WorkflowNotesNode => node.type === 'notes';

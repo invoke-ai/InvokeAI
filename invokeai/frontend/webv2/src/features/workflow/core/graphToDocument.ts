@@ -11,10 +11,9 @@ import {
   nodeAcceptsExtraInputs,
 } from './document';
 import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE } from './externalImageOptions';
-import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
-import { isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isInvocationNode } from './types';
 
 /** Use a structural preview shape so core does not import UI contracts. */
 export interface PreviewGraphLike {

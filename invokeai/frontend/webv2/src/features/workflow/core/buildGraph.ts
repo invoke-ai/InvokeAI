@@ -22,7 +22,6 @@ import {
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
 import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, getWorkflowNodeProviderOptions } from './externalImageOptions';
-import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import {
   isDirectInputField,
   isNamedAutoBoard,
@@ -45,7 +44,7 @@ import {
   type WorkflowReadinessIssueKind,
   type WorkflowReadinessReason,
 } from './readinessIssues';
-import { isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isInvocationNode } from './types';
 
 /** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
 

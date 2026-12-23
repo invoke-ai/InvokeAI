@@ -8,10 +8,9 @@ import type {
   WorkflowInvocationNode,
 } from './types';
 
-import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import { isWorkflowFieldValueValid } from './fields';
 import { removeFormElement } from './formElements';
-import { isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isInvocationNode } from './types';
 import { getDynamicInputEdgeIdsToRemove } from './validation';
 
 export const EXTERNAL_IMAGE_GENERATION_NODE_TYPE = 'external_image_generation';

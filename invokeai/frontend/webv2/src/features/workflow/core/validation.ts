@@ -17,10 +17,9 @@ import {
   resolveConnectorTargetsIndexed,
   resolveLoopLinkagePath,
 } from './connectors';
-import { EXTERNAL_OPTION_FIELD_PREFIX } from './externalOptionHandle';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate } from './inputTemplates';
-import { isConnectorNode, isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isConnectorNode, isInvocationNode } from './types';
 
 export const LOOP_LINKAGE_FIELD = 'loop_linkage';
 
