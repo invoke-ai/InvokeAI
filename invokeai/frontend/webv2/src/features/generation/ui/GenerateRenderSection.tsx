@@ -12,6 +12,8 @@ import {
   getDefaultGenerateSettings,
   getGenerationUiPolicy,
   getGuidanceBoundReason,
+  getGuidanceInputMax,
+  getGuidanceSliderMax,
   getSchedulerOptions,
 } from '@features/generation/core/baseGenerationPolicies';
 import { getEffectivePrompts } from '@features/generation/core/promptTemplates';
@@ -67,7 +69,7 @@ import { GenerateFieldContextMenu } from './shared/GenerateFieldContextMenu';
 import { GenerateIssueNotes } from './shared/GenerateIssues';
 import { GenerateToggleSwitch } from './shared/GenerateToggleSwitch';
 import { type DefaultSource, getDefaultSource, getFieldResetLabel } from './shared/modelDefaultSettings';
-import { SeedField as SharedSeedField } from './shared/SeedField';
+import { SeedField as SharedSeedField, useIdenticalIterationsStatus } from './shared/SeedField';
 import { useDynamicPrompts } from './useDynamicPrompts';
 
 const STEPS_SLIDER_MAX = 100;
@@ -78,10 +80,6 @@ const TIMESTEP_SHIFT_MARKS = [{ label: String(DEFAULT_TIMESTEP_SHIFT), value: DE
 /** The exponent's `le=1000` bound is far beyond any documented recipe (0.5–2), so the track stops at 10. */
 const DYPE_EXPONENT_SLIDER_MAX = 10;
 const formatPercent = (value: number): string => `${value}%`;
-
-/** Slider tracks are practical ranges, not input bounds: FLUX Fill's default of 30 exceeds its track. */
-const GUIDANCE_SLIDER_MAX = 10;
-const GUIDANCE_INPUT_MAX = 100;
 
 interface GenerateRenderSectionProps {
   draft: GenerateDraft;
@@ -644,8 +642,8 @@ export const GenerateRenderSection = ({
   const guidanceLabel = isIdeogram4 ? t('widgets.generate.ideogram4GuidanceScale') : uiPolicy.guidanceLabel;
 
   // Cap both input and track at the architecture ceiling without crossing the floor.
-  const guidanceInputMax = uiPolicy.guidanceMax ?? GUIDANCE_INPUT_MAX;
-  const guidanceSliderMax = Math.max(uiPolicy.guidanceMin, Math.min(GUIDANCE_SLIDER_MAX, guidanceInputMax));
+  const guidanceInputMax = getGuidanceInputMax(uiPolicy.guidanceMax);
+  const guidanceSliderMax = getGuidanceSliderMax(uiPolicy.guidanceMin, uiPolicy.guidanceMax);
   // Validate recalled/persisted values inline because they bypass model-selection clamps.
   const guidanceError = selectedModel ? getGuidanceBoundReason(selectedModel, settings.cfgScale) : null;
 
@@ -657,6 +655,7 @@ export const GenerateRenderSection = ({
     onCommit({ [key]: value });
   };
 
+  const seedStatus = useIdenticalIterationsStatus(settings.batchCount, uiPolicy.seedVisible ? settings.seedMode : null);
   const seedSummary = uiPolicy.seedVisible
     ? settings.seedMode === 'random'
       ? t('common.seedMode.random')
@@ -668,14 +667,15 @@ export const GenerateRenderSection = ({
           })
     : null;
 
-  // The model-governed values this section shows, as the header's reset-all restores them.
-  const modelDefaultsPatch: Partial<GenerateSettings> | null = modelDefaults
-    ? {
-        cfgScale: modelDefaults.cfgScale,
-        steps: modelDefaults.steps,
-        ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
-      }
-    : null;
+  // The model-governed values this section shows, as the header's reset-all restores them; null when it shows none.
+  const modelDefaultsPatch: Partial<GenerateSettings> | null =
+    modelDefaults && !uiPolicy.samplingFixed
+      ? {
+          cfgScale: modelDefaults.cfgScale,
+          steps: modelDefaults.steps,
+          ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
+        }
+      : null;
   const isAtModelDefaults =
     modelDefaultsPatch !== null &&
     Object.entries(modelDefaultsPatch).every(([key, value]) => settings[key as keyof typeof settings] === value);
@@ -698,7 +698,7 @@ export const GenerateRenderSection = ({
 
   const renderFields = (strengthField: ReactNode) => (
     <>
-      {!isIdeogram4 ? (
+      {!isIdeogram4 && !uiPolicy.samplingFixed ? (
         <>
           <GenerateFieldContextMenu
             fieldLabel={t('widgets.generate.steps')}
@@ -804,7 +804,12 @@ export const GenerateRenderSection = ({
       defaultOpen={false}
       isChanged={modelDefaultsPatch !== null && !isAtModelDefaults}
       sectionId="render"
-      summary={[sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]}
+      status={seedStatus}
+      summary={
+        uiPolicy.samplingFixed
+          ? [canvas?.summary, seedSummary]
+          : [sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]
+      }
       onReset={modelDefaultsPatch ? () => onCommit(modelDefaultsPatch) : undefined}
       // The seed, strength and family fields keep their values: only these have model defaults to return to.
       resetLabel={sectionResetLabel}

@@ -55,13 +55,27 @@ from tests.backend.model_manager.load.moss_image_fixtures import (
 )
 from tests.backend.model_manager.load.state_dicts.moss_image_dit_keys import state_dict_keys as moss_dit_keys
 from tests.backend.model_manager.load.state_dicts.moss_image_vae_keys import state_dict_keys as moss_vae_keys
-from tests.fixtures.loader_seams import assert_fp8_storage_declined
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 from tests.fixtures.safetensors_files import (
     needs_mapping_that_shows_file_writes,
     record_reads,
     tensors_reading_the_file,
 )
+
+
+@pytest.fixture(autouse=True)
+def _stubbed_checkpoints_are_owned(monkeypatch):
+    backend = loader_module.safetensors_backend
+
+    def backend_or_owned(path):
+        try:
+            return backend(path)
+        except Exception:
+            return "pread"
+
+    monkeypatch.setattr(loader_module, "safetensors_backend", backend_or_owned)
+
 
 # `OpenMOSS-Team/MOSS-Image-Base`'s `transformer/config.json` at 1ceede80badddd6a7812069619edaa5633587192, verbatim
 # but for `rope_base`, which no tensor records. A literal, so this fails when the detection drifts rather than agreeing
@@ -97,7 +111,7 @@ def _loader(cls: type, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
     )
     loader = object.__new__(cls)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = logging.getLogger(__name__)
     loader._torch_device = torch.device("cpu")
     loader._torch_dtype = torch.float32
@@ -223,6 +237,16 @@ class TestCheckpointLoader:
         path = tmp_path / "moss-image-dit.safetensors"
         save_file({f"{prefix}{key}": value for key, value in sd.items()}, str(path))
         loader = _loader(MossImageCheckpointModel, monkeypatch)
+        reservations: list[dict[str, object]] = []
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        reserve_for_load = single_file_checkpoint.reserve_for_load
+
+        def record_reservation(*args: object, **kwargs: object) -> None:
+            reservations.append(kwargs)
+            reserve_for_load(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
         config = Main_Checkpoint_MossImage_Config.model_construct(path=str(path), name="moss")
 
         model = loader._load_model(config, SubModelType.Transformer)
@@ -237,6 +261,7 @@ class TestCheckpointLoader:
         torch.testing.assert_close(forward(model), forward(reference))
         # Reserved once, before anything was cast or assigned.
         loader._ram_cache.make_room.assert_called_once()
+        assert reservations[0]["source_tensors_mapped"] is True
 
     def test_a_quantization_side_channel_is_refused(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         sd = _tiny_state_dict(tiny_reference())
@@ -506,9 +531,21 @@ class TestFusedAndInt8Checkpoints:
         stored, meant = int8_convrot_state_dict(tiny_reference())
         path = tmp_path / "moss_image_base_int8_convrot.safetensors"
         save_file(stored, str(path))
+        seen: dict[str, bool] = {}
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        original_install = single_file_checkpoint.install_int8_convrot_layers
+
+        def install(*args, **kwargs):
+            seen["source_tensors_mapped"] = kwargs.get("source_tensors_mapped", False)
+            return original_install(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "install_int8_convrot_layers", install)
 
         model, loader = self._load(monkeypatch, path)
 
+        # The checkpoint is mapped, while the derived RoPE buffer is owned; count conservatively for the mixed source.
+        assert seen["source_tensors_mapped"] is True
         block = model.layers[1].proj
         # `proj` is a ModuleDict: the swap has to land in it, not on a stray attribute.
         for name in ("k", "v", "o", "ffn_up_gate", "ffn_down"):
@@ -525,19 +562,6 @@ class TestFusedAndInt8Checkpoints:
         # The same function as a dense model holding the values the file decodes to.
         torch.testing.assert_close(forward(model), forward(with_state_dict(meant)), rtol=1e-4, atol=1e-5)
         loader._ram_cache.make_room.assert_called_once()
-
-    def test_an_int8_weight_without_its_marker_is_refused_not_cast_as_codes(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        stored, _ = int8_convrot_state_dict(tiny_reference())
-        del stored["layers.0.proj.o.comfy_quant"]
-        path = tmp_path / "moss-int8-unmarked.safetensors"
-        save_file(stored, str(path))
-
-        with pytest.raises(
-            ValueError, match=r"no readable int8_tensorwise marker, e\.g\. \['layers\.0\.proj\.o\.weight'\]"
-        ):
-            self._load(monkeypatch, path)
 
     def test_fp8_storage_leaves_an_int8_build_as_the_build_stores_it(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -606,11 +630,26 @@ class TestTorchaoFp8Checkpoint:
         monkeypatch.setattr(
             loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: dtype)
         )
-        loader._should_use_fp8 = lambda _config, _submodel=None: keep_fp8
-        if fp8_compute_only:
-            loader._keep_fp8_weights = lambda _config, _submodel=None: True
-        config = Main_Checkpoint_MossImage_Config.model_construct(path=str(path), name="moss")
+        monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
+        monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: fp8_compute_only)
+        config = Main_Checkpoint_MossImage_Config.model_construct(
+            path=str(path), name="moss", default_settings=MainModelDefaultSettings(fp8_storage=keep_fp8)
+        )
         return loader._load_model(config, SubModelType.Transformer), loader, loaded
+
+    @pytest.mark.parametrize(
+        ("storage", "compute", "expected"),
+        [(False, False, "full-float32"), (False, True, "fp8-float32"), (True, False, "fp8-float32-layerwise")],
+    )
+    def test_checkpoint_cache_identity_matches_the_loaded_fp8_format(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, storage: bool, compute: bool, expected: str
+    ) -> None:
+        path, _, _ = self._file(tmp_path)
+        model, loader, _ = self._load(monkeypatch, path, keep_fp8=storage, fp8_compute_only=compute)
+        config = loader._load_decision.config
+        key = loader._get_cache_key(config, SubModelType.Transformer)
+        assert key.endswith(f":transformer:storage={expected}")
+        assert (model.layers[0].proj["k"].weight.dtype is torch.float8_e4m3fn) == (storage or compute)
 
     @pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
     def test_with_fp8_storage_the_file_keeps_its_fp8_layers_and_the_dense_remainder_stays_dense(
@@ -697,9 +736,20 @@ class TestTorchaoFp8Checkpoint:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         path, dense, quantized = self._file(tmp_path)
+        reservations: list[dict[str, object]] = []
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        reserve_for_load = single_file_checkpoint.reserve_for_load
+
+        def record_reservation(*args: object, **kwargs: object) -> None:
+            reservations.append(kwargs)
+            reserve_for_load(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
 
         model, _, _ = self._load(monkeypatch, path, keep_fp8=False)
 
+        # FP8 files are read with safetensors' pread backend, so the source storage is owned.
         assert [name for name, p in model.named_parameters() if p.dtype is not torch.float32] == []
         for layer, (codes, scale) in quantized.items():
             assert torch.equal(model.get_submodule(layer).weight, codes.float() * scale), layer

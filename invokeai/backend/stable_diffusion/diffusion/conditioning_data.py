@@ -258,7 +258,8 @@ class MiniMaxH3ConditioningInfo:
     """Per-row modality tags. Shape: (num_text_tokens,), dtype long."""
 
     keyframe_anchors: tuple[str, ...] = ()
-    """Which keyframes ("first"/"last", packed order) were part of the vision context. The
+    """Which keyframes ("first"/"last", packed order) the prompt was encoded for (in the vision
+    context, except alongside Ref2VA references, which are all the vision context then shows). The
     denoise node cross-checks this against its frame-conditioning input: keyframes must reach
     the text conditioning and the VAE condition rows together, or not at all."""
 
@@ -276,6 +277,32 @@ class MiniMaxH3ConditioningInfo:
 
     reference_num_frames: int | None = None
     """The generated frame count the references were truncated for (None without references)."""
+
+    def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
+        self.prompt_embeds = self.prompt_embeds.to(device=device, dtype=dtype)
+        # Tags are structural (long); only the device moves.
+        self.text_token_tags = self.text_token_tags.to(device=device)
+        return self
+
+
+@dataclass
+class MiniMaxH3ImageConditioningInfo:
+    """MiniMax-H3-Image text conditioning from the Qwen3-VL-32B conditioner.
+
+    ``prompt_embeds`` is the *unnormalized* hidden state after the conditioner's 50th decoder layer; reference
+    images the conditioner saw contribute vision-block rows tagged as image. ``text_token_tags`` is the per-row
+    modality tag of every embedding row, from which the denoise node builds the packed sequence layout.
+    """
+
+    prompt_embeds: torch.Tensor
+    """Qwen3-VL layer-50 hidden states. Shape: (1, num_rows, 5120)."""
+
+    text_token_tags: torch.Tensor
+    """Per-row modality tags. Shape: (num_rows,), dtype long."""
+
+    reference_image_names: tuple[str, ...] = ()
+    """Names of the reference images the text encoder presented to the vision tower, in order. The denoise node
+    VAE-encodes exactly these, so the vision rows and the VAE condition rows always describe the same images."""
 
     def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
         self.prompt_embeds = self.prompt_embeds.to(device=device, dtype=dtype)
@@ -364,6 +391,7 @@ class ConditioningFieldData:
         | List[AnimaConditioningInfo]
         | List[WanConditioningInfo]
         | List[MiniMaxH3ConditioningInfo]
+        | List[MiniMaxH3ImageConditioningInfo]
         | List[LTX2ConditioningInfo]
         | List[MossImageConditioningInfo]
     )

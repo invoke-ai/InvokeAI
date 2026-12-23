@@ -22,6 +22,7 @@ const sd2Model: MainModelConfig = { base: 'sd-2', key: 'sd2-model', name: 'SD 2'
 const sdxlModel: MainModelConfig = { base: 'sdxl', key: 'sdxl-model', name: 'SDXL', type: 'main' };
 const sd3Model: MainModelConfig = { base: 'sd-3', format: 'diffusers', key: 'sd3-model', name: 'SD3', type: 'main' };
 const fluxModel: MainModelConfig = { base: 'flux', key: 'flux-model', name: 'FLUX dev', type: 'main' };
+const fluxFillModel: MainModelConfig = { ...fluxModel, key: 'flux-fill-model', name: 'FLUX Fill', variant: 'dev_fill' };
 const flux2Model: MainModelConfig = {
   base: 'flux2',
   format: 'diffusers',
@@ -80,6 +81,14 @@ const mossImageModel: MainModelConfig = {
   name: 'MOSS-Image',
   type: 'main',
 };
+const miniMaxH3ImageModel: MainModelConfig = {
+  base: 'minimax-h3-image',
+  format: 'diffusers',
+  key: 'minimax-h3-image-model',
+  name: 'MiniMax-H3-Image',
+  submodels: { text_encoder: {} },
+  type: 'main',
+};
 const ideogram4Model: MainModelConfig = {
   base: 'ideogram-4',
   format: 'diffusers',
@@ -118,6 +127,8 @@ interface BaseCase {
   txt2imgMode: string;
   img2imgMode: string;
   optimizedDenoising: boolean;
+  /** The bbox the case compiles at, where the default one is below the model's minimum generation area. */
+  bbox?: Rect;
 }
 
 const expectedDenoisingStart = (strength: number, optimizedDenoising: boolean): number =>
@@ -241,6 +252,16 @@ const BASE_CASES: BaseCase[] = [
     img2imgMode: 'moss_image_img2img',
     optimizedDenoising: true,
   },
+  {
+    model: miniMaxH3ImageModel,
+    encodeType: 'minimax_h3_image_i2l',
+    outputType: 'minimax_h3_image_l2i',
+    denoiseType: 'minimax_h3_image_denoise',
+    txt2imgMode: 'minimax_h3_image_txt2img',
+    img2imgMode: 'minimax_h3_image_img2img',
+    optimizedDenoising: false,
+    bbox: { height: 2048, width: 2048, x: 0, y: 0 },
+  },
 ];
 
 seedArchitectureCapabilities();
@@ -249,8 +270,8 @@ describe('compileCanvasGraph', () => {
   describe('txt2img per base', () => {
     it.each(BASE_CASES)(
       'builds a $model.base txt2img graph sized to the bbox',
-      ({ model, outputType, txt2imgMode }) => {
-        const { backendGraph, graph, mode } = compile(model, 'txt2img');
+      ({ bbox: caseBbox = bbox, model, outputType, txt2imgMode }) => {
+        const { backendGraph, graph, mode } = compile(model, 'txt2img', { bbox: caseBbox });
 
         expect(getNodeByType(backendGraph, 'i2l')).toBeUndefined();
         expect(getNodeByType(backendGraph, `${model.base}_i2l`)).toBeUndefined();
@@ -262,8 +283,8 @@ describe('compileCanvasGraph', () => {
         expect(backendGraph.nodes.positive_prompt).toBeDefined();
         expect(backendGraph.nodes.seed).toBeDefined();
 
-        expect(getNodeByType(backendGraph, 'core_metadata')?.width).toBe(bbox.width);
-        expect(getNodeByType(backendGraph, 'core_metadata')?.height).toBe(bbox.height);
+        expect(getNodeByType(backendGraph, 'core_metadata')?.width).toBe(caseBbox.width);
+        expect(getNodeByType(backendGraph, 'core_metadata')?.height).toBe(caseBbox.height);
         expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe(txt2imgMode);
 
         expect(mode).toBe('txt2img');
@@ -282,8 +303,8 @@ describe('compileCanvasGraph', () => {
   describe('img2img per base', () => {
     it.each(BASE_CASES)(
       'grafts a $model.base image-to-latents encode node',
-      ({ model, encodeType, denoiseType, img2imgMode, optimizedDenoising }) => {
-        const { backendGraph, mode } = compile(model, 'img2img', { strength: 0.6 });
+      ({ bbox: caseBbox = bbox, model, encodeType, denoiseType, img2imgMode, optimizedDenoising }) => {
+        const { backendGraph, mode } = compile(model, 'img2img', { bbox: caseBbox, strength: 0.6 });
 
         const encode = getNodeByType(backendGraph, encodeType);
         expect(encode).toBeDefined();
@@ -317,6 +338,14 @@ describe('compileCanvasGraph', () => {
       expect(encodeVaeSource).toBe('model_loader');
     });
 
+    it.each([0.01, 0.08, 0.1])('leaves MiniMax-H3-Image its last step at strength %s', (strength) => {
+      const { backendGraph } = compile(miniMaxH3ImageModel, 'img2img', { strength });
+      const start = Number(getNodeByType(backendGraph, 'minimax_h3_image_denoise')?.denoising_start);
+
+      // The node runs the steps from round(start * 6) up to 6 and refuses an empty range.
+      expect(Math.round(start * 6)).toBe(5);
+    });
+
     it('reflects strength in denoising_start', () => {
       const { backendGraph } = compile(sd1Model, 'img2img', { strength: 0.25 });
 
@@ -326,6 +355,23 @@ describe('compileCanvasGraph', () => {
     it.each([ernieImageModel, ideogram4Model])('rejects img2img for $base, which has no latent space', (model) => {
       expect(() => compile(model, 'img2img')).toThrow(`Canvas generation is not supported for ${model.name}.`);
     });
+  });
+
+  it.each([
+    ['txt2img', 1, 'heun', false],
+    ['img2img', 1, 'heun', false],
+    ['img2img', 0.99999, 'heun', false],
+    ['img2img', 0.6, 'euler', false],
+    ['inpaint', 1, 'euler', true],
+    ['outpaint', 1, 'euler', true],
+  ] as const)('records the effective FLUX.2 scheduler for %s at strength %s', (mode, strength, scheduler, masked) => {
+    const { backendGraph } = compile(flux2Model, mode, { settings: { scheduler: 'heun' }, strength });
+
+    expect(getEdge(backendGraph, 'denoise_latents', 'denoise_mask')?.source.node_id).toBe(
+      masked ? 'create_gradient_mask' : undefined
+    );
+    expect(getNodeByType(backendGraph, 'core_metadata')?.scheduler).toBe(scheduler);
+    expect(backendGraph.nodes.denoise_latents?.scheduler).toBe(scheduler);
   });
 
   describe('external image generators', () => {
@@ -348,6 +394,51 @@ describe('compileCanvasGraph', () => {
       },
       provider_model_id: 'gpt-image-1',
     };
+
+    it('passes the Canvas composite and up to 15 additional references to a MiniMax edit', () => {
+      const minimax: GenerateModelConfig = {
+        ...editModel,
+        capabilities: {
+          max_image_size: { height: 4096, width: 4096 },
+          max_reference_images: 16,
+          modes: ['txt2img', 'img2img'],
+          supports_reference_images: true,
+        },
+        key: 'minimax-h3-image',
+        name: 'MiniMax H3-Image',
+        provider_id: 'minimax',
+        provider_model_id: 'MiniMax-H3-Image',
+      };
+      const references = Array.from({ length: 16 }, (_, index) => ({
+        config: {
+          image: { original: { image: { height: 512, image_name: `ref-${index}.png`, width: 512 } } },
+          type: 'external_reference_image' as const,
+        },
+        id: `reference-${index}`,
+        isEnabled: true,
+      }));
+      const { backendGraph } = compile(minimax, 'img2img', {
+        settings: { referenceImages: references.slice(0, 15) },
+      });
+
+      expect(backendGraph.nodes.canvas_processing_output).toMatchObject({
+        height: bbox.height,
+        init_image: { image_name: 'canvas-composite.png' },
+        mode: 'img2img',
+        reference_images: references.slice(0, 15).map(({ config }) => ({
+          image_name: config.image.original.image.image_name,
+        })),
+        type: 'minimax_image_generation',
+        width: bbox.width,
+      });
+      expect(backendGraph.nodes.canvas_processing_output).not.toHaveProperty('mask_image');
+      expect(() => compile(minimax, 'img2img', { settings: { referenceImages: references } })).toThrow(
+        'supports at most 15 reference images'
+      );
+      const textGraph = compile(minimax, 'txt2img', { settings: { referenceImages: references } }).backendGraph;
+      expect(textGraph.nodes.canvas_processing_output?.reference_images).toHaveLength(16);
+      expect(textGraph.nodes.canvas_processing_output).not.toHaveProperty('init_image');
+    });
 
     it('writes hosted canvas graphs for backend invocation contract validation', async () => {
       const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
@@ -529,11 +620,48 @@ describe('compileCanvasGraph', () => {
   });
 });
 
+describe('compileCanvasGraph — MiniMax-H3-Image minimum area', () => {
+  // The default bbox is 768 x 1024, below the model's 2048 x 2048 minimum, so it renders on a 1760 x 2368 canvas.
+  it('denoises a small frame on the larger canvas and resizes the result to the bbox', () => {
+    const { backendGraph } = compile(miniMaxH3ImageModel, 'txt2img');
+
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ height: 2368, width: 1760 });
+    expect(backendGraph.nodes.canvas_output).toMatchObject({
+      height: bbox.height,
+      type: 'img_resize',
+      width: bbox.width,
+    });
+    expect(getEdge(backendGraph, 'canvas_output', 'image')?.source.node_id).toBe('canvas_processing_output');
+    expect(backendGraph.nodes.canvas_processing_output?.type).toBe('minimax_h3_image_l2i');
+  });
+
+  it('brings the source image to the canvas size before it is encoded', () => {
+    const { backendGraph } = compile(miniMaxH3ImageModel, 'img2img');
+    const resize = backendGraph.nodes.canvas_resize_initial_to_processing;
+
+    expect(resize).toMatchObject({ height: 2368, type: 'img_resize', width: 1760 });
+    expect(getEdge(backendGraph, 'canvas_i2l', 'image')?.source.node_id).toBe(resize?.id);
+  });
+
+  // 704 x 1280 grows to 1504 x 2752, whose area is still just below the minimum: growing it a second time would
+  // denoise on 1504 x 2784 against latents encoded at 1504 x 2752.
+  it.each(['inpaint', 'outpaint'] as const)('denoises %s at the size the source is encoded at', (mode) => {
+    const { backendGraph } = compile(miniMaxH3ImageModel, mode, {
+      bbox: { height: 1280, width: 704, x: 0, y: 0 },
+      scaling: { height: null, method: 'none', width: null },
+      strength: 0.6,
+    });
+
+    expect(backendGraph.nodes.canvas_resize_initial_to_processing).toMatchObject({ height: 2752, width: 1504 });
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ height: 2752, width: 1504 });
+  });
+});
+
 describe('compileCanvasGraph — inpaint per base', () => {
   it.each(BASE_CASES)(
     'grafts a $model.base inpaint pipeline (encode, gradient mask, blend composite-back)',
-    ({ model, encodeType, outputType, denoiseType, txt2imgMode, optimizedDenoising }) => {
-      const { backendGraph, mode } = compile(model, 'inpaint', { strength: 0.6 });
+    ({ bbox: caseBbox = bbox, model, encodeType, outputType, denoiseType, txt2imgMode, optimizedDenoising }) => {
+      const { backendGraph, mode } = compile(model, 'inpaint', { bbox: caseBbox, strength: 0.6 });
       expect(mode).toBe('inpaint');
 
       const encode = getNodeByType(backendGraph, encodeType);
@@ -550,7 +678,12 @@ describe('compileCanvasGraph — inpaint per base', () => {
       expect(gradient?.mask).toEqual({ image_name: 'canvas-mask.png' });
       expect(getEdge(backendGraph, 'denoise_latents', 'denoise_mask')?.source.node_id).toBe('create_gradient_mask');
 
-      expect(gradient?.fp32).toBe(encodeType === 'i2l');
+      // fp32 only on the SD gradient mask (mirrors the SD i2l).
+      if (encodeType === 'i2l') {
+        expect(gradient?.fp32).toBe(true);
+      } else {
+        expect(gradient).not.toHaveProperty('fp32');
+      }
 
       expect(backendGraph.nodes.canvas_l2i?.type).toBe(outputType);
       expect(backendGraph.nodes.canvas_l2i?.is_intermediate).toBe(true);
@@ -621,24 +754,27 @@ describe('compileCanvasGraph — inpaint per base', () => {
 });
 
 describe('compileCanvasGraph — outpaint per base', () => {
-  it.each(BASE_CASES)('grafts a $model.base outpaint pipeline (infill + alpha mask)', ({ model, txt2imgMode }) => {
-    const { backendGraph, mode } = compile(model, 'outpaint', { maskImageName: null });
-    expect(mode).toBe('outpaint');
+  it.each(BASE_CASES)(
+    'grafts a $model.base outpaint pipeline (infill + alpha mask)',
+    ({ bbox: caseBbox = bbox, model, txt2imgMode }) => {
+      const { backendGraph, mode } = compile(model, 'outpaint', { bbox: caseBbox, maskImageName: null });
+      expect(mode).toBe('outpaint');
 
-    const infill = backendGraph.nodes.infill;
-    expect(infill?.type).toBe('infill_lama');
-    expect(infill?.image).toEqual({ image_name: 'canvas-composite.png' });
+      const infill = backendGraph.nodes.infill;
+      expect(infill?.type).toBe('infill_lama');
+      expect(infill?.image).toEqual({ image_name: 'canvas-composite.png' });
 
-    expect(backendGraph.nodes.image_alpha_to_mask?.type).toBe('tomask');
-    expect(getEdge(backendGraph, 'create_gradient_mask', 'mask')?.source.node_id).toBe('image_alpha_to_mask');
+      expect(backendGraph.nodes.image_alpha_to_mask?.type).toBe('tomask');
+      expect(getEdge(backendGraph, 'create_gradient_mask', 'mask')?.source.node_id).toBe('image_alpha_to_mask');
 
-    expect(getEdge(backendGraph, 'canvas_i2l', 'image')?.source.node_id).toBe('infill');
+      expect(getEdge(backendGraph, 'canvas_i2l', 'image')?.source.node_id).toBe('infill');
 
-    expect(backendGraph.nodes.canvas_output?.type).toBe('invokeai_img_blend');
-    expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe(
-      txt2imgMode.replace('txt2img', 'outpaint')
-    );
-  });
+      expect(backendGraph.nodes.canvas_output?.type).toBe('invokeai_img_blend');
+      expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe(
+        txt2imgMode.replace('txt2img', 'outpaint')
+      );
+    }
+  );
 
   it('combines the inpaint mask with the raster alpha when a mask image is present', () => {
     const { backendGraph } = compile(sd1Model, 'outpaint', { maskImageName: 'canvas-mask.png' });
@@ -647,6 +783,94 @@ describe('compileCanvasGraph — outpaint per base', () => {
     expect(combine?.mask1).toEqual({ image_name: 'canvas-mask.png' });
     expect(getEdge(backendGraph, 'mask_combine', 'mask2')?.source.node_id).toBe('image_alpha_to_mask');
     expect(getEdge(backendGraph, 'create_gradient_mask', 'mask')?.source.node_id).toBe('mask_combine');
+  });
+});
+
+describe('compileCanvasGraph — FLUX Fill', () => {
+  const noLatentNodes = (graph: BackendGraphContract) =>
+    Object.values(graph.nodes).filter((node) => ['flux_vae_encode', 'create_gradient_mask'].includes(node.type));
+
+  it('inpaints from the composite and mask conditioning, with no latents or denoise mask', () => {
+    const { backendGraph, mode } = compile(fluxFillModel, 'inpaint', { strength: 0.5 });
+    expect(mode).toBe('inpaint');
+
+    expect(noLatentNodes(backendGraph)).toEqual([]);
+    expect(getEdge(backendGraph, 'denoise_latents', 'denoise_mask')).toBeUndefined();
+    expect(getEdge(backendGraph, 'denoise_latents', 'latents')).toBeUndefined();
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ denoising_end: 1, denoising_start: 0 });
+
+    expect(backendGraph.nodes.flux_fill).toMatchObject({
+      image: { image_name: 'canvas-composite.png' },
+      type: 'flux_fill',
+    });
+    // Only a white pixel is kept, so a mask layer's gray denoise limit still regenerates.
+    expect(backendGraph.nodes.flux_fill_mask_tensor).toMatchObject({
+      cutoff: 255,
+      image: { image_name: 'canvas-mask.png' },
+      type: 'image_mask_to_tensor',
+    });
+    expect(getEdge(backendGraph, 'flux_fill', 'mask')?.source.node_id).toBe('flux_fill_mask_tensor');
+    expect(getEdge(backendGraph, 'denoise_latents', 'fill_conditioning')?.source).toEqual({
+      field: 'fill_cond',
+      node_id: 'flux_fill',
+    });
+
+    expect(getEdge(backendGraph, 'flux_fill_keep_tensor', 'mask')?.source.node_id).toBe('flux_fill_mask_tensor');
+    expect(getEdge(backendGraph, 'flux_fill_keep_mask', 'mask')?.source.node_id).toBe('flux_fill_keep_tensor');
+    expect(backendGraph.nodes.expand_mask).toMatchObject({ fade_size_px: 16 });
+    expect(backendGraph.nodes.expand_mask?.mask).toBeUndefined();
+    expect(getEdge(backendGraph, 'expand_mask', 'mask')?.source.node_id).toBe('flux_fill_keep_mask');
+    expect(backendGraph.nodes.canvas_output).toMatchObject({
+      layer_base: { image_name: 'canvas-composite.png' },
+      type: 'invokeai_img_blend',
+    });
+    expect(getEdge(backendGraph, 'canvas_output', 'layer_upper')?.source.node_id).toBe('canvas_l2i');
+    expect(getEdge(backendGraph, 'canvas_output', 'mask')?.source.node_id).toBe('expand_mask');
+    expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe('flux_inpaint');
+  });
+
+  it('outpaints from the alpha mask combined with the explicit mask, without infill', () => {
+    const { backendGraph } = compile(fluxFillModel, 'outpaint', { maskImageName: 'canvas-mask.png' });
+
+    expect(backendGraph.nodes.infill).toBeUndefined();
+    expect(noLatentNodes(backendGraph)).toEqual([]);
+    expect(backendGraph.nodes.mask_combine).toMatchObject({ mask1: { image_name: 'canvas-mask.png' } });
+    expect(getEdge(backendGraph, 'mask_combine', 'mask2')?.source.node_id).toBe('image_alpha_to_mask');
+    expect(getEdge(backendGraph, 'flux_fill_mask_tensor', 'image')?.source.node_id).toBe('mask_combine');
+    expect(backendGraph.nodes.flux_fill_mask_tensor).toMatchObject({ cutoff: 255 });
+    expect(getEdge(backendGraph, 'flux_fill_keep_tensor', 'mask')?.source.node_id).toBe('flux_fill_mask_tensor');
+    expect(getEdge(backendGraph, 'expand_mask', 'mask')?.source.node_id).toBe('flux_fill_keep_mask');
+    expect(backendGraph.nodes.flux_fill?.image).toEqual({ image_name: 'canvas-composite.png' });
+    expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe('flux_outpaint');
+  });
+
+  it('outpaints from the alpha mask alone and applies the mask when only masked regions are kept', () => {
+    const { backendGraph } = compile(fluxFillModel, 'outpaint', { maskImageName: null, outputOnlyMaskedRegions: true });
+
+    expect(getEdge(backendGraph, 'flux_fill_mask_tensor', 'image')?.source.node_id).toBe('image_alpha_to_mask');
+    expect(backendGraph.nodes.canvas_output).toMatchObject({ invert_mask: true, type: 'apply_mask_to_image' });
+  });
+
+  it('feeds the fill inputs at the bbox and restores only the generated image when processing differs', () => {
+    const { backendGraph } = compile(fluxFillModel, 'inpaint', {
+      bbox: { height: 512, width: 512, x: 0, y: 0 },
+      scaling: { height: 768, method: 'manual', width: 1024 },
+    });
+
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ height: 768, width: 1024 });
+    expect(backendGraph.nodes.canvas_resize_initial_to_processing).toBeUndefined();
+    expect(backendGraph.nodes.canvas_resize_generated_to_bbox).toMatchObject({ height: 512, width: 512 });
+    expect(backendGraph.nodes.canvas_resize_output_mask_to_bbox).toBeUndefined();
+    expect(getEdge(backendGraph, 'canvas_output', 'layer_upper')?.source.node_id).toBe(
+      'canvas_resize_generated_to_bbox'
+    );
+    expect(getEdge(backendGraph, 'canvas_output', 'mask')?.source.node_id).toBe('expand_mask');
+  });
+
+  it('rejects the modes without an image to edit', () => {
+    for (const mode of ['txt2img', 'img2img'] as const) {
+      expect(() => compile(fluxFillModel, mode)).toThrow('FLUX Fill only inpaints and outpaints');
+    }
   });
 });
 

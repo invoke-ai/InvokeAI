@@ -114,7 +114,7 @@ def _decode_item(item: dict[str, object]) -> PILImageType | None:
     if isinstance(encoded, str) and encoded:
         try:
             return decode_image_base64(encoded)
-        except (binascii.Error, ValueError, UnidentifiedImageError) as exc:
+        except (binascii.Error, ValueError, OSError) as exc:
             raise ExternalProviderRequestError("WorldRouter returned invalid base64 image data") from exc
     if isinstance(url, str) and url:
         return _download_image(url)

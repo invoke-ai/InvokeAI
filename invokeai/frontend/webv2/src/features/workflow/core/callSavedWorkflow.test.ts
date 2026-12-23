@@ -483,7 +483,11 @@ describe('Call Saved Workflow dynamic fields', () => {
       { ...createProjectGraph('parent'), nodes: [callNode] },
       { fieldName: 'workflow_id', nodeId: callNode.id, type: 'setFieldValue', value: 'child-1' }
     );
-    const readiness = getProjectGraphReadiness(document, { error: null, status: 'loaded', templates });
+    const readiness = getProjectGraphReadiness(
+      document,
+      { error: null, status: 'loaded', templates },
+      { hasAutoBoard: false }
+    );
 
     expect(readiness.canInvoke).toBe(false);
     expect(readiness.reasons.map(formatWorkflowReadinessReason)).toContain(
@@ -496,7 +500,8 @@ describe('Call Saved Workflow dynamic fields', () => {
     callNode.id = 'call-1';
     const emptyReadiness = getProjectGraphReadiness(
       { ...createProjectGraph('empty-selection'), nodes: [callNode] },
-      { error: null, status: 'loaded', templates }
+      { error: null, status: 'loaded', templates },
+      { hasAutoBoard: false }
     );
     const selected = projectGraphReducer(
       { ...createProjectGraph('incompatible-selection'), nodes: [callNode] },
@@ -513,9 +518,11 @@ describe('Call Saved Workflow dynamic fields', () => {
       '"Call Saved Workflow" requires a saved workflow.',
     ]);
     expect(
-      getProjectGraphReadiness(incompatible, { error: null, status: 'loaded', templates }).reasons.map(
-        formatWorkflowReadinessReason
-      )
+      getProjectGraphReadiness(
+        incompatible,
+        { error: null, status: 'loaded', templates },
+        { hasAutoBoard: false }
+      ).reasons.map(formatWorkflowReadinessReason)
     ).toEqual(['The saved workflow "Call Saved Workflow" calls is unavailable or incompatible.']);
   });
 
@@ -602,7 +609,11 @@ describe('Call Saved Workflow dynamic fields', () => {
       fields,
       []
     );
-    const readiness = getProjectGraphReadiness(document, { error: null, status: 'loaded', templates });
+    const readiness = getProjectGraphReadiness(
+      document,
+      { error: null, status: 'loaded', templates },
+      { hasAutoBoard: false }
+    );
 
     expect(readiness.canInvoke).toBe(false);
     expect(readiness.reasons.map(formatWorkflowReadinessReason)).toContain(

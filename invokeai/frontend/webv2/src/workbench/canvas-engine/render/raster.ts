@@ -150,3 +150,22 @@ export const createDomRasterBackend = (): RasterBackend => {
     },
   };
 };
+
+interface PatternContext {
+  createPattern(image: CanvasImageSource, repetition: string | null): CanvasPattern | null;
+}
+const patterns = new WeakMap<PatternContext, WeakMap<object, CanvasPattern | null>>();
+
+/** A `repeat` pattern of `tile`, created once per context; `tile` must never be redrawn once patterned. */
+export const cachedPattern = (ctx: PatternContext, tile: RasterSurface): CanvasPattern | null => {
+  let byTile = patterns.get(ctx);
+  if (!byTile) {
+    byTile = new WeakMap();
+    patterns.set(ctx, byTile);
+  }
+  const key = tile.canvas as object;
+  if (!byTile.has(key)) {
+    byTile.set(key, ctx.createPattern(tile.canvas as CanvasImageSource, 'repeat'));
+  }
+  return byTile.get(key) ?? null;
+};

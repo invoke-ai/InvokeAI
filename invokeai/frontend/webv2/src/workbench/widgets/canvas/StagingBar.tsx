@@ -5,7 +5,7 @@ import type { CanvasStagingSlot } from '@workbench/canvasStagingView';
 import { Box, HStack, Menu, Portal, ScrollArea, Skeleton, Spinner, Stack, Text } from '@chakra-ui/react';
 import { galleryImageUrls } from '@features/gallery/utility';
 import { getDeterminateProgressPercent } from '@features/queue/contracts';
-import { useQueueItemProgress, useQueueItemProgressImage } from '@features/queue/react';
+import { useQueueItemProgressImage, useQueueItemSlotProgress } from '@features/queue/react';
 import { Button, Group, IconButton, MenuContent, Tooltip, useTooltipTriggerIds } from '@platform/ui';
 import { ProgressBadge } from '@platform/ui/ProgressBadge';
 import { StreamingImageFrame } from '@platform/ui/streaming-image/StreamingImageFrame';
@@ -84,6 +84,7 @@ interface StagingBarProps {
   antialiasProgressImages: boolean;
   areThumbnailsVisible: boolean;
   autoSwitchMode: AutoSwitchMode;
+  autoSwitchPaused: boolean;
   canAccept: boolean;
   hasMultipleSlots: boolean;
   isGenerating: boolean;
@@ -113,6 +114,7 @@ export const StagingBar = ({
   antialiasProgressImages,
   areThumbnailsVisible,
   autoSwitchMode,
+  autoSwitchPaused,
   canAccept,
   hasMultipleSlots,
   isGenerating,
@@ -428,6 +430,7 @@ export const StagingBar = ({
 
             <AutoSwitchMenu
               density="full"
+              pausedUntil={autoSwitchPaused ? 'canvas' : null}
               positioning={MENU_POSITIONING}
               triggerCss={NARROW_ICON_BUTTON_CSS}
               value={autoSwitchMode}
@@ -638,8 +641,7 @@ const StagingPlaceholderThumbnail = ({
   slot: Extract<CanvasStagingSlot, { kind: 'placeholder' }>;
 }) => {
   const progressImage = useQueueItemProgressImage(slot.queueItemId, slot.itemIndex);
-  const progress = useQueueItemProgress(slot.queueItemId);
-  const isActive = progress?.activeItemIndex === slot.itemIndex;
+  const progress = useQueueItemSlotProgress(slot.queueItemId, slot.itemIndex);
   const percentage = getDeterminateProgressPercent(progress?.percentage);
 
   return (
@@ -653,7 +655,7 @@ const StagingPlaceholderThumbnail = ({
       >
         <Skeleton h="full" w="full" />
       </StreamingImageFrame>
-      {isActive ? <StagingPlaceholderProgress percentage={percentage} /> : null}
+      {progress ? <StagingPlaceholderProgress percentage={percentage} /> : null}
     </>
   );
 };

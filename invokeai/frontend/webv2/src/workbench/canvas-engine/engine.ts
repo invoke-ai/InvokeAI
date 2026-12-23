@@ -32,6 +32,7 @@ import type {
   MergeInpaintMasksResult,
   MergeVisibleResult,
   NewRasterLayerResult,
+  PasteImageResult,
   PsdExportResult,
   RasterizeLayerResult,
   StructuralCommitOptions,
@@ -97,7 +98,7 @@ import type { RenderScheduler } from '@workbench/canvas-engine/render/scheduler'
 import type { SpatialAdjustmentExecutor } from '@workbench/canvas-engine/render/spatial/spatialAdjustmentService';
 import type { SamVisualInput } from '@workbench/canvas-engine/samInteraction';
 import type { LayerTransform } from '@workbench/canvas-engine/transform/transformMath';
-import type { Rect, RenderFlags, ToolId, Vec2 } from '@workbench/canvas-engine/types';
+import type { LayerDamage, Rect, RenderFlags, ToolId, Vec2 } from '@workbench/canvas-engine/types';
 import type { CanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
 
 import { createItemId } from '@platform/browser/randomUuid';
@@ -122,6 +123,7 @@ import {
   createCanvasMutationContext,
   type CanvasMutationContext,
 } from '@workbench/canvas-engine/controllers/mutationContext';
+import { pastedRect } from '@workbench/canvas-engine/controllers/newRasterLayerController';
 import { PaintLineEndController } from '@workbench/canvas-engine/controllers/paintLineEndController';
 import { PersistenceController } from '@workbench/canvas-engine/controllers/persistenceController';
 import { PsdExportController } from '@workbench/canvas-engine/controllers/psdExportController';
@@ -138,6 +140,7 @@ import {
   compileDocumentLeaves,
   createDocumentModel,
   type CanvasDocumentModel,
+  lookupDocumentLeaf,
 } from '@workbench/canvas-engine/document-model/documentModel';
 import {
   getDocumentIndex,
@@ -160,13 +163,14 @@ import {
 } from '@workbench/canvas-engine/exportRasterComposite';
 import { createPointerPipeline, type PointerPipeline } from '@workbench/canvas-engine/input/pointerPipeline';
 import { createWheelInput } from '@workbench/canvas-engine/input/wheel';
-import { isEmpty, union } from '@workbench/canvas-engine/math/rect';
+import { containsPoint, intersect, isEmpty, union } from '@workbench/canvas-engine/math/rect';
 import { hasSpatialAdjustments } from '@workbench/canvas-engine/render/adjustments';
 import { createColorSampler } from '@workbench/canvas-engine/render/colorSample';
 import {
   compositeDocument,
   createCheckerboardTile,
   type CompositeOptions,
+  effectiveMatrix,
 } from '@workbench/canvas-engine/render/compositor';
 import { createFontLoader, domFontLoadApi } from '@workbench/canvas-engine/render/fontLoader';
 import { hasLayerDisplayEffect } from '@workbench/canvas-engine/render/layerDisplayEffect';
@@ -205,7 +209,7 @@ import { createViewport, type Viewport } from '@workbench/canvas-engine/viewport
 import type { ImagePatchApply } from './history/imagePatch';
 import type { LayerUnreadable } from './layerExportGuards';
 import type { CanvasProjectMutation } from './mutationContracts';
-import type { StrokeCommittedEvent, Tool, ToolContext } from './tools/tool';
+import type { LayerTransformOverride, StrokeCommittedEvent, Tool, ToolContext } from './tools/tool';
 
 import { createBitmapStore, type BitmapStore } from './document/bitmapStore';
 import { createDocumentMirror, type DocumentMirror } from './document/documentMirror';
@@ -419,6 +423,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
   const fontLoader = createFontLoader(opts.fonts === undefined ? domFontLoadApi() : opts.fonts);
   let syncActiveFontSources: () => void = () => undefined;
+  // Value edits replace `stacks` every slider tick but no text source; only these mark the font sources for a rescan.
+  let fontSourcesDirty = true;
+  const markFontSourcesDirty = (): void => {
+    fontSourcesDirty = true;
+    syncActiveFontSources();
+  };
   const tools = new Map<ToolId, Tool>([
     ['view', createViewTool()],
     ['brush', createBrushTool()],
@@ -495,11 +505,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const groupSurfaces = rasterController.groups;
   const getGroupSurface: NonNullable<CompositeOptions['groupSurface']> = (scope, members, matrices, content) =>
     groupSurfaces.get(scope, members, matrices, content);
-  /** Picking and the picker's loupe see the same adjusted, derived and grouped pixels as the display. */
+  /** Picking and the loupe sample the image underneath the mask overlays. */
   const colorSampleProviders: ColorSampleProviders = {
     adjustedSurface: getAdjustedSurface,
     derivedSurfaces: derivedSurfaceCache,
     groupSurface: getGroupSurface,
+    showOverlayStacks: { control: true, inpaint_mask: false, regional_guidance: false, vector: true },
   };
 
   const strokeListeners = new Set<(event: StrokeCommittedEvent) => void>();
@@ -886,6 +897,22 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       }
     }
   };
+  /**
+   * A shown candidate draws above the raster stack, so a raster-stack edit it covers would change pixels the user cannot
+   * see: refuse and report it. A hidden (eye-toggled) candidate covers nothing. A progress frame covers the stack too
+   * but refuses nothing: it cannot be accepted, discarded or hidden, and the next pass is painted while one runs. Reads
+   * what is on screen, not the latest request, whose decode may still be in flight.
+   */
+  const refusesUnderStagedResult = (covers: (shown: Rect) => boolean): boolean => {
+    const staged = renderController.previews.getStaged();
+    if (staged?.kind !== 'candidate' || renderController.previews.getSam()?.isolated || !covers(staged.placement)) {
+      return false;
+    }
+    reportEditRefusal({ status: 'staged-result' });
+    return true;
+  };
+  const refusesRasterEditUnderStagedResult = (area: Rect): boolean =>
+    refusesUnderStagedResult((shown) => intersect(shown, area) !== null);
   const strokeEdits = createStrokeEdits({
     applyImagePatch,
     commitPaintEdit: () => mutationPort.commitEdit({ kind: 'paint' }),
@@ -904,7 +931,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       backend,
       ctx: mutationContext,
       getDocument: () => mirror.getDocument(),
-      invalidateLayer: (layerId) => scheduler.invalidate({ layers: [layerId] }),
+      // Ants follow the float.
+      invalidateLayer: (layerId) => scheduler.invalidate({ layers: [layerId], overlay: true }),
       layers: layerCache,
       markDirty: (layerId) => bitmapStore.markLayerDirty(layerId),
       notifyPainted: notifyLayerPainted,
@@ -932,10 +960,11 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       getDocument: () => mirror.getDocument(),
       ctx: mutationContext,
       getFillColor: () => stores.brushOptions.get().color,
-      invalidateLayer: (layerId) => scheduler.invalidate({ layers: [layerId] }),
+      invalidateLayer: (layerId) => scheduler.invalidate({ layers: [layerId], overlay: true }),
       isRasterCacheReady: (layer, document) => isLayerCacheReadyForOp(layer, document),
       isGestureActive: () => pipeline.isGestureActive(),
       getTransformSessionLayerId: () => stores.transformSession.get()?.layerId ?? null,
+      refusesUnderStagedResult: refusesRasterEditUnderStagedResult,
       layers: layerCache,
       markDirty: (layerId) => bitmapStore.markLayerDirty(layerId),
       notifyPainted: notifyLayerPainted,
@@ -976,7 +1005,6 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       hasFloatingSelection: () => floatingSelection.has(),
       getFloatingSelection: () => floatingSelection.get(),
       setFloatingTransform: (transform) => floatingSelection.setTransform(transform),
-      invalidate: (payload) => scheduler.invalidate(payload),
       isGestureActive: () => pipeline.isGestureActive(),
       peekCacheRect: (layerId) => layerCache.peek(layerId)?.rect,
       pending: stores.pendingTransformLayerId,
@@ -984,13 +1012,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       rebaseLineEnd: (layerId, from) => paintLineEnds.rebase(layerId, from),
       select: (layerId) => dispatchCanvasMutation({ id: layerId, type: 'setCanvasSelectedLayer' }),
       session: stores.transformSession,
-      setOverride: (layerId, transform) => {
-        if (transform) {
-          transformOverrides.set(layerId, transform);
-        } else {
-          transformOverrides.delete(layerId);
-        }
-      },
+      setOverride: (layerId, transform) => setTransformOverride(layerId, transform),
     },
   });
   const selection = editingController.selection;
@@ -1005,6 +1027,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     renderController.previews.getSam() !== null && reducedMotionQuery?.matches === false;
   const antsAnimator: AntsAnimator = createAntsAnimator({
     cancelFrame: (handle) => globalThis.cancelAnimationFrame(handle),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     now: nowMs,
     onFrame: () => {
       if (samPulseActive()) {
@@ -1016,6 +1039,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       scheduler.invalidate({ overlay: true });
     },
     requestFrame: (callback) => globalThis.requestAnimationFrame(callback),
+    // Idle ants step five times a second; only the SAM pulse needs every frame.
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    smooth: samPulseActive,
   });
 
   // Assumes data dims equal rect dims (the decode bridge validates this).
@@ -1108,14 +1134,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     paintLineEnds,
     sampleProviders: colorSampleProviders,
     resolveColorSample: (hex, phase) => colorSamples.route(hex, phase),
-    setLayerTransformOverride: (layerId, override) => {
-      if (override) {
-        transformOverrides.set(layerId, override);
-      } else {
-        transformOverrides.delete(layerId);
-      }
-      scheduler.invalidate({ layers: [layerId], overlay: true });
-    },
+    setLayerTransformOverride: (layerId, override) => setTransformOverride(layerId, override),
     setOverlayCursor: (cursor) => {
       overlayCursor = cursor;
     },
@@ -1415,6 +1434,45 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     stores.thumbnailStatus.delete(layerId);
   };
 
+  /**
+   * The screen-space footprint a top-level layer's pixels have under its current placement, or null when moving it can
+   * change pixels beyond its old and new footprints (group composites, previews, floats and control views drawn with it).
+   */
+  /** Repaints only the placement the layer leaves and the one it reaches, when both are known. */
+  const setTransformOverride = (layerId: string, override: LayerTransformOverride | null): void => {
+    const leaving = transformOverrideDamage(layerId);
+    if (override) {
+      transformOverrides.set(layerId, override);
+    } else {
+      transformOverrides.delete(layerId);
+    }
+    const arriving = leaving && transformOverrideDamage(layerId);
+    if (!leaving || !arriving) {
+      scheduler.invalidate({ layers: [layerId], overlay: true });
+      return;
+    }
+    scheduler.invalidate({ damage: leaving, layers: [layerId], overlay: true });
+    scheduler.invalidate({ damage: arriving, layers: [layerId] });
+  };
+
+  const transformOverrideDamage = (layerId: string): LayerDamage | null => {
+    const doc = mirror.getDocument();
+    const leaf = doc ? lookupDocumentLeaf(doc, layerId) : null;
+    const rect = layerCache.peek(layerId)?.rect;
+    if (
+      !leaf ||
+      leaf.parentIds.length > 0 ||
+      !rect ||
+      isEmpty(rect) ||
+      floatingSelection.get()?.layerId === layerId ||
+      renderController.previews.hasFilter(layerId) ||
+      controlView.get()?.layerId === layerId
+    ) {
+      return null;
+    }
+    return { layerId, matrix: effectiveMatrix(leaf, transformOverrides), rect: { ...rect } };
+  };
+
   const render = (flags: RenderFlags): void => {
     const screen = renderController.getScreen();
     const overlay = renderController.getOverlay();
@@ -1426,6 +1484,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     const view = viewport.viewMatrix(dpr);
 
     if (!doc) {
+      renderController.releaseMaskScratch();
       clearSurface(screen);
       clearSurface(overlay);
       return;
@@ -1439,6 +1498,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       compositeFrame.draw(screen, doc, view, floatRender, samPreview, flags.damage);
     }
 
+    // Layer-only frames (stroke ticks, rasterization landings) leave the chrome as it was; the loupe samples pixels.
+    if (!flags.all && !flags.view && !flags.overlay && !colorLoupeShown) {
+      return;
+    }
     const cssSize = viewport.getViewportSize();
     const viewportSize = cssSize.width > 0 ? cssSize : { height: overlay.height / dpr, width: overlay.width / dpr };
     renderOverlay(
@@ -1450,6 +1513,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
 
   const renderController = new RenderController({
     applyCursor: (value) => applyCursorToInput(value),
+    backend,
+    rasterMemory: rasterController.memory,
     getInputHandlers: () => ({ ...pipeline, ...wheelInput, onPointerLeave: onCanvasPointerLeave, reset: resetInput }),
     isEngineDisposed: () => disposed,
     onPageHide: () => onPageHide(),
@@ -1509,6 +1574,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     isEditingStagingHiddenStack: () => gestureEditsStagingHiddenStack || sessionEditsStagingHiddenStack,
     layerCache,
     previews: renderController.previews,
+    maskScratch: renderController,
     raster: rasterController,
     // A failed source waits out its retry backoff instead of failing every frame.
     rasterizeLayer: (layer, doc) => {
@@ -1596,6 +1662,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     onBboxChanged: () => scheduler.invalidate({ overlay: true }),
     onDocumentReplaced: () => {
       const cleanup = createCleanupAccumulator();
+      cleanup.run(markFontSourcesDirty);
+      cleanup.run(() => renderController.releaseMaskScratch());
       cleanup.run(() => vectorRuntime.editor.discard());
       cleanup.run(() => groupSurfaces.clear());
       cleanup.run(() => editingController.invalidateDocument());
@@ -1651,6 +1719,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     },
     onLayersChanged: (ids, sourceChangedIds, restructured) => {
       const cleanup = createCleanupAccumulator();
+      if (restructured || sourceChangedIds.length > 0) {
+        cleanup.run(markFontSourcesDirty);
+      }
       // A group deleted with its leaves reports here, not onLayerOrderChanged; value edits remove no group.
       if (restructured) {
         const doc = mirror.getDocument();
@@ -1715,7 +1786,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         }
       }
       cleanup.run(() => controlView.reconcile());
-      cleanup.run(() => scheduler.invalidate({ layers: ids }));
+      // Vector guides, outlines and transform frames read the document.
+      cleanup.run(() => scheduler.invalidate({ layers: ids, overlay: true }));
       cleanup.throwIfFailed();
     },
     /** Panel selection is authoritative; reconcile sessions and chrome without dispatch. */
@@ -1748,21 +1820,22 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   });
   lastSelectedLayerId = mirror.getDocument()?.selectedLayerId ?? null;
 
-  let fontSourceStacks: CanvasDocumentContractV3['stacks'] | null = null;
+  let fontSourcesHadDocument = false;
   let documentFontSources: CanvasTextSource[] = [];
   let draftFontSource: CanvasTextSource | undefined;
   let defaultsFontOptions: TextToolOptions | undefined;
   let defaultsFontSource: CanvasTextSource | undefined;
   syncActiveFontSources = () => {
     const document = mutationPort.getCanvasState()?.document;
-    const stacks = document?.stacks ?? null;
     const draft = document ? stores.textEditSession.get()?.source : undefined;
     const options = document ? stores.textOptions.get() : undefined;
-    if (stacks === fontSourceStacks && draft === draftFontSource && options === defaultsFontOptions) {
+    const rescan = fontSourcesDirty || !!document !== fontSourcesHadDocument;
+    fontSourcesHadDocument = !!document;
+    if (!rescan && draft === draftFontSource && options === defaultsFontOptions) {
       return;
     }
-    if (stacks !== fontSourceStacks) {
-      fontSourceStacks = stacks;
+    if (rescan) {
+      fontSourcesDirty = false;
       documentFontSources = document
         ? getDocumentLeaves(document).flatMap((layer) =>
             (layer.type === 'raster' || layer.type === 'control') && layer.source.type === 'text' ? [layer.source] : []
@@ -1955,6 +2028,13 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     isReplaying: () => history.isReplaying(),
     maybeCommitModalSession: () => commitOpenTextSession(),
     onGestureChange,
+    refusesPress: (input) =>
+      refusesUnderStagedResult((shown) => {
+        const write = activeTool()?.pressRasterWrite?.(toolContext, input);
+        return write === 'press'
+          ? containsPoint(shown, input.documentPoint)
+          : !!write && intersect(shown, write) !== null;
+      }),
     setTool: (id, opts) => setTool(id, opts),
     updateCursor,
     viewport,
@@ -2082,6 +2162,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
 
   const resize = (cssWidth: number, cssHeight: number, dpr: number): void => {
+    // A relayout that resizes the surface can also move it; input re-reads its origin on the next event.
+    pipeline.dropHeldOrigin();
+    wheelInput.endBurst();
     suppressViewportInvalidate = true;
     viewport.setViewportSize(cssWidth, cssHeight, dpr);
     suppressViewportInvalidate = false;
@@ -2147,8 +2230,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     return failure === 'unreadable' ? layerUnreadable(doc, layer.id) : 'not-ready';
   };
 
+  // Replacements mostly become paint or mask sources, which strokes and persistence read back; the document cannot
+  // tell yet, because the mutation that installs them has not run.
   const prepareGeneratedPaintCache = (layerId: string, rect: Rect, pixels: RasterSurface) =>
-    layerCache.prepareReplacement(layerId, rect, pixels);
+    layerCache.prepareReplacement(layerId, rect, pixels, { readsBack: true });
 
   const installGeneratedPaintCache = (
     prepared: ReturnType<LayerCacheStore['prepareReplacement']>,
@@ -2521,12 +2606,36 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     return lifted ? backend.encodeSurface(lifted.pixels.surface) : Promise.resolve(null);
   };
 
-  const pasteImage = (pixels: ImageData, center?: Vec2): NewRasterLayerResult => {
+  const pasteImage = async (pixels: ImageData): Promise<PasteImageResult> => {
+    const refusesPaste = (): boolean => {
+      const doc = mirror.getDocument();
+      return doc !== null && refusesRasterEditUnderStagedResult(pastedRect(doc, pixels));
+    };
+    // Decided before the float lands, so a refused paste changes nothing.
+    if (refusesPaste()) {
+      return { status: 'staged-result' };
+    }
     floatingSelection.commit();
-    const doc = mirror.getDocument();
-    const target =
-      center ?? (doc ? { x: doc.bbox.x + doc.bbox.width / 2, y: doc.bbox.y + doc.bbox.height / 2 } : undefined);
-    return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste', target);
+    const documentGeneration = rasterController.getDocumentGeneration();
+    const generation = lifecycleGeneration;
+    try {
+      // Held pixels belong to an open edit; paste must not wait for it to end.
+      await persistenceController.flush({ waitForHeldPixels: false });
+    } catch {
+      // Unpersisted paint only narrows the bounds; paste still lands at the best known content origin.
+    }
+    if (
+      disposed ||
+      lifecycleGeneration !== generation ||
+      rasterController.getDocumentGeneration() !== documentGeneration
+    ) {
+      return { status: 'stale' };
+    }
+    // Asked again: the placement or the staged result may have changed while uploads settled.
+    if (refusesPaste()) {
+      return { status: 'staged-result' };
+    }
+    return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste');
   };
 
   const liftSelectionToLayer = (): NewRasterLayerResult => {
@@ -2631,6 +2740,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     }
     checkerboardTile = null;
     maskPatternTiles.clear();
+    renderController.releaseMaskScratch();
     scheduler.invalidate({ all: true });
   };
 

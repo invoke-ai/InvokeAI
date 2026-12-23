@@ -16,6 +16,7 @@ import type * as ProjectsApi from '@workbench/projects/api';
 import type { WorkbenchQueueItem as QueueItem } from '@workbench/queueHistoryContracts';
 import type { WidgetHotkeyContribution, WidgetCommandContribution, WidgetViewProps } from '@workbench/widgetContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
+import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 
 import { Box, ChakraProvider } from '@chakra-ui/react';
 import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
@@ -98,6 +99,8 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   useOptionalWorkbenchCommands: () => harness.store!.commands,
   useWorkbenchCommands: () => harness.store!.commands,
   useWorkbenchQueries: () => harness.store!.queries,
+  useWorkbenchSelector: (selector: (snapshot: WorkbenchSnapshot) => unknown) =>
+    useSyncExternalStore(harness.store!.subscribe, () => selector(harness.store!.getSnapshot())),
   useWorkbenchSubscription: () => harness.store!.subscribe,
 }));
 vi.mock('@workbench/hotkeys/firstPartyCommands', () => ({ useRegisterFirstPartyCommands: () => {} }));

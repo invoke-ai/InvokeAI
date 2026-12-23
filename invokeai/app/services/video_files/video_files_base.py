@@ -58,8 +58,13 @@ class VideoFileStorageBase(ABC):
         pass
 
     @abstractmethod
+    def validate_delete_paths(self, video_name: str, video_subfolder: str = "") -> None:
+        """Raises if any file path for the video is invalid."""
+        pass
+
+    @abstractmethod
     def begin_delete(self, videos: Sequence[tuple[str, str]]) -> object:
-        """Durably journals a conditional delete before video records are removed."""
+        """Durably records a purge intent before video records are removed."""
         pass
 
     @abstractmethod
@@ -69,7 +74,7 @@ class VideoFileStorageBase(ABC):
 
     @abstractmethod
     def commit_delete(self, token: object, video_names: Optional[Collection[str]] = None) -> None:
-        """Permanently removes files represented by a staged-delete token."""
+        """Permanently removes files represented by a delete token."""
         pass
 
     @abstractmethod

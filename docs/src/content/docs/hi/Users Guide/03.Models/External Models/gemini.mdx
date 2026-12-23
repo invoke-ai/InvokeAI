@@ -1,0 +1,61 @@
+---
+title: Google Gemini
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke, Gemini API के ज़रिए Google के Gemini इमेज जनरेशन models को सपोर्ट करता है। अगर आप local model चलाए बिना उच्च-गुणवत्ता वाले text-to-image और reference-आधारित इमेज edits चाहते हैं, तो यह provider अच्छा विकल्प है।
+
+## API Key पाना
+
+<Steps>
+1. [Google AI Studio](https://aistudio.google.com/) खोलें और अपने Google account से sign in करें।
+2. एक नई API key जनरेट करें।
+3. Key लिखकर रख लें — यह सिर्फ़ एक बार दिखाई जाएगी।
+</Steps>
+
+## कॉन्फ़िगरेशन
+
+अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में अपनी key जोड़ें:
+
+```yaml
+external_gemini_api_key: "your-gemini-api-key"
+
+# Optional — only set this if you need to route requests through a different endpoint
+external_gemini_base_url: "https://generativelanguage.googleapis.com"
+```
+
+बदलाव लागू करने के लिए Invoke को रीस्टार्ट करें।
+
+## उपलब्ध Models
+
+| Model | Modes | Reference Images | नोट्स |
+| --- | --- | --- | --- |
+| **Gemini 2.5 Flash Image** | txt2img | हाँ | 10 aspect ratios, हर ratio के लिए तय resolutions। |
+| **Gemini 3 Pro Image Preview** | txt2img | 14 तक (6 object + 5 character) | 1K / 2K / 4K resolution presets। |
+| **Gemini 3.1 Flash Image Preview** | txt2img | 14 तक (10 object + 4 character) | 512 / 1K / 2K / 4K resolution presets। |
+
+Reference-image input का इस्तेमाल जनरेशन को condition करने के लिए होता है, लेकिन यह txt2img ही गिना जाता है — Gemini के लिए न img2img (denoising strength) सपोर्टेड है, न inpaint (mask)।
+
+सभी Gemini models हर request में एक ही इमेज बनाते हैं — batch size 1 पर तय है। कई variations जनरेट करने के लिए, कई invocations queue करें।
+
+## Provider-विशिष्ट विकल्प
+
+Gemini model चुनने पर Generate पैनल में एक **Provider options** सेक्शन जुड़ जाता है:
+
+- **Temperature** — sampling temperature को override करें (0–2; provider का default 1 है)।
+- **Thinking level** — `minimal` या `high`, या provider का default।
+
+Gemini 3 models अपने resolution presets Size सेक्शन में **Provider size** के तहत दिखाते हैं। इनमें से एक चुनने पर width और height preset के अनुसार सेट हो जाती हैं और उसका नामित size (`1K`, `2K`, `4K`) API को भेजा जाता है। नामित size और sampling विकल्प इमेज metadata में दर्ज होते हैं और **Recall All** और **Remix** से वापस लाए जाते हैं।
+
+## Canvas
+
+Gemini models सिर्फ़ text से जनरेट करते हैं, इसलिए Canvas पर bounding box में कोई raster content नहीं होना चाहिए: जनरेट करने के लिए raster layers छिपाएँ या उनका content box से बाहर ले जाएँ। Invoke वह size माँगता है जिसका aspect ratio bounding box के सबसे करीब हो; Gemini 3 के लिए यह सबसे छोटा नामित size है जो उस ratio पर box को ढक ले, जैसे 2000×2000 box के लिए `2K`। नतीजे को bounding box ढकने तक scale किया जाता है और बीच से उसी के अनुसार crop किया जाता है, इसलिए वह कभी खिंचता नहीं है।
+
+## सुझाव
+
+<Steps>
+1. Reference इमेज सीधे API को inlined PNG data के रूप में भेजी जाती हैं। बड़ी references request latency और लागत बढ़ाती हैं — जहाँ संभव हो, कसकर crop करें।
+2. Aspect ratios को Gemini द्वारा सपोर्टेड सबसे करीबी ratio पर map किया जाता है। Gemini 3 models के लिए, provider के native output sizes पर रहने और अनावश्यक rescaling से बचने के लिए resolution presets इस्तेमाल करें।
+3. Pricing model और region के अनुसार बदलती है। बड़े batches चलाने से पहले Google का documentation देखें।
+</Steps>

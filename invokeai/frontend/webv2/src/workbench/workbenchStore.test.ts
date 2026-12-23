@@ -2,7 +2,7 @@ import { DEFAULT_LOGGING_CONFIG } from '@platform/logging/contracts';
 import { configureLogging, getLogSnapshot, resetLogging } from '@platform/logging/logger';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { LayoutPreset } from './layoutContracts';
+import type { LayoutPreset, WidgetRegion } from './layoutContracts';
 import type { WorkbenchInternalStore, WorkbenchSnapshot } from './workbenchStore';
 
 import { getProjectWidgetValues } from './widgetState';
@@ -335,6 +335,31 @@ describe('createWorkbenchStore', () => {
     expect(activeProjectIdWatcher.current).toBe(store.getSnapshot().activeProject.id);
     expect(activeProjectIdWatcher.changeCount).toBe(1);
     expect(backendStatusWatcher.changeCount).toBe(1);
+  });
+
+  it('dismisses widget overlays when the visible widgets change, not on content edits', () => {
+    const store = createWorkbenchStore();
+    const [region, regionState] = Object.entries(store.getSnapshot().activeProject.widgetRegions).find(
+      ([, candidate]) => candidate.instanceIds.length > 1
+    )!;
+    const hiddenInstanceId = regionState.instanceIds.find((id) => id !== regionState.activeInstanceId)!;
+    overlays.closeWidgetOverlays.mockClear();
+
+    store.commands.generation.setBatchCount(3);
+    store.commands.widgets.patchValues('upscale', { steps: 30 });
+
+    expect(overlays.closeWidgetOverlays).not.toHaveBeenCalled();
+
+    store.commands.widgets.select({ region: region as WidgetRegion, widgetId: hiddenInstanceId });
+
+    expect(store.getSnapshot().activeProject.widgetRegions[region as WidgetRegion].activeInstanceId).toBe(
+      hiddenInstanceId
+    );
+    expect(overlays.closeWidgetOverlays).toHaveBeenCalledTimes(1);
+
+    store.commands.projects.create();
+
+    expect(overlays.closeWidgetOverlays).toHaveBeenCalledTimes(2);
   });
 
   it('composes same-turn functional widget patches from the latest values', () => {

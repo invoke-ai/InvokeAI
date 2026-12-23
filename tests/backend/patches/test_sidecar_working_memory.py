@@ -105,7 +105,7 @@ def _merged_lokr(cuts: list[int]) -> ModelPatchRaw:
     return ModelPatchRaw(layers={PREFIX + "norm_out.linear": MergedLayerPatch(layers, ranges)})
 
 
-def _measure(patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch) -> tuple[int, int]:
+def _measure(patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch, seq_len: int = 2) -> tuple[int, int]:
     """`(bytes reserved for the LoRAs, bytes their sidecar forward on an fp8 weight peaks at)`, the layers' own tensors
     -- which exist before the forward -- and the module's own forward left out of both."""
     torch.manual_seed(0)
@@ -116,8 +116,6 @@ def _measure(patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch) -> t
     transformer.norm_out.linear.weight = torch.nn.Parameter(weight, requires_grad=False)
     apply_custom_layers_to_model(transformer)
     linear = transformer.norm_out.linear
-    seq_len = 2
-
     mode = _PeakAllocation()
     own_forward = linear._autocast_forward
 
@@ -135,8 +133,9 @@ def _measure(patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch) -> t
             model=transformer, patches=[(patch, 1.0) for patch in patches], prefix=PREFIX, dtype=torch.float32
         ),
     ):
+        x = torch.randn(1, seq_len, _W)
         with mode:
-            linear(torch.randn(1, seq_len, _W))
+            linear(x)
 
     # fp8 weights take every layer as a sidecar, whatever the format says.
     reserved = lora_sidecar_bytes(
@@ -149,6 +148,19 @@ def _measure(patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch) -> t
         dtype=torch.float32,
     ) - sum(patch.calc_size() for patch in patches)
     return reserved, mode.peak
+
+
+@pytest.mark.parametrize("kind", ["full", "lokr"])
+def test_a_dense_sidecar_at_high_row_counts_reserves_only_its_own_output(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = 2048
+    patch = ModelPatchRaw(layers={PREFIX + "norm_out.linear": any_lora_layer_from_state_dict(_layer_values(kind))})
+    reserved, peak = _measure([patch], monkeypatch, seq_len=rows)
+
+    # One sidecar output and two live weights at the residual GEMM; LoKr can reserve one more weight for its product.
+    weight_copy = _W * _W * torch.float32.itemsize
+    assert peak <= reserved <= peak + weight_copy, (reserved // weight_copy, peak // weight_copy)
 
 
 @pytest.mark.parametrize(
@@ -180,3 +192,19 @@ def test_a_merged_lokr_sidecar_reserves_what_its_forward_allocates(
     weight_copy = _W * _W * torch.float32.itemsize
     excess = (reserved - peak) / weight_copy
     assert -0.1 < excess < 2, (reserved / weight_copy, peak / weight_copy)
+
+
+def test_a_decomposed_lokr_holds_no_spare_copy_of_its_update() -> None:
+    """The magnitude of a LoKr forms the direction in the update's own tensor, so the update the wrapped layer returned
+    does not stay alive beside the direction and the residual as a third weight copy: the peak of one application is
+    two copies, as it was three before."""
+    layer = any_lora_layer_from_state_dict(
+        {"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(_W // 4, _W // 4), "dora_scale": torch.rand(_W, 1) + 1}
+    )
+    weight = torch.randn(_W, _W)
+
+    mode = _PeakAllocation()
+    with torch.no_grad(), mode:
+        layer.get_parameters({"weight": weight}, 1.0)
+
+    assert mode.peak < 2.5 * weight.numel() * weight.element_size()

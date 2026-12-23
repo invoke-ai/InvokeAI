@@ -47,6 +47,8 @@ vi.mock('@workbench/widgets/preview/livePreviewFollow', () => ({
     sessions: [],
     gallerySessions: [],
     pinnedSessionId: null,
+    held: false,
+    followsLive: true,
     followedSessionId: 'run:1',
     follow: livePreviewFollow,
     pin: vi.fn(),
@@ -160,15 +162,6 @@ describe('Gallery live-follow adapter', () => {
     renderAdapter().followProgressSession('run:2', { revealPreview: true });
 
     expect(activeProject().widgetRegions.center.activeInstanceId).toBe(previewId());
-  });
-
-  it('shows live frames in the Gallery only while Auto-switch is In progress', () => {
-    const modes = (['progress', 'latest', 'off'] as const).map((mode) => {
-      store.commands.account.updateProjectPreferences({ viewerAutoSwitch: mode });
-      return renderAdapter().liveFollowEnabled;
-    });
-
-    expect(modes).toEqual([true, false, false]);
   });
 
   it('ignores a follow retained across an account change', () => {

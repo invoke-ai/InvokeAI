@@ -1,1 +1,1347 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Trở Về",
+      "close": "Đóng"
+    },
+    "groups": {
+      "app": "Ứng Dụng",
+      "boards": "Bảng",
+      "canvas": "Canvas",
+      "gallery": "Thư Viện Ảnh",
+      "generation": "Generation (Tạo Sinh)",
+      "images": "Hình Ảnh",
+      "layout": "Bố Cục",
+      "models": "Models",
+      "queue": "Queue (Hàng Đợi)",
+      "settings": "Cài Đặt",
+      "viewer": "Trình Xem",
+      "workflows": "Workflow"
+    },
+    "providers": {
+      "images": "Hình Ảnh",
+      "models": "Models",
+      "uncategorized": "Chưa Sắp Xếp",
+      "workflow": "Workflow",
+      "workflows": "Workflow"
+    },
+    "queueStatuses": {
+      "canceled": "Bị Huỷ",
+      "completed": "Hoàn Tất",
+      "failed": "Thất Bại",
+      "in_progress": "Đang Chạy",
+      "pending": "Đang Chờ"
+    },
+    "settings": {
+      "current": "Hiện Tại",
+      "off": "Tắt",
+      "on": "Bật",
+      "sections": {
+        "behavior": "Hành Vi",
+        "developer": "Nhà Phát Triển",
+        "hotkeys": "Phím Tắt",
+        "queue": "Queue (Hàng Đợi)",
+        "workflow": "Workflow"
+      },
+      "values": {
+        "language": "Ngôn Ngữ"
+      }
+    }
+  },
+  "common": {
+    "active": "Hiệu Lực",
+    "add": "Thêm",
+    "apply": "Áp Dụng",
+    "archived": "Được Lưu Trữ",
+    "auto": "Tự Động",
+    "cancel": "Huỷ",
+    "canceled": "Bị Huỷ",
+    "clear": "Dọn Dẹp",
+    "clearSearch": "Làm Sạch Thanh Tìm Kiếm",
+    "dontShowMeThese": "Không hiển thị thứ này",
+    "learnMore": "Tìm Hiểu Thêm",
+    "noOptionsFound": "Không Có Mục Phù Hợp",
+    "searchOptions": "Tìm Kiếm",
+    "undo": "Hoàn Tác",
+    "close": "Đóng",
+    "copy": "Sao Chép",
+    "created": "Đã Tạo",
+    "delete": "Xoá",
+    "discard": "Huỷ Bỏ",
+    "discardAll": "Bỏ Đi Tất Cả",
+    "duplicate": "Nhân Bản",
+    "edit": "Sửa",
+    "error": "Lỗi",
+    "failed": "Thất Bại",
+    "generating": "Đang Tạo Sinh",
+    "graph": "Đồ Thị",
+    "item": "Mục",
+    "managerQueue": {
+      "name": "Tên",
+      "status": "Trạng Thái"
+    },
+    "name": "Tên",
+    "none": "Không Có",
+    "previousPage": "Trang Trước",
+    "prompt": "Lệnh",
+    "reset": "Khởi Động Lại",
+    "save": "Lưu",
+    "seed": "Hạt Giống",
+    "settings": "Cài Đặt",
+    "nextPage": "Trang Sau",
+    "somethingWentWrong": "Có vấn đề phát sinh",
+    "status": {
+      "canceled": "Bị Huỷ",
+      "completed": "Hoàn Tất",
+      "failed": "Thất Bại",
+      "pending": "Đang Chờ"
+    },
+    "unknownError": "Lỗi Không Rõ",
+    "view": "Xem",
+    "loading": "Đang Tải",
+    "seedMode": {
+      "random": "Ngẫu Nhiên"
+    },
+    "shuffle": "Xáo Trộn",
+    "on": "Bật",
+    "off": "Tắt",
+    "videoPlayer": {
+      "pause": "Dừng Lại"
+    }
+  },
+  "app": {
+    "name": "Kích Hoạt"
+  },
+  "errorScreen": {
+    "title": "Có vấn đề phát sinh"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Lỗi",
+      "info": "Thông Tin"
+    },
+    "run": {
+      "completedImagesUnlabeled_other": "{{count}} hình ảnh"
+    }
+  },
+  "topbar": {
+    "appMenu": {
+      "launchpad": "Launchpad"
+    },
+    "invoke": {
+      "actions": {
+        "sendToGallery": "Chuyển Tới Thư Viện Ảnh"
+      },
+      "addToQueue": "Thêm Vào Hàng",
+      "invoke": "Kích Hoạt",
+      "unableToQueue": "Không Thể Xếp Hàng"
+    },
+    "iterations": {
+      "label": "Vòng Lặp"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "Workflow",
+        "edit": "Sửa"
+      },
+      "saveChanges": "Lưu Thay Đổi"
+    },
+    "routing": {
+      "source": "Nguồn"
+    }
+  },
+  "projects": {
+    "importFailed": "Nhập Vào Thất Bại",
+    "sort": {
+      "name": "Tên"
+    }
+  },
+  "users": {
+    "generate": "Tạo Sinh",
+    "saveChanges": "Lưu Thay Đổi"
+  },
+  "fonts": {
+    "filters": {
+      "shared": "Nhóm"
+    },
+    "scope": {
+      "shared": "Nhóm"
+    },
+    "uploadFailed": "Tải Lên Thất Bại",
+    "details": "Chi Tiết"
+  },
+  "graphPreview": {
+    "cfgScale": "Thang CFG",
+    "editInEditor": "Chỉnh sửa trong Trình Biên Tập Workflow",
+    "loras": "LoRA",
+    "model": "Model",
+    "scheduler": "Scheduler",
+    "seed": "Hạt Giống",
+    "seedRandomValue": "Ngẫu Nhiên",
+    "steps": "Số Bước"
+  },
+  "hotkeys": {
+    "categories": {
+      "app": "Ứng Dụng",
+      "canvas": "Canvas",
+      "gallery": "Thư Viện Ảnh",
+      "queue": "Queue (Hàng Đợi)",
+      "viewer": "Trình Xem",
+      "workflows": "Workflow (Luồng Làm Việc)"
+    },
+    "disable": "Tắt",
+    "disabled": "Đã Tắt",
+    "searchPlaceholder": "Tìm Phím tắt",
+    "title": "Phím Tắt"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "Hệ Số Nhân Thang CFG"
+    },
+    "cfgScale": {
+      "heading": "Thang CFG"
+    },
+    "clipSkip": {
+      "heading": "CLIP Skip"
+    },
+    "concepts": {
+      "heading": "LoRA"
+    },
+    "creativity": {
+      "heading": "Độ Sáng Tạo"
+    },
+    "denoisingStrength": {
+      "heading": "Sức Mạnh Khử Nhiễu"
+    },
+    "guidance": {
+      "heading": "Hướng Dẫn"
+    },
+    "height": {
+      "heading": "Dài"
+    },
+    "imageInfluence": {
+      "heading": "Ảnh Chi Phối"
+    },
+    "layerStackControl": {
+      "heading": "Layer Điều Khiển Được"
+    },
+    "layerStackInpaintMask": {
+      "heading": "Lớp Phủ Inpaint"
+    },
+    "layerStackRaster": {
+      "heading": "Layer Dạng Raster"
+    },
+    "layerStackRegionalGuidance": {
+      "heading": "Chỉ Dẫn Khu Vực"
+    },
+    "model": {
+      "heading": "Model"
+    },
+    "negativePrompt": {
+      "heading": "Lệnh Tiêu Cực"
+    },
+    "positivePrompt": {
+      "heading": "Lệnh Tích Cực"
+    },
+    "referenceImage": {
+      "heading": "Ảnh Mẫu Toàn Vùng"
+    },
+    "scheduler": {
+      "heading": "Scheduler"
+    },
+    "seed": {
+      "heading": "Hạt Giống"
+    },
+    "stepRange": {
+      "heading": "Phần Trăm Số Bước Khi Bắt Đầu/Kết Thúc"
+    },
+    "steps": {
+      "heading": "Số Bước"
+    },
+    "structure": {
+      "heading": "Độ Cấu Trúc"
+    },
+    "clipEmbed": {
+      "heading": "CLIP Embed"
+    },
+    "t5Encoder": {
+      "heading": "T5 Encoder"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileOverlap": {
+      "heading": "Chồng Chéo Khối"
+    },
+    "tileSize": {
+      "heading": "Kích Thước Khối"
+    },
+    "upscaleModel": {
+      "heading": "Model Upscale"
+    },
+    "upscaleScale": {
+      "heading": "Tỉ Lệ"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "Độ Chuẩn VAE"
+    },
+    "width": {
+      "heading": "Rộng"
+    },
+    "refinerModel": {
+      "heading": "Model Refiner"
+    },
+    "refinerSteps": {
+      "heading": "Số Bước Refiner"
+    },
+    "refinerStart": {
+      "heading": "Bắt Đầu Refiner"
+    }
+  },
+  "models": {
+    "addModels": "Thêm Model",
+    "allModels": "Tất Cả Model",
+    "base": "Base",
+    "clearSelection": "Xoá Phần Lựa Chọn",
+    "convert": "Chuyển Đổi",
+    "convertToDiffusers": "Đổi Sang Diffusers",
+    "starterModelsList": "Model Khởi Đầu",
+    "countToInstall": "Còn {{count}} để tải",
+    "defaultFields": {
+      "cfgScale": "Thang CFG",
+      "guidance": "Hướng Dẫn",
+      "height": "Chiều Dài",
+      "scheduler": "Scheduler",
+      "steps": "Số Bước",
+      "vae": "VAE",
+      "vaePrecision": "Độ Chuẩn VAE",
+      "weight": "Trọng Lượng",
+      "width": "Chiều Rộng"
+    },
+    "defaultSettings": "Thiết Lập Mặc Định",
+    "defaultVae": "VAE Mặc Định",
+    "defaultSettingsSaved": "Đã Lưu Thiết Lập Mặc Định",
+    "deleteModel": "Xoá Model",
+    "description": "Dòng Mô Tả",
+    "fileSize": "Kích Thước Tệp",
+    "format": "Định Dạng",
+    "install": "Tải Xuống",
+    "installQueue": "Danh Sách Tải Xuống",
+    "installed": "Được Tải Xuống Sẵn",
+    "launchpad": {
+      "openQueue": "Mở Queue",
+      "starterBundles": "Gói Khởi Đầu"
+    },
+    "manageModels": "Quản Lý Model",
+    "modelCount_other": "{{count}} model",
+    "modelDeleted": "Model Đã Được Xoá",
+    "modelImageUpdated": "Model Ảnh Đã Được Cập Nhật",
+    "modelManager": "Quản Lý Model",
+    "modelType": "Loại Model",
+    "modelUpdated": "Model Đã Được Cập Nhật",
+    "noneInstalled": "Chưa Tải Model",
+    "path": "Đường Dẫn",
+    "predictionType": "Loại Prediction",
+    "externalModes": {
+      "txt2img": "Từ Ngữ Sang Hình Ảnh",
+      "img2img": "Hình ảnh sang Hình ảnh"
+    },
+    "repoVariant": "Phiên Bản Repository",
+    "relatedModels": "Model Liên Quan",
+    "scopeConcepts": "LoRA",
+    "selectAll": "Chọn Tất Cả",
+    "selectModel": "Chọn Model",
+    "sort": {
+      "base": "Base",
+      "format": "Định Dạng",
+      "name": "Tên",
+      "path": "Đường Dẫn",
+      "type": "Loại"
+    },
+    "source": "Nguồn",
+    "title": "Models",
+    "triggerPhrases": "Từ Ngữ Kích Hoạt",
+    "type": "Loại",
+    "variant": "Biến Thể"
+  },
+  "nodes": {
+    "resetToDefault": "Đặt lại giá trị mặc định",
+    "useCache": "Dùng Bộ Nhớ Đệm",
+    "saveToGallery": "Lưu Vào Thư Viện Ảnh",
+    "batch": "Lô",
+    "input": "Đầu Vào",
+    "install": "Tải Xuống",
+    "installQueue": "Danh Sách Tải Xuống",
+    "installed": "Được Tải Xuống Sẵn",
+    "nodePack": "Gói node",
+    "savedWorkflowShared": "Nhóm",
+    "executionCompleted": "Đã Hoàn Tất",
+    "executionFailed": "Thất Bại",
+    "imageCollectionCount_other": "{{count}} hình ảnh",
+    "addItem": "Thêm Mục",
+    "recordListLoading": "Đang Tải...",
+    "updateNode": "Cập Nhật Node",
+    "contextPaste": "Dán",
+    "arithmeticSequence": "Cấp Số Cộng",
+    "linearDistribution": "Phân Bố Tuyến Tính",
+    "uniformRandomDistribution": "Phân Bố Ngẫu Nhiên Đồng Nhất",
+    "parseString": "Phân Tích Chuỗi",
+    "splitOn": "Tách Ở",
+    "dynamicPromptsRandom": "Dynamic Prompts (Ngẫu Nhiên)",
+    "dynamicPromptsCombinatorial": "Dynamic Prompts (Tổ Hợp)",
+    "generatorImagesFromBoard": "Ảnh Từ Bảng",
+    "generatorImagesCategory": "Phân Loại",
+    "generatorCategoryImages": "Hình Ảnh",
+    "generatorImages_other": "{{count}} ảnh",
+    "generatorNRandomValues_other": "{{count}} giá trị ngẫu nhiên",
+    "generatorNoValues": "trống",
+    "generatorLoading": "đang tải",
+    "generatorLoadFromFile": "Tải Từ Tệp",
+    "generatorStart": "Bắt Đầu",
+    "generatorStep": "Bước",
+    "generatorEnd": "Kết Thúc",
+    "generatorCount": "Đếm",
+    "generatorMin": "Tối Thiểu",
+    "generatorMax": "Tối Đa",
+    "generatorSeed": "Hạt Giống",
+    "generatorMaxPrompts": "Số Lệnh Tối Đa",
+    "generatorInput": "Đầu Vào",
+    "generatorBoard": "Bảng",
+    "generatorSelectBoard": "Chọn Bảng",
+    "noBatchGroup": "không có nhóm",
+    "sort": {
+      "name": "Tên",
+      "path": "Đường Dẫn"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Mất Kết Nối"
+    },
+    "help": {
+      "community": "Cộng Đồng",
+      "discord": "Discord"
+    },
+    "home": {
+      "intents": {
+        "generate": "Tạo Sinh Từ Chữ"
+      },
+      "resumeAction": "Tiếp Tục"
+    },
+    "openProjects": {
+      "current": "Hiện Tại"
+    },
+    "sections": {
+      "models": "Models"
+    }
+  },
+  "settings": {
+    "informationalPopoversDisabled": "Hộp Thoại Hỗ Trợ Thông Tin Đã Tắt",
+    "title": "Cài Đặt",
+    "language": "Ngôn Ngữ",
+    "tabs": {
+      "about": "Giới Thiệu",
+      "behavior": "Hành Vi",
+      "developer": "Nhà Phát Triển",
+      "hotkeys": "Phím Tắt",
+      "queue": "Queue (Hàng Đợi)",
+      "workflow": "Workflow"
+    },
+    "about": {
+      "discord": "Discord",
+      "systemInformation": "Thông Tin Hệ Thống"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "Hoàn Tất",
+        "error": "Thất Bại"
+      }
+    },
+    "catalog": {
+      "showFocusRegionHighlight": {
+        "label": "Nhấn Mạnh Khu Vực Chỉ Định"
+      },
+      "enableInformationalPopovers": {
+        "label": "Bật Hộp Thoại Hỗ Trợ Thông Tin"
+      },
+      "useCpuNoise": {
+        "label": "Dùng Độ Nhiễu CPU"
+      },
+      "antialiasProgressImages": {
+        "label": "Xử Lý Khử Răng Cưa Hình Ảnh"
+      },
+      "workflowShowMinimap": {
+        "label": "HIển Thị Bản Đồ Thu Nhỏ"
+      },
+      "developerLogNamespaces": {
+        "label": "Vùng Ghi Log"
+      },
+      "language": {
+        "label": "Ngôn Ngữ"
+      },
+      "options": {
+        "small": "Small",
+        "large": "Large",
+        "launchpad": "Launchpad",
+        "trace": "Trace",
+        "debug": "Gỡ Lỗi",
+        "info": "Thông Tin",
+        "warn": "Warn",
+        "error": "Lỗi",
+        "fatal": "Fatal"
+      },
+      "developerLogLevel": {
+        "label": "Cấp Độ Log"
+      },
+      "sections": {
+        "behavior": "Hành Vi",
+        "gallery": "Thư Viện Ảnh",
+        "preview": "Xem Trước",
+        "workflow": "Workflow",
+        "queue": "Queue (Hàng Đợi)",
+        "developer": "Nhà Phát Triển",
+        "about": "Giới Thiệu"
+      },
+      "resetLoggingDefaults": "Tải Lại Mặc Định"
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "Thêm"
+    },
+    "queueRecovery": {
+      "next": "Tiếp Theo",
+      "previous": "Trước"
+    },
+    "pasteMedia": {
+      "reference": "Dùng Làm Ảnh Mẫu"
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Cài Đặt",
+        "input": "Đầu Vào"
+      },
+      "rows": {
+        "weight": "Trọng Lượng",
+        "aspect": "Tỉ Lệ",
+        "mode": "Chế Độ"
+      }
+    },
+    "transform": {
+      "fitMode": "Chế Độ Xếp Vừa",
+      "contain": "Bao Gồm",
+      "cover": "Che Phủ",
+      "fill": "Lấp Đầy",
+      "anchors": {
+        "topLeft": "Trên Cùng Bên Trái",
+        "topRight": "Trên Cùng Bên Phải",
+        "right": "Phải",
+        "bottomLeft": "Dưới Cùng Bên Trái",
+        "bottomRight": "Dưới Cùng Bên Phải"
+      },
+      "title": "Biến Đổi"
+    },
+    "labels": {
+      "canvas": "Canvas",
+      "gallery": "Thư Viện Ảnh",
+      "generate": "Tạo Sinh",
+      "layers": "Layer",
+      "transform": "Biến Đổi",
+      "preview": "Xem Trước",
+      "queue": "Queue (Hàng Đợi)",
+      "upscale": "Upscale (Nâng Cấp Chất Lượng Hình Ảnh)",
+      "workflow": "Workflow"
+    },
+    "generate": {
+      "activeStepsShort": "Số Bước",
+      "addPromptTrigger": "Thêm Trigger Cho Lệnh",
+      "advanced": "Nâng Cao",
+      "aspectRatio": "Tỉ Lệ",
+      "compatibleEmbeddings": "Embedding Tương Thích",
+      "compositing": "Kết Hợp",
+      "compositingOptions": {
+        "infillMethod": "Cách Infill",
+        "coherenceModes": {
+          "Gaussian Blur": "Làm Mờ Dạng Gaussian",
+          "Box Blur": "Làm Mờ Dạng Box",
+          "Staged": "Staged (Tăng khử nhiễu có hệ thống)"
+        },
+        "maskBlur": "Độ Mờ Vùng"
+      },
+      "conceptMenu": {
+        "disable": "Tắt",
+        "enable": "Bật"
+      },
+      "concepts": "LoRA",
+      "cropZoomIn": "Phóng To",
+      "cropZoomOut": "Phóng Nhỏ",
+      "denoisingStrength": "Sức Mạnh Khử Nhiễu",
+      "dynamicPrompts": {
+        "clearWildcardSelection": "Xoá Phần Lựa Chọn",
+        "selectAllWildcards": "Chọn Tất Cả",
+        "title": "Dynamic Prompt",
+        "showPrompts": "HIện Dynamic Prompt",
+        "maxPrompts": "Số Lệnh Tối Đa",
+        "promptsPreview": "Xem Trước Lệnh",
+        "preview": "Xem Trước",
+        "wildcardName": "Tên",
+        "wildcardValues": "Giá Trị",
+        "mode": "Chế Độ",
+        "importReplace": "Thay Thế",
+        "off": "Tắt"
+      },
+      "enabled": "Đã Bật",
+      "guidance": "Hướng Dẫn",
+      "height": "Dài",
+      "ideogram4GuidanceScale": "Hướng Dẫn",
+      "ideogram4Steps": "Số Bước",
+      "imageInfluence": "Ảnh Chi Phối",
+      "krea2RebalancePresetSaveAction": "Lưu",
+      "dypePresetOff": "Tắt",
+      "dypePresetManual": "Thủ Công",
+      "llmTaskGenerating": "Đang Tạo Sinh",
+      "llmTaskLoadingModel": "Đang Tải Model",
+      "lockAspectRatio": "Khoá Tỉ Lệ",
+      "mode": "Chế Độ",
+      "modeBoth": "Cả Hai",
+      "modeEdit": "Sửa",
+      "model": "Model",
+      "negativePrompt": "Lệnh Tiêu Cực",
+      "negativePromptAdd": "Lệnh Tiêu Cực",
+      "noMatchingTriggers": "Không có trigger phù hợp",
+      "positivePrompt": "Lệnh Tích Cực",
+      "savePresetAction": "Lưu",
+      "systemPrompts": {
+        "new": "Mới",
+        "name": "Tên",
+        "shared": "Nhóm",
+        "duplicate": "Nhân Bản"
+      },
+      "promptTemplates": {
+        "editTemplate": "Chỉnh Sửa Mẫu Trình Bày",
+        "sharedTemplates": "Mẫu Trình Bày Nhóm",
+        "noMatches": "Không có mẫu trình bày phù hợp",
+        "clear": "Dọn Dẹp",
+        "name": "Tên",
+        "deleteTitle": "Xoá Mẫu Trình Bày",
+        "preview": "Xem Trước"
+      },
+      "scheduler": "Scheduler",
+      "selectModel": "Chọn Model",
+      "steps": "Số Bước",
+      "strength": "Sức Mạnh",
+      "styleVariantPreciseDesc": "Áp dụng cách trình bày chính xác, loại bỏ các chủ thể ảnh hưởng.",
+      "styleVariantStandardDesc": "Áp dụng phong cách trực quan (màu, cấu tạo) và bỏ qua cách trình bày. Tên trước đây là Chỉ Lấy Phong Cách.",
+      "styleVariantStrongDesc": "Áp dụng cách trình bày mạnh mẽ, với một chút giảm nhẹ ảnh hưởng lên thành phần.",
+      "upload": "Tải Lên",
+      "usePrompt": "Dùng Lệnh",
+      "useSize": "Dùng Kích Thước",
+      "vae": "VAE",
+      "vaePrecision": "Độ Chuẩn VAE",
+      "weight": "Trọng Lượng",
+      "width": "Rộng",
+      "pidOff": "Tắt",
+      "providerOptions": {
+        "openaiQualityOptions": {
+          "auto": "Tự Động",
+          "high": "Cao",
+          "medium": "Vừa",
+          "low": "Thấp"
+        },
+        "openaiBackgroundOptions": {
+          "auto": "Tự Động"
+        },
+        "openaiInputFidelityOptions": {
+          "low": "Thấp",
+          "high": "Cao"
+        },
+        "geminiThinkingLevelOptions": {
+          "high": "Cao"
+        }
+      },
+      "refiner": "Refiner",
+      "refinerModel": "Model Refiner",
+      "refinerNone": "Không Có",
+      "refinerSteps": "Số Bước Refiner",
+      "refinerStart": "Bắt Đầu Refiner",
+      "refinerPositiveAestheticScore": "Điểm Giống Tiêu Chuẩn",
+      "refinerNegativeAestheticScore": "Điểm Khác Tiêu Chuẩn",
+      "issueFixes": {
+        "clear": "Dọn Dẹp"
+      },
+      "switchSubjects": {
+        "clipEmbedModel": "CLIP Embed",
+        "guidance": "Hướng Dẫn",
+        "vae": "VAE",
+        "vaePrecision": "Độ Chuẩn VAE"
+      }
+    },
+    "upscale": {
+      "concepts": "LoRA",
+      "advanced": "Nâng Cao",
+      "cfgScale": "Thang CFG",
+      "creativity": "Độ Sáng Tạo",
+      "generation": "Generation (Tạo Sinh)",
+      "inputSize": "Đầu Vào",
+      "negativePrompt": "Lệnh Tiêu Cực",
+      "negativePromptAdd": "Lệnh Tiêu Cực",
+      "positivePrompt": "Lệnh Tích Cực",
+      "presets": {
+        "artistic": "Thẩm mỹ",
+        "balanced": "Cân bằng",
+        "conservative": "Bảo toàn",
+        "creative": "Sáng tạo"
+      },
+      "prompts": "Lệnh",
+      "scale": "Tỉ Lệ",
+      "mode": "Chế Độ",
+      "scheduler": "Scheduler",
+      "seed": "Hạt Giống",
+      "shared": "Nhóm",
+      "steps": "Số Bước",
+      "structure": "Độ Cấu Trúc",
+      "clipEmbed": "CLIP Embed",
+      "t5Encoder": "T5 Encoder",
+      "tileOverlap": "Chồng Chéo Khối",
+      "tileSize": "Kích Thước Khối",
+      "upscale": "Upscale (Nâng Cấp Chất Lượng Hình Ảnh)",
+      "vae": "VAE",
+      "vaePrecision": "Độ Chuẩn VAE"
+    },
+    "preview": {
+      "commands": {
+        "nextComparisonMode": "Chế Độ So Sánh Kế Tiếp",
+        "swapComparisonImages": "Đổi Ảnh So Sánh"
+      },
+      "details": "Chi Tiết",
+      "fields": {
+        "cfgScale": "Thang CFG",
+        "clipSkip": "CLIP Skip",
+        "guidance": "Hướng Dẫn",
+        "model": "Model",
+        "negativePrompt": "Lệnh Tiêu Cực",
+        "prompt": "Lệnh",
+        "scheduler": "Scheduler",
+        "seed": "Hạt Giống",
+        "steps": "Số Bước"
+      },
+      "graph": "Đồ Thị",
+      "exitCompare": "Ngừng So Sánh",
+      "imageCount_other": "{{count}} hình ảnh",
+      "metadata": "Metadata",
+      "slider": "Thanh Trượt",
+      "hover": "Di Chuột",
+      "workflow": "Workflow",
+      "selectForCompare": "Chọn Để So Sánh",
+      "imageActions": "Hành Động Với Hình Ảnh",
+      "metadataLabels": {
+        "app_version": "Được Tạo Bởi",
+        "generation_mode": "Chế Độ Tạo Sinh",
+        "cfg_rescale_multiplier": "Hệ Số Nhân Thang CFG",
+        "strength": "Sức Mạnh Khử Nhiễu",
+        "refiner_steps": "Số Bước Refiner",
+        "refiner_start": "Bắt Đầu Refiner",
+        "image_size": "Kích Thước Ảnh",
+        "duration": "Thời Lượng",
+        "resolution": "Độ Phân Giải",
+        "aspect_ratio": "Tỉ Lệ",
+        "vae": "VAE",
+        "refiner_model": "Model Refiner",
+        "loras": "LoRA",
+        "canvas_layers": "Layer Canvas"
+      }
+    },
+    "queue": {
+      "batch": "Lô",
+      "cancelAllExceptCurrent": "Huỷ Bỏ Tất Cả Ngoại Trừ Mục Hiện Tại",
+      "cancelBatch": "Huỷ Bỏ Lô",
+      "cache": {
+        "clear": "Dọn Dẹp",
+        "clearModels": "Dọn Cache Model",
+        "disable": "Tắt",
+        "enable": "Bật",
+        "loading": "Đang Tải...",
+        "models": "Models"
+      },
+      "cancelCurrentItem": "Huỷ Bỏ Mục Hiện Tại",
+      "detailViews": {
+        "error": "Lỗi",
+        "graph": "Đồ Thị",
+        "item": "Mục",
+        "workflow": "Workflow"
+      },
+      "invocationCache": {
+        "clearDone": "Bộ Nhớ Đệm Đã Được Dọn",
+        "disableDone": "Bộ Nhớ Đệm Đã Tắt",
+        "enableDone": "Bộ Nhớ Đệm Đã Bật",
+        "off": "Tắt"
+      },
+      "modelCache": {
+        "cleared": "Cache Model Đã Được Dọn"
+      },
+      "openQueue": "Mở Queue",
+      "pauseProcessor": "Dừng Lại Bộ Xử Lý",
+      "processorPaused": "Bộ Xử Lý Đã Dừng Lại",
+      "processorResumed": "Bộ Xử Lý Đã Tiếp Tục",
+      "queueCleared": "Hàng Đã Được Dọn Sạch",
+      "resumeProcessor": "Tiếp Tục Bộ Xử Lý"
+    },
+    "autosaveStatus": {
+      "error": "Thất Bại"
+    },
+    "canvas": {
+      "commands": {
+        "newRasterLayer": "Layer Dạng Raster Mới",
+        "invertSelection": "Đảo Ngược Phần Chọn",
+        "selectAll": "Chọn Tất Cả",
+        "zoomTo100": "Phóng To Vào 100%",
+        "zoomTo200": "Phóng To Vào 200%",
+        "zoomTo400": "Phóng To Vào 400%",
+        "zoomTo800": "Phóng To Vào 800%"
+      },
+      "contextMenu": {
+        "newControlLayer": "Layer Điều Khiển Được Mới",
+        "newGlobalReferenceImage": "Ảnh Mẫu Toàn Vùng Mới",
+        "newRasterLayer": "Layer Dạng Raster Mới",
+        "newRegionalReferenceImage": "Ảnh Mẫu Khu Vực Mới",
+        "saveCanvasToGallery": "Lưu Canvas Vào Thư Viện Ảnh",
+        "saveToGallery": "Lưu Vào Thư Viện Ảnh",
+        "saved": "Đã Lưu Vào Thư Viện Ảnh"
+      },
+      "controls": {
+        "redo": "Làm Lại",
+        "undo": "Hoàn Tác"
+      },
+      "import": {
+        "control": "Layer Điều Khiển Được",
+        "inpaintMask": "Lớp Phủ Inpaint",
+        "raster": "Layer Dạng Raster",
+        "regionalGuidance": "Chỉ Dẫn Khu Vực",
+        "regionalReference": "Ảnh Mẫu Khu Vực"
+      },
+      "settings": {
+        "clearCaches": "Xoá Bộ Nhớ Đệm",
+        "invertBrushScroll": "Cuộn Ngược Lại Cho Cỡ Cọ",
+        "logDebugInfo": "Thông Tin Log Gỡ Lỗi",
+        "outputOnlyMaskedRegions": "Chỉ Xuất Đầu Ra Ở Vùng Tạo Sinh",
+        "sections": {
+          "behavior": "Hành Vi",
+          "debug": "Gỡ Lỗi",
+          "display": "Hiển Thị",
+          "grid": "Lưới"
+        },
+        "showProgressOnCanvas": "Hiện Quá Trình Xử Lý Lên Canvas",
+        "snapToGrid": "Gắn Vào Lưới"
+      },
+      "staging": {
+        "autoSwitchOff": "Tắt",
+        "autoSwitchProgress": "Đang Chạy",
+        "generating": "Đang Tạo Sinh",
+        "saveToGallery": "Lưu Vào Thư Viện Ảnh",
+        "saved": "Đã Lưu Vào Thư Viện Ảnh"
+      },
+      "toolOptions": {
+        "gradientLinear": "Tuyến Tính",
+        "opacity": "Độ Mờ Đục",
+        "selectAll": "Chọn Tất Cả",
+        "selectionAdd": "Thêm",
+        "selectionReplace": "Thay Thế",
+        "shapeRect": "Hình Chữ Nhật",
+        "textWeight": "Trọng Lượng"
+      },
+      "tools": {
+        "brush": "Cọ",
+        "colorPicker": "Chọn Màu",
+        "eraser": "Tẩy",
+        "move": "Di Chuyển",
+        "sam": "Chọn Đối Tượng",
+        "text": "Văn Bản",
+        "transform": "Biến Hình"
+      }
+    },
+    "workflow": {
+      "about": "Giới Thiệu",
+      "addNode": "Thêm Node",
+      "addNodeDialog": {
+        "currentImageTitle": "Hình Ảnh Hiện Tại",
+        "loading": "Đang Tải Node...",
+        "notesTitle": "Ghi Chú",
+        "search": "Tìm node",
+        "searchPlaceholder": "Tìm node"
+      },
+      "author": "Tác Giả",
+      "contact": "Thông Tin Liên Lạc",
+      "description": "Dòng Mô Tả",
+      "details": "Chi Tiết",
+      "detailsWithEllipsis": "Chi Tiết",
+      "formBuilder": {
+        "addOption": "Thêm Lựa Chọn",
+        "control": "Điều Khiển",
+        "controlDropdown": "Danh Sách Thả Xuống",
+        "controlNumberInput": "Đầu Vào",
+        "controlSlider": "Thanh Trượt",
+        "controlTextInput": "Đầu Vào",
+        "maximum": "Tối Đa",
+        "minimum": "Tối Thiểu",
+        "optionLabelPlaceholder": "Nhãn Tên",
+        "optionValuePlaceholder": "Giá Trị",
+        "step": "Bước",
+        "elements": {
+          "divider": "Gạch Chia",
+          "heading": "Đầu Dòng",
+          "nodeField": "Vùng Node",
+          "text": "Văn Bản"
+        },
+        "headingPlaceholder": "Đầu Dòng",
+        "remove": "Xóa Khỏi Vùng Nhập",
+        "textPlaceholder": "Văn Bản"
+      },
+      "generating": "Đang Tạo Sinh",
+      "inspectorTabs": {
+        "data": "Dữ Liệu",
+        "details": "Chi Tiết",
+        "outputs": "Đầu Ra",
+        "template": "Mẫu Trình Bày"
+      },
+      "library": "Thư Viện Workflow",
+      "libraryWithEllipsis": "Thư Viện Workflow",
+      "newWorkflow": "Workflow Mới",
+      "nodeTemplate": "Mẫu Trình Bày Của Node",
+      "notes": "Ghi Chú",
+      "runStatus": {
+        "completed": "Hoàn Tất",
+        "failed": "Thất Bại"
+      },
+      "status": "Trạng Thái",
+      "tags": "Nhãn",
+      "toolbar": {
+        "fitView": "Chế Độ Xem Vừa Khớp",
+        "nodeOpacity": "Độ Mờ Đục Của Node",
+        "redo": "Làm Lại",
+        "zoomIn": "Phóng To",
+        "zoomOut": "Phóng Nhỏ",
+        "undo": "Hoàn Tác"
+      },
+      "type": "Loại",
+      "version": "Phiên Bản"
+    },
+    "layers": {
+      "actions": {
+        "addControlLayer": "Layer Điều Khiển Được",
+        "addInpaintMask": "Lớp Phủ Inpaint",
+        "addRasterLayer": "Layer Dạng Raster",
+        "addRegionalGuidance": "Chỉ Dẫn Khu Vực",
+        "addRegionalReferenceImage": "Ảnh Mẫu Khu Vực",
+        "bookmarkForQuickSwitch": "Đánh Dấu Để Đổi Nhanh",
+        "delete": "Xoá Layer",
+        "mergeDown": "Gộp Xuống",
+        "moveBackward": "Chuyển Xuống Cuối",
+        "moveForward": "Chuyển Lên Đầu",
+        "moveToBack": "Chuyển Về Sau",
+        "moveToFront": "Chuyển Lên Trước",
+        "opacity": "Độ Mờ Đục",
+        "selectObject": "Chọn Đối Tượng",
+        "transform": "Biến Hình"
+      },
+      "control": {
+        "apply": "Áp Dụng",
+        "applyFilter": "Áp Dụng Bộ Lộc",
+        "cancel": "Huỷ Bỏ",
+        "filter": "Bộ Lọc",
+        "filterParams": {
+          "amount": "Lượng Nhiễu",
+          "blur_type": "Dạng Làm Mờ",
+          "channel": "Kênh Màu",
+          "coarse": "Thô",
+          "distance_threshold": "Ngưỡng Xa",
+          "draw_body": "Vẽ Cơ Thể",
+          "draw_face": "Vẽ Mặt",
+          "draw_hands": "Vẽ Tay",
+          "high_threshold": "Ngưỡng Cao",
+          "low_threshold": "Ngưỡng Thấp",
+          "max_faces": "Số Lượng Mặt Tối Đa",
+          "min_confidence": "Độ Tư Tin Tối Thiểu",
+          "model": "Model Hình Ảnh Sang Hình Ảnh",
+          "model_size": "Kích Thước Model",
+          "quantize_edges": "Lượng Tử Hoá Cạnh",
+          "scale_factor": "Hệ Số Tỉ Lệ",
+          "scale": "Tỉ Lệ",
+          "score_threshold": "Ngưỡng Điểm",
+          "scribble": "Vẽ Nguệch Ngoạc",
+          "tile_size": "Kích Thước Khối",
+          "noise_type": "Dạng Nhiễu",
+          "radius": "Radius",
+          "value": "Giá Trị"
+        },
+        "filterOptions": {
+          "blur_type": {
+            "box": "Box",
+            "gaussian": "Gaussian"
+          },
+          "channel": {
+            "alpha": "Độ Trong Suốt (rgbA)",
+            "black": "Đen (cmyK)",
+            "blue": "Lam (rgBa)",
+            "cb": "Cb (yCc)",
+            "cr": "Cr (ycC)",
+            "cyan": "Lục Lam (Cmyk)",
+            "green": "Lục (rGba)",
+            "hue": "Vùng Màu (Hsv)",
+            "lab_a": "A (lAb)",
+            "lab_b": "B (laB)",
+            "luminosity": "Độ Sáng (Lab)",
+            "magenta": "Hồng Đỏ (cMyk)",
+            "red": "Đỏ (Rgba)",
+            "saturation": "Độ Bão Hoà (hSv)",
+            "value": "Độ Sáng (hsV)",
+            "y": "Y (Ycc)",
+            "yellow": "Vàng (cmYk)"
+          },
+          "model_size": {
+            "base": "Base",
+            "large": "Large",
+            "small": "Small",
+            "small_v2": "Small v2"
+          },
+          "noise_type": {
+            "gaussian": "Gaussian"
+          }
+        },
+        "filters": {
+          "adjust_image": "Điều Chỉnh Ảnh",
+          "color_map": "Dữ Liệu Màu",
+          "content_shuffle": "Xáo Trộn Nội Dung",
+          "depth_anything_depth_estimation": "Depth Anything",
+          "normal_map": "Dữ Liệu Bình Thường",
+          "scribble_edge_detection": "Vẽ Nguệch Ngoạc"
+        },
+        "kinds": {
+          "control_lora": "LoRA Điều Khiển Được",
+          "controlnet": "ControlNet",
+          "t2i_adapter": "T2I Adapter"
+        },
+        "model": "Model",
+        "validation": {
+          "flux_fill_control_lora": "LoRA Điều Khiển Được không tương tích với FLUX Fill"
+        },
+        "weight": "Trọng Lượng",
+        "families": {
+          "normal": "Dữ Liệu Bình Thường",
+          "scribble": "Vẽ Nguệch Ngoạc",
+          "color": "Dữ Liệu Màu",
+          "shuffle": "Xáo Trộn Nội Dung"
+        },
+        "modelAction": {
+          "reset": "Làm Mới"
+        },
+        "priorityModes": {
+          "more_prompt": "Lệnh",
+          "balanced": "Cân bằng",
+          "more_control": "Điều Khiển"
+        },
+        "rows": {
+          "image": "Hình Ảnh",
+          "type": "Loại",
+          "steps": "Số Bước"
+        },
+        "source": {
+          "upload": "Tải Lên",
+          "replace": "Thay Thế"
+        },
+        "typeHint": {
+          "models_other": "{{count}} model"
+        }
+      },
+      "rasterFilter": {
+        "categories": {
+          "upscale": "Upscale (Nâng Cấp Chất Lượng Hình Ảnh)"
+        },
+        "cancel": "Huỷ Bỏ",
+        "copy": "Sao Chép",
+        "preview": "Xem Trước",
+        "process": "Xử Lý",
+        "replace": "Thay Thế",
+        "title": "Bộ Lọc"
+      },
+      "selectObject": {
+        "exclude": "Loại Trừ",
+        "include": "Bao Gồm",
+        "model": "Model",
+        "prompt": "Lệnh",
+        "promptMode": "Lệnh",
+        "saveAs": "Lưu Như",
+        "saveAs_control": "Layer Điều Khiển Được",
+        "saveAs_inpaint_mask": "Lớp Phủ Inpaint",
+        "saveAs_raster": "Layer Dạng Raster",
+        "saveAs_regional_guidance": "Chỉ Dẫn Khu Vực",
+        "title": "Chọn Đối Tượng"
+      },
+      "runWorkflow": {
+        "cancel": "Huỷ Bỏ",
+        "gallery": "Thư Viện Ảnh",
+        "replace": "Thay Đổi Layer"
+      },
+      "addLayer": "Thêm Layer",
+      "adjustments": {
+        "amount": "Lượng Nhiễu",
+        "channel": "Kênh Màu",
+        "channels": {
+          "r": "Đỏ",
+          "g": "Lục",
+          "b": "Lam"
+        },
+        "noiseAmount": "Lượng Nhiễu",
+        "noiseDistributions": {
+          "gaussian": "Gaussian"
+        }
+      },
+      "groupActions": {
+        "mergeVisible": "Gộp Layer Đang Hiển Thị"
+      },
+      "groups": {
+        "control": "Layer Điều Khiển Được",
+        "inpaint_mask": "Lớp Phủ Inpaint",
+        "raster": "Layer Dạng Raster",
+        "regional_guidance": "Chỉ Dẫn Khu Vực"
+      },
+      "maskFill": {
+        "color": "Màu Lấp Đầy",
+        "denoiseLimit": "Giới Hạn Khử Nhiễu",
+        "invert": "Đảo Ngược Lớp Phủ",
+        "style": "Kiểu Lấp Đầy",
+        "styles": {
+          "crosshatch": "Đường Chéo Song Song (Crosshatch)",
+          "grid": "Theo Lưới",
+          "horizontal": "Đường Ngang",
+          "solid": "Chắc Chắn",
+          "vertical": "Đường Dọc"
+        }
+      },
+      "menuGroups": {
+        "layers": "Layer",
+        "regional": "Khu Vực"
+      },
+      "labels": {
+        "none": "Không Có",
+        "red": "Đỏ",
+        "green": "Lục",
+        "blue": "Lam"
+      },
+      "regionalGuidance": {
+        "addNegativePrompt": "Thêm Lệnh Tiêu Cực",
+        "layoutKinds": {
+          "text": "Văn Bản"
+        },
+        "methods": {
+          "style_precise": "Phong Cách (Chính Xác)",
+          "style_strong": "Phong Cách (Mạnh Mẽ)"
+        },
+        "model": "Model",
+        "negativePrompt": "Lệnh Tiêu Cực",
+        "negativePromptAdd": "Lệnh Tiêu Cực",
+        "positivePrompt": "Lệnh Tích Cực",
+        "referenceImage": "Ảnh Mẫu",
+        "removeNegativePrompt": "Xóa Lệnh Tiêu Cực",
+        "selectModel": "Chọn Model",
+        "weight": "Trọng Lượng"
+      },
+      "types": {
+        "control": "Điều Khiển",
+        "image": "Hình Ảnh",
+        "text": "Văn Bản"
+      },
+      "vector": {
+        "fillColor": "Màu Lấp Đầy",
+        "edit": "Sửa",
+        "apply": "Áp Dụng",
+        "cancel": "Huỷ Bỏ",
+        "reset": "Làm Mới",
+        "undo": "Hoàn Tác",
+        "redo": "Làm Lại",
+        "delete": "Xoá",
+        "discard": "Bỏ Đi"
+      },
+      "colorPane": {
+        "background": "Màu Nền",
+        "channels": {
+          "blue": "Lam",
+          "green": "Lục",
+          "red": "Đỏ"
+        },
+        "foreground": "Màu Nổi"
+      },
+      "historyPane": {
+        "start": "Bắt Đầu",
+        "clear": "Xoá Lịch Sử",
+        "pointCanvas": "Canvas"
+      },
+      "modifiers": {
+        "disable": "Tắt",
+        "enable": "Bật",
+        "denoise": "Giới Hạn Khử Nhiễu"
+      }
+    },
+    "gallery": {
+      "archiveBoard": "Lưu trữ Bảng",
+      "deleteBoard": "Xoá Bảng",
+      "deleteConfirmLabel": "Xoá",
+      "deleteSelection": "Xoá Phần Được Lựa Chọn",
+      "downloadSelection": "Tải xuống Phần Được Lựa Chọn",
+      "imageCount_other": "{{count}} hình ảnh",
+      "imageSize": "Kích Thước Ảnh",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "Tải Từ Workflow"
+        },
+        "recall": {
+          "fields": {
+            "loras": "LoRA",
+            "prompts": "Lệnh",
+            "seed": "Hạt Giống",
+            "steps": "Số Bước"
+          },
+          "verbs": {
+            "clipSkip": "Dùng CLIP Skip",
+            "dimensions": "Dùng Kích Thước",
+            "prompts": "Dùng Lệnh",
+            "remix": "Phối Lại Hình Ảnh",
+            "seed": "Dùng Hạt Giống"
+          }
+        },
+        "upscale": {
+          "label": "Upscale (Nâng Cấp Chất Lượng Hình Ảnh)",
+          "sendTo": "Gửi Vào Upscale"
+        }
+      },
+      "picker": {
+        "boardsLabel": "Bảng",
+        "replaceMedia": "Thay Thế",
+        "upload": "Tải Lên"
+      },
+      "preparingDownload": "Chuẩn Bị Tải Xuống",
+      "missingFile": {
+        "remove": "Xoá Hình Ảnh"
+      },
+      "settings": "Cài Đặt Thư Viện Ảnh",
+      "settingsGridSize": "Lưới",
+      "mediaFilterAll": "Cả Hai",
+      "statusChipUnknown": "Thư Viện Ảnh",
+      "thumbnailFitAspect": "Tỉ Lệ",
+      "unarchiveBoard": "Ngừng Lưu Trữ Bảng",
+      "uncategorized": "Chưa Sắp Xếp",
+      "inProgress": "Đang Chạy",
+      "itemMenu": {
+        "copyToClipboard": "Sao Chép Vào Clipboard",
+        "deleteImage": "Xoá Hình Ảnh",
+        "downloadImage": "Tải Xuống Hình Ảnh",
+        "openInNewTab": "Mở Trong Tab Mới",
+        "useAsReferenceImage": "Dùng Làm Ảnh Mẫu"
+      }
+    },
+    "serverStatus": {
+      "connected": "Kết Nối Đến Server"
+    },
+    "video": {
+      "aspectRatio": "Tỉ Lệ",
+      "mainModel": "Model",
+      "seed": "Hạt Giống",
+      "steps": "Số Bước",
+      "trimEndShort": "Kết Thúc",
+      "trimStartShort": "Bắt Đầu",
+      "uploadImageReference": "Tải Lên Hình Ảnh",
+      "clearStaleMedia": "Dọn Dẹp",
+      "concepts": "LoRA"
+    },
+    "diagnostics": {
+      "details": "Chi Tiết"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "Hiệu Lực",
+    "clearTags": "Dọn Dẹp",
+    "layoutGrid": "Lưới",
+    "delete": "Xoá",
+    "deleteConfirmTitle": "Xoá Workflow",
+    "duplicate": "Nhân Bản",
+    "preview": {
+      "action": "Xem Trước",
+      "actionHint": "Xem Trước",
+      "downloadJson": "Tải Xuống Workflow Dưới Dạng JSON",
+      "emptyValue": "trống",
+      "findNone": "Không Có Mục Phù Hợp",
+      "graph": "Đồ Thị",
+      "inputs": "Đầu Vào",
+      "kindShared": "Nhóm",
+      "kindTemplate": "Mẫu Trình Bày",
+      "unknownNodeMarker": "Loại Node Không Rõ",
+      "valueOff": "Tắt",
+      "valueOn": "Bật",
+      "zoomIn": "Phóng To",
+      "zoomOut": "Phóng Nhỏ"
+    },
+    "loading": "Đang Tải Workflow",
+    "newWorkflow": "Workflow Mới",
+    "copyChoice": {
+      "copy": "Sao Chép"
+    },
+    "private": "Cá Nhân",
+    "requirementInstalled": "Được Tải Xuống Sẵn",
+    "retryDiscard": "Huỷ Bỏ",
+    "saveToLibraryConfirm": "Lưu",
+    "saved": "Workflow Đã Được Lưu",
+    "sortNewestFirst": "Mới Nhất Trước",
+    "sortOldestFirst": "Cũ Nhất Trước",
+    "tags": "Nhãn",
+    "title": "Workflow (Luồng Làm Việc)",
+    "workflowName": "Tên Workflow",
+    "sortName": "Tên",
+    "thumbnailFitCover": "Lấp Đầy",
+    "factCreated": "Đã Tạo",
+    "factUpdated": "Đã Cập Nhật",
+    "projectCopiesNone": "Không Có",
+    "sortDirectionGroup": "Phương Hướng"
+  },
+  "settingsDialog": {
+    "clearSearch": "Làm Sạch Thanh Tìm Kiếm",
+    "groups": {
+      "system": "Hệ Thống"
+    },
+    "fields": {
+      "clusterStrengthAuto": "Tự Động"
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Xoá"
+    },
+    "operation": {
+      "failed": "Thất Bại"
+    },
+    "list": {
+      "selectAll": "Chọn Tất Cả",
+      "delete": "Xoá"
+    }
+  },
+  "whatsNew": {
+    "readReleaseNotes": "Đọc Ghi Chú Phát Hành",
+    "whatsNewInInvoke": "Có Gì Mới Ở Invoke"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "apply": "Áp Dụng Lệnh Biến Đổi",
+        "undo": "Hoàn Tác",
+        "nextImage": "Ảnh tiếp theo",
+        "selectAll": "Chọn Tất Cả",
+        "addNode": "Thêm Node",
+        "swapImages": "Đổi Hình Ảnh",
+        "invoke": "Kích Hoạt"
+      }
+    }
+  }
+}

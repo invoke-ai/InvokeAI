@@ -1,17 +1,20 @@
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
-import { getSeedSequenceLength, getSeedStep, planSeedSubmission, SEED_MAX, wrapSeed } from '@platform/core/seed';
+import {
+  getIdenticalIterationCount,
+  getSeedSequenceLength,
+  getSeedStep,
+  planSeedSubmission,
+  SEED_MAX,
+  wrapSeed,
+} from '@platform/core/seed';
 import { describe, expect, it } from 'vitest';
 
-import type {
-  ComponentModelConfig,
-  GenerateWidgetValues,
-  LoraModelConfig,
-  MainModelConfig,
-  VaeModelConfig,
-} from './types';
+import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './types';
 
+import { COMPONENT_SLOTS } from './componentSlots';
 import {
   calculateNewSize,
+  clampDimension,
   cloneGenerateWidgetValues,
   isLoraCompatibleWithModel,
   isGenerateSettings,
@@ -168,7 +171,6 @@ describe('normalizeGenerateSettings', () => {
       hiDiffusionT2Ratio: 'late',
       hiDiffusionWindowAttentionEnabled: 1,
       loras: [{ isEnabled: true, model: { key: 'k', name: 'n', type: 'main' }, weight: 1 }],
-      vae: { key: 'k', name: 'n', type: 'main' },
       vaePrecision: 'fp64',
     });
 
@@ -179,7 +181,6 @@ describe('normalizeGenerateSettings', () => {
     expect(normalized?.hiDiffusionT1Ratio).toBeNull();
     expect(normalized?.hiDiffusionT2Ratio).toBeNull();
     expect(normalized?.loras).toEqual([]);
-    expect(normalized?.vae).toBeNull();
     expect(normalized?.vaePrecision).toBe('fp32');
   });
 
@@ -269,19 +270,13 @@ describe('normalizeGenerateSettings', () => {
     });
   });
 
-  it('drops malformed persisted model identifiers missing a base', () => {
+  it('drops persisted concepts whose model is missing a base', () => {
     const normalized = normalizeGenerateSettings({
       ...legacyStoredValues,
       loras: [{ isEnabled: true, model: { key: 'lora', name: 'LoRA', type: 'lora' }, weight: 1 }],
-      mistralEncoderModel: { key: 'mistral', name: 'Mistral', type: 'mistral_encoder' },
-      qwen3EncoderModel: { key: 'qwen3', name: 'Qwen3', type: 'qwen3_encoder' },
-      vae: { key: 'vae', name: 'VAE', type: 'vae' },
     });
 
     expect(normalized?.loras).toEqual([]);
-    expect(normalized?.mistralEncoderModel).toBeNull();
-    expect(normalized?.qwen3EncoderModel).toBeNull();
-    expect(normalized?.vae).toBeNull();
   });
 
   it('is idempotent across persisted-value variations', () => {
@@ -370,87 +365,87 @@ describe('the MOSS-Image skip layers', () => {
 
 describe('Generate widget value snapshots', () => {
   const model: MainModelConfig = { base: 'flux2', key: 'model', name: 'Old Model', type: 'main' };
-  const component: ComponentModelConfig = { base: 'any', key: 'qwen3', name: 'Old Qwen3', type: 'qwen3_encoder' };
-  const mistral: ComponentModelConfig = {
-    base: 'any',
-    key: 'mistral',
-    name: 'Old Mistral',
-    type: 'mistral_encoder',
-  };
-  const vae: VaeModelConfig = { base: 'flux2', key: 'vae', name: 'Old VAE', type: 'vae' };
   const lora: LoraModelConfig = { base: 'flux2', key: 'lora', name: 'Old LoRA', type: 'lora' };
   const values: GenerateWidgetValues = {
-    ...(normalizeGenerateSettings(legacyStoredValues) as NonNullable<ReturnType<typeof normalizeGenerateSettings>>),
-    clipEmbedModel: { base: 'any', key: 'clip', name: 'CLIP', type: 'clip_embed', variant: 'large' },
-    componentSourceModel: model,
+    ...normalizeGenerateSettings(legacyStoredValues)!,
     loras: [{ isEnabled: true, model: lora, weight: 0.5 }],
-    mistralEncoderModel: mistral,
     model,
     modelKey: model.key,
-    qwen3EncoderModel: component,
-    vae,
   };
 
-  it('deep-clones every nested model selection', () => {
+  it('deep-clones the model and concepts', () => {
     const clone = cloneGenerateWidgetValues(values);
 
     expect(clone).toEqual(values);
     expect(clone.model).not.toBe(values.model);
-    expect(clone.componentSourceModel).not.toBe(values.componentSourceModel);
-    expect(clone.mistralEncoderModel).not.toBe(values.mistralEncoderModel);
-    expect(clone.qwen3EncoderModel).not.toBe(values.qwen3EncoderModel);
-    expect(clone.vae).not.toBe(values.vae);
     expect(clone.loras[0]).not.toBe(values.loras[0]);
     expect(clone.loras[0]?.model).not.toBe(values.loras[0]?.model);
   });
 
   it('uses current backend model records for same-key stored selections', () => {
     const currentModel = { ...model, format: 'diffusers' as const, name: 'Current Model' };
-    const currentComponent = { ...component, name: 'Current Qwen3' };
-    const currentMistral = { ...mistral, name: 'Current Mistral' };
-    const currentVae = { ...vae, name: 'Current VAE' };
     const currentLora = { ...lora, name: 'Current LoRA' };
-    const synced = syncGenerateWidgetValuesWithModels(values, [
-      currentModel,
-      currentComponent,
-      currentMistral,
-      currentVae,
-      currentLora,
-    ]);
+    const synced = syncGenerateWidgetValuesWithModels(values, [currentModel, currentLora]);
 
     expect(synced.model).toBe(currentModel);
-    expect(synced.componentSourceModel).toBe(currentModel);
-    expect(synced.mistralEncoderModel).toBe(currentMistral);
-    expect(synced.qwen3EncoderModel).toBe(currentComponent);
-    expect(synced.vae).toBe(currentVae);
     expect(synced.loras[0]?.model).toBe(currentLora);
   });
 
   it('does not resync cloned current model snapshots by reference alone', () => {
-    const currentModel = { ...model, format: 'diffusers' as const, name: 'Current Model' };
-    const currentComponent = { ...component, name: 'Current Qwen3' };
-    const currentMistral = { ...mistral, name: 'Current Mistral' };
-    const currentVae = { ...vae, name: 'Current VAE' };
-    const currentLora = { ...lora, name: 'Current LoRA' };
-    const currentValues = {
-      ...values,
-      componentSourceModel: currentModel,
-      loras: [{ isEnabled: true, model: currentLora, weight: 0.5 }],
-      model: currentModel,
-      mistralEncoderModel: currentMistral,
-      qwen3EncoderModel: currentComponent,
-      vae: currentVae,
-    };
-    const clonedValues = cloneGenerateWidgetValues(currentValues);
-    const synced = syncGenerateWidgetValuesWithModels(clonedValues, [
-      currentModel,
-      currentComponent,
-      currentMistral,
-      currentVae,
-      currentLora,
-    ]);
+    const clonedValues = cloneGenerateWidgetValues(values);
 
-    expect(synced).toBe(clonedValues);
+    expect(syncGenerateWidgetValuesWithModels(clonedValues, [{ ...model }, { ...lora }])).toBe(clonedValues);
+  });
+
+  const SLOT_MODELS = {
+    component: {
+      rejected: { name: 'No base', type: 't5_encoder' },
+      own: { base: 'any', name: 'T5', type: 't5_encoder' },
+    },
+    main: {
+      rejected: { base: 'sdxl', name: 'A VAE', type: 'vae' },
+      own: { base: 'sdxl', name: 'Main', type: 'main' },
+    },
+    vae: { rejected: { base: 'sdxl', name: 'A main', type: 'main' }, own: { base: 'sdxl', name: 'VAE', type: 'vae' } },
+  } as const;
+
+  const slotPicks = COMPONENT_SLOTS.map(({ holds, setting }) => {
+    const stored = { ...SLOT_MODELS[holds].own, key: 'picked' };
+
+    return {
+      rejected: { ...SLOT_MODELS[holds].rejected, key: 'picked' },
+      setting,
+      stored,
+      withPick: { ...values, [setting]: stored } as GenerateWidgetValues,
+    };
+  });
+
+  it('keeps a persisted slot pick and drops a malformed one or, for a main or VAE slot, one of another kind', () => {
+    for (const { rejected, setting, stored } of slotPicks) {
+      expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: stored })?.[setting], setting).toEqual(
+        stored
+      );
+      expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: rejected })?.[setting], setting).toBeNull();
+    }
+  });
+
+  it('clones every slot pick', () => {
+    for (const { setting, stored, withPick } of slotPicks) {
+      const cloned = cloneGenerateWidgetValues(withPick)[setting];
+
+      expect(cloned, setting).toEqual(stored);
+      expect(cloned, setting).not.toBe(stored);
+    }
+  });
+
+  it("takes the catalog's record of every slot pick, unless that record is malformed or, for a main or VAE slot, of another kind", () => {
+    for (const { rejected, setting, stored, withPick } of slotPicks) {
+      const current = { ...stored, name: 'Current' };
+
+      expect(syncGenerateWidgetValuesWithModels(withPick, [current])[setting], setting).toBe(current);
+      expect(syncGenerateWidgetValuesWithModels(withPick, [{ ...stored }]), setting).toBe(withPick);
+      expect(syncGenerateWidgetValuesWithModels(withPick, [rejected]), setting).toBe(withPick);
+    }
   });
 });
 
@@ -467,29 +462,39 @@ describe('LoRA settings helpers', () => {
 
 describe('dimension helpers', () => {
   it('fits a ratio into a pixel area on the dimension grid', () => {
-    const { height, width } = calculateNewSize(1, 1024 * 1024);
+    const { height, width } = calculateNewSize(1, 1024 * 1024, 8, 4096);
 
     expect(width).toBe(1024);
     expect(height).toBe(1024);
 
-    const wide = calculateNewSize(16 / 9, 1024 * 1024);
+    const wide = calculateNewSize(16 / 9, 1024 * 1024, 8, 4096);
 
     expect(wide.width % 8).toBe(0);
     expect(wide.height % 8).toBe(0);
     expect(wide.width / wide.height).toBeCloseTo(16 / 9, 1);
   });
 
+  it('fits and clamps against the architecture maximum it is given', () => {
+    // 6272 is the largest side MiniMax H3 Image renders.
+    expect(clampDimension(5472, 32, 6272)).toBe(5472);
+    expect(clampDimension(6304, 32, 6272)).toBe(6272);
+    expect(clampDimension(6304, 32, 4096)).toBe(4096);
+    // 16:9 at 6144 wide x 3456 high is within 6272, so it is not scaled down.
+    expect(calculateNewSize(16 / 9, 6144 * 3456, 32, 6272)).toEqual({ height: 3456, width: 6144 });
+    expect(calculateNewSize(16 / 9, 8000 * 8000, 32, 6272).width).toBe(6272);
+  });
+
   it('keeps the ratio at the size limits, scaling both sides instead of clamping one', () => {
     // 6144² at 16:9 is 8192×4608; halved to fit 4096.
-    expect(calculateNewSize(16 / 9, 6144 * 6144)).toEqual({ height: 2304, width: 4096 });
+    expect(calculateNewSize(16 / 9, 6144 * 6144, 8, 4096)).toEqual({ height: 2304, width: 4096 });
     // 2048² at 8:1 is 5792.6×724.1; scaled to fit 4096 wide, the height is exactly 512.
-    expect(calculateNewSize(8, 2048 * 2048)).toEqual({ height: 512, width: 4096 });
+    expect(calculateNewSize(8, 2048 * 2048, 8, 4096)).toEqual({ height: 512, width: 4096 });
     // 32² is below the 64px minimum on both sides.
-    expect(calculateNewSize(1, 32 * 32)).toEqual({ height: 64, width: 64 });
+    expect(calculateNewSize(1, 32 * 32, 8, 4096)).toEqual({ height: 64, width: 64 });
     // 48² at 4:1 is 96×24; scaled so the short side is 64, then 256×64.
-    expect(calculateNewSize(4, 48 * 48)).toEqual({ height: 64, width: 256 });
+    expect(calculateNewSize(4, 48 * 48, 8, 4096)).toEqual({ height: 64, width: 256 });
     // 64:1 is the widest ratio both limits allow: 4096×64 exactly.
-    expect(calculateNewSize(64, 1024 * 1024)).toEqual({ height: 64, width: 4096 });
+    expect(calculateNewSize(64, 1024 * 1024, 8, 4096)).toEqual({ height: 64, width: 4096 });
   });
 
   it('keeps a reference name through normalizing, trimmed and capped, and drops one that is empty or not text', () => {
@@ -541,43 +546,26 @@ describe('getSeedSequenceLength', () => {
   });
 });
 
+describe('getIdenticalIterationCount', () => {
+  it.each([
+    ['fixed', 4, 4],
+    ['fixed', 1, 0],
+    ['increment', 4, 0],
+    ['decrement', 4, 0],
+    ['random', 4, 0],
+  ] as const)('counts a %s seed over %i iterations as %i identical', (seedMode, batchCount, expected) => {
+    expect(getIdenticalIterationCount({ batchCount, seedMode })).toBe(expected);
+  });
+});
+
 describe('planSeedSubmission', () => {
   const plan = (seedMode: Parameters<typeof planSeedSubmission>[0]['seedMode'], startSeed = 42, batchCount = 3) =>
     planSeedSubmission({ batchCount, promptCount: 1, seedBehaviour: 'per-iteration', seedMode, startSeed });
 
-  it('advances the editable seed past the batch only in the stepping modes', () => {
-    expect(plan('increment')).toEqual({
-      lastSeed: 44,
-      nextSeed: 45,
-      seedMode: 'increment',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
-    expect(plan('decrement')).toEqual({
-      lastSeed: 40,
-      nextSeed: 39,
-      seedMode: 'decrement',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: -1,
-    });
-    expect(plan('fixed')).toEqual({
-      lastSeed: 42,
-      nextSeed: null,
-      seedMode: 'fixed',
-      sequenceLength: 1,
-      startSeed: 42,
-      step: 0,
-    });
-    expect(plan('random')).toEqual({
-      lastSeed: 44,
-      nextSeed: null,
-      seedMode: 'random',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
+  it('spans the seeds one submission walks from the entered seed, wrapping past 0', () => {
+    expect(plan('increment')).toEqual({ lastSeed: 44, sequenceLength: 3, startSeed: 42 });
+    expect(plan('decrement', 1)).toEqual({ lastSeed: 4_294_967_295, sequenceLength: 3, startSeed: 1 });
+    expect(plan('fixed')).toEqual({ lastSeed: 42, sequenceLength: 1, startSeed: 42 });
   });
 });
 

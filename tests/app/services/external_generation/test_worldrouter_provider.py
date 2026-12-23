@@ -275,6 +275,25 @@ def test_worldrouter_keeps_billed_images_when_one_download_fails(monkeypatch: py
     assert [image.image.getpixel((0, 0)) for image in result.images] == [(255, 0, 0)]
 
 
+def test_worldrouter_keeps_billed_images_when_inline_image_decode_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.app.services.external_generation.providers import worldrouter
+
+    decode = worldrouter.decode_image_base64
+    good_image = base64.b64encode(_png_bytes("red")).decode()
+
+    def decode_with_failure(encoded: str) -> Any:
+        if encoded == "truncated-image":
+            raise OSError("image file is truncated")
+        return decode(encoded)
+
+    monkeypatch.setattr(worldrouter, "decode_image_base64", decode_with_failure)
+    _respond_with(monkeypatch, [{"b64_json": "truncated-image"}, {"b64_json": good_image}])
+
+    result = _provider().generate(_request("gpt-image-2.6-flare", num_images=2))
+
+    assert [image.image.getpixel((0, 0)) for image in result.images] == [(255, 0, 0)]
+
+
 def test_worldrouter_truncates_provider_error_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "requests.post", lambda *_args, **_kwargs: DummyResponse(ok=False, status_code=502, text="x" * 5000)
