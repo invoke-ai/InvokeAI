@@ -156,6 +156,7 @@
     "string value z_image_text_encoder prompt",
     "tiled_multi_diffusion_denoise_latents latents l2i latents",
     "unsharp_mask image img_resize image",
+    "vae_loader vae kandinsky_image_sr_upscale vae",
     "z_image_control control z_image_denoise control",
     "z_image_denoise latents z_image_l2i latents",
     "z_image_i2l latents z_image_denoise latents",
@@ -1069,6 +1070,33 @@
         "value"
       ]
     },
+    "kandinsky_image_sr_upscale": {
+      "inputs": [
+        "vae"
+      ],
+      "literalInputs": {
+        "creativity": [
+          0,
+          4,
+          8
+        ],
+        "image": [],
+        "is_intermediate": [
+          false
+        ],
+        "metadata": [],
+        "model": [],
+        "upscale_factor": [
+          1,
+          2,
+          4
+        ],
+        "use_cache": [
+          false
+        ]
+      },
+      "outputs": []
+    },
     "krea2_denoise": {
       "inputs": [
         "latents",
@@ -1682,6 +1710,21 @@
       },
       "outputs": [
         "image"
+      ]
+    },
+    "vae_loader": {
+      "inputs": [],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ],
+        "vae_model": []
+      },
+      "outputs": [
+        "vae"
       ]
     },
     "z_image_control": {

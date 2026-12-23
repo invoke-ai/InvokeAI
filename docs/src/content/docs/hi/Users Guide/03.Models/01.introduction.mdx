@@ -1,7 +1,7 @@
 ---
 title: मीडिया जनरेशन models को मैनेज करना
 description: Model Manager में इमेज और वीडियो models इंस्टॉल करें, उनकी API keys जोड़ें, उन्हें एडिट करें और उनका रखरखाव करें।
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -26,7 +26,7 @@ Invoke, models के साथ जनरेट करता है: लोक�
     **ControlNets**, **T2I Adapters** और **Control LoRAs** यह मार्गदर्शन करते हैं कि चीज़ें कहाँ जाएँ, उदाहरण के लिए किसी pose की नकल करके। **IP Adapters** और **FLUX Redux** एक reference इमेज लेते हैं।
   </Card>
   <Card title="Upscalers" icon="up-arrow">
-    इमेज को बड़ा करते हैं। Model Manager इन्हें **Image-to-Image** models के रूप में सूचीबद्ध करता है।
+    इमेज को बड़ा करते हैं। Model Manager, Real-ESRGAN जैसे Spandrel upscalers को **Image-to-Image** models के रूप में सूचीबद्ध करता है। Kandinsky ImageSR, एक ही step वाला diffusion upscaler जो इमेज को उनके मूल आकार में भी बेहतर बनाता है, **Kandinsky ImageSR Upscale** workflow node में चलता है।
   </Card>
   <Card title="सहायक models" icon="setting">
     **VAEs** और text encoders, जो आमतौर पर उन्हें चाहने वाले main model के साथ इंस्टॉल होते हैं। **LLaVA OneVision** इमेज का वर्णन करता है, और **Text LLMs** छोटे prompts को विस्तार देते हैं।

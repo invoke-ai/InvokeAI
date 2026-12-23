@@ -14,6 +14,7 @@ export {
   isUpscaleSourceMetadataCurrent,
   normalizeUpscaleWidgetValues,
   readsUpscalePrompt,
+  readsUpscaleSourceMetadata,
   resolveUpscaleSeed,
   resolveUpscaleSubmissionValues,
   syncUpscaleWidgetValuesWithModels,

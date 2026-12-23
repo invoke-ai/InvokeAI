@@ -22,6 +22,7 @@ from safetensors.torch import save_file
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
+from invokeai.backend.model_manager.configs.kandinsky_image_sr import KandinskyImageSR_Checkpoint_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Anima_Config,
     Main_Checkpoint_ErnieImage_Config,
@@ -53,6 +54,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import (
 )
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4CheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import KandinskyImageSRCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3TextEncoderCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderCheckpointLoader
@@ -240,6 +242,9 @@ def cold_loader(monkeypatch, tmp_path):
             SubModelType.TextEncoder,
             "mmap",
         ),
+        (KandinskyImageSRCheckpointLoader, KandinskyImageSR_Checkpoint_Config, SubModelType.Transformer, "auto"),
+        # An unnamed submodel is the transformer, the only thing the file holds.
+        (KandinskyImageSRCheckpointLoader, KandinskyImageSR_Checkpoint_Config, None, "auto"),
         (MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
         (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
         (QwenImageCheckpointModel, Main_Checkpoint_QwenImage_Config, SubModelType.Transformer, "auto"),
@@ -264,13 +269,16 @@ def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
     patch_integrated_cuda(monkeypatch, platform="win32")
     monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * size))
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * size)
-    monkeypatch.setattr(loader, "_load_model", lambda *_: torch.nn.Linear(2, 2))
+    opened: list[object] = []
+    monkeypatch.setattr(loader, "_load_model", lambda *args: opened.append(args) or torch.nn.Linear(2, 2))
     # Explicit mmap readers map either dtype; auto readers mmap dense weights and pread fp8 weights.
     if reader == "mmap" or dtype == torch.bfloat16:
         with pytest.raises(torch.OutOfMemoryError, match="Windows commit"):
             loader.load_model(config, submodel)
+        assert opened == [], "the file was opened although its commit was not available"
     else:
         loader.load_model(config, submodel)
+        assert len(opened) == 1
 
 
 @pytest.mark.parametrize(("platform", "include_host"), [("linux", True), ("win32", False)])

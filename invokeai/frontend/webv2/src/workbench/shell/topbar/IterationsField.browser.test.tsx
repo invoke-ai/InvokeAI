@@ -95,7 +95,7 @@ describe('IterationsField for Upscale', () => {
     expect(input.disabled).toBe(false);
     expect(input.getAttribute('aria-disabled')).toBe('true');
     expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
-      'topbar.iterations.fixedModelOnly'
+      'topbar.iterations.fixedUpscaleMode'
     );
 
     await stepUp(input);

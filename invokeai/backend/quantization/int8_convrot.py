@@ -346,6 +346,36 @@ def _dequantize_convrot_peak_bytes(
     return max(2 * float_bytes + scale_cast_bytes, float_bytes + output_bytes)
 
 
+def _dequantize_layer_peak_bytes(
+    weight_q: torch.Tensor, scale: torch.Tensor, layout: ConvrotLayout, dtype: torch.dtype
+) -> int:
+    """Peak bytes :func:`dequantize_convrot_weight` newly allocates for one layer, excluding resident source tensors
+    and the derotation matrix. A weight taller than `DEQUANTIZE_ROWS_PER_PASS` is decoded in passes, but allocates the
+    full result before the per-pass scratch, which `_dequantize_convrot_peak_bytes` sizes for one pass."""
+    if weight_q.dim() == 2 and weight_q.shape[0] > DEQUANTIZE_ROWS_PER_PASS:
+        rows = DEQUANTIZE_ROWS_PER_PASS
+        chunk_scale = scale[:rows] if scale.dim() == 2 and scale.shape[0] == weight_q.shape[0] else scale
+        output_bytes = weight_q.nelement() * (2 if layout.packed_int4 else 1) * dtype.itemsize
+        return output_bytes + _dequantize_convrot_peak_bytes(
+            weight_q[:rows], chunk_scale, dtype, packed_int4=layout.packed_int4, convrot=layout.convrot
+        )
+    return _dequantize_convrot_peak_bytes(
+        weight_q, scale, dtype, packed_int4=layout.packed_int4, convrot=layout.convrot
+    )
+
+
+def dequantize_convrot_host_bytes(
+    weight_q: torch.Tensor, scale: torch.Tensor, layout: ConvrotLayout, dtype: torch.dtype
+) -> int:
+    """Host bytes :func:`dequantize_convrot_weight` allocates to decode one marked layer to `dtype`: its result and
+    scratch, and the derotation matrix a rotated 2-D layer builds. Charged whether or not the matrix is already
+    shared, so an admission does not depend on what loaded before it."""
+    peak = _dequantize_layer_peak_bytes(weight_q, scale, layout, dtype)
+    if layout.convrot and weight_q.dim() == 2:
+        peak += _hadamard_build_peak_bytes(layout.group_size)
+    return peak
+
+
 def _dequantize_convrot_rows(
     weight_q: torch.Tensor,
     scale: torch.Tensor,
@@ -1425,19 +1455,7 @@ def _predict_int8_dequant_peak(
         scale = sd.get(f"{path}.weight_scale")
         if scale is not None:
             old_bytes += scale.nelement() * scale.element_size()
-            if weight.dim() == 2 and weight.shape[0] > DEQUANTIZE_ROWS_PER_PASS:
-                chunk_rows = min(DEQUANTIZE_ROWS_PER_PASS, weight.shape[0])
-                chunk_weight = weight[:chunk_rows]
-                chunk_scale = scale[:chunk_rows] if scale.dim() == 2 and scale.shape[0] == weight.shape[0] else scale
-                # Chunked decoding allocates the full result before the per-pass scratch; the helper sizes only
-                # that one chunk, so keep the result allocation in this phase explicitly.
-                transient_peak = output_bytes + _dequantize_convrot_peak_bytes(
-                    chunk_weight, chunk_scale, dtype, packed_int4=layout.packed_int4, convrot=layout.convrot
-                )
-            else:
-                transient_peak = _dequantize_convrot_peak_bytes(
-                    weight, scale, dtype, packed_int4=layout.packed_int4, convrot=layout.convrot
-                )
+            transient_peak = _dequantize_layer_peak_bytes(weight, scale, layout, dtype)
         else:
             transient_peak = output_bytes
         sources_mapped = source_tensors_mapped is True or (

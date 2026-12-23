@@ -50,7 +50,9 @@ export const IterationsField = () => {
 
   return (
     <Tooltip
-      content={isFixed ? t('topbar.iterations.fixedModelOnly') : t('topbar.iterations.tooltip', { count: batchCount })}
+      content={
+        isFixed ? t('topbar.iterations.fixedUpscaleMode') : t('topbar.iterations.tooltip', { count: batchCount })
+      }
       showArrow
     >
       {/* Read-only rather than disabled while the count is fixed: the field keeps its focus and its tooltip, which
@@ -79,7 +81,7 @@ export const IterationsField = () => {
           paddingStart="2"
           rounded="inherit"
         />
-        {isFixed ? <VisuallyHidden id={fixedReasonId}>{t('topbar.iterations.fixedModelOnly')}</VisuallyHidden> : null}
+        {isFixed ? <VisuallyHidden id={fixedReasonId}>{t('topbar.iterations.fixedUpscaleMode')}</VisuallyHidden> : null}
       </NumberInput.Root>
     </Tooltip>
   );

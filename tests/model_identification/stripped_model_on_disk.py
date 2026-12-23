@@ -20,6 +20,9 @@ class StrippedModelOnDisk(ModelOnDisk):
         path = self.resolve_weight_file(path)
         return self.load_stripped_model(path)
 
+    def safetensors_shapes(self, path: Path) -> dict[str, tuple[int, ...]]:
+        return {key: tuple(tensor.shape) for key, tensor in self.load_state_dict(path).items()}
+
     def metadata(self, path: Optional[Path] = None) -> dict[str, Any]:
         path = self.resolve_weight_file(path)
         with open(path, "r") as f:
