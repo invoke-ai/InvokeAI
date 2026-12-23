@@ -1806,12 +1806,15 @@
         "overwriteTitle": "Overwrite {{file}}?",
         "restoreTitle": "Restore {{file}}?",
         "restoreBody": "{{file}} is replaced with its official version, from Invoke or the online catalog. Your edits to this file are lost.",
+        "restoreBodyOlder": "Revision {{older}} of {{file}}, shipped with this Invoke, replaces the installed revision {{installed}}. A later revision is offered again once this Invoke can use it.",
+        "restoreBodyOlderEdited": "Revision {{older}} of {{file}}, shipped with this Invoke, replaces the installed revision {{installed}}. Your edits to this file are lost. A later revision is offered again once this Invoke can use it.",
         "removeTitle": "Remove {{file}}?",
         "removeBody": "{{file}} is deleted from the external models folder. The online catalog no longer lists it, and its models stop working.",
         "overwriteBodyBundled": "{{file}} is replaced with the version from this Invoke release. Your edits to this file are lost.",
         "overwriteBodyOnline": "{{file}} is replaced with the version from the online catalog. Your edits to this file are lost.",
         "removeBodyEdited": "{{file}} is no longer in the online catalog. Remove keeps it as your own file: it stays in the external models folder and is never updated again."
       },
+      "restoredOlder": "Restored {{file}} at revision {{revision}}, older than the installed revision {{replaced}}",
       "checkFailed": "Could not check for updates",
       "updateAllFailed": "Could not update the files",
       "fileActionFailed": {

@@ -7,7 +7,7 @@ from importlib.metadata import distributions
 from typing import Any, Literal, Union
 
 import torch
-from fastapi import Body, HTTPException, Path
+from fastapi import Body, HTTPException, Path, Query
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -45,6 +45,8 @@ from invokeai.app.services.external_generation.external_catalog_online import (
     CatalogFileRowKind,
     CatalogFileStatus,
     NoOnlineIndex,
+    OlderRevisionOnly,
+    UpdateResult,
     UpdateSource,
     apply_catalog_updates,
     check_online_catalog,
@@ -214,6 +216,16 @@ class ExternalCatalogFileModel(BaseModel):
         "It can be lower than `local_revision`: a file that came from another online catalog (a fork) is offered the "
         "newest revision of the configured catalog or of the shipped file, whatever it is.",
     )
+    restore_revision: int | None = Field(
+        default=None,
+        description="The revision a restore of this file installs: the newest source this Invoke can use (the shipped "
+        "file or the online catalog's), whatever its revision. None when there is none.",
+    )
+    installed_revision: int | None = Field(
+        default=None,
+        description="The revision the file is recorded at in the configured catalog (for a removed file, the one it "
+        "was at). A restore that installs a lower `restore_revision` is refused unless it passes `allow_older`.",
+    )
     local_revision: int | None = Field(
         default=None, description="The `revision` of the file in the folder, if it has one"
     )
@@ -282,6 +294,12 @@ class ExternalCatalogUpdateResultModel(BaseModel):
         "unchanged for this file."
     )
     message: str = Field(description="What happened, or why not")
+    revision: int | None = Field(default=None, description="The revision written, with `updated` and `added`")
+    replaced_revision: int | None = Field(
+        default=None,
+        description="Set only when a restore installed an older revision than the installed one: the revision it "
+        "replaced (`revision` is the one written)",
+    )
 
 
 class ExternalCatalogUpdateModel(BaseModel):
@@ -601,26 +619,46 @@ def _require_usable_folder() -> None:
         raise HTTPException(status_code=409, detail=service.catalog.folder_error)
 
 
+def _result_model(result: UpdateResult) -> ExternalCatalogUpdateResultModel:
+    return ExternalCatalogUpdateResultModel(
+        name=result.name,
+        outcome=result.outcome,
+        message=result.message,
+        revision=result.revision,
+        replaced_revision=result.replaced_revision,
+    )
+
+
 @app_router.post(
     "/external_models/catalog/files/{file_name}/restore",
     operation_id="restore_external_models_catalog_file",
     status_code=200,
-    response_model=ExternalCatalogStatusModel,
+    response_model=ExternalCatalogUpdateModel,
     responses={
         404: {"description": "Invoke ships no external models file with this name"},
         409: {
             "description": "The file could not be written (it may be open in another program), the folder is "
-            "unusable, or another catalog operation is running"
+            "unusable, or another catalog operation is running. When only the file this Invoke ships is usable and it "
+            "is older than the installed revision, `detail` is an object with `code` `older_revision_only`, `message`, "
+            "`installed_revision` and `available_revision`; repeat the request with `allow_older` to install it."
         },
     },
 )
 def restore_external_models_catalog_file(
     current_admin: AdminUserOrDefault,
     file_name: str = Path(description="Name of an official file, e.g. `gemini.json`"),
-) -> ExternalCatalogStatusModel:
-    """Bring back an official file the admin deleted, or overwrite one the admin edited, from the newest source at hand
-    (the shipped file, or the online catalog's last checked one), the way an overwriting update does: never with an
-    older revision than the file was at. The catalog and its providers are reloaded at once."""
+    allow_older: bool = Query(
+        default=False,
+        description="Install the newest usable source even when it is older than the installed revision (the shipped "
+        "file when the online one needs a newer Invoke). The admin has confirmed this; without it such a restore is "
+        "refused.",
+    ),
+) -> ExternalCatalogUpdateModel:
+    """Bring back an official file the admin deleted, or overwrite one the admin edited or that cannot be loaded, from
+    the newest source at hand (the shipped file, or the online catalog's last checked one), the way an overwriting
+    update does: never with an older revision than the file was at, unless `allow_older` is set, and then only with
+    the file this Invoke ships. The catalog and its providers are reloaded at once. The result is the update route's,
+    for this one file."""
     invoker = ApiDependencies.invoker
     config = get_config()
     with _catalog_operation():
@@ -634,9 +672,20 @@ def restore_external_models_catalog_file(
                 invoker.services.external_generation.catalog,
                 file_name,
                 has_credentials=_has_stored_credentials(config),
+                allow_older=allow_older,
             )
         except KeyError:
             raise HTTPException(status_code=404, detail=f"Invoke ships no external models file '{file_name}'")
+        except OlderRevisionOnly as error:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "older_revision_only",
+                    "message": f"Could not restore '{file_name}': {error.reason}",
+                    "installed_revision": error.installed_revision,
+                    "available_revision": error.available_revision,
+                },
+            ) from error
         except NoOnlineIndex:
             raise HTTPException(
                 status_code=409,
@@ -651,7 +700,7 @@ def restore_external_models_catalog_file(
             # Nothing is reloaded: that would also apply hand edits made since startup.
             raise HTTPException(status_code=409, detail=f"Could not restore '{file_name}': {result.message}")
         _reload_external_catalog()
-    return _build_external_catalog_status()
+    return ExternalCatalogUpdateModel(results=[_result_model(result)], status=_build_external_catalog_status())
 
 
 @app_router.post(
@@ -721,7 +770,7 @@ def update_external_models_catalog(
             if reload_needed:
                 _reload_external_catalog()
     return ExternalCatalogUpdateModel(
-        results=[ExternalCatalogUpdateResultModel(**vars(result)) for result in results],
+        results=[_result_model(result) for result in results],
         status=_build_external_catalog_status(),
     )
 
@@ -824,6 +873,8 @@ def _build_external_catalog_status(cache: OnlineCatalogCache | None = None) -> E
             update_available=row.update_available,
             update_source=row.update_source,
             update_revision=row.update_revision,
+            restore_revision=row.restore_revision,
+            installed_revision=row.installed_revision,
             local_revision=row.local_revision,
             online_revision=row.online_revision,
             required_version=row.required_version,

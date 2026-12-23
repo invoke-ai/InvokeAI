@@ -283,7 +283,7 @@ def test_restoring_an_official_file_overwrites_the_edit_and_reloads_at_once(
     response = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
 
     assert response.status_code == 200
-    kinds = {item["name"]: (item["kind"], item["errors"]) for item in response.json()["files"]}
+    kinds = {item["name"]: (item["kind"], item["errors"]) for item in response.json()["status"]["files"]}
     assert kinds["alpha.json"] == ("official", [])
     assert (folder / "alpha.json").read_bytes() == (bundled / "alpha.json").read_bytes()
     service = invoker.services.external_generation
@@ -485,7 +485,9 @@ def test_an_update_applies_the_files_reloads_the_catalog_and_queues_the_new_mode
 
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["results"] == [{"name": "alpha.json", "outcome": "updated", "message": "revision 2"}]
+    assert payload["results"] == [
+        {"name": "alpha.json", "outcome": "updated", "message": "revision 2", "revision": 2, "replaced_revision": None}
+    ]
     assert _statuses(payload["status"])["alpha.json"] == "current"
     after = invoker.services.external_generation.catalog
     assert after is not before and after.get_model("alpha", "a3") is not None
@@ -868,3 +870,90 @@ def test_an_update_and_a_restore_stop_before_any_write_when_the_manifest_cannot_
     assert "cannot read .invoke-manifest.json" in restore.json()["detail"]
     assert manifest.read_bytes() == before
     assert json.loads((config.external_models_path / "alpha.json").read_text(encoding="utf-8"))["revision"] == 1
+
+
+# --- an older shipped file replaces the installed revision only on an explicit opt-in ---------------------------------------------
+
+
+def _online_revision_needs_a_newer_invoke(online: OnlineCatalogServer, client: TestClient) -> None:
+    online.add_file("alpha.json", online.doc("alpha", ("a1", "a2", "newer"), revision=3), min_invoke_version="99.0.0")
+    assert client.post("/api/v1/app/external_models/catalog/check").status_code == 200
+
+
+def test_a_restore_that_would_install_an_older_revision_is_refused_with_both_revisions_and_needs_the_opt_in(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig
+) -> None:
+    _updated_online_then_deleted(client, online, config)
+    _online_revision_needs_a_newer_invoke(online, client)
+    before = invoker.services.external_generation.catalog
+    listed = next(
+        f for f in client.get("/api/v1/app/external_models/catalog").json()["files"] if f["name"] == "alpha.json"
+    )
+
+    refused = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    assert (listed["status"], listed["restore_revision"], listed["installed_revision"]) == ("removed", 1, 2)
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["installed_revision"], detail["available_revision"]) == ("older_revision_only", 2, 1)
+    assert not (config.external_models_path / "alpha.json").exists()
+    assert invoker.services.external_generation.catalog is before
+
+    restored = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore?allow_older=true")
+
+    assert restored.status_code == 200, restored.text
+    [outcome] = restored.json()["results"]
+    assert (outcome["outcome"], outcome["revision"], outcome["replaced_revision"]) == ("added", 1, 2)
+    assert json.loads((config.external_models_path / "alpha.json").read_text(encoding="utf-8"))["revision"] == 1
+    assert invoker.services.external_generation.catalog.get_model("alpha", "online") is None
+
+
+def test_an_edited_file_whose_only_update_needs_a_newer_invoke_is_restored_through_the_opt_in(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig
+) -> None:
+    _updated_online_then_deleted(client, online, config)
+    (config.external_models_path / "alpha.json").write_text(
+        _provider_file("alpha", ("mine",), revision=2), encoding="utf-8"
+    )
+    _online_revision_needs_a_newer_invoke(online, client)
+
+    refused = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+    restored = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore?allow_older=true")
+
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "older_revision_only"
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["results"][0]["replaced_revision"] == 2
+    assert json.loads((config.external_models_path / "alpha.json").read_text(encoding="utf-8"))["revision"] == 1
+
+
+def test_a_restore_returns_the_outcome_of_its_file_and_names_no_older_revision_when_none_was_installed(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig
+) -> None:
+    _updated_online_then_deleted(client, online, config)
+
+    response = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    [outcome] = response.json()["results"]
+    assert (outcome["name"], outcome["outcome"], outcome["revision"], outcome["replaced_revision"]) == (
+        "alpha.json",
+        "added",
+        2,
+        None,
+    )
+
+
+def test_a_restore_whose_newer_online_file_cannot_be_used_gets_the_structured_refusal_and_then_the_opt_in(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig
+) -> None:
+    _updated_online_then_deleted(client, online, config)
+    online.add_file("alpha.json", online.doc("alpha", ("a1", "a2", "three"), revision=3))
+    client.post("/api/v1/app/external_models/catalog/check")
+    online.serve("/providers/alpha.json", b'{"other": true}')  # the catalog changed since the check
+
+    refused = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+    restored = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore?allow_older=true")
+
+    detail = refused.json()["detail"]
+    assert refused.status_code == 409 and (detail["code"], detail["installed_revision"]) == ("older_revision_only", 2)
+    assert "could not be used" in detail["message"]
+    assert restored.status_code == 200 and restored.json()["results"][0]["replaced_revision"] == 2

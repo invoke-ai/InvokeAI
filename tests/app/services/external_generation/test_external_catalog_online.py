@@ -1767,9 +1767,11 @@ def test_a_restore_still_refuses_when_the_online_version_fails_and_the_shipped_o
     (env.folder / "alpha.json").unlink()
     env.server.close()
 
-    result = _restore(env)
+    with pytest.raises(online.OlderRevisionOnly) as refused:
+        _restore(env)
 
-    assert result.outcome == "failed" and not (env.folder / "alpha.json").exists()
+    assert (refused.value.installed_revision, refused.value.available_revision) == (3, 1)
+    assert "could not be used" in refused.value.reason and not (env.folder / "alpha.json").exists()
 
 
 def test_a_restore_after_a_fork_installs_the_shipped_file_when_the_configured_catalog_is_unreachable(
@@ -1967,3 +1969,269 @@ def test_a_removal_keeps_an_edit_saved_while_the_manifest_is_written(env: Env, m
     assert env.read("gamma.json")["models"][0]["description"] == "saved meanwhile"
     assert "gamma.json" not in env.manifest()
     assert {s.name: s.kind for s in catalog_file_states(env.bundled, env.folder, LOGGER)}["gamma.json"] == "user"
+
+
+# --- a shipped file that is older than the installed revision: restored only on an explicit opt-in -----------------------
+
+
+def _installed_online_then_blocked(env: Env) -> None:
+    """alpha.json is at online revision 2; the catalog then lists revision 3, which needs a newer Invoke. Invoke ships 1."""
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "online"), revision=2))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "newer"), revision=3), min_invoke_version="9.0.0")
+    env.check()
+
+
+def test_a_restore_refuses_an_older_revision_and_says_which_revisions_are_involved(env: Env) -> None:
+    _installed_online_then_blocked(env)
+    (env.folder / "alpha.json").unlink()
+
+    with pytest.raises(online.OlderRevisionOnly) as refused:
+        _restore(env)
+
+    assert (refused.value.installed_revision, refused.value.available_revision) == (2, 1)
+    assert not (env.folder / "alpha.json").exists()
+    update = env.apply(["alpha.json"], overwrite=("alpha.json",))["alpha.json"]  # an update never opts in
+    assert (update.outcome, update.installed_revision, update.available_revision) == ("failed", 2, 1)
+    assert "alpha.json" not in env.apply()
+
+
+def test_an_opted_in_restore_installs_the_shipped_file_of_a_deleted_one_and_a_later_revision_applies_normally(
+    env: Env,
+) -> None:
+    _installed_online_then_blocked(env)
+    (env.folder / "alpha.json").unlink()
+    catalog = ExternalCatalog.load(env.folder, LOGGER, "7.1.0")
+
+    result = online.restore_catalog_file(
+        env.folder, env.bundled, env.server.url, LOGGER, catalog, "alpha.json", "7.1.0", allow_older=True
+    )
+
+    assert result.outcome == "added" and result.replaced_revision == 2
+    assert "revision 1" in result.message and "revision 2" in result.message
+    assert env.read("alpha.json")["revision"] == 1 and env.manifest()["alpha.json"]["revision"] == 1
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "four"), revision=4))
+    env.check()
+    assert env.rows()["alpha.json"].update_revision == 4
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated" and env.read("alpha.json")["revision"] == 4
+
+
+def test_an_edited_file_whose_only_update_needs_a_newer_invoke_can_be_restored_with_the_opt_in(env: Env) -> None:
+    _installed_online_then_blocked(env)
+    env.edit("alpha.json")
+
+    row = env.rows()["alpha.json"]
+    assert (row.status, row.kind, row.restore_revision, row.installed_revision) == (
+        "needs_newer_invoke",
+        "official_modified",
+        1,
+        2,
+    )
+    with pytest.raises(online.OlderRevisionOnly):
+        _restore(env)
+    catalog = ExternalCatalog.load(env.folder, LOGGER, "7.1.0")
+
+    result = online.restore_catalog_file(
+        env.folder, env.bundled, env.server.url, LOGGER, catalog, "alpha.json", "7.1.0", allow_older=True
+    )
+
+    assert result.outcome == "updated" and result.replaced_revision == 2
+    assert env.read("alpha.json")["revision"] == 1
+
+
+def test_an_opted_in_restore_repairs_a_file_when_the_online_download_fails(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "online"), revision=3))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    (env.folder / "alpha.json").unlink()
+    env.server.close()
+    catalog = ExternalCatalog.load(env.folder, LOGGER, "7.1.0")
+
+    result = online.restore_catalog_file(
+        env.folder, env.bundled, env.server.url, LOGGER, catalog, "alpha.json", "7.1.0", allow_older=True
+    )
+
+    assert result.outcome == "added" and env.read("alpha.json")["revision"] == 1
+
+
+def test_the_sync_and_an_update_of_all_files_leave_a_working_file_at_its_revision_when_only_an_older_one_is_shipped(
+    env: Env,
+) -> None:
+    _installed_online_then_blocked(env)  # recorded 2, shipped 1, the only newer online revision needs a newer Invoke
+    before = (env.folder / "alpha.json").read_bytes()
+    cache = read_online_cache(env.folder, env.server.url)
+    assert cache is not None
+
+    results = env.apply()
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+
+    assert "alpha.json" not in results and (env.folder / "alpha.json").read_bytes() == before
+    assert env.manifest()["alpha.json"]["revision"] == 2
+
+
+def _deleted_at_2_with_a_usable_3_that_cannot_be_downloaded(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "two"), revision=2))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "three"), revision=3))
+    env.check()
+    (env.folder / "alpha.json").unlink()
+    # The catalog changed since the check: what is served no longer matches the index.
+    env.server.serve("/providers/alpha.json", b'{"other": true}')
+
+
+def _restore_older(env: Env) -> online.UpdateResult:
+    catalog = ExternalCatalog.load(env.folder, LOGGER, "7.1.0")
+    return online.restore_catalog_file(
+        env.folder, env.bundled, env.server.url, LOGGER, catalog, "alpha.json", "7.1.0", allow_older=True
+    )
+
+
+def test_an_opted_in_restore_that_falls_back_to_an_older_shipped_file_names_both_revisions(env: Env) -> None:
+    _deleted_at_2_with_a_usable_3_that_cannot_be_downloaded(env)
+
+    result = _restore_older(env)
+
+    assert (result.outcome, result.revision, result.replaced_revision) == ("added", 1, 2)
+    assert "older than revision 2" in result.message and env.manifest()["alpha.json"]["revision"] == 1
+
+
+def test_a_restore_without_the_opt_in_whose_newer_source_fails_is_the_structured_refusal(env: Env) -> None:
+    _deleted_at_2_with_a_usable_3_that_cannot_be_downloaded(env)
+
+    with pytest.raises(online.OlderRevisionOnly) as refused:
+        _restore(env)
+
+    assert (refused.value.installed_revision, refused.value.available_revision) == (2, 1)
+    assert "could not be used" in refused.value.reason and not (env.folder / "alpha.json").exists()
+
+
+def test_a_lower_online_revision_is_never_installed_even_with_the_opt_in(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "three"), revision=3))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "withdrawn"), revision=2))
+    env.check()
+    (env.folder / "alpha.json").unlink()
+    row = env.rows()["alpha.json"]
+
+    with pytest.raises(online.OlderRevisionOnly):
+        _restore(env)
+    result = _restore_older(env)
+
+    assert row.restore_revision == 1  # the listing names what the restore writes, not the withdrawn 2
+    assert (result.revision, result.replaced_revision) == (1, 3) and "shipped" in result.message
+    assert env.read("alpha.json")["revision"] == 1
+
+
+def test_the_listing_offers_no_restore_that_no_route_can_do(env: Env) -> None:
+    env.server.add_file("gamma.json", env.server.doc("gamma", ("g1",), revision=2))
+    env.check()
+    assert env.apply(["gamma.json"])["gamma.json"].outcome == "added"
+    env.server.add_file("gamma.json", env.server.doc("gamma", ("g1", "older"), revision=1))
+    env.check()
+    gamma = env.rows()["gamma.json"]
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "two"), revision=2))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    (env.folder / "alpha.json").unlink()
+    (env.folder / CACHE_NAME).unlink()  # no index is stored: an older shipped file cannot be weighed against it
+
+    # An online-added file whose only source is a lower online revision, and a removed file that needs the index.
+    assert gamma.restore_revision is None
+    assert env.rows()["alpha.json"].restore_revision is None
+
+
+def test_an_untouched_file_with_an_unreadable_index_entry_has_nothing_to_restore(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "two"), revision=2))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "two"), revision=2), min_invoke_version="soon")
+    env.check()
+
+    row = env.rows()["alpha.json"]
+
+    assert (row.status, row.restore_revision) == ("broken", None)
+
+
+# --- the same bytes at another catalog URL ----------------------------------------------------------------------------------
+
+
+def test_a_file_that_holds_the_bytes_the_configured_catalog_lists_is_recorded_as_from_it(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=2)
+    assert env.manifest()["alpha.json"]["catalog_url"] == fork.url
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "fork"), revision=2))  # a mirror: the same bytes
+    cache = env.check()
+
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+    assert env.manifest()["alpha.json"]["catalog_url"] == env.server.url
+
+    env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=5))  # a newer Invoke
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+
+    assert env.read("alpha.json")["revision"] == 5
+
+
+def test_a_file_is_never_recorded_as_from_a_catalog_whose_index_lists_other_bytes(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=2)
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "different"), revision=2))
+    cache = env.check()
+
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+
+    assert env.manifest()["alpha.json"]["catalog_url"] == fork.url
+
+
+def test_one_sync_heals_an_online_updated_shipped_file_after_the_manifest_was_lost(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "two"), revision=2))
+    env.check()
+    assert env.apply(["alpha.json"])["alpha.json"].outcome == "updated"
+    (env.folder / MANIFEST_NAME).unlink()
+    cache = read_online_cache(env.folder, env.server.url)
+    assert cache is not None
+
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+
+    state = {s.name: s for s in catalog_file_states(env.bundled, env.folder, LOGGER)}["alpha.json"]
+    assert (state.kind, state.recorded_revision) == ("official", 2)
+
+
+def test_a_file_is_not_adopted_under_a_revision_its_bytes_do_not_carry(env: Env, fork: OnlineCatalogServer) -> None:
+    _installed_from_the_fork(env, fork, revision=2)
+    env.server.add_file("alpha.json", (env.folder / "alpha.json").read_bytes(), revision=99)  # a wrong index
+    cache = env.check()
+    env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=5))
+
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+
+    assert env.manifest()["alpha.json"]["catalog_url"] == fork.url and env.manifest()["alpha.json"]["revision"] == 2
+
+
+def test_moving_a_file_to_the_catalog_that_lists_its_bytes_lets_a_higher_shipped_revision_apply_in_the_same_sync(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=2)
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "fork"), revision=2))  # a mirror: the same bytes
+    cache = env.check()
+    env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=5))  # a newer Invoke
+
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
+
+    assert env.read("alpha.json")["revision"] == 5
+
+
+def test_an_edited_file_with_an_unreadable_index_entry_can_still_be_restored(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "two"), revision=2), min_invoke_version="soon")
+    env.check()
+    env.edit("alpha.json")
+
+    row = env.rows()["alpha.json"]
+    result = _restore(env)
+
+    assert (row.status, row.kind, row.restore_revision) == ("broken", "official_modified", 1)
+    assert result.outcome == "updated" and env.read("alpha.json")["revision"] == 1

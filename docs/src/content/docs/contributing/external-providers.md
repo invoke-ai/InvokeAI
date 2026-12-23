@@ -168,7 +168,8 @@ that tells an untouched file from one the admin edited or deleted: untouched fil
 files stay and report an available update, deleted files stay deleted until the admin restores them, and files Invoke no
 longer ships are removed when untouched and kept as the admin's own when edited. The admin restores or overwrites an
 official file through `POST /api/v1/app/external_models/catalog/files/{name}/restore`; the catalog and its providers
-reload in place at once. `GET /api/v1/app/external_models/catalog` lists every file with its kind, whether an update is
+reload in place at once. Restore never installs a lower revision than the one recorded unless the request passes
+`allow_older=true` (see "The online catalog"). `GET /api/v1/app/external_models/catalog` lists every file with its kind, whether an update is
 available and its load errors, and every model with the file that defines it (`overridden_by` on a replaced official
 definition, `required_version` on a model that needs a newer Invoke). `folder_error` is set when the folder cannot be
 used; the shipped catalog is then loaded read-only. Hand edits in the folder take effect at the next start; restore and
@@ -243,8 +244,8 @@ name had. A new file cannot take a reserved ID, an ID that any file of the folde
 another file of the same batch took, or an ID that has a stored key or base URL, because that key would go to the new
 file's base URL. `files: null` applies the untouched official files with an update; adding a new file or restoring a
 removed one needs its name. An edited file needs its name in `overwrite_modified`, and a name there is re-applied even
-at the revision it already has (restore: the shipped file when its revision is not lower than the online one, else the
-online one). One failing file is reported in `results` and does not stop the rest. The catalog then reloads in place,
+at the revision it already has (restore: the newest source, the shipped file when its revision is not lower than the
+online one, else the online one). One failing file is reported in `results` and does not stop the rest. The catalog then reloads in place,
 whatever happened, and the starter models of configured providers are queued, minus the dismissed ones. A file the
 update wrote but could not record in the manifest is reported as updated, and the next sync records it when the stored
 index lists its bytes. `POST .../catalog/files/{name}/remove` deletes a file the online catalog added and no longer lists
@@ -254,7 +255,31 @@ which the 30 s limit per file bounds.
 
 An official file added from the online catalog is recorded in the manifest with `online: true` and its provider ID, so
 the startup sync does not delete it as a file Invoke no longer ships, and its provider ID is reserved like a shipped one.
-A shipped file that a later Invoke stops shipping is kept the same way while the stored index still lists it.
+A shipped file that a later Invoke stops shipping is kept the same way while the stored index still lists it. When the
+configured catalog's index lists the exact bytes of a tracked file, the manifest records that catalog URL and the index's
+revision even if the hash already matched (a mirror, a changed URL), so the file follows the shipped revisions as one of
+that catalog; the sync does this before it compares shipped revisions. A URL whose index lists other bytes is never
+recorded.
+
+Within one catalog nothing installs a revision lower than the one the manifest records: not the startup sync, an
+update, `files: null`, or a name in `overwrite_modified` (an overwrite re-applies a revision, it never lowers it). A
+revision recorded from another catalog URL does not count: such a file is offered the newest source of the configured
+catalog or the shipped file, whatever its revision. An online revision below the recorded one was withdrawn and is
+never installed. Only the file this Invoke ships can be older than the recorded revision, and only through a restore
+that names `allow_older=true`.
+
+A restore takes the newest source this Invoke can use. When what it would write is the shipped file and that is below
+the recorded revision (the online file needs a newer Invoke, the index no longer lists the installed revision, was
+withdrawn, or the download or validation of a newer one failed), the route answers 409 with
+`detail: {"code": "older_revision_only", "message", "installed_revision", "available_revision"}`; the message says why
+the newer source was not used. The same request with `?allow_older=true` writes the shipped file, also over an edited
+file, and the manifest records the revision written, so a later higher revision, shipped or online, is offered and
+applied as usual. The restore route answers like the update route: `results` has the file's outcome and message, the
+`revision` written and, only when it replaced a higher one, `replaced_revision`; `status` is the listing afterwards.
+Each official file in the listing has `restore_revision`, the revision a restore would write, and `installed_revision`;
+`restore_revision` is unset when no route can restore the file (no usable source, an older shipped file that needs the
+online index when none is stored, or a file whose own bytes load and only its index entry is unreadable). If no usable
+source exists, the restore fails.
 
 Tooling for the repository and for releases:
 

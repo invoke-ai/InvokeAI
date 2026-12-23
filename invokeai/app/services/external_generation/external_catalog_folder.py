@@ -321,8 +321,16 @@ def _adopt_online_files(
         except OSError:
             continue
         old = entries.get(name)
-        # Only names Invoke tracks: a file the admin put there by hand is never taken over.
-        if old is None or _hash(data) != listed.sha256 or (old.sha256 == listed.sha256 and not old.removed):
+        # Only names Invoke tracks (a shipped name always is, even when the manifest was lost): a file the admin put
+        # there by hand is never taken over. The bytes must also carry the revision the index lists, as a download
+        # must.
+        if old is None and name in bundled:
+            old = _ManifestEntry(_UNKNOWN_HASH)
+        if old is None or _hash(data) != listed.sha256 or file_revision(data) != listed.revision:
+            continue
+        # Bytes the entry already holds are recorded again only to move them to this catalog: one that came from
+        # another URL (or a mirror) must follow the configured one, or a later shipped revision would be held back.
+        if old.sha256 == listed.sha256 and not old.removed and old.catalog_url in (None, online_url):
             continue
         online = name not in bundled or old.online
         provider = (raw_provider_id(data) or old.provider) if online else None
@@ -368,14 +376,16 @@ def sync_official_catalog_files(
         if manifest is None and had_files:
             logger.info("External models folder: no usable manifest; edited official files count as modified")
 
+        # Before the shipped files: a file that holds the bytes the configured catalog lists belongs to it, and the sync
+        # compares a higher shipped revision against the recorded one only for the catalog it came from.
+        if online_index is not None:
+            _adopt_online_files(folder, entries, bundled, online_index, online_url)
         for name, source in bundled.items():
             try:
                 _sync_file(name, source, folder, entries, logger, online_url)
             except OSError as exc:
                 logger.warning("External models folder: cannot sync %s: %s", name, exc)
                 failures.append(f"{name}: {exc.strerror or exc}")
-        if online_index is not None:
-            _adopt_online_files(folder, entries, bundled, online_index, online_url)
         # A pending entry whose file was never written is dropped.
         for name in [n for n, e in entries.items() if e.online and e.sha256 == _PENDING and not (folder / n).exists()]:
             del entries[name]

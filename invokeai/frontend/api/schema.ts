@@ -3253,9 +3253,11 @@ export type paths = {
         put?: never;
         /**
          * Restore External Models Catalog File
-         * @description Bring back an official file the admin deleted, or overwrite one the admin edited, from the newest source at hand
-         *     (the shipped file, or the online catalog's last checked one), the way an overwriting update does: never with an
-         *     older revision than the file was at. The catalog and its providers are reloaded at once.
+         * @description Bring back an official file the admin deleted, or overwrite one the admin edited or that cannot be loaded, from
+         *     the newest source at hand (the shipped file, or the online catalog's last checked one), the way an overwriting
+         *     update does: never with an older revision than the file was at, unless `allow_older` is set, and then only with
+         *     the file this Invoke ships. The catalog and its providers are reloaded at once. The result is the update route's,
+         *     for this one file.
          */
         post: operations["restore_external_models_catalog_file"];
         delete?: never;
@@ -14422,6 +14424,16 @@ export type components = {
              */
             update_revision?: number | null;
             /**
+             * Restore Revision
+             * @description The revision a restore of this file installs: the newest source this Invoke can use (the shipped file or the online catalog's), whatever its revision. None when there is none.
+             */
+            restore_revision?: number | null;
+            /**
+             * Installed Revision
+             * @description The revision the file is recorded at in the configured catalog (for a removed file, the one it was at). A restore that installs a lower `restore_revision` is refused unless it passes `allow_older`.
+             */
+            installed_revision?: number | null;
+            /**
              * Local Revision
              * @description The `revision` of the file in the folder, if it has one
              */
@@ -14539,6 +14551,16 @@ export type components = {
              * @description What happened, or why not
              */
             message: string;
+            /**
+             * Revision
+             * @description The revision written, with `updated` and `added`
+             */
+            revision?: number | null;
+            /**
+             * Replaced Revision
+             * @description Set only when a restore installed an older revision than the installed one: the revision it replaced (`revision` is the one written)
+             */
+            replaced_revision?: number | null;
         };
         /**
          * External Image Generation
@@ -69865,7 +69887,10 @@ export interface operations {
     };
     restore_external_models_catalog_file: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Install the newest usable source even when it is older than the installed revision (the shipped file when the online one needs a newer Invoke). The admin has confirmed this; without it such a restore is refused. */
+                allow_older?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Name of an official file, e.g. `gemini.json` */
@@ -69881,7 +69906,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExternalCatalogStatusModel"];
+                    "application/json": components["schemas"]["ExternalCatalogUpdateModel"];
                 };
             };
             /** @description Invoke ships no external models file with this name */
@@ -69891,7 +69916,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The file could not be written (it may be open in another program), the folder is unusable, or another catalog operation is running */
+            /** @description The file could not be written (it may be open in another program), the folder is unusable, or another catalog operation is running. When only the file this Invoke ships is usable and it is older than the installed revision, `detail` is an object with `code` `older_revision_only`, `message`, `installed_revision` and `available_revision`; repeat the request with `allow_older` to install it. */
             409: {
                 headers: {
                     [name: string]: unknown;
