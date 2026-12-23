@@ -382,6 +382,31 @@ class AtlasCloudImageGenerationInvocation(BaseExternalImageGenerationInvocation)
 
 
 @invocation(
+    "imagineart_image_generation",
+    title="ImagineArt Image Generation",
+    tags=["external", "generation", "imagineart"],
+    category="image",
+    version="1.0.0",
+)
+class ImagineArtImageGenerationInvocation(BaseExternalImageGenerationInvocation):
+    """Generate images using an ImagineArt-hosted external model."""
+
+    provider_id = "imagineart"
+
+    model: ModelIdentifierField = InputField(
+        description=FieldDescriptions.main_model,
+        ui_model_base=[BaseModelType.External],
+        ui_model_type=[ModelType.ExternalImageGenerator],
+        ui_model_format=[ModelFormat.ExternalApi],
+        ui_model_provider_id=["imagineart"],
+    )
+
+    # No ImagineArt model accepts a seed or an inpainting mask.
+    seed: int | None = InputField(default=None, description=FieldDescriptions.seed, ui_hidden=True)
+    mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint", ui_hidden=True)
+
+
+@invocation(
     "minimax_image_generation",
     title="MiniMax Image Generation",
     tags=["external", "generation", "minimax"],

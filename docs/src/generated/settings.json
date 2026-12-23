@@ -1214,6 +1214,17 @@
     {
       "category": "EXTERNAL PROVIDERS",
       "default": null,
+      "description": "API key for ImagineArt image generation.",
+      "env_var": "INVOKEAI_EXTERNAL_IMAGINEART_API_KEY",
+      "literal_values": [],
+      "name": "external_imagineart_api_key",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": null,
       "description": "API key for MiniMax image generation.",
       "env_var": "INVOKEAI_EXTERNAL_MINIMAX_API_KEY",
       "literal_values": [],
@@ -1251,6 +1262,17 @@
       "env_var": "INVOKEAI_EXTERNAL_GEMINI_BASE_URL",
       "literal_values": [],
       "name": "external_gemini_base_url",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": null,
+      "description": "Base URL override for ImagineArt image generation.",
+      "env_var": "INVOKEAI_EXTERNAL_IMAGINEART_BASE_URL",
+      "literal_values": [],
+      "name": "external_imagineart_base_url",
       "required": false,
       "type": "typing.Optional[str]",
       "validation": {}
