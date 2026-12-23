@@ -48,6 +48,10 @@ If a reverse proxy serves InvokeAI at `/invoke`, set `base_url: /invoke` even if
 
 MCP tools use the caller's InvokeAI permissions. The workflow catalog includes Default-category workflows and public workflows. System ownership alone does not expose a private workflow.
 
+`list_boards` lists boards you can read, alphabetically. Use `offset` (default 0) and `limit` (default 20, maximum 100) to page through results; `has_more` indicates another page. Archived boards are omitted unless `include_archived` is `true`. Each board reports `can_read` and `can_add_media`; `project_id` is shown only to its owner or an administrator.
+
+`search_gallery` searches final images and videos, newest first. It supports `offset` and `limit` (1–100), plus `media_kind`, `search_term`, inclusive `created_from` and `created_to` dates, and `starred`. The response includes `total`. Omit `board_id` to search your media, or all media for an administrator. Use `none` for unboarded media, `all` for unboarded media and readable active boards, or a readable board ID. Shared-board results follow your board permissions.
+
 ## Browse and submit workflows
 
 `list_shared_workflows` lists workflows available to the caller. `list_models` lists models installed locally on the server. For both tools, use `page` from 0 to 1000 (default 0) and `per_page` from 1 to 100 (default 20).

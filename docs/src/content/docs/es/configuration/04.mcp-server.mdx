@@ -48,6 +48,10 @@ Si un proxy inverso sirve InvokeAI en `/invoke`, establece `base_url: /invoke` a
 
 Las herramientas MCP utilizan los permisos de InvokeAI de quien las llama. El catálogo de flujos de trabajo incluye los de la categoría Default y los públicos. Ser propietario del sistema por sí solo no hace visible un flujo de trabajo privado.
 
+`list_boards` enumera alfabéticamente los tableros que puedes consultar. Usa `offset` (0 de forma predeterminada) y `limit` (20 de forma predeterminada, máximo 100) para paginar; `has_more` indica si hay otra página. Los tableros archivados se omiten salvo que `include_archived` sea `true`. Cada tablero indica `can_read` y `can_add_media`; `project_id` solo se muestra a su propietario o a un administrador.
+
+`search_gallery` busca imágenes y vídeos finales, empezando por los más recientes. Admite `offset`, `limit` (1–100), `media_kind`, `search_term`, fechas inclusivas `created_from` y `created_to`, y `starred`. La respuesta incluye `total`. Si omites `board_id`, busca tus archivos o, si eres administrador, todos. Usa `none` para archivos sin tablero, `all` para esos archivos y los tableros activos que puedes consultar, o un ID de tablero accesible. Los resultados de tableros compartidos respetan tus permisos.
+
 ## Buscar y enviar flujos de trabajo
 
 `list_shared_workflows` enumera los flujos de trabajo disponibles para quien realiza la solicitud. `list_models` enumera los modelos instalados localmente en el servidor. En ambas herramientas, usa valores de 0 a 1000 para `page` (0 de forma predeterminada) y de 1 a 100 para `per_page` (20 de forma predeterminada).

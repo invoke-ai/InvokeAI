@@ -233,6 +233,8 @@ def test_mcp_is_exact_public_endpoint_and_server_state_is_not_exposed(
         "acknowledge_submission",
         "get_job_status",
         "get_job_results",
+        "list_boards",
+        "search_gallery",
     }
     assert {tool["name"] for tool in stripped_mcp.json()["result"]["tools"]} == names
     assert adjacent.status_code == 404

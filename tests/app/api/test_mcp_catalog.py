@@ -228,6 +228,8 @@ def test_registered_tools_advertise_catalog_pagination_limits() -> None:
         "acknowledge_submission",
         "get_job_status",
         "get_job_results",
+        "list_boards",
+        "search_gallery",
     }
     for tool in ("list_shared_workflows", "list_models"):
         properties = tools[tool].input_schema["properties"]

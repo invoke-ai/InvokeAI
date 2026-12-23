@@ -48,6 +48,10 @@ Wenn ein Reverse-Proxy InvokeAI unter `/invoke` bereitstellt, setze `base_url: /
 
 MCP-Tools verwenden die InvokeAI-Berechtigungen des Aufrufers. Der Workflow-Katalog enthält Workflows der Kategorie „Default“ sowie öffentliche Workflows. Allein der Systembesitz macht einen privaten Workflow nicht sichtbar.
 
+`list_boards` listet die Boards auf, die du lesen darfst, alphabetisch sortiert. Mit `offset` (Standard 0) und `limit` (Standard 20, höchstens 100) blätterst du durch die Ergebnisse; `has_more` zeigt eine weitere Seite an. Archivierte Boards werden nur mit `include_archived: true` angezeigt. Jedes Board enthält `can_read` und `can_add_media`; `project_id` wird nur dem Besitzer oder einem Administrator angezeigt.
+
+`search_gallery` durchsucht endgültige Bilder und Videos, beginnend mit den neuesten. Unterstützt werden `offset`, `limit` (1–100), `media_kind`, `search_term`, inklusive Datumsgrenzen `created_from` und `created_to` sowie `starred`. Die Antwort enthält `total`. Ohne `board_id` werden deine Medien durchsucht, bei Administratoren alle Medien. Mit `none` suchst du nach Medien ohne Board, mit `all` nach solchen Medien und zugänglichen aktiven Boards oder mit einer lesbaren Board-ID nach einem bestimmten Board. Ergebnisse geteilter Boards richten sich nach deinen Board-Berechtigungen.
+
 ## Workflows durchsuchen und übermitteln
 
 `list_shared_workflows` listet die Workflows auf, die dem Aufrufer zur Verfügung stehen. `list_models` listet die lokal auf dem Server installierten Modelle auf. Verwende bei beiden Tools für `page` Werte von 0 bis 1000 (Standard 0) und für `per_page` Werte von 1 bis 100 (Standard 20).
