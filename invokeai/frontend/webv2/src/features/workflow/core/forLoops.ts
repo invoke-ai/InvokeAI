@@ -93,24 +93,63 @@ type LoopEdge = Readonly<{
 const getInvocationNodes = (nodes: WorkflowNode[]): LoopNode[] =>
   nodes.filter(isInvocationNode).map((node) => ({ id: node.id, type: node.data.type }));
 
+const pushToMap = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+  const existing = map.get(key);
+  if (existing) {
+    existing.push(value);
+  } else {
+    map.set(key, [value]);
+  }
+};
+
+const hasSameNodeTopology = (a: readonly WorkflowNode[], b: readonly WorkflowNode[]): boolean => {
+  if (a === b) {
+    return true;
+  }
+
+  if (a.length !== b.length) {
+    return false;
+  }
+
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+
+    if (left === right) {
+      continue;
+    }
+
+    if (
+      !left ||
+      !right ||
+      left.id !== right.id ||
+      left.type !== right.type ||
+      (left.type === 'invocation' && right.type === 'invocation' && left.data.type !== right.data.type)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 const resolveCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): LoopEdge[] => {
   const index = createWorkflowGraphIndex(document.nodes, document.edges);
   const aliasEdgeIds = new Set<string>();
   const aliasEdges: LoopEdge[] = [];
 
   for (const edge of document.edges) {
-    const sourceNode = index.nodesById.get(edge.source);
-
-    if (
-      edge.type !== 'default' ||
-      edge.targetHandle !== LOOP_LINKAGE_FIELD ||
-      !sourceNode ||
-      isInvocationNode(sourceNode)
-    ) {
+    if (edge.type !== 'default' || edge.targetHandle !== LOOP_LINKAGE_FIELD) {
       continue;
     }
 
-    const path = resolveLoopLinkagePath(edge, document.nodes, document.edges);
+    const sourceNode = index.nodesById.get(edge.source);
+
+    if (!sourceNode || isInvocationNode(sourceNode)) {
+      continue;
+    }
+
+    const path = resolveLoopLinkagePath(edge, document.nodes, document.edges, index);
 
     if (!path) {
       continue;
@@ -145,25 +184,95 @@ const resolveCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes'
   ];
 };
 
-const canonicalEdgesCache = new WeakMap<WorkflowEdge[], { canonical: readonly LoopEdge[]; nodes: WorkflowNode[] }>();
+interface WorkflowTopologyCacheEntry {
+  canonicalEdges: readonly LoopEdge[];
+  forLoopValidation?: ForLoopGraphError | null;
+  hasCycle?: boolean;
+  loopBodyBoundaries?: LoopBodyBoundary[];
+  nodes: WorkflowNode[];
+}
+
+const topologyCache = new WeakMap<WorkflowEdge[], WorkflowTopologyCacheEntry>();
+
+const getTopologyCacheEntry = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): WorkflowTopologyCacheEntry => {
+  const cached = topologyCache.get(document.edges);
+
+  if (cached && hasSameNodeTopology(cached.nodes, document.nodes)) {
+    cached.nodes = document.nodes;
+    return cached;
+  }
+
+  const entry: WorkflowTopologyCacheEntry = {
+    canonicalEdges: resolveCanonicalWorkflowEdges(document),
+    nodes: document.nodes,
+  };
+  topologyCache.set(document.edges, entry);
+
+  return entry;
+};
 
 /**
  * Connector-resolved edges between invocation nodes, for readiness, field judgement, loop validation and compilation.
- * Memoized per document snapshot, so one check resolves its document once; an in-place edit returns stale edges.
+ * Memoized per graph topology so value/position-only node edits reuse canonical edges; an in-place edit returns stale edges.
  */
-export const getCanonicalWorkflowEdges = (
-  document: Pick<ProjectGraphState, 'nodes' | 'edges'>
-): readonly LoopEdge[] => {
-  const cached = canonicalEdgesCache.get(document.edges);
+export const getCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): readonly LoopEdge[] =>
+  getTopologyCacheEntry(document).canonicalEdges;
 
-  if (cached?.nodes === document.nodes) {
-    return cached.canonical;
+/** True when the canonical invocation graph contains any data-edge cycle; memoized per graph topology. */
+export const hasCanonicalWorkflowCycle = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): boolean => {
+  const entry = getTopologyCacheEntry(document);
+
+  if (entry.hasCycle !== undefined) {
+    return entry.hasCycle;
   }
 
-  const canonical = resolveCanonicalWorkflowEdges(document);
-  canonicalEdgesCache.set(document.edges, { canonical, nodes: document.nodes });
+  const adjacency = new Map<string, string[]>();
 
-  return canonical;
+  for (const edge of entry.canonicalEdges) {
+    if (edge.type === 'loop_linkage') {
+      continue;
+    }
+
+    pushToMap(adjacency, edge.source.node_id, edge.destination.node_id);
+  }
+
+  const state = new Map<string, 'visiting' | 'done'>();
+
+  const visit = (nodeId: string): boolean => {
+    const nodeState = state.get(nodeId);
+
+    if (nodeState === 'visiting') {
+      return true;
+    }
+
+    if (nodeState === 'done') {
+      return false;
+    }
+
+    state.set(nodeId, 'visiting');
+
+    for (const nextNodeId of adjacency.get(nodeId) ?? []) {
+      if (visit(nextNodeId)) {
+        return true;
+      }
+    }
+
+    state.set(nodeId, 'done');
+
+    return false;
+  };
+
+  let cyclic = false;
+
+  for (const nodeId of adjacency.keys()) {
+    if (visit(nodeId)) {
+      cyclic = true;
+      break;
+    }
+  }
+
+  entry.hasCycle = cyclic;
+  return cyclic;
 };
 
 const walk = (startIds: Iterable<string>, adjacency: Map<string, string[]>): Set<string> => {
@@ -199,16 +308,29 @@ const getBodyNodeIds = (
 };
 
 export const getForLoopBodyBoundaries = (nodes: WorkflowNode[], edges: WorkflowEdge[]): LoopBodyBoundary[] => {
+  const entry = getTopologyCacheEntry({ edges, nodes });
+
+  if (entry.loopBodyBoundaries !== undefined) {
+    return entry.loopBodyBoundaries;
+  }
+
   const invocationNodes = nodes.filter(isInvocationNode);
+  const hasLoopNodes = invocationNodes.some((node) => node.data.type === 'for' || node.data.type === 'for_return');
+
+  if (!hasLoopNodes) {
+    entry.loopBodyBoundaries = [];
+    return entry.loopBodyBoundaries;
+  }
+
   const nodesById = new Map(invocationNodes.map((node) => [node.id, node]));
-  const canonicalEdges = getCanonicalWorkflowEdges({ nodes, edges });
+  const canonicalEdges = entry.canonicalEdges;
   const dataEdges = canonicalEdges.filter((edge) => edge.type !== 'loop_linkage');
   const outgoing = new Map<string, string[]>();
   const incoming = new Map<string, string[]>();
 
   for (const edge of dataEdges) {
-    outgoing.set(edge.source.node_id, [...(outgoing.get(edge.source.node_id) ?? []), edge.destination.node_id]);
-    incoming.set(edge.destination.node_id, [...(incoming.get(edge.destination.node_id) ?? []), edge.source.node_id]);
+    pushToMap(outgoing, edge.source.node_id, edge.destination.node_id);
+    pushToMap(incoming, edge.destination.node_id, edge.source.node_id);
   }
 
   const linkedReturnByForId = new Map<string, string>();
@@ -281,6 +403,7 @@ export const getForLoopBodyBoundaries = (nodes: WorkflowNode[], edges: WorkflowE
       }))
   );
 
+  entry.loopBodyBoundaries = boundaries;
   return boundaries;
 };
 
@@ -288,9 +411,23 @@ export const getForLoopBodyBoundaries = (nodes: WorkflowNode[], edges: WorkflowE
 export const validateForLoopGraph = (
   document: Pick<ProjectGraphState, 'nodes' | 'edges'>
 ): ForLoopGraphError | null => {
-  const nodes = getInvocationNodes(document.nodes);
+  const entry = getTopologyCacheEntry(document);
+
+  if (entry.forLoopValidation !== undefined) {
+    return entry.forLoopValidation;
+  }
+
+  const result = computeForLoopValidation(document.nodes, entry.canonicalEdges);
+  entry.forLoopValidation = result;
+  return result;
+};
+
+const computeForLoopValidation = (
+  workflowNodes: WorkflowNode[],
+  allEdges: readonly LoopEdge[]
+): ForLoopGraphError | null => {
+  const nodes = getInvocationNodes(workflowNodes);
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
-  const allEdges = getCanonicalWorkflowEdges(document);
 
   if (
     allEdges.some(
@@ -304,16 +441,7 @@ export const validateForLoopGraph = (
     return 'nodes.forLoopLinkageInvalid';
   }
 
-  const edges = allEdges.filter((edge) => edge.type !== 'loop_linkage');
   const linkageEdges = allEdges.filter((edge) => edge.type === 'loop_linkage');
-  const outgoing = new Map<string, string[]>();
-  const incoming = new Map<string, string[]>();
-
-  for (const edge of edges) {
-    outgoing.set(edge.source.node_id, [...(outgoing.get(edge.source.node_id) ?? []), edge.destination.node_id]);
-    incoming.set(edge.destination.node_id, [...(incoming.get(edge.destination.node_id) ?? []), edge.source.node_id]);
-  }
-
   const linkedReturnByForId = new Map<string, string>();
   const linkedForByReturnId = new Map<string, string>();
 
@@ -345,6 +473,19 @@ export const validateForLoopGraph = (
     ) {
       return 'nodes.forLoopLinkageMissing';
     }
+  }
+
+  if (linkedReturnByForId.size === 0) {
+    return null;
+  }
+
+  const edges = allEdges.filter((edge) => edge.type !== 'loop_linkage');
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
+
+  for (const edge of edges) {
+    pushToMap(outgoing, edge.source.node_id, edge.destination.node_id);
+    pushToMap(incoming, edge.destination.node_id, edge.source.node_id);
   }
 
   const hasPath = (startId: string, targetId: string): boolean =>
@@ -733,7 +874,7 @@ export const validateForLoopGraph = (
     if (returnId === undefined) {
       return 'nodes.forLoopReturnCount';
     }
-    matchingForIdsByReturnId.set(returnId, [...(matchingForIdsByReturnId.get(returnId) ?? []), node.id]);
+    pushToMap(matchingForIdsByReturnId, returnId, node.id);
 
     const bodyPathNodeIds =
       nestedBody?.bodyPathNodeIds ??

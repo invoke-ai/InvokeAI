@@ -640,6 +640,23 @@ describe('image recall', () => {
     expect(result?.values.aspectRatioId).toBe('2:3');
   });
 
+  it('keeps the shape of a recorded or actual size past the current model maximum', () => {
+    const recall = (kind: 'dimensions' | 'all') =>
+      buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues(),
+        image: { ...image, height: 3136, width: 6272 },
+        kind,
+        metadata: { height: 3136, width: 6272 },
+        models: [],
+        supportedModels: [],
+        vaeModels: [],
+      })?.values;
+
+    expect(recall('dimensions')).toMatchObject({ height: 2048, width: 4096 });
+    expect(recall('all')).toMatchObject({ height: 2048, width: 4096 });
+  });
+
   describe('before the capability table arrives', () => {
     // Require the model's grid before persisting recalled dimensions; fallback grid 8 can produce invalid sizes.
     beforeEach(() => {

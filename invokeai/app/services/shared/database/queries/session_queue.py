@@ -1,6 +1,6 @@
 """The session queue: the items users enqueued, their workflow-call chains, and the counts the queue's views show.
 
-An item is read as a dict of its row (every column of `session_queue` but its delivery's) with its owner's display name
+An item is read as a dict of its row (every column of `session_queue` but its delivery's) with its owner's username
 and email, the form `SessionQueueItem.queue_item_from_dict()` and `SessionQueueItemSummary.queue_item_summary_from_dict()`
 take. Its delivery (which browser stages its results) is read on its own.
 An origin prefix matches as SQLite's `LIKE` always has, ignoring case; its `%` and `_` are taken as written.
@@ -52,7 +52,7 @@ _R = session_queue_enqueue_receipts.c
 _DELIVERY_COLUMNS = frozenset({"delivery_claimant", "delivery_claimed_at", "delivered_at"})
 _ROW = tuple(column for column in session_queue.c if column.name not in _DELIVERY_COLUMNS)
 
-_ITEM = (*_ROW, users.c.display_name.label("user_display_name"), users.c.email.label("user_email"))
+_ITEM = (*_ROW, users.c.username.label("user_username"), users.c.email.label("user_email"))
 _ITEM_NAMES = tuple(column.name for column in _ITEM)
 _ITEMS = session_queue.outerjoin(users, users.c.user_id == _Q.user_id)
 
@@ -67,7 +67,7 @@ _SUMMARY = (
     _Q.destination,
     _Q.batch_id,
     _Q.user_id,
-    users.c.display_name.label("user_display_name"),
+    users.c.username.label("user_username"),
     users.c.email.label("user_email"),
     _Q.field_values,
     _Q.parent_item_id,

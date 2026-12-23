@@ -2,9 +2,13 @@ import type { WorkflowEdge, WorkflowNode } from '@features/workflow/contracts';
 
 import { Box, Text } from '@chakra-ui/react';
 import { useIsWorkflowImageExport } from '@features/workflow/ui/nodeChrome';
-import { getForLoopBodyBoundaries, type LoopBodyBoundaryStatus } from '@features/workflow/utility';
+import {
+  getForLoopBodyBoundaries,
+  type LoopBodyBoundary,
+  type LoopBodyBoundaryStatus,
+} from '@features/workflow/utility';
 import { type ReactFlowState, useStore, ViewportPortal } from '@xyflow/react';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const BOUNDARY_PADDING = 24;
@@ -63,10 +67,16 @@ const areSameRects = (a: (BoundaryRect | null)[], b: (BoundaryRect | null)[]): b
           rect.height === other.height;
   });
 
+/** Boundaries are cached per graph topology; a graph without loops subscribes to nothing. */
 export const LoopBodyBoundaryOverlay = ({ nodes, edges }: { nodes: WorkflowNode[]; edges: WorkflowEdge[] }) => {
+  const boundaries = getForLoopBodyBoundaries(nodes, edges);
+
+  return boundaries.length > 0 ? <LoopBodyBoundaries boundaries={boundaries} /> : null;
+};
+
+const LoopBodyBoundaries = ({ boundaries }: { boundaries: LoopBodyBoundary[] }) => {
   const isWorkflowImageExport = useIsWorkflowImageExport();
   const { t } = useTranslation();
-  const boundaries = useMemo(() => getForLoopBodyBoundaries(nodes, edges), [edges, nodes]);
   const selectBounds = useCallback(
     (state: ReactFlowState) => boundaries.map((boundary) => getMeasuredBounds(state.nodeLookup, boundary.bodyNodeIds)),
     [boundaries]
@@ -101,11 +111,15 @@ export const LoopBodyBoundaryOverlay = ({ nodes, edges }: { nodes: WorkflowNode[
             borderRadius="base"
             data-loop-body-boundary={boundary.forNodeId ?? boundary.returnNodeId}
             data-loop-body-status={isWorkflowImageExport ? undefined : boundary.status}
-            h={bounds.height + BOUNDARY_PADDING * 2}
             pointerEvents="none"
             position="absolute"
-            transform={`translate(${bounds.x - BOUNDARY_PADDING}px, ${bounds.y - BOUNDARY_PADDING}px)`}
-            w={bounds.width + BOUNDARY_PADDING * 2}
+            // Inline, so moving a body node changes no generated class.
+            // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- geometry; changes whenever this renders
+            style={{
+              height: bounds.height + BOUNDARY_PADDING * 2,
+              transform: `translate(${bounds.x - BOUNDARY_PADDING}px, ${bounds.y - BOUNDARY_PADDING}px)`,
+              width: bounds.width + BOUNDARY_PADDING * 2,
+            }}
             zIndex={0}
           >
             <Text

@@ -12,6 +12,7 @@ import type { WidgetContributionSource, WidgetViewProps } from '@workbench/widge
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, useSensor, useSensors, type DndContextProps } from '@dnd-kit/core';
 import { requestGalleryItemReveal } from '@features/gallery/contracts';
+import { noteGallerySelectionIntent } from '@features/gallery/core/selection';
 import { createQueueCoordinator, type QueueCoordinatorBackendPort } from '@features/queue/runtime/coordinator';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
@@ -1299,6 +1300,91 @@ describe('preview keyboard navigation boundary', () => {
       expect.objectContaining({ name: 'starred-next' }),
       undefined,
       expect.any(Number),
+      true
+    );
+  });
+
+  it('steps from the place the shown item held when starring or unstarring moves it between strip and listing', async () => {
+    const top = { ...createImageItem('starred-top', '2026-07-23T00:00:00.000Z'), starred: true };
+    const [first, middle, last] = ['first', 'middle', 'last'].map((name, index) =>
+      createImageItem(name, `2026-07-2${2 - index}T00:00:00.000Z`)
+    ) as [GalleryImageItem, GalleryImageItem, GalleryImageItem];
+    let board = [top, first, middle, last];
+    const setStarred = async (item: GalleryImageItem, starred: boolean) => {
+      board = board.map((candidate) => (candidate.name === item.name ? { ...candidate, starred } : candidate));
+      mocks.galleryItemPages = [{ items: board, total: board.filter((candidate) => !candidate.starred).length }];
+      mocks.galleryStripItems = board.filter((candidate) => candidate.starred);
+      await act(async () => {
+        publishGalleryValues({ selectedImage: { ...item, starred } });
+        await Promise.resolve();
+      });
+      await act(() => queryClient!.invalidateQueries());
+    };
+    const expectStep = async (key: 'ArrowLeft' | 'ArrowRight', name: string) => {
+      await pressArrow(key);
+      expect(mocks.commands.gallery.selectItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name }),
+        undefined,
+        expect.any(Number),
+        true
+      );
+    };
+
+    mocks.galleryStripItems = [top];
+    mocks.galleryItemPages = [{ items: board, total: 3 }];
+    setGalleryValues({ recentImages: [], selectedImage: middle, selectedImageName: middle.name });
+    await render();
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(2);
+
+    await setStarred(middle, true);
+    await expect.poll(() => headerPosition).toEqual({ boardItemCount: 4, isLoadingBoard: false, selectedIndex: 1 });
+    await expectStep('ArrowRight', 'last');
+    await expectStep('ArrowLeft', 'first');
+    act(() => noteGallerySelectionIntent());
+    await expectStep('ArrowRight', 'first');
+
+    setGalleryValues({ selectedImage: top, selectedImageName: top.name });
+    await rerender();
+    await setStarred(top, false);
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
+    await expectStep('ArrowRight', 'middle');
+    await act(() => host!.querySelector<HTMLElement>('[data-preview-filmstrip] [aria-current="true"]')!.click());
+    await expectStep('ArrowRight', 'first');
+  });
+
+  it('enters a paginated listing at its page after the shown newest item is unstarred to its top', async () => {
+    const top = { ...createImageItem('starred-top', '2026-07-23T00:00:00.000Z'), starred: true };
+    const shown = { ...createImageItem('shown', '2026-07-30T00:00:00.000Z'), starred: true };
+    const previousPageItem = createImageItem('previous-page', '2026-07-22T00:00:00.000Z');
+    const pageStart = createImageItem('page-start', '2026-07-21T00:00:00.000Z');
+
+    mocks.galleryStripItems = [top, shown];
+    mocks.galleryItemPages = [
+      { items: [previousPageItem], total: 61 },
+      { items: [pageStart], total: 61 },
+    ];
+    setGalleryValues({
+      galleryPage: 1,
+      recentImages: [],
+      selectedImage: shown,
+      selectedImageName: shown.name,
+      selectedImageQuery: { ...deepQuery, page: 1, paginationMode: 'paginated' },
+    });
+    await render();
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
+
+    mocks.galleryStripItems = [top];
+    await act(async () => {
+      publishGalleryValues({ selectedImage: { ...shown, starred: false } });
+      await Promise.resolve();
+    });
+    await act(() => queryClient!.invalidateQueries());
+    await pressArrow('ArrowRight');
+
+    expect(mocks.commands.gallery.selectItem).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'page-start' }),
+      undefined,
+      1,
       true
     );
   });

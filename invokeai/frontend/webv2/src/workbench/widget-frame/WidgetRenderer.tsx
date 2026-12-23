@@ -19,7 +19,6 @@ import { Scrollable } from '@platform/ui/Scrollable';
 import { WidgetOverlayOwnerContext } from '@platform/ui/widgetOverlays';
 import { WidgetSettingsButton } from '@workbench/settings/WidgetSettingsButton';
 import { resolveWidgetInstanceLabel } from '@workbench/widgetLabels';
-import { areWidgetPlacementProjectsEqual, getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
 import { useActiveProjectId, useActiveProjectSelector } from '@workbench/WorkbenchContext';
 import { useWorkbenchWidgetRegistry } from '@workbench/WorkbenchWidgetRegistryContext';
 import { memo, Suspense, use, useMemo, useState, type ComponentType, type ReactNode } from 'react';
@@ -132,7 +131,6 @@ const WidgetChromeSlot = ({
   widget: RegisteredWidget;
 }) => {
   const { getWidgetById, getWidgetsForRegion } = useWorkbenchWidgetRegistry();
-  const project = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
   const implementation = use(widget.implementation.load());
   const instanceMeta: WidgetInstanceRuntimeMeta = useMemo(
     () => ({
@@ -147,7 +145,6 @@ const WidgetChromeSlot = ({
     getWidgetById,
     getWidgetsForRegion,
     instance: instanceMeta,
-    project,
     region,
   });
   const HeaderActions = implementation.headerActions;
@@ -338,7 +335,6 @@ export const WidgetRecoveryAnnouncement = ({
 
 const LoadedWidgetRenderer = ({ instance, presentation, region, widget }: WidgetRendererProps) => {
   const { getWidgetById, getWidgetsForRegion } = useWorkbenchWidgetRegistry();
-  const project = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
   const implementation = use(widget.implementation.load());
   const View = implementation.view;
   useMountEffect(() => {
@@ -357,7 +353,6 @@ const LoadedWidgetRenderer = ({ instance, presentation, region, widget }: Widget
     getWidgetById,
     getWidgetsForRegion,
     instance: instanceMeta,
-    project,
     region,
   });
   const content = (

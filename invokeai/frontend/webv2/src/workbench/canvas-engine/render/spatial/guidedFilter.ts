@@ -33,7 +33,24 @@ type AxisWindow = {
   readonly leaving: Int32Array;
 };
 
+// Every filter pass of a job reuses a few (length, radius) pairs; a small most-recent-first list holds them.
+const AXIS_WINDOW_MEMO_SIZE = 4;
+const axisWindows: { length: number; radius: number; window: AxisWindow }[] = [];
+
 const axisWindow = (length: number, radius: number): AxisWindow => {
+  const index = axisWindows.findIndex((memo) => memo.length === length && memo.radius === radius);
+  if (index >= 0) {
+    const [memo] = axisWindows.splice(index, 1);
+    axisWindows.unshift(memo!);
+    return memo!.window;
+  }
+  const window = buildAxisWindow(length, radius);
+  axisWindows.unshift({ length, radius, window });
+  axisWindows.length = Math.min(axisWindows.length, AXIS_WINDOW_MEMO_SIZE);
+  return window;
+};
+
+const buildAxisWindow = (length: number, radius: number): AxisWindow => {
   const counts = new Int32Array(length);
   for (let offset = -radius; offset <= radius; offset++) {
     counts[reflect101(offset, length)]++;
@@ -78,6 +95,9 @@ export const boxMean = (
   const rows = axisWindow(height, radius);
   const columns = axisWindow(width, radius);
   const scale = 1 / ((2 * radius + 1) * (2 * radius + 1));
+  // Between the borders the window never reflects, so its entering and leaving columns are plain offsets.
+  const interiorStart = Math.min(radius, width);
+  const interiorEnd = Math.max(interiorStart, width - radius - 1);
 
   columnSums.fill(0, 0, width);
   for (let slot = 0; slot < rows.firstIndices.length; slot++) {
@@ -95,7 +115,16 @@ export const boxMean = (
       sum += columns.firstCounts[slot] * columnSums[columns.firstIndices[slot]];
     }
     const rowOffset = y * width;
-    for (let x = 0; x < width; x++) {
+    let x = 0;
+    for (; x < interiorStart; x++) {
+      target[rowOffset + x] = sum * scale;
+      sum += columnSums[columns.entering[x]] - columnSums[columns.leaving[x]];
+    }
+    for (; x < interiorEnd; x++) {
+      target[rowOffset + x] = sum * scale;
+      sum += columnSums[x + radius + 1] - columnSums[x - radius];
+    }
+    for (; x < width; x++) {
       target[rowOffset + x] = sum * scale;
       sum += columnSums[columns.entering[x]] - columnSums[columns.leaving[x]];
     }

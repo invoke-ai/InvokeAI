@@ -222,7 +222,7 @@ export const fitToOptimalArea = (
   source: { width: number; height: number },
   model: Pick<MainModelConfig, 'base' | 'type' | 'variant'>
 ): { width: number; height: number } => {
-  const { grid, optimal } = getGenerationDimensions(model);
+  const { grid, max, optimal } = getGenerationDimensions(model);
 
-  return calculateNewSize(source.width / source.height, optimal * optimal, grid);
+  return calculateNewSize(source.width / source.height, optimal * optimal, grid, max);
 };

@@ -1,1 +1,17 @@
-{}
+{
+  "settings": {
+    "tabs": {
+      "about": "About"
+    },
+    "catalog": {
+      "sections": {
+        "about": "About"
+      }
+    }
+  },
+  "widgets": {
+    "workflow": {
+      "about": "About"
+    }
+  }
+}

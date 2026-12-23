@@ -4,6 +4,7 @@ import json
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -12,6 +13,7 @@ from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchE
 from invokeai.app.invocations.fields import LatentsField
 from invokeai.app.invocations.qwen_image import qwen_image_denoise
 from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+from invokeai.backend.model_manager.taxonomy import ModelFormat, QwenImageVariantType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
@@ -421,7 +423,13 @@ class _EditTransformer(_TinyQwenImageTransformer):
 
 
 def _run_edit_denoise(
-    monkeypatch, tmp_path: Path, reference_latents, saved: dict[str, torch.Tensor], *, zero_cond_t: bool = True
+    monkeypatch,
+    tmp_path: Path,
+    reference_latents,
+    saved: dict[str, torch.Tensor],
+    *,
+    zero_cond_t: bool = True,
+    variant: QwenImageVariantType | None = None,
 ):
     """Run the node end to end on CPU against a recording stub; return (output, transformer, wm bytes)."""
     transformer = _EditTransformer(zero_cond_t)
@@ -441,7 +449,7 @@ def _run_edit_denoise(
     context = SimpleNamespace(
         models=SimpleNamespace(
             load=lambda _identifier: SimpleNamespace(model=transformer, model_on_device=lock),
-            get_config=lambda _identifier: SimpleNamespace(format=None),
+            get_config=lambda _identifier: SimpleNamespace(format=None, variant=variant),
             get_absolute_path=lambda _config: tmp_path / "qwen-image.gguf",
         ),
         conditioning=SimpleNamespace(load=lambda _name: conditioning),
@@ -518,20 +526,21 @@ class TestMultipleReferenceLatents:
         assert wm_list == wm_single
         torch.testing.assert_close(listed, single, rtol=0, atol=0)
 
-    def test_single_field_keeps_the_clamp_and_zero_cond_t_gate(self, monkeypatch, tmp_path):
+    def test_single_field_keeps_the_clamp(self, monkeypatch, tmp_path):
         big = {"big": torch.zeros(1, 16, 1, 256, 256)}  # 2048x2048 pixels
         _, single, _ = _run_edit_denoise(monkeypatch, tmp_path, _field("big"), big)
         assert single.calls[0]["img_shapes"] == [[(1, 4, 4), (1, 64, 64)]]
 
-        # Without zero_cond_t the single field is dropped, as it always was (the loader fix is a separate change).
-        _, plain, _ = _run_edit_denoise(monkeypatch, tmp_path, _field("a"), self._saved(), zero_cond_t=False)
-        assert plain.calls[0]["img_shapes"] == [[(1, 4, 4)]]
-        assert plain.calls[0]["seq_len"] == 16
-
     def test_list_feeds_references_even_without_zero_cond_t(self, monkeypatch, tmp_path):
         saved = self._saved()
+        # An Edit 2508/2509 build: the Edit variant without zero_cond_t.
         _, transformer, _ = _run_edit_denoise(
-            monkeypatch, tmp_path, [_field("a"), _field("b")], saved, zero_cond_t=False
+            monkeypatch,
+            tmp_path,
+            [_field("a"), _field("b")],
+            saved,
+            zero_cond_t=False,
+            variant=QwenImageVariantType.Edit,
         )
         assert transformer.calls[0]["img_shapes"] == [[(1, 4, 4), (1, 8, 6), (1, 4, 12)]]
         torch.testing.assert_close(
@@ -571,6 +580,96 @@ class TestMultipleReferenceLatents:
     def test_empty_list_on_an_edit_transformer_raises(self, monkeypatch, tmp_path):
         with pytest.raises(ValueError, match="empty"):
             _run_edit_denoise(monkeypatch, tmp_path, [], {})
+
+
+class _Forward(Exception):
+    """Ends a run at the first transformer forward, once the input it was handed is recorded."""
+
+
+class _RecordingTransformer(torch.nn.Module):
+    """Stands in for `QwenImageTransformer2DModel`: records what the first forward receives."""
+
+    def __init__(self, zero_cond_t: bool) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(patch_size=2, out_channels=16, zero_cond_t=zero_cond_t)
+        self.seen: dict = {}
+
+    def forward(self, hidden_states, img_shapes, **_kwargs):
+        self.seen = {"sequence": hidden_states.shape[1], "img_shapes": img_shapes}
+        raise _Forward
+
+
+def _first_forward_input(
+    monkeypatch, *, variant: QwenImageVariantType, zero_cond_t: bool, with_reference: bool
+) -> dict:
+    """What the transformer receives for a 64x64 image: 16 noisy tokens. The connected reference is 128x64 pixels, 8 tokens,
+    which the zeros placeholder (a copy of the noisy size, 16 tokens) is not."""
+    transformer = _RecordingTransformer(zero_cond_t)
+    monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _RecordingTransformer)
+    monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(
+        QwenImageDenoiseInvocation, "_load_text_conditioning", lambda self, **_kwargs: (torch.zeros(1, 4, 8), None)
+    )
+    loaded = MagicMock()
+    loaded.model = transformer
+    loaded.model_on_device = MagicMock(return_value=nullcontext((None, transformer)))
+    context = MagicMock()
+    context.models.load.return_value = loaded
+    context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Checkpoint, variant=variant)
+    context.models.get_absolute_path.return_value = Path("qwen_image.safetensors")
+    context.tensors.load.return_value = torch.zeros(1, 16, 8, 4)
+    node = QwenImageDenoiseInvocation.model_construct(
+        latents=None,
+        reference_latents=SimpleNamespace(latents_name="reference") if with_reference else None,
+        denoise_mask=None,
+        control=None,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        transformer=SimpleNamespace(transformer=SimpleNamespace(), loras=[]),
+        positive_conditioning=SimpleNamespace(conditioning_name="pos"),
+        negative_conditioning=None,
+        cfg_scale=1.0,
+        width=64,
+        height=64,
+        steps=2,
+        seed=0,
+        shift=None,
+    )
+
+    with pytest.raises(_Forward):
+        node._run_diffusion(context)
+
+    return transformer.seen
+
+
+@pytest.mark.parametrize(
+    ("variant", "zero_cond_t", "with_reference", "tokens", "segments"),
+    [
+        # 2508 and 2509: Edit builds without zero_cond_t that still take the reference patches (diffusers' pipelines).
+        (QwenImageVariantType.Edit, False, True, 16 + 8, 2),
+        (QwenImageVariantType.Edit, True, True, 16 + 8, 2),
+        # 2511 without a reference keeps the zeros segment it was trained on; a build without zero_cond_t has none.
+        (QwenImageVariantType.Edit, True, False, 16 + 16, 2),
+        (QwenImageVariantType.Edit, False, False, 16, 1),
+        # A Generate model ignores a connected reference.
+        (QwenImageVariantType.Generate, False, True, 16, 1),
+    ],
+    ids=[
+        "edit-reference",
+        "edit-zero-cond-t-reference",
+        "edit-zero-cond-t-no-reference",
+        "edit-no-reference",
+        "generate",
+    ],
+)
+def test_the_transformer_gets_reference_patches_after_the_noisy_ones_for_edit_models(
+    monkeypatch, variant: QwenImageVariantType, zero_cond_t: bool, with_reference: bool, tokens: int, segments: int
+) -> None:
+    seen = _first_forward_input(monkeypatch, variant=variant, zero_cond_t=zero_cond_t, with_reference=with_reference)
+
+    # 16 noisy tokens, then the 8-token reference (16 for the zeros placeholder).
+    assert seen["sequence"] == tokens
+    assert len(seen["img_shapes"][0]) == segments
 
 
 def test_a_shift_of_zero_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:

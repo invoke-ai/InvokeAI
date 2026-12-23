@@ -159,7 +159,13 @@ const getConnectedSourceHandlesByNode = (document: ProjectGraphState): Map<strin
   const byNode = new Map<string, string[]>();
 
   for (const edge of document.edges) {
-    byNode.set(edge.source, [...(byNode.get(edge.source) ?? []), edge.sourceHandle]);
+    const handles = byNode.get(edge.source);
+
+    if (handles) {
+      handles.push(edge.sourceHandle);
+    } else {
+      byNode.set(edge.source, [edge.sourceHandle]);
+    }
   }
 
   for (const handles of byNode.values()) {
@@ -176,7 +182,13 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
     if (element.type === 'node-field') {
       const { fieldName, nodeId } = element.data.fieldIdentifier;
 
-      byNode.set(nodeId, [...(byNode.get(nodeId) ?? []), fieldName]);
+      const fields = byNode.get(nodeId);
+
+      if (fields) {
+        fields.push(fieldName);
+      } else {
+        byNode.set(nodeId, [fieldName]);
+      }
     }
   }
 
@@ -186,6 +198,10 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
 
   return byNode;
 };
+
+/** The previous array when every element is unchanged, so a rebuild that changes nothing keeps xyflow's input. */
+const reuseUnchanged = <T>(next: T[], previous: readonly T[]): T[] =>
+  next.length === previous.length && next.every((item, index) => item === previous[index]) ? (previous as T[]) : next;
 
 export const toFlowNodes = (
   document: ProjectGraphState,
@@ -203,7 +219,7 @@ export const toFlowNodes = (
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
 
-  return document.nodes.map((documentNode): WorkflowFlowNode => {
+  const nodes = document.nodes.map((documentNode): WorkflowFlowNode => {
     const previous = previousById.get(documentNode.id);
     const selected = previous?.selected ?? false;
     // Rebuilt nodes keep their measured size so xyflow does not treat them as unmeasured (0x0) until remeasured.
@@ -307,10 +323,12 @@ export const toFlowNodes = (
       type: 'current_image' as const,
     };
   });
+
+  return reuseUnchanged(nodes, previousNodes);
 };
 
-export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<string>): WorkflowFlowNode[] =>
-  nodes.map((node) => {
+export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<string>): WorkflowFlowNode[] => {
+  const next = nodes.map((node) => {
     const selected = selectedIds.has(node.id);
 
     if ((node.selected ?? false) === selected) {
@@ -332,6 +350,9 @@ export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<st
 
     return { ...node, selected };
   });
+
+  return reuseUnchanged(next, nodes);
+};
 
 export type FlowEdgeType = 'default' | 'step';
 export type WorkflowFlowEdgeType = FlowEdgeType | 'loop_linkage';
@@ -576,7 +597,7 @@ export const toFlowEdges = (
   const previousById = new Map(previousEdges.map((edge) => [edge.id, edge]));
   const { collapsedNodeIds, groupByEdge } = getCollapsedEdgeLayout(document);
 
-  return getEdgesWithLoopLinkageAliases(document.nodes, document.edges).map((edge) => {
+  const edges = getEdgesWithLoopLinkageAliases(document.nodes, document.edges, index).map((edge) => {
     const previous = previousById.get(edge.id);
     const collapsedGroup = groupByEdge.get(edge.id);
     const hidden = collapsedGroup !== undefined && collapsedGroup[0] !== edge.id ? true : undefined;
@@ -627,4 +648,6 @@ export const toFlowEdges = (
       type: flowType,
     };
   });
+
+  return reuseUnchanged(edges, previousEdges);
 };

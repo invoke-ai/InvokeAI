@@ -13,6 +13,7 @@ import type { GraphBearingSurfaceContract } from '@workbench/widgetContracts';
 import type { TFunction } from 'i18next';
 
 import { compileGeneratePreviewGraph, getGenerateNodeProvenance } from '@features/generation/preview';
+import { getGenerationUiPolicy } from '@features/generation/settings';
 import { compileProjectGraph } from '@features/workflow/graph';
 import { ForLoopGraphValidationError } from '@features/workflow/utility';
 import { getDestinationLabel } from '@workbench/invocation';
@@ -36,9 +37,13 @@ const buildGenerateSummaryRows = (settings: GenerateWidgetValues, t: TFunction):
   return [
     { id: 'model', label: t('graphPreview.model'), value: settings.model.name },
     { id: 'size', label: t('graphPreview.size'), value: `${settings.width} × ${settings.height}` },
-    { id: 'steps', label: t('graphPreview.steps'), value: String(settings.steps) },
-    { id: 'cfgScale', label: t('graphPreview.cfgScale'), value: String(settings.cfgScale) },
-    { id: 'scheduler', label: t('graphPreview.scheduler'), value: settings.scheduler },
+    ...(getGenerationUiPolicy(settings.model).samplingFixed
+      ? []
+      : [
+          { id: 'steps', label: t('graphPreview.steps'), value: String(settings.steps) },
+          { id: 'cfgScale', label: t('graphPreview.cfgScale'), value: String(settings.cfgScale) },
+          { id: 'scheduler', label: t('graphPreview.scheduler'), value: settings.scheduler },
+        ]),
     ...(activeLoras > 0 ? [{ id: 'loras', label: t('graphPreview.loras'), value: String(activeLoras) }] : []),
     {
       id: 'seed',

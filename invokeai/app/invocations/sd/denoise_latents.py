@@ -49,6 +49,7 @@ from invokeai.app.util.controlnet_utils import prepare_control_image
 from invokeai.backend.architectures import get_max_unet_downscale
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelVariantType
 from invokeai.backend.model_patcher import ModelPatcher
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
@@ -1162,7 +1163,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
 
         # https://discuss.huggingface.co/t/memory-usage-by-later-pipeline-stages/23699
         result_latents = result_latents.detach().to("cpu")
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         name = context.tensors.save(tensor=result_latents)
         width = result_latents.shape[-1] * LATENT_SCALE_FACTOR
@@ -1351,7 +1352,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
 
         # https://discuss.huggingface.co/t/memory-usage-by-later-pipeline-stages/23699
         result_latents = result_latents.to("cpu")
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         name = context.tensors.save(tensor=result_latents)
         width = result_latents.shape[-1] * LATENT_SCALE_FACTOR

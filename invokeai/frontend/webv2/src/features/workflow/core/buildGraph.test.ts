@@ -1,3 +1,4 @@
+import openapi from '@api/openapi.json';
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -411,51 +412,9 @@ describe('compileProjectGraph', () => {
   });
 
   it('preserves the direct loop_linkage edge type in the queue graph', () => {
-    const forTemplate: InvocationTemplate = {
-      ...template('for', {
-        collection: input('collection', {
-          default: [],
-          type: { batch: false, cardinality: 'COLLECTION', name: 'CollectionField' },
-        }),
-      }),
-      outputs: {
-        item: {
-          description: '',
-          name: 'item',
-          outputScope: 'iteration',
-          title: 'Item',
-          type: { batch: false, cardinality: 'SINGLE', name: 'CollectionItemField' },
-        },
-        loop_linkage: {
-          description: '',
-          name: 'loop_linkage',
-          title: 'Loop linkage',
-          type: { batch: false, cardinality: 'SINGLE', name: 'AnyField' },
-        },
-        output_collection: {
-          description: '',
-          name: 'output_collection',
-          outputScope: 'final',
-          title: 'Output collection',
-          type: { batch: false, cardinality: 'COLLECTION', name: 'CollectionField' },
-        },
-      },
-    };
-    const returnTemplate: InvocationTemplate = {
-      ...template('for_return', {
-        loop_linkage: input('loop_linkage', {
-          input: 'connection',
-          type: { batch: false, cardinality: 'SINGLE', name: 'AnyField' },
-        }),
-        output: input('output', {
-          input: 'any',
-          type: { batch: false, cardinality: 'SINGLE', name: 'CollectionItemField' },
-        }),
-      }),
-      outputs: {},
-    };
-    const forNode = buildInvocationNode(forTemplate, { x: 0, y: 0 });
-    const returnNode = buildInvocationNode(returnTemplate, { x: 100, y: 0 });
+    const loopTemplates = parseOpenApiToTemplates(openapi);
+    const forNode = buildInvocationNode(loopTemplates.for, { x: 0, y: 0 });
+    const returnNode = buildInvocationNode(loopTemplates.for_return, { x: 100, y: 0 });
     let doc = createProjectGraph('loop-compile');
 
     doc = projectGraphReducer(doc, { node: forNode, type: 'addNode' });
@@ -483,7 +442,7 @@ describe('compileProjectGraph', () => {
       type: 'addEdge',
     });
 
-    const graph = compileProjectGraph(doc, { for: forTemplate, for_return: returnTemplate }).backendGraph;
+    const graph = compileProjectGraph(doc, loopTemplates).backendGraph;
 
     expect(graph.edges).toEqual([
       {
