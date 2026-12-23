@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
-from invokeai.app.invocations.remote_worker.worker_pool import RemoteWorkerConfigurationError
+from invokeai.app.invocations.remote_worker.errors import RemoteWorkerConfigurationError
 from invokeai.app.services.session_queue.session_queue_common import (
     Batch,
     EnqueueBatchReceipt,

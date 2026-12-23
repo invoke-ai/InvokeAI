@@ -120,4 +120,4 @@ def test_config_accepts_approved_worker():
 )
 def test_config_rejects_invalid_worker_policy(overrides):
     with pytest.raises(ValidationError):
-        InvokeAIAppConfig(**overrides)
+        InvokeAIAppConfig(remote_workers_enabled=True, **overrides)

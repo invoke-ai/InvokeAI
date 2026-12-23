@@ -100,6 +100,7 @@ def test_keys_filter_returns_only_the_requested_tags(tiny_mp4: Path, tmp_path: P
 @pytest.mark.ffmpeg
 def test_untagged_mp4_and_non_mp4_read_as_no_tags(tiny_mp4: Path, tmp_path: Path) -> None:
     assert read_mp4_tags(tiny_mp4) == {}
+    assert read_mp4_tags(tiny_mp4, strict=True) == {}
     garbage = tmp_path / "garbage.mp4"
     garbage.write_bytes(b"\x00\x00\x00\x18ftypmp42 not a real mp4")
     assert read_mp4_tags(garbage) == {}
@@ -117,6 +118,7 @@ def test_reads_both_meta_layouts_in_either_box_order(tmp_path: Path, full_meta_b
     )
 
     assert read_mp4_tags(path) == tags
+    assert read_mp4_tags(path, strict=True) == tags
 
 
 def test_truncated_box_size_reads_as_no_tags(tmp_path: Path) -> None:
@@ -128,6 +130,8 @@ def test_truncated_box_size_reads_as_no_tags(tmp_path: Path) -> None:
     path.write_bytes(bytes(data))
 
     assert read_mp4_tags(path) == {}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)
 
 
 def test_oversized_tag_is_skipped_without_allocating_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,6 +140,8 @@ def test_oversized_tag_is_skipped_without_allocating_it(tmp_path: Path, monkeypa
     monkeypatch.setattr("invokeai.app.util.mp4_metadata.MAX_TAG_BYTES", 32)
 
     assert read_mp4_tags(path) == {"invokeai_workflow": "{}"}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)
 
 
 def test_non_utf8_data_atom_is_skipped(tmp_path: Path) -> None:
@@ -145,6 +151,8 @@ def test_non_utf8_data_atom_is_skipped(tmp_path: Path) -> None:
     path = _fake_mp4(tmp_path / "binary.mp4", bytes(boxes))
 
     assert read_mp4_tags(path) == {}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)
 
 
 @pytest.mark.ffmpeg
@@ -187,6 +195,8 @@ def test_oversized_key_name_is_skipped(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr("invokeai.app.util.mp4_metadata._MAX_KEY_NAME_BYTES", 32)
 
     assert read_mp4_tags(path) == {"invokeai_workflow": "{}"}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)
 
 
 def test_top_level_walk_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -197,6 +207,8 @@ def test_top_level_walk_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("invokeai.app.util.mp4_metadata._MAX_TOP_LEVEL_BOXES", 50)
 
     assert read_mp4_tags(path) == {}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)
 
 
 @pytest.mark.ffmpeg
@@ -219,3 +231,20 @@ def test_read_ftyp_major_brand(tiny_mp4: Path, tmp_path: Path) -> None:
     assert read_ftyp_major_brand(late) is None
     (tmp_path / "none.bin").write_bytes(b"not boxes at all")
     assert read_ftyp_major_brand(tmp_path / "none.bin") is None
+
+
+def test_strict_inspection_rejects_oversized_key_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _fake_mp4(tmp_path / "keys.mp4", _keyed_metadata_boxes({"invokeai_graph": "{}"}, full_meta_box=True))
+    monkeypatch.setattr("invokeai.app.util.mp4_metadata._MAX_KEYS", 0)
+    assert read_mp4_tags(path) == {}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)
+
+
+def test_strict_inspection_rejects_duplicate_metadata_layout(tmp_path: Path) -> None:
+    first = _keyed_metadata_boxes({"invokeai_graph": "{}"}, full_meta_box=True)
+    second = _keyed_metadata_boxes({"invokeai_graph": '{"private": true}'}, full_meta_box=True)
+    path = _fake_mp4(tmp_path / "ambiguous.mp4", first + second)
+    assert read_mp4_tags(path) == {"invokeai_graph": "{}"}
+    with pytest.raises(Mp4MetadataError):
+        read_mp4_tags(path, strict=True)

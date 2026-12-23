@@ -8,6 +8,10 @@ from typing import Any, Literal, Optional, cast
 
 from pydantic_core import to_jsonable_python
 
+from invokeai.app.invocations.remote_worker.early_dispatch import (
+    AUTOMATIC_REMOTE_WORKER_NODE_TYPE,
+    find_automatic_remote_dispatch,
+)
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.session_queue.session_queue_base import SessionQueueBase, WorkflowCallChildCompletion
 from invokeai.app.services.session_queue.session_queue_common import (
@@ -151,9 +155,13 @@ class SessionQueue(SessionQueueBase):
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
         self._remote_worker_stopping = False
-        self._restore_unstarted_remote_only_items()
-        self._set_in_progress_to_canceled()
         config = self.__invoker.services.configuration
+        self._remote_worker_runtime_used = config.remote_workers_enabled
+        if config.remote_workers_enabled:
+            self._restore_parked_remote_only_items()
+        # With the feature disabled, waiting roots follow the native restart
+        # cancellation policy. Pending Remote Only graphs are rejected at dequeue.
+        self._set_in_progress_to_canceled()
         if config.clear_queue_on_startup:
             clear_result = self.clear(DEFAULT_QUEUE_ID)
             if clear_result.deleted > 0:
@@ -168,30 +176,46 @@ class SessionQueue(SessionQueueBase):
                 )
 
     def stop_remote_worker_pools(self) -> None:
+        if not self._remote_worker_runtime_used and not self.__invoker.services.configuration.remote_workers_enabled:
+            return
         from invokeai.app.invocations.remote_worker.worker_pool import stop_remote_worker_pools
 
         stop_remote_worker_pools(self.__invoker.services)
 
-    def get_recoverable_remote_worker_item_ids(self) -> list[int]:
-        """Return persisted queue roots for asynchronous remote scheduler recovery."""
-        return self._queries.session_queue.recoverable_root_ids()
+    @property
+    def remote_worker_runtime_used(self) -> bool:
+        """Whether this queue may still own live remote work after feature disablement."""
+        return self._remote_worker_runtime_used
+
+    def get_recoverable_remote_worker_item_ids(
+        self, *, user_id: str | None = None, dispatch_only: bool = False
+    ) -> list[int]:
+        """Return persisted roots; optionally prefilter by the serialized dispatch node type."""
+        return self._queries.session_queue.recoverable_root_ids(
+            user_id=user_id, session_marker=AUTOMATIC_REMOTE_WORKER_NODE_TYPE if dispatch_only else None
+        )
 
     def recover_remote_worker_pools(self) -> None:
         """Schedule persisted root items after the processor has started."""
+        if not self.__invoker.services.configuration.remote_workers_enabled:
+            return
+        self._remote_worker_runtime_used = True
         from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
 
         item_ids = self.get_recoverable_remote_worker_item_ids()
         schedule_remote_worker_pools(item_ids, self.__invoker.services)
 
-    def _restore_unstarted_remote_only_items(self) -> None:
-        """Preserve Remote Only work parked before any execution started."""
-        from invokeai.app.invocations.remote_worker.worker_pool import _settings_for_queue_item
+    def _restore_parked_remote_only_items(self) -> None:
+        """Preserve parked Remote Only work, including confirmed pre-admission requeues."""
+        from invokeai.app.invocations.remote_worker.worker_pool import _settings_for_remote_claim
 
         queries = self._queries.session_queue
-        for item_id in queries.unstarted_waiting_root_ids():
+        for item_id in queries.parked_remote_root_ids():
             try:
                 item = self.get_queue_item(item_id)
-                settings = _settings_for_queue_item(item)
+                # The same execution-progress check used for remote claims excludes
+                # native workflow parents and unreadable or partially executed sessions.
+                settings = _settings_for_remote_claim(item)
             except Exception as exc:
                 self.__invoker.services.logger.warning(
                     f"Remote Workers: could not recover waiting item {item_id}: {exc}"
@@ -201,9 +225,12 @@ class SessionQueue(SessionQueueBase):
             if settings is None or settings.mode != "Remote Only":
                 continue
 
-            # Services are still starting. Restore the database state without
-            # publishing runtime events before the processor is ready.
-            queries.guarded_transition(item_id, "pending", ("waiting",))
+            # Only waiting roots are eligible. An interrupted in-progress remote
+            # attempt may already have produced side effects and must not be replayed.
+            # Services are still starting; restore without publishing runtime events.
+            queries.guarded_transition(
+                item_id, "pending", ("waiting",), expected_status_sequence=item.status_sequence or 0
+            )
 
     def _set_in_progress_to_canceled(self) -> None:
         """
@@ -257,19 +284,21 @@ class SessionQueue(SessionQueueBase):
                 raise EnqueueProjectNotFoundError(batch.project_id)
 
         def survey(q: Queries) -> SettledReceipt | int:
-            """A settled receipt, or the pending items' count to size the values to prepare."""
+            """A settled receipt, or the admission backlog count to size the values to prepare."""
             if key is not None and (receipt := q.session_queue.settled_receipt(queue_id, user_id, key)) is not None:
                 return receipt
             require_project(q)
-            return q.session_queue.pending_count(queue_id)
+            return self._admission_backlog_count(q, queue_id)
 
         surveyed = self._queries.run(survey, read_only=True)
         if isinstance(surveyed, SettledReceipt):
             return settle(surveyed)
 
-        from invokeai.app.invocations.remote_worker.worker_pool import validate_remote_worker_batch
+        has_remote_dispatch = find_automatic_remote_dispatch(batch.graph) is not None
+        if has_remote_dispatch:
+            from invokeai.app.invocations.remote_worker.worker_pool import validate_remote_worker_batch
 
-        validate_remote_worker_batch(batch)
+            validate_remote_worker_batch(batch)
 
         # Preparing the values is CPU work, done outside a transaction; admission below takes what still fits.
         max_queue_size = self.__invoker.services.configuration.max_queue_size
@@ -290,7 +319,7 @@ class SessionQueue(SessionQueueBase):
                     return receipt
             require_project(q)
 
-            max_new_queue_items = max(0, max_queue_size - q.session_queue.pending_count(queue_id))
+            max_new_queue_items = max(0, max_queue_size - self._admission_backlog_count(q, queue_id))
             # Checked under the admission lock: the room the survey saw may have been taken meanwhile.
             if all_or_none and min(len(prepared_values), max_new_queue_items) < requested_count:
                 max_new_queue_items = 0
@@ -368,15 +397,20 @@ class SessionQueue(SessionQueueBase):
         admitted = self._queries.run(admit)
         if isinstance(admitted, SettledReceipt):
             return settle(admitted)
-        self.__invoker.services.events.emit_batch_enqueued(admitted, user_id=user_id)
+        try:
+            self.__invoker.services.events.emit_batch_enqueued(admitted, user_id=user_id)
+        finally:
+            # Admission is already committed. A failed notification must not
+            # prevent its remote scheduling request from being registered.
+            if has_remote_dispatch and self.__invoker.services.configuration.remote_workers_enabled:
+                from invokeai.app.invocations.remote_worker.early_dispatch import schedule_automatic_remote_dispatches
 
-        from invokeai.app.invocations.remote_worker.early_dispatch import schedule_automatic_remote_dispatches
-
-        schedule_automatic_remote_dispatches(
-            batch=batch,
-            item_ids=admitted.item_ids,
-            services=self.__invoker.services,
-        )
+                self._remote_worker_runtime_used = True
+                schedule_automatic_remote_dispatches(
+                    batch=batch,
+                    item_ids=admitted.item_ids,
+                    services=self.__invoker.services,
+                )
         return admitted
 
     def _park_remote_only_before_local_claim(self, queue_item: SessionQueueItem) -> bool:
@@ -386,17 +420,46 @@ class SessionQueue(SessionQueueBase):
         must park an eligible Remote Only row *before* trying to claim it; the guarded
         database transition safely loses if another lane already took the item.
         """
-        from invokeai.app.invocations.remote_worker.worker_pool import _settings_for_queue_item
-
-        settings = _settings_for_queue_item(queue_item)
-        if settings is None or settings.mode != "Remote Only":
+        helper = find_automatic_remote_dispatch(queue_item.session.graph)
+        if helper is None or getattr(helper, "dispatch_mode", None) != "Remote Only":
             return False
+
+        if not self.__invoker.services.configuration.remote_workers_enabled:
+            # A persisted Remote Only graph must never fall through to local execution.
+            # Fence the pending snapshot against a concurrent claim or status change.
+            # A previously started, requeued attempt is canceled rather than replayed.
+            if queue_item.started_at is not None:
+                self.transition_queue_item_if_status(
+                    queue_item.item_id,
+                    "canceled",
+                    ("pending",),
+                    queue_item=queue_item,
+                    expected_status_sequence=queue_item.status_sequence or 0,
+                )
+            else:
+                self.transition_queue_item_if_status(
+                    queue_item.item_id,
+                    "failed",
+                    ("pending",),
+                    queue_item=queue_item,
+                    error_type="RemoteWorkerConfigurationError",
+                    error_message="Remote Workers are disabled by the administrator.",
+                    error_traceback="",
+                    require_unstarted=True,
+                    expected_status_sequence=queue_item.status_sequence or 0,
+                )
+            return True
 
         self.transition_queue_item_if_status(queue_item.item_id, "waiting", ("pending",), queue_item=queue_item)
         return True
 
     def dequeue(self, device: Optional[str] = None) -> Optional[SessionQueueItem]:
         config = self.__invoker.services.configuration
+        if config.remote_workers_enabled:
+            from invokeai.app.invocations.remote_worker.worker_pool import retry_remote_worker_scheduler
+
+            self._remote_worker_runtime_used = True
+            retry_remote_worker_scheduler(self.__invoker.services)
         use_round_robin = config.multiuser and config.session_queue_mode == "round_robin"
 
         # Snapshot the claiming device's warm models first: the lookup touches the ModelCache lock, which other
@@ -585,14 +648,31 @@ class SessionQueue(SessionQueueBase):
         error_message: Optional[str] = None,
         error_traceback: Optional[str] = None,
         require_unstarted: bool = False,
+        expected_status_sequence: int | None = None,
     ) -> Optional[SessionQueueItem]:
         """Claim, park or requeue only if the actual database status is one we expect.
 
         Uses the same transactional compare-and-swap pattern as local dequeue. The
-        status event is emitted only by the successful transition.
+        optional status sequence prevents claiming a row that left and returned to
+        the expected status after the caller read it. Only successful transitions emit events.
         """
         if queue_item is not None and queue_item.item_id != item_id:
             raise ValueError(f"Queue item {queue_item.item_id} does not match requested item {item_id}")
+        is_parking = status == "waiting" and expected_statuses == ("pending",)
+        is_requeue = status in {"pending", "waiting"} and expected_statuses == ("in_progress",)
+        preserve_transition = status == "in_progress" or is_parking or is_requeue
+        if preserve_transition:
+            # Hydrate before committing an ownership transition, so a failed read cannot orphan it.
+            # The sequence also fences the snapshot against a claim/suspend/resume race.
+            if queue_item is None:
+                try:
+                    queue_item, readable = self._get_queue_item_with_load_status(item_id)
+                except SessionQueueItemNotFoundError:
+                    return None
+                if not readable:
+                    return None
+            if expected_status_sequence is None:
+                expected_status_sequence = queue_item.status_sequence or 0
         changed = self._queries.session_queue.guarded_transition(
             item_id,
             status,
@@ -602,6 +682,7 @@ class SessionQueue(SessionQueueBase):
             error_message=error_message,
             error_traceback=error_traceback,
             require_unstarted=require_unstarted,
+            expected_status_sequence=expected_status_sequence,
         )
         if changed is None:
             return None
@@ -610,7 +691,7 @@ class SessionQueue(SessionQueueBase):
         else:
             for field_name, value in changed.items():
                 setattr(queue_item, field_name, value)
-        self._emit_status_changed(queue_item)
+        self._emit_status_changed(queue_item, committed_remote_transition=preserve_transition)
         return queue_item
 
     def _set_queue_item_status(
@@ -679,21 +760,44 @@ class SessionQueue(SessionQueueBase):
         self._emit_status_changed(queue_item)
         return queue_item, True
 
-    def _emit_status_changed(self, queue_item: SessionQueueItem) -> None:
-        batch_status = self.get_batch_status(queue_id=queue_item.queue_id, batch_id=queue_item.batch_id)
-        # The QueueItemStatusChangedEvent ships to user:{queue_item.user_id} and admin rooms.
-        # acting_user_id ensures the embedded current-item identifiers are redacted when the
-        # in-progress item belongs to someone else, while leaving aggregate counts global.
-        # Doing this inside get_queue_status guarantees the redaction decision and the
-        # embedded identifiers come from the same lightweight metadata snapshot, eliminating the
-        # race where a second read could find None and skip scrubbing stale identifiers.
-        # user_id additionally embeds the owner's per-user counts so the owner's client can
-        # apply the event's queue_status optimistically without waiting for a refetch; the
-        # sanitized companion nulls them before reaching anyone else.
-        queue_status = self.get_queue_status(
-            queue_id=queue_item.queue_id, user_id=queue_item.user_id, acting_user_id=queue_item.user_id
+    def _emit_status_changed(self, queue_item: SessionQueueItem, *, committed_remote_transition: bool = False) -> None:
+        # Guarded remote claims, parks and requeues retain ownership even if the feature is disabled concurrently.
+        # With remote lanes enabled, local claims need the same guarantee. Disabled native claims
+        # and other status changes retain the upstream notification failure contract.
+        preserve_transition = committed_remote_transition or (
+            queue_item.status == "in_progress" and self.__invoker.services.configuration.remote_workers_enabled
         )
-        self.__invoker.services.events.emit_queue_item_status_changed(queue_item, batch_status, queue_status)
+        try:
+            for attempt in range(2):
+                try:
+                    batch_status = self.get_batch_status(queue_id=queue_item.queue_id, batch_id=queue_item.batch_id)
+                    # The QueueItemStatusChangedEvent ships to user:{queue_item.user_id} and admin rooms.
+                    # acting_user_id ensures the embedded current-item identifiers are redacted when the
+                    # in-progress item belongs to someone else, while leaving aggregate counts global.
+                    # Doing this inside get_queue_status guarantees the redaction decision and the
+                    # embedded identifiers come from the same lightweight metadata snapshot, eliminating the
+                    # race where a second read could find None and skip scrubbing stale identifiers.
+                    # user_id additionally embeds the owner's per-user counts so the owner's client can
+                    # apply the event's queue_status optimistically without waiting for a refetch; the
+                    # sanitized companion nulls them before reaching anyone else.
+                    queue_status = self.get_queue_status(
+                        queue_id=queue_item.queue_id, user_id=queue_item.user_id, acting_user_id=queue_item.user_id
+                    )
+                except Exception:
+                    if preserve_transition and attempt == 0:
+                        # Retry only reads: event delivery may have partially succeeded before raising.
+                        continue
+                    raise
+                self.__invoker.services.events.emit_queue_item_status_changed(queue_item, batch_status, queue_status)
+                return
+        except Exception:
+            if not preserve_transition:
+                raise
+            self.__invoker.services.logger.warning(
+                f"Queue item {queue_item.item_id} committed status {queue_item.status} but its notification failed; "
+                "the caller retains the committed transition.",
+                exc_info=True,
+            )
 
     def _get_workflow_call_descendant_ids(self, item_id: int) -> list[int]:
         return self._queries.session_queue.descendant_ids(item_id)
@@ -707,9 +811,22 @@ class SessionQueue(SessionQueueBase):
     def is_empty(self, queue_id: str) -> IsEmptyResult:
         return IsEmptyResult(is_empty=self._queries.session_queue.count(queue_id) == 0)
 
+    def _admission_backlog_count(self, queries: Queries, queue_id: str) -> int:
+        if self.__invoker.services.configuration.remote_workers_enabled:
+            return queries.session_queue.admission_backlog_count(queue_id)
+        return queries.session_queue.pending_count(queue_id)
+
+    def get_admission_backlog_count(self, queue_id: str) -> int:
+        return self._admission_backlog_count(self._queries, queue_id)
+
     def is_full(self, queue_id: str) -> IsFullResult:
-        max_queue_size = self.__invoker.services.configuration.max_queue_size
-        return IsFullResult(is_full=self._queries.session_queue.count(queue_id) >= max_queue_size)
+        config = self.__invoker.services.configuration
+        count = (
+            self.get_admission_backlog_count(queue_id)
+            if config.remote_workers_enabled
+            else self._queries.session_queue.count(queue_id)
+        )
+        return IsFullResult(is_full=count >= config.max_queue_size)
 
     def _cancel_in_progress(self, scope: Scope) -> list[int]:
         """Cancel every in-progress item of the scope, emitting a cancel event for each.
@@ -1057,7 +1174,7 @@ class SessionQueue(SessionQueueBase):
                 raise SessionQueueItemNotFoundError(f"No queue item with id {parent_queue_item.item_id}")
             if parent_status in _FINISHED:
                 raise ValueError("Cannot enqueue workflow call children for a terminal parent queue item.")
-            if q.session_queue.pending_count(parent_queue_item.queue_id) + len(child_values) > max_queue_size:
+            if self._admission_backlog_count(q, parent_queue_item.queue_id) + len(child_values) > max_queue_size:
                 raise TooManySessionsError(
                     "call_saved_workflow exceeds remaining queue capacity for child workflow executions"
                 )
@@ -1102,7 +1219,7 @@ class SessionQueue(SessionQueueBase):
                 raise SessionQueueItemNotFoundError(f"No queue item with id {parent_queue_item.item_id}")
             if parent_status in _FINISHED:
                 raise ValueError("Cannot enqueue workflow call child for a terminal parent queue item.")
-            if q.session_queue.pending_count(parent_queue_item.queue_id) >= max_queue_size:
+            if self._admission_backlog_count(q, parent_queue_item.queue_id) >= max_queue_size:
                 raise TooManySessionsError(
                     "call_saved_workflow exceeds remaining queue capacity for child workflow executions"
                 )
@@ -1314,17 +1431,12 @@ class SessionQueue(SessionQueueBase):
 
     def retry_items_by_id(self, queue_id: str, item_ids: list[int]) -> RetryItemsResult:
         """Retries the given queue items"""
-        from invokeai.app.invocations.remote_worker.worker_pool import (
-            RemoteWorkerConfigurationError,
-            validate_remote_worker_graph,
-        )
-
         max_queue_size = self.__invoker.services.configuration.max_queue_size
 
-        def survey(q: Queries) -> list[tuple[int, str, ValueToInsertTuple]]:
+        def survey(q: Queries) -> list[tuple[int, str, ValueToInsertTuple, bool]]:
             """The failed or canceled roots to clone, each once, with its owner and the clone's values. Reading and
             validating the graphs is the costly part, done without holding the queue's admission."""
-            clones: list[tuple[int, str, ValueToInsertTuple]] = []
+            clones: list[tuple[int, str, ValueToInsertTuple, bool]] = []
             seen_root_item_ids: set[int] = set()
             hydrated_queue_items: dict[int, SessionQueueItem] = {}
 
@@ -1372,12 +1484,19 @@ class SessionQueue(SessionQueueBase):
                 root_graph = Graph.model_validate(
                     root_queue_item.session.graph.model_dump(mode="python", warnings=False), strict=False
                 )
-                try:
-                    validate_remote_worker_graph(root_graph)
-                except RemoteWorkerConfigurationError:
-                    # Do not clone a root whose dispatch configuration is no longer authorized.
-                    # Other eligible roots in the same bulk retry remain retryable.
-                    continue
+                has_remote_dispatch = find_automatic_remote_dispatch(root_graph) is not None
+                if has_remote_dispatch:
+                    from invokeai.app.invocations.remote_worker.worker_pool import (
+                        RemoteWorkerConfigurationError,
+                        validate_remote_worker_graph,
+                    )
+
+                    try:
+                        validate_remote_worker_graph(root_graph)
+                    except RemoteWorkerConfigurationError:
+                        # Do not clone a root whose dispatch configuration is no longer authorized.
+                        # Other eligible roots in the same bulk retry remain retryable.
+                        continue
                 cloned_session = GraphExecutionState(graph=root_graph)
                 retried_from_item_id = (
                     root_queue_item.retried_from_item_id
@@ -1402,6 +1521,7 @@ class SessionQueue(SessionQueueBase):
                             root_queue_item.user_id,
                             root_queue_item.project_id,
                         ),
+                        has_remote_dispatch,
                     )
                 )
             return clones
@@ -1417,13 +1537,13 @@ class SessionQueue(SessionQueueBase):
             nonlocal admit_ended
             admit_ended = False
             q.locks.acquire(*_ADMISSION, also_shared=_PROTECTING_MEDIA)
-            max_new_queue_items = max_queue_size - q.session_queue.pending_count(queue_id)
+            max_new_queue_items = max_queue_size - self._admission_backlog_count(q, queue_id)
             inserted = (
                 None
                 if max_new_queue_items <= 0
                 else [
                     (root_item_id, user_id, q.session_queue.insert_item(dict(zip(ITEM_COLUMNS, values, strict=True))))
-                    for root_item_id, user_id, values in clones[:max_new_queue_items]
+                    for root_item_id, user_id, values, _ in clones[:max_new_queue_items]
                 ]
             )
             admit_ended = True
@@ -1441,7 +1561,9 @@ class SessionQueue(SessionQueueBase):
         sources: dict[int, tuple[Optional[str], int]] = {}
         if calibration is not None:
             origin_at, retried_from_at = ITEM_COLUMNS.index("origin"), ITEM_COLUMNS.index("retried_from_item_id")
-            sources = {root_item_id: (values[origin_at], values[retried_from_at]) for root_item_id, _, values in clones}
+            sources = {
+                root_item_id: (values[origin_at], values[retried_from_at]) for root_item_id, _, values, _ in clones
+            }
         with calibration.retry_admission(sources) if calibration is not None else nullcontext():
             if calibration is not None:
                 in_flight = calibration.retries_starting(sources)
@@ -1475,10 +1597,12 @@ class SessionQueue(SessionQueueBase):
             user_ids=list(dict.fromkeys(user_id for _, user_id, _ in admitted)),
             retried_item_ids_by_user=retried_item_ids_by_user,
         )
-        from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
+        if self.__invoker.services.configuration.remote_workers_enabled:
+            remote_roots = {root_id for root_id, _, _, has_remote_dispatch in clones if has_remote_dispatch}
+            remote_item_ids = [item_id for root_id, _, item_id in admitted if root_id in remote_roots]
+            if remote_item_ids:
+                from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
 
-        schedule_remote_worker_pools(
-            [item_id for _, _, item_id in admitted],
-            self.__invoker.services,
-        )
+                self._remote_worker_runtime_used = True
+                schedule_remote_worker_pools(remote_item_ids, self.__invoker.services)
         return retry_result

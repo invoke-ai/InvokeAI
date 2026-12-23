@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: Configure other InvokeAI instances on your network to render alongside, or instead of, the primary server.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-23
 ---
 
 Remote Workers let one InvokeAI instance (the **primary**) dispatch generation work to other InvokeAI instances (the **workers**) on your network. You can use remote GPUs alongside the primary GPU(s), or reserve a queue item exclusively for remote execution. Jobs remain in the primary's normal queue, and completed media is imported back into the primary.
@@ -20,6 +20,8 @@ A worker is a complete InvokeAI instance, not a separate node pack.
 **Administrator configuration**
 
 Remote Workers are disabled by default (`remote_workers_enabled: false`). Only the server administrator can enable the feature in `invokeai.yaml`. Enable it on the primary and participating workers, and restart each changed instance. Refresh the primary's browser after restart. Disabling the feature on the primary hides the widget, blocks remote dispatch and its dedicated APIs, and preserves saved user preferences. Ordinary authenticated InvokeAI queue/API submissions remain available independently of this switch; it is not an inbound firewall or a replacement for authentication.
+
+While disabled, native startup and generation do not activate the remote runtime or make worker availability requests. Remote destination policy is validated when the feature is enabled; configuration field types and limits still apply while disabled.
 
 **Trusted LAN** — for a trusted private network, the following example can be used on both the primary and workers. Automatic model transfers remain off until explicitly enabled by the administrator.
 
@@ -45,7 +47,7 @@ remote_worker_hostname_addresses:
     - "192.168.1.101"
 ```
 
-Replace the example URLs and IP addresses with your own. Match the scheme, port and base path used in the widget. Hostname entries require explicit address pins under `remote_worker_hostname_addresses`; use the actual IP of the HTTPS reverse proxy if one is used, not the backend container IP. Include every approved DNS address. DNS answers and connected peers are checked against the policy, and HTTPS certificate and hostname validation still apply. On Windows, `Resolve-DnsName worker.example.lan` helps identify the addresses; on Linux, `getent ahosts worker.example.lan` is useful. Missing pins cause a configuration validation error at startup; changed DNS addresses must be approved before connections succeed.
+Replace the example URLs and IP addresses with your own. Match the scheme, port and base path used in the widget. Hostname entries require explicit address pins under `remote_worker_hostname_addresses`; use the actual IP of the HTTPS reverse proxy if one is used, not the backend container IP. Include every approved DNS address. DNS answers and connected peers are checked against the policy, and HTTPS certificate and hostname validation still apply. On Windows, `Resolve-DnsName worker.example.lan` helps identify the addresses; on Linux, `getent ahosts worker.example.lan` is useful. When Remote Workers are enabled, missing pins cause a configuration validation error; changed DNS addresses must be approved before connections succeed.
 
 The worker URL allowlist controls outgoing worker connections, not which clients may authenticate to a worker. A receiving worker that does not itself dispatch jobs can leave its worker URL list empty. Administrator policy is checked independently of captured user dispatch settings. The primary also limits concurrent remote execution lanes with `remote_worker_max_concurrent_lanes` (default 16).
 
@@ -140,14 +142,14 @@ Alternatively, `generation_devices: auto` uses the available CUDA generation dev
    http://192.168.1.101:9090
    ```
 
-4. Click **Done editing addresses**. Each configured worker appears with its address and availability status.
+4. Click **Done editing addresses** to validate and save the list. Until the primary accepts it, the previous addresses remain active. A rejected save leaves the draft and an error in the editor; correct it or click **Cancel**. Default HTTP/HTTPS ports are normalized, while base paths remain case-sensitive.
 5. Expand a worker's settings to give it a recognizable name, and, if that worker requires multi-user authentication, enter **your account's username or email and password on that worker** and click **Save login**.
 6. Choose a **Dispatch** mode and submit generations normally.
 
 ![Remote Workers panel showing configured worker settings](https://github.com/user-attachments/assets/2cb29e51-fab4-43e5-8337-d5b4d2f499d0)
 
 :::caution
-Do not put passwords in worker URLs. The panel saves each user's worker login on the primary server in encrypted storage, rather than embedding it in a workflow. Protect the primary's data directory and use HTTPS when connections cross untrusted networks.
+Do not put passwords in worker URLs. The panel saves each user's worker login on the primary server in encrypted storage, rather than embedding it in a workflow. Protect the primary's data directory and use HTTPS when connections cross untrusted networks. Disabling Remote Workers does not erase saved logins. Deactivating an account on the primary prevents further remote authentication for that account and triggers cancellation of its remote work. Deleting the account also attempts to remove its saved worker credentials, even when Remote Workers are disabled. Cleanup failures are logged; they do not restore access to the deleted account.
 :::
 
 ### Worker availability and pause controls
@@ -177,7 +179,7 @@ Pausing the primary's generation queue prevents both local and remote workers fr
 | **Distributed** | Local GPUs and enabled Remote Workers share the primary's queue. Available local GPUs are favored for eligible work, while other jobs can run on remote GPUs concurrently. |
 | **Remote Only** | Eligible jobs are reserved for Remote Workers. Local GPUs do not execute those jobs or remain occupied while waiting for remote capacity. |
 
-Remote Only requires at least one configured and enabled worker when submitting a job. If those workers are temporarily unavailable or busy, the job waits for remote capacity instead of falling back to local rendering. For Distributed jobs, local rendering can continue even when a worker is offline.
+Remote Only requires at least one configured and enabled worker when submitting a job. If those workers are temporarily unavailable or busy, the job waits for remote capacity instead of falling back to local rendering. The Queue labels parked Remote Only jobs **Waiting for worker**, separately from a workflow waiting on a called workflow. Parked jobs still count against queue admission capacity. For Distributed jobs, local rendering can continue even when a worker is offline or capacity discovery is slow. Workflows already partly executed on the primary resume there.
 
 Workers with multiple configured generation sessions can execute more than one remote queue item at a time. For example, a primary may render locally while a single worker with two GPUs runs two other jobs in parallel.
 
@@ -208,7 +210,7 @@ Both single-file and directory transfers use manifest size and SHA-256 checks be
 
 Automatic transfer does not install custom nodes and cannot transfer every model format. In multi-user mode, the saved worker login must be an administrator on the receiving worker to initiate model installation; ordinary generation uses the user's existing worker permissions. Install unsupported models manually, and transfer only models you are authorized to copy. In Remote Only mode with one selected worker, a missing required model fails the job when transfers are disabled on the primary (by the user or administrator), disabled on the receiver, or rejected because the receiving account lacks administrator privileges. The notification explains the restriction. Ask the worker administrator to install the required model or enable the appropriate permissions; do not share administrator credentials.
 
-**Keep copies on remote workers** controls automatic cleanup of transferred inputs and returned media on the workers. It is off by default. Returned media is eligible for cleanup after the primary records successful completion, and only when its worker session identity matches the completed execution. Pre-existing media and media with unverified ownership are preserved by output cleanup. Cleanup is best effort.
+**Keep copies on remote workers** controls automatic cleanup of transferred inputs and returned media on the workers. It is off by default. Returned media is eligible for cleanup after the primary records successful completion, and only when its worker session identity matches the completed execution. Pre-existing media and media with unverified ownership are preserved by output cleanup. Media generated by called workflows is also preserved on the worker. Cleanup is best effort.
 
 ## Results, previews and cancellation
 
@@ -216,14 +218,18 @@ Remote jobs retain their primary queue items, and the Queue can display the assi
 
 Results follow the destination selected when the job was submitted:
 
-- **Gallery** outputs use the board captured at submission time, or an explicit output board in the workflow. If that destination board no longer exists, returned media can be saved without a board. A board that still exists but is inaccessible is not an authorized destination.
-- **Canvas** image outputs appear as staging candidates for review and acceptance.
+- **Gallery** outputs preserve each source output's own board, including Uncategorized. Each destination is authorized independently when its media is imported. If that destination board no longer exists, returned media can be saved without a board. A board that still exists but is inaccessible is not an authorized destination. Verified Gallery outputs from called workflows are imported without a primary board assignment (Uncategorized), rather than guessing a destination from child node IDs.
+- **Canvas** image outputs appear as intermediate staging candidates for review and acceptance. Normal reference protection and intermediate cleanup apply; saving a candidate to the Gallery makes it durable.
+
+Automatic dispatch settings (worker addresses, labels and transfer host) are omitted from newly saved portable media provenance. Other non-admin accounts see a generic remote device label in shared queue views.
+
+Video saves still use the normal metadata sidecar fallback when embedding fails and retaining the original tags is safe. If initial MP4 metadata inspection raises an error, the save fails instead of publishing a video that may contain private dispatch settings. This protection also applies when Remote Workers is disabled, including to local video saves; an unreadable source is not assumed to be safe.
 
 Remote cancellation is coordinated through the original primary queue item. Cancel the generation from the primary; it will attempt to cancel the corresponding worker job and any associated in-progress model transfer.
 
 During a graceful primary shutdown, InvokeAI stops claiming new remote jobs and attempts to cancel remote jobs it has already started. Cancellation is best effort: if a worker is unreachable or the primary stops unexpectedly, a remote generation may continue running on that worker.
 
-On restart, pending jobs and Remote Only jobs that were waiting for capacity without having started are eligible for dispatch again, unless queue clearing on startup is enabled. Interrupted jobs are marked as canceled and can be retried from the primary queue.
+On restart with Remote Workers enabled, pending jobs and Remote Only jobs that were waiting for capacity without having started are eligible for dispatch again, unless queue clearing on startup is enabled. Interrupted jobs are marked as canceled and can be retried from the primary queue. With Remote Workers disabled, previously parked jobs are canceled at startup; a pending Remote Only job is rejected before local execution (a previously started, requeued attempt is canceled). Distributed jobs can continue locally. Remote Only never falls back to a local GPU.
 
 ## Troubleshooting
 
@@ -241,7 +247,7 @@ Expand its settings and save valid credentials for your account on that worker. 
 
 Ensure it has a compatible InvokeAI build, the required custom nodes and sufficient GPU memory. If a model is missing, check whether it can be transferred automatically or install it manually. A remote out-of-memory failure is reported on the primary rather than endlessly retrying the same impossible workload.
 
-An individual remote job failure does not prevent the worker from processing other eligible queue items. Depending on the failure and dispatch mode, the affected item may be returned to the queue for another worker or local execution in Distributed mode. If a Remote Only item remains waiting after a failure, check the primary logs, resolve the underlying issue, and cancel and retry the item if necessary.
+An individual remote job failure does not prevent the worker from processing other eligible queue items. If the remote has not accepted the job and the admission failure is confirmed, the item may return to eligible lanes (including local execution in Distributed mode). After remote admission, execution failures, worker-side cancellation and uncertain outcomes do not automatically replay the graph. Check the worker and any existing results before explicitly retrying; the earlier execution may already have saved media or performed other side effects.
 
 ### A model transfer does not start or finish
 

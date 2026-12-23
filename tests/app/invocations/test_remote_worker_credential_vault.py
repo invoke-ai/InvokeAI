@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import stat
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -16,6 +18,45 @@ def vault_path(tmp_path, monkeypatch):
     path = tmp_path / "invokeai" / "remote_workers" / "credentials.enc"
     monkeypatch.setattr(vault, "_vault_path", lambda: path)
     return path
+
+
+def test_vault_mutation_lock_excludes_other_processes(vault_path):
+    # Exercise the actual filesystem lock in a separate interpreter, without
+    # importing InvokeAI there or waiting for the production lock timeout.
+    probe = """
+import sys
+from filelock import FileLock, Timeout
+try:
+    with FileLock(sys.argv[1], timeout=0):
+        pass
+except Timeout:
+    sys.exit(7)
+"""
+    args = [sys.executable, "-c", probe, str(vault_path.with_suffix(".lock"))]
+    with vault._mutation_lock(vault_path):
+        blocked = subprocess.run(args, capture_output=True, timeout=10)
+        assert blocked.returncode == 7, blocked.stderr
+    available = subprocess.run(args, capture_output=True, timeout=10)
+    assert available.returncode == 0, available.stderr
+
+
+def test_deleting_missing_account_does_not_create_vault(vault_path):
+    vault.delete_user_entries("alice", path=vault_path)
+    assert not vault_path.parent.exists()
+
+
+def test_delete_account_removes_all_entries_and_keeps_other_accounts(vault_path):
+    credentials = {"email": "alice@example.test", "password": "secret", "remember_me": True}
+    bob = {"http://worker": {**credentials, "email": "bob@example.test"}, "__settings__": {"enabled": True}}
+    vault._write({"alice": {"http://WORKER:80": credentials, "__settings__": {"enabled": True}}, "bob": bob})
+    key = vault_path.with_name("credentials.key").read_bytes()
+
+    vault.delete_user_entries("alice", path=vault_path)
+    assert vault._read() == {"bob": bob}
+    assert vault_path.with_name("credentials.key").read_bytes() == key
+    original = vault_path.read_bytes()
+    vault.delete_user_entries("alice", path=vault_path)
+    assert vault_path.read_bytes() == original
 
 
 def test_reading_missing_vault_does_not_create_files(vault_path):
@@ -200,7 +241,7 @@ def test_existing_cryptography_aes_gcm_vault_remains_compatible(vault_path, monk
 
 
 @pytest.mark.parametrize(
-    "legacy_url, canonical_url",
+    "noncanonical_url, canonical_url",
     [
         ("http://WORKER", "http://worker"),
         ("http://worker:80", "http://worker"),
@@ -208,19 +249,19 @@ def test_existing_cryptography_aes_gcm_vault_remains_compatible(vault_path, monk
         ("http://WORKER:9090", "http://worker:9090"),
     ],
 )
-def test_legacy_url_credentials_are_found(vault_path, legacy_url, canonical_url):
+def test_noncanonical_vault_keys_are_not_used(vault_path, noncanonical_url, canonical_url):
     credentials = {
         "email": "a@example.com",
         "password": "legacy-password",
         "remember_me": True,
     }
 
-    vault._write({"alice": {legacy_url: credentials}})
+    vault._write({"alice": {noncanonical_url: credentials}})
     original = vault_path.read_bytes()
 
-    assert vault.get_saved_credentials("alice", canonical_url) == credentials
+    assert vault.get_saved_credentials("alice", canonical_url) is None
 
-    # Compatibility lookup must not rewrite the vault.
+    # An unsupported saved key must not be selected or rewritten.
     assert vault_path.read_bytes() == original
 
 
@@ -232,88 +273,22 @@ def test_new_credentials_use_canonical_url(vault_path):
     assert vault.get_saved_credentials("alice", "http://worker:80")["password"] == "secret"
 
 
-def test_save_replaces_equivalent_legacy_credentials(vault_path):
-    old = {
-        "email": "a@example.com",
-        "password": "old-password",
-        "remember_me": True,
-    }
+def test_canonical_credential_keys_preserve_distinct_paths_and_owners(vault_path):
+    vault.save_credentials("alice", "https://WORKER:443/A/", "alice@example.com", "upper-password")
+    vault.save_credentials("alice", "https://worker/a", "alice@example.com", "lower-password")
+    vault.save_credentials("bob", "https://worker/A", "bob@example.com", "bob-password")
+    vault.save_settings("alice", {"enabled": True})
 
-    vault._write(
-        {
-            "alice": {
-                "http://WORKER:80": old,
-                "http://worker:80": old,
-            }
-        }
-    )
+    vault.save_credentials("alice", "https://worker/A", "alice@example.com", "replacement")
+    assert vault.get_saved_credentials("alice", "https://WORKER:443/A")["password"] == "replacement"
+    assert vault.get_saved_credentials("alice", "https://worker/a")["password"] == "lower-password"
 
-    vault.save_credentials("alice", "http://worker", "a@example.com", "replacement")
+    vault.delete_credentials("alice", "https://WORKER:443/A/")
 
-    entries = vault._read()["alice"]
-
-    assert set(entries) == {"http://worker"}
-    assert entries["http://worker"]["password"] == "replacement"
-
-
-def test_delete_removes_equivalent_urls_for_owner_only(vault_path):
-    credentials = {
-        "email": "a@example.com",
-        "password": "secret",
-        "remember_me": True,
-    }
-
-    vault._write(
-        {
-            "alice": {
-                "http://WORKER": credentials,
-                "http://worker:80": credentials,
-                "http://worker:9090": credentials,
-                "https://worker": credentials,
-                "__settings__": {"enabled": True},
-            },
-            "bob": {
-                "http://worker:80": credentials,
-            },
-        }
-    )
-
-    vault.delete_credentials("alice", "http://worker/")
-
-    users = vault._read()
-
-    assert set(users["alice"]) == {
-        "http://worker:9090",
-        "https://worker",
-        "__settings__",
-    }
-    assert users["bob"]["http://worker:80"] == credentials
-
-
-def test_conflicting_legacy_credentials_are_not_selected(vault_path):
-    vault._write(
-        {
-            "alice": {
-                "http://WORKER": {
-                    "email": "a@example.com",
-                    "password": "first-password",
-                    "remember_me": True,
-                },
-                "http://worker:80": {
-                    "email": "a@example.com",
-                    "password": "second-password",
-                    "remember_me": True,
-                },
-            }
-        }
-    )
-
-    original = vault_path.read_bytes()
-
-    with pytest.raises(ValueError, match="Conflicting"):
-        vault.get_saved_credentials("alice", "http://worker")
-
-    assert vault_path.read_bytes() == original
+    assert vault.get_saved_credentials("alice", "https://worker/A") is None
+    assert vault.get_saved_credentials("alice", "https://worker/a")["password"] == "lower-password"
+    assert vault.get_saved_credentials("bob", "https://worker/A")["password"] == "bob-password"
+    assert vault.get_saved_settings("alice") == {"enabled": True}
 
 
 def test_credential_account_storage_limit(vault_path):

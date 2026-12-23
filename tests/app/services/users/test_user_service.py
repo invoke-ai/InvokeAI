@@ -1,5 +1,6 @@
 """Tests for user service."""
 
+import builtins
 import threading
 
 import pytest
@@ -28,6 +29,67 @@ from invokeai.app.services.users.users_default import UserService
 def user_service(database: Database) -> UserService:
     """Create a user service for testing."""
     return UserService(database)
+
+
+@pytest.mark.parametrize("vault_directory_exists", [False, True])
+def test_user_deletion_is_independent_of_unavailable_remote_vault(
+    database, tmp_path, monkeypatch, vault_directory_exists
+):
+    remote_dir = tmp_path / "remote_workers"
+    if vault_directory_exists:
+        remote_dir.mkdir()
+    service = UserService(database, remote_worker_root=tmp_path)
+    leaving = service.create(UserCreateRequest(email="leave@example.com", password="TestPassword123")).user_id
+    original_import = builtins.__import__
+    attempted = []
+
+    def track_import(name, *args, **kwargs):
+        if name == "invokeai.app.invocations.remote_worker.credential_vault":
+            attempted.append(name)
+            raise ImportError("Remote vault unavailable")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", track_import)
+    service.delete(leaving)
+
+    assert service.get(leaving) is None
+    assert bool(attempted) == vault_directory_exists
+    assert remote_dir.exists() == vault_directory_exists
+    assert not list(remote_dir.glob("*"))
+
+
+def test_deleted_user_vault_cleanup_is_installation_and_account_scoped(database, tmp_path, monkeypatch):
+    from invokeai.app.invocations.remote_worker import credential_vault as vault
+
+    path = vault.vault_path_for_root(tmp_path)
+    monkeypatch.setattr(vault, "_vault_path", lambda: path)
+    service = UserService(database, remote_worker_root=tmp_path)
+    leaving = service.create(UserCreateRequest(email="leave@example.com", password="TestPassword123")).user_id
+    staying = service.create(UserCreateRequest(email="stay@example.com", password="TestPassword123")).user_id
+    for user_id in (leaving, staying):
+        vault.save_credentials(user_id, "http://worker", "worker@example.test", "secret")
+        vault.save_settings(user_id, {"enabled": True})
+    retained = vault._read()[staying]
+
+    service.delete(leaving)
+
+    assert service.get(leaving) is None
+    assert vault._read() == {staying: retained}
+
+
+def test_vault_cleanup_failure_does_not_undo_account_deletion(database, tmp_path):
+    from invokeai.app.invocations.remote_worker import credential_vault as vault
+
+    path = vault.vault_path_for_root(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"unreadable vault")
+    service = UserService(database, remote_worker_root=tmp_path)
+    leaving = service.create(UserCreateRequest(email="leave@example.com", password="TestPassword123")).user_id
+
+    service.delete(leaving)
+
+    assert service.get(leaving) is None
+    assert path.read_bytes() == b"unreadable vault"
 
 
 def test_create_user(user_service: UserService):

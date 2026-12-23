@@ -1,5 +1,6 @@
 import type { ConnectionListener } from '@platform/transport/socketHub';
 
+import { setServerRemoteWorkersEnabled } from '@features/identity/data/api';
 import { createQueueRealtimeRuntime } from '@features/queue/data/realtimeRuntime';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import i18next from 'i18next';
@@ -233,6 +234,21 @@ describe('remote model transfer realtime progress isolation', () => {
 });
 
 describe('remote model transfer socket subscription', () => {
+  it('does not subscribe to the socket on a server with Remote Workers disabled', () => {
+    setServerRemoteWorkersEnabled(false);
+    accountLifecycle.activate('single-user');
+    const socket = { on: vi.fn(() => vi.fn()), onConnectionChange: vi.fn(() => vi.fn()) };
+    try {
+      const dispose = subscribeRemoteModelTransferToasts(socket, toaster);
+      expect(socket.on).not.toHaveBeenCalled();
+      expect(socket.onConnectionChange).not.toHaveBeenCalled();
+      dispose();
+    } finally {
+      accountLifecycle.invalidate();
+      setServerRemoteWorkersEnabled(undefined);
+    }
+  });
+
   it('dismisses interrupted loading toasts and accepts subsequent transfer progress', () => {
     vi.clearAllMocks();
     accountLifecycle.activate('user-1');

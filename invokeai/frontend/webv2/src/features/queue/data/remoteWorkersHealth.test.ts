@@ -22,6 +22,7 @@ import {
   getRemoteWorkersSettings,
   isRemoteWorkerEnabled,
   loadRemoteWorkersSettings,
+  saveRemoteWorkerAddresses,
   setRemoteWorkerEnabled,
   setRemoteWorkersSettings,
 } from './remoteWorkersStore';
@@ -203,20 +204,23 @@ describe('Remote worker health', () => {
 
   it('discards a removed worker probe even if the URL is added again', async () => {
     let finish!: (value: { status: string }) => void;
-    transport.apiFetchJson
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          })
-      )
-      .mockResolvedValue({ status: 'offline' });
-    setRemoteWorkersSettings({ workerUrls: worker1 });
+    transport.apiFetchJson.mockImplementation((_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return Promise.resolve(JSON.parse(String(init.body)));
+      }
+      if (!finish) {
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      }
+      return Promise.resolve({ status: 'offline' });
+    });
+    await saveRemoteWorkerAddresses(worker1);
     const release = watchRemoteWorkerHealth();
     try {
-      setRemoteWorkersSettings({ workerUrls: '' });
+      await saveRemoteWorkerAddresses('');
       expect(remoteWorkersHealthStore.getSnapshot().byUrl).toEqual({});
-      setRemoteWorkersSettings({ workerUrls: worker1 });
+      await saveRemoteWorkerAddresses(worker1);
       await vi.advanceTimersByTimeAsync(0);
       expect(remoteWorkersHealthStore.getSnapshot().byUrl[worker1]?.status).toBe('offline');
       finish({ status: 'online' });

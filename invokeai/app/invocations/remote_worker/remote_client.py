@@ -15,6 +15,7 @@ from typing import Any, BinaryIO, Callable
 
 from PIL import Image
 
+from invokeai.app.invocations.remote_worker.errors import RemoteInvokeError as RemoteInvokeError
 from invokeai.app.util.remote_worker_security import RemoteWorkerPolicyError, WorkerDestinationPolicy
 from invokeai.app.util.remote_worker_transport import (
     ApprovedHTTPHandler,
@@ -22,10 +23,6 @@ from invokeai.app.util.remote_worker_transport import (
     RequestDeadline,
     check_request_url,
 )
-
-
-class RemoteInvokeError(RuntimeError):
-    """Raised when communication with the remote InvokeAI worker fails."""
 
 
 class RemoteHTTPError(RemoteInvokeError):
@@ -43,6 +40,10 @@ class RemoteOutcomeUncertainError(RemoteInvokeError):
 
 class RemoteEnqueueUncertainError(RemoteOutcomeUncertainError):
     """Remote acceptance could not be established safely."""
+
+
+class RemoteQueueAdmissionRejectedError(RemoteInvokeError):
+    """The worker explicitly admitted no items from this enqueue request."""
 
 
 class RemoteModelUnavailableError(RemoteInvokeError):
@@ -176,35 +177,26 @@ class RemoteInvokeClient:
         self._auth_checked = False
         self._multiuser = False
         self._token = ""
-        self._credentials: RemoteCredentials | None = None
+        self.authorize_login: Callable[[], None] | None = None
 
     def _load_credentials(self) -> RemoteCredentials:
-        if self._credentials is not None:
-            return self._credentials
-
         if not self.config.user_id:
             raise RemoteInvokeError("A local user identity is required for remote worker authentication.")
 
-        from invokeai.app.invocations.remote_worker.credential_vault import (
-            RemoteWorkerCredentialConflictError,
-            get_saved_credentials,
-        )
+        from invokeai.app.invocations.remote_worker.credential_vault import get_saved_credentials
 
-        try:
-            entry = get_saved_credentials(self.config.user_id, self.config.base_url)
-        except RemoteWorkerCredentialConflictError as exc:
-            raise RemoteInvokeError(f"Remote InvokeAI at {self.config.base_url} requires login. {exc}") from exc
+        # A token can outlive edits to the vault, but a new login must use its current credentials.
+        entry = get_saved_credentials(self.config.user_id, self.config.base_url)
         if entry is None:
             raise RemoteInvokeError(
                 f"Remote InvokeAI at {self.config.base_url} requires login. "
                 "Open Remote Workers, enter this worker's email and password, and save them."
             )
-        self._credentials = RemoteCredentials(
+        return RemoteCredentials(
             email=str(entry["email"]),
             password=str(entry["password"]),
             remember_me=bool(entry.get("remember_me", True)),
         )
-        return self._credentials
 
     def _headers(self, json_body: bool = False, include_auth: bool = True) -> dict[str, str]:
         headers = {"Accept": "application/json"}
@@ -314,6 +306,11 @@ class RemoteInvokeClient:
             raise RemoteInvokeError("Remote InvokeAI HTTP request failed.") from exc
 
     def _login(self) -> None:
+        # Authentication-mode discovery and token expiry may happen long after
+        # the caller started the request. Never load or resend saved passwords
+        # on behalf of a revoked primary account.
+        if self.authorize_login is not None:
+            self.authorize_login()
         credentials = self._load_credentials()
         payload = json.dumps(
             {
@@ -323,6 +320,8 @@ class RemoteInvokeClient:
             },
             separators=(",", ":"),
         ).encode("utf-8")
+        if self.authorize_login is not None:
+            self.authorize_login()
         try:
             raw = self._request_raw(
                 "POST",
@@ -685,7 +684,7 @@ class RemoteInvokeClient:
         return messages
 
     def cancel_queue_item(self, item_id: int | str, queue_id: str = "default") -> dict[str, Any]:
-        """Cancel only this remote queue item, with this client's saved user credentials."""
+        """Cancel only this remote queue item, using this client's worker session."""
         queue_path = urllib.parse.quote(queue_id, safe="")
         return self._request_json("PUT", f"/api/v1/queue/{queue_path}/i/{int(item_id)}/cancel")
 
@@ -695,7 +694,11 @@ class RemoteInvokeClient:
         self._request("DELETE", f"/api/v1/queue/{queue_path}/i/{int(item_id)}")
 
     def get_item(self, item_id: int | str, queue_id: str = "default") -> dict[str, Any]:
-        return self._request_json("GET", f"/api/v1/queue/{urllib.parse.quote(queue_id)}/i/{int(item_id)}")
+        expected_id = int(item_id)
+        item = self._request_json("GET", f"/api/v1/queue/{urllib.parse.quote(queue_id)}/i/{expected_id}")
+        if type(item.get("item_id")) is not int or item["item_id"] != expected_id or item.get("queue_id") != queue_id:
+            raise RemoteInvokeError("Remote response does not match the requested queue item identity")
+        return item
 
     def get_generation_worker_capacity(self) -> int:
         """Return remote generation capacity, or one if the capacity endpoint is unavailable (404/405)."""
@@ -831,11 +834,13 @@ class RemoteInvokeClient:
             # These initial responses explicitly reject queue admission.
             if exc.status_code in {400, 401, 403, 404, 405, 409, 422, 429}:
                 raise
-        except RemoteInvokeError:
+        except Exception:
+            # Unexpected transport failures may also occur after the POST was accepted.
+            # Reconcile using the existing receipt path, never a fresh dispatch key.
             pass
         else:
             if item_id is None:
-                raise RemoteInvokeError("Remote queue did not accept the graph")
+                raise RemoteQueueAdmissionRejectedError("Remote queue did not accept the graph")
             return item_id
 
         message = (
@@ -883,59 +888,54 @@ class RemoteInvokeClient:
         raise RemoteEnqueueUncertainError(message)
 
     @staticmethod
-    def extract_image_names(item: dict[str, Any]) -> list[str]:
-        """Return unique image names, including intermediate outputs for cleanup."""
+    def media_names_from_output(output: Any, media: str) -> list[str]:
+        """Read media fields from direct, collection and named workflow outputs."""
+        if not isinstance(output, dict):
+            return []
+        key = f"{media}_name"
+        names: dict[str, None] = {}
+
+        def visit(value: Any) -> None:
+            if isinstance(value, dict):
+                name = value.get(key)
+                if isinstance(name, str) and name:
+                    names[name] = None
+                for child in value.values():
+                    visit(child)
+            elif isinstance(value, list):
+                for child in value:
+                    visit(child)
+
+        for field in (media, f"{media}s", "collection", "values", "value"):
+            visit(output.get(field))
+        name = output.get(key)
+        if isinstance(name, str) and name:
+            names[name] = None
+        return list(names)
+
+    @staticmethod
+    def _extract_media_names(item: dict[str, Any], media: str) -> list[str]:
         session = item.get("session", {})
         results = session.get("results", {}) if isinstance(session, dict) else {}
         if not isinstance(results, dict):
             raise RemoteInvokeError("Remote queue item has no session.results object")
+        return list(
+            dict.fromkeys(
+                name
+                for output in results.values()
+                for name in RemoteInvokeClient.media_names_from_output(output, media)
+            )
+        )
 
-        image_names: list[str] = []
-        seen: set[str] = set()
-        for result in results.values():
-            if not isinstance(result, dict):
-                continue
-            candidates: list[str] = []
-            image = result.get("image")
-            if isinstance(image, dict) and image.get("image_name"):
-                candidates.append(str(image["image_name"]))
-            images = result.get("images")
-            if isinstance(images, list):
-                for entry in images:
-                    if isinstance(entry, dict) and entry.get("image_name"):
-                        candidates.append(str(entry["image_name"]))
-            for name in candidates:
-                if name not in seen:
-                    seen.add(name)
-                    image_names.append(name)
-        return image_names
+    @staticmethod
+    def extract_image_names(item: dict[str, Any]) -> list[str]:
+        """Return unique image names, including intermediate outputs for cleanup."""
+        return RemoteInvokeClient._extract_media_names(item, "image")
 
     @staticmethod
     def extract_video_names(item: dict[str, Any]) -> list[str]:
-        """Return unique video names from session results, including video lists."""
-        session = item.get("session", {})
-        results = session.get("results", {}) if isinstance(session, dict) else {}
-        if not isinstance(results, dict):
-            raise RemoteInvokeError("Remote queue item has no session.results object")
-        names: list[str] = []
-        seen: set[str] = set()
-        for result in results.values():
-            if not isinstance(result, dict):
-                continue
-            candidates: list[Any] = [result.get("video")]
-            videos = result.get("videos")
-            if isinstance(videos, list):
-                candidates.extend(videos)
-            # Some video-producing integrations return the field at the top level.
-            candidates.append(result)
-            for value in candidates:
-                if not isinstance(value, dict):
-                    continue
-                name = value.get("video_name")
-                if isinstance(name, str) and name and name not in seen:
-                    seen.add(name)
-                    names.append(name)
-        return names
+        """Return unique video names, including intermediate outputs for cleanup."""
+        return RemoteInvokeClient._extract_media_names(item, "video")
 
     def get_video_metadata(self, video_name: str) -> str | None:
         """Fetch the remote video record metadata before the native local import."""
@@ -950,14 +950,6 @@ class RemoteInvokeClient:
     def get_video_dto(self, video_name: str) -> dict[str, Any]:
         encoded_name = urllib.parse.quote(video_name, safe="")
         return self._request_json("GET", f"/api/v1/videos/i/{encoded_name}")
-
-    def filter_gallery_video_names(self, video_names: list[str]) -> list[str]:
-        """Select videos explicitly marked non-intermediate by the remote."""
-        gallery_names: list[str] = []
-        for video_name in video_names:
-            if self.get_video_dto(video_name).get("is_intermediate") is False:
-                gallery_names.append(video_name)
-        return gallery_names
 
     def download_video(
         self,
@@ -1065,21 +1057,6 @@ class RemoteInvokeClient:
     def get_image_dto(self, image_name: str) -> dict[str, Any]:
         encoded_name = urllib.parse.quote(image_name, safe="")
         return self._request_json("GET", f"/api/v1/images/i/{encoded_name}")
-
-    def filter_gallery_image_names(self, image_names: list[str]) -> list[str]:
-        """Return only images that InvokeAI itself marks as non-intermediate.
-
-        InvokeAI's Save to Gallery state is persisted on the generated image record as
-        ``is_intermediate``. Filtering the completed session's image names through the
-        remote ImageDTO avoids relying on graph/result node-id correspondence, which can
-        differ after graph expansion and execution.
-        """
-        gallery_names: list[str] = []
-        for image_name in image_names:
-            dto = self.get_image_dto(image_name)
-            if dto.get("is_intermediate") is False:
-                gallery_names.append(image_name)
-        return gallery_names
 
     def delete_image(self, image_name: str) -> dict[str, Any]:
         """Delete an image through InvokeAI's normal image service API.

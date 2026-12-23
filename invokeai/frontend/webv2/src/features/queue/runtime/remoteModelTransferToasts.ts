@@ -2,6 +2,7 @@ import type { InvocationProgressEvent } from '@features/queue/data/events';
 import type { SocketHub } from '@platform/transport/socketHub';
 import type { toaster as appToaster } from '@platform/ui/toaster';
 
+import { getServerRemoteWorkersEnabled } from '@features/identity';
 import {
   isRemoteModelTransferMessage,
   REMOTE_MODEL_TRANSFER_PREFIX,
@@ -215,7 +216,7 @@ export const subscribeRemoteModelTransferToasts = (
   toaster: RemoteModelTransferToastPort
 ): (() => void) => {
   const owner = captureAccountScope();
-  if (!owner.accountId) {
+  if (!owner.accountId || getServerRemoteWorkersEnabled() === false) {
     return () => undefined;
   }
 

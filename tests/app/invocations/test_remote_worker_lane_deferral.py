@@ -8,12 +8,15 @@ from unittest.mock import Mock
 import pytest
 
 from invokeai.app.invocations.remote_worker import worker_pool as pool
+from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 
 def test_deferred_worker_requests_are_delayed_and_deduplicated(
     remote_scheduler_wait_idle, remote_scheduler_services, monkeypatch
 ):
     monkeypatch.setattr(pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.1)
+    now = [100.0]
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=lambda: now[0]))
     ensure = Mock()
     monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
     # Prevent the scheduler starting until all wakeups have been recorded.
@@ -23,13 +26,20 @@ def test_deferred_worker_requests_are_delayed_and_deduplicated(
         with pool._POOL_LOCK:
             state = pool._SCHEDULERS[id(remote_scheduler_services.session_queue)]
             first_due = state.pending[(1, "http://a.test")]
-            assert first_due is not None
+            assert first_due == now[0] + 0.1
         pool._defer_worker_lanes([1], remote_scheduler_services, "http://a.test")
         pool._defer_worker_lanes([1], remote_scheduler_services, "http://b.test")
         with pool._POOL_LOCK:
             assert len(state.pending) == 2
             assert state.pending[(1, "http://a.test")] == first_due
-    pool._defer_worker_lanes([1], remote_scheduler_services, "http://a.test")
+            assert state.pending[(1, "http://b.test")] == first_due
+    # Queue polling must respect the startup cooldown, then recover without another wakeup.
+    pool.retry_remote_worker_scheduler(remote_scheduler_services)
+    ensure.assert_not_called()
+    with pool._POOL_LOCK:
+        assert state.thread is None
+    now[0] += 0.1
+    pool.retry_remote_worker_scheduler(remote_scheduler_services)
     remote_scheduler_wait_idle(remote_scheduler_services)
     assert [(c.args[1], c.kwargs["worker_key"]) for c in ensure.call_args_list] == [
         (1, "http://a.test"),
@@ -108,6 +118,27 @@ def test_mixed_request_overflow_recovers_all_persisted_roots(
     assert [c.args[1] for c in ensure.call_args_list] == [1, 2, 3]
     assert all(not c.kwargs for c in ensure.call_args_list)
     remote_scheduler_services.session_queue.get_recoverable_remote_worker_item_ids.assert_called_once()
+
+
+@pytest.mark.parametrize("worker_key", [None, "http://a.test"])
+def test_scheduler_retries_lookup_failure_but_drops_deleted_root(
+    remote_scheduler_wait_idle, remote_scheduler_services, monkeypatch, worker_key
+):
+    monkeypatch.setattr(pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
+    queue = remote_scheduler_services.session_queue
+    queue.get_queue_item = Mock(
+        side_effect=[RuntimeError("database unavailable"), SessionQueueItemNotFoundError("deleted")]
+    )
+    ensure = Mock(wraps=pool.ensure_remote_worker_pool)
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    if worker_key is None:
+        pool.schedule_remote_worker_pools([1], remote_scheduler_services)
+    else:
+        pool._defer_worker_lanes([1], remote_scheduler_services, worker_key)
+    remote_scheduler_wait_idle(remote_scheduler_services)
+    assert queue.get_queue_item.call_count == 2
+    assert [(call.args[1], call.kwargs.get("worker_key")) for call in ensure.call_args_list] == [(1, worker_key)] * 2
+    assert not pool._POOLS
 
 
 def test_shutdown_discards_delayed_wakeup(remote_scheduler_services, monkeypatch):

@@ -3179,7 +3179,9 @@
         "saved": "Login saved",
         "none": "No saved login",
         "description": "Optional. For this worker's multi-user login, enter your own account credentials.",
+        "emailLabel": "Remote worker {{slot}} email or username",
         "emailPlaceholder": "Remote InvokeAI email",
+        "passwordLabel": "Remote worker {{slot}} password",
         "passwordPlaceholder": "Remote InvokeAI password",
         "replacePasswordPlaceholder": "New password (to replace saved login)",
         "save": "Save login",
@@ -3197,7 +3199,9 @@
         "none": "Add a valid http(s) worker URL to use distributed rendering.",
         "editAddresses": "Edit worker addresses",
         "doneEditingAddresses": "Done editing addresses",
-        "editorDescription": "One URL per line. Worker names can be changed in each worker's expanded settings.",
+        "cancelEditingAddresses": "Cancel",
+        "saveError": "Could not save worker addresses. Enter valid HTTP or HTTPS base URLs and try again.",
+        "editorDescription": "One URL per line. Changes take effect after Done validates and saves the addresses. Worker names can be changed in each worker's expanded settings.",
         "urlsLabel": "Remote worker URLs",
         "statusHelp": "Paused means no availability checks while distributed rendering is off. When enabled: green = online, red = offline, orange = login required or not authorized by the administrator. These badges are display-only; the backend verifies reachability before a worker claims a job. The power icon excludes a worker from future submissions; already queued items retain their worker selection. Offline workers can accept eligible queued work after reconnecting. Passwords are encrypted on the primary instance; protect its runtime directory and use HTTPS across untrusted networks."
       },
@@ -3230,7 +3234,7 @@
         "reservedNodeId": "Remote Only cannot dispatch because the reserved remote worker node ID is already in use.",
         "noEnabledWorkers": "Remote Only requires at least one enabled remote worker."
       },
-      "destinationHelp": "Results follow the destination captured at submission: Gallery uses the selected or explicit workflow board; Canvas receives image staging candidates you can accept."
+      "destinationHelp": "Results follow the destination captured at submission: Gallery preserves each output's board; Canvas receives temporary image staging candidates you can accept."
     },
     "generate": {
       "activeCount_one": "{{count}} active",
@@ -4493,6 +4497,9 @@
       "showMore": "Show more",
       "took": "Took",
       "upNext": "Up next",
+      "waiting": "Waiting",
+      "waitingForRemoteWorker": "Waiting for a remote worker",
+      "waitingForWorker": "Waiting for worker",
       "waitingOnCall": "Waiting on call",
       "waitingOnCalledWorkflow": "Waiting on called workflow",
       "device": {

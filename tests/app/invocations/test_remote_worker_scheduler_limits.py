@@ -81,13 +81,15 @@ def test_overflow_recovers_persisted_items_and_accepts_new_arrivals(
 def test_scheduler_continues_after_item_error_and_restarts_after_idle(
     remote_scheduler_wait_idle, remote_scheduler_services, monkeypatch
 ):
-    ensure = Mock(side_effect=[RuntimeError("test failure"), True, True])
+    monkeypatch.setattr(pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
+    ensure = Mock(side_effect=[RuntimeError("test failure"), True, True, True])
     monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
     pool.schedule_remote_worker_pools([1, 2], remote_scheduler_services)
     remote_scheduler_wait_idle(remote_scheduler_services)
+    assert [call.args[1] for call in ensure.call_args_list] == [1, 2, 1]
     pool.schedule_remote_worker_pools([3], remote_scheduler_services)
     remote_scheduler_wait_idle(remote_scheduler_services)
-    assert [call.args[1] for call in ensure.call_args_list] == [1, 2, 3]
+    assert [call.args[1] for call in ensure.call_args_list] == [1, 2, 1, 3]
     remote_scheduler_services.logger.warning.assert_called_once()
 
 
@@ -135,20 +137,63 @@ def test_scheduler_retries_failed_overflow_scan(remote_scheduler_wait_idle, remo
     assert [call.args[1] for call in ensure.call_args_list] == [1, 2]
 
 
-def test_thread_start_failure_preserves_pending_wakeup(
+def test_thread_start_failure_recovers_without_new_submission(
     remote_scheduler_wait_idle, remote_scheduler_services, monkeypatch
 ):
     ensure = Mock()
     monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    original_start = threading.Thread.start
+    starts = 0
+
+    def start(thread):
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            raise RuntimeError("temporary thread start failure")
+        original_start(thread)
+
     with monkeypatch.context() as patch:
-        patch.setattr(pool.threading.Thread, "start", Mock(side_effect=RuntimeError("no thread")))
-        pool.schedule_remote_worker_pools([1], remote_scheduler_services)
+        patch.setattr(threading.Thread, "start", start)
+        assert pool.schedule_remote_worker_pools([1], remote_scheduler_services)
+    remote_scheduler_wait_idle(remote_scheduler_services)
+    assert starts == 2
+    ensure.assert_called_once_with(remote_scheduler_services, 1)
+
+
+def test_repeated_thread_start_failure_recovers_on_queue_poll(
+    remote_scheduler_wait_idle, remote_scheduler_services, monkeypatch
+):
+    ensure = Mock()
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    now = [100.0]
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.25)
+    with monkeypatch.context() as patch:
+        start = Mock(side_effect=RuntimeError("no thread"))
+        patch.setattr(threading.Thread, "start", start)
+        assert not pool.schedule_remote_worker_pools([1], remote_scheduler_services)
+        assert start.call_count == 2
         with pool._POOL_LOCK:
             state = pool._SCHEDULERS[id(remote_scheduler_services.session_queue)]
             assert state.thread is None and list(state.pending) == [1]
-    pool.schedule_remote_worker_pools([2], remote_scheduler_services)
+        pool.retry_remote_worker_scheduler(remote_scheduler_services)
+        assert start.call_count == 2  # No further start attempt during the cooldown.
+    now[0] += 0.25
+    pool.retry_remote_worker_scheduler(remote_scheduler_services)
     remote_scheduler_wait_idle(remote_scheduler_services)
-    assert [call.args[1] for call in ensure.call_args_list] == [1, 2]
+    ensure.assert_called_once_with(remote_scheduler_services, 1)
+
+
+def test_failed_scheduler_start_does_not_recover_after_shutdown(remote_scheduler_services, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", Mock(side_effect=RuntimeError("no thread")))
+        assert not pool.schedule_remote_worker_pools([1], remote_scheduler_services)
+    pool.stop_remote_worker_pools(remote_scheduler_services)
+    ensure = Mock()
+    monkeypatch.setattr(pool, "ensure_remote_worker_pool", ensure)
+    pool.retry_remote_worker_scheduler(remote_scheduler_services)
+    ensure.assert_not_called()
+    assert not pool._SCHEDULERS
 
 
 def test_scheduler_handles_uninitialized_queue_service(monkeypatch):
@@ -157,7 +202,7 @@ def test_scheduler_handles_uninitialized_queue_service(monkeypatch):
     thread = Mock()
     monkeypatch.setattr(pool.threading, "Thread", thread)
 
-    pool.schedule_remote_worker_pools([1, 2], service)
+    assert not pool.schedule_remote_worker_pools([1, 2], service)
 
     thread.assert_not_called()
     assert not pool._SCHEDULERS

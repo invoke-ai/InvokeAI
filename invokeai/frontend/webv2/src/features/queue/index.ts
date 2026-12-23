@@ -77,6 +77,7 @@ export {
   getRemoteWorkerUrls,
   remoteWorkersAvailabilityStore,
   remoteWorkersStore,
+  saveRemoteWorkerAddresses,
   setRemoteWorkerEnabled,
   setRemoteWorkerName,
   setRemoteWorkersSettings,

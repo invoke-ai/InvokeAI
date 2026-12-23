@@ -14,11 +14,15 @@ import os
 import re
 import threading
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from Cryptodome.Cipher import AES
+from filelock import FileLock
 
 from invokeai.app.util.remote_worker_security import canonical_worker_url
+from invokeai.app.util.remote_worker_security import vault_path_for_root as vault_path_for_root
 
 _LOCK = threading.RLock()
 _AAD = b"invokeai-remote-workers-credentials-v1"
@@ -37,10 +41,6 @@ class RemoteWorkerStorageLimitError(ValueError):
     """A per-account Remote Worker storage limit was exceeded."""
 
 
-class RemoteWorkerCredentialConflictError(ValueError):
-    """Conflicting saved credentials require explicit user resolution."""
-
-
 def normalize_url(value: str) -> str:
     """Use the same URL identity as the Remote Worker destination policy."""
     try:
@@ -51,32 +51,11 @@ def normalize_url(value: str) -> str:
         ) from exc
 
 
-def _matching_credential_urls(entries: dict[str, dict[str, object]], normalized: str) -> list[str]:
-    """Find canonical and legacy keys for the same worker destination."""
-    matches = []
-
-    for key in entries:
-        if key == _SETTINGS_KEY:
-            continue
-        try:
-            if canonical_worker_url(key) == normalized:
-                matches.append(key)
-        except ValueError:
-            # Invalid legacy destinations must never be used for authentication.
-            continue
-
-    return matches
-
-
 def _vault_path() -> Path:
-    # Import lazily: remote_client is discovered during core invocation import.
+    # Import configuration only when accessing the vault.
     from invokeai.app.services.config.config_default import get_config
 
-    return get_config().root_path / "remote_workers" / "credentials.enc"
-
-
-def _key_path() -> Path:
-    return _vault_path().with_name("credentials.key")
+    return vault_path_for_root(get_config().root_path)
 
 
 def _ensure_directory(path: Path) -> None:
@@ -85,8 +64,21 @@ def _ensure_directory(path: Path) -> None:
         path.chmod(0o700)
 
 
-def _read_key(*, create: bool) -> bytes:
-    key_path = _key_path()
+@contextmanager
+def _mutation_lock(path: Path, *, authorize: Callable[[], None] | None = None) -> Iterator[None]:
+    # The server and invoke-userdel may be separate processes. Serialize the
+    # whole read-modify-write, not just the atomic file replacement.
+    with _LOCK:
+        _ensure_directory(path.parent)
+        with FileLock(str(path.with_suffix(".lock")), timeout=10, mode=0o600):
+            # A request admitted before deletion must not recreate that account's entries.
+            if authorize is not None:
+                authorize()
+            yield
+
+
+def _read_key(path: Path, *, create: bool) -> bytes:
+    key_path = path.with_name("credentials.key")
     if create:
         _ensure_directory(key_path.parent)
         # Exclusive creation prevents overwriting an existing encryption key.
@@ -114,12 +106,12 @@ def _read_key(*, create: bool) -> bytes:
     return key
 
 
-def _read() -> dict[str, dict[str, dict[str, object]]]:
-    path = _vault_path()
+def _read(path: Path | None = None) -> dict[str, dict[str, dict[str, object]]]:
+    path = path if path is not None else _vault_path()
     if not path.exists():
         return {}
     # Require the original key for an existing vault to avoid credential loss.
-    key = _read_key(create=False)
+    key = _read_key(path, create=False)
     envelope = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(envelope, dict) or envelope.get("version") != 1:
         raise ValueError("Remote Workers credentials file has an unsupported format")
@@ -143,10 +135,10 @@ def _read() -> dict[str, dict[str, dict[str, object]]]:
     return data["users"]
 
 
-def _write(users: dict[str, dict[str, dict[str, object]]]) -> None:
-    path = _vault_path()
+def _write(users: dict[str, dict[str, dict[str, object]]], path: Path | None = None) -> None:
+    path = path if path is not None else _vault_path()
     _ensure_directory(path.parent)
-    key = _read_key(create=True)
+    key = _read_key(path, create=True)
     plaintext = json.dumps({"version": 1, "users": users}, separators=(",", ":")).encode("utf-8")
     nonce = os.urandom(_NONCE_BYTES)
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce, mac_len=_TAG_BYTES)
@@ -176,20 +168,7 @@ def _write(users: dict[str, dict[str, dict[str, object]]]) -> None:
 def get_saved_credentials(user_id: str, url: str) -> dict[str, object] | None:
     normalized = normalize_url(url)
     with _LOCK:
-        entries = _read().get(user_id, {})
-        matches = _matching_credential_urls(entries, normalized)
-
-        if not matches:
-            return None
-
-        entry = entries[matches[0]]
-
-        if any(entries[key] != entry for key in matches[1:]):
-            raise RemoteWorkerCredentialConflictError(
-                "Conflicting saved Remote Worker credentials. "
-                "Save the correct credentials again to resolve the conflict."
-            )
-
+        entry = _read().get(user_id, {}).get(normalized)
         return dict(entry) if isinstance(entry, dict) else None
 
 
@@ -232,56 +211,74 @@ def _validate_settings_limits(settings: dict[str, object]) -> None:
         raise RemoteWorkerStorageLimitError("Remote Worker settings storage limit exceeded")
 
 
-def save_settings(user_id: str, settings: dict[str, object]) -> None:
+def save_settings(user_id: str, settings: dict[str, object], *, authorize: Callable[[], None] | None = None) -> None:
     """Persist this InvokeAI user's remote-worker settings in the encrypted vault."""
     if not user_id:
         raise ValueError("A user is required")
 
     _validate_settings_limits(settings)
 
-    with _LOCK:
-        users = _read()
+    path = _vault_path()
+    with _mutation_lock(path, authorize=authorize):
+        users = _read(path)
         users.setdefault(user_id, {})[_SETTINGS_KEY] = dict(settings)
-        _write(users)
+        _write(users, path)
 
 
-def save_credentials(user_id: str, url: str, email: str, password: str, remember_me: bool = True) -> None:
+def save_credentials(
+    user_id: str,
+    url: str,
+    email: str,
+    password: str,
+    remember_me: bool = True,
+    *,
+    authorize: Callable[[], None] | None = None,
+) -> None:
     if not user_id or not email.strip() or not password:
         raise ValueError("A user, email, and password are required")
     normalized = normalize_url(url)
-    with _LOCK:
-        users = _read()
+    path = _vault_path()
+    with _mutation_lock(path, authorize=authorize):
+        users = _read(path)
         entries = users.setdefault(user_id, {})
-        matches = _matching_credential_urls(entries, normalized)
-
         credential_count = len(entries) - int(_SETTINGS_KEY in entries)
 
-        if not matches and credential_count >= _MAX_SAVED_CREDENTIALS:
+        if normalized not in entries and credential_count >= _MAX_SAVED_CREDENTIALS:
             raise RemoteWorkerStorageLimitError("Saved Remote Worker credential limit exceeded")
-
-        for key in matches:
-            del entries[key]
 
         entries[normalized] = {
             "email": email.strip(),
             "password": password,
             "remember_me": remember_me,
         }
-        _write(users)
+        _write(users, path)
 
 
-def delete_credentials(user_id: str, url: str) -> None:
+def delete_credentials(user_id: str, url: str, *, authorize: Callable[[], None] | None = None) -> None:
     normalized = normalize_url(url)
-    with _LOCK:
-        users = _read()
+    path = _vault_path()
+    if not path.parent.exists():
+        if authorize is not None:
+            authorize()
+        return
+    with _mutation_lock(path, authorize=authorize):
+        users = _read(path)
         entries = users.get(user_id, {})
-        matches = _matching_credential_urls(entries, normalized)
-
-        if matches:
-            for key in matches:
-                del entries[key]
+        if normalized in entries:
+            del entries[normalized]
 
             if not entries:
                 del users[user_id]
 
-            _write(users)
+            _write(users, path)
+
+
+def delete_user_entries(user_id: str, *, path: Path) -> None:
+    """Remove only a deleted account's credentials and preferences."""
+    if not path.parent.exists():
+        return
+    with _mutation_lock(path):
+        users = _read(path)
+        if user_id in users:
+            del users[user_id]
+            _write(users, path)

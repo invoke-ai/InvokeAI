@@ -94,7 +94,7 @@ def environment(monkeypatch):
         get_recoverable_remote_worker_item_ids=lambda: list(items),
         transition_queue_item_if_status=Mock(),
     )
-    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    services = SimpleNamespace(session_queue=queue, logger=Mock(), configuration=SimpleNamespace(multiuser=False))
     monkeypatch.setattr(pool, "_configured_remote_capacity", lambda *_: 1)
     monkeypatch.setattr(
         pool,

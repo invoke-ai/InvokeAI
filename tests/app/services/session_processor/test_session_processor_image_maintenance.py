@@ -3,7 +3,11 @@
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
+
+from invokeai.app.invocations.remote_worker import worker_pool
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
 from invokeai.app.services.image_moves.image_moves_default import ImageMoveQueueActive, ImageMoveService
@@ -18,7 +22,19 @@ class _Queue:
         self.dequeue_started = threading.Event()
         self.allow_dequeue = threading.Event()
         self.dequeued = 0
-        self.item = SimpleNamespace(item_id=1, session_id="session-1", queue_id="default")
+        self.item = SimpleNamespace(item_id=1, session_id="session-1", queue_id="default", status="pending")
+
+    def get_root_queue_item_ids(self, queue_id, user_id, statuses):
+        return [self.item.item_id] if self.item.status in statuses else []
+
+    def get_queue_item(self, item_id):
+        assert item_id == self.item.item_id
+        return self.item
+
+    def transition_queue_item_if_status(self, item_id, status, expected, **kwargs):
+        assert item_id == self.item.item_id and status == "in_progress"
+        assert self.item.status in expected
+        return self.dequeue(device=kwargs.get("device"))
 
     def has_active_queue_work(self) -> bool:
         return self.status.pending > 0 or self.status.in_progress > 0
@@ -29,6 +45,7 @@ class _Queue:
         if not self.allow_dequeue.wait(timeout=10):
             raise AssertionError("queue claim was not released")
         self.status = SimpleNamespace(pending=0, in_progress=1)
+        self.item.status = "in_progress"
         return self.item
 
 
@@ -48,18 +65,41 @@ def _services(tmp_path: Path, database: Database, queue: _Queue) -> tuple[Defaul
     return processor, moves
 
 
+def _remote_worker(monkeypatch):
+    worker = worker_pool.WorkerSpec("http://192.168.1.10:9090", "Remote 1", 1)
+    settings = SimpleNamespace(mode="Remote Only", workers=(worker,))
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    return worker
+
+
+def _remote_claim(processor, worker):
+    return worker_pool._claim_for_worker(
+        processor._invoker.services, queue_id="default", user_id="alice", worker=worker, excluded=set()
+    )
+
+
+@pytest.mark.parametrize("remote", [False, True])
+@pytest.mark.parametrize("background", [False, True])
 def test_in_flight_queue_claim_is_visible_before_gallery_maintenance_can_start(
-    tmp_path: Path, database: Database
+    tmp_path: Path, database: Database, monkeypatch, remote: bool, background: bool
 ) -> None:
-    queue = _Queue(pending=1)
+    # A parked root does not count as pending or running work until its claim commits.
+    queue = _Queue(pending=0 if remote else 1)
+    if remote:
+        queue.item.status = "waiting"
     queue.allow_dequeue.clear()
     processor, moves = _services(tmp_path, database, queue)
+    worker = _remote_worker(monkeypatch)
     claimed: list[tuple[bool, object | None]] = []
     claim_errors: list[Exception] = []
 
     def claim() -> None:
         try:
-            claimed.append(processor._dequeue_if_storage_maintenance_inactive(device=None))
+            if remote:
+                result = _remote_claim(processor, worker)
+                claimed.append((result is not None, result[0] if result is not None else None))
+            else:
+                claimed.append(processor._dequeue_if_storage_maintenance_inactive(device=None))
         except Exception as error:
             claim_errors.append(error)
 
@@ -70,8 +110,12 @@ def test_in_flight_queue_claim_is_visible_before_gallery_maintenance_can_start(
 
     def reserve() -> None:
         try:
-            with moves.reserve_gallery_maintenance():
-                reservation_errors.append(AssertionError("maintenance ran while a queue item was in progress"))
+            if background:
+                moves.start_background_move_all()
+                reservation_errors.append(AssertionError("background maintenance started during a claim"))
+            else:
+                with moves.reserve_gallery_maintenance():
+                    reservation_errors.append(AssertionError("maintenance ran while a queue item was in progress"))
         except Exception as error:
             reservation_errors.append(error)
 
@@ -125,6 +169,85 @@ def test_queue_work_admitted_after_reservation_waits_without_being_claimed(tmp_p
             assert queue.status.pending == 1
     finally:
         moves.stop()
+
+
+def test_remote_reconnect_during_gallery_maintenance_waits_before_dispatch(tmp_path, database, monkeypatch):
+    queue = _Queue(pending=0)
+    queue.item.status = "waiting"
+    queue.allow_dequeue.set()
+    processor, moves = _services(tmp_path, database, queue)
+    services = processor._invoker.services
+    services.configuration = SimpleNamespace(multiuser=False)
+    services.logger = Mock()
+    worker = _remote_worker(monkeypatch)
+    pool = worker_pool._RemoteWorkerPool(services, "default", "alice")
+    slots = worker_pool._RemoteExecutionSlots()
+    monkeypatch.setattr(worker_pool, "_EXECUTION_SLOTS", slots)
+    monkeypatch.setattr(worker_pool, "_SLOT_LOCKS", {})
+    monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 1)
+    monkeypatch.setattr(worker_pool._LANE_THREAD_BUDGET, "should_yield", lambda _: False)
+    probe_entered = threading.Event()
+    release_probe = threading.Event()
+    rejected_claim = threading.Event()
+    dispatch_started = threading.Event()
+    errors = []
+
+    def probe():
+        probe_entered.set()
+        assert release_probe.wait(10), "availability probe was not released"
+
+    monkeypatch.setattr(worker_pool, "_authorized_remote_client", lambda *_: SimpleNamespace(get_current_item=probe))
+    original_claim = worker_pool._claim_for_worker
+
+    def observe_claim(*args, **kwargs):
+        claimed = original_claim(*args, **kwargs)
+        if claimed is None:
+            rejected_claim.set()
+        return claimed
+
+    monkeypatch.setattr(worker_pool, "_claim_for_worker", observe_claim)
+
+    def run_job(*_):
+        # Dispatch is the boundary that builds the graph and reads source media.
+        assert not moves.is_maintenance_active()
+        dispatch_started.set()
+        queue.item.status = "completed"
+        queue.status = SimpleNamespace(pending=0, in_progress=0)
+        pool._stop_event.set()
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    def run_lane():
+        try:
+            pool._run_lane(worker)
+        except Exception as exc:
+            errors.append(exc)
+
+    lane = threading.Thread(target=run_lane, daemon=True)
+    lane.start()
+    try:
+        assert probe_entered.wait(10), "remote lane did not reach availability probe"
+        with moves.reserve_gallery_maintenance():
+            release_probe.set()
+            assert rejected_claim.wait(10), "remote lane did not attempt its guarded claim"
+            assert queue.item.status == "waiting"
+            assert queue.dequeued == 0
+            assert not dispatch_started.is_set()
+        assert dispatch_started.wait(10), "remote lane did not resume after maintenance"
+    finally:
+        release_probe.set()
+        pool._stop_event.set()
+        lane.join(10)
+        moves.stop()
+
+    assert not lane.is_alive()
+    assert errors == []
+    assert queue.dequeued == 1
+    assert queue.item.status == "completed"
+    assert not pool._active_item_ids
+    assert slots.acquire(1)
+    slots.release()
 
 
 def test_worker_stops_while_gallery_maintenance_holds_the_mutation_lock(tmp_path: Path, database: Database) -> None:

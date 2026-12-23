@@ -4,6 +4,7 @@ import type { InvocationRoute } from '@workbench/invocationContracts';
 
 import { dynamicPromptsKeys } from '@features/generation/prompts';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { setServerRemoteWorkersEnabled } from '@features/identity/data/api';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { DEFAULT_REMOTE_WORKERS_SETTINGS, loadRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
@@ -95,6 +96,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   accountLifecycle.invalidate();
+  setServerRemoteWorkersEnabled(undefined);
 });
 
 const formatCanvasInvocationFailure = () => ({ message: 'canvas failure', title: 'canvas failure' });
@@ -331,6 +333,28 @@ describe('submitResolvedInvocation with a workflow generator', () => {
     expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
       workflowGenerators: { gen: { items: ['a red cat', 'a green cat'] } },
     });
+  });
+
+  it('submits a native workflow without accessing disabled Remote Workers settings', async () => {
+    setServerRemoteWorkersEnabled(false);
+    remoteSettingsRead.mockClear();
+    remoteSettingsRead.mockRejectedValue(new Error('Remote Workers endpoint unavailable'));
+    accountLifecycle.activate('single-user');
+    seedArchitectureCapabilities();
+    generatorsMock.resolveWorkflowGenerators.mockImplementation(
+      (_client: unknown, pending: Array<{ key: string; nodeId: string }>) =>
+        Promise.resolve({
+          errors: [],
+          resolutions: Object.fromEntries(pending.map((item) => [item.nodeId, { items: ['a cat'], key: item.key }])),
+        })
+    );
+
+    const { notify, submitResolved } = await submit();
+
+    expect(remoteSettingsRead).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(submitResolved).toHaveBeenCalledTimes(1);
+    expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({ runtime: { remoteWorkers: { enabled: false } } });
   });
 
   it('carries the captured project and workflow through generator resolution to the dispatch', async () => {

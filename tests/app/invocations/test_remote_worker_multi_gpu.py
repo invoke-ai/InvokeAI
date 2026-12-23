@@ -82,7 +82,7 @@ def test_pool_creates_one_lane_per_remote_generation_worker(monkeypatch: pytest.
     assert len(created) == 2
     assert all(t.started for t in created)
     assert len({t.kwargs["name"] for t in created}) == 2
-    probe.assert_called_once_with(worker, "alice")
+    probe.assert_called_once_with(worker, "alice", pool.services)
 
 
 def test_capacity_drop_does_not_spawn_extra_lanes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,7 +185,8 @@ def test_two_gpu_pool_runs_two_remote_jobs_concurrently(monkeypatch: pytest.Monk
     monkeypatch.setattr(worker_pool, "_claim_for_worker", claim)
     monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
 
-    pool = worker_pool._RemoteWorkerPool(services=SimpleNamespace(logger=Mock()), queue_id="default", user_id="alice")
+    services = SimpleNamespace(logger=Mock(), configuration=SimpleNamespace(multiuser=False))
+    pool = worker_pool._RemoteWorkerPool(services=services, queue_id="default", user_id="alice")
     pool.ensure_workers((_worker(),))
     threads = list(pool._lanes.values())
     try:

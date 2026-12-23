@@ -1498,6 +1498,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           admin_email: null,
           has_single_user_work: false,
           multiuser_enabled: isMultiuserCaller(faults),
+          remote_workers_enabled: true,
           setup_required: false,
           strict_password_checking: false,
         });

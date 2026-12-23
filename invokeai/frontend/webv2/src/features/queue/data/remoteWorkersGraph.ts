@@ -64,7 +64,7 @@ export const applyRemoteWorkersToGraph = (
 
   const configuredUrls = getRemoteWorkerUrls(settings.workerUrls);
   // Availability is backend-owned; browser health is display-only.
-  const urls = configuredUrls.filter((url) => !settings.disabledWorkerUrls.includes(url.toLowerCase()));
+  const urls = configuredUrls.filter((url) => !settings.disabledWorkerUrls.includes(url));
   if ((urls.length === 0 && settings.dispatchMode !== 'remote_only') || hasRemoteWorkerDispatchNode(graph)) {
     return graph;
   }
@@ -72,9 +72,7 @@ export const applyRemoteWorkersToGraph = (
     return graph;
   }
 
-  const names = urls.map(
-    (url) => settings.workerNames[url.toLowerCase()]?.trim() || `Remote ${configuredUrls.indexOf(url) + 1}`
-  );
+  const names = urls.map((url) => settings.workerNames[url]?.trim() || `Remote ${configuredUrls.indexOf(url) + 1}`);
   const [remoteUrl, ...additionalUrls] = urls;
 
   const kickoff = {

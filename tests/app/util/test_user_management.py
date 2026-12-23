@@ -48,8 +48,18 @@ def deletion_fixture(tmp_path: Path):
         logger=logger,
     )
     users = UserService(db)
-    users.create(UserCreateRequest(email="delete-admin@test.com", password="AdminPass123", is_admin=True))
+    admin = users.create(UserCreateRequest(email="delete-admin@test.com", password="AdminPass123", is_admin=True))
     owner = users.create(UserCreateRequest(email="delete-owner@test.com", password="OwnerPass123"))
+    from invokeai.app.invocations.remote_worker import credential_vault as vault
+
+    path = vault.vault_path_for_root(tmp_path)
+    vault._write(
+        {
+            user.user_id: {"http://worker": {"email": user.email, "password": "secret", "remember_me": True}}
+            for user in (admin, owner)
+        },
+        path,
+    )
     font_bytes = (
         Path(__file__).parents[3] / "invokeai" / "assets" / "fonts" / "inter" / "Inter-Regular.ttf"
     ).read_bytes()
@@ -93,6 +103,14 @@ def test_user_delete_commands_clean_private_fonts_and_keep_shared_fonts(
     assert shared_path.is_file()
     assert pending_path.is_file()
     assert fonts.get_accessible(user_id="system", font_id=shared_id).id == shared_id
+
+    from invokeai.app.invocations.remote_worker import credential_vault as vault
+
+    remaining = vault._read(vault.vault_path_for_root(config.root_path))
+    assert len(remaining) == 1
+    assert next(iter(remaining.values())) == {
+        "http://worker": {"email": "delete-admin@test.com", "password": "secret", "remember_me": True}
+    }
 
 
 def test_the_commands_use_the_database_the_install_configures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

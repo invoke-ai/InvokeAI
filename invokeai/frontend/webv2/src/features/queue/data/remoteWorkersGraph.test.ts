@@ -199,6 +199,21 @@ describe('applyRemoteWorkersToGraph', () => {
     });
   });
 
+  it('keeps case-distinct workers independent after default-port normalization', () => {
+    settings = {
+      ...settings,
+      workerUrls: 'https://Worker.test:443/A/\nhttps://worker.test/A\nhttps://worker.test/a',
+      workerNames: { 'https://worker.test/A': 'Upper', 'https://worker.test/a': 'Lower' },
+      disabledWorkerUrls: ['https://worker.test/a'],
+    };
+    const result = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery', settings);
+    expect(result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]).toMatchObject({
+      remote_url: 'https://worker.test/A',
+      additional_remote_urls: '',
+      remote_worker_names: JSON.stringify(['Upper']),
+    });
+  });
+
   it('preserves the configured slot in the default name of an enabled worker', () => {
     settings = { ...settings, workerNames: {}, disabledWorkerUrls: [worker1] };
     const result = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery', settings);

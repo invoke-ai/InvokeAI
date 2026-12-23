@@ -66,8 +66,18 @@ class VideoServiceABC(ABC):
         move_source: bool = True,
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        *,
+        authorize_board: bool = False,
+        strict_provenance: bool = False,
     ) -> VideoDTO:
         """Creates a video by moving the file at `source_path` into storage and recording it.
+
+        `authorize_board` makes the record and board association one authorized database write;
+        only a deleted destination is allowed to fall back to no board.
+
+        `strict_provenance` requires replacement of conflicting embedded tags before
+        publishing a video imported from another server, even when the tags contain
+        no dispatch helper (for example, worker-side media references).
 
         ``first_frame``, when provided (e.g. the upload path already decoded a representative
         frame to prove decodability), is used as the thumbnail source instead of spawning another

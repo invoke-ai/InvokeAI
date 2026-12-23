@@ -91,6 +91,31 @@ def setup_test_admin(mock_invoker: Invoker, email: str = "admin@example.com", pa
     return user.user_id
 
 
+@pytest.mark.parametrize("multiuser", [False, True])
+@pytest.mark.parametrize("remote_workers_enabled", [False, True])
+def test_status_advertises_remote_worker_capability_without_authentication(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, multiuser: bool, remote_workers_enabled: bool
+) -> None:
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
+    monkeypatch.setattr(mock_invoker.services.configuration, "multiuser", multiuser)
+    monkeypatch.setattr(mock_invoker.services.configuration, "remote_workers_enabled", remote_workers_enabled)
+
+    response = client.get("/api/v1/auth/status")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["multiuser_enabled"] is multiuser
+    assert data["remote_workers_enabled"] is remote_workers_enabled
+    assert set(data) == {
+        "setup_required",
+        "multiuser_enabled",
+        "remote_workers_enabled",
+        "strict_password_checking",
+        "admin_email",
+        "has_single_user_work",
+    }
+
+
 def test_login_success(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
     """Test successful login with valid credentials."""
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))

@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
+from invokeai.app.invocations.remote_worker import model_transfer as sender
 from invokeai.app.invocations.remote_worker import model_transfer_state as transfer_state
 from invokeai.app.invocations.remote_worker import remote_nodes as nodes
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
@@ -67,7 +68,7 @@ def test_native_queue_cancellation_stops_worker_install(
     )
     events = Mock()
 
-    monkeypatch.setattr(nodes, "resolve_local_model_file", lambda *_: model)
+    monkeypatch.setattr(sender, "resolve_local_model_file", lambda *_: model)
     monkeypatch.setattr(nodes, "_emit_model_transfer_progress", events)
 
     class TempServer:
@@ -92,8 +93,8 @@ def test_native_queue_cancellation_stops_worker_install(
         def manifest(self, **kwargs):
             return {"name": "model"}
 
-    monkeypatch.setattr(nodes, "TemporaryModelServer", TempServer)
-    monkeypatch.setattr(nodes, "TemporaryDirectoryModelServer", TempDirectoryServer)
+    monkeypatch.setattr(sender, "TemporaryModelServer", TempServer)
+    monkeypatch.setattr(receiver, "TemporaryDirectoryModelServer", TempDirectoryServer)
 
     class Client:
         config = SimpleNamespace(base_url="http://worker")
@@ -164,7 +165,7 @@ def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeyp
         url += "/model.safetensors"
     detail = f"HTTP 403 for {url}; request path /{token}"
     progress = Mock()
-    monkeypatch.setattr(nodes, "resolve_local_model_file", lambda *_: model)
+    monkeypatch.setattr(sender, "resolve_local_model_file", lambda *_: model)
     monkeypatch.setattr(nodes, "_find_compatible_remote_model", lambda *_: None)
     monkeypatch.setattr(nodes, "_emit_model_transfer_progress", progress)
 
@@ -185,8 +186,8 @@ def test_transfer_failure_redacts_token(remote_sender_transfer_registry, monkeyp
     class DirectoryServer(Server):
         pass
 
-    monkeypatch.setattr(nodes, "TemporaryModelServer", Server)
-    monkeypatch.setattr(nodes, "TemporaryDirectoryModelServer", DirectoryServer)
+    monkeypatch.setattr(sender, "TemporaryModelServer", Server)
+    monkeypatch.setattr(receiver, "TemporaryDirectoryModelServer", DirectoryServer)
     client = Mock(config=SimpleNamespace(base_url="http://worker"))
     install = client.install_model_transfer
     poll = client.get_model_transfer_job

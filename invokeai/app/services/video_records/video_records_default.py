@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Optional
 
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
+from invokeai.app.services.board_access.board_access_default import resolve_media_save_board
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
@@ -128,10 +129,15 @@ class VideoRecordStorage(VideoRecordStorageBase):
         video_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        *,
+        board_id_to_authorize: Optional[str] = None,
     ) -> datetime:
         created_text = timestamp_text(created_at) if created_at is not None else None
 
         def insert(q: Queries) -> Optional[str]:
+            target_board = None
+            if board_id_to_authorize is not None:
+                target_board = resolve_media_save_board(q, board_id_to_authorize, user_id)
             q.videos.insert(
                 video_name=video_name,
                 video_origin=video_origin,
@@ -151,6 +157,8 @@ class VideoRecordStorage(VideoRecordStorageBase):
                 project_id=project_id,
                 created_at=created_text,
             )
+            if target_board is not None:
+                q.board_videos.add(target_board, video_name)
             # Read back: a video of that name that exists already keeps its row, and its time is the one returned.
             return q.videos.created_at(video_name)
 

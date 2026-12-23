@@ -27,6 +27,8 @@ class VideoFileStorageBase(ABC):
         move_source: bool = True,
         duration: Optional[float] = None,
         fps: Optional[float] = None,
+        *,
+        strict_provenance: bool = False,
     ) -> None:
         """Saves a video by moving the file at `source_path` into storage, then writes a sibling
         WEBP thumbnail, plus an optional sidecar JSON of metadata/workflow/graph.
@@ -39,6 +41,10 @@ class VideoFileStorageBase(ABC):
         wrote, and moving it is both cheaper and the correct lifetime. A caller whose source is a
         file the server still owns — copying an existing video — must pass ``move_source=False``,
         or the copy will take the original's bytes with it.
+
+        `strict_provenance` requires replacing conflicting embedded tags before publishing
+        foreign media. Detected private dispatch provenance is protected regardless of
+        this flag. A source whose provenance cannot be inspected is not safe to publish.
         """
         pass
 

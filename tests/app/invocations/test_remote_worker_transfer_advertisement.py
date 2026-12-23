@@ -47,11 +47,11 @@ def test_transfer_host_rejects_unapproved_override(requested):
 )
 def test_invalid_transfer_host_rejected_in_config(host):
     with pytest.raises(ValidationError):
-        DefaultInvokeAIAppConfig(remote_worker_model_transfer_host=host)
+        DefaultInvokeAIAppConfig(remote_workers_enabled=True, remote_worker_model_transfer_host=host)
 
 
 def test_transfer_host_configuration_normalizes_hostname():
-    config = DefaultInvokeAIAppConfig(remote_worker_model_transfer_host="PRIMARY.example")
+    config = DefaultInvokeAIAppConfig(remote_workers_enabled=True, remote_worker_model_transfer_host="PRIMARY.example")
     assert config.remote_worker_model_transfer_host == "primary.example"
 
 

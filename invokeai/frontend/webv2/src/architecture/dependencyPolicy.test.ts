@@ -75,6 +75,7 @@ describe('dependency policy rules', () => {
       'Use the feature public entry registered in src/architecture/featureInterfaces.ts'
     );
     expect(checkDependency('features/queue/ui/View.tsx', '@features/gallery')).toEqual([]);
+    expect(checkDependency('features/queue/data/remoteWorkersStore.ts', '@features/identity')).toEqual([]);
   });
 
   it('rejects private Canvas paths outside Canvas and permits its public API', () => {

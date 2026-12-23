@@ -20,12 +20,7 @@ from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, Settings
 
 import invokeai.configs as model_configs
 from invokeai.app.services.files.files_common import DEFAULT_FILE_LIBRARY_MAX_BYTES, DEFAULT_FILE_UPLOAD_MAX_BYTES
-from invokeai.app.util.remote_worker_security import (
-    RemoteWorkerSecurityMode,
-    TransferSourcePolicy,
-    WorkerDestinationPolicy,
-    canonical_model_transfer_host,
-)
+from invokeai.app.util.remote_worker_security import RemoteWorkerSecurityMode
 from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
 
@@ -393,6 +388,15 @@ class InvokeAIAppConfig(BaseSettings):
 
     @model_validator(mode="after")
     def validate_remote_worker_policy(self) -> "InvokeAIAppConfig":
+        if not self.remote_workers_enabled:
+            return self
+
+        from invokeai.app.util.remote_worker_security import (
+            TransferSourcePolicy,
+            WorkerDestinationPolicy,
+            canonical_model_transfer_host,
+        )
+
         WorkerDestinationPolicy(
             self.remote_worker_allowed_urls,
             self.remote_worker_hostname_addresses,
@@ -403,12 +407,10 @@ class InvokeAIAppConfig(BaseSettings):
             self.remote_worker_hostname_addresses,
             mode=self.remote_worker_security_mode,
         )
+        host = canonical_model_transfer_host(self.remote_worker_model_transfer_host)
+        if host != self.remote_worker_model_transfer_host:
+            self.remote_worker_model_transfer_host = host
         return self
-
-    @field_validator("remote_worker_model_transfer_host")
-    @classmethod
-    def validate_remote_worker_model_transfer_host(cls, value: str) -> str:
-        return canonical_model_transfer_host(value)
 
     @field_validator("generation_devices")
     @classmethod
@@ -472,7 +474,7 @@ class InvokeAIAppConfig(BaseSettings):
         """
 
         if isinstance(config, dict):
-            new_config = DefaultInvokeAIAppConfig.model_validate(config)
+            new_config = _ConfigFileFragment.model_validate(config)
         else:
             new_config = config
 
@@ -481,28 +483,27 @@ class InvokeAIAppConfig(BaseSettings):
             for field_name in new_config.model_fields_set
             if clobber or field_name not in self.model_fields_set
         }
-        if {
-            "remote_worker_allowed_urls",
-            "remote_worker_hostname_addresses",
-            "remote_worker_security_mode",
-            "remote_worker_allowed_transfer_hosts",
-        } & updates.keys():
-            # Validate the effective policy before mutating the config, including environment overrides.
-            WorkerDestinationPolicy(
-                updates.get("remote_worker_allowed_urls", self.remote_worker_allowed_urls),
-                updates.get("remote_worker_hostname_addresses", self.remote_worker_hostname_addresses),
-                mode=updates.get("remote_worker_security_mode", self.remote_worker_security_mode),
-            )
-
-            TransferSourcePolicy(
-                updates.get("remote_worker_allowed_transfer_hosts", self.remote_worker_allowed_transfer_hosts),
-                updates.get("remote_worker_hostname_addresses", self.remote_worker_hostname_addresses),
-                mode=updates.get("remote_worker_security_mode", self.remote_worker_security_mode),
-            )
-        if "remote_worker_model_transfer_host" in updates:
-            updates["remote_worker_model_transfer_host"] = canonical_model_transfer_host(
-                updates["remote_worker_model_transfer_host"]
-            )
+        if (
+            updates.get("remote_workers_enabled", self.remote_workers_enabled)
+            and {
+                "remote_workers_enabled",
+                "remote_worker_allowed_urls",
+                "remote_worker_hostname_addresses",
+                "remote_worker_security_mode",
+                "remote_worker_allowed_transfer_hosts",
+                "remote_worker_model_transfer_host",
+            }
+            & updates.keys()
+        ):
+            # Validate the effective policy before mutating the config, including activation and environment overrides.
+            candidate = self.model_copy(update=updates)
+            # A persisted file fragment can defer validation until it is merged into the runtime config.
+            InvokeAIAppConfig.validate_remote_worker_policy(candidate)
+            if (
+                "remote_worker_model_transfer_host" in updates
+                or candidate.remote_worker_model_transfer_host != self.remote_worker_model_transfer_host
+            ):
+                updates["remote_worker_model_transfer_host"] = candidate.remote_worker_model_transfer_host
         for field_name, value in updates.items():
             setattr(self, field_name, value)
 
@@ -670,6 +671,14 @@ class DefaultInvokeAIAppConfig(InvokeAIAppConfig):
         return (init_settings,)
 
 
+class _ConfigFileFragment(DefaultInvokeAIAppConfig):
+    """Type-check partial settings; validate the remote policy only after the effective config is assembled."""
+
+    @model_validator(mode="after")
+    def validate_remote_worker_policy(self) -> "InvokeAIAppConfig":
+        return self
+
+
 def migrate_v3_config_dict(config_dict: dict[str, Any]) -> dict[str, Any]:
     """Migrate a v3 config dictionary to a v4.0.0.
 
@@ -762,11 +771,13 @@ def migrate_v4_0_2_to_4_0_3_config_dict(config_dict: dict[str, Any]) -> dict[str
     return parsed_config_dict
 
 
-def load_and_migrate_config(config_path: Path) -> DefaultInvokeAIAppConfig:
+def load_and_migrate_config(config_path: Path, *, defer_remote_policy: bool = False) -> DefaultInvokeAIAppConfig:
     """Load and migrate a config file to the latest version, without applying environment overrides.
 
     Args:
         config_path: Path to the config file.
+        defer_remote_policy: Read persisted settings for a merge or edit without validating an inactive policy.
+            The effective enabled runtime policy must be validated before use.
 
     Returns:
         An instance of `InvokeAIAppConfig` with the loaded and migrated settings.
@@ -795,7 +806,8 @@ def load_and_migrate_config(config_path: Path) -> DefaultInvokeAIAppConfig:
         shutil.copy(config_path, config_path.with_suffix(".yaml.bak"))
 
     try:
-        config = DefaultInvokeAIAppConfig.model_validate(loaded_config_dict)
+        config_type = _ConfigFileFragment if defer_remote_policy else DefaultInvokeAIAppConfig
+        config = config_type.model_validate(loaded_config_dict)
         assert config.schema_version == CONFIG_SCHEMA_VERSION, (
             f"Invalid schema version, expected {CONFIG_SCHEMA_VERSION}: {config.schema_version}"
         )
@@ -888,7 +900,8 @@ def load_config_from_root(root: Path, config_file: Optional[Path] = None) -> Inv
     path = config.config_file_path
     if config_file is None and not path.exists():
         return config
-    config.update_config(load_and_migrate_config(path), clobber=False)
+    defer_remote_policy = "remote_workers_enabled" in config.model_fields_set and not config.remote_workers_enabled
+    config.update_config(load_and_migrate_config(path, defer_remote_policy=defer_remote_policy), clobber=False)
     return config
 
 
@@ -990,7 +1003,8 @@ def get_config() -> InvokeAIAppConfig:
             p.chmod(dest_mode)
 
     if config.config_file_path.exists():
-        config_from_file = load_and_migrate_config(config.config_file_path)
+        defer_remote_policy = "remote_workers_enabled" in env_fields_set and not config.remote_workers_enabled
+        config_from_file = load_and_migrate_config(config.config_file_path, defer_remote_policy=defer_remote_policy)
         _state_multiuser_in_config_file(config.config_file_path, config_from_file.multiuser)
         # Clobbering here will overwrite any settings that were set via environment variables
         config.update_config(config_from_file, clobber=False)

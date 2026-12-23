@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from invokeai.app.api.routers import remote_workers as api
+from invokeai.app.invocations.remote_worker import credential_vault, diffusers_transfer, model_transfer, remote_client
 from invokeai.app.services.config.config_default import DefaultInvokeAIAppConfig
 from invokeai.app.util.remote_worker_security import RemoteWorkersDisabledError, require_remote_workers_enabled
 
@@ -75,20 +76,20 @@ def test_disabled_api_rejects_requests_before_side_effects(remote_api, monkeypat
     config, client = remote_api
     config.remote_worker_security_mode = "trusted_lan"
     effects = []
-    for name in (
-        "get_saved_settings",
-        "save_settings",
-        "get_saved_credentials",
-        "save_credentials",
-        "delete_credentials",
-        "RemoteInvokeClient",
-        "start_directory_install",
-        "get_directory_install_job",
-        "cancel_directory_install_job",
-        "model_layout_signature",
+    for module, name in (
+        (credential_vault, "get_saved_settings"),
+        (credential_vault, "save_settings"),
+        (credential_vault, "get_saved_credentials"),
+        (credential_vault, "save_credentials"),
+        (credential_vault, "delete_credentials"),
+        (remote_client, "RemoteInvokeClient"),
+        (diffusers_transfer, "start_directory_install"),
+        (diffusers_transfer, "get_directory_install_job"),
+        (diffusers_transfer, "cancel_directory_install_job"),
+        (model_transfer, "model_layout_signature"),
     ):
         effect = Mock(side_effect=AssertionError(f"Disabled API reached {name}"))
-        monkeypatch.setattr(api, name, effect)
+        monkeypatch.setattr(module, name, effect)
         effects.append(effect)
     response = client.request(method, "/api/v1/remote_workers" + path, **({"json": body} if body is not None else {}))
     assert response.status_code == 403
@@ -103,7 +104,7 @@ def test_explicit_enable_allows_api_access(remote_api, monkeypatch):
     config, client = remote_api
     config.remote_workers_enabled = True
     get_settings = Mock(return_value=None)
-    monkeypatch.setattr(api, "get_saved_settings", get_settings)
+    monkeypatch.setattr(credential_vault, "get_saved_settings", get_settings)
     response = client.get("/api/v1/remote_workers/settings")
     assert response.status_code == 200
     assert response.json()["enabled"] is False  # User toggle remains independent.
@@ -126,7 +127,7 @@ def test_transfer_submission_requires_separate_admin_enable(remote_api, monkeypa
     config.remote_worker_security_mode = "trusted_lan"
     assert config.remote_worker_auto_transfer_enabled is False
     start = Mock(side_effect=AssertionError("Unexpected transfer start"))
-    monkeypatch.setattr(api, "start_directory_install", start)
+    monkeypatch.setattr(diffusers_transfer, "start_directory_install", start)
     response = client.post("/api/v1/remote_workers" + path, json=body)
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "remote_worker_model_transfers_disabled"
@@ -139,8 +140,8 @@ def test_transfer_switch_keeps_existing_job_poll_and_cancel_available(remote_api
     job = {"id": 7, "status": "cancelled"}
     poll = Mock(return_value=job)
     cancel = Mock(return_value=job)
-    monkeypatch.setattr(api, "get_directory_install_job", poll)
-    monkeypatch.setattr(api, "cancel_directory_install_job", cancel)
+    monkeypatch.setattr(diffusers_transfer, "get_directory_install_job", poll)
+    monkeypatch.setattr(diffusers_transfer, "cancel_directory_install_job", cancel)
     for method in ("GET", "DELETE"):
         response = client.request(method, "/api/v1/remote_workers/diffusers/install/7")
         assert response.status_code == 200
@@ -155,7 +156,7 @@ def test_settings_expose_admin_transfer_permission_without_overwriting_preferenc
     config.remote_workers_enabled = True
     config.remote_worker_auto_transfer_enabled = allowed
     saved = {"enabled": True, "autoTransferMissingModels": not allowed, "adminAutoTransferEnabled": not allowed}
-    monkeypatch.setattr(api, "get_saved_settings", Mock(return_value=saved))
+    monkeypatch.setattr(credential_vault, "get_saved_settings", Mock(return_value=saved))
     response = client.get("/api/v1/remote_workers/settings")
     assert response.status_code == 200
     assert response.json()["adminAutoTransferEnabled"] is allowed
@@ -167,7 +168,7 @@ def test_settings_write_cannot_change_or_persist_admin_transfer_permission(remot
     config.remote_workers_enabled = True
     config.remote_worker_auto_transfer_enabled = False
     save = Mock()
-    monkeypatch.setattr(api, "save_settings", save)
+    monkeypatch.setattr(credential_vault, "save_settings", save)
     response = client.put(
         "/api/v1/remote_workers/settings",
         json={
@@ -185,5 +186,5 @@ def test_settings_write_cannot_change_or_persist_admin_transfer_permission(remot
     assert preferences["autoTransferMissingModels"] is True
     assert "adminAutoTransferEnabled" not in preferences
     assert "admin_auto_transfer_enabled" not in preferences
-    monkeypatch.setattr(api, "get_saved_settings", Mock(return_value=preferences))
+    monkeypatch.setattr(credential_vault, "get_saved_settings", Mock(return_value=preferences))
     assert client.get("/api/v1/remote_workers/settings").json()["adminAutoTransferEnabled"] is False

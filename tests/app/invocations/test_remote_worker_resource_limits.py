@@ -34,7 +34,7 @@ def lanes(monkeypatch):
     monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_, **__: True)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_: False)
     monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_: (0, None))
-    services = SimpleNamespace(logger=Mock())
+    services = SimpleNamespace(logger=Mock(), configuration=SimpleNamespace(multiuser=False))
     pools = {
         "alice": worker_pool._RemoteWorkerPool(services, "default", "alice"),
         "bob": worker_pool._RemoteWorkerPool(services, "default", "bob"),

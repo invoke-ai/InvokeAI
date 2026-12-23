@@ -85,7 +85,23 @@ def test_failed_thread_start_releases_lane_record(instance, monkeypatch):
     thread = Mock()
     thread.start.side_effect = RuntimeError("thread start failed")
     monkeypatch.setattr(pool.threading, "Thread", Mock(return_value=thread))
-    with pytest.raises(RuntimeError, match="thread start failed"):
-        instance.ensure_workers((worker,))
+    defer = Mock()
+    monkeypatch.setattr(instance, "_defer_pending_worker", defer)
+    instance.ensure_workers((worker,))
+    defer.assert_called_once_with(worker)
+    assert not instance._starting_workers
     assert not instance._lanes
     assert not instance._capacity_cache
+
+
+def test_failed_probe_releases_startup_reservation(instance, monkeypatch):
+    worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
+    monkeypatch.setattr(pool, "_LANE_THREAD_BUDGET", pool._LaneThreadBudget())
+    monkeypatch.setattr(pool, "_configured_global_capacity", lambda: 1)
+    probe = Mock(side_effect=pool.RemoteOwnerRevokedError("revoked"))
+    monkeypatch.setattr(pool, "_configured_remote_capacity", probe)
+    for _ in range(2):
+        with pytest.raises(pool.RemoteOwnerRevokedError, match="revoked"):
+            instance.ensure_workers((worker,))
+        assert not instance._starting_workers and not instance._lanes
+    assert probe.call_count == 2

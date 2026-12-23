@@ -4,13 +4,13 @@ import pytest
 from fastapi import HTTPException
 
 from invokeai.app.api.routers import remote_workers as api
-from invokeai.app.invocations.remote_worker import credential_vault
+from invokeai.app.invocations.remote_worker import credential_vault, remote_client
 from invokeai.app.services.config.config_default import DefaultInvokeAIAppConfig
 
 
 @pytest.fixture
 def worker_config(monkeypatch, tmp_path):
-    config = DefaultInvokeAIAppConfig(remote_worker_allowed_urls=["http://192.168.1.100:9090/Invoke"])
+    config = DefaultInvokeAIAppConfig(multiuser=False, remote_worker_allowed_urls=["http://192.168.1.100:9090/Invoke"])
     monkeypatch.setattr(api, "get_config", lambda: config)
     monkeypatch.setattr(credential_vault, "_vault_path", lambda: tmp_path / "credentials.enc")
     return config
@@ -55,7 +55,7 @@ def test_status_rejects_unapproved_worker_before_creating_client(monkeypatch, wo
     def unexpected_client(*args, **kwargs):
         pytest.fail("Unapproved worker must not create a network client")
 
-    monkeypatch.setattr(api, "RemoteInvokeClient", unexpected_client)
+    monkeypatch.setattr(remote_client, "RemoteInvokeClient", unexpected_client)
     with pytest.raises(HTTPException, match="not authorized") as error:
         api.get_remote_worker_status(SimpleNamespace(user_id="alice"), "http://192.168.1.101:9090")
     assert error.value.status_code == 422
@@ -69,7 +69,7 @@ def test_status_probes_approved_worker_as_current_user(monkeypatch, worker_confi
         assert request_timeout_seconds == 2.5
         return SimpleNamespace(get_current_item=lambda: None)
 
-    monkeypatch.setattr(api, "RemoteInvokeClient", client)
+    monkeypatch.setattr(remote_client, "RemoteInvokeClient", client)
     status = api.get_remote_worker_status(SimpleNamespace(user_id="alice"), "http://192.168.1.100:9090/Invoke")
     assert status.status == "online"
 
@@ -78,7 +78,7 @@ def test_credentials_reject_unapproved_destination_without_writing_vault(monkeyp
     def unexpected_save(*args, **kwargs):
         pytest.fail("Unapproved worker must not save credentials")
 
-    monkeypatch.setattr(api, "save_credentials", unexpected_save)
+    monkeypatch.setattr(credential_vault, "save_credentials", unexpected_save)
     body = api.RemoteWorkerCredentialRequest(
         url="http://192.168.1.101:9090", email="alice@example.com", password="test-password"
     )

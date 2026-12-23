@@ -102,13 +102,14 @@ _NEXT_WAITING_CHILD = (
     .limit(fixed_limit(1))
 )
 _COUNT = select(func.count()).where(_IN_QUEUE)
-_UNSTARTED_WAITING_ROOT_IDS = select(_Q.item_id).where(
-    _Q.status == "waiting",
+_WAITING_ROOT = and_(
+    _Q.status == literal("waiting"),
     _Q.parent_item_id.is_(None),
     _Q.workflow_call_id.is_(None),
-    _Q.started_at.is_(None),
-    _Q.device.is_(None),
 )
+_UNSTARTED = and_(_Q.started_at.is_(None), _Q.device.is_(None))
+_PARKED_REMOTE_ROOT = and_(_WAITING_ROOT, or_(_UNSTARTED, _Q.device.like("remote:%")))
+_PARKED_REMOTE_ROOT_IDS = select(_Q.item_id).where(_PARKED_REMOTE_ROOT)
 _RECOVERABLE_ROOT_IDS = (
     select(_Q.item_id)
     .where(
@@ -530,8 +531,17 @@ _WORKFLOW_CALL_ITEMS = (
 )
 
 _INSERT_ITEM = insert(session_queue)
-# Every enqueue counts the pending backlog, which the status index finds, not the queue's history.
+# Native admission counts only pending items, using the status index.
 _PENDING_COUNT = select(func.count()).where(_IN_QUEUE_UNINDEXED, _PENDING)
+# Pending items and parked Remote Only roots occupy admission slots. A native workflow parent
+# has already started; it does not compete with its own children for those slots. A remote
+# requeue retains its server-assigned remote device marker, so it is still part of the backlog.
+# Keep the status constraint explicit so SQLite seeks live rows rather than walking history.
+_ADMISSION_BACKLOG_COUNT = select(func.count()).where(
+    _IN_QUEUE_UNINDEXED,
+    _Q.status.in_([literal("pending"), literal("waiting")]),
+    or_(_PENDING, _PARKED_REMOTE_ROOT),
+)
 _TOP_PENDING_PRIORITY = select(func.max(_Q.priority)).where(_IN_QUEUE_UNINDEXED, _PENDING)
 # A batch is a few rows of the batch index; an index on the account would read the account's whole history.
 _IN_BATCH = and_(
@@ -870,14 +880,23 @@ class SessionQueueQueries(QueryModule):
         return conn.execute(_all_items(destination is not None), parameters).all()
 
     @read
-    def unstarted_waiting_root_ids(self, conn: Connection) -> list[int]:
-        """Waiting roots that have never been assigned to an execution lane."""
-        return [int(item_id) for item_id in conn.execute(_UNSTARTED_WAITING_ROOT_IDS).scalars()]
+    def parked_remote_root_ids(self, conn: Connection) -> list[int]:
+        """Waiting roots that are unstarted or previously claimed by a remote lane."""
+        return [int(item_id) for item_id in conn.execute(_PARKED_REMOTE_ROOT_IDS).scalars()]
 
     @read
-    def recoverable_root_ids(self, conn: Connection) -> list[int]:
-        """Root items eligible for execution after service startup."""
-        return [int(item_id) for item_id in conn.execute(_RECOVERABLE_ROOT_IDS).scalars()]
+    def recoverable_root_ids(
+        self, conn: Connection, user_id: str | None = None, session_marker: str | None = None
+    ) -> list[int]:
+        """Root items eligible for recovery, optionally restricted by owner and serialized session text."""
+        statement = _RECOVERABLE_ROOT_IDS
+        if user_id is not None:
+            statement = statement.where(_Q.user_id == user_id)
+        if session_marker is not None:
+            # A candidate filter, not an authorization or graph-identity check.
+            # Sessions use JSON serialization, which preserves the ASCII dispatch type.
+            statement = statement.where(ContainsText(_Q.session, literal(session_marker)))
+        return [int(item_id) for item_id in conn.execute(statement).scalars()]
 
     @read
     def root_ids_by_status(self, conn: Connection, queue_id: str, user_id: str, statuses: tuple[str, ...]) -> list[int]:
@@ -1085,6 +1104,7 @@ class SessionQueueQueries(QueryModule):
         error_message: Optional[str] = None,
         error_traceback: Optional[str] = None,
         require_unstarted: bool = False,
+        expected_status_sequence: int | None = None,
     ) -> Optional[Row[Any]]:
         """Atomic status compare-and-swap; return changed columns only on success."""
         if not expected_statuses:
@@ -1102,6 +1122,8 @@ class SessionQueueQueries(QueryModule):
         statement = _guarded_transition(_stamp(status))
         if require_unstarted:
             statement = statement.where(_Q.started_at.is_(None))
+        if expected_status_sequence is not None:
+            statement = statement.where(func.coalesce(_Q.status_sequence, 0) == expected_status_sequence)
         if conn.execute(statement, parameters).rowcount == 0:
             return None
         return conn.execute(_STATUS_ROW, {"item_id": item_id}).first()
@@ -1298,6 +1320,11 @@ class SessionQueueQueries(QueryModule):
     @read
     def pending_count(self, conn: Connection, queue_id: str) -> int:
         return int(conn.execute(_PENDING_COUNT, {"queue_id": queue_id}).scalar_one())
+
+    @read
+    def admission_backlog_count(self, conn: Connection, queue_id: str) -> int:
+        """Number of queued items still occupying an admission slot."""
+        return int(conn.execute(_ADMISSION_BACKLOG_COUNT, {"queue_id": queue_id}).scalar_one())
 
     @read
     def top_pending_priority(self, conn: Connection, queue_id: str) -> int:

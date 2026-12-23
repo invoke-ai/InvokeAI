@@ -4,11 +4,12 @@ import type { WidgetViewProps } from '@workbench/widgetContracts';
 import { ChakraProvider } from '@chakra-ui/react';
 import { loadRemoteWorkersSettings, getRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { RemoteWorkersWidgetView } from './RemoteWorkersWidgetView';
 
@@ -76,6 +77,138 @@ describe('Remote Workers credential lifecycle', () => {
     } finally {
       await act(() => root.unmount());
       accountLifecycle.invalidate();
+      host.remove();
+    }
+  });
+
+  it('retains a rejected address draft and only changes active workers after Done succeeds', async () => {
+    let savedUrls = workerUrl;
+    let rejectSave = true;
+    const writes = () => mocks.apiFetchJson.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    mocks.apiFetchJson.mockReset().mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/v1/remote_workers/settings') {
+        if (init?.method === 'PUT') {
+          if (rejectSave) {
+            return Promise.reject(new ApiError(JSON.stringify({ detail: 'Address not authorized' }), 422));
+          }
+          const settings = JSON.parse(String(init.body));
+          savedUrls = settings.workerUrls;
+          return Promise.resolve(settings);
+        }
+        return Promise.resolve({ enabled: true, workerUrls: savedUrls });
+      }
+      if (path.startsWith('/api/v1/remote_workers/status?')) {
+        return Promise.resolve({ status: 'online' });
+      }
+      if (path.startsWith('/api/v1/remote_workers/credentials?')) {
+        return Promise.resolve({ saved: false, email: null });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${path}`));
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const button = (key: string) =>
+      [...host.querySelectorAll('button')].find((item) =>
+        item.textContent?.includes(`widgets.remoteWorkers.workers.${key}`)
+      );
+    const editor = () =>
+      host.querySelector<HTMLTextAreaElement>('textarea[aria-label="widgets.remoteWorkers.workers.urlsLabel"]');
+    try {
+      await act(async () => {
+        accountLifecycle.activate('remote-worker-address-editor');
+        await loadRemoteWorkersSettings();
+        root.render(
+          <ChakraProvider value={system}>
+            <RemoteWorkersWidgetView {...widgetProps} />
+          </ChakraProvider>
+        );
+      });
+      await act(() => userEvent.click(button('editAddresses')!));
+      await act(async () => {
+        await userEvent.fill(editor()!, 'https://');
+        // Reproduce the old 250 ms autosave while a URL is incomplete.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 300);
+        });
+      });
+      expect(editor()?.value).toBe('https://');
+      expect(writes()).toHaveLength(0);
+      expect(getRemoteWorkersSettings().workerUrls).toBe(workerUrl);
+      const draft = 'https://Worker.test:443/A/';
+      await act(() => userEvent.fill(editor()!, draft));
+      await act(() => userEvent.click(button('doneEditingAddresses')!));
+      await expect.poll(() => host.querySelector('[role="alert"]')?.textContent).toBe('Address not authorized');
+      expect(editor()?.value).toBe(draft);
+      expect(getRemoteWorkersSettings().workerUrls).toBe(workerUrl);
+      rejectSave = false;
+      await act(() => userEvent.click(button('doneEditingAddresses')!));
+      await expect.poll(editor).toBeNull();
+      expect(getRemoteWorkersSettings().workerUrls).toBe('https://worker.test/A');
+      expect(writes()).toHaveLength(2);
+    } finally {
+      await act(() => root.unmount());
+      accountLifecycle.invalidate();
+      host.remove();
+    }
+  });
+
+  it('keeps dispatch, worker login and transfer host controls named after entry', async () => {
+    mocks.apiFetchJson.mockReset().mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/v1/remote_workers/settings') {
+        return Promise.resolve(
+          init?.method === 'PUT'
+            ? JSON.parse(String(init.body))
+            : { enabled: true, workerUrls: workerUrl, autoTransferMissingModels: true, adminAutoTransferEnabled: true }
+        );
+      }
+      if (path.startsWith('/api/v1/remote_workers/status?')) {
+        return Promise.resolve({ status: 'online' });
+      }
+      if (path.startsWith('/api/v1/remote_workers/credentials?')) {
+        return Promise.resolve({ saved: false, email: null });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${path}`));
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        accountLifecycle.activate('remote-worker-accessible-fields');
+        await loadRemoteWorkersSettings();
+        root.render(
+          <ChakraProvider value={system}>
+            <RemoteWorkersWidgetView {...widgetProps} />
+          </ChakraProvider>
+        );
+      });
+      await act(() => userEvent.click(getSettingsButton()!));
+      const dispatch = page.getByRole('combobox', { name: 'widgets.remoteWorkers.dispatch.title' });
+      const email = page.getByRole('textbox', { name: 'widgets.remoteWorkers.login.emailLabel' });
+      const password = page.getByLabelText('widgets.remoteWorkers.login.passwordLabel');
+      await expect.element(email).toBeEnabled();
+      await act(async () => {
+        await userEvent.selectOptions(dispatch, 'remote_only');
+        await userEvent.fill(email, 'worker@example.test');
+        await userEvent.fill(password, 'test-password');
+        await userEvent.click(page.getByText('widgets.remoteWorkers.modelTransfer.advanced', { exact: true }));
+      });
+      const transferHost = page.getByRole('textbox', { name: 'widgets.remoteWorkers.modelTransfer.hostLabel' });
+      await act(() => userEvent.fill(transferHost, '192.168.1.200'));
+      await expect.element(dispatch).toHaveValue('remote_only');
+      await expect.element(email).toHaveValue('worker@example.test');
+      await expect.element(password).toHaveValue('test-password');
+      await expect.element(transferHost).toHaveValue('192.168.1.200');
+      await expect.element(dispatch).toHaveAccessibleName('widgets.remoteWorkers.dispatch.title');
+      await expect.element(email).toHaveAccessibleName('widgets.remoteWorkers.login.emailLabel');
+      await expect.element(password).toHaveAccessibleName('widgets.remoteWorkers.login.passwordLabel');
+      await expect.element(transferHost).toHaveAccessibleName('widgets.remoteWorkers.modelTransfer.hostLabel');
+    } finally {
+      await act(() => {
+        root.unmount();
+        accountLifecycle.invalidate();
+      });
       host.remove();
     }
   });

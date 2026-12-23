@@ -1,24 +1,13 @@
 import json
 import time
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from invokeai.app.invocations.remote_worker.diffusers_transfer import TemporaryDirectoryModelServer
-from invokeai.app.invocations.remote_worker.early_dispatch import AUTOMATIC_REMOTE_WORKER_NODE_TYPE
-from invokeai.app.invocations.remote_worker.model_transfer import (
-    ModelTransferError,
-    TemporaryModelServer,
-    _require_transfer_server_enabled,
-    model_layout_signature,
-    redact_transfer_error,
-    resolve_local_model_file,
+from invokeai.app.invocations.remote_worker.early_dispatch import (
+    AUTOMATIC_REMOTE_WORKER_NODE_TYPE,
+    strip_automatic_remote_worker_nodes,
 )
-from invokeai.app.invocations.remote_worker.model_transfer_state import (
-    another_generation_needs_model,
-    register_model_transfer,
-    unregister_model_transfer,
-)
-from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig, RemoteInvokeClient, RemoteInvokeError
+from invokeai.app.invocations.remote_worker.errors import RemoteInvokeError
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.invocation_api import (
     BaseInvocation,
@@ -30,11 +19,13 @@ from invokeai.invocation_api import (
     invocation_output,
 )
 
-# Strip the internal dispatch helper before the graph is sent to a worker.
-_HELPER_NODE_TYPES = {AUTOMATIC_REMOTE_WORKER_NODE_TYPE}
+if TYPE_CHECKING:
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeClient
 
 
-def _remote_client(remote_url: str, user_id: str = "") -> RemoteInvokeClient:
+def _remote_client(remote_url: str, user_id: str = "") -> "RemoteInvokeClient":
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteConfig, RemoteInvokeClient
+
     return RemoteInvokeClient(RemoteConfig.from_url(base_url=remote_url, user_id=user_id))
 
 
@@ -99,12 +90,14 @@ class RemoteModelTransferCancelled(CanceledException):
 
 
 def _remote_model_matches_local(
-    remote_client: RemoteInvokeClient,
+    remote_client: "RemoteInvokeClient",
     model: Any,
     candidate: dict[str, Any],
     expected_layout: tuple[str, str] | None = None,
 ) -> bool:
     """True only when a same-hash remote record also has a compatible on-disk layout."""
+    from invokeai.app.invocations.remote_worker.model_transfer import model_layout_signature
+
     payload = candidate.get("model") if isinstance(candidate.get("model"), dict) else candidate
     if str(payload.get("hash") or "").strip() != model.hash:
         return False
@@ -130,8 +123,10 @@ def _remote_model_matches_local(
     )
 
 
-def _find_compatible_remote_model(remote_client: RemoteInvokeClient, model: Any) -> dict[str, Any] | None:
+def _find_compatible_remote_model(remote_client: "RemoteInvokeClient", model: Any) -> dict[str, Any] | None:
     """Find a remote copy matching the model hash and, for directories, its on-disk layout."""
+    from invokeai.app.invocations.remote_worker.model_transfer import model_layout_signature
+
     if model.path.is_file():
         return remote_client.get_model_by_hash(model.hash)
 
@@ -149,13 +144,27 @@ def _transfer_missing_model_to_remote(
     *,
     context: InvocationContext,
     invocation: Any,
-    remote_client: RemoteInvokeClient,
+    remote_client: "RemoteInvokeClient",
     remote_index: int,
     identifier: dict[str, Any],
     transfer_host: str,
     timeout_seconds: int,
 ) -> None:
     """Transfer one missing model, observing native queue cancellation throughout preparation and installation."""
+    from invokeai.app.invocations.remote_worker.diffusers_transfer import TemporaryDirectoryModelServer
+    from invokeai.app.invocations.remote_worker.model_transfer import (
+        ModelTransferError,
+        TemporaryModelServer,
+        _require_transfer_server_enabled,
+        redact_transfer_error,
+        resolve_local_model_file,
+    )
+    from invokeai.app.invocations.remote_worker.model_transfer_state import (
+        another_generation_needs_model,
+        register_model_transfer,
+        unregister_model_transfer,
+    )
+
     try:
         _require_transfer_server_enabled()
         model = resolve_local_model_file(context._services, identifier)
@@ -430,28 +439,7 @@ def _strip_helper_nodes(graph: dict[str, Any]) -> None:
     if not isinstance(nodes, dict):
         raise RemoteInvokeError("Current workflow graph does not contain a nodes object")
 
-    removed = {
-        str(node_id)
-        for node_id, node in nodes.items()
-        if isinstance(node, dict) and str(node.get("type", "")) in _HELPER_NODE_TYPES
-    }
-    for node_id in removed:
-        nodes.pop(node_id, None)
-
-    edges = graph.get("edges")
-    if isinstance(edges, list) and removed:
-        kept_edges = []
-        for edge in edges:
-            if not isinstance(edge, dict):
-                kept_edges.append(edge)
-                continue
-            source = edge.get("source") if isinstance(edge.get("source"), dict) else {}
-            destination = edge.get("destination") if isinstance(edge.get("destination"), dict) else {}
-            if str(source.get("node_id")) in removed or str(destination.get("node_id")) in removed:
-                continue
-            kept_edges.append(edge)
-        graph["edges"] = kept_edges
-
+    strip_automatic_remote_worker_nodes(graph)
     if not nodes:
         raise RemoteInvokeError("Nothing remains after removing the internal Remote Worker dispatch helper.")
 
@@ -491,49 +479,44 @@ def _graph_media_references(graph: dict[str, Any]) -> list[str]:
     return sorted(found)
 
 
-def _remap_graph_image_names(value: Any, mapped: dict[str, str]) -> int:
-    """Rewrite image references (including nested ImageField/list inputs), not other strings."""
+def _remap_media_names(value: Any, images: dict[str, str], videos: dict[str, str]) -> int:
+    """Rewrite typed media references in nested fields, not unrelated strings."""
     changed = 0
     if isinstance(value, list):
         for entry in value:
-            changed += _remap_graph_image_names(entry, mapped)
+            changed += _remap_media_names(entry, images, videos)
     elif isinstance(value, dict):
-        original = value.get("image_name")
-        if isinstance(original, str) and original in mapped:
-            value["image_name"] = mapped[original]
-            changed += 1
+        for field, mapped in (("image_name", images), ("video_name", videos)):
+            original = value.get(field)
+            if isinstance(original, str) and original in mapped:
+                value[field] = mapped[original]
+                changed += 1
         for entry in value.values():
-            changed += _remap_graph_image_names(entry, mapped)
+            changed += _remap_media_names(entry, images, videos)
     return changed
 
 
-def _remap_graph_video_names(value: Any, mapped: dict[str, str]) -> int:
-    """Rewrite video references (including nested VideoField/list inputs), not other strings."""
-    changed = 0
-    if isinstance(value, list):
-        for entry in value:
-            changed += _remap_graph_video_names(entry, mapped)
-    elif isinstance(value, dict):
-        original = value.get("video_name")
-        if isinstance(original, str) and original in mapped:
-            value["video_name"] = mapped[original]
-            changed += 1
-        for entry in value.values():
-            changed += _remap_graph_video_names(entry, mapped)
-    return changed
+def restore_primary_input_metadata(metadata: str | None, images: dict[str, str], videos: dict[str, str]) -> str | None:
+    """Translate only this dispatch's uploaded input names back to primary names."""
+    if metadata is None or not (images or videos):
+        return metadata
+    # The client validates that metadata is a JSON object before returning it.
+    value = json.loads(metadata)
+    if not _remap_media_names(value, images, videos):
+        return metadata
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def _transfer_source_videos_to_remote(
     *,
     context: InvocationContext,
-    remote_client: RemoteInvokeClient,
+    remote_client: "RemoteInvokeClient",
     graph: dict[str, Any],
     video_names: list[str],
     remote_index: int,
-    uploaded_names: list[str],
+    uploaded_to_primary: dict[str, str],
 ) -> None:
     """Copy every distinct local video once per worker before enqueueing the graph."""
-    mapped: dict[str, str] = {}
     for local_name in video_names:
         try:
             # InvocationContext performs the authenticated queue owner's read-access check.
@@ -543,17 +526,18 @@ def _transfer_source_videos_to_remote(
                 f"Remote #{remote_index}: cannot read primary source video '{local_name}': {exc}"
             ) from exc
         try:
-            mapped[local_name] = remote_client.upload_input_video(local_path)
-            uploaded_names.append(mapped[local_name])
+            remote_name = remote_client.upload_input_video(local_path)
+            if remote_name in uploaded_to_primary and uploaded_to_primary[remote_name] != local_name:
+                raise RemoteInvokeError("Worker returned the same upload name for distinct primary inputs")
+            uploaded_to_primary[remote_name] = local_name
         except Exception as exc:
             raise RemoteInvokeError(
                 f"Remote #{remote_index}: could not transfer source video '{local_name}': {exc}"
             ) from exc
-        context.logger.debug(
-            f"Remote #{remote_index}: transferred input video '{local_name}' -> '{mapped[local_name]}'"
-        )
+        context.logger.debug(f"Remote #{remote_index}: transferred input video '{local_name}' -> '{remote_name}'")
 
-    changed = _remap_graph_video_names(graph.get("nodes", {}), mapped)
+    mapped = {primary: remote for remote, primary in uploaded_to_primary.items()}
+    changed = _remap_media_names(graph.get("nodes", {}), {}, mapped)
     context.logger.info(
         f"Remote #{remote_index}: remapped {changed} video field(s) from {len(mapped)} transferred source video(s)"
     )
@@ -562,14 +546,13 @@ def _transfer_source_videos_to_remote(
 def _transfer_source_images_to_remote(
     *,
     context: InvocationContext,
-    remote_client: RemoteInvokeClient,
+    remote_client: "RemoteInvokeClient",
     graph: dict[str, Any],
     image_names: list[str],
     remote_index: int,
-    uploaded_names: list[str],
+    uploaded_to_primary: dict[str, str],
 ) -> None:
     """Copy every distinct local image once per worker before enqueueing the graph."""
-    mapped: dict[str, str] = {}
     for local_name in image_names:
         try:
             # InvocationContext checks access for the authenticated queue owner.
@@ -579,17 +562,18 @@ def _transfer_source_images_to_remote(
                 f"Remote #{remote_index}: cannot read primary source image '{local_name}': {exc}"
             ) from exc
         try:
-            mapped[local_name] = remote_client.upload_input_image(local_image)
-            uploaded_names.append(mapped[local_name])
+            remote_name = remote_client.upload_input_image(local_image)
+            if remote_name in uploaded_to_primary and uploaded_to_primary[remote_name] != local_name:
+                raise RemoteInvokeError("Worker returned the same upload name for distinct primary inputs")
+            uploaded_to_primary[remote_name] = local_name
         except Exception as exc:
             raise RemoteInvokeError(
                 f"Remote #{remote_index}: could not transfer source image '{local_name}': {exc}"
             ) from exc
-        context.logger.debug(
-            f"Remote #{remote_index}: transferred input image '{local_name}' -> '{mapped[local_name]}'"
-        )
+        context.logger.debug(f"Remote #{remote_index}: transferred input image '{local_name}' -> '{remote_name}'")
     # Never change the local source graph; `graph` is a per-worker deepcopy.
-    changed = _remap_graph_image_names(graph.get("nodes", {}), mapped)
+    mapped = {primary: remote for remote, primary in uploaded_to_primary.items()}
+    changed = _remap_media_names(graph.get("nodes", {}), mapped, {})
     context.logger.info(
         f"Remote #{remote_index}: remapped {changed} image field(s) from {len(mapped)} transferred source image(s)"
     )
@@ -694,12 +678,14 @@ class AAARemoteWorkerDispatchInvocation(BaseInvocation):
     )
 
     def invoke(self, context: InvocationContext) -> RemoteWorkerDispatchOutput:
-        from invokeai.app.invocations.remote_worker.worker_pool import ensure_remote_worker_pool
-
         if self.dispatch_mode == "Remote Only":
             raise RemoteInvokeError("Remote Only items must be dispatched by the remote worker pool.")
+        if not context._services.configuration.remote_workers_enabled:
+            return RemoteWorkerDispatchOutput(started=False)
+
+        from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
 
         item_id = int(context._data.queue_item.item_id)
-        started = ensure_remote_worker_pool(context._services, item_id)
+        started = schedule_remote_worker_pools([item_id], context._services)
 
         return RemoteWorkerDispatchOutput(started=started)

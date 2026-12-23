@@ -17,6 +17,7 @@ import type { WidgetId } from '@workbench/widgetContracts';
 
 import { galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { setServerRemoteWorkersEnabled } from '@features/identity/data/api';
 import { DEFAULT_REMOTE_WORKERS_SETTINGS, loadRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { createDefaultVideoWidgetValues } from '@features/video';
@@ -567,6 +568,7 @@ describe('submitResolvedInvocation', () => {
 
   afterEach(() => {
     accountLifecycle.invalidate();
+    setServerRemoteWorkersEnabled(undefined);
   });
 
   const submitDuringSettingsLoad = (sourceId: 'generate' | 'canvas') => {
@@ -596,6 +598,32 @@ describe('submitResolvedInvocation', () => {
       });
     return { invoke, notify, prepareCanvasInvocation, submitResolved };
   };
+
+  it.each(['generate', 'canvas'] as const)(
+    'prepares native %s without a Remote Workers settings request when server-disabled',
+    async (sourceId) => {
+      setServerRemoteWorkersEnabled(false);
+      remoteSettingsRead.mockClear();
+      remoteSettingsRead.mockRejectedValue(new Error('Remote Workers endpoint unavailable'));
+      accountLifecycle.activate('single-user');
+      seedArchitectureCapabilities();
+      listGalleryBoardsInCache();
+      const { invoke, notify, prepareCanvasInvocation, submitResolved } = submitDuringSettingsLoad(sourceId);
+
+      await invoke();
+
+      expect(remoteSettingsRead).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      if (sourceId === 'generate') {
+        expect(submitResolved).toHaveBeenCalledTimes(1);
+        expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({ runtime: { remoteWorkers: { enabled: false } } });
+        expect(prepareCanvasInvocation).not.toHaveBeenCalled();
+      } else {
+        expect(prepareCanvasInvocation).toHaveBeenCalledTimes(1);
+        expect(submitResolved).not.toHaveBeenCalled();
+      }
+    }
+  );
 
   it.each(['generate', 'canvas'] as const)(
     'waits for saved Remote Only settings before preparing %s',
@@ -637,6 +665,7 @@ describe('submitResolvedInvocation', () => {
   );
 
   it('blocks submission after a failed settings read and permits a later invoke to retry', async () => {
+    setServerRemoteWorkersEnabled(true);
     remoteSettingsRead.mockRejectedValueOnce(new Error('settings unavailable'));
     accountLifecycle.activate('single-user');
     seedArchitectureCapabilities();

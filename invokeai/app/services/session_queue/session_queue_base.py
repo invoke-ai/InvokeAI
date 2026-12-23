@@ -127,8 +127,13 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
+    def get_admission_backlog_count(self, queue_id: str) -> int:
+        """Count work occupying queue admission capacity, excluding active execution and history."""
+        pass
+
+    @abstractmethod
     def is_full(self, queue_id: str) -> IsFullResult:
-        """Checks if the queue is empty"""
+        """Check the native queue record limit, or admission capacity when remote execution is enabled."""
         pass
 
     @abstractmethod
@@ -331,8 +336,9 @@ class SessionQueueBase(ABC):
         error_message: Optional[str] = None,
         error_traceback: Optional[str] = None,
         require_unstarted: bool = False,
+        expected_status_sequence: int | None = None,
     ) -> Optional[SessionQueueItem]:
-        """Atomically transition from an allowed source status; None if another lane won."""
+        """Atomically transition from an allowed status and optional status sequence."""
         pass
 
     @abstractmethod

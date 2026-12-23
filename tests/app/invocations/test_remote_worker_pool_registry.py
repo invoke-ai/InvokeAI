@@ -16,7 +16,9 @@ def registry(monkeypatch):
     monkeypatch.setattr(pool, "_POOLS", {})
     monkeypatch.setattr(pool, "_SLOT_LOCKS", WeakValueDictionary())
     queue = SimpleNamespace(_remote_worker_stopping=False)
-    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    services = SimpleNamespace(
+        session_queue=queue, logger=Mock(), configuration=SimpleNamespace(multiuser=False, remote_workers_enabled=True)
+    )
     instance = pool._RemoteWorkerPool(services, "default", "alice")
     key = (id(queue), "default", "alice")
     pool._POOLS[key] = instance
@@ -63,7 +65,7 @@ def test_reclaim_cannot_remove_replacement_pool(registry):
 def test_startup_reservation_survives_concurrent_reclaim(registry, monkeypatch):
     services, instance, key = registry
     worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
-    item = SimpleNamespace(queue_id="default", user_id="alice")
+    item = SimpleNamespace(item_id=1, queue_id="default", user_id="alice", status="pending")
     services.session_queue.get_queue_item = Mock(return_value=item)
     monkeypatch.setattr(
         pool, "_settings_for_queue_item", lambda _: SimpleNamespace(mode="Distributed", workers=(worker,))
@@ -96,7 +98,9 @@ def test_startup_reservation_survives_concurrent_reclaim(registry, monkeypatch):
 def test_failed_startup_releases_pool_reservation(registry, monkeypatch):
     services, instance, key = registry
     worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
-    services.session_queue.get_queue_item = Mock(return_value=SimpleNamespace(queue_id="default", user_id="alice"))
+    services.session_queue.get_queue_item = Mock(
+        return_value=SimpleNamespace(item_id=1, queue_id="default", user_id="alice", status="pending")
+    )
     monkeypatch.setattr(
         pool, "_settings_for_queue_item", lambda _: SimpleNamespace(mode="Distributed", workers=(worker,))
     )
@@ -231,3 +235,174 @@ def test_deferred_worker_retains_permanent_failure_history(registry, monkeypatch
     assert observed == expected
     assert key not in pool._POOLS
     assert key[0] not in pool._SCHEDULERS
+
+
+@pytest.mark.parametrize("already_scheduled", [False, True])
+def test_distributed_helper_returns_while_capacity_probe_is_blocked(registry, monkeypatch, already_scheduled):
+    from invokeai.app.invocations.remote_worker.remote_nodes import AAARemoteWorkerDispatchInvocation
+
+    services, instance, key = registry
+    worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
+    item = SimpleNamespace(item_id=1, queue_id="default", user_id="alice", status="in_progress")
+    services.session_queue.get_queue_item = Mock(return_value=item)
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(pool, "_LANE_THREAD_BUDGET", pool._LaneThreadBudget())
+    monkeypatch.setattr(pool, "_configured_global_capacity", lambda: 1)
+    monkeypatch.setattr(
+        pool, "_settings_for_queue_item", lambda _: SimpleNamespace(mode="Distributed", workers=(worker,))
+    )
+    entered, release, local_advanced = threading.Event(), threading.Event(), threading.Event()
+    lane = Mock()
+    monkeypatch.setattr(instance, "_run_lane", lane)
+    probe_threads = []
+
+    def probe(*_args):
+        probe_threads.append(threading.current_thread())
+        entered.set()
+        if not release.wait(10):
+            raise RuntimeError("test did not release capacity probe")
+        return 1
+
+    monkeypatch.setattr(pool, "_configured_remote_capacity", probe)
+    invocation = AAARemoteWorkerDispatchInvocation(id="dispatch", dispatch_mode="Distributed", remote_url=worker.url)
+    context = SimpleNamespace(_services=services, _data=SimpleNamespace(queue_item=item))
+    results = []
+
+    def local_render():
+        results.append(invocation.invoke(context).started)
+        local_advanced.set()
+
+    local = threading.Thread(target=local_render, daemon=True)
+    scheduler = None
+    stopper = threading.Thread(target=pool.stop_remote_worker_pools, args=(services,), daemon=True)
+    try:
+        if already_scheduled:
+            assert pool.schedule_remote_worker_pools([1], services)
+            assert entered.wait(5)
+        local.start()
+        assert entered.wait(5)
+        assert local_advanced.wait(5), "Local generation must not wait for the remote capacity probe"
+        assert results == [True]
+        with pool._POOL_LOCK:
+            scheduler = pool._SCHEDULERS[key[0]].thread
+        assert probe_threads == [scheduler]
+        assert instance._guard.acquire(blocking=False), "Capacity probe must not hold the lane registry lock"
+        instance._guard.release()
+        # Shutdown before the probe finishes: the stale response must not start a lane.
+        stopper.start()
+        assert instance._stop_event.wait(5)
+    finally:
+        release.set()
+        if local.ident is not None:
+            local.join(5)
+        if stopper.ident is None:
+            pool.stop_remote_worker_pools(services)
+        else:
+            stopper.join(5)
+    assert not local.is_alive() and not stopper.is_alive()
+    assert scheduler is not None and not scheduler.is_alive()
+    assert not instance._starting_workers
+    lane.assert_not_called()
+    assert not pool._POOLS and not pool._SCHEDULERS
+
+
+def test_concurrent_startup_defers_duplicate_probe_without_holding_registry_lock(registry, monkeypatch):
+    _, instance, _ = registry
+    worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
+    monkeypatch.setattr(pool, "_LANE_THREAD_BUDGET", pool._LaneThreadBudget())
+    monkeypatch.setattr(pool, "_configured_global_capacity", lambda: 1)
+    entered, release, deferred = threading.Event(), threading.Event(), threading.Event()
+
+    def blocked_probe(*_args):
+        entered.set()
+        if not release.wait(10):
+            raise RuntimeError("test did not release capacity probe")
+        return 1
+
+    probe = Mock(side_effect=blocked_probe)
+    monkeypatch.setattr(pool, "_configured_remote_capacity", probe)
+    monkeypatch.setattr(instance, "_defer_pending_worker", lambda _: deferred.set())
+    first = threading.Thread(target=instance.ensure_workers, args=((worker,),), daemon=True)
+    second = threading.Thread(target=instance.ensure_workers, args=((worker,),), daemon=True)
+    first.start()
+    try:
+        assert entered.wait(5)
+        second.start()
+        assert deferred.wait(5), "A duplicate wakeup must defer instead of blocking on the probe"
+        assert probe.call_count == 1
+        instance._stop_event.set()
+    finally:
+        release.set()
+        first.join(5)
+        if second.ident is not None:
+            second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+    assert not instance._starting_workers and not instance._lanes
+    assert not instance._capacity_cache
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "canceled"])
+def test_delayed_helper_wakeup_does_not_probe_settled_item(registry, monkeypatch, status):
+    services, _, _ = registry
+    services.session_queue.get_queue_item = Mock(return_value=SimpleNamespace(status=status))
+    read_settings = Mock()
+    monkeypatch.setattr(pool, "_settings_for_queue_item", read_settings)
+    assert not pool.ensure_remote_worker_pool(services, 1)
+    read_settings.assert_not_called()
+
+
+def test_worker_lane_start_failure_retries_eligible_work(registry, monkeypatch):
+    services, _, key = registry
+    worker = pool.WorkerSpec("http://worker.test", "Worker", 1)
+    item = SimpleNamespace(item_id=1, queue_id="default", user_id="alice", status="pending")
+    services.session_queue.get_queue_item = Mock(return_value=item)
+    services.session_queue.get_root_queue_item_ids = Mock(return_value=[1])
+    monkeypatch.setattr(pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(pool, "_LANE_THREAD_BUDGET", pool._LaneThreadBudget())
+    monkeypatch.setattr(pool, "_configured_global_capacity", lambda: 1)
+    monkeypatch.setattr(pool, "_configured_remote_capacity", lambda *_: 1)
+    monkeypatch.setattr(pool, "_DEFERRED_LANE_RETRY_SECONDS", 0)
+    settings = pool.PoolSettings(
+        mode="Distributed",
+        workers=(worker,),
+        result_destination="gallery",
+        local_gallery_board_id="",
+        keep_remote_copies=False,
+        auto_transfer_missing_models=False,
+        model_transfer_host="",
+        model_transfer_timeout_seconds=7200,
+        poll_interval_seconds=0.25,
+        timeout_seconds=60,
+    )
+    monkeypatch.setattr(pool, "_settings_for_queue_item", lambda _: settings)
+    original_start = threading.Thread.start
+    lane_starts = 0
+    ran = threading.Event()
+    schedulers = []
+
+    def start(thread):
+        nonlocal lane_starts
+        if thread.name == "invokeai-remote-pool-start":
+            schedulers.append(thread)
+        else:
+            lane_starts += 1
+            if lane_starts == 1:
+                raise RuntimeError("temporary lane start failure")
+        original_start(thread)
+
+    def run_lane(_self, _worker):
+        item.status = "completed"
+        ran.set()
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    monkeypatch.setattr(pool._RemoteWorkerPool, "_run_lane", run_lane)
+    try:
+        assert pool.schedule_remote_worker_pools([1], services)
+        assert ran.wait(5)
+        assert lane_starts == 2
+        assert len(schedulers) == 1
+        schedulers[0].join(5)
+        assert not schedulers[0].is_alive()
+        assert key[0] not in pool._SCHEDULERS
+    finally:
+        pool.stop_remote_worker_pools(services)

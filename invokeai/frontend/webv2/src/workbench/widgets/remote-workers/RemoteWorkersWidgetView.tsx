@@ -9,6 +9,7 @@ import {
   remoteWorkersAvailabilityStore,
   remoteWorkersHealthStore,
   remoteWorkersStore,
+  saveRemoteWorkerAddresses,
   setRemoteWorkerEnabled,
   setRemoteWorkerName,
   setRemoteWorkersSettings,
@@ -28,10 +29,6 @@ const handleEnabledChange = (details: { checked: boolean }): void => {
 
 const handleDispatchModeChange = (event: ChangeEvent<HTMLSelectElement>): void => {
   setRemoteWorkersSettings({ dispatchMode: event.target.value as RemoteDispatchMode });
-};
-
-const handleWorkerUrlsChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
-  setRemoteWorkersSettings({ workerUrls: event.target.value });
 };
 
 const handleAutoTransferChange = (details: { checked: boolean }): void => {
@@ -56,10 +53,8 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
   const { t } = useTranslation();
   const [owner] = useState(captureAccountScope);
   const [expanded, setExpanded] = useState(false);
-  const workerEnabled = remoteWorkersStore.useSelector(
-    (settings) => !settings.disabledWorkerUrls.includes(url.toLowerCase())
-  );
-  const savedName = remoteWorkersStore.useSelector((settings) => settings.workerNames[url.toLowerCase()]?.trim() ?? '');
+  const workerEnabled = remoteWorkersStore.useSelector((settings) => !settings.disabledWorkerUrls.includes(url));
+  const savedName = remoteWorkersStore.useSelector((settings) => settings.workerNames[url]?.trim() ?? '');
   const defaultName = t('widgets.remoteWorkers.worker.defaultName', { slot });
   const name = savedName || defaultName;
   const availability = remoteWorkersHealthStore.useSnapshot().byUrl[url]?.status ?? 'checking';
@@ -308,6 +303,7 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
             {t('widgets.remoteWorkers.login.description')}
           </Text>
           <Input
+            aria-label={t('widgets.remoteWorkers.login.emailLabel', { slot })}
             autoComplete="off"
             disabled={checkingLogin || busy}
             onChange={handleEmailChange}
@@ -317,6 +313,7 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
             value={email}
           />
           <Input
+            aria-label={t('widgets.remoteWorkers.login.passwordLabel', { slot })}
             autoComplete="new-password"
             disabled={checkingLogin || busy}
             onChange={handlePasswordChange}
@@ -348,6 +345,94 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
   );
 };
 
+const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
+  const { t } = useTranslation();
+  const available = remoteWorkersAvailabilityStore.useSelector((state) => state.status === 'enabled');
+  const [owner] = useState(captureAccountScope);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleEdit = useCallback(async (): Promise<void> => {
+    if (!isAccountScopeCurrent(owner)) {
+      return;
+    }
+    if (draft === null) {
+      setDraft(workerUrls);
+      setError('');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await saveRemoteWorkerAddresses(draft);
+      if (isAccountScopeCurrent(owner)) {
+        setDraft(null);
+      }
+    } catch (cause) {
+      if (isAccountScopeCurrent(owner)) {
+        setError(getApiErrorMessage(cause, t('widgets.remoteWorkers.workers.saveError')));
+      }
+    } finally {
+      if (isAccountScopeCurrent(owner)) {
+        setSaving(false);
+      }
+    }
+  }, [draft, owner, t, workerUrls]);
+
+  const handleCancel = useCallback(() => {
+    setDraft(null);
+    setError('');
+  }, []);
+
+  const handleDraftChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
+    setDraft(event.target.value);
+    setError('');
+  }, []);
+
+  return (
+    <Stack gap="1">
+      <HStack flexWrap="wrap">
+        <Button disabled={!available || saving} loading={saving} onClick={handleEdit} size="xs" variant="outline">
+          <PencilIcon size={13} />
+          {draft === null
+            ? t('widgets.remoteWorkers.workers.editAddresses')
+            : t('widgets.remoteWorkers.workers.doneEditingAddresses')}
+        </Button>
+        {draft !== null ? (
+          <Button disabled={saving} onClick={handleCancel} size="xs" variant="ghost">
+            {t('widgets.remoteWorkers.workers.cancelEditingAddresses')}
+          </Button>
+        ) : null}
+      </HStack>
+      {draft !== null ? (
+        <>
+          <Text color="fg.muted" fontSize="xs">
+            {t('widgets.remoteWorkers.workers.editorDescription')}
+          </Text>
+          <Textarea
+            aria-invalid={Boolean(error)}
+            aria-label={t('widgets.remoteWorkers.workers.urlsLabel')}
+            disabled={saving}
+            fontFamily="mono"
+            fontSize="sm"
+            onChange={handleDraftChange}
+            placeholder={'http://192.168.1.100:9090\nhttp://192.168.1.101:9090'}
+            resize="vertical"
+            rows={3}
+            value={draft}
+          />
+          {error ? (
+            <Text color="fg.error" fontSize="xs" role="alert">
+              {error}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+    </Stack>
+  );
+};
+
 /** Availability polling is display-only; backend workers decide job eligibility. */
 export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
   const { t } = useTranslation();
@@ -358,13 +443,11 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
   const urls = useMemo(() => getRemoteWorkerUrls(settings.workerUrls), [settings.workerUrls]);
   const accountEpoch = captureAccountScope().epoch;
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showWorkerEditor, setShowWorkerEditor] = useState(false);
 
   useMountEffect(watchRemoteWorkerHealth);
   const handleAdvancedChange = useCallback((details: { checked: boolean }) => {
     setShowAdvanced(details.checked);
   }, []);
-  const toggleWorkerEditor = useCallback(() => setShowWorkerEditor((open) => !open), []);
 
   return (
     <Stack gap="5" p="3">
@@ -393,7 +476,11 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
             {t('widgets.remoteWorkers.dispatch.title')}
           </Text>
           <NativeSelect.Root size="lg" disabled={!settings.enabled}>
-            <NativeSelect.Field value={settings.dispatchMode} onChange={handleDispatchModeChange}>
+            <NativeSelect.Field
+              aria-label={t('widgets.remoteWorkers.dispatch.title')}
+              onChange={handleDispatchModeChange}
+              value={settings.dispatchMode}
+            >
               <option value="distributed">{t('widgets.remoteWorkers.dispatch.distributed')}</option>
               <option value="remote_only">{t('widgets.remoteWorkers.dispatch.remoteOnly')}</option>
             </NativeSelect.Field>
@@ -428,29 +515,7 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
               ))}
             </Stack>
           )}
-          <Button alignSelf="start" onClick={toggleWorkerEditor} size="xs" variant="outline">
-            <PencilIcon size={13} />
-            {showWorkerEditor
-              ? t('widgets.remoteWorkers.workers.doneEditingAddresses')
-              : t('widgets.remoteWorkers.workers.editAddresses')}
-          </Button>
-          {showWorkerEditor ? (
-            <Stack gap="1">
-              <Text color="fg.muted" fontSize="xs">
-                {t('widgets.remoteWorkers.workers.editorDescription')}
-              </Text>
-              <Textarea
-                aria-label={t('widgets.remoteWorkers.workers.urlsLabel')}
-                fontFamily="mono"
-                fontSize="sm"
-                onChange={handleWorkerUrlsChange}
-                placeholder={'http://192.168.1.100:9090\nhttp://192.168.1.101:9090'}
-                resize="vertical"
-                rows={3}
-                value={settings.workerUrls}
-              />
-            </Stack>
-          ) : null}
+          <WorkerAddressEditor key={accountEpoch} workerUrls={settings.workerUrls} />
           <Text color="fg.muted" fontSize="xs">
             {t('widgets.remoteWorkers.workers.statusHelp')}
           </Text>
@@ -500,6 +565,7 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
                       {t('widgets.remoteWorkers.modelTransfer.hostLabel')}
                     </Text>
                     <Input
+                      aria-label={t('widgets.remoteWorkers.modelTransfer.hostLabel')}
                       fontFamily="mono"
                       onChange={handleTransferHostChange}
                       placeholder={t('widgets.remoteWorkers.modelTransfer.hostPlaceholder')}

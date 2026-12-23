@@ -129,8 +129,14 @@ class ImageRecordStorageBase(ABC):
         image_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        *,
+        board_id_to_authorize: Optional[str] = None,
     ) -> datetime:
-        """Saves an image record, created now unless `created_at`, a UTC moment, says when."""
+        """Saves an image record, created now unless `created_at`, a UTC moment, says when.
+
+        If `board_id_to_authorize` is supplied, authorize the owner and attach to that board in the
+        same transaction. Only a missing board falls back to no board.
+        """
         pass
 
     @abstractmethod

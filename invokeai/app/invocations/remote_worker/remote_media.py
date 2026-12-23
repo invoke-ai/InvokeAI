@@ -82,9 +82,10 @@ def save_local_image(
 
     return services.images.create(
         image=image,
-        is_intermediate=False,
+        is_intermediate=result_destination == "canvas",
         image_category=ImageCategory.OTHER if result_destination == "canvas" else ImageCategory.GENERAL,
         board_id=target_board_id,
+        authorize_board=bool(getattr(services.configuration, "multiuser", False)),
         metadata=metadata,
         image_origin=ResourceOrigin.INTERNAL,
         workflow=workflow_json,
@@ -146,6 +147,8 @@ def save_local_video(
             video_origin=ResourceOrigin.INTERNAL,
             video_category=ImageCategory.OTHER if result_destination == "canvas" else ImageCategory.GENERAL,
             board_id=target_board_id,
+            authorize_board=bool(getattr(services.configuration, "multiuser", False)),
+            strict_provenance=True,
             is_intermediate=False,
             metadata=metadata,
             workflow=workflow_json,

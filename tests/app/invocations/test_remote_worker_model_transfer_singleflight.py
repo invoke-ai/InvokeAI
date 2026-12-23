@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from invokeai.app.invocations.remote_worker import model_transfer as sender
 from invokeai.app.invocations.remote_worker import model_transfer_state as transfer_state
 from invokeai.app.invocations.remote_worker import remote_nodes as nodes
 
@@ -38,7 +39,7 @@ def test_simultaneous_invokes_install_missing_model_once(
     path = tmp_path / "model.gguf"
     path.write_bytes(b"model")
     model = SimpleNamespace(path=path, name="model.gguf", hash="sha256:model")
-    monkeypatch.setattr(nodes, "resolve_local_model_file", lambda services, identifier: model)
+    monkeypatch.setattr(sender, "resolve_local_model_file", lambda services, identifier: model)
     monkeypatch.setattr(nodes, "_emit_model_transfer_progress", lambda **kwargs: None)
 
     class ModelServer:
@@ -56,7 +57,7 @@ def test_simultaneous_invokes_install_missing_model_once(
         def manifest(self, **kwargs: Any) -> dict[str, Any]:
             return {"kind": "file", "name": model.name}
 
-    monkeypatch.setattr(nodes, "TemporaryModelServer", ModelServer)
+    monkeypatch.setattr(sender, "TemporaryModelServer", ModelServer)
 
     class Worker:
         config = SimpleNamespace(base_url="http://worker-a")

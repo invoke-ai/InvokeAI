@@ -23,6 +23,41 @@ if TYPE_CHECKING:
     from invokeai.app.services.invoker import Invoker
 
 
+def _get_board_access(queries: Queries, board_id: str, user_id: str, is_admin: bool) -> BoardAccess:
+    facts = queries.boards.access_facts(board_id, user_id)
+    if facts is None:
+        raise BoardRecordNotFoundException
+    owner_id, general_access, member_role, is_inbox = facts
+    role = role_of(
+        owner_id=owner_id,
+        user_id=user_id,
+        member_role=BoardRole(member_role) if member_role is not None else None,
+        general_access=GeneralAccess(general_access),
+    )
+    return BoardAccess(role=role, is_admin=is_admin, is_inbox=is_inbox)
+
+
+def resolve_media_save_board(queries: Queries, board_id: str, user_id: Optional[str]) -> Optional[str]:
+    """Authorize a new media attachment inside its record-write transaction.
+
+    The caller must use the same transaction for the association insert. Only an absent board is a
+    benign fallback; a revoked account, insufficient access or a database error must abort the save.
+    """
+    if not user_id:
+        raise PermissionError("Media owner is not authorized to save to a board")
+    # Account changes and board changes serialize with the decision, including admin demotion.
+    queries.users.lock(user_id)
+    user = queries.users.get(user_id)
+    if user is None or not user.is_active:
+        raise PermissionError("Media owner is not authorized to save to a board")
+    if queries.boards.lock(board_id) is None:
+        return None
+    access = _get_board_access(queries, board_id, user_id, user.is_admin)
+    if not access.allows(BoardAction.AddMedia):
+        raise PermissionError("Media owner is not authorized to save to this board")
+    return board_id
+
+
 class BoardAccessService:
     """Decides what a caller may do to a board and to the images and videos on it.
 
@@ -47,17 +82,7 @@ class BoardAccessService:
 
     def get(self, board_id: str, user_id: str, is_admin: bool) -> BoardAccess:
         """The caller's access to the board. Raises `BoardRecordNotFoundException` when there is no such board."""
-        facts = self._queries.boards.access_facts(board_id, user_id)
-        if facts is None:
-            raise BoardRecordNotFoundException
-        owner_id, general_access, member_role, is_inbox = facts
-        role = role_of(
-            owner_id=owner_id,
-            user_id=user_id,
-            member_role=BoardRole(member_role) if member_role is not None else None,
-            general_access=GeneralAccess(general_access),
-        )
-        return BoardAccess(role=role, is_admin=is_admin, is_inbox=is_inbox)
+        return _get_board_access(self._queries, board_id, user_id, is_admin)
 
     def require(self, board_id: str, user_id: str, is_admin: bool, action: BoardAction) -> BoardAccess:
         """The caller's access, when it allows the action. Raises `BoardAccessDeniedError` otherwise, and

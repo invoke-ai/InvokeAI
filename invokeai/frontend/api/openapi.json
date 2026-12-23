@@ -121739,6 +121739,11 @@
             "title": "Multiuser Enabled",
             "description": "Whether multiuser mode is enabled"
           },
+          "remote_workers_enabled": {
+            "type": "boolean",
+            "title": "Remote Workers Enabled",
+            "description": "Whether Remote Workers is enabled on this server"
+          },
           "strict_password_checking": {
             "type": "boolean",
             "title": "Strict Password Checking",
@@ -121764,7 +121769,7 @@
           }
         },
         "type": "object",
-        "required": ["setup_required", "multiuser_enabled", "strict_password_checking"],
+        "required": ["setup_required", "multiuser_enabled", "remote_workers_enabled", "strict_password_checking"],
         "title": "SetupStatusResponse",
         "description": "Response for setup status check."
       },

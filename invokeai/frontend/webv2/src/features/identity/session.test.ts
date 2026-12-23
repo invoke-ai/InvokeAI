@@ -2,6 +2,7 @@ import { createAccountLifecycle, type AccountLifecycle } from '@platform/state/a
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LoginResult } from './data/api';
+import type * as identityApi from './data/api';
 import type * as sessionModule from './session';
 
 const testState = vi.hoisted(() => {
@@ -86,7 +87,10 @@ vi.mock('./core/tokenStorage', () => ({
   browserIdentityTokenAdapter: testState.tokenAdapter,
 }));
 
-vi.mock('./data/api', () => api);
+vi.mock('./data/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof identityApi>()),
+  ...api,
+}));
 
 const user = {
   created_at: '2026-07-25T12:00:00Z',
@@ -203,6 +207,32 @@ beforeEach(async () => {
 });
 
 describe('identity account transitions', () => {
+  it.each([false, true, undefined])(
+    'publishes server capability before activating an account (%s)',
+    async (enabled) => {
+      api.getAuthStatus.mockResolvedValue({
+        admin_email: null,
+        has_single_user_work: false,
+        multiuser_enabled: false,
+        remote_workers_enabled: enabled,
+        setup_required: false,
+        strict_password_checking: false,
+      });
+      const { getServerRemoteWorkersEnabled } = await import('./data/api');
+      const { lifecycle, port } = createObservedLifecycle();
+      const capabilitiesAtActivation: Array<boolean | undefined> = [];
+      lifecycle.register({
+        clear: () => capabilitiesAtActivation.push(getServerRemoteWorkersEnabled()),
+        name: 'bootstrap-capability-test',
+      });
+      session.configureIdentityAccountLifecycle(port);
+
+      expect((await session.ensureAuthSession()).phase).toBe('ready');
+      expect(capabilitiesAtActivation).toEqual([enabled]);
+      expect(lifecycle.capture().accountId).toBe('single-user');
+    }
+  );
+
   it('invalidates old account state before installing a token and publishing a login', async () => {
     await resolveSignedOutMultiuserSession();
     const unsubscribe = session.subscribeAuthSession(() => {

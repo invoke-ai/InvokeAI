@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from invokeai.app.api.routers import remote_workers as api
+from invokeai.app.invocations.remote_worker import credential_vault
 from invokeai.app.services.config.config_default import DefaultInvokeAIAppConfig
 from invokeai.app.util.remote_worker_security import WorkerDestinationPolicy
 
@@ -108,7 +109,9 @@ def test_credential_invalidation_cannot_cache_old_inflight_result():
 
 @pytest.fixture
 def status_api(monkeypatch):
-    config = DefaultInvokeAIAppConfig(remote_workers_enabled=True, remote_worker_allowed_urls=[key()[1]])
+    config = DefaultInvokeAIAppConfig(
+        multiuser=False, remote_workers_enabled=True, remote_worker_allowed_urls=[key()[1]]
+    )
     budget = api._StatusProbeBudget()
     monkeypatch.setattr(api, "get_config", lambda: config)
     monkeypatch.setattr(api, "_status_probes", budget)
@@ -122,7 +125,7 @@ def test_status_reauthorizes_before_cache_hit(status_api):
     owner = SimpleNamespace(user_id="alice")
     assert api.get_remote_worker_status(owner, key()[1]).status == "online"
     assert api.get_remote_worker_status(owner, key()[1]).status == "online"
-    check.assert_called_once_with("alice", key()[1])
+    check.assert_called_once_with(owner, key()[1])
     config.remote_worker_allowed_urls = []
     with pytest.raises(HTTPException) as error:
         api.get_remote_worker_status(owner, key()[1])
@@ -136,9 +139,9 @@ def test_credential_mutations_invalidate_only_owner(status_api, monkeypatch, ope
     owner = SimpleNamespace(user_id="alice")
     budget.probe(key(), online)
     budget.probe(key(user="bob"), online)
-    monkeypatch.setattr(api, "save_credentials", Mock())
-    monkeypatch.setattr(api, "delete_credentials", Mock())
-    monkeypatch.setattr(api, "get_saved_credentials", Mock(return_value=None))
+    monkeypatch.setattr(credential_vault, "save_credentials", Mock())
+    monkeypatch.setattr(credential_vault, "delete_credentials", Mock())
+    monkeypatch.setattr(credential_vault, "get_saved_credentials", Mock(return_value=None))
     if operation == "save":
         api.put_remote_worker_credentials(
             owner,

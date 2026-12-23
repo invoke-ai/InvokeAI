@@ -92,7 +92,7 @@ export const QueueItemRow = memo(
     const progress = useItemProgress(item.id);
     const liveImage = progress?.image ?? null;
     const resultImageName = getResultImageName(item);
-    const statusMeta = getStatusMeta(item.status);
+    const statusMeta = getStatusMeta(item.status, item);
     const statusLabel = t(statusMeta.shortLabelKey ?? statusMeta.labelKey);
     // Prefer the live device before the queue item's DTO is refreshed.
     const rawDevice = progress?.device ?? item.device;
@@ -129,7 +129,7 @@ export const QueueItemRow = memo(
           }
           description={
             <HStack gap="1.5" minW="0">
-              <QueueStatusDot status={item.status} />
+              <QueueStatusDot meta={statusMeta} status={item.status} />
               <Text
                 fontVariantNumeric="tabular-nums"
                 title={

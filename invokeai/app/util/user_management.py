@@ -472,7 +472,7 @@ def _delete_user_interactive() -> bool:
         config = _cli_config()
         logger = InvokeAILogger.get_logger(config=config)
         db = open_migrated_database(config, logger)
-        user_service = UserService(db)
+        user_service = UserService(db, remote_worker_root=config.root_path)
 
         user = _find_user(user_service, identifier)
         if not user:
@@ -515,7 +515,7 @@ def _delete_user_cli(identifier: str, force: bool = False) -> bool:
         config = _cli_config()
         logger = InvokeAILogger.get_logger(config=config)
         db = open_migrated_database(config, logger)
-        user_service = UserService(db)
+        user_service = UserService(db, remote_worker_root=config.root_path)
 
         user = _find_user(user_service, identifier)
         if not user:

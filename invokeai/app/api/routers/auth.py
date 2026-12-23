@@ -166,6 +166,7 @@ class SetupStatusResponse(BaseModel):
 
     setup_required: bool = Field(description="Whether initial setup is required")
     multiuser_enabled: bool = Field(description="Whether multiuser mode is enabled")
+    remote_workers_enabled: bool = Field(description="Whether Remote Workers is enabled on this server")
     strict_password_checking: bool = Field(description="Whether strict password requirements are enforced")
     admin_email: str | None = Field(default=None, description="Email of the first active admin user, if it has one")
     has_single_user_work: bool = Field(
@@ -188,6 +189,7 @@ def get_setup_status() -> SetupStatusResponse:
         return SetupStatusResponse(
             setup_required=False,
             multiuser_enabled=False,
+            remote_workers_enabled=config.remote_workers_enabled,
             strict_password_checking=config.strict_password_checking,
             admin_email=None,
         )
@@ -205,6 +207,7 @@ def get_setup_status() -> SetupStatusResponse:
     return SetupStatusResponse(
         setup_required=setup_required,
         multiuser_enabled=True,
+        remote_workers_enabled=config.remote_workers_enabled,
         strict_password_checking=config.strict_password_checking,
         admin_email=admin_email,
         has_single_user_work=has_single_user_work,

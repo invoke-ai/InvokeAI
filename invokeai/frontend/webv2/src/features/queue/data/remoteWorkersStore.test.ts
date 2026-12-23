@@ -1,5 +1,6 @@
 import type * as HttpModule from '@platform/transport/http';
 
+import { setServerRemoteWorkersEnabled } from '@features/identity/data/api';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +22,8 @@ import {
   getRemoteWorkersSettings,
   loadRemoteWorkersSettings,
   remoteWorkersAvailabilityStore,
+  saveRemoteWorkerAddresses,
+  setRemoteWorkerEnabled,
   setRemoteWorkerName,
   setRemoteWorkersSettings,
 } from './remoteWorkersStore';
@@ -60,6 +63,7 @@ describe('remote worker server settings', () => {
 
   afterEach(() => {
     accountLifecycle.invalidate();
+    setServerRemoteWorkersEnabled(undefined);
     vi.useRealTimers();
   });
 
@@ -145,6 +149,42 @@ describe('remote worker server settings', () => {
     expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
   });
 
+  it('does not contact the settings endpoint when native bootstrap disables the feature', async () => {
+    vi.useFakeTimers();
+    const { promise: read, resolve: resolveRead } = deferred();
+    mocks.apiFetchJson.mockReturnValueOnce(read);
+    accountLifecycle.activate('enabled-old-owner');
+    const oldPreparation = ensureRemoteWorkersSettings(captureAccountScope());
+
+    setServerRemoteWorkersEnabled(false);
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockRejectedValue(new Error('Remote Workers endpoint unavailable'));
+    accountLifecycle.activate('disabled-new-owner');
+    const owner = captureAccountScope();
+    expect(ensureRemoteWorkersSettings(owner)).toBe(true);
+    await loadRemoteWorkersSettings();
+    setRemoteWorkersSettings({ enabled: true, dispatchMode: 'remote_only' });
+    await expect(saveRemoteWorkerAddresses('http://worker:9090')).rejects.toThrow();
+    resolveRead({ ...DEFAULT_REMOTE_WORKERS_SETTINGS, enabled: true, dispatchMode: 'remote_only' });
+    expect(await oldPreparation).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(mocks.apiFetchJson).not.toHaveBeenCalled();
+    expect(remoteWorkersAvailabilityStore.getSnapshot()).toEqual({ status: 'disabled', autoTransferEnabled: false });
+    expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
+
+    // A refreshed native bootstrap can re-enable normal discovery and saved settings.
+    setServerRemoteWorkersEnabled(true);
+    mocks.apiFetchJson.mockResolvedValue({
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
+      enabled: true,
+      dispatchMode: 'remote_only',
+    });
+    accountLifecycle.activate('reenabled-owner');
+    expect(await ensureRemoteWorkersSettings(captureAccountScope())).toBe(true);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(1);
+    expect(getRemoteWorkersSettings()).toMatchObject({ enabled: true, dispatchMode: 'remote_only' });
+  });
+
   it('accepts explicit administrator disablement as local-only readiness without saving defaults', async () => {
     vi.useFakeTimers();
     mocks.apiFetchJson.mockClear();
@@ -188,7 +228,7 @@ describe('remote worker server settings', () => {
     mocks.apiFetchJson.mockReturnValue(save);
     setRemoteWorkersSettings({ enabled: true });
     await vi.advanceTimersByTimeAsync(250);
-    setRemoteWorkersSettings({ workerUrls: 'http://worker:9090' });
+    setRemoteWorkersSettings({ dispatchMode: 'remote_only' });
     rejectSave(adminDisabled());
     await vi.advanceTimersByTimeAsync(250);
     expect(remoteWorkersAvailabilityStore.getSnapshot().status).toBe('disabled');
@@ -288,7 +328,7 @@ describe('remote worker server settings', () => {
 
     setRemoteWorkersSettings({ enabled: true });
     await vi.advanceTimersByTimeAsync(250);
-    setRemoteWorkersSettings({ workerUrls: 'http://worker:9090' });
+    setRemoteWorkersSettings({ dispatchMode: 'remote_only' });
     await vi.advanceTimersByTimeAsync(250);
     setRemoteWorkersSettings({ keepRemoteCopies: true });
     await vi.advanceTimersByTimeAsync(250);
@@ -312,7 +352,7 @@ describe('remote worker server settings', () => {
 
     setRemoteWorkersSettings({ enabled: true });
     await vi.advanceTimersByTimeAsync(250);
-    setRemoteWorkersSettings({ workerUrls: 'http://old-worker:9090' });
+    setRemoteWorkersSettings({ dispatchMode: 'remote_only' });
     await vi.advanceTimersByTimeAsync(250);
 
     accountLifecycle.activate('new-account');
@@ -324,7 +364,7 @@ describe('remote worker server settings', () => {
     expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
   });
 
-  it('does not depend on browser localStorage and strips embedded URL credentials', () => {
+  it('does not depend on browser localStorage and rejects credential-bearing addresses', async () => {
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
       get: () => {
@@ -332,17 +372,163 @@ describe('remote worker server settings', () => {
       },
     });
 
-    setRemoteWorkersSettings({
+    mocks.apiFetchJson.mockResolvedValue({
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
       workerUrls: 'http://alice:secret@192.168.1.101:9090\nhttp://192.168.1.102:9090',
     });
+    await loadRemoteWorkersSettings();
+    await expect(saveRemoteWorkerAddresses('http://alice:secret@192.168.1.101:9090')).rejects.toThrow();
 
-    expect(getRemoteWorkersSettings().workerUrls).toBe('http://192.168.1.101:9090\nhttp://192.168.1.102:9090');
-    expect(getRemoteWorkerUrls(getRemoteWorkersSettings().workerUrls)).toEqual([
-      'http://192.168.1.101:9090',
-      'http://192.168.1.102:9090',
-    ]);
+    expect(getRemoteWorkersSettings().workerUrls).toBe('http://192.168.1.102:9090');
 
     Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+
+  it('uses canonical worker identity without collapsing case-sensitive base paths', async () => {
+    const upper = 'https://worker.test/A';
+    const lower = 'https://worker.test/a';
+    expect(getRemoteWorkerUrls(`HTTPS://Worker.test:443/A/; ${upper}\n${lower},http://Worker.test:80`)).toEqual([
+      upper,
+      lower,
+      'http://worker.test',
+    ]);
+    expect(
+      getRemoteWorkerUrls('https:// https://worker.test/A/../B http://0x7f000001 http://worker.test/A?x=1')
+    ).toEqual([]);
+    await saveRemoteWorkerAddresses(`${upper}\n${lower}`);
+    setRemoteWorkerName('https://WORKER.test:443/A/', 'Upper');
+    setRemoteWorkerEnabled('https://worker.test:443/a/', false);
+    expect(getRemoteWorkersSettings().workerNames).toEqual({ [upper]: 'Upper' });
+    expect(getRemoteWorkersSettings().disabledWorkerUrls).toEqual([lower]);
+    await saveRemoteWorkerAddresses(`${lower}\n${upper}`);
+    expect(getRemoteWorkersSettings()).toMatchObject({
+      workerUrls: `${lower}\n${upper}`,
+      workerNames: { [upper]: 'Upper' },
+      disabledWorkerUrls: [lower],
+    });
+  });
+
+  it('retains independent case-sensitive worker preferences when reloading saved settings', async () => {
+    const upper = 'https://worker.test/A';
+    const lower = 'https://worker.test/a';
+    const saved = {
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
+      enabled: true,
+      workerUrls: `${upper}\n${lower}`,
+      workerNames: { [upper]: 'Upper', [lower]: 'Lower' },
+      disabledWorkerUrls: [upper],
+    };
+    mocks.apiFetchJson.mockResolvedValue(saved);
+    await loadRemoteWorkersSettings();
+    expect(getRemoteWorkersSettings()).toEqual(saved);
+
+    vi.useFakeTimers();
+    setRemoteWorkerEnabled(upper, true);
+    setRemoteWorkerEnabled(lower, false);
+    await vi.advanceTimersByTimeAsync(250);
+    const write = mocks.apiFetchJson.mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(write).toBeDefined();
+    const persisted = JSON.parse(String(write?.[1]?.body));
+    expect(persisted).toEqual({ ...saved, disabledWorkerUrls: [lower] });
+    mocks.apiFetchJson.mockResolvedValue(persisted);
+    activateSingleUser();
+    await loadRemoteWorkersSettings();
+    expect(getRemoteWorkersSettings()).toEqual({ ...saved, disabledWorkerUrls: [lower] });
+  });
+
+  it('does not apply preferences for an unconfigured path to a different worker', async () => {
+    const upper = 'https://worker.test/A';
+    const lower = 'https://worker.test/a';
+    mocks.apiFetchJson.mockResolvedValue({
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
+      workerUrls: upper,
+      workerNames: { [lower]: 'Other worker' },
+      disabledWorkerUrls: [lower],
+    });
+    await loadRemoteWorkersSettings();
+    expect(getRemoteWorkersSettings()).toMatchObject({
+      workerUrls: upper,
+      workerNames: {},
+      disabledWorkerUrls: [],
+    });
+  });
+
+  it('never publishes a rejected address edit or silently accepts a partial URL list', async () => {
+    const original = { ...DEFAULT_REMOTE_WORKERS_SETTINGS, workerUrls: 'https://worker.test/A' };
+    mocks.apiFetchJson.mockResolvedValue(original);
+    await loadRemoteWorkersSettings();
+    mocks.apiFetchJson.mockClear();
+    await expect(saveRemoteWorkerAddresses('https://new-worker.test\nhttps://')).rejects.toThrow();
+    expect(mocks.apiFetchJson).not.toHaveBeenCalled();
+    const denied = new ApiError(JSON.stringify({ detail: 'Not authorized' }), 422);
+    mocks.apiFetchJson.mockImplementation((_path: string, init?: RequestInit) =>
+      init?.method === 'PUT' ? Promise.reject(denied) : Promise.resolve(original)
+    );
+    await expect(saveRemoteWorkerAddresses('https://new-worker.test')).rejects.toBe(denied);
+    expect(getRemoteWorkersSettings().workerUrls).toBe(original.workerUrls);
+  });
+
+  it('serializes address validation with other edits and rebases queued writes after acknowledgement', async () => {
+    vi.useFakeTimers();
+    const { promise: addresses, resolve: resolveAddresses } = deferred();
+    const { promise: preference, resolve: resolvePreference } = deferred();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson
+      .mockReturnValueOnce(preference)
+      .mockReturnValueOnce(addresses)
+      .mockImplementation((_path: string, init?: RequestInit) => Promise.resolve(JSON.parse(String(init?.body))));
+    setRemoteWorkersSettings({ enabled: true });
+    const save = saveRemoteWorkerAddresses('https://worker.test:443/A/');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(1);
+    expect(getRemoteWorkersSettings().workerUrls).toBe('');
+    resolvePreference({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(mocks.apiFetchJson.mock.calls[1]?.[1]?.body))).toMatchObject({
+      enabled: true,
+      workerUrls: 'https://worker.test/A',
+    });
+    expect(getRemoteWorkersSettings().workerUrls).toBe('');
+    setRemoteWorkersSettings({ keepRemoteCopies: true });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+    resolveAddresses({});
+    await save;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getRemoteWorkersSettings()).toMatchObject({ workerUrls: 'https://worker.test/A', keepRemoteCopies: true });
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(mocks.apiFetchJson.mock.calls[2]?.[1]?.body))).toEqual(getRemoteWorkersSettings());
+  });
+
+  it('rejects a waiting address commit if the preceding preference save fails', async () => {
+    const { promise: preference, reject: rejectPreference } = deferred();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockReturnValueOnce(preference).mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    setRemoteWorkersSettings({ enabled: true });
+    const save = saveRemoteWorkerAddresses('https://worker.test/A');
+    const rejected = expect(save).rejects.toThrow();
+    await Promise.resolve();
+    rejectPreference(new Error('Settings rejected'));
+    await rejected;
+    expect(mocks.apiFetchJson.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+    expect(getRemoteWorkersSettings().workerUrls).toBe('');
+  });
+
+  it('abandons address validation when the account changes and ignores a late success', async () => {
+    const { promise: addresses, resolve: resolveAddresses } = deferred();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockReturnValueOnce(addresses).mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    const save = saveRemoteWorkerAddresses('https://old-worker.test');
+    const rejected = expect(save).rejects.toThrow();
+    await Promise.resolve();
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(1);
+    accountLifecycle.activate('new-address-owner');
+    await loadRemoteWorkersSettings();
+    await rejected;
+    resolveAddresses({});
+    await Promise.resolve();
+    expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
   });
 
   it('stores a user-defined worker name by normalized URL', () => {

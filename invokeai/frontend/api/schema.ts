@@ -53446,6 +53446,11 @@ export type components = {
              */
             multiuser_enabled: boolean;
             /**
+             * Remote Workers Enabled
+             * @description Whether Remote Workers is enabled on this server
+             */
+            remote_workers_enabled: boolean;
+            /**
              * Strict Password Checking
              * @description Whether strict password requirements are enforced
              */

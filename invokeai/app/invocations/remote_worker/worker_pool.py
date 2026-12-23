@@ -7,22 +7,27 @@ import time
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import Any, Literal
+from typing import Any, Callable, Collection, Literal
 from weakref import WeakSet, WeakValueDictionary
 
 from invokeai.app.invocations.primitives import ImageOutput, VideoOutput
 from invokeai.app.invocations.remote_worker.early_dispatch import (
-    AUTOMATIC_REMOTE_WORKER_NODE_ID as _AUTOMATIC_NODE_ID,
-)
-from invokeai.app.invocations.remote_worker.early_dispatch import (
     AUTOMATIC_REMOTE_WORKER_NODE_TYPE as _AUTOMATIC_NODE_TYPE,
 )
+from invokeai.app.invocations.remote_worker.early_dispatch import (
+    find_automatic_remote_dispatch,
+    invocation_type,
+    iter_queued_remote_only_items,
+)
+from invokeai.app.invocations.remote_worker.errors import RemoteWorkerConfigurationError
 from invokeai.app.invocations.remote_worker.remote_client import (
     RemoteEnqueueUncertainError,
     RemoteHTTPError,
+    RemoteInvokeClient,
     RemoteInvokeError,
     RemoteModelUnavailableError,
     RemoteOutcomeUncertainError,
+    RemoteQueueAdmissionRejectedError,
 )
 from invokeai.app.services.shared.invocation_context import InvocationContextData, build_invocation_context
 from invokeai.app.util.remote_worker_security import (
@@ -76,32 +81,11 @@ def _node_value(node: Any, name: str, default: Any = None) -> Any:
     return getattr(node, name, default)
 
 
-def _node_type(node: Any) -> str:
-    if isinstance(node, dict):
-        return str(node.get("type") or "")
-    get_type = getattr(node, "get_type", None)
-    if callable(get_type):
-        try:
-            return str(get_type())
-        except Exception:
-            pass
-    return str(getattr(node, "type", "") or "")
-
-
 def _helper_for_queue_item(queue_item: Any) -> Any | None:
     try:
-        nodes = queue_item.session.graph.nodes
+        return find_automatic_remote_dispatch(queue_item.session.graph)
     except Exception:
         return None
-    if not isinstance(nodes, dict):
-        return None
-    direct = nodes.get(_AUTOMATIC_NODE_ID)
-    if direct is not None and _node_type(direct) == _AUTOMATIC_NODE_TYPE:
-        return direct
-    for node in nodes.values():
-        if _node_type(node) == _AUTOMATIC_NODE_TYPE:
-            return node
-    return None
 
 
 def _worker_key(url: str) -> str:
@@ -181,10 +165,6 @@ def _settings_from_helper(helper: Any) -> PoolSettings | None:
     )
 
 
-class RemoteWorkerConfigurationError(ValueError):
-    """A submission has an invalid Remote Worker configuration."""
-
-
 def _destination_policy() -> WorkerDestinationPolicy:
     from invokeai.app.services.config.config_default import get_config
 
@@ -204,7 +184,7 @@ def validate_remote_worker_batch(batch: Any) -> None:
     for group in batch.data or []:
         for datum in group:
             node = graph.get_node(datum.node_path)
-            if _node_type(node) == _AUTOMATIC_NODE_TYPE:
+            if invocation_type(node) == _AUTOMATIC_NODE_TYPE:
                 raise RemoteWorkerConfigurationError(
                     "Batch parameters cannot modify the internal Remote Worker dispatch helper."
                 )
@@ -214,7 +194,7 @@ def validate_remote_worker_batch(batch: Any) -> None:
 
 def validate_remote_worker_graph(graph: Any) -> None:
     """Validate fixed dispatch inputs and destinations for submissions and retries."""
-    helpers = {node_id: node for node_id, node in graph.nodes.items() if _node_type(node) == _AUTOMATIC_NODE_TYPE}
+    helpers = {node_id: node for node_id, node in graph.nodes.items() if invocation_type(node) == _AUTOMATIC_NODE_TYPE}
     if not helpers:
         return
     # The administrator gate applies even to helpers with no worker URLs.
@@ -279,6 +259,46 @@ def _settings_for_queue_item(queue_item: Any) -> PoolSettings | None:
             continue
         workers.append(worker)
     return replace(settings, workers=tuple(workers))
+
+
+def _has_primary_execution_progress(queue_item: Any) -> bool:
+    """A fresh remote graph cannot resume a primary's partially executed session."""
+    device = getattr(queue_item, "device", None)
+    if getattr(queue_item, "started_at", None) is not None and not (
+        isinstance(device, str) and device.startswith("remote:")
+    ):
+        return True
+
+    # Requeued remote attempts keep their start stamp and remote device, but
+    # never execute the primary graph. Persisted execution evidence wins over
+    # those stamps, including a native parent waiting on or returning from a call.
+    session = getattr(queue_item, "session", None)
+    return any(
+        getattr(session, field, None)
+        for field in (
+            "executed",
+            "executed_history",
+            "results",
+            "errors",
+            "workflow_call_history",
+            "waiting_workflow_call",
+            "waiting_workflow_call_execution",
+            "waiting_workflow_call_child_session",
+            "execution_effects",
+            "execution_child_dependencies",
+        )
+    )
+
+
+def _settings_for_remote_claim(queue_item: Any) -> PoolSettings | None:
+    if _has_primary_execution_progress(queue_item):
+        return None
+    settings = _settings_for_queue_item(queue_item)
+    if settings is not None and (
+        queue_item.status == "pending" or (settings.mode == "Remote Only" and queue_item.status == "waiting")
+    ):
+        return settings
+    return None
 
 
 def _matching_worker(settings: PoolSettings, worker: WorkerSpec) -> WorkerSpec | None:
@@ -409,18 +429,47 @@ def _slot_lock(worker: WorkerSpec) -> _RemoteHostSlots:
         return slots
 
 
-def _configured_remote_capacity(worker: WorkerSpec, user_id: str) -> int:
+class RemoteExecutionFailedError(RemoteInvokeError):
+    """An admitted remote job failed; replay may repeat completed side effects."""
+
+
+class RemoteOwnerRevokedError(RemoteInvokeError):
+    """The primary account may no longer authenticate to a worker."""
+
+
+def _remote_owner_is_active(services: Any, user_id: str) -> bool:
+    from invokeai.app.services.session_processor.session_processor_default import execution_owner_is_active
+
+    return execution_owner_is_active(services, user_id)
+
+
+def _authorized_remote_client(services: Any, url: str, user_id: str) -> RemoteInvokeClient:
+    from invokeai.app.invocations.remote_worker.remote_nodes import _remote_client
+
+    def authorize() -> None:
+        if not _remote_owner_is_active(services, user_id):
+            raise RemoteOwnerRevokedError("Remote Worker owner is not authorized to execute")
+
+    authorize()
+    client = _remote_client(url, user_id)
+    # Check again at the actual password boundary, including token refresh.
+    # An existing token may still be used to cancel an already-dispatched job.
+    client.authorize_login = authorize
+    return client
+
+
+def _configured_remote_capacity(worker: WorkerSpec, user_id: str, services: Any) -> int:
     """Ask the authenticated remote for its configured generation workers.
 
     A failed capacity probe falls back to one outstanding item per remote URL.
     """
-    from invokeai.app.invocations.remote_worker.remote_nodes import _remote_client
-
     try:
-        client = _remote_client(worker.url, user_id)
+        client = _authorized_remote_client(services, worker.url, user_id)
         # Use a short capacity probe to avoid delaying pool startup.
         client.request_timeout_seconds = 2.5
         return max(1, min(_MAX_REMOTE_LANES, client.get_generation_worker_capacity()))
+    except RemoteOwnerRevokedError:
+        raise
     except Exception:
         return 1
 
@@ -480,6 +529,17 @@ def _queue_item_ids(
     return services.session_queue.get_root_queue_item_ids(queue_id, user_id, statuses)
 
 
+def _cancel_revoked_remote_only_items(services: Any, queue_id: str, user_id: str) -> None:
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
+    item_ids = _queue_item_ids(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting"))
+    for item in iter_queued_remote_only_items(services.session_queue, user_id, item_ids):
+        try:
+            _cancel_if_owner_revoked(services, item)
+        except SessionQueueItemNotFoundError:
+            continue
+
+
 def _status(services: Any, item_id: int) -> str:
     from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
@@ -501,6 +561,8 @@ def _claim_for_worker(
     excluded: set[int],
     local_reservation: int = 0,
 ) -> tuple[Any, PoolSettings, WorkerSpec] | None:
+    from invokeai.app.services.session_processor.session_processor_default import storage_maintenance_claim_guard
+
     if _queue_is_paused(services):
         return None
     queue = services.session_queue
@@ -512,15 +574,11 @@ def _claim_for_worker(
             candidate = queue.get_queue_item(item_id)
         except Exception:
             continue
-        settings = _settings_for_queue_item(candidate)
+        settings = _settings_for_remote_claim(candidate)
         if settings is None:
             continue
         job_worker = _matching_worker(settings, worker)
         if job_worker is None:
-            continue
-        if settings.mode == "Distributed" and candidate.status != "pending":
-            continue
-        if settings.mode == "Remote Only" and candidate.status not in {"pending", "waiting"}:
             continue
         # Preserve the earliest eligible Distributed work for the idle Local GPUs.
         # Remote Only remains remote-only and never participates in this reservation.
@@ -528,18 +586,23 @@ def _claim_for_worker(
             reserved += 1
             continue
 
-        # Pause may have been requested while inspecting eligible items.
-        if _queue_is_paused(services):
-            return None
+        # Share the native claim boundary, not a second remote maintenance lock.
+        # Keep graph inspection and network work outside this nonblocking guard.
+        with storage_maintenance_claim_guard(services) as allowed:
+            if not allowed or _queue_is_paused(services):
+                return None
 
-        # Only one execution lane can claim this pending or waiting item.
-        claimed = queue.transition_queue_item_if_status(
-            item_id,
-            "in_progress",
-            (candidate.status,),
-            device=f"remote:{job_worker.name}",
-            queue_item=candidate,
-        )
+            # A local lane may claim, suspend and resume the item while this lane
+            # inspects it. Compare the status sequence as well as the status so
+            # an old, fresh snapshot cannot claim a resumed primary session.
+            claimed = queue.transition_queue_item_if_status(
+                item_id,
+                "in_progress",
+                (candidate.status,),
+                device=f"remote:{job_worker.name}",
+                queue_item=candidate,
+                expected_status_sequence=getattr(candidate, "status_sequence", None) or 0,
+            )
         if claimed is not None:
             return claimed, settings, job_worker
     return None
@@ -565,15 +628,18 @@ def _has_eligible_item(
             item = services.session_queue.get_queue_item(item_id)
         except Exception:
             continue
-        settings = _settings_for_queue_item(item)
+        settings = _settings_for_remote_claim(item)
         if settings is not None and _matching_worker(settings, worker) is not None:
             return True
     return False
 
 
-def _requeue(services: Any, item_id: int, settings: PoolSettings, reason: str) -> bool:
+def _requeue(services: Any, queue_item: Any, settings: PoolSettings, reason: str) -> bool:
+    item_id = int(queue_item.item_id)
     target = "waiting" if settings.mode == "Remote Only" else "pending"
-    transitioned = services.session_queue.transition_queue_item_if_status(item_id, target, ("in_progress",))
+    transitioned = services.session_queue.transition_queue_item_if_status(
+        item_id, target, ("in_progress",), queue_item=queue_item
+    )
     if transitioned is not None:
         services.logger.warning(f"Remote Workers: returned local item {item_id} to {target}: {reason}")
         return True
@@ -700,34 +766,26 @@ def _persist_remote_results(
     return True
 
 
-def _capture_local_output_board(graph: dict[str, Any]) -> str | None:
-    """Capture only board assignments from nodes that save visible output media."""
-    nodes = graph.get("nodes")
-    if not isinstance(nodes, dict):
-        return None
-
-    for node in nodes.values():
+def _capture_local_output_boards(graph: dict[str, Any]) -> dict[str, str]:
+    """Keep visible output board assignments on the primary, indexed by source node."""
+    boards: dict[str, str] = {}
+    for node_id, node in graph["nodes"].items():
         if not isinstance(node, dict) or node.get("is_intermediate") is not False:
             continue
-
         board = node.get("board")
-        if isinstance(board, dict):
-            value = board.get("board_id") or board.get("id")
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-
-        value = node.get("board_id")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-
-    return None
+        value = board.get("board_id") or board.get("id") if isinstance(board, dict) else None
+        if not isinstance(value, str) or not value.strip():
+            value = node.get("board_id")
+        if isinstance(value, str) and value.strip() and value.strip().lower() != "none":
+            boards[node_id] = value.strip()
+    return boards
 
 
 def _build_remote_graph(
     queue_item: Any,
     settings: PoolSettings,
     services: Any,
-) -> tuple[dict[str, Any], str]:
+) -> tuple[dict[str, Any], dict[str, str]]:
     from invokeai.app.invocations.remote_worker.model_transfer import enrich_model_identifier_hashes
     from invokeai.app.invocations.remote_worker.remote_nodes import (
         _disable_graph_cache,
@@ -747,17 +805,13 @@ def _build_remote_graph(
     remote_graph = deepcopy(source_graph)
     remote_graph["id"] = str(uuid.uuid4())
 
-    explicit_board = _capture_local_output_board(source_graph)
+    output_boards = _capture_local_output_boards(source_graph) if settings.result_destination == "gallery" else {}
     _strip_helper_nodes(remote_graph)
     _strip_remote_board_assignments(remote_graph)
     _disable_graph_cache(remote_graph)
     enrich_model_identifier_hashes(remote_graph, services)
 
-    board_id = explicit_board or settings.local_gallery_board_id.strip()
-    if board_id.lower() == "none" or settings.result_destination == "canvas":
-        board_id = ""
-
-    return remote_graph, board_id
+    return remote_graph, output_boards
 
 
 def _build_context(services: Any, queue_item: Any, invocation: Any):
@@ -781,8 +835,8 @@ def _cleanup_remote_inputs(
     client: Any,
     services: Any,
     settings: PoolSettings,
-    image_names: list[str],
-    video_names: list[str],
+    image_names: Collection[str],
+    video_names: Collection[str],
     *,
     reason: str,
 ) -> None:
@@ -818,11 +872,10 @@ def _dispatch_remote(
     worker: WorkerSpec,
     *,
     idempotency_key: str | None = None,
-) -> tuple[Any, int, str, list[str], list[str]]:
+) -> tuple[Any, int, dict[str, str], dict[str, str], dict[str, str]]:
     from invokeai.app.invocations.remote_worker.model_transfer import resolve_local_model_file
     from invokeai.app.invocations.remote_worker.remote_nodes import (
         _graph_media_references,
-        _remote_client,
         _remote_model_matches_local,
         _transfer_missing_model_to_remote,
         _transfer_source_images_to_remote,
@@ -830,8 +883,8 @@ def _dispatch_remote(
     )
 
     context = _build_context(services, queue_item, invocation)
-    graph, board_id = _build_remote_graph(queue_item, settings, services)
-    client = _remote_client(worker.url, str(queue_item.user_id))
+    graph, output_boards = _build_remote_graph(queue_item, settings, services)
+    client = _authorized_remote_client(services, worker.url, str(queue_item.user_id))
 
     # Probe reachability/authentication before expensive preparation.
     client.get_current_item()
@@ -877,8 +930,8 @@ def _dispatch_remote(
     media_refs = _graph_media_references(graph)
     image_names = [ref[6:] for ref in media_refs if ref.startswith("image:")]
     video_names = [ref[6:] for ref in media_refs if ref.startswith("video:")]
-    uploaded_image_names: list[str] = []
-    uploaded_video_names: list[str] = []
+    uploaded_images: dict[str, str] = {}
+    uploaded_videos: dict[str, str] = {}
 
     try:
         if image_names:
@@ -888,7 +941,7 @@ def _dispatch_remote(
                 graph=graph,
                 image_names=image_names,
                 remote_index=worker.slot,
-                uploaded_names=uploaded_image_names,
+                uploaded_to_primary=uploaded_images,
             )
 
         if video_names:
@@ -898,7 +951,7 @@ def _dispatch_remote(
                 graph=graph,
                 video_names=video_names,
                 remote_index=worker.slot,
-                uploaded_names=uploaded_video_names,
+                uploaded_to_primary=uploaded_videos,
             )
 
         if _cancel_if_owner_revoked(services, queue_item):
@@ -929,67 +982,218 @@ def _dispatch_remote(
             client,
             services,
             settings,
-            uploaded_image_names,
-            uploaded_video_names,
+            uploaded_images,
+            uploaded_videos,
             reason="remote dispatch failed before queueing",
         )
         raise
 
-    return client, int(remote_item_id), board_id, uploaded_image_names, uploaded_video_names
+    return client, int(remote_item_id), output_boards, uploaded_images, uploaded_videos
 
 
-def _remote_media_source_ids(completed_item: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
-    """Map worker media names back to their original graph source node ids."""
-    session = completed_item.get("session")
-    if not isinstance(session, dict):
-        return {}, {}
+def _completed_remote_session(item: Any) -> dict[str, Any] | None:
+    """Accept only an identified completed queue item with its own readable session."""
+    if not isinstance(item, dict):
+        return None
+    session = item.get("session")
+    if (
+        item.get("status") != "completed"
+        or type(item.get("item_id")) is not int
+        or item["item_id"] <= 0
+        or any(
+            not isinstance(item.get(key), str) or not item[key]
+            for key in ("session_id", "user_id", "queue_id", "batch_id")
+        )
+        or not isinstance(session, dict)
+        or session.get("id") != item["session_id"]
+        or not isinstance(session.get("results"), dict)
+    ):
+        return None
+    return session
 
-    results = session.get("results")
-    if not isinstance(results, dict):
-        return {}, {}
 
-    raw_mapping = session.get("prepared_source_mapping")
-    prepared_source_mapping = raw_mapping if isinstance(raw_mapping, dict) else {}
-    image_sources: dict[str, str] = {}
-    video_sources: dict[str, str] = {}
+def _verified_remote_sessions(
+    root: dict[str, Any], client: Any, check_verification: Callable[[], None]
+) -> dict[str, tuple[dict[str, Any], str | None]]:
+    """Follow completed native call history, never the worker's unrelated queue history."""
+    session = _completed_remote_session(root)
+    if (
+        session is None
+        or root.get("parent_item_id") is not None
+        or root.get("root_item_id") not in (None, root["item_id"])
+    ):
+        raise RemoteInvokeError("Could not verify the completed remote queue session")
 
-    for result_id, result in results.items():
-        if not isinstance(result, dict):
-            continue
-
-        result_key = str(result_id)
-        mapped = prepared_source_mapping.get(result_key)
-        source_id = str(mapped) if isinstance(mapped, str) and mapped else result_key
-
-        image = result.get("image")
-        if isinstance(image, dict):
-            image_name = image.get("image_name")
-            if isinstance(image_name, str) and image_name:
-                image_sources[image_name] = source_id
-
-        images = result.get("images")
-        if isinstance(images, list):
-            for entry in images:
-                if not isinstance(entry, dict):
-                    continue
-                image_name = entry.get("image_name")
-                if isinstance(image_name, str) and image_name:
-                    image_sources[image_name] = source_id
-
-        video_candidates: list[Any] = [result.get("video")]
-        videos = result.get("videos")
-        if isinstance(videos, list):
-            video_candidates.extend(videos)
-        video_candidates.append(result)
-
-        for entry in video_candidates:
-            if not isinstance(entry, dict):
+    verified: dict[str, tuple[dict[str, Any], str | None]] = {root["session_id"]: (session, None)}
+    visited = {root["item_id"]}
+    pending: list[tuple[dict[str, Any], dict[str, Any], str | None, int]] = [(root, session, None, 0)]
+    while pending:
+        check_verification()
+        parent, parent_session, primary_call, parent_depth = pending.pop()
+        history = parent_session.get("workflow_call_history", [])
+        graph = parent_session.get("graph", {})
+        nodes = graph.get("nodes", {}) if isinstance(graph, dict) else {}
+        if not isinstance(history, list):
+            raise RemoteInvokeError("Invalid remote workflow call history")
+        for call in history:
+            check_verification()
+            if not isinstance(call, dict) or call.get("status") != "completed":
                 continue
-            video_name = entry.get("video_name")
-            if isinstance(video_name, str) and video_name:
-                video_sources[video_name] = source_id
+            ids = call.get("child_item_ids", [])
+            sessions = call.get("child_session_ids", [])
+            completed_ids = call.get("completed_child_item_ids", [])
+            source_id = call.get("source_call_node_id")
+            call_id = call.get("id")
+            depth = parent_depth + 1
+            if not ids:
+                # A legacy in-process child has no independently verifiable queue item.
+                continue
+            if (
+                not isinstance(ids, list)
+                or not isinstance(sessions, list)
+                or len(ids) != len(sessions)
+                or not isinstance(completed_ids, list)
+                or len(completed_ids) != len(ids)
+                or any(type(item_id) is not int for item_id in completed_ids)
+                or not isinstance(source_id, str)
+                or not source_id
+                or not isinstance(nodes, dict)
+                or source_id not in nodes
+                or not isinstance(call_id, str)
+                or not call_id
+                or call.get("parent_session_id") != parent["session_id"]
+                or call.get("depth") != depth
+            ):
+                raise RemoteInvokeError("Invalid completed remote workflow call relationship")
+            completed_id_set = set(completed_ids)
+            for child_id, child_session_id in zip(ids, sessions, strict=True):
+                if (
+                    type(child_id) is not int
+                    or child_id <= 0
+                    or child_id in visited
+                    or child_id not in completed_id_set
+                    or not isinstance(child_session_id, str)
+                    or not child_session_id
+                    or child_session_id in verified
+                ):
+                    raise RemoteInvokeError("Invalid completed remote child identity")
+                check_verification()
+                child = client.get_item(child_id, root["queue_id"])
+                check_verification()
+                child_session = _completed_remote_session(child)
+                if (
+                    child_session is None
+                    or child.get("item_id") != child_id
+                    or child.get("session_id") != child_session_id
+                    or child.get("parent_item_id") != parent["item_id"]
+                    or child.get("parent_session_id") != parent["session_id"]
+                    or child.get("root_item_id") != root["item_id"]
+                    or child.get("workflow_call_id") != call_id
+                    or child.get("workflow_call_depth") != depth
+                    or any(child.get(key) != root[key] for key in ("user_id", "queue_id", "batch_id"))
+                ):
+                    raise RemoteInvokeError("Could not verify a completed remote child workflow")
+                visited.add(child_id)
+                # Attribute a returned child output to the root call site, not a colliding child node ID.
+                root_call = primary_call or source_id
+                verified[child_session_id] = (child_session, root_call)
+                pending.append((child, child_session, root_call, depth))
+    return verified
 
-    return image_sources, video_sources
+
+def _remote_media_producers(session: dict[str, Any], media: str) -> dict[tuple[str, str], str]:
+    """Index names by the prepared node that actually returned them in this session."""
+    mapping = session.get("prepared_source_mapping", {})
+    graph = session.get("graph", {})
+    nodes = graph.get("nodes", {}) if isinstance(graph, dict) else {}
+    results = session.get("results", {})
+    if not isinstance(mapping, dict) or not isinstance(nodes, dict) or not isinstance(results, dict):
+        return {}
+    producers: dict[tuple[str, str], str] = {}
+    for node_id, output in results.items():
+        source_id = mapping.get(node_id, node_id)
+        if isinstance(source_id, str) and source_id in nodes:
+            for name in RemoteInvokeClient.media_names_from_output(output, media):
+                producers[(node_id, name)] = source_id
+    return producers
+
+
+def _verified_media_source(
+    name: str, dto: Any, producers: dict[str, dict[tuple[str, str], str]]
+) -> tuple[str, str] | None:
+    if not isinstance(dto, dict):
+        return None
+    session_id, node_id = dto.get("session_id"), dto.get("node_id")
+    if not isinstance(session_id, str) or not isinstance(node_id, str):
+        return None
+    source_id = producers.get(session_id, {}).get((node_id, name))
+    return (session_id, source_id) if source_id is not None else None
+
+
+def _select_remote_media(
+    names: list[str],
+    get_dto: Callable[[str], dict[str, Any]],
+    sessions: dict[str, tuple[dict[str, Any], str | None]],
+    output_boards: dict[str, str],
+    *,
+    media: str,
+    canvas: bool,
+    check_canceled: Callable[[], None],
+    input_names: Collection[str],
+) -> list[tuple[str, str, str]]:
+    """Select only verified generated outputs; input references are not new output media."""
+    producers = {}
+    for session_id, (session, _) in sessions.items():
+        check_canceled()
+        producers[session_id] = _remote_media_producers(session, media)
+    selected: list[tuple[str, str, str]] = []
+    last: tuple[str, str, str] | None = None
+    transferred_inputs = set(input_names)
+    root_names = set(names)
+    # Gallery imports include unreturned child saves; Canvas retains its explicit
+    # root result selection, including child media returned to the parent.
+    candidates = dict.fromkeys(names)
+    if not canvas:
+        for session_id, (_, primary_call) in sessions.items():
+            check_canceled()
+            if primary_call is not None:
+                candidates.update(dict.fromkeys(name for _, name in producers[session_id]))
+    for name in candidates:
+        check_canceled()
+        # An explicitly transferred input is a reference, not a newly generated output.
+        if name in transferred_inputs:
+            continue
+        dto = get_dto(name)
+        check_canceled()
+        provenance = _verified_media_source(name, dto, producers)
+        if provenance is None:
+            # Unreturned child results can contain references to pre-existing worker media.
+            # They are not Gallery side effects; never download them. Root results and
+            # purported outputs of verified sessions retain strict provenance validation.
+            if (
+                name not in root_names
+                and isinstance(dto, dict)
+                and "session_id" in dto
+                and (dto["session_id"] is None or isinstance(dto["session_id"], str))
+                and dto["session_id"] not in sessions
+                and type(dto.get("is_intermediate")) is bool
+            ):
+                continue
+            raise RemoteInvokeError(f"Cannot import unverified remote {media} output")
+        session_id, source_id = provenance
+        _, primary_call = sessions[session_id]
+        # Only the primary graph's own producer can name a primary destination board.
+        board_id = output_boards.get(source_id, "") if primary_call is None else ""
+        candidate = (name, primary_call or source_id, board_id)
+        if dto.get("is_intermediate") is False:
+            selected.append(candidate)
+        elif dto.get("is_intermediate") is True:
+            last = candidate
+        else:
+            raise RemoteInvokeError(f"Cannot determine whether remote {media} output is intermediate")
+    if canvas and not selected and last is not None:
+        selected.append(last)
+    return selected
 
 
 class _RemoteImportCanceled(Exception):
@@ -1008,32 +1212,64 @@ def _import_completed(
     settings: PoolSettings,
     client: Any,
     completed_item: dict[str, Any],
-    board_id: str,
+    output_boards: dict[str, str],
     imported: tuple[list[Any], list[Any]] | None = None,
+    input_images: dict[str, str] | None = None,
+    input_videos: dict[str, str] | None = None,
 ) -> tuple[list[Any], list[Any]]:
     from invokeai.app.invocations.remote_worker.remote_media import save_local_image, save_local_video
+    from invokeai.app.invocations.remote_worker.remote_nodes import restore_primary_input_metadata
 
-    _check_import_canceled(services, queue_item)
-    image_source_ids, video_source_ids = _remote_media_source_ids(completed_item)
-    all_images = client.extract_image_names(completed_item)
-    all_videos = client.extract_video_names(completed_item)
-    images = client.filter_gallery_image_names(all_images)
-    videos = client.filter_gallery_video_names(all_videos)
+    input_images = input_images or {}
+    input_videos = input_videos or {}
 
-    if settings.result_destination == "canvas":
-        if not images and all_images:
-            images = [all_images[-1]]
-        if not videos and all_videos:
-            videos = [all_videos[-1]]
+    def check_canceled() -> None:
+        _check_import_canceled(services, queue_item)
+
+    check_canceled()
+    canvas = settings.result_destination == "canvas"
+    # Queue admission limits concurrent outstanding work, not the total number of
+    # completed descendants. Bound verification by the configured remote timeout
+    # instead of rejecting a valid workflow after an arbitrary child count.
+    verification_deadline = time.monotonic() + settings.timeout_seconds
+
+    def check_verification() -> None:
+        check_canceled()
+        if time.monotonic() >= verification_deadline:
+            raise RemoteInvokeError("Timed out verifying completed remote workflow outputs")
+
+    sessions = _verified_remote_sessions(completed_item, client, check_verification)
+    images = _select_remote_media(
+        client.extract_image_names(completed_item),
+        client.get_image_dto,
+        sessions,
+        output_boards,
+        media="image",
+        canvas=canvas,
+        check_canceled=check_verification,
+        input_names=input_images,
+    )
+    videos = _select_remote_media(
+        client.extract_video_names(completed_item),
+        client.get_video_dto,
+        sessions,
+        output_boards,
+        media="video",
+        canvas=canvas,
+        check_canceled=check_verification,
+        input_names=input_videos,
+    )
 
     if not images and not videos:
         raise RemoteInvokeError("Remote render completed without an importable image or video output")
 
     image_dtos, video_dtos = imported if imported is not None else ([], [])
 
-    for remote_name in images:
+    for remote_name, source_id, board_id in images:
         _check_import_canceled(services, queue_item)
-        image_metadata = client.get_image_metadata(remote_name)
+        image_metadata = restore_primary_input_metadata(
+            client.get_image_metadata(remote_name), input_images, input_videos
+        )
         image = client.download_image(remote_name)
         _check_import_canceled(services, queue_item)
         image_dtos.append(
@@ -1045,13 +1281,15 @@ def _import_completed(
                 metadata=image_metadata,
                 board_id=board_id,
                 result_destination=settings.result_destination,
-                source_node_id=image_source_ids.get(remote_name),
+                source_node_id=source_id,
             )
         )
 
-    for remote_name in videos:
+    for remote_name, source_id, board_id in videos:
         _check_import_canceled(services, queue_item)
-        video_metadata = client.get_video_metadata(remote_name)
+        video_metadata = restore_primary_input_metadata(
+            client.get_video_metadata(remote_name), input_images, input_videos
+        )
         video_dtos.append(
             save_local_video(
                 services=services,
@@ -1063,7 +1301,7 @@ def _import_completed(
                 metadata=video_metadata,
                 board_id=board_id,
                 result_destination=settings.result_destination,
-                source_node_id=video_source_ids.get(remote_name),
+                source_node_id=source_id,
             )
         )
 
@@ -1074,16 +1312,21 @@ def _import_completed(
 def _cleanup_completed_remote_media(
     services: Any, settings: PoolSettings, client: Any, completed_item: dict[str, Any]
 ) -> None:
-    """Delete only media attributed to the completed worker session."""
+    """Delete only proven root-generated media; keep child and referenced media on the worker."""
     if settings.keep_remote_copies:
         return
-    session_id = completed_item.get("session_id")
-    if not isinstance(session_id, str) or not session_id.strip():
+    session = _completed_remote_session(completed_item)
+    if (
+        session is None
+        or completed_item.get("parent_item_id") is not None
+        or completed_item.get("root_item_id") not in (None, completed_item["item_id"])
+    ):
         return
 
     from invokeai.app.invocations.remote_worker.remote_media import cleanup_remote_media
 
-    def owned_names(names: list[str], get_dto: Any) -> list[str]:
+    def owned_names(names: list[str], get_dto: Any, media: str) -> list[str]:
+        producers = {completed_item["session_id"]: _remote_media_producers(session, media)}
         owned: list[str] = []
         for name in names:
             try:
@@ -1091,14 +1334,14 @@ def _cleanup_completed_remote_media(
             except Exception as exc:
                 services.logger.warning(f"Remote Workers: could not verify media session for {name}: {exc}")
                 continue
-            if isinstance(dto, dict) and dto.get("session_id") == session_id:
+            if _verified_media_source(name, dto, producers) is not None:
                 owned.append(name)
         return owned
 
     cleanup_remote_media(
         client=client,
-        image_names=owned_names(client.extract_image_names(completed_item), client.get_image_dto),
-        video_names=owned_names(client.extract_video_names(completed_item), client.get_video_dto),
+        image_names=owned_names(client.extract_image_names(completed_item), client.get_image_dto, "image"),
+        video_names=owned_names(client.extract_video_names(completed_item), client.get_video_dto, "video"),
         services=services,
         reason="local completion confirmed",
     )
@@ -1236,7 +1479,7 @@ def _run_remote_job(
         raise RemoteInvokeError("Remote worker helper node was not found")
 
     idempotency_key = f"remote-worker:{uuid.uuid4().hex}"
-    client, remote_item_id, board_id, input_image_names, input_video_names = _dispatch_remote(
+    client, remote_item_id, output_boards, input_images, input_videos = _dispatch_remote(
         services,
         queue_item,
         invocation,
@@ -1245,6 +1488,46 @@ def _run_remote_job(
         idempotency_key=idempotency_key,
     )
 
+    # Admission, not the first progress event, is the replay-safety boundary.
+    # A remote may have executed a save before the first status poll returns.
+    try:
+        return _monitor_admitted_remote_job(
+            services,
+            queue_item,
+            settings,
+            worker,
+            invocation,
+            client,
+            remote_item_id,
+            output_boards,
+            input_images,
+            input_videos,
+            idempotency_key,
+        )
+    except (RemoteExecutionFailedError, RemoteOutcomeUncertainError, RemoteOwnerRevokedError):
+        raise
+    except Exception as exc:
+        # An exception at any post-admission boundary must never be interpreted
+        # as an admission rejection (including HTTP errors during monitoring).
+        raise RemoteOutcomeUncertainError(
+            f"Remote item {remote_item_id} was accepted but its outcome could not be settled: {exc}. "
+            "Check the worker before explicitly retrying."
+        ) from exc
+
+
+def _monitor_admitted_remote_job(
+    services: Any,
+    queue_item: Any,
+    settings: PoolSettings,
+    worker: WorkerSpec,
+    invocation: Any,
+    client: Any,
+    remote_item_id: int,
+    output_boards: dict[str, str],
+    input_images: dict[str, str],
+    input_videos: dict[str, str],
+    idempotency_key: str,
+) -> str:
     _acknowledge_remote_enqueue(services, client, worker, remote_item_id, idempotency_key)
 
     try:
@@ -1288,8 +1571,8 @@ def _run_remote_job(
                     client,
                     services,
                     settings,
-                    input_image_names,
-                    input_video_names,
+                    input_images,
+                    input_videos,
                     reason="remote job canceled",
                 )
             return "canceled"
@@ -1306,8 +1589,8 @@ def _run_remote_job(
                         client,
                         services,
                         settings,
-                        input_image_names,
-                        input_video_names,
+                        input_images,
+                        input_videos,
                         reason="remote job timed out",
                     )
                 else:
@@ -1316,8 +1599,9 @@ def _run_remote_job(
                         f"after {settings.timeout_seconds:g}s, but cancellation "
                         "could not be confirmed. Check the worker before retrying."
                     )
-                raise RemoteInvokeError(
-                    f"{worker.name} remote item {remote_item_id} timed out after {settings.timeout_seconds:g}s"
+                raise RemoteExecutionFailedError(
+                    f"{worker.name} remote item {remote_item_id} timed out after {settings.timeout_seconds:g}s. "
+                    "Execution may have produced side effects; explicit retry required."
                 )
         else:
             try:
@@ -1352,8 +1636,10 @@ def _run_remote_job(
                     settings,
                     client,
                     item,
-                    board_id,
+                    output_boards,
                     imported,
+                    input_images,
+                    input_videos,
                 )
             except _RemoteImportCanceled:
                 return "canceled"
@@ -1370,8 +1656,8 @@ def _run_remote_job(
                     client,
                     services,
                     settings,
-                    input_image_names,
-                    input_video_names,
+                    input_images,
+                    input_videos,
                     reason="remote job completed",
                 )
 
@@ -1478,16 +1764,17 @@ def _run_remote_job(
                 client,
                 services,
                 settings,
-                input_image_names,
-                input_video_names,
+                input_images,
+                input_videos,
                 reason=f"remote job ended with status {remote_status}",
             )
             errors = item.get("session", {}).get("errors", {}) if isinstance(item.get("session"), dict) else {}
             if remote_status == "failed" and _is_remote_oom_error(errors):
                 _fail_remote_oom(services, queue_item, worker, errors)
-            raise RemoteInvokeError(
+            raise RemoteExecutionFailedError(
                 f"{worker.name} remote item {remote_item_id} ended with status "
-                f"'{remote_status}': {json.dumps(errors)[:2000]}"
+                f"'{remote_status}': {json.dumps(errors)[:2000]}. "
+                "Execution may have produced side effects; explicit retry required."
             )
 
         if remote_status in {"in_progress", "running"}:
@@ -1543,7 +1830,8 @@ class _RemoteWorkerPool:
         self._lanes: dict[tuple[str, int], threading.Thread] = {}
         self._capacity_cache: dict[str, tuple[int, float]] = {}
         self._host_slots: dict[str, _RemoteHostSlots] = {}
-        # Protected by _POOL_LOCK, not by _guard (which may cover a network probe).
+        self._starting_workers: set[str] = set()
+        # Protected by _POOL_LOCK, not by _guard.
         self._starting = 0
 
     def _is_stopping(self) -> bool:
@@ -1593,10 +1881,8 @@ class _RemoteWorkerPool:
                 item = self.services.session_queue.get_queue_item(item_id)
             except Exception:
                 continue
-            settings = _settings_for_queue_item(item)
+            settings = _settings_for_remote_claim(item)
             if settings is None or _matching_worker(settings, worker) is None:
-                continue
-            if settings.mode == "Distributed" and item.status != "pending":
                 continue
             item_ids.append(item_id)
         return item_ids
@@ -1604,55 +1890,82 @@ class _RemoteWorkerPool:
     def _defer_pending_worker(self, worker: WorkerSpec, excluded: set[int] | None = None) -> None:
         _defer_worker_lanes(self._pending_worker_ids(worker, excluded), self.services, _worker_key(worker.url))
 
-    def _yield_registered_lane(self, worker: WorkerSpec, excluded: set[int]) -> None:
+    def _yield_registered_lane(
+        self, worker: WorkerSpec, excluded: set[int], *, retry_item_id: int | None = None
+    ) -> None:
         # Serialize the pending snapshot and removal with ensure_workers().
         # Otherwise a concurrent submission can see this lane as live after
         # the snapshot and skip starting its own lane, stranding that job.
         current = threading.current_thread()
         with self._guard:
             item_ids = self._pending_worker_ids(worker, excluded)
+            if retry_item_id is not None and retry_item_id not in item_ids:
+                # A committed requeue is a valid scheduling hint even if a
+                # transient read failure hid it from the pending snapshot.
+                item_ids.append(retry_item_id)
             for lane_key, thread in tuple(self._lanes.items()):
                 if thread is current:
                     self._forget_lane_locked(lane_key, current)
                     break
-        _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url))
+        if retry_item_id is None:
+            _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url))
+        else:
+            _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url), retry_delay=_ADMISSION_RETRY_SECONDS)
 
     def ensure_workers(self, workers: tuple[WorkerSpec, ...]) -> None:
-        deferred = []
         with self._guard:
             self._prune_lane_records_locked()
-            for worker in workers:
-                if self._is_stopping():
-                    return
-                key = _worker_key(worker.url)
-                limit = _configured_global_capacity()
-                # Do not probe new destinations repeatedly when no lane can
-                # be started. An existing lane can still refresh its capacity.
-                if not any(url == key for url, _ in self._lanes) and not _LANE_THREAD_BUDGET.available(limit):
-                    deferred.append(worker)
-                    continue
-                now = time.monotonic()
-                cached = self._capacity_cache.get(key)
-                if cached is None or now - cached[1] >= _CAPACITY_CACHE_SECONDS:
-                    capacity = _configured_remote_capacity(worker, self.user_id)
-                    self._capacity_cache[key] = (capacity, now)
-                else:
-                    capacity = cached[0]
+        for worker in workers:
+            if self._is_stopping():
+                return
+            if not self._ensure_worker(worker) and not self._is_stopping():
+                self._defer_pending_worker(worker)
 
-                if self._is_stopping():
-                    return
+    def _ensure_worker(self, worker: WorkerSpec) -> bool:
+        """Reserve startup without holding the lane registry lock during a network probe.
 
+        False means the existing scheduler must retry for a lane permit or
+        a concurrent startup. Do not lose the wakeup if that startup fails.
+        """
+        key = _worker_key(worker.url)
+        with self._guard:
+            if self._is_stopping():
+                return True
+            if key in self._starting_workers:
+                return False
+            limit = _configured_global_capacity()
+            if not any(url == key for url, _ in self._lanes) and not _LANE_THREAD_BUDGET.available(limit):
+                return False
+            cached = self._capacity_cache.get(key)
+            self._starting_workers.add(key)
+
+        try:
+            if cached is None or time.monotonic() - cached[1] >= _CAPACITY_CACHE_SECONDS:
+                capacity = _configured_remote_capacity(worker, self.user_id, self.services)
+                cached = (capacity, time.monotonic())
+            else:
+                capacity = cached[0]
+        except BaseException:
+            with self._guard:
+                self._starting_workers.discard(key)
+            raise
+
+        with self._guard:
+            try:
+                if self._is_stopping():
+                    return True
+                self._capacity_cache[key] = cached
                 # Share capacity across local users of the same remote URL.
                 slots = _slot_lock(worker)
                 slots.set_capacity(capacity)
+                limit = _configured_global_capacity()
                 for lane_number in range(min(capacity, limit)):
                     if self._is_stopping():
-                        return
+                        return True
                     lane_key = (key, lane_number)
                     thread = self._lanes.get(lane_key)
                     if thread is not None and thread.is_alive():
                         continue
-
                     thread = threading.Thread(
                         target=self._run_registered_lane,
                         args=(worker, lane_key),
@@ -1660,24 +1973,23 @@ class _RemoteWorkerPool:
                         name=f"invokeai-remote-pool-{worker.name}-{lane_number + 1}",
                     )
                     self._lanes[lane_key] = thread
-                    # Keep the shared limiter alive across idle periods between
-                    # jobs, including while the new thread has not started yet.
                     self._host_slots[key] = slots
                     try:
                         started = _LANE_THREAD_BUDGET.start(thread, _configured_global_capacity())
-                    except Exception:
+                    except Exception as exc:
                         self._forget_lane_locked(lane_key, thread)
-                        raise
+                        self.services.logger.warning(f"Remote Workers: could not start worker lane: {exc}")
+                        # The existing scheduler retries the persisted eligible roots.
+                        return False
                     if not started:
                         self._forget_lane_locked(lane_key, thread)
-                        deferred.append(worker)
-                        break
-
-        # Avoid holding the pool's guard during database lookups or scheduler
-        # admission. A newly claimed item is harmless: retry rechecks status.
-        for worker in deferred:
-            if not self._is_stopping():
-                self._defer_pending_worker(worker)
+                        return False
+                return True
+            finally:
+                self._starting_workers.discard(key)
+                if not any(url == key for url, _ in self._lanes):
+                    self._capacity_cache.pop(key, None)
+                    self._host_slots.pop(key, None)
 
     def _retire_idle_lane(self, worker: WorkerSpec, excluded: set[int] | None = None) -> bool:
         """Retire an idle lane without losing concurrent scheduling requests."""
@@ -1729,6 +2041,8 @@ class _RemoteWorkerPool:
         return result
 
     def _run_lane(self, worker: WorkerSpec) -> None:
+        from invokeai.app.services.session_processor.session_processor_default import storage_maintenance_active
+
         excluded: set[int] = set()
         idle_checks = 0
         last_unavailable_log = 0.0
@@ -1737,6 +2051,10 @@ class _RemoteWorkerPool:
         blocked = False
 
         while not self._is_stopping():
+            # Offline and paused lanes must not keep authenticating for revoked owners.
+            if not _remote_owner_is_active(self.services, self.user_id):
+                _cancel_revoked_remote_only_items(self.services, self.queue_id, self.user_id)
+                return
             with self._claim_guard:
                 self._prune_permanent_failures(force=not attempted)
                 worker_excluded = self._excluded_for_worker(worker, excluded, include_active=False)
@@ -1776,7 +2094,7 @@ class _RemoteWorkerPool:
                 continue
 
             idle_checks = 0
-            if _queue_is_paused(self.services):
+            if _queue_is_paused(self.services) or storage_maintenance_active(self.services):
                 blocked = True
                 local_preference_first_seen = None
                 time.sleep(0.25)
@@ -1799,9 +2117,10 @@ class _RemoteWorkerPool:
 
                 # Do not claim the real local row until this remote is reachable.
                 try:
-                    from invokeai.app.invocations.remote_worker.remote_nodes import _remote_client
-
-                    _remote_client(worker.url, self.user_id).get_current_item()
+                    _authorized_remote_client(self.services, worker.url, self.user_id).get_current_item()
+                except RemoteOwnerRevokedError:
+                    _cancel_revoked_remote_only_items(self.services, self.queue_id, self.user_id)
+                    return
                 except Exception as exc:
                     now = time.monotonic()
                     if last_unavailable_log == 0.0 or now - last_unavailable_log >= 30.0:
@@ -1814,8 +2133,11 @@ class _RemoteWorkerPool:
                     retry_delay = 2.0
                     continue
 
-                # Availability may have been checked during Pause or shutdown.
+                # Availability may have been checked during Pause, revocation or shutdown.
                 if self._is_stopping():
+                    return
+                if not _remote_owner_is_active(self.services, self.user_id):
+                    _cancel_revoked_remote_only_items(self.services, self.queue_id, self.user_id)
                     return
                 if _queue_is_paused(self.services):
                     blocked = True
@@ -1848,6 +2170,7 @@ class _RemoteWorkerPool:
                 queue_item, settings, job_worker = claimed
                 retry_workers: set[str] = set()
                 requeued = False
+                retry_admission = False
                 try:
                     outcome = _run_remote_job(
                         self.services,
@@ -1855,15 +2178,18 @@ class _RemoteWorkerPool:
                         settings,
                         job_worker,
                     )
+                except RemoteOwnerRevokedError:
+                    # Revocation is not a worker outage and must not trigger fallback.
+                    self.services.session_queue.cancel_queue_item(int(queue_item.item_id))
+                    continue
                 except Exception as exc:
                     excluded.add(int(queue_item.item_id))
-                    if isinstance(exc, RemoteOutcomeUncertainError):
-                        # Cancellation or queue clearing may prevent the local
-                        # failure transition. Always report the uncertain outcome.
+                    if isinstance(exc, (RemoteOutcomeUncertainError, RemoteExecutionFailedError)):
+                        # Once admitted, a job may have performed side effects.
+                        # Settle only the active claim; never requeue this graph.
                         self.services.logger.warning(
-                            f"Remote Workers [{job_worker.name}]: execution or cancellation "
-                            f"could not be confirmed for local item {queue_item.item_id} "
-                            f"on worker {job_worker.url}: {exc}"
+                            f"Remote Workers [{job_worker.name}]: automatic replay refused "
+                            f"for local item {queue_item.item_id} on worker {job_worker.url}: {exc}"
                         )
                         self.services.session_queue.transition_queue_item_if_status(
                             int(queue_item.item_id),
@@ -1912,7 +2238,11 @@ class _RemoteWorkerPool:
                                 error_traceback="",
                             )
                             continue
-                    elif settings.mode == "Remote Only" and isinstance(exc, RemoteHTTPError) and exc.status_code == 429:
+                    elif settings.mode == "Remote Only" and (
+                        isinstance(exc, RemoteQueueAdmissionRejectedError)
+                        or (isinstance(exc, RemoteHTTPError) and exc.status_code == 429)
+                    ):
+                        retry_admission = True
                         item_id = int(queue_item.item_id)
                         with self._claim_guard:
                             if item_id not in self._transient_handoffs:
@@ -1924,10 +2254,14 @@ class _RemoteWorkerPool:
 
                     requeued = _requeue(
                         self.services,
-                        int(queue_item.item_id),
+                        queue_item,
                         settings,
                         f"{job_worker.name} could not complete it ({exc})",
                     )
+                    if requeued and retry_admission:
+                        # Retire this lane before scheduling another attempt. A
+                        # live lane still excludes the item it just requeued.
+                        return
                     # Leave the failed item available to other workers or Local
                     # fallback, but continue processing this lane's remaining work.
                     continue
@@ -1943,6 +2277,12 @@ class _RemoteWorkerPool:
                     if requeued:
                         for worker_key in sorted(retry_workers):
                             _defer_worker_lanes([item_id], self.services, worker_key)
+                        if retry_admission:
+                            with self._claim_guard:
+                                retry_excluded = self._excluded_for_worker(
+                                    worker, excluded - {item_id}, include_active=False
+                                )
+                            self._yield_registered_lane(worker, retry_excluded, retry_item_id=item_id)
 
                 if outcome == "canceled":
                     continue
@@ -1976,7 +2316,7 @@ def _reclaim_idle_pool(pool: _RemoteWorkerPool) -> None:
             pool._prune_lane_records_locked()
             # Registered lanes own their active IDs until their job is settled.
             # In particular, never reclaim a pool that still reports active work.
-            if not pool._lanes and not pool._active_item_ids:
+            if not pool._lanes and not pool._active_item_ids and not pool._starting_workers:
                 if (pool._permanent_failures or pool._transient_handoffs) and key[0] in _SCHEDULERS:
                     # A deferred worker may still need this failure history.
                     return
@@ -1986,16 +2326,25 @@ def _reclaim_idle_pool(pool: _RemoteWorkerPool) -> None:
 
 
 def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | None = None) -> bool:
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
     if _remote_shutdown_requested(services):
         return False
     try:
         item = services.session_queue.get_queue_item(int(item_id))
-    except Exception:
+    except SessionQueueItemNotFoundError:
         return False
 
-    # A delayed request must not resurrect a completed, canceled or already
-    # claimed job. The ordinary helper call still supports native dispatch.
-    if worker_key is not None and item.status not in {"pending", "waiting"}:
+    # A queued wakeup may arrive after its source item settles. In-progress
+    # Distributed helpers may still wake lanes for other eligible roots.
+    if item.status not in {"pending", "waiting", "in_progress"}:
+        return False
+    if worker_key is not None and item.status == "in_progress":
+        return False
+    # A resumed primary root must not wake or reserve a remote lane. Still
+    # allow the native dispatch helper in an in-progress Distributed job to
+    # wake workers for other fresh jobs in the queue.
+    if item.status in {"pending", "waiting"} and _has_primary_execution_progress(item):
         return False
     settings = _settings_for_queue_item(item)
     if settings is None:
@@ -2031,6 +2380,9 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                 )
         return False
 
+    if _cancel_if_owner_revoked(services, item):
+        return False
+
     if worker_key is not None:
         # Re-read and re-authorize the persisted graph. A delayed request is
         # a scheduling hint, not authority to contact an old destination.
@@ -2061,6 +2413,10 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
     try:
         pool.ensure_workers(settings.workers)
         return True
+    except RemoteOwnerRevokedError:
+        _cancel_if_owner_revoked(services, item)
+        _cancel_revoked_remote_only_items(services, pool.queue_id, pool.user_id)
+        return False
     finally:
         with _POOL_LOCK:
             pool._starting -= 1
@@ -2071,6 +2427,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
 # bounded in-memory wakeup queue. One asynchronous scheduler per queue service.
 _MAX_PENDING_SCHEDULE_IDS = 1024
 _DEFERRED_LANE_RETRY_SECONDS = 0.25
+_ADMISSION_RETRY_SECONDS = 2.0
 _ScheduleRequest = int | tuple[int, str]
 
 
@@ -2083,20 +2440,30 @@ class _PoolScheduler:
         self.rescan_not_before = 0.0
         self.wakeup = threading.Condition(_POOL_LOCK)
         self.thread: threading.Thread | None = None
+        self.start_retry_not_before = 0.0
 
 
 _SCHEDULERS: dict[int, _PoolScheduler] = {}
 
 
 def _schedule_item(services: Any, request: _ScheduleRequest) -> None:
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
     item_id = request if isinstance(request, int) else request[0]
+    worker_key = None if isinstance(request, int) else request[1]
     try:
-        if isinstance(request, int):
+        if worker_key is None:
             ensure_remote_worker_pool(services, item_id)
         else:
-            ensure_remote_worker_pool(services, item_id, worker_key=request[1])
+            ensure_remote_worker_pool(services, item_id, worker_key=worker_key)
+    except SessionQueueItemNotFoundError:
+        # Deletion may win after the initial lookup, too.
+        return
     except Exception as exc:
         services.logger.warning(f"Remote Workers: could not schedule queue item {item_id}: {exc}")
+        # A consumed hint is not settled by a failed read or scheduling attempt.
+        # Keep its target and retry through the bounded scheduler, not a new thread.
+        _enqueue_pool_requests([item_id], services, worker_key=worker_key, retry_delay=_DEFERRED_LANE_RETRY_SECONDS)
 
 
 def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
@@ -2178,39 +2545,47 @@ def _run_pool_scheduler(services: Any, state: _PoolScheduler) -> None:
             _reclaim_idle_pool(pool)
 
 
-def schedule_remote_worker_pools(item_ids: list[int], services: Any) -> None:
-    """Coalesce asynchronous pool startup without dropping admitted queue work."""
-    _enqueue_pool_requests(item_ids, services)
+def schedule_remote_worker_pools(item_ids: list[int], services: Any) -> bool:
+    """Accept a bounded asynchronous wakeup, not a synchronous worker probe."""
+    return _enqueue_pool_requests(item_ids, services)
 
 
-def _defer_worker_lanes(item_ids: list[int], services: Any, worker_key: str) -> None:
+def _defer_worker_lanes(
+    item_ids: list[int], services: Any, worker_key: str, *, retry_delay: float | None = None
+) -> None:
     """Retry an authorized worker later using persisted queue roots."""
-    _enqueue_pool_requests(item_ids, services, worker_key=worker_key)
+    _enqueue_pool_requests(item_ids, services, worker_key=worker_key, retry_delay=retry_delay)
 
 
-def _enqueue_pool_requests(item_ids: list[int], services: Any, *, worker_key: str | None = None) -> None:
+def _enqueue_pool_requests(
+    item_ids: list[int], services: Any, *, worker_key: str | None = None, retry_delay: float | None = None
+) -> bool:
     if not item_ids or _remote_shutdown_requested(services):
-        return
+        return False
 
     queue = getattr(services, "session_queue", None)
     if queue is None:
         services.logger.warning("Remote Workers: cannot schedule pools without an initialized queue service")
-        return
+        return False
 
     key = id(queue)
     with _POOL_LOCK:
         if _remote_shutdown_requested(services):
-            return
+            return False
         state = _SCHEDULERS.get(key)
         if state is None:
             state = _PoolScheduler()
             _SCHEDULERS[key] = state
         if not state.rescan:
-            due = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS if worker_key is not None else None
+            delay = _DEFERRED_LANE_RETRY_SECONDS if retry_delay is None else retry_delay
+            due = time.monotonic() + delay if worker_key is not None or retry_delay is not None else None
             for item_id in item_ids:
                 request = int(item_id) if worker_key is None else (int(item_id), worker_key)
-                # Duplicate retry hints do not postpone an already queued retry.
-                state.pending.setdefault(request, due)
+                # Duplicate hints cannot postpone an existing wakeup; a fresh
+                # immediate submission may promote a delayed general retry.
+                existing_due = state.pending.get(request)
+                if request not in state.pending or due is None or (existing_due is not None and due < existing_due):
+                    state.pending[request] = due
                 if len(state.pending) > _MAX_PENDING_SCHEDULE_IDS:
                     state.pending.clear()
                     state.rescan = True
@@ -2218,9 +2593,19 @@ def _enqueue_pool_requests(item_ids: list[int], services: Any, *, worker_key: st
                     # destinations. Throttle repeated overflow during contention.
                     state.rescan_not_before = due if due is not None else 0.0
                     break
-        if state.thread is not None:
-            state.wakeup.notify()
-            return
+        return _start_pool_scheduler_locked(services, state)
+
+
+def _start_pool_scheduler_locked(services: Any, state: _PoolScheduler) -> bool:
+    """Start or wake the single scheduler with _POOL_LOCK held."""
+    if state.thread is not None:
+        state.wakeup.notify()
+        return True
+    if time.monotonic() < state.start_retry_not_before:
+        return False
+    # A transient thread-start failure must not require another submission.
+    # No network work or sleep is performed on the submitting thread.
+    for _ in range(2):
         thread = threading.Thread(
             target=_run_pool_scheduler,
             args=(services, state),
@@ -2231,13 +2616,35 @@ def _enqueue_pool_requests(item_ids: list[int], services: Any, *, worker_key: st
         try:
             thread.start()
         except Exception as exc:
-            # Preserve bounded pending work for the next scheduling wakeup.
             state.thread = None
             services.logger.warning(f"Remote Workers: could not start pool scheduler: {exc}")
+        else:
+            return True
+    # Preserve bounded wakeups and throttle attempts during resource exhaustion.
+    state.start_retry_not_before = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS
+    return False
+
+
+def retry_remote_worker_scheduler(services: Any) -> None:
+    """Recover retained wakeups during native queue polling without probing workers."""
+    queue = getattr(services, "session_queue", None)
+    if queue is None or _remote_shutdown_requested(services):
+        return
+    key = id(queue)
+    # A newly admitted request starts its own scheduler. If its start fails after
+    # this check, the next poll will recover the retained wakeup.
+    if key not in _SCHEDULERS:
+        return
+    with _POOL_LOCK:
+        if _remote_shutdown_requested(services):
+            return
+        state = _SCHEDULERS.get(key)
+        if state is not None and state.thread is None:
+            _start_pool_scheduler_locked(services, state)
 
 
 def active_remote_item_ids(services: Any, user_id: str) -> set[int]:
-    """Snapshot the owner's active remote items for this queue service."""
+    """Snapshot the owner's live remote claims, independently of persisted queue roots."""
     with _POOL_LOCK:
         pools = [pool for key, pool in _POOLS.items() if key[0] == id(services.session_queue) and key[2] == user_id]
 

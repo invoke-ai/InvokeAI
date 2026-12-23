@@ -156,12 +156,13 @@ def test_non_transfer_request_remains_available(transfers_disabled, monkeypatch)
 
 
 def test_missing_model_handler_rejects_before_file_lookup(transfers_disabled, monkeypatch):
+    from invokeai.app.invocations.remote_worker import model_transfer_state
     from invokeai.app.invocations.remote_worker import remote_nodes as nodes
 
     resolve = Mock(side_effect=AssertionError("Unexpected local model access"))
     register = Mock(side_effect=AssertionError("Unexpected transfer registration"))
-    monkeypatch.setattr(nodes, "resolve_local_model_file", resolve)
-    monkeypatch.setattr(nodes, "register_model_transfer", register)
+    monkeypatch.setattr(sender, "resolve_local_model_file", resolve)
+    monkeypatch.setattr(model_transfer_state, "register_model_transfer", register)
     with pytest.raises(remote_client.RemoteInvokeError, match="Automatic Remote Worker model transfers are disabled"):
         nodes._transfer_missing_model_to_remote(
             context=Mock(),

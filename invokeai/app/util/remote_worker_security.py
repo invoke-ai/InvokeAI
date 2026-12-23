@@ -6,6 +6,7 @@ import ipaddress
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -24,6 +25,11 @@ _AUTHORITY = re.compile(r"(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]+)?")
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _BASE_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*")
 _NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*")
+
+
+def vault_path_for_root(root: Path) -> Path:
+    """Locate persisted Remote Workers data without initializing the credential vault."""
+    return root / "remote_workers" / "credentials.enc"
 
 
 class RemoteWorkerPolicyError(ValueError):

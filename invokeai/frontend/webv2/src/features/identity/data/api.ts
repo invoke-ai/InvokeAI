@@ -20,10 +20,21 @@ export interface UserDTO {
 export interface AuthStatus {
   setup_required: boolean;
   multiuser_enabled: boolean;
+  remote_workers_enabled?: boolean;
   strict_password_checking: boolean;
   admin_email: string | null;
   has_single_user_work: boolean;
 }
+
+// Server-wide capabilities arrive with native authentication bootstrap, before account resources activate.
+// An absent flag (older server) is unknown, never an authoritative denial.
+let remoteWorkersEnabled: boolean | undefined;
+
+export const getServerRemoteWorkersEnabled = (): boolean | undefined => remoteWorkersEnabled;
+
+export const setServerRemoteWorkersEnabled = (enabled: boolean | undefined): void => {
+  remoteWorkersEnabled = typeof enabled === 'boolean' ? enabled : undefined;
+};
 
 export interface LoginRequest {
   /** A username, or an email: the backend takes one with an `@` as an email. */

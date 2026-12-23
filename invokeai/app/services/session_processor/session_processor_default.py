@@ -93,6 +93,24 @@ def refuse_while_an_abandoned_worker_runs() -> None:
         )
 
 
+def storage_maintenance_active(services: InvocationServices) -> bool:
+    image_moves = getattr(services, "image_moves", None)
+    return image_moves is not None and image_moves.is_maintenance_active()
+
+
+@contextmanager
+def storage_maintenance_claim_guard(services: InvocationServices) -> Iterator[bool]:
+    """Serialize local and remote queue claims with Gallery maintenance reservations.
+
+    Never wait on the mutation lock: a lane must remain responsive to shutdown.
+    A reservation that follows a successful claim sees the committed running row.
+    """
+    image_moves = getattr(services, "image_moves", None)
+    mutation_lock = image_moves.image_mutation_lock(blocking=False) if image_moves is not None else nullcontext(True)
+    with mutation_lock as lock_acquired:
+        yield lock_acquired and not storage_maintenance_active(services)
+
+
 def queue_owner_is_active(
     services: InvocationServices, queue_item: SessionQueueItem, *, unreadable_is_active: bool = False
 ) -> bool:
@@ -137,15 +155,24 @@ def queue_owner_is_active(
     between nodes on a path with no exception handling of its own, and letting it escape
     would abandon the session without its normal teardown.
     """
+    return execution_owner_is_active(
+        services, queue_item.user_id, item_id=queue_item.item_id, unreadable_is_active=unreadable_is_active
+    )
+
+
+def execution_owner_is_active(
+    services: InvocationServices, user_id: str, *, item_id: int | None = None, unreadable_is_active: bool = False
+) -> bool:
+    """Share the execution authorization gate with pre-claim remote probes."""
     if not services.configuration.multiuser:
         return True
+    owner = f"{user_id} of queue item {item_id}" if item_id is not None else user_id
     for attempt in range(OWNER_LOOKUP_ATTEMPTS):
         try:
-            user = services.users.get(queue_item.user_id)
+            user = services.users.get(user_id)
         except Exception:
             services.logger.warning(
-                f"Could not verify owner {queue_item.user_id} of queue item {queue_item.item_id} "
-                f"(attempt {attempt + 1}/{OWNER_LOOKUP_ATTEMPTS})",
+                f"Could not verify owner {owner} (attempt {attempt + 1}/{OWNER_LOOKUP_ATTEMPTS})",
                 exc_info=True,
             )
             if attempt + 1 < OWNER_LOOKUP_ATTEMPTS:
@@ -153,14 +180,9 @@ def queue_owner_is_active(
             continue
         return user is not None and user.is_active
     if unreadable_is_active:
-        services.logger.warning(
-            f"Could not verify owner {queue_item.user_id} of queue item {queue_item.item_id} after it finished; "
-            "letting the completed work stand"
-        )
+        services.logger.warning(f"Could not verify owner {owner} after it finished; letting the completed work stand")
         return True
-    services.logger.error(
-        f"Could not verify owner {queue_item.user_id} of queue item {queue_item.item_id}; refusing execution"
-    )
+    services.logger.error(f"Could not verify owner {owner}; refusing execution")
     return False
 
 
@@ -1182,12 +1204,30 @@ class DefaultSessionProcessor(SessionProcessorBase):
         # The event is itself evidence of a committed deactivation, so when the re-read
         # cannot contradict it, the event stands.
         def _cancel_all() -> None:
-            from invokeai.app.invocations.remote_worker.worker_pool import active_remote_item_ids
-
             services = self._invoker.services
             if not services.configuration.multiuser:
                 return
-            item_ids.update(active_remote_item_ids(services, event_data.user_id))
+            queue = services.session_queue
+            user_id = event_data.user_id
+
+            # Persisted Remote Only work must be canceled even after a disabled restart.
+            # This passive, owner-scoped lookup does not load or lock the remote runtime.
+            from invokeai.app.invocations.remote_worker.early_dispatch import iter_queued_remote_only_items
+
+            try:
+                candidate_ids = queue.get_recoverable_remote_worker_item_ids(user_id=user_id, dispatch_only=True)
+                item_ids.update(item.item_id for item in iter_queued_remote_only_items(queue, user_id, candidate_ids))
+            except Exception:
+                services.logger.warning(
+                    "Remote Workers: could not read parked items for revoked owner %s", user_id, exc_info=True
+                )
+
+            # A previously enabled runtime may still have active claims after disablement.
+            # Take its snapshot after reading persisted roots so a newly claimed root is not missed.
+            if services.configuration.remote_workers_enabled or queue.remote_worker_runtime_used:
+                from invokeai.app.invocations.remote_worker.worker_pool import active_remote_item_ids
+
+                item_ids.update(active_remote_item_ids(services, user_id))
             for item_id in sorted(item_ids):
                 try:
                     owner = services.users.get(event_data.user_id)
@@ -1375,26 +1415,14 @@ class DefaultSessionProcessor(SessionProcessorBase):
         return status in ("canceled", "failed", "completed")
 
     def _is_image_move_maintenance_active(self) -> bool:
-        image_moves = getattr(self._invoker.services, "image_moves", None)
-        return image_moves is not None and image_moves.is_maintenance_active()
+        return storage_maintenance_active(self._invoker.services)
 
     def _dequeue_if_storage_maintenance_inactive(
         self, device: Optional[str]
     ) -> tuple[bool, Optional[SessionQueueItem]]:
-        """Atomically check storage maintenance state and claim the next queue item.
-
-        Gallery maintenance reserves its busy flag before taking the same mutation lock. If
-        this worker wins the lock first, the subsequent reservation sees the claimed item in
-        queue status; if maintenance wins, this worker leaves queued work pending.
-        """
-        image_moves = getattr(self._invoker.services, "image_moves", None)
-        mutation_lock = (
-            image_moves.image_mutation_lock(blocking=False) if image_moves is not None else nullcontext(True)
-        )
-        with mutation_lock as lock_acquired:
-            if not lock_acquired:
-                return False, None
-            if self._is_image_move_maintenance_active():
+        """Atomically check storage maintenance state and claim the next queue item."""
+        with storage_maintenance_claim_guard(self._invoker.services) as allowed:
+            if not allowed:
                 return False, None
             item = self._invoker.services.session_queue.dequeue(device=device)
             return True, item

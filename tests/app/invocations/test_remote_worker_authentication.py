@@ -1,6 +1,7 @@
 import io
 import json
 import ssl
+import urllib.error
 import urllib.request
 from email.message import Message
 from urllib.response import addinfourl
@@ -83,6 +84,121 @@ def test_multiuser_worker_uses_owner_credentials(monkeypatch, user_id):
     client._ensure_auth_mode()
 
     assert client._headers()["Authorization"] == "Bearer test-token"
+
+
+@pytest.mark.parametrize("revoked_during", ["auth_status", "credential_read", "token_refresh"])
+def test_owner_revocation_blocks_login_at_password_boundary(monkeypatch, revoked_during):
+    from unittest.mock import Mock
+
+    client = RemoteInvokeClient(RemoteConfig(base_url="https://worker", user_id="alice"))
+    active = True
+
+    def authorize():
+        if not active:
+            raise RemoteInvokeError("owner revoked")
+
+    def credentials(*_args):
+        nonlocal active
+        if revoked_during == "credential_read":
+            active = False
+        return {"email": "alice@example.test", "password": "secret"}
+
+    def request(method, path, **_kwargs):
+        nonlocal active
+        if path == "/api/v1/auth/status":
+            if revoked_during == "auth_status":
+                active = False
+            return b'{"multiuser_enabled": true}'
+        pytest.fail(f"Revoked owner attempted {method} {path}")
+
+    client.authorize_login = authorize
+    load = Mock(side_effect=credentials)
+    monkeypatch.setattr(credential_vault, "get_saved_credentials", load)
+    monkeypatch.setattr(client, "_request_raw", request)
+    if revoked_during == "token_refresh":
+        client._auth_checked = True
+        client._multiuser = True
+        active = False
+
+    with pytest.raises(RemoteInvokeError, match="owner revoked"):
+        client._ensure_auth_mode()
+    assert not client._token
+    assert load.call_count == (1 if revoked_during == "credential_read" else 0)
+
+
+@pytest.mark.parametrize("change", ["remove", "replace"])
+def test_token_refresh_uses_current_saved_credentials(monkeypatch, tmp_path, change):
+    # Keep the real account-scoped vault; only the external worker is simulated.
+    monkeypatch.setattr(credential_vault, "_vault_path", lambda: tmp_path / "credentials.enc")
+    url = "https://worker"
+    credential_vault.save_credentials("alice", url, "alice@example.com", "first-password")
+    credential_vault.save_credentials("bob", url, "bob@example.com", "other-password")
+    client = RemoteInvokeClient(RemoteConfig(base_url=url, user_id="alice"))
+    login_payloads = []
+    request_tokens = []
+
+    def request(method, path, **kwargs):
+        if path == "/api/v1/auth/status":
+            return b'{"multiuser_enabled": true}'
+        if path == "/api/v1/auth/login":
+            login_payloads.append(json.loads(kwargs["body"]))
+            return json.dumps({"token": f"token-{len(login_payloads)}"}).encode()
+        assert method == "GET"
+        assert path == "/api/v1/queue/default/i/7"
+        request_tokens.append(client._headers()["Authorization"])
+        if len(request_tokens) == 1:
+            if change == "remove":
+                credential_vault.delete_credentials("alice", url)
+            else:
+                credential_vault.save_credentials("alice", url, "alice@example.com", "replacement-password", False)
+            raise urllib.error.HTTPError(url + path, 401, "Unauthorized", None, io.BytesIO(b"expired"))
+        return b'{"item_id": 7, "queue_id": "default"}'
+
+    monkeypatch.setattr(client, "_request_raw", request)
+    first_login = {"email": "alice@example.com", "password": "first-password", "remember_me": True}
+    if change == "remove":
+        with pytest.raises(RemoteInvokeError, match="requires login"):
+            client.get_item(7)
+        assert login_payloads == [first_login]
+        assert request_tokens == ["Bearer token-1"]
+        assert "Authorization" not in client._headers()
+    else:
+        assert client.get_item(7) == {"item_id": 7, "queue_id": "default"}
+        assert login_payloads == [
+            first_login,
+            {"email": "alice@example.com", "password": "replacement-password", "remember_me": False},
+        ]
+        assert request_tokens == ["Bearer token-1", "Bearer token-2"]
+    assert credential_vault.get_saved_credentials("bob", url)["password"] == "other-password"
+
+
+def test_removing_credentials_does_not_prevent_cancel_with_existing_token(monkeypatch, tmp_path):
+    monkeypatch.setattr(credential_vault, "_vault_path", lambda: tmp_path / "credentials.enc")
+    url = "https://worker"
+    credential_vault.save_credentials("alice", url, "alice@example.com", "first-password")
+    client = RemoteInvokeClient(RemoteConfig(base_url=url, user_id="alice"))
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append((method, path))
+        if path == "/api/v1/auth/status":
+            return b'{"multiuser_enabled": true}'
+        if path == "/api/v1/auth/login":
+            assert json.loads(kwargs["body"])["password"] == "first-password"
+            return b'{"token": "existing-token"}'
+        assert client._headers()["Authorization"] == "Bearer existing-token"
+        return b'{"item_id": 7, "status": "canceled"}'
+
+    monkeypatch.setattr(client, "_request_raw", request)
+    client._ensure_auth_mode()
+    credential_vault.delete_credentials("alice", url)
+
+    assert client.cancel_queue_item(7)["status"] == "canceled"
+    assert calls == [
+        ("GET", "/api/v1/auth/status"),
+        ("POST", "/api/v1/auth/login"),
+        ("PUT", "/api/v1/queue/default/i/7/cancel"),
+    ]
 
 
 def test_multiuser_worker_requires_saved_credentials(monkeypatch):
@@ -250,7 +366,7 @@ def test_streamed_video_preserves_authentication_retry(monkeypatch, approved_wor
     ]
 
 
-def test_conflicting_credentials_report_login_required(monkeypatch):
+def test_noncanonical_saved_credentials_report_login_required(monkeypatch):
     from invokeai.app.api.routers.remote_workers import _probe_remote_worker
 
     users = {
@@ -284,17 +400,22 @@ def test_conflicting_credentials_report_login_required(monkeypatch):
 
     with pytest.raises(
         RemoteInvokeError,
-        match="requires login.*Conflicting saved Remote Worker credentials",
+        match="requires login",
     ) as error:
         client._ensure_auth_mode()
 
-    assert "Save the correct credentials again" in str(error.value)
+    assert "enter this worker's email and password" in str(error.value)
     assert "first-password" not in str(error.value)
     assert "second-password" not in str(error.value)
     assert "Authorization" not in client._headers()
-    assert client._credentials is None
 
-    availability = _probe_remote_worker("alice", "http://worker")
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "invokeai.app.api.routers.remote_workers.get_config",
+        lambda: SimpleNamespace(multiuser=False),
+    )
+    availability = _probe_remote_worker(SimpleNamespace(user_id="alice"), "http://worker")
 
     assert availability.status == "login_required"
     assert calls == [("GET", "/api/v1/auth/status")] * 2
