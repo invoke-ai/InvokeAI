@@ -1053,6 +1053,24 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
         )
 
     def _load_text_encoder(self, config: Qwen3VLEncoder_Checkpoint_Config) -> AnyModel:
+        return self.load_language_model(config, reserve=self._ram_cache.memory_manager.admit_construction)
+
+    def load_language_model(
+        self,
+        config: Qwen3VLEncoder_Checkpoint_Config,
+        *,
+        reserve: HostMemoryReserver,
+    ) -> AnyModel:
+        """Decode the file's language model into a `Qwen3VLModel`, without the visual tower and the LM head.
+
+        The encoder and the Text LLM view of the same file (`TextLLMQwen3VLLoader`) both load through here, so every
+        quantization decodes alike for both. `reserve` is asked for room before anything widens: the encoder passes
+        the memory manager's `admit_construction`; the Text LLM view adds the LM head it widens afterwards.
+
+        Where the weights run, whether fp8 stays packed and the compute dtype all come from this loader's load
+        decision (`_decision`), so a caller that serves the file another way gets the same answers by giving the
+        loader a config with the matching `cpu_only`.
+        """
         import torch
         from transformers import Qwen3VLModel
 
@@ -1081,7 +1099,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
                 layers=lambda entries: {qwen3vl_target_key(path): entry for path, entry in entries.items()},
                 payloads=_remap_qwen3vl_singlefile_keys,
             ),
-            reserve=self._ram_cache.memory_manager.admit_construction,
+            reserve=reserve,
         )
 
         if checkpoint.int8_layers:
@@ -1121,7 +1139,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.memory_manager.admit_construction,
+            reserve=reserve,
             source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=self._logger,
@@ -1199,12 +1217,14 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             # which is what this pass is for: an MXFP8 build's block scales are folded, and its language model
             # is held in fp8 rather than at twice the size. A folded embedding is not: Comfy's nvfp4 8B build
             # scales its token table, and cast again it would lose that scale for the accuracy cost measured
-            # above for exactly this table -- the reason the attach branch leaves every embedding alone.
+            # above for exactly this table -- the reason the attach branch leaves every embedding alone. An
+            # unscaled one is no exception: the Text LLM view ties a 4B's output head to this same table.
             self._apply_fp8_to_nn_module(
                 model,
                 storage_dtype=torch.float8_e4m3fn,
                 compute_dtype=model_dtype,
-                skip=lambda name, module: name in scaled_paths and not isinstance(module, torch.nn.Linear),
+                skip=lambda name, module: isinstance(module, torch.nn.Embedding)
+                or (name in scaled_paths and not isinstance(module, torch.nn.Linear)),
             )
         # Counted rather than assumed: on that nvfp4 build every Linear is packed and the embedding skipped, so
         # the pass leaves nothing in fp8, and saying it did would misdescribe the encoder.
