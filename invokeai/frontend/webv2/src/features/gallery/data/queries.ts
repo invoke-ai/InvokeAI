@@ -41,6 +41,7 @@ import {
 import {
   type GalleryItemLocation,
   type GalleryItemNames,
+  countGalleryBoardStarredItems,
   fetchImageIndexAvailability,
   getGalleryImageMetadata,
   getGalleryImageWorkflow,
@@ -237,6 +238,8 @@ export const galleryKeys = {
   itemNames: (owner: AccountScope, filter: CanonicalGalleryItemsFilter) =>
     [...galleryKeys.itemNamesForAccount(owner), filter] as const,
   imageIndexAvailability: (owner: AccountScope) => [...galleryKeys.all, 'image-index', getAccountKey(owner)] as const,
+  boardStarredCount: (owner: AccountScope, boardId: string) =>
+    [...galleryKeys.all, 'board-starred-count', getAccountKey(owner), boardId] as const,
   imageMetadata: (owner: AccountScope, imageName: string) =>
     [...galleryKeys.itemsRoot(), 'image-metadata', getAccountKey(owner), imageName] as const,
   imageHasWorkflow: (owner: AccountScope, imageName: string) =>
@@ -1096,6 +1099,24 @@ export const imageIndexAvailabilityOptions = () => {
         ? IMAGE_INDEX_UNAVAILABLE_POLL_MS
         : false,
     staleTime: IMAGE_INDEX_STALE_MS,
+  });
+};
+
+/** Never kept: stars change outside the gallery caches, and the count is only read while a delete confirmation is open. */
+export const galleryBoardStarredCountOptions = (boardId: string) => {
+  const owner = captureAccountScope();
+
+  return queryOptions({
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const count = await countGalleryBoardStarredItems(boardId, AbortSignal.any([signal, owner.signal]));
+
+      assertAccountScopeCurrent(owner);
+
+      return count;
+    },
+    queryKey: galleryKeys.boardStarredCount(owner, boardId),
+    staleTime: 0,
   });
 };
 

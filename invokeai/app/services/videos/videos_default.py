@@ -393,22 +393,30 @@ class VideoService(VideoServiceABC):
             self.__invoker.services.logger.error("Problem getting paginated video DTOs")
             raise e
 
-    def delete(self, video_name: str) -> None:
+    def delete(self, video_name: str, delete_starred: bool = True) -> bool:
         with self._delete_lock:
             token: object | None = None
             record_deleted = False
             try:
                 record = self.__invoker.services.video_records.get(video_name)
+                if not delete_starred and record.starred:
+                    return False
                 token = self.__invoker.services.video_files.stage_delete(
                     video_name, video_subfolder=record.video_subfolder
                 )
-                self.__invoker.services.video_records.delete(video_name)
+                if delete_starred:
+                    self.__invoker.services.video_records.delete(video_name)
+                elif self.__invoker.services.video_records.delete_many_keeping_starred([video_name]):
+                    # Starred after the read above: the delete refused the row, so the files go back.
+                    self.__invoker.services.video_files.rollback_delete(token)
+                    return False
                 record_deleted = True
                 try:
                     self.__invoker.services.video_files.commit_delete(token)
                 except Exception as cleanup_error:
                     self.__invoker.services.logger.error(f"Failed to purge staged video files: {cleanup_error}")
                 self._on_deleted(video_name)
+                return True
             except VideoFileDeleteException:
                 self.__invoker.services.logger.error("Failed to delete video file")
                 raise
@@ -444,7 +452,7 @@ class VideoService(VideoServiceABC):
                 ),
             )
 
-    def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
+    def delete_many(self, video_names: list[str], delete_starred: bool = True) -> MediaBatchOutcome:
         records = self.__invoker.services.video_records
         files = self.__invoker.services.video_files
         boards = self.__invoker.services.board_video_records
@@ -465,11 +473,13 @@ class VideoService(VideoServiceABC):
                 read=read,
                 begin=files.begin_delete,
                 delete_records=records.delete_many,
+                delete_unstarred_records=records.delete_many_keeping_starred,
                 abandon=files.abandon_delete,
                 commit=files.commit_delete,
                 notify_deleted=self._on_deleted,
                 log_error=self.__invoker.services.logger.error,
             ),
+            delete_starred=delete_starred,
         )
 
     def get_video_names(

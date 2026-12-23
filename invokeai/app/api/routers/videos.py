@@ -148,6 +148,10 @@ class VideoNamesBatch(BaseModel):
     )
 
 
+class DeleteVideosBatch(VideoNamesBatch):
+    delete_starred: bool = Field(default=True, description="Whether to allow deletion of starred videos")
+
+
 def _get_video_cache_control() -> str:
     if ApiDependencies.invoker.services.configuration.multiuser:
         return "private, no-store"
@@ -633,6 +637,7 @@ async def upload_video(
 def delete_video(
     current_user: CurrentUserOrDefault,
     video_name: str = PathParam(description="The name of the video to delete"),
+    delete_starred: bool = Query(default=True, description="Whether to allow deletion of starred videos"),
 ) -> DeleteVideosResult:
     _assert_video_action(video_name, current_user, ItemAction.Delete)
 
@@ -648,34 +653,37 @@ def delete_video(
 
     board_id = video_dto.board_id or "none"
     try:
-        ApiDependencies.invoker.services.videos.delete(video_name)
+        was_deleted = ApiDependencies.invoker.services.videos.delete(video_name, delete_starred=delete_starred)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete video")
 
     return DeleteVideosResult(
-        deleted_videos=[video_name],
+        deleted_videos=[video_name] if was_deleted else [],
         failed_videos=[],
-        affected_boards=[board_id],
+        affected_boards=[board_id] if was_deleted else [],
+        starred_skipped=[] if was_deleted else [video_name],
     )
 
 
 @videos_router.post("/delete", operation_id="delete_videos_from_list", response_model=DeleteVideosResult)
 def delete_videos_from_list(
     current_user: CurrentUserOrDefault,
-    batch: VideoNamesBatch,
+    batch: DeleteVideosBatch,
 ) -> DeleteVideosResult:
     names = partition_video_action(batch.video_names, current_user, ItemAction.Delete)
-    outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed)
+    outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed, delete_starred=batch.delete_starred)
     return DeleteVideosResult(
         deleted_videos=outcome.done,
         failed_videos=outcome.failed + names.undecided,
         affected_boards=outcome.affected_boards,
+        starred_skipped=outcome.starred_skipped,
     )
 
 
 @videos_router.delete("/uncategorized", operation_id="delete_uncategorized_videos", response_model=DeleteVideosResult)
 def delete_uncategorized_videos(
     current_user: CurrentUserOrDefault,
+    delete_starred: bool = Query(default=True, description="Whether to allow deletion of starred videos"),
 ) -> DeleteVideosResult:
     """Deletes all uncategorized videos owned by the current user (or all if admin).
 
@@ -688,11 +696,12 @@ def delete_uncategorized_videos(
         is_admin=current_user.is_admin,
     )
     names = partition_video_action(names_result.video_names, current_user, ItemAction.Delete)
-    outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed)
+    outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed, delete_starred=delete_starred)
     return DeleteVideosResult(
         deleted_videos=outcome.done,
         failed_videos=outcome.failed + names.undecided,
         affected_boards=outcome.affected_boards,
+        starred_skipped=outcome.starred_skipped,
     )
 
 

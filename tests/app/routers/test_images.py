@@ -689,11 +689,60 @@ def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
         assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] == "request-user"
 
     assert response.status_code == 200
-    images_service.delete_many.assert_called_once_with(["ok.png", "broken.png", "vanished.png"])
+    images_service.delete_many.assert_called_once_with(["ok.png", "broken.png", "vanished.png"], delete_starred=True)
     assert response.json() == {
         "deleted_images": ["ok.png"],
         "failed_images": ["broken.png", "undecided.png"],
         "affected_boards": ["board-1"],
+        "starred_skipped": [],
+    }
+
+
+@pytest.mark.parametrize("route", ["list", "uncategorized"])
+def test_delete_can_keep_starred_images(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, route: str
+) -> None:
+    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
+    board_images = MagicMock()
+    board_images.get_all_board_image_names_for_board.return_value = ["plain.png", "starred.png"]
+    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
+    images_service.delete_many.return_value = MediaBatchOutcome(
+        done=["plain.png"], vanished=[], failed=[], affected_boards=["none"], starred_skipped=["starred.png"]
+    )
+
+    if route == "list":
+        response = client.post(
+            "/api/v1/images/delete", json={"image_names": ["plain.png", "starred.png"], "delete_starred": False}
+        )
+    else:
+        response = client.delete("/api/v1/images/uncategorized", params={"delete_starred": "false"})
+
+    assert response.status_code == 200
+    images_service.delete_many.assert_called_once_with(["plain.png", "starred.png"], delete_starred=False)
+    assert response.json() == {
+        "deleted_images": ["plain.png"],
+        "failed_images": [],
+        "affected_boards": ["none"],
+        "starred_skipped": ["starred.png"],
+    }
+
+
+def test_single_delete_reports_a_protected_starred_image(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
+    images_service.get_dto.return_value.board_id = "board-1"
+    images_service.delete.return_value = False
+
+    response = client.delete("/api/v1/images/i/starred.png", params={"delete_starred": "false"})
+
+    assert response.status_code == 200
+    images_service.delete.assert_called_once_with("starred.png", delete_starred=False)
+    assert response.json() == {
+        "deleted_images": [],
+        "failed_images": [],
+        "affected_boards": [],
+        "starred_skipped": ["starred.png"],
     }
 
 
@@ -712,7 +761,7 @@ def test_uncategorized_delete_lists_every_account_for_an_admin(
 
     assert response.status_code == 200
     assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] is None
-    images_service.delete_many.assert_called_once_with(["theirs.png"])
+    images_service.delete_many.assert_called_once_with(["theirs.png"], delete_starred=True)
 
 
 @pytest.mark.parametrize("route", ["delete", "star", "unstar"])
