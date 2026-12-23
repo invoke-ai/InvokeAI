@@ -276,24 +276,85 @@ def test_no_strip_exceeds_the_budget(budget: int, monkeypatch: pytest.MonkeyPatc
     assert len(calls) > 2 * len({name for name, _, _ in calls})
 
 
-@pytest.mark.parametrize(("height", "width"), [(1024, 1024), (2048, 512)])
-@pytest.mark.parametrize("operation", OPERATIONS)
-def test_the_pass_holds_the_tensors_its_estimate_counts(operation: str, height: int, width: int) -> None:
-    """At the stock widths, counted on the meta device. A few strips of 16 MiB come on top; one more tensor of the
-    image's size, 128 channels wide, would be 256 MiB."""
+STOCK_WIDTHS = (128, 256, 512, 512)
+STRIPS_IN_FLIGHT = 8 * STRIP_ELEMENTS * torch.bfloat16.itemsize
+SMALL_DECODER = {"decoder_block_out_channels": (96, 192, 384, 384)}
+WIDER_DECODER = {"decoder_block_out_channels": (192, 384, 512, 512)}
+WIDER_ENCODER = {"block_out_channels": (192, 384, 512, 512)}
+WIDENING_DECODER = {"decoder_block_out_channels": (128, 256, 128, 512)}
+"""No level wider than the stock one's, but the decoder widens from 128 to 256 channels on its way to the image."""
+
+
+def _peak_of(config: dict[str, object], operation: str, height: int, width: int) -> int:
+    """The peak bytes of the strip pass of a VAE of `config` in bf16, counted on the meta device."""
     meta, dtype = torch.device("meta"), torch.bfloat16
     with meta:
         # The meta device materializes the whole score matrix of the mid block's attention, which CUDA's kernel does
         # not and Invoke's ROCm path computes in chunks.
-        vae = AutoencoderKLFlux2(block_out_channels=(128, 256, 512, 512), mid_block_add_attention=False).to(dtype)
+        vae = AutoencoderKLFlux2(**{"block_out_channels": STOCK_WIDTHS, **config}, mid_block_add_attention=False).to(
+            dtype
+        )
     with PeakDeviceBytes(meta) as allocated:
         if operation == "decode":
             decode_in_strips(vae, torch.empty(1, 32, height // 8, width // 8, device=meta, dtype=dtype))
         else:
             encode_in_strips(vae, torch.empty(1, 3, height, width, device=meta, dtype=dtype))
+    return allocated.peak
 
-    held = HELD_VALUES_PER_PIXEL[operation] * height * width * dtype.itemsize
-    assert held <= allocated.peak <= held + 8 * STRIP_ELEMENTS * dtype.itemsize
+
+def _held(operation: str, height: int, width: int) -> int:
+    return HELD_VALUES_PER_PIXEL[operation] * height * width * torch.bfloat16.itemsize
+
+
+@pytest.mark.parametrize(("height", "width"), [(1024, 1024), (2048, 512)])
+@pytest.mark.parametrize("operation", OPERATIONS)
+def test_the_pass_holds_the_tensors_its_estimate_counts(operation: str, height: int, width: int) -> None:
+    """At the stock widths, counted on the meta device. A few strips of 16 MiB come on top; one more tensor of the
+    image's size, 128 channels wide, would be 256 MiB."""
+    held = _held(operation, height, width)
+    assert held <= _peak_of({}, operation, height, width) <= held + STRIPS_IN_FLIGHT
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        SMALL_DECODER,
+        {"block_out_channels": (96, 192, 384, 384)},
+        {"block_out_channels": (128, 256, 256, 256), "decoder_block_out_channels": (64, 128, 512, 512)},
+        # The encoder's resnets widen at an eighth of the image's pixels or fewer, below what its first level holds.
+        {"block_out_channels": (128, 64, 512, 512), "decoder_block_out_channels": STOCK_WIDTHS},
+    ],
+    ids=["small-decoder", "narrow-all", "narrow-mixed", "encoder-narrowing-midway"],
+)
+@pytest.mark.parametrize("operation", OPERATIONS)
+def test_a_narrower_vae_runs_in_strips_and_holds_no_more_than_the_stock_estimate(
+    operation: str, config: dict[str, object]
+) -> None:
+    height = width = 1024
+    assert layers_run_in_strips(_config_of(config))
+    assert _peak_of(config, operation, height, width) <= _held(operation, height, width) + STRIPS_IN_FLIGHT
+
+
+@pytest.mark.parametrize(
+    ("config", "operation"),
+    [(WIDER_DECODER, "decode"), (WIDER_ENCODER, "encode"), (WIDENING_DECODER, "decode")],
+    ids=["wider-decoder", "wider-encoder", "widening-decoder"],
+)
+def test_a_vae_whose_strips_would_hold_more_than_the_estimate_counts_runs_the_whole_pass(
+    config: dict[str, object], operation: str
+) -> None:
+    """The reservation covers the stock widths' tensors only: the strip pass of a wider VAE needs more than that (at
+    2048 px, 3.00 and 1.50 GiB for the decoder's two buffers against the 3.96 GiB the shipped estimate reserves), and
+    a decoder resnet that widens takes a tensor for its shortcut, so such a VAE takes diffusers' pass, which is priced
+    as such."""
+    assert not layers_run_in_strips(_config_of(config))
+    assert _peak_of(config, operation, 1024, 1024) > _held(operation, 1024, 1024) + STRIPS_IN_FLIGHT
+
+
+def _config_of(config: dict[str, object]) -> dict[str, object]:
+    """The `config` a VAE built from it records: what `vae.config` holds, defaults included."""
+    with torch.device("meta"):
+        return dict(AutoencoderKLFlux2(**{"block_out_channels": STOCK_WIDTHS, **config}).config)
 
 
 def test_the_convolution_padding_is_restored_after_an_exception() -> None:
@@ -468,10 +529,59 @@ def test_an_untiled_pass_disables_tiling_the_vae_was_left_with(vae, latents) -> 
         ({"act_fn": "gelu"}, False),
         ({"up_block_types": ["UpDecoderBlock2D"] * 3 + ["AttnUpDecoderBlock2D"]}, False),
         ({"down_block_types": ["DownEncoderBlock2D"] * 3 + ["AttnDownEncoderBlock2D"]}, False),
+        ({"block_out_channels": [128, 256, 512, 512]}, True),
+        ({"decoder_block_out_channels": [96, 192, 384, 384]}, True),
+        ({"block_out_channels": [96, 192, 384, 384], "decoder_block_out_channels": None}, True),
+        ({"decoder_block_out_channels": []}, True),
+        ({"decoder_block_out_channels": [192, 384, 512, 512]}, False),
+        ({"block_out_channels": [192, 384, 512, 512]}, False),
+        ({"block_out_channels": [192, 384, 512, 512], "decoder_block_out_channels": [128, 256, 512, 512]}, False),
+        ({"block_out_channels": [128, 256, 768, 512]}, False),
+        ({"decoder_block_out_channels": [128, 256, 512, 768]}, False),
+        ({"decoder_block_out_channels": [128, 256, 128, 512]}, False),
     ],
-    ids=["defaults", "swish", "gelu", "attention-up", "attention-down"],
+    ids=[
+        "defaults",
+        "swish",
+        "gelu",
+        "attention-up",
+        "attention-down",
+        "stock-widths",
+        "small-decoder",
+        "decoder-falls-back-to-the-encoder",
+        "empty-decoder-falls-back",
+        "wider-decoder",
+        "wider-encoder",
+        "wider-encoder-stock-decoder",
+        "wider-deeper-encoder-level",
+        "wider-deeper-decoder-level",
+        "decoder-widening-toward-the-image",
+    ],
 )
 def test_the_layers_a_config_json_names_decide_whether_strips_run(config: dict[str, object], runs: bool) -> None:
     """A key the file omits takes the autoencoder's default: SiLU and four plain blocks each."""
     assert layers_run_in_strips(config) is runs
     assert layers_run_in_strips(_vae(**config).config) is runs
+
+
+@pytest.mark.parametrize(
+    "widths",
+    [
+        [128, 256, 512],
+        [128, 256, 512, 512, 512],
+        "128",
+        128,
+        [128, 256, 512, "512"],
+        [128, 256, 512, 512.0],
+        [128, 256, 512, True],
+        [128, 256, 512, 0],
+        [128, 256, -512, 512],
+        [128, 256, 512, None],
+    ],
+    ids=lambda widths: repr(widths),
+)
+@pytest.mark.parametrize("key", ["block_out_channels", "decoder_block_out_channels"])
+def test_a_config_json_whose_widths_are_not_four_integers_runs_diffusers_pass(key: str, widths: object) -> None:
+    """Three or five levels, or an entry that is no positive integer: the loader fails or builds another VAE, and a
+    config.json read by the calibration plan must not raise."""
+    assert layers_run_in_strips({key: widths}) is False

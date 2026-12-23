@@ -361,7 +361,8 @@ on.
   measured and the built-in estimate is larger. A tiled decode uses the measurements for each tile where they
   need more than the built-in values, and keeps the built-in values for what tiling adds. A model whose untiled decode
   runs in [strips](#tiled-vae-decode-and-encode) (FLUX.2 on NVIDIA and AMD GPUs, unless its VAE's configuration names
-  other layers, which run the whole pass instead) is measured in strips, and strip measurements do not change its tiled
+  other layers or wider blocks than the standard VAE's, which run the whole pass instead) is measured in strips, and
+  strip measurements do not change its tiled
   decodes: those are priced on the whole-pass measurements, so an older calibration from before strips, or one that
   another model sharing that line measured, can still raise the memory reserved per tile. Without any whole-pass
   measurement, tiles use the built-in values. Other models that decode the same way (for example, SD1.5 and SDXL models when you
@@ -415,7 +416,8 @@ On NVIDIA and AMD GPUs, the FLUX.2 VAE runs in strips when tiling is off: the re
 2048x2048 a decode needs about 3.6 GiB instead of 16.6 GiB (measured on an RTX 4090). FLUX.3, ERNIE-Image,
 MOSS-Image and Ideogram 4 with a standalone VAE use the same VAE. Where tiling is automatic (see the table below), it
 then only starts at very large images. On the CPU, Apple GPUs and Intel GPUs the VAE still runs whole, and so does a VAE whose configuration names other layers
-than the stock FLUX.2 VAE has (another activation, or attention blocks in its up or down blocks).
+than the stock FLUX.2 VAE has (another activation, or attention blocks in its up or down blocks) or wider blocks than its
+(128, 256, 512, 512) channels.
 
 | Model | Automatic (`auto_tiled_decode`) | Always (`force_tiled_decode`) | Per node (**Tiled** field) | Retried tiled after out of memory |
 | --- | --- | --- | --- | --- |

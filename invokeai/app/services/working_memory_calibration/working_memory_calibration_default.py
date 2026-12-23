@@ -101,6 +101,8 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 from invokeai.app.util.misc import uuid_string
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.load_default import resolve_submodel_path
+from invokeai.backend.model_manager.load.model_loaders.flux import FLUX2_VAE_STOCK_WIDTHS, flux2_vae_widths
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_strips import layers_run_in_strips
@@ -126,14 +128,30 @@ def _read_json(path: Path) -> Any:
         return None
 
 
+def _checkpoint_vae_config(path: Path) -> dict[str, Any]:
+    """The widths a FLUX.2 VAE checkpoint's loader builds, as the `config.json` entries `layers_run_in_strips` reads:
+    the stock widths where the file's header cannot be read or lacks the tensors that give them."""
+    try:
+        header = read_safetensors_header(path)
+        shapes = {key: entry["shape"] for key, entry in header.items()}
+        encoder, decoder = flux2_vae_widths(shapes)
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        encoder = decoder = FLUX2_VAE_STOCK_WIDTHS
+    return {"block_out_channels": encoder, "decoder_block_out_channels": decoder}
+
+
 def _flux2_vae_runs_whole_pass(model: AnyModelConfig, models_path: Path) -> bool:
-    """Whether the VAE the FLUX.2 loaders build for `model` (a Diffusers VAE folder, or a Diffusers or self-contained
-    SDNQ pipeline's own) runs the whole pass instead of strips: another class than `AutoencoderKLFlux2`, or layers the
+    """Whether the VAE the FLUX.2 loaders build for `model` (a standalone VAE, or a Diffusers or self-contained SDNQ
+    pipeline's own) runs the whole pass instead of strips: another class than `AutoencoderKLFlux2`, or layers the
     strips do not run (`layers_run_in_strips`). A file the loader cannot use counts as the stock VAE, where the loader
     fails anyway, and as the loader's own fallback where it has one. Never raises.
 
     - A standalone Diffusers VAE folder (`Flux2VAEDiffusersLoader`) is always `AutoencoderKLFlux2`: only its
-      `config.json` layers decide. Checkpoints load with the default layers.
+      `config.json` layers decide.
+    - A standalone VAE checkpoint (`Flux2VAELoader`) is always `AutoencoderKLFlux2` with the default layers, at the
+      widths its tensors' shapes give (`flux2_vae_widths`, read from the file's header); a file that cannot be read
+      counts as the stock widths. A FLUX.2 main checkpoint (`Flux2CheckpointModel`) loads its transformer only, and
+      decodes with a standalone VAE.
     - A Diffusers pipeline (`Flux2DiffusersModel`) takes the class from `model_index.json`'s `vae` entry, and loads
       `<path>/vae`, whatever submodel paths identification recorded.
     - A self-contained SDNQ pipeline (`Flux2SDNQCheckpointModel._load_vae`) loads the folder `resolve_submodel_path`
@@ -141,6 +159,8 @@ def _flux2_vae_runs_whole_pass(model: AnyModelConfig, models_path: Path) -> bool
     folder = models_path / model.path
     if model.type == ModelType.VAE and model.format == ModelFormat.Diffusers:
         vae_dir, vae_class = folder, "AutoencoderKLFlux2"
+    elif model.type == ModelType.VAE and model.format == ModelFormat.Checkpoint:
+        return not layers_run_in_strips(_checkpoint_vae_config(folder))
     elif model.type == ModelType.Main and model.format == ModelFormat.Diffusers:
         index = _read_json(folder / "model_index.json")
         entry = index.get("vae") if isinstance(index, dict) else None

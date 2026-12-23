@@ -19,7 +19,10 @@ The result is the whole pass's, not a tiled approximation:
   hook into the module call, keep working. A group norm's two weights are read and moved to the activation's device.
 
 Only the layers a FLUX.2 VAE is built of by default are handled: resnet blocks with SiLU, strided downsampling, nearest
-upsampling, and a mid block that is called as it is. A VAE whose config names others runs diffusers' pass.
+upsampling, and a mid block that is called as it is, at block widths no larger than the stock (128, 256, 512, 512) and
+a decoder that never widens toward the image: the working-memory estimate counts the stock widths' tensors
+(`HELD_VALUES_PER_PIXEL`). A VAE whose config names other layers or widths runs diffusers' pass
+(`layers_run_in_strips`).
 """
 
 import math
@@ -45,8 +48,9 @@ slower than at the heights around it."""
 HELD_VALUES_PER_PIXEL: Final[Mapping[Literal["decode", "encode"], int]] = MappingProxyType(
     {"decode": 256 + 128 + 3, "encode": 3 + 128 + 128}
 )
-"""What a pass at the stock block widths (128, 256, 512, 512) holds at its peak, in values per output pixel: a decode
-its two buffers (`_decoder_buffers`) and the image, an encode the image, the first convolution's output and a resnet's
+"""What a pass at the stock block widths (128, 256, 512, 512) holds at its peak, in values per output pixel. A VAE runs
+in strips only at widths that hold no more (`layers_run_in_strips`). A decode holds its two
+buffers (`_decoder_buffers`) and the image, an encode the image, the first convolution's output and a resnet's
 intermediate result. The strips in flight come on top, about 0.1 GiB in bf16 at 1024 px. The working-memory estimate
 never reserves less."""
 
@@ -88,16 +92,41 @@ def runs_in_strips(vae: torch.nn.Module, device: torch.device) -> bool:
 
 
 def layers_run_in_strips(config: Mapping[str, Any]) -> bool:
-    """Whether a FLUX.2 VAE with this diffusers config (its `config.json`, or `vae.config`) is built of only the layers
-    the strips run: SiLU and the plain encoder and decoder blocks. A key the config omits takes the default of
-    `AutoencoderKLFlux2.__init__` (SiLU, four plain blocks each), which is what a stock VAE has."""
+    """Whether a FLUX.2 VAE with this diffusers config (its `config.json`, or `vae.config`) runs over strips: it is
+    built of only the layers the strips run (SiLU and the plain encoder and decoder blocks), none of its four levels is
+    wider than the stock VAE's, and its decoder's levels never widen toward the image, as the stock ones do not. A key
+    the config omits takes the default of `AutoencoderKLFlux2.__init__` (SiLU, four plain blocks each, the stock
+    widths), which is what a stock VAE has.
+
+    The widths keep the working-memory estimate true: `HELD_VALUES_PER_PIXEL` and the shipped `vae.strips` lines are
+    the stock widths'. Each tensor a pass holds is as large as the widest of the levels that share it, and grows with
+    that level's channels, so levels no wider than the stock ones hold no more than the estimate counts. A decoder
+    resnet that widens its input takes a tensor of its own for the shortcut (`_resnet`), which the estimate does not
+    count. Any other VAE runs diffusers' pass. Never raises on a width the diffusers config would not accept: such a VAE
+    does not run in strips.
+    """
+    encoder_widths = config.get("block_out_channels", _STOCK_WIDTHS)
+    decoder_widths = config.get("decoder_block_out_channels") or encoder_widths  # diffusers' own fallback
     return (
         config.get("act_fn", "silu") in ("silu", "swish")
         and set(config.get("down_block_types", _STOCK_DOWN_BLOCKS)) == {"DownEncoderBlock2D"}
         and set(config.get("up_block_types", _STOCK_UP_BLOCKS)) == {"UpDecoderBlock2D"}
+        and _within_stock_widths(encoder_widths)
+        and _within_stock_widths(decoder_widths)
+        # The decoder runs its levels from the last to the first.
+        and list(decoder_widths) == sorted(decoder_widths)
     )
 
 
+def _within_stock_widths(widths: object) -> bool:
+    return (
+        isinstance(widths, (list, tuple))
+        and len(widths) == len(_STOCK_WIDTHS)
+        and all(type(width) is int and 0 < width <= stock for width, stock in zip(widths, _STOCK_WIDTHS, strict=True))
+    )
+
+
+_STOCK_WIDTHS: Final = (128, 256, 512, 512)
 _STOCK_DOWN_BLOCKS: Final = ("DownEncoderBlock2D",) * 4
 _STOCK_UP_BLOCKS: Final = ("UpDecoderBlock2D",) * 4
 

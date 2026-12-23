@@ -348,7 +348,7 @@ Calibration मापता है कि किसी model का VAE decode �
   GPU पर था, उन्हें छोड़ दिया जाता है, और Model Manager उन sizes को गिने न गए के रूप में दिखाता है। बड़े decodes मापे गए और
   built-in estimate में से जो बड़ा हो, वह इस्तेमाल करते हैं। Tiled decode हर tile के लिए माप इस्तेमाल करता है जहाँ उन्हें
   built-in values से ज़्यादा चाहिए, और tiling जो जोड़ता है उसके लिए built-in values रखता है। जिस model का untiled decode
-  [strips](#tiled-vae-decode-and-encode) में चलता है (NVIDIA और AMD GPUs पर FLUX.2, सिवाय इसके कि उसके VAE का config दूसरी layers का नाम ले, तब पूरा pass चलता है) उसे strips में मापा जाता है,
+  [strips](#tiled-vae-decode-and-encode) में चलता है (NVIDIA और AMD GPUs पर FLUX.2, सिवाय इसके कि उसके VAE का config दूसरी layers या standard VAE से चौड़े blocks का नाम ले, तब पूरा pass चलता है) उसे strips में मापा जाता है,
   और strips के माप उसके tiled decodes को नहीं बदलते: वे whole-pass मापों पर आँके जाते हैं, इसलिए strips से पहले की कोई पुरानी calibration, या वह जो उसी line को
   साझा करने वाले किसी दूसरे model ने मापी, अब भी हर tile के लिए आरक्षित memory बढ़ा सकती है। whole-pass का कोई माप न हो, तो tiles built-in values इस्तेमाल करते हैं। एक ही तरीके से decode करने वाले दूसरे models (उदाहरण के लिए, SDXL model calibrate करने पर SD1.5 और SDXL
   models) भी माप इस्तेमाल करते हैं। क्योंकि estimate तय करता है कि किसी बड़े decode को पहले से tiles में कब
@@ -396,7 +396,7 @@ decoded tiles और इमेज की दो copies एक साथ रख�
 post-processing इसके ऊपर आते हैं। 512 px tile पर 24576x24576 FLUX.1 decode ने RX 9060 XT पर 13.4 GiB और RTX 4090 पर 16.5 GiB
 मापा, और Invoke कम से कम उतना reserve करता है। छोटी इमेज पर tiling में कुछ speed जाती है, और tiled result, untiled result के pixel-identical नहीं होता।
 
-NVIDIA और AMD GPU पर, tiling बंद होने पर FLUX.2 VAE strips में चलता है: नतीजा untiled pass जैसा ही रहता है, और 2048x2048 पर एक decode को 16.6 GiB की जगह लगभग 3.6 GiB चाहिए (RTX 4090 पर मापा गया)। FLUX.3, ERNIE-Image, MOSS-Image और standalone VAE वाला Ideogram 4 यही VAE इस्तेमाल करते हैं। जहाँ tiling automatic है (नीचे की table देखें), वहाँ वह तब सिर्फ़ बहुत बड़ी इमेज पर शुरू होती है। CPU, Apple GPU और Intel GPU पर VAE अब भी पूरा चलता है, और वह VAE भी जिसका config standard FLUX.2 VAE से अलग layers (दूसरा activation, या up/down blocks में attention blocks) का नाम लेता है।
+NVIDIA और AMD GPU पर, tiling बंद होने पर FLUX.2 VAE strips में चलता है: नतीजा untiled pass जैसा ही रहता है, और 2048x2048 पर एक decode को 16.6 GiB की जगह लगभग 3.6 GiB चाहिए (RTX 4090 पर मापा गया)। FLUX.3, ERNIE-Image, MOSS-Image और standalone VAE वाला Ideogram 4 यही VAE इस्तेमाल करते हैं। जहाँ tiling automatic है (नीचे की table देखें), वहाँ वह तब सिर्फ़ बहुत बड़ी इमेज पर शुरू होती है। CPU, Apple GPU और Intel GPU पर VAE अब भी पूरा चलता है, और वह VAE भी जिसका config standard FLUX.2 VAE से अलग layers (दूसरा activation, या up/down blocks में attention blocks) का नाम लेता है, या जिसके blocks standard VAE के (128, 256, 512, 512) channels से चौड़े हैं।
 
 | Model | Automatic (`auto_tiled_decode`) | हमेशा (`force_tiled_decode`) | हर node में (**Tiled** field) | Out of memory के बाद tiled के साथ दोबारा कोशिश |
 | --- | --- | --- | --- | --- |
