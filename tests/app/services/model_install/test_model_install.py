@@ -4,6 +4,7 @@ Test the model installer
 
 import errno
 import gc
+import io
 import json
 import os
 import platform
@@ -21,6 +22,8 @@ from typing import Any, Callable, Dict, Optional
 from unittest.mock import MagicMock
 
 import pytest
+from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
 from pydantic_core import Url
 from requests import ConnectionError as RequestsConnectionError
 from requests import HTTPError, Request, Response, Timeout
@@ -2766,8 +2769,13 @@ def test_huggingface_blob_url_uses_resolve_download_url(mm2_installer: ModelInst
 
 
 @pytest.mark.timeout(timeout=10, method="thread")
-def test_huggingface_install(mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig) -> None:
-    source = URLModelSource(url=Url("https://huggingface.co/stabilityai/sdxl-turbo"))
+@pytest.mark.parametrize(
+    "url", ["https://huggingface.co/stabilityai/sdxl-turbo", "https://huggingface.co/stabilityai/sdxl-turbo/"]
+)
+def test_huggingface_install(
+    mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig, url: str
+) -> None:
+    source = URLModelSource(url=Url(url))
 
     bus: TestEventService = mm2_installer.event_bus
     store = mm2_installer.record_store
@@ -6740,6 +6748,1237 @@ def test_download_and_cache_model_never_looks_up_a_commit(
     assert len(branch.gets) == 1
 
 
+class _StallMidBodyAdapter(BaseAdapter):
+    """Serves `data`, but its body stops after `first` bytes until `release` is set.
+
+    `first_chunk_sent` is set once the client came back for more, so the first bytes are already written to disk.
+    """
+
+    def __init__(self, data: bytes, first: int) -> None:
+        super().__init__()
+        self._data = data
+        self._first = first
+        self.release = threading.Event()
+        self.first_chunk_sent = threading.Event()
+        self.gets = 0
+
+    def send(self, request, **kwargs):
+        self.gets += 1
+        remaining = [self._data[: self._first], self._data[self._first :]]
+        adapter = self
+
+        class _Body:
+            def read(self, amt: Optional[int] = None) -> bytes:
+                if not remaining:
+                    return b""
+                if len(remaining) == 1:
+                    adapter.first_chunk_sent.set()
+                    adapter.release.wait(timeout=30)
+                return remaining.pop(0)
+
+            def close(self) -> None:
+                pass
+
+        response = Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(self._data))
+        response.url = request.url
+        response.request = request
+        response.raw = _Body()
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def test_download_and_cache_model_ignores_a_partial_left_by_an_earlier_run(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A `.downloading` file in the cache, as an older version leaves it, is never returned; once the finished entry is
+    published it is superseded and removed, however young."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    (cache_dir / f"{_TI_FILE}.downloading").write_bytes(b"\x00\x01")
+
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path == cache_dir / _TI_FILE
+    assert path.read_bytes() == data
+    assert [p.name for p in cache_dir.iterdir()] == [_TI_FILE]
+    assert _staging_dirs(cache_dir) == []
+
+
+def _staging_root(cache_dir: Path) -> Path:
+    return cache_dir.parent / ".staging"
+
+
+# Names the installer gives its staging directories: `dl-` and 32 hex digits.
+_OLD_DL, _FRESH_DL, _LIVE_DL, _DEAD_DL = (f"dl-{c * 32}" for c in "abcd")
+
+
+def _age(path: Path, days: float = 2) -> None:
+    then = time.time() - days * 24 * 3600
+    os.utime(path, (then, then))
+
+
+def _staging_dirs(cache_dir: Path) -> list[str]:
+    """Names of the staging directories; lock files, which POSIX leaves behind, are not counted."""
+    root = _staging_root(cache_dir)
+    return sorted(p.name for p in root.iterdir() if p.is_dir()) if root.exists() else []
+
+
+def _seed_interrupted_repo_download(cache_dir: Path, diffusers_dir: Path) -> Path:
+    """The layout an older version left behind: a finished part next to a partial one."""
+    repo_dir = cache_dir / "sdxl-turbo"
+    (repo_dir / "vae").mkdir(parents=True)
+    (repo_dir / "model_index.json").write_bytes((diffusers_dir / "model_index.json").read_bytes())
+    (repo_dir / "vae" / "diffusion_pytorch_model.fp16.safetensors.downloading").write_bytes(b"partial")
+    return repo_dir
+
+
+def _assert_complete_repo(path: Path, cache_dir: Path, diffusers_dir: Path) -> None:
+    assert [p.name for p in (path / "vae").iterdir() if p.name.endswith(".safetensors")]
+    assert (path / "model_index.json").read_bytes() == (diffusers_dir / "model_index.json").read_bytes()
+    assert not [p for p in cache_dir.rglob("*") if p.name.endswith(".downloading")]
+
+
+def test_download_and_cache_model_retries_a_repo_after_its_metadata_was_unavailable(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A failed metadata fetch must not leave a directory the next call returns as a finished download."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    api = "https://huggingface.co/api/models/stabilityai/sdxl-turbo"
+    online = mm2_session.get_adapter(api)
+    mm2_session.mount(api, _RaisingAdapter(RequestsConnectionError("offline")))
+
+    with pytest.raises(ModelMetadataUnavailableError):
+        mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    assert _staging_dirs(cache_dir) == []
+
+    mm2_session.mount(api, online)
+    path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+
+    assert path == repo_dir
+    _assert_complete_repo(path, cache_dir, diffusers_dir)
+
+
+def test_download_and_cache_model_never_reuses_files_of_an_earlier_attempt(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A stale file of the same size as the current one must not survive from an interrupted attempt."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    remote = (diffusers_dir / "model_index.json").read_bytes()
+    stale = bytes([remote[0] ^ 1]) + remote[1:]
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    (repo_dir / "model_index.json").write_bytes(stale)
+
+    path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+
+    assert path == repo_dir
+    assert (path / "model_index.json").read_bytes() == remote
+
+
+def test_download_and_cache_model_waits_for_a_download_that_has_written_a_chunk(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second request for a source whose download is under way waits for it instead of taking its partial file."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    stalled = _StallMidBodyAdapter(data, first=len(data) // 2)
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT, get=stalled))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    results: dict[str, Path] = {}
+    errors: list[BaseException] = []
+    second_waits = threading.Event()
+    entered: list[str] = []
+    in_process_lock = mm2_installer._download_cache_lock
+
+    class _AnnouncedLock:
+        """The per-process lock, announcing the second request that is about to wait on it."""
+
+        def __init__(self, lock: threading.Lock) -> None:
+            self._lock = lock
+
+        def __enter__(self) -> None:
+            entered.append(threading.current_thread().name)
+            if len(entered) == 2:
+                second_waits.set()
+            self._lock.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            self._lock.release()
+
+    monkeypatch.setattr(mm2_installer, "_download_cache_lock", lambda key: _AnnouncedLock(in_process_lock(key)))
+
+    def _request(name: str) -> None:
+        try:
+            results[name] = mm2_installer.download_and_cache_model(url)
+        except BaseException as excp:  # surfaced by the assertions below
+            errors.append(excp)
+
+    first = threading.Thread(target=_request, args=("first",), name="first")
+    second = threading.Thread(target=_request, args=("second",), name="second")
+    first.start()
+    try:
+        assert stalled.first_chunk_sent.wait(timeout=10)
+        # A download under way lives in a private staging directory, never in the cache directory proper.
+        assert not cache_dir.exists()
+        assert len(_staging_dirs(cache_dir)) == 1
+
+        second.start()
+        # The second request is about to wait on the in-process lock, which the first releases only after it has
+        # published. It started no download of its own (`gets == 1` below).
+        assert second_waits.wait(timeout=10)
+    finally:
+        stalled.release.set()
+        first.join(timeout=10)
+        if second.ident is not None:
+            second.join(timeout=10)
+
+    assert errors == []
+    assert not first.is_alive() and not second.is_alive()
+    assert results["first"] == results["second"]
+    assert results["second"].read_bytes() == data
+    assert stalled.gets == 1
+    assert [p.name for p in cache_dir.iterdir()] == [_TI_FILE]
+
+
+def test_download_and_cache_model_reaps_day_old_orphans_only_on_a_miss(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A miss removes leftovers nothing has written to for a day, of any source; a hit touches nothing."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    staging_root = _staging_root(cache_dir)
+    two_days_ago = time.time() - 2 * 24 * 3600
+
+    def _seed_orphans() -> None:
+        for name in (_OLD_DL, _FRESH_DL):
+            (staging_root / name).mkdir(parents=True, exist_ok=True)
+            (staging_root / name / "x.downloading").write_bytes(b"x")
+        for path in (staging_root / _OLD_DL / "x.downloading", staging_root / _OLD_DL):
+            os.utime(path, (two_days_ago, two_days_ago))
+
+    _seed_orphans()
+    cache_dir.mkdir(parents=True)
+    legacy_partial = cache_dir / "legacy.bin.downloading"
+    legacy_partial.write_bytes(b"x")
+    os.utime(legacy_partial, (two_days_ago, two_days_ago))
+
+    mm2_installer.download_and_cache_model(url)
+
+    assert sorted(p.name for p in cache_dir.iterdir()) == [_TI_FILE]
+    assert _staging_dirs(cache_dir) == [_FRESH_DL]
+
+    _seed_orphans()
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path.read_bytes() == data
+    assert _staging_dirs(cache_dir) == [_OLD_DL, _FRESH_DL]
+
+
+def test_download_and_cache_model_keeps_the_staging_directory_of_a_live_writer(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A day-old staging directory is not reaped while its writer holds its lock file."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    two_days_ago = time.time() - 2 * 24 * 3600
+    for name in (_LIVE_DL, _DEAD_DL):
+        directory = _staging_root(cache_dir) / name
+        directory.mkdir(parents=True)
+        (directory / "x.downloading").write_bytes(b"x")
+        os.utime(directory / "x.downloading", (two_days_ago, two_days_ago))
+        os.utime(directory, (two_days_ago, two_days_ago))
+
+    with FileLock(_staging_root(cache_dir) / f"{_LIVE_DL}.lock"):
+        mm2_installer.download_and_cache_model(url)
+
+    # The unlocked sibling shows the reaper ran, so the held one was spared by its lock alone.
+    assert _staging_dirs(cache_dir) == [_LIVE_DL]
+    assert (_staging_root(cache_dir) / _LIVE_DL / "x.downloading").read_bytes() == b"x"
+
+
+def test_download_and_cache_model_reaps_only_what_the_installer_owns(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """In a shared or custom cache, an old directory under `.staging` is not the installer's just because it is old."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    root = _staging_root(cache_dir)
+    for name in ("someone-elses-data", "dl-not-a-uuid", _OLD_DL):
+        (root / name).mkdir(parents=True)
+        (root / name / "notes.txt").write_bytes(b"keep")
+        _age(root / name / "notes.txt")
+        _age(root / name)
+
+    mm2_installer.download_and_cache_model(url)
+
+    assert _staging_dirs(cache_dir) == ["dl-not-a-uuid", "someone-elses-data"]
+    assert (root / "someone-elses-data" / "notes.txt").read_bytes() == b"keep"
+
+
+def _make_dir_link(link: Path, target: Path, kind: str) -> None:
+    """A directory symlink, or a Windows junction (which needs no privilege)."""
+    if kind == "junction":
+        if os.name != "nt":
+            pytest.skip("junctions exist on Windows only")
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("cannot create symlinks here")
+
+
+def _remove_dir_link(link: Path) -> None:
+    try:
+        os.unlink(link)
+    except OSError:
+        os.rmdir(link)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_download_and_cache_model_never_follows_links_when_reaping(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, tmp_path: Path, kind: str
+) -> None:
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    root = _staging_root(cache_dir)
+    elsewhere = tmp_path / "elsewhere"
+    foreign = elsewhere / _OLD_DL
+    foreign.mkdir(parents=True)
+    (foreign / "notes.txt").write_bytes(b"keep")
+    _age(foreign / "notes.txt")
+    _age(foreign)
+    cache_dir.parent.mkdir(parents=True, exist_ok=True)
+    root.mkdir()
+    _make_dir_link(root / _OLD_DL, foreign, kind)
+    other_url = url + "&again=1"  # a miss, so the reaper runs again
+    mm2_session.mount(other_url, _HFFileAdapter(data, _TI_COMMIT))
+    mm2_installer.download_and_cache_model(other_url)
+
+    assert (foreign / "notes.txt").read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_link_inside_an_aged_staging_orphan_does_not_keep_it_alive(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, tmp_path: Path, kind: str
+) -> None:
+    """What a link leads to is somebody else's and may be fresh or huge: it neither keeps the orphan nor is walked."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    (fresh / "model.bin").write_bytes(b"keep")
+    orphan = _staging_root(cache_dir) / _OLD_DL
+    orphan.mkdir(parents=True)
+    (orphan / "x.downloading").write_bytes(b"x")
+    _make_dir_link(orphan / "linked", fresh, kind)
+    _age(orphan / "x.downloading")
+    _age(orphan)
+
+    mm2_installer.download_and_cache_model(url)
+
+    assert _staging_dirs(cache_dir) == []
+    assert (fresh / "model.bin").read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_discard_removes_a_link_and_never_what_it_points_to(tmp_path: Path, kind: str) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "keep.txt").write_bytes(b"keep")
+    link = tmp_path / "link"
+    _make_dir_link(link, target, kind)
+
+    ModelInstallService._discard(link)
+
+    assert not os.path.lexists(link)
+    assert (target / "keep.txt").read_bytes() == b"keep"
+
+
+def test_download_and_cache_model_reaps_old_set_aside_files_and_lock_files_without_an_entry(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    root = _staging_root(cache_dir)
+    root.mkdir(parents=True)
+    old_file, young_file = root / _OLD_DL, root / _FRESH_DL
+    old_file.write_bytes(b"set-aside partial")
+    young_file.write_bytes(b"set-aside partial")
+    _age(old_file)
+    lock_without_entry = root / f"{_DEAD_DL}.lock"
+    lock_without_entry.write_bytes(b"")
+
+    mm2_installer.download_and_cache_model(url)
+
+    # (The reaper leaves a lock file of its own beside an entry it spared.)
+    assert sorted(p.name for p in root.iterdir() if p.name not in (f"{_FRESH_DL}.lock",)) == [_FRESH_DL]
+
+
+@pytest.mark.parametrize("source", ["/.staging", "/.locks", "..", "/"])
+def test_download_and_cache_model_rejects_a_source_named_like_a_shared_directory(
+    mm2_installer: ModelInstallService, tmp_path: Path, source: str
+) -> None:
+    root = mm2_installer.app_config.download_cache_path
+    (root / ".staging").mkdir(parents=True)
+    (root / ".staging" / "dl-someone").mkdir()
+    before = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+
+    with pytest.raises(ValueError, match="cannot be used"):
+        mm2_installer.download_and_cache_model(source)
+
+    assert sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) == before
+
+
+def test_download_and_cache_model_leaves_nothing_behind_when_the_download_fails(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT, get=TestAdapter(b"", status=503)))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+
+    with pytest.raises(Exception, match="SERVICE UNAVAILABLE"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert not cache_dir.exists()
+    assert _staging_dirs(cache_dir) == []
+    if os.name == "nt":  # POSIX leaves lock files behind by design
+        assert list(_staging_root(cache_dir).iterdir()) == []
+
+
+def test_download_and_cache_model_hit_writes_nothing(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    url = _ti_url("main") + "?download=true"
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    (cache_dir / _TI_FILE).write_bytes(b"cached")
+
+    def _listing() -> list[tuple[str, int]]:
+        return sorted(
+            (p.relative_to(cache_dir.parent).as_posix(), p.stat().st_mtime_ns) for p in cache_dir.parent.rglob("*")
+        )
+
+    before = _listing()
+
+    assert mm2_installer.download_and_cache_model(url) == cache_dir / _TI_FILE
+    assert _listing() == before
+    assert not (cache_dir.parent / ".locks").exists() and not (cache_dir.parent / ".staging").exists()
+
+
+def test_download_and_cache_model_publishes_by_rename_and_never_copies(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    monkeypatch.setattr(model_install_default, "_MOVE_RETRY_DELAY_SECONDS", 0.0)
+    real_rename = os.rename
+    failures = {"left": 10**6}
+    publishes: list[int] = []
+
+    def _locked_rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(dst).parent == cache_dir:
+            publishes.append(1)
+            if failures["left"] > 0:
+                failures["left"] -= 1
+                raise PermissionError(13, "held by a scanner", str(src))
+        real_rename(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", _locked_rename)
+
+    # A rename that keeps failing propagates: no entry, in particular no copy, appears in the cache directory.
+    with pytest.raises(PermissionError):
+        mm2_installer.download_and_cache_model(url)
+    assert len(publishes) == 5
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+
+    # A rename that fails once is retried.
+    failures["left"] = 1
+    path = mm2_installer.download_and_cache_model(url)
+    assert path == cache_dir / _TI_FILE
+    assert path.read_bytes() == data
+
+
+@pytest.mark.parametrize("unreadable_during", ["first lookup", "publication"])
+def test_publishing_never_adds_a_second_entry_beside_one_it_could_not_read(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    monkeypatch: pytest.MonkeyPatch,
+    unreadable_during: str,
+) -> None:
+    """An I/O error while inspecting the first winner must end in that winner or in an error, never in a second file
+    published beside it (two downloads of one source name their file differently)."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"second"], ["two.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    winner = cache_dir / "one.bin"
+    real_exists = Path.exists
+    failures = {"left": 0}
+
+    def _exists(path: Path, *args: Any, **kwargs: Any) -> bool:
+        if path == winner and failures["left"]:
+            failures["left"] -= 1
+            raise OSError(errno.EIO, "disk error")
+        return real_exists(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", _exists)
+
+    if unreadable_during == "first lookup":
+        # The lock-free lookup meets one I/O error on the winner; it must fall through to the locked lookup, which
+        # finds the winner, instead of failing or downloading.
+        cache_dir.mkdir(parents=True)
+        winner.write_bytes(b"first")
+        failures["left"] = 1
+        assert mm2_installer.download_and_cache_model(url) == winner
+        assert adapter.gets == 0
+    else:
+        # The winner is published by somebody else while this call downloads, and cannot be read when this call
+        # comes to publish its own file.
+        real_download = mm2_installer._multifile_download
+
+        def _download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+            job = real_download(*args, **kwargs)
+            winner.parent.mkdir(parents=True, exist_ok=True)
+            winner.write_bytes(b"first")
+            failures["left"] = 10**6
+            return job
+
+        monkeypatch.setattr(mm2_installer, "_multifile_download", _download)
+        with pytest.raises(OSError, match="complete"):
+            mm2_installer.download_and_cache_model(url)
+        assert adapter.gets == 1
+
+    assert [p.name for p in cache_dir.iterdir()] == ["one.bin"]
+    assert winner.read_bytes() == b"first"
+
+
+@pytest.mark.parametrize("fault", ["unreadable part", "dangling link"])
+def test_an_unreadable_cache_entry_fails_the_call_before_anything_is_downloaded(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    if fault == "unreadable part":
+        (cache_dir / "repo" / "vae").mkdir(parents=True)
+        (cache_dir / "repo" / "vae" / "model.safetensors").write_bytes(b"ok")
+        _deny_listing(monkeypatch, "vae")
+        broken, errno_, hint = cache_dir / "repo" / "vae", errno.EACCES, "permissions"
+    else:
+        cache_dir.mkdir(parents=True)
+        broken, errno_, hint = cache_dir / "repo", errno.ENOENT, "dangling link"
+        try:
+            broken.symlink_to(tmp_path / "gone", target_is_directory=True)
+        except OSError:
+            pytest.skip("cannot create symlinks here")
+
+    for _ in range(2):  # a retry fails the same way, and fast
+        with pytest.raises(OSError, match=hint) as raised:
+            mm2_installer.download_and_cache_model(url)
+        assert raised.value.errno == errno_
+        assert str(broken) in str(raised.value) and str(cache_dir / "repo") in str(raised.value)
+        assert isinstance(raised.value.__cause__, OSError)
+
+    assert adapter.gets == 0
+    assert [p.name for p in cache_dir.iterdir()] == ["repo"]
+
+
+def test_download_and_cache_model_keeps_a_file_whose_name_starts_with_a_dot(
+    mm2_installer: ModelInstallService, mm2_session
+) -> None:
+    """What is published is found again: a second call returns the first file and never replaces it."""
+    url = "https://example.test/.weights.onnx"
+    payloads = [b"first payload", b"second payload!"]
+    adapter = _NumberedPayloadAdapter(payloads)
+    mm2_session.mount(url, adapter)
+
+    first = mm2_installer.download_and_cache_model(url)
+    first_bytes = first.read_bytes()
+    second = mm2_installer.download_and_cache_model(url)
+
+    assert first.name == ".weights.onnx"
+    assert second == first
+    assert first_bytes == payloads[0]
+    assert second.read_bytes() == first_bytes
+    assert adapter.gets == 1
+
+
+@pytest.mark.parametrize("name", ["model.safetensors.downloading", "Thumbs.db"])
+def test_download_and_cache_model_refuses_a_name_that_lookup_never_returns(
+    mm2_installer: ModelInstallService, mm2_session, name: str
+) -> None:
+    url = f"https://example.test/{name}"
+    mm2_session.mount(url, _NumberedPayloadAdapter([b"x"]))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_cache_entry_set_aside_while_a_reader_looks_is_a_miss(
+    mm2_installer: ModelInstallService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """A reader that listed an unfinished repo must not return its path after a publisher moved it aside, whether or
+    not the publisher's second rename (the finished repo into place) succeeds."""
+    cache_dir = tmp_path / "cache" / "source"
+    unfinished = cache_dir / "repo"
+    (unfinished / "vae").mkdir(parents=True)
+    (unfinished / "vae" / "weights.safetensors.downloading").write_bytes(b"partial")
+    staging = tmp_path / "cache" / ".staging" / "dl-0"
+    (staging / "repo").mkdir(parents=True)
+    (staging / "repo" / "model_index.json").write_bytes(b"done")
+
+    listed, proceed = threading.Event(), threading.Event()
+    real_iterdir = Path.iterdir
+
+    def _iterdir(path: Path) -> Any:
+        entries = list(real_iterdir(path))
+        if path == cache_dir and threading.current_thread().name == "reader":
+            listed.set()
+            assert proceed.wait(timeout=30)
+        return iter(entries)
+
+    monkeypatch.setattr(Path, "iterdir", _iterdir)
+    found: list[Optional[Path]] = []
+    reader = threading.Thread(
+        target=lambda: found.append(mm2_installer._completed_cache_entry(cache_dir)), name="reader"
+    )
+    reader.start()
+    assert listed.wait(timeout=30)
+
+    real_rename = ModelInstallService._rename_with_retries
+    calls: list[Path] = []
+
+    def _rename(src: Path, dst: Path, attempts: int = 5) -> None:
+        calls.append(src)
+        if len(calls) == 2:
+            # The unfinished repo is aside and the finished one not yet in place: let the reader look now.
+            proceed.set()
+            reader.join(timeout=30)
+            if fails:
+                raise PermissionError(13, "held by a scanner", str(src))
+        real_rename(src, dst, attempts)
+
+    monkeypatch.setattr(ModelInstallService, "_rename_with_retries", staticmethod(_rename))
+    try:
+        if fails:
+            with pytest.raises(PermissionError):
+                mm2_installer._publish_cache_entry(staging / "repo", cache_dir, staging)
+        else:
+            assert mm2_installer._publish_cache_entry(staging / "repo", cache_dir, staging) == unfinished
+    finally:
+        proceed.set()
+        reader.join(timeout=30)
+
+    assert found == [None]
+    assert (mm2_installer._completed_cache_entry(cache_dir) is None) == fails
+
+
+@pytest.mark.parametrize("download_fails", [False, True])
+def test_download_and_cache_model_survives_a_denied_lock_file_removal(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    embedding_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    download_fails: bool,
+) -> None:
+    """On Windows a reaper holding the staging lock file denies its removal; that is neither the result nor the error."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    get = TestAdapter(b"", status=503) if download_fails else None
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT, get=get))
+    real_unlink = Path.unlink
+
+    def _unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path.suffix == ".lock" and path.parent.name == ".staging":
+            raise PermissionError(13, "held by a reaper", str(path))
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+
+    if download_fails:
+        with pytest.raises(Exception, match="SERVICE UNAVAILABLE"):
+            mm2_installer.download_and_cache_model(url)
+    else:
+        assert mm2_installer.download_and_cache_model(url).read_bytes() == data
+
+
+def test_download_and_cache_model_handles_a_source_name_at_the_filename_limit(
+    mm2_installer: ModelInstallService, mm2_session
+) -> None:
+    """The cache directory is named after the whole source, so a long query makes its name as long as a name can be;
+    the lock file beside it must not need a longer one."""
+    head = "https://example.test/a.bin?q="
+    probe = ModelInstallService._download_cache_path(head, mm2_installer.app_config).name
+    url = head + "x" * (251 - len(probe))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    assert len(cache_dir.name.encode()) == 251
+    try:
+        cache_dir.mkdir(parents=True)
+        (cache_dir / "a.bin").write_bytes(b"")
+    except OSError:
+        pytest.skip("paths this long are not supported here (Windows without long paths enabled)")
+    finally:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+    mm2_session.mount("https://example.test/a.bin", _NumberedPayloadAdapter([b"payload"]))
+
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path == cache_dir / "a.bin"
+    assert path.read_bytes() == b"payload"
+
+
+class _NumberedPayloadAdapter(BaseAdapter):
+    """Serves a different payload to each GET: `payloads[n]` to the n-th. Other requests get `payloads[0]`."""
+
+    def __init__(self, payloads: list[bytes], filenames: Optional[list[str]] = None) -> None:
+        """`filenames[n]`, if given, is the content-disposition file name of the n-th GET."""
+        super().__init__()
+        self._payloads = payloads
+        self._filenames = filenames
+        self.gets = 0
+        self._guard = threading.Lock()
+
+    def send(self, request, **kwargs):
+        with self._guard:
+            index = self.gets % len(self._payloads) if request.method == "GET" else 0
+            data = self._payloads[index]
+            if request.method == "GET":
+                self.gets += 1
+        response = Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(data))
+        if self._filenames:
+            response.headers["Content-Disposition"] = f'attachment; filename="{self._filenames[index]}"'
+        response.url = request.url
+        response.request = request
+        response.raw = io.BytesIO(data)
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def _second_installer(mm2_installer: ModelInstallService, mm2_session) -> ModelInstallService:
+    """Another service on the same cache directory: its own in-process lock, as a second server process has."""
+    return ModelInstallService(
+        app_config=mm2_installer.app_config,
+        record_store=MagicMock(),
+        download_queue=mm2_installer._download_queue,
+        session=mm2_session,
+    )
+
+
+def _finish_downloads_together(installers: list[ModelInstallService], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every installer wait, once its download has finished, until all of them have finished theirs: none can
+    publish before all have fetched their own copy."""
+    barrier = threading.Barrier(len(installers), timeout=30)
+    for installer in installers:
+        download = installer._multifile_download
+
+        def _synchronized(
+            *args: Any, _download: Any = download, _queue: Any = installer._download_queue, **kwargs: Any
+        ) -> MultiFileDownloadJob:
+            job = _download(*args, **kwargs)
+            _queue.wait_for_job(job)
+            barrier.wait()
+            return job
+
+        monkeypatch.setattr(installer, "_multifile_download", _synchronized)
+
+
+def _run_two_writers(
+    first: Callable[[], Path],
+    second: Callable[[], Path],
+    during: Optional[Callable[[], None]] = None,
+) -> tuple[Path, Path]:
+    """Run `first` and `second` in threads, call `during` from the test thread meanwhile, and return both results."""
+    results: dict[str, Path] = {}
+    errors: list[BaseException] = []
+
+    def _run(name: str, fn: Callable[[], Path]) -> None:
+        try:
+            results[name] = fn()
+        except BaseException as excp:  # surfaced by the assertions below
+            errors.append(excp)
+
+    threads = [
+        threading.Thread(target=_run, args=("first", first)),
+        threading.Thread(target=_run, args=("second", second)),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        if during is not None:
+            during()
+    finally:
+        for thread in threads:
+            thread.join(timeout=30)
+    assert errors == [] and not any(t.is_alive() for t in threads)
+    return results["first"], results["second"]
+
+
+def test_download_and_cache_model_keeps_the_first_published_file_when_a_second_download_finishes(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.test/asset.bin"
+    payloads = [b"A" * 100_000, b"B" * 120_000]
+    # The two downloads name their file differently, so a second publisher that did not re-check the cache would add
+    # a second entry instead of colliding with the first.
+    adapter = _NumberedPayloadAdapter(payloads, ["one.bin", "two.bin"])
+    mm2_session.mount(url, adapter)
+    other = _second_installer(mm2_installer, mm2_session)
+    # Both have downloaded their own copy before either may publish.
+    _finish_downloads_together([mm2_installer, other], monkeypatch)
+
+    snapshots: list[tuple[bytes, tuple[int, int]]] = []
+
+    def _writer(installer: ModelInstallService) -> Callable[[], Path]:
+        def _run() -> Path:
+            path = installer.download_and_cache_model(url)
+            stat = path.stat()
+            snapshots.append((path.read_bytes(), (stat.st_ino, stat.st_mtime_ns)))
+            return path
+
+        return _run
+
+    first, second = _run_two_writers(_writer(mm2_installer), _writer(other))
+
+    assert adapter.gets == 2
+    assert first == second
+    # Two different downloads finished, but one complete payload is in place, not a mixture of them, and what each
+    # writer got when it returned is what is there now: nothing was replaced afterwards.
+    final = first.stat()
+    assert first.read_bytes() in payloads
+    assert [snapshot[0] for snapshot in snapshots] == [first.read_bytes()] * 2
+    assert [snapshot[1] for snapshot in snapshots] == [(final.st_ino, final.st_mtime_ns)] * 2
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    assert [p.name for p in cache_dir.iterdir()] == [first.name]
+
+
+def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recovering_the_same_interruption(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Writer B is about to set the unfinished legacy entry aside and publish, then writer A tries to publish.
+
+    Without a lock around B's check and move, A sets aside B's finished repo and the path B returned changes under
+    it. Here A cannot enter while B holds the cache's lock, and B's repo, published first, stays as it is.
+    """
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    other = _second_installer(mm2_installer, mm2_session)
+    b_checked, b_release = threading.Event(), threading.Event()
+
+    # A starts downloading only once B has made its publish check; B makes it only once A has missed the cache and
+    # is downloading, so both writers take the download path whichever thread the scheduler runs first.
+    a_download = mm2_installer._multifile_download
+
+    a_downloaded: list[bool] = []
+    a_entered = threading.Event()
+
+    def _a_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        a_entered.set()
+        assert b_checked.wait(timeout=30)
+        a_downloaded.append(True)
+        return a_download(*args, **kwargs)
+
+    monkeypatch.setattr(mm2_installer, "_multifile_download", _a_download)
+
+    b_download = other._multifile_download
+
+    def _b_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        job = b_download(*args, **kwargs)
+        assert a_entered.wait(timeout=30)  # outside the cache's lock, which A needs for its own check
+        return job
+
+    monkeypatch.setattr(other, "_multifile_download", _b_download)
+
+    # B holds the cache's lock from entering the publication, before it has looked at the unfinished entry, until the
+    # test releases it.
+    b_publish = other._publish_cache_entry
+
+    def _paused_publish(*args: Any, **kwargs: Any) -> Path:
+        b_checked.set()
+        assert b_release.wait(timeout=30)
+        return b_publish(*args, **kwargs)
+
+    monkeypatch.setattr(other, "_publish_cache_entry", _paused_publish)
+
+    def _identity(path: Path) -> dict[str, tuple[int, int]]:
+        return {
+            p.relative_to(path).as_posix(): (p.stat().st_ino, p.stat().st_mtime_ns)
+            for p in path.rglob("*")
+            if p.is_file()
+        }
+
+    snapshots: dict[str, dict[str, tuple[int, int]]] = {}
+
+    def _writer(name: str, installer: ModelInstallService) -> Callable[[], Path]:
+        def _run() -> Path:
+            path = installer.download_and_cache_model("stabilityai/sdxl-turbo")
+            snapshots[name] = _identity(path)
+            return path
+
+        return _run
+
+    def _while_b_publishes() -> None:
+        assert b_checked.wait(timeout=30)
+        # Nobody else gets in while B holds the lock, however many instances share the directory.
+        with pytest.raises(FileLockTimeout):
+            ModelInstallService._cache_file_lock(cache_dir).acquire(timeout=0)
+        b_release.set()
+
+    first, second = _run_two_writers(_writer("a", mm2_installer), _writer("b", other), during=_while_b_publishes)
+
+    assert a_downloaded == [True]  # A had its own download to publish, and lost the race
+    assert first == second == repo_dir
+    # The files A returned are the ones B published: nothing was moved away or replaced.
+    assert snapshots["a"] == snapshots["b"] == _identity(first)
+    _assert_complete_repo(first, cache_dir, diffusers_dir)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+@pytest.mark.parametrize("linked", ["source", ".staging", ".locks"])
+def test_download_and_cache_model_refuses_a_linked_cache_directory_and_touches_nothing_behind_it(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    embedding_file: Path,
+    tmp_path: Path,
+    kind: str,
+    linked: str,
+) -> None:
+    """A link to somebody's directory is refused before any cleanup, set-aside or publication: a `.downloading` file
+    behind it survives, and nothing is added to it."""
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(embedding_file.read_bytes(), _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    external = elsewhere / "other.downloading"
+    external.write_bytes(b"keep")
+    _age(external)
+    cache_dir.parent.mkdir(parents=True, exist_ok=True)
+    link = cache_dir if linked == "source" else cache_dir.parent / linked
+    _make_dir_link(link, elsewhere, kind)
+
+    with pytest.raises(ValueError, match="symlink or junction"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert [p.name for p in elsewhere.iterdir()] == ["other.downloading"]
+    assert external.read_bytes() == b"keep"
+
+
+def _seed_repo_with_vae(cache_dir: Path) -> Path:
+    (cache_dir / "repo" / "vae").mkdir(parents=True)
+    (cache_dir / "repo" / "vae" / "model.safetensors").write_bytes(b"ok")
+    return cache_dir / "repo"
+
+
+def test_an_entry_renamed_away_during_the_scan_is_a_miss_and_the_call_goes_on_to_download(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A publisher in another process sets an unfinished entry aside while the locked lookup scans it: the scan then
+    fails with FileNotFoundError, which is no fault of the entry."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"], ["asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    repo = _seed_repo_with_vae(cache_dir)
+    (repo / "vae" / "weights.safetensors.downloading").write_bytes(b"partial")  # unfinished: the first lookup misses
+    real_scandir = os.scandir
+    moved: list[Path] = []
+    scans: list[str] = []
+
+    def _scandir(path: Any = ".") -> Any:
+        is_vae = isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)).name == "vae"
+        if is_vae:
+            scans.append(os.fspath(path))
+        # The first scan is the lock-free lookup's; the entry goes away during the locked lookup's.
+        if is_vae and len(scans) == 2:
+            moved.append(tmp_path / "moved")
+            os.rename(repo, moved[0])
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    assert mm2_installer.download_and_cache_model(url) == cache_dir / "asset.bin"
+    assert adapter.gets == 1
+    assert moved and moved[0].exists()
+
+
+def test_a_path_that_cannot_be_opened_while_its_entry_is_still_there_fails_the_call_before_downloading(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listed path that cannot be opened (a name Windows refuses, a path past MAX_PATH) fails the same way on every
+    call: it is a fault to report, never a vanished entry, and the hint is not about permissions."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    repo = _seed_repo_with_vae(cache_dir)
+    real_scandir = os.scandir
+
+    def _scandir(path: Any = ".") -> Any:
+        if isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)).name == "vae":
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    with pytest.raises(OSError, match="remove or rename it") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert raised.value.errno == errno.ENOENT
+    assert str(repo / "vae") in str(raised.value)
+    assert "permissions" not in str(raised.value)
+    assert adapter.gets == 0
+
+
+def test_an_unreadable_source_directory_fails_the_call_before_downloading_with_a_message_that_says_what_to_fix(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    real_iterdir = Path.iterdir
+
+    def _iterdir(path: Path) -> Any:
+        if path == cache_dir:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", _iterdir)
+
+    with pytest.raises(OSError, match="Cannot tell whether") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert raised.value.errno == errno.EACCES
+    assert str(cache_dir) in str(raised.value) and "permissions" in str(raised.value)
+    assert isinstance(raised.value.__cause__, PermissionError)
+    assert adapter.gets == 0
+
+
+def test_a_leftover_that_vanishes_before_it_is_set_aside_stops_the_publication(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a held file (PermissionError) is left behind. If an older version finished `x.downloading` into `x` just
+    now, publishing beside the fresh `x` would put two entries in the directory."""
+    url = "https://example.test/asset.bin"
+    mm2_session.mount(url, _NumberedPayloadAdapter([b"payload"], ["asset.bin"]))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    leftover = cache_dir / "x.downloading"
+    leftover.write_bytes(b"partial")
+    real_rename = os.rename
+
+    def _rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(src) == leftover:
+            real_rename(src, cache_dir / "x")  # the older writer finishes first
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(src))
+        real_rename(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", _rename)
+
+    with pytest.raises(FileNotFoundError):
+        mm2_installer.download_and_cache_model(url)
+
+    assert [p.name for p in cache_dir.iterdir()] == ["x"]
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_linked_source_directory_holding_a_finished_entry_is_a_hit_that_writes_nothing(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, kind: str
+) -> None:
+    """Hits write nothing, so a link the user made to a directory holding the finished model is served as before."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "asset.bin").write_bytes(b"kept")
+    (elsewhere / "other.downloading").write_bytes(b"keep")
+    _age(elsewhere / "other.downloading")
+    before = sorted((p.name, p.stat().st_mtime_ns) for p in elsewhere.iterdir())
+    cache_dir.parent.mkdir(parents=True, exist_ok=True)
+    _make_dir_link(cache_dir, elsewhere, kind)
+
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path.read_bytes() == b"kept"
+    assert adapter.gets == 0
+    assert sorted((p.name, p.stat().st_mtime_ns) for p in elsewhere.iterdir()) == before
+    assert not (cache_dir.parent / ".staging").exists()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_source_directory_swapped_for_a_link_during_the_download_is_refused_at_publication(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "work").mkdir(parents=True)
+    (elsewhere / "work" / "notes.txt").write_bytes(b"keep")
+    (elsewhere / "other.downloading").write_bytes(b"keep")
+    real_download = mm2_installer._multifile_download
+
+    def _download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        job = real_download(*args, **kwargs)
+        _make_dir_link(cache_dir, elsewhere, kind)  # the lookups before the download saw no link
+        return job
+
+    monkeypatch.setattr(mm2_installer, "_multifile_download", _download)
+
+    with pytest.raises(ValueError, match="symlink or junction"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert sorted(p.name for p in elsewhere.iterdir()) == ["other.downloading", "work"]
+    assert (elsewhere / "other.downloading").read_bytes() == b"keep"
+    assert (elsewhere / "work" / "notes.txt").read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("held", ["top-level file", "unfinished directory"])
+def test_publication_survives_a_held_leftover_file_but_not_a_held_unfinished_directory(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """An older version's writer can still hold its `.downloading` file open (Windows refuses the rename). Such a file
+    is only clutter that lookup skips; an unfinished directory would be taken for the entry by an older version, so
+    the publication stops rather than publish beside it."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"], ["asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    if held == "top-level file":
+        stuck = cache_dir / "model.bin.downloading"
+        cache_dir.mkdir(parents=True)
+        stuck.write_bytes(b"partial")
+    else:
+        stuck = cache_dir / "repo"
+        (stuck / "vae").mkdir(parents=True)
+        (stuck / "vae" / "weights.safetensors.downloading").write_bytes(b"partial")
+    monkeypatch.setattr(model_install_default, "_MOVE_RETRY_DELAY_SECONDS", 0.0)
+    real_rename = os.rename
+
+    def _rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(src) == stuck:
+            raise PermissionError(13, "held by another writer", str(src))
+        real_rename(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", _rename)
+
+    if held == "top-level file":
+        path = mm2_installer.download_and_cache_model(url)
+        assert path == cache_dir / "asset.bin"
+        assert mm2_installer.download_and_cache_model(url) == path
+        assert sorted(p.name for p in cache_dir.iterdir()) == ["asset.bin", "model.bin.downloading"]
+        assert adapter.gets == 1
+    else:
+        with pytest.raises(PermissionError):
+            mm2_installer.download_and_cache_model(url)
+        assert [p.name for p in cache_dir.iterdir()] == ["repo"]
+        assert (stuck / "vae" / "weights.safetensors.downloading").read_bytes() == b"partial"
+
+
+def _deny_listing(monkeypatch: pytest.MonkeyPatch, directory_name: str) -> None:
+    """Make the operating system refuse to enumerate directories of that name, as a missing read permission does."""
+    real_scandir = os.scandir
+
+    def _scandir(path: Any = ".") -> Any:
+        if Path(os.fspath(path)).name == directory_name:
+            raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+
+def test_an_unreadable_nested_directory_never_makes_a_cache_entry_look_complete(
+    mm2_installer: ModelInstallService, diffusers_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_dir = tmp_path / "cache" / "source"
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)  # its unfinished file is inside `vae`
+    staging = tmp_path / "cache" / ".staging" / "dl-0"
+    (staging / "repo").mkdir(parents=True)
+    (staging / "repo" / "model_index.json").write_bytes(b"done")
+    _deny_listing(monkeypatch, "vae")
+
+    # Lookup: not a hit. Publishing: neither replaces nor moves the entry whose state is unknown.
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    with pytest.raises(OSError, match="complete"):
+        mm2_installer._publish_cache_entry(staging / "repo", cache_dir, staging)
+
+    assert [p.name for p in cache_dir.iterdir()] == [repo_dir.name]
+    assert (repo_dir / "vae" / "diffusion_pytorch_model.fp16.safetensors.downloading").exists()
+    assert (staging / "repo" / "model_index.json").exists()
+
+    # A download with an unreadable part is not published either.
+    (staging / "bad" / "vae").mkdir(parents=True)
+    other_cache = tmp_path / "cache" / "other"
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer._publish_cache_entry(staging / "bad", other_cache, staging)
+    assert not other_cache.exists()
+
+
+def test_a_download_holding_an_unfinished_file_in_a_subdirectory_is_never_published(
+    mm2_installer: ModelInstallService, tmp_path: Path
+) -> None:
+    """Lookup rejects any descendant ending in `.downloading`, so publishing must refuse the same layouts: what is
+    published is a stable hit, and an earlier result is never replaced."""
+    cache_dir = tmp_path / "cache" / "source"
+    staging = tmp_path / "cache" / ".staging" / "dl-0"
+    (staging / "good").mkdir(parents=True)
+    (staging / "good" / "model.safetensors").write_bytes(b"ok")
+    (staging / "bad" / "part.downloading").mkdir(parents=True)
+    (staging / "bad" / "part.downloading" / "model.safetensors").write_bytes(b"ok")
+
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer._publish_cache_entry(staging / "bad", cache_dir, staging)
+    assert not cache_dir.exists()
+
+    first = mm2_installer._publish_cache_entry(staging / "good", cache_dir, staging)
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer._publish_cache_entry(staging / "bad", cache_dir, staging)
+
+    assert [p.name for p in cache_dir.iterdir()] == ["good"]
+    assert mm2_installer._completed_cache_entry(cache_dir) == first
+    assert (first / "model.safetensors").read_bytes() == b"ok"
+
+
 def test_single_file_hugging_face_install_sends_its_configured_token_to_the_pinned_url(
     mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7665,3 +8904,300 @@ def test_installed_pipeline_components_resolve_inside_the_installed_model(
     text_encoder = resolve_submodel_path(record, SubModelType.TextEncoder, Path(record.path) / "text_encoder")
     assert text_encoder.parent == Path(record.path)
     assert (text_encoder / "config.json").is_file()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_cache_entry_removed_between_opening_and_reading_its_scan_is_never_a_hit(
+    mm2_installer: ModelInstallService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, strict: bool
+) -> None:
+    """On POSIX a directory iterator opened before a publisher renamed the directory away and removed it yields
+    nothing and raises nothing: the empty scan must not make the vanished entry look finished."""
+    cache_dir = tmp_path / "cache" / "source"
+    repo = _seed_repo_with_vae(cache_dir)
+    real_scandir = os.scandir
+    done: list[bool] = []
+
+    def _scandir(path: Any = ".") -> Any:
+        children = real_scandir(path)
+        if isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)) == repo and not done:
+            done.append(True)
+            aside = tmp_path / "cache" / ".staging" / "stale-0"
+            aside.parent.mkdir(parents=True)
+            try:
+                os.rename(repo, aside)
+            except PermissionError:
+                children.close()
+                pytest.skip("the operating system refuses to rename a directory that is open, so there is no race")
+            shutil.rmtree(aside)
+        return children
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    assert mm2_installer._completed_cache_entry(cache_dir, fail_on_unreadable=strict) is None
+    assert done
+
+
+def test_a_scan_that_fails_in_a_tree_replaced_by_a_publisher_is_a_miss_even_when_strict(
+    mm2_installer: ModelInstallService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unfinished repo is set aside and a finished one of the same name published while a scan walks it: the scan's
+    pending subdirectory is gone in the new tree, the name still exists, and that is no fault of the entry."""
+    cache_dir = tmp_path / "cache" / "source"
+    repo = _seed_repo_with_vae(cache_dir)
+    (repo / "vae" / "weights.safetensors.downloading").unlink(missing_ok=True)
+    real_scandir = os.scandir
+    done: list[bool] = []
+
+    def _scandir(path: Any = ".") -> Any:
+        if isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)) == repo / "vae" and not done:
+            done.append(True)
+            shutil.move(repo, tmp_path / "aside")
+            repo.mkdir()
+            (repo / "model_index.json").write_bytes(b"done")
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    assert mm2_installer._completed_cache_entry(cache_dir, fail_on_unreadable=True) is None
+    assert done
+    assert mm2_installer._completed_cache_entry(cache_dir) == repo
+
+
+def _swap_staging_for_link(cache_dir: Path, staging_name: str, tmp_path: Path) -> tuple[Path, Path]:
+    """Replace `.staging` by a link to a directory that holds a `dl-<same name>` of its own. The real one is moved
+    aside (its lock file moves with it). Returns the external directory and the moved lock file."""
+    root = cache_dir.parent / ".staging"
+    moved = tmp_path / "real-staging"
+    os.rename(root, moved)
+    external = tmp_path / "external"
+    (external / staging_name).mkdir(parents=True)
+    (external / staging_name / "keep.txt").write_bytes(b"keep")
+    (external / f"{staging_name}.lock").write_bytes(b"keep")
+    root.symlink_to(external, target_is_directory=True)
+    return external, moved / f"{staging_name}.lock"
+
+
+def _snapshot(directory: Path) -> dict[str, Optional[bytes]]:
+    return {str(p.relative_to(directory)): p.read_bytes() if p.is_file() else None for p in directory.rglob("*")}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows refuses to rename `.staging` while a lock file in it is open")
+@pytest.mark.parametrize("swapped_during", ["a failing download", "publication"])
+def test_a_staging_directory_swapped_for_a_link_never_deletes_what_the_link_leads_to(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swapped_during: str,
+) -> None:
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"], ["asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    staging_name = f"dl-{'e' * 32}"
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: staging_name)
+    swapped: list[tuple[Path, Path]] = []
+
+    def _swap() -> None:
+        swapped.append(_swap_staging_for_link(cache_dir, staging_name, tmp_path))
+
+    if swapped_during == "a failing download":
+
+        def _metadata(*args: Any, **kwargs: Any) -> Any:
+            _swap()
+            raise RuntimeError("metadata unavailable")
+
+        monkeypatch.setattr(mm2_installer, "_remote_files_from_source", _metadata)
+        expected: tuple[type[Exception], str] = (RuntimeError, "metadata unavailable")
+    else:
+        real_publish = mm2_installer._publish_cache_entry
+
+        def _publish(*args: Any, **kwargs: Any) -> Path:
+            _swap()
+            (swapped[0][0] / staging_name / "asset.bin").write_bytes(b"decoy")  # what the swapped path then shows
+            return real_publish(*args, **kwargs)
+
+        monkeypatch.setattr(mm2_installer, "_publish_cache_entry", _publish)
+        expected = (ValueError, "symlink or junction")
+
+    with pytest.raises(expected[0], match=expected[1]) as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    external, lock_file = swapped[0]
+    assert (external / staging_name / "keep.txt").read_bytes() == b"keep"
+    assert (external / f"{staging_name}.lock").read_bytes() == b"keep"
+    assert sorted(p.name for p in external.iterdir()) == [staging_name, f"{staging_name}.lock"]
+    # `raised` keeps the failed call's frames alive: a freed frame would let filelock's `__del__` release the lock.
+    assert raised.value is not None
+    with FileLock(lock_file).acquire(timeout=0):  # the call let go of its own lock
+        pass
+
+
+def _before_publication(mm2_installer: ModelInstallService, monkeypatch: pytest.MonkeyPatch, action: Any) -> None:
+    """Run `action` once the download has finished, right before the publication lock is taken."""
+    real = mm2_installer._holding_cache_file_lock
+
+    def _hold(*args: Any, **kwargs: Any) -> Any:
+        action()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mm2_installer, "_holding_cache_file_lock", _hold)
+
+
+def _external_tree(tmp_path: Path) -> Path:
+    external = tmp_path / "external"
+    (external / "sub").mkdir(parents=True)
+    (external / "asset.bin").write_bytes(b"external")
+    (external / "sub" / "notes.txt").write_bytes(b"keep")
+    return external
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "junction", "directory"])
+def test_a_staging_child_replaced_after_the_download_is_never_published(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    replacement: str,
+) -> None:
+    """Only `dl-<uuid>` is replaced (by a link, or by a real directory with an `asset.bin` of its own); `.staging`
+    stays what it was. Publishing must not rename that file into the cache and return its bytes."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"first", b"second"], ["asset.bin", "asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    names = iter([f"dl-{'f' * 32}", f"dl-{'0' * 32}"])
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: next(names))
+    staging = _staging_root(cache_dir) / f"dl-{'f' * 32}"
+    external = _external_tree(tmp_path)
+
+    def _swap() -> None:
+        os.rename(staging, tmp_path / "aside")
+        if replacement == "directory":
+            shutil.copytree(external, staging)
+        else:
+            _make_dir_link(staging, external, replacement)
+
+    _before_publication(mm2_installer, monkeypatch, _swap)
+    before = _snapshot(external)
+
+    with pytest.raises(ValueError, match="replaced") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert _snapshot(external) == before
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+    assert (tmp_path / "aside" / "asset.bin").read_bytes() == b"first"  # nothing was renamed out of the real one
+    # `raised` keeps the failed call's frames alive: a freed frame would let filelock's `__del__` release the lock.
+    assert raised.value is not None
+    with mm2_installer._cache_file_lock(cache_dir).acquire(timeout=0):
+        pass
+    with FileLock(staging.with_name(f"{staging.name}.lock")).acquire(timeout=0):
+        pass
+
+    monkeypatch.undo()
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: f"dl-{'1' * 32}")
+    entry = mm2_installer.download_and_cache_model(url)
+    assert entry.read_bytes() == b"second"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction", "file symlink"])
+def test_a_download_replaced_by_a_link_is_never_published(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The top-level download inside the staging directory is swapped for a link to finished external data: the lookup
+    would serve such a link, but publishing renames it, which would put a link to external data in the cache."""
+    url = "https://example.test/asset.bin"
+    mm2_session.mount(url, _NumberedPayloadAdapter([b"payload"], ["asset.bin"]))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    names = iter([f"dl-{'f' * 32}", f"dl-{'0' * 32}"])
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: next(names))
+    downloaded = _staging_root(cache_dir) / f"dl-{'f' * 32}" / "asset.bin"
+    external = _external_tree(tmp_path)
+
+    def _swap() -> None:
+        downloaded.unlink()
+        if kind == "file symlink":
+            try:
+                downloaded.symlink_to(external / "asset.bin")
+            except OSError:
+                pytest.skip("cannot create symlinks here")
+        else:
+            _make_dir_link(downloaded, external, kind)
+
+    _before_publication(mm2_installer, monkeypatch, _swap)
+    before = _snapshot(external)
+
+    with pytest.raises(ValueError, match="cannot be cached: it is a symlink or junction"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert _snapshot(external) == before
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_a_linked_repo_directory_is_served_only_when_what_it_leads_to_is_finished(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, kind: str
+) -> None:
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"], ["asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "vae").mkdir(parents=True)
+    (elsewhere / "vae" / "model.safetensors").write_bytes(b"ok")
+    _make_dir_link(cache_dir / "repo", elsewhere, kind)
+
+    assert mm2_installer.download_and_cache_model(url) == cache_dir / "repo"
+
+    (elsewhere / "weights.downloading").write_bytes(b"partial")
+    before = _snapshot(elsewhere)
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    with pytest.raises(OSError, match="link") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert str(cache_dir / "repo") in str(raised.value)
+    assert adapter.gets == 0
+    assert _snapshot(elsewhere) == before
+    assert [p.name for p in cache_dir.iterdir()] == ["repo"]
+    assert not (cache_dir.parent / ".staging").exists()
+
+    # A link to a file named like an unfinished one is not a finished download either.
+    _remove_dir_link(cache_dir / "repo")
+    _make_file_link(cache_dir / "model.safetensors", elsewhere / "model.safetensors.downloading")
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    with pytest.raises(OSError, match="link"):
+        mm2_installer.download_and_cache_model(url)
+    assert adapter.gets == 0
+
+
+def _make_file_link(link: Path, target: Path) -> None:
+    target.write_bytes(b"partial")
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("cannot create symlinks here")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX directory permissions")
+def test_a_source_directory_that_can_be_listed_but_not_searched_fails_the_call_before_downloading(
+    mm2_installer: ModelInstallService, mm2_session
+) -> None:
+    """With read but no search permission, inspecting an entry fails with EACCES: that is no proof the entry is gone."""
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"], ["asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    (cache_dir / "repo").mkdir(parents=True)
+    cache_dir.chmod(0o444)
+    try:
+        with pytest.raises(OSError, match="Cannot tell whether") as raised:
+            mm2_installer.download_and_cache_model(url)
+    finally:
+        cache_dir.chmod(0o755)
+
+    assert raised.value.errno == errno.EACCES
+    assert adapter.gets == 0

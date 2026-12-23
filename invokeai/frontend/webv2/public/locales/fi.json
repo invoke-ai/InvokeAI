@@ -1,1 +1,153 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Takaisin"
+    },
+    "groups": {
+      "settings": "Asetukset",
+      "workflows": "Solmut"
+    },
+    "providers": {
+      "workflows": "Solmut"
+    },
+    "settings": {
+      "sections": {
+        "hotkeys": "Pikanäppäimet"
+      },
+      "values": {
+        "language": "Kielen valinta"
+      }
+    }
+  },
+  "common": {
+    "cancel": "Peruuta",
+    "reset": "Resetoi",
+    "settings": "Asetukset",
+    "loading": "Ladataan"
+  },
+  "auth": {
+    "password": "Salasana",
+    "signIn": "Kirjaudu sisään"
+  },
+  "users": {
+    "password": "Salasana"
+  },
+  "hotkeys": {
+    "categories": {
+      "workflows": "Solmut"
+    },
+    "title": "Pikanäppäimet"
+  },
+  "hints": {
+    "qwen3Encoder": {
+      "heading": "Qwen3-kooderi"
+    },
+    "t5Encoder": {
+      "heading": "T5-kooderi"
+    }
+  },
+  "models": {
+    "externalModes": {
+      "txt2img": "Teksti kuvaksi",
+      "img2img": "Kuva kuvaksi"
+    }
+  },
+  "nodes": {
+    "recordListLoading": "Ladataan",
+    "generatorLoading": "Ladataan"
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Yhteys katkaistu"
+    },
+    "help": {
+      "discord": "Discord"
+    }
+  },
+  "settings": {
+    "title": "Asetukset",
+    "language": "Kielen valinta",
+    "tabs": {
+      "hotkeys": "Pikanäppäimet"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "catalog": {
+      "language": {
+        "label": "Kielen valinta"
+      }
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Asetukset"
+      }
+    },
+    "generate": {
+      "upload": "Lataa",
+      "switchSubjects": {
+        "qwen3EncoderModel": "Qwen3-kooderi",
+        "t5EncoderModel": "T5-kooderi"
+      }
+    },
+    "upscale": {
+      "t5Encoder": "T5-kooderi",
+      "qwen3Encoder": "Qwen3-kooderi"
+    },
+    "preview": {
+      "metadataLabels": {
+        "image_size": "Kuvan koko",
+        "t5_encoder": "T5-kooderi",
+        "qwen3_encoder": "Qwen3-kooderi"
+      }
+    },
+    "queue": {
+      "cache": {
+        "loading": "Ladataan"
+      }
+    },
+    "layers": {
+      "control": {
+        "cancel": "Peruuta",
+        "modelAction": {
+          "reset": "Resetoi"
+        },
+        "source": {
+          "upload": "Lataa"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Peruuta"
+      },
+      "runWorkflow": {
+        "cancel": "Peruuta"
+      },
+      "vector": {
+        "cancel": "Peruuta",
+        "reset": "Resetoi"
+      }
+    },
+    "gallery": {
+      "imageSize": "Kuvan koko",
+      "picker": {
+        "upload": "Lataa"
+      },
+      "settings": "Gallerian asetukset"
+    },
+    "video": {
+      "uploadImageReference": "Lataa kuva"
+    }
+  },
+  "workflowLibrary": {
+    "title": "Solmut"
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Seuraava kuva"
+      }
+    }
+  }
+}

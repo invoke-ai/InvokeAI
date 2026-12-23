@@ -1,0 +1,80 @@
+---
+title: Sign-in FAQ
+description: Why a local Invoke install asks you to sign in, what happens to your email and password, and what stays on your computer.
+lastUpdated: 2026-12-16
+sidebar:
+  order: 2
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Since Invoke 7, a new or upgraded install opens on **Set up Invoke** and asks for a username or an email address, and a password. This page answers the questions that screen raises. In short: it is a local account. Invoke keeps it in its own database, on the computer Invoke runs on, and sends nothing about it anywhere.
+
+## Why Invoke asks you to sign in
+
+### Why does a local install ask for an email and a password?
+
+Sign-in is on by default. Several people can then share one Invoke server, each with their own projects, boards and workflows, and someone who reaches the server over a network cannot take it over. The first person to open Invoke creates the administrator account on **Set up Invoke**. If you use Invoke on your own, that person is you, and that one account is all you need.
+
+### Did I download a modified or malicious version?
+
+Not because of this screen: every Invoke release since 7.0 shows it. Download Invoke only as the [installation guide](/start-here/installation/) describes.
+
+### Was Invoke sold? Do I need an online account or a subscription?
+
+No. Invoke is open source under the Apache 2.0 license, maintained by its community, and has no paid product. There is no Invoke online account: the account you create exists only in your install. Generating with your installed models stays local and free. [External models](/users-guide/models/external-models/introduction/) are optional: you use them with your own API key, and the provider bills you directly.
+
+### Can I turn the sign-in off?
+
+Yes, with `multiuser: false` in `invokeai.yaml`, but this single-user mode is deprecated and will be removed. Anyone who can reach the server then has full control of it. Work made while signed in stays with its account until you return it to single-user mode. Follow [Single-user mode](/configuration/multi-user-mode/admin-guide/#single-user-mode) in the administrator guide.
+
+## Email and password
+
+### Why does Invoke ask for an email address?
+
+To support future login features, such as passkeys, signing in with your Google account and recovering a lost password. For now, it is only a second way to sign in, so you can leave the field blank. If you want to use one of these features later, you can add or change the address in **Account settings**.
+
+### Do I need to enter my real email address?
+
+No. The email is optional: a username and a password are enough, and you can sign in with either. If you give an email, it has to look like an email address, but Invoke never checks that it exists and never sends anything to it: `me@localhost` works. You can change or remove it later in **Account settings**, as long as the account keeps a username or an email.
+
+### Will I get spam if I use my real address?
+
+No. The address stays in Invoke's database on your computer. Invoke has no mail server and sends the address nowhere.
+
+### What if I forget the email address I used?
+
+Run `invoke-userlist` to list every account with its username and email. Run it, like the other account commands, in the Invoke environment: in the launcher, open its command line with the `>` button. Your projects and images stay where they are.
+
+### What if I forget my password?
+
+Set a new one with `invoke-usermod --user <your username or email> --password <new password>`, in the Invoke environment as above. It works whether or not Invoke is running. A password set this way needs at least 8 characters with an uppercase letter, a lowercase letter and a digit. Your projects, images and models stay as they are.
+
+### Do I need a strong password or a password manager?
+
+Not for an install that only your computer can reach, which is the default: an ordinary password you remember is enough. Invoke accepts any password and shows how strong it is. Use a strong one as soon as other people or devices can reach your Invoke server. Administrators can require strong passwords with `strict_password_checking: true`.
+
+### Is my password stored on my disk?
+
+Only as a bcrypt hash in Invoke's database, never the password itself. Your browser keeps a copy only if you let it save the password. Keep copies of the database private all the same: anyone who has one can sign in as any user (see [Signing key](/configuration/multi-user-mode/admin-guide/#signing-key)).
+
+### Do I have to sign in every time?
+
+You stay signed in for 24 hours after your last change, or longer with **Keep me signed in**; the checkbox shows how long. If more time passes without a change, you sign in again. Letting your browser save the password makes that quick.
+
+## Privacy and network access
+
+### Is my Invoke install exposed to the internet?
+
+No. Invoke runs on your computer and by default accepts connections only from that computer (`host: 127.0.0.1`). Other devices on your network can reach it only if you set `host` in `invokeai.yaml` to `0.0.0.0` or to the computer's network address; with the supplied Docker Compose file, only if you set `HOST_INVOKEAI_IP`. The internet can reach it only if you also forward a port on your router or run a tunnel. The sign-in page itself is served by your own Invoke server.
+
+### Are my prompts or images tracked?
+
+No. Invoke has no telemetry or usage tracking. Your account, prompts and images stay on your computer. Invoke contacts other services only for models: to download a model you install, to fetch files some models need when they first load, and to generate with an external model, which sends that prompt and its input images to the provider you chose. None of these requests carries your account.
+
+## More
+
+<CardGrid>
+  <LinkCard title="Multi-User Guide" href="/configuration/multi-user-mode/user-guide/" description="Signing in, sharing boards and workflows, and the queue, for every user." />
+  <LinkCard title="Multi-User Administrator Guide" href="/configuration/multi-user-mode/admin-guide/" description="Set up the first administrator, manage accounts, and keep a shared server safe." />
+</CardGrid>

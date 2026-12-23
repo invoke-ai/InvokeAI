@@ -33,8 +33,8 @@ def accounts(database: Database) -> None:
         conn.execute(
             insert(users),
             [
-                {"user_id": "alice", "email": "alice@example.com", "display_name": "Alice", "password_hash": "-"},
-                {"user_id": "bob", "email": "bob@example.com", "display_name": "Bob", "password_hash": "-"},
+                {"user_id": "alice", "email": "alice@example.com", "username": "Alice", "password_hash": "-"},
+                {"user_id": "bob", "email": "bob@example.com", "username": "Bob", "password_hash": "-"},
             ],
         )
 
@@ -90,8 +90,8 @@ class TestItems:
         assert item is not None
         delivery = {"delivery_claimant", "delivery_claimed_at", "delivered_at"}
         columns = {column.name for column in session_queue.columns} - delivery
-        assert item.keys() == columns | {"user_display_name", "user_email"}
-        assert (item["item_id"], item["user_display_name"], item["user_email"]) == (
+        assert item.keys() == columns | {"user_username", "user_email"}
+        assert (item["item_id"], item["user_username"], item["user_email"]) == (
             item_id,
             "Alice",
             "alice@example.com",
@@ -108,7 +108,7 @@ class TestItems:
 
         item = database.queries.session_queue.item(item_id)
 
-        assert item is not None and item["user_display_name"] is None and item["user_email"] is None
+        assert item is not None and item["user_username"] is None and item["user_email"] is None
 
     def test_the_next_pending_item_is_the_highest_priority_then_the_oldest(self, database: Database) -> None:
         _item(database, priority=0, created_at="2026-01-01 00:00:00.000")
@@ -265,7 +265,7 @@ class TestListings:
         summaries = database.queries.session_queue.summaries(QUEUE, [*item_ids[1:], foreign, 404])
 
         assert sorted(summary["item_id"] for summary in summaries) == item_ids[1:]
-        assert {summary["user_display_name"] for summary in summaries} == {"Alice"}
+        assert {summary["user_username"] for summary in summaries} == {"Alice"}
 
 
 @pytest.mark.usefixtures("accounts")
@@ -413,7 +413,7 @@ class TestServiceReads:
         for_api = service.get_queue_item_for_api(item_id)
 
         assert item._snapshot_readable and for_api._snapshot_readable
-        assert (item.item_id, item.user_display_name, item.field_values[0].value) == (item_id, "Alice", 7)  # type: ignore[index]
+        assert (item.item_id, item.user_username, item.field_values[0].value) == (item_id, "Alice", 7)  # type: ignore[index]
         assert (for_api.status, for_api.origin, for_api.destination) == ("pending", "canvas", "gallery")
 
     def test_a_row_written_with_child_policy_keys_still_reads(self, database: Database, service: SessionQueue) -> None:

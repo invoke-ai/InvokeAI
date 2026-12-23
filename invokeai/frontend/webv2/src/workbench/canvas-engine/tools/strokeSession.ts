@@ -176,6 +176,9 @@ const surroundingStrips = (inner: Rect, outer: Rect): Rect[] => {
   return candidates.filter((r) => !isEmpty(r));
 };
 
+// Paint and mask targets are CPU-backed (they read back), so CPU scratch avoids a GPU readback per frame.
+const SCRATCH_SURFACE_OPTIONS = { willReadFrequently: true } as const;
+
 export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession => {
   const {
     clipMask,
@@ -231,7 +234,7 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
 
   const ensureStroke = (w: number, h: number): RasterSurface => {
     if (!stroke) {
-      stroke = ctx.backend.createSurface(w, h);
+      stroke = ctx.backend.createSurface(w, h, SCRATCH_SURFACE_OPTIONS);
     } else if (stroke.width < w || stroke.height < h) {
       stroke.resize(Math.max(stroke.width, w), Math.max(stroke.height, h));
     }
@@ -240,7 +243,7 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
 
   const ensureSoft = (w: number, h: number): RasterSurface => {
     if (!soft) {
-      soft = ctx.backend.createSurface(w, h);
+      soft = ctx.backend.createSurface(w, h, SCRATCH_SURFACE_OPTIONS);
     } else if (soft.width < w || soft.height < h) {
       soft.resize(Math.max(soft.width, w), Math.max(soft.height, h));
     }
@@ -329,8 +332,8 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
 
     // Partial refills would split a pressure band and lose earlier coverage, so pressure alpha refills fully.
     const scratchCleared = !previousRect || !sameRect(previousRect, region);
-    // The blur reads the whole silhouette; a band-only refill would seam.
-    const refresh = scratchCleared || pressureOpacity || featherSigma > 0 ? region : changed;
+    // Feathering keeps `scratch` unclipped, so only `changed` (already padded by `featherBleed`) needs refilling.
+    const refresh = scratchCleared || pressureOpacity ? region : changed;
     const scratch = ensureStroke(region.width, region.height);
     const strokeCtx = scratch.ctx;
     strokeCtx.setTransform(1, 0, 0, 1, -region.x, -region.y);
@@ -376,11 +379,22 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
     if (featherSigma > 0) {
       const softScratch = ensureSoft(region.width, region.height);
       const softCtx = softScratch.ctx;
+      const rx = refresh.x - region.x;
+      const ry = refresh.y - region.y;
+      // Pull a `featherBleed`-padded source slice from `scratch` so Gaussian taps inside `refresh` match a full blur.
+      const blurSrc = intersect(expand(refresh, featherBleed), region) ?? region;
+      const sx = blurSrc.x - region.x;
+      const sy = blurSrc.y - region.y;
+      softCtx.save();
       softCtx.setTransform(1, 0, 0, 1, 0, 0);
-      softCtx.clearRect(0, 0, softScratch.width, softScratch.height);
+      softCtx.beginPath();
+      softCtx.rect(rx, ry, refresh.width, refresh.height);
+      softCtx.clip();
+      softCtx.clearRect(rx, ry, refresh.width, refresh.height);
       softCtx.filter = `blur(${featherSigma}px)`;
-      softCtx.drawImage(scratch.canvas, 0, 0);
+      softCtx.drawImage(scratch.canvas, sx, sy, blurSrc.width, blurSrc.height, sx, sy, blurSrc.width, blurSrc.height);
       softCtx.filter = 'none';
+      softCtx.restore();
       paintSurface = softScratch;
     }
     const paintCtx = paintSurface.ctx;
