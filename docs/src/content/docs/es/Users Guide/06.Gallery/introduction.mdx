@@ -86,7 +86,7 @@ Escribe en **Search items** para encontrar medios cuyos metadatos de generación
 
 Para limitar los resultados por fecha, añade un token de fecha. El botón **?** del campo de búsqueda muestra la sintaxis:
 
-<Image src={searchHelp} alt="La ayuda de sintaxis de búsqueda, con los tokens from:, to: y date: y ejemplos." width={420} />
+<Image src={searchHelp} alt="Ayuda de sintaxis con ejemplos de filtros de fecha y de búsqueda semántica. El campo de búsqueda contiene semantic:&quot;wizard holding a torch&quot; from:7d." width={420} />
 
 * `from:`: en un día o después, p. ej. `from:2026-07-14`
 * `to:`: en un día o antes, p. ej. `to:yesterday`
@@ -98,14 +98,17 @@ Los días se pueden escribir como `YYYY-MM-DD`, `today`, `yesterday` o en relaci
 
 Cuando la indexación de imágenes está activada, la galería también puede buscar por lo que *muestran* los medios, dijera lo que dijera el prompt: encuentra "sunset on the beach" incluso en imágenes que nunca se generaron con esas palabras. Esta **búsqueda semántica** usa el mismo índice que el [Image Map](/users-guide/image-map/introduction/). Para empezar a indexar, instala el modelo `DFN2B-CLIP-ViT-L-14-39B` desde los modelos iniciales; no hace falta reiniciar. Consulta [Activar el Image Map](/users-guide/image-map/introduction/#activating-the-image-map). Cuando la indexación está desactivada, el botón de búsqueda semántica no se muestra.
 
-<Image src={semanticSearch} alt="Una búsqueda semántica de &quot;a wizard holding a torch&quot;, con las imágenes más parecidas primero." width={420} />
+En **Search items**, escribe `semantic:dog` para una sola palabra o usa comillas dobles para una frase, como en `semantic:"dog on a beach"`. El botón de destellos inserta `semantic:""` o selecciona la descripción para que puedas editarla. Los resultados se actualizan cuando dejas de escribir. Pulsa **Enter** para buscar de inmediato.
 
-* **Buscar por texto.** Haz clic en el botón de destellos del extremo derecho del campo de búsqueda (**Search semantically**). El campo cambia a **Describe what to find…**; describe lo que buscas. El texto que ya hubiera en el campo se usa de inmediato.
-* **Buscar por imagen.** Arrastra una imagen al campo de búsqueda: una miniatura de la galería, una imagen de la vista Preview, un archivo de imagen de tu equipo o una imagen de otra pestaña del navegador. La galería muestra entonces los medios más parecidos a ella, con la etiqueta **Similar to …**.
+<Image src={semanticSearch} alt="Resultados de la galería para semantic:&quot;wizard holding a torch&quot; from:7d. El primero muestra a un mago con una antorcha." width={420} />
 
-Los resultados se ordenan por similitud, los más parecidos primero, hasta 500 elementos del tablero seleccionado, o de todos los tableros con [All boards](#searching-all-boards). Los videos se incluyen a menos que el filtro de tipo de medio los oculte. Las pestañas Media y Uploads, el orden, el filtro de estrellas y los tokens de fecha no se aplican a los resultados ordenados por similitud.
+Combina la descripción con otros filtros. Por ejemplo, `watercolor semantic:"dog on a beach" from:7d` busca medios de la última semana cuyos metadatos contienen `watercolor` y muestra primero los que mejor coinciden con la descripción. También se aplican **Starred only** y el filtro de tipo de medio.
 
-Para salir de la búsqueda semántica, haz clic en la **✕** del campo de búsqueda, vuelve a hacer clic en el botón de destellos (**Exit semantic search**) o cambia de pestaña. Si el modelo de índice no está instalado, la galería lo indica cuando intentas buscar. Los tableros archivados no se indexan.
+Borra el filtro `semantic:` o cambia de pestaña para conservar solo los términos de metadatos y fecha. Haz clic en **✕** para vaciar todo el campo de búsqueda.
+
+Para **buscar por imagen**, arrastra al campo de búsqueda una miniatura de la galería, una imagen de la vista Preview, un archivo de imagen de tu equipo o una imagen de otra pestaña del navegador. **Similar to …** sustituye a la búsqueda por texto.
+
+La galería muestra hasta 500 coincidencias por orden de similitud del tablero seleccionado o de todos los tableros con [All boards](#searching-all-boards). Las pestañas Media y Uploads y el orden habitual no afectan a esta clasificación. Se excluyen los tableros archivados. Si falta el modelo de indexación, la galería te avisa al buscar.
 
 ### Buscar en todos los tableros
 
@@ -148,9 +151,11 @@ También puedes pegar una imagen o un video desde el portapapeles mientras ning�
 
 ## Seleccionar, mover y eliminar medios
 
-Haz clic en un elemento para seleccionarlo, y haz doble clic en él (o pulsa **Enter** mientras su miniatura tiene el foco del teclado) para abrirlo en la vista Preview, en el centro del espacio de trabajo. **Shift**+clic selecciona un rango, y **Ctrl**+clic (**Cmd**+clic en macOS) añade o quita elementos sueltos. **Ctrl+A** selecciona todo lo cargado en la página. Mantén pulsada **Alt** (**Option** en macOS) mientras haces clic en una imagen para compararla con la seleccionada.
+Haz clic en un elemento para seleccionarlo, y haz doble clic en él (o pulsa **Enter** mientras su miniatura tiene el foco del teclado) para abrirlo en la vista Preview, en el centro del espacio de trabajo. **Shift**+clic selecciona un rango, y **Ctrl**+clic (**Cmd**+clic en macOS) añade o quita elementos sueltos. **Ctrl+A** (**Cmd+A** en macOS) selecciona todos los elementos de la vista actual según el tablero, la búsqueda y los filtros, incluso aquellos a los que aún no te has desplazado. La barra inferior muestra **Selecting all…** hasta que termina la selección. Puedes seleccionar hasta 10 000 elementos. Si «Select all» se detiene al alcanzar ese límite, aparece un aviso. Mantén pulsada **Alt** (**Option** en macOS) mientras haces clic en una imagen para compararla con la seleccionada.
 
-La selección pertenece a lo que muestra la galería: cambiar de tablero o de pestaña, escribir o borrar una búsqueda, o cambiar el filtro de estrellas o de tipo de medio la borra, mientras que el elemento abierto en la vista Preview se queda allí. Las acciones de teclado como **Delete** solo actúan sobre los elementos que aparecen en la vista actual.
+La selección pertenece a lo que muestra la galería: cambiar de tablero o de pestaña, escribir o borrar una búsqueda, o cambiar el filtro de estrellas o de tipo de medio la borra, mientras que el elemento abierto en la vista Preview se queda allí. Las acciones de teclado como **Delete** solo actúan sobre los elementos que aparecen en la vista actual. Los elementos que salen de la vista también se quitan de la selección. Esto ocurre si los mueves a otro tablero, los eliminas o les pones o quitas la estrella con el filtro de estrellas activo. Si falla el traslado, vuelven a la vista y quedan sin seleccionar.
+
+Al marcar un elemento con estrella, pasa a la fila de favoritos en la parte superior de la cuadrícula. Al moverlo a otro tablero, desaparece del tablero actual. Las teclas de flecha te permiten continuar desde su posición anterior. La **flecha derecha** selecciona el elemento que ocupó su lugar y la **flecha izquierda**, el anterior. Hasta entonces, la vista Preview sigue mostrando el elemento que marcaste o moviste. Al eliminar un elemento, se selecciona de inmediato el que ocupa su lugar.
 
 Mientras hay algo seleccionado, una barra en la parte inferior de la galería muestra cuántos elementos hay seleccionados, con botones para borrar la selección, marcar los elementos con estrella, moverlos a otro tablero, descargarlos o eliminarlos. También puedes borrar la selección con la **×** que hay tras el nombre del elemento en el título de la vista Preview. Marcar con estrella, mover y archivar informan de lo que hicieron con un botón **Undo**, que devuelve cada elemento al estado que tenía antes de esa acción, aunque lo hayas cambiado de nuevo desde entonces.
 

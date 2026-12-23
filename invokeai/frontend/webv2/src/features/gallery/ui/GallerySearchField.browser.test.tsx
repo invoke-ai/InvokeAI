@@ -1,4 +1,5 @@
 import { ChakraProvider } from '@chakra-ui/react';
+import { parseSemanticTokens } from '@features/gallery/core/semanticImageQuery';
 import { parseDateTokens } from '@platform/search/dateTokens';
 import { system } from '@theme/system';
 import { act } from 'react';
@@ -13,14 +14,14 @@ let root: Root | null = null;
 
 const onChange = vi.fn();
 
-const renderField = async (value: string, isInvalid = false, mode: 'metadata' | 'semantic' = 'metadata') => {
+const renderField = async (value: string, isInvalid = false) => {
   await act(() =>
     root?.render(
       <ChakraProvider value={system}>
         <GallerySearchField
           ariaLabel="Search gallery items"
           isInvalid={isInvalid}
-          mode={mode}
+          semanticTokens={parseSemanticTokens(value).tokens}
           placeholder="Search items"
           value={value}
           onChange={onChange}
@@ -96,12 +97,16 @@ describe('getGallerySearchSegments', () => {
 });
 
 describe('GallerySearchField', () => {
-  it('draws no chips in semantic mode, where a token is just words', async () => {
-    await renderField('sunset from:7d', false, 'semantic');
+  it('draws a single chip for a quoted phrase, including any date-like words', async () => {
+    const value = 'from:7d semantic:"sunset date:today now" to:yesterday';
+    await renderField(value);
 
-    expect(getChips()).toHaveLength(0);
-    expect(getMirror().textContent).toBe('sunset from:7d');
-    expect(getInput().closest('[data-mode]')?.getAttribute('data-mode')).toBe('semantic');
+    expect(getChips().map((chip) => chip.textContent)).toEqual([
+      'from:7d',
+      'semantic:"sunset date:today now"',
+      'to:yesterday',
+    ]);
+    expect(getMirror().textContent).toBe(value);
   });
 
   it('renders a chip for the token and leaves the rest plain', async () => {

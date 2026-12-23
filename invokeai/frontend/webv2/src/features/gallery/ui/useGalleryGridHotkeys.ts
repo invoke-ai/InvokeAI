@@ -7,6 +7,7 @@ import type {
 
 import { toGalleryItemKey } from '@features/gallery/core/items';
 import { getGalleryNavigationStep } from '@features/gallery/core/selection';
+import { canFilterGalleryStars } from '@features/gallery/core/semanticImageQuery';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -237,7 +238,7 @@ export const useGalleryGridHotkeys = ({
       return;
     }
 
-    if (commandId === 'gallery.toggleStarredOnly' && gallery.semanticImageQuery === null) {
+    if (commandId === 'gallery.toggleStarredOnly' && canFilterGalleryStars(gallery.semanticImageQuery)) {
       actions.setStarredOnly(!gallery.starredOnly);
     }
   });

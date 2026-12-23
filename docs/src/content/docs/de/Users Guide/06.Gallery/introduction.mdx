@@ -86,7 +86,7 @@ Geben Sie in **Search items** Text ein, um Medien zu finden, deren Generierungsm
 
 Um Ergebnisse nach Datum einzuschränken, fügen Sie ein Datums-Token hinzu. Die Schaltfläche **?** im Suchfeld zeigt die Syntax:
 
-<Image src={searchHelp} alt="Die Hilfe zur Suchsyntax mit den Tokens from:, to: und date: und Beispielen." width={420} />
+<Image src={searchHelp} alt="Hilfe zur Suchsyntax mit Beispielen für Datumsfilter und semantische Filter. Im Suchfeld steht semantic:&quot;wizard holding a torch&quot; from:7d." width={420} />
 
 * `from:` – an oder nach einem Tag, z. B. `from:2026-07-14`
 * `to:` – an oder vor einem Tag, z. B. `to:yesterday`
@@ -98,14 +98,17 @@ Tage können als `YYYY-MM-DD`, `today`, `yesterday` oder relativ zu heute geschr
 
 Wenn die Bildindizierung eingeschaltet ist, kann die Galerie auch danach suchen, was Medien *zeigen*, unabhängig vom Prompt: Finden Sie „sunset on the beach“ sogar in Bildern, die nie mit diesen Worten gepromptet wurden. Diese **semantische Suche** verwendet denselben Index wie die [Image Map](/users-guide/image-map/introduction/). Um die Indizierung zu starten, installieren Sie das Modell `DFN2B-CLIP-ViT-L-14-39B` aus den Starter-Modellen; ein Neustart ist nicht nötig. Siehe [Die Image Map aktivieren](/users-guide/image-map/introduction/#activating-the-image-map). Ist die Indizierung ausgeschaltet, wird die Schaltfläche für die semantische Suche nicht angezeigt.
 
-<Image src={semanticSearch} alt="Eine semantische Suche nach &quot;a wizard holding a torch&quot;, mit den ähnlichsten Bildern zuerst." width={420} />
+Geben Sie in **Search items** für ein einzelnes Wort `semantic:dog` ein. Setzen Sie mehrere Wörter in doppelte Anführungszeichen, etwa `semantic:"dog on a beach"`. Die Funkel-Schaltfläche fügt `semantic:""` ein oder markiert Ihre Beschreibung zur Bearbeitung. Die Ergebnisse werden aktualisiert, sobald Sie beim Tippen pausieren. Mit **Enter** starten Sie die Suche sofort.
 
-* **Nach Text suchen.** Klicken Sie auf die Funkel-Schaltfläche am rechten Ende des Suchfelds (**Search semantically**). Das Feld wechselt zu **Describe what to find…**; beschreiben Sie, wonach Sie suchen. Bereits im Feld stehender Text wird sofort verwendet.
-* **Nach Bild suchen.** Ziehen Sie ein Bild auf das Suchfeld: ein Vorschaubild aus der Galerie, ein Bild aus der Vorschau, eine Bilddatei von Ihrem Computer oder ein Bild aus einem anderen Browser-Tab. Die Galerie zeigt dann die ihm ähnlichsten Medien, beschriftet mit **Similar to …**.
+<Image src={semanticSearch} alt="Galerieergebnisse für semantic:&quot;wizard holding a torch&quot; from:7d. An erster Stelle steht ein Zauberer mit einer Fackel." width={420} />
 
-Die Ergebnisse sind nach Ähnlichkeit sortiert, die ähnlichsten zuerst, bis zu 500 Elemente aus dem ausgewählten Board oder mit [All boards](#searching-all-boards) aus allen Boards. Videos sind enthalten, sofern der Medientypfilter sie nicht ausblendet. Die Tabs Media und Uploads, die Sortierreihenfolge, der Sternfilter und Datums-Tokens gelten nicht für sortierte Ergebnisse.
+Kombinieren Sie die Beschreibung mit anderen Filtern. So sucht `watercolor semantic:"dog on a beach" from:7d` nach Medien der letzten Woche, deren Metadaten `watercolor` enthalten, und zeigt die besten Übereinstimmungen mit der Beschreibung zuerst. **Starred only** und der Medientypfilter gelten ebenfalls.
 
-Um die semantische Suche zu verlassen, klicken Sie auf das **✕** im Suchfeld, klicken Sie erneut auf die Funkel-Schaltfläche (**Exit semantic search**) oder wechseln Sie den Tab. Ist das Indexmodell nicht installiert, meldet die Galerie dies, wenn Sie zu suchen versuchen. Archivierte Boards werden nicht indiziert.
+Entfernen Sie den Filter `semantic:` oder wechseln Sie den Tab, um nur die Metadaten- und Datumsangaben im Suchfeld zu behalten. Mit **✕** leeren Sie das gesamte Suchfeld.
+
+Zur **Suche nach Bild** ziehen Sie ein Vorschaubild aus der Galerie, ein Bild aus der Vorschau, eine lokale Bilddatei oder ein Bild aus einem anderen Browser-Tab auf das Suchfeld. **Similar to …** ersetzt dann die Textsuche.
+
+Die Galerie zeigt bis zu 500 Treffer aus dem ausgewählten Board oder mit [All boards](#searching-all-boards) aus allen Boards, sortiert nach Ähnlichkeit. Die Tabs Media und Uploads und die übliche Sortierung haben darauf keinen Einfluss. Archivierte Boards sind ausgeschlossen. Fehlt das Indexmodell, weist die Galerie bei der Suche darauf hin.
 
 ### Alle Boards durchsuchen
 
@@ -148,9 +151,11 @@ Sie können auch ein Bild oder Video aus der Zwischenablage einfügen, solange k
 
 ## Medien auswählen, verschieben und löschen
 
-Klicken Sie auf ein Element, um es auszuwählen, und doppelklicken Sie darauf (oder drücken Sie **Enter**, während sein Vorschaubild den Tastaturfokus hat), um es in der Vorschau in der Mitte der Workbench zu öffnen. **Shift**-Klick wählt einen Bereich aus, und **Ctrl**-Klick (**Cmd**-Klick unter macOS) fügt einzelne Elemente hinzu oder entfernt sie. **Ctrl+A** wählt alles aus, was auf der Seite geladen ist. Halten Sie **Alt** (**Option** unter macOS) gedrückt, während Sie auf ein Bild klicken, um es mit dem ausgewählten zu vergleichen.
+Klicken Sie auf ein Element, um es auszuwählen, und doppelklicken Sie darauf (oder drücken Sie **Enter**, während sein Vorschaubild den Tastaturfokus hat), um es in der Vorschau in der Mitte der Workbench zu öffnen. **Shift**-Klick wählt einen Bereich aus, und **Ctrl**-Klick (**Cmd**-Klick unter macOS) fügt einzelne Elemente hinzu oder entfernt sie. **Ctrl+A** (**Cmd+A** unter macOS) wählt alle Elemente aus, die zum aktuellen Board, zur Suche und zu den Filtern passen, auch wenn Sie noch nicht bis zu ihnen gescrollt haben. Bis der Vorgang abgeschlossen ist, zeigt die Leiste unten **Selecting all…** an. Eine Auswahl kann höchstens 10.000 Elemente enthalten. Wenn „Select all“ diese Grenze erreicht, erscheint ein Hinweis. Halten Sie **Alt** (**Option** unter macOS) gedrückt, während Sie auf ein Bild klicken, um es mit dem ausgewählten zu vergleichen.
 
-Die Auswahl gehört zu dem, was die Galerie anzeigt: Das Wechseln von Boards oder Tabs, das Eingeben oder Löschen einer Suche oder das Ändern des Stern- oder Medientypfilters hebt sie auf, während das in der Vorschau geöffnete Element dort bleibt. Tastaturaktionen wie **Delete** wirken nur auf Elemente, die in der aktuellen Ansicht aufgeführt sind.
+Die Auswahl gehört zu dem, was die Galerie anzeigt: Das Wechseln von Boards oder Tabs, das Eingeben oder Löschen einer Suche oder das Ändern des Stern- oder Medientypfilters hebt sie auf, während das in der Vorschau geöffnete Element dort bleibt. Tastaturaktionen wie **Delete** wirken nur auf Elemente, die in der aktuellen Ansicht aufgeführt sind. Elemente, die aus der Ansicht verschwinden, werden auch aus der Auswahl entfernt. Das passiert, wenn Sie sie auf ein anderes Board verschieben, löschen oder bei aktivem Sternfilter einen Stern setzen oder entfernen. Schlägt das Verschieben fehl, erscheinen die Elemente wieder in der Ansicht und bleiben abgewählt.
+
+Markieren Sie ein Element mit einem Stern, rückt es in die Sternzeile oben im Raster. Verschieben Sie es auf ein anderes Board, verschwindet es aus dem aktuellen Board. Mit den Pfeiltasten navigieren Sie von seiner bisherigen Position aus weiter. **Pfeil rechts** wählt das nachgerückte Element aus, **Pfeil links** das davor. Bis dahin zeigt die Vorschau weiterhin das markierte oder verschobene Element. Beim Löschen wird das nachgerückte Element sofort ausgewählt.
 
 Solange etwas ausgewählt ist, zeigt eine Leiste unten in der Galerie, wie viele Elemente ausgewählt sind, mit Schaltflächen, um die Auswahl aufzuheben, die Elemente mit Stern zu markieren, sie auf ein anderes Board zu verschieben, sie herunterzuladen oder sie zu löschen. Sie können die Auswahl auch mit dem **×** nach dem Namen des Elements im Titel der Vorschau aufheben. Markieren, Verschieben und Archivieren melden ihr Ergebnis mit einer Schaltfläche **Undo**, die jedes Element wieder so zurücksetzt, wie es vor dieser Aktion war, selbst wenn Sie es seitdem erneut geändert haben.
 

@@ -22,6 +22,7 @@ import {
 } from '@features/gallery/core/selection';
 import {
   gallerySemanticReferenceKey,
+  hasGallerySearchDraft,
   parseGallerySemanticReference,
   type GallerySemanticReference,
 } from '@features/gallery/core/semanticImageQuery';
@@ -108,7 +109,7 @@ export interface GalleryStateView {
   /** Members were starred when selected; a selection carried in from another listing says nothing about star flags. */
   selectionStarredOnly: boolean;
   semanticImageQuery: GallerySemanticReference | null;
-  /** Null in metadata mode. */
+  /** The entire input while editing a semantic term, including ordinary filters. */
   semanticSearchText: string | null;
   settings: GallerySettings;
   starredOnly: boolean;
@@ -131,7 +132,7 @@ export const getGallerySemanticSearchText = (values: Record<string, unknown>): s
 export const isGallerySearchActive = (values: Record<string, unknown>): boolean =>
   getGallerySearchTerm(values).trim() !== '' ||
   getGallerySemanticImageQuery(values) !== null ||
-  (getGallerySemanticSearchText(values) ?? '').trim() !== '';
+  hasGallerySearchDraft(values.semanticSearchText);
 
 /** With no active search the scope returns to 'board'. Every write of gallery values goes through it. */
 export const settleGallerySearchScope = (values: Record<string, unknown>): Record<string, unknown> =>
