@@ -238,7 +238,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
     const maxPage = Math.max(0, Math.ceil(total / GALLERY_PAGE_SIZE) - 1);
 
     if (page > maxPage) {
-      galleryCommands.setPage(maxPage);
+      galleryCommands.setPage(maxPage, { isClamp: true });
     }
   }, [galleryCommands, page, total]);
 

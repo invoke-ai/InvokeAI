@@ -1109,12 +1109,19 @@ export const updateGalleryBoard = async (
   return mapBoard(body);
 };
 
+/** Requests under way per board: a board can be deleted again before the first answer. */
+const boardsBeingDeleted = new Map<string, number>();
+
+/** Whether this tab is waiting for the answer to its own deletion of the board, which it is also told of by event. */
+export const isDeletingGalleryBoard = (boardId: string): boolean => boardsBeingDeleted.has(boardId);
+
 export const deleteGalleryBoard = async (
   boardId: string,
   includeImages: boolean,
   signal?: AbortSignal
 ): Promise<GalleryBoardDeletionResult> => {
   const query = toSearchParams({ include_images: includeImages });
+  boardsBeingDeleted.set(boardId, (boardsBeingDeleted.get(boardId) ?? 0) + 1);
   const body = await apiFetchJson<{
     board_id: string;
     deleted_board_images: string[];
@@ -1123,7 +1130,15 @@ export const deleteGalleryBoard = async (
     deleted_videos?: string[];
     failed_images?: string[];
     failed_videos?: string[];
-  }>(`/api/v1/boards/${encodeURIComponent(boardId)}?${query}`, { method: 'DELETE', signal });
+  }>(`/api/v1/boards/${encodeURIComponent(boardId)}?${query}`, { method: 'DELETE', signal }).finally(() => {
+    const others = (boardsBeingDeleted.get(boardId) ?? 1) - 1;
+
+    if (others > 0) {
+      boardsBeingDeleted.set(boardId, others);
+    } else {
+      boardsBeingDeleted.delete(boardId);
+    }
+  });
 
   return {
     boardId: body.board_id,

@@ -47052,7 +47052,7 @@
         "description": "Presentation settings any signed-in user may read; never include private runtime configuration here."
       },
       "GalleryChangedEvent": {
-        "description": "Event model for gallery_changed\n\nTells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,\nedited or deleted, so open galleries refresh. Sent to those who can see an affected board (see\n`SocketIO._handle_gallery_changed`); \"none\" stands for items on no board, which only their owners see.",
+        "description": "Event model for gallery_changed\n\nTells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,\nedited or deleted, so open galleries refresh. Sent to those who can see an affected board (see\n`SocketIO._handle_gallery_changed`); \"none\" stands for items on no board, which only their owners see. A large\ndeletion is sent as several events.",
         "properties": {
           "timestamp": {
             "description": "The timestamp of the event",
@@ -47071,9 +47071,40 @@
             },
             "title": "Board Ids",
             "type": "array"
+          },
+          "board_deleted": {
+            "default": false,
+            "description": "Whether the boards themselves were deleted",
+            "title": "Board Deleted",
+            "type": "boolean"
+          },
+          "deleted_image_names": {
+            "default": [],
+            "description": "Images on the boards that were deleted for good",
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted Image Names",
+            "type": "array"
+          },
+          "deleted_video_names": {
+            "default": [],
+            "description": "Videos on the boards that were deleted for good",
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted Video Names",
+            "type": "array"
           }
         },
-        "required": ["timestamp", "user_id", "board_ids"],
+        "required": [
+          "timestamp",
+          "user_id",
+          "board_ids",
+          "board_deleted",
+          "deleted_image_names",
+          "deleted_video_names"
+        ],
         "title": "GalleryChangedEvent",
         "type": "object"
       },

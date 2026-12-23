@@ -1,9 +1,17 @@
 import type { BackendConnectionStatus } from '@platform/transport/types';
 
+import { getImageCluster, registerImageCluster } from '@features/gallery/core/semanticImageQuery';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as galleryBackend from './backend';
+
 import { createGalleryRealtimeRuntime } from './realtimeRuntime';
+
+vi.mock('./backend', async (importOriginal) => ({
+  ...(await importOriginal<typeof galleryBackend>()),
+  isDeletingGalleryBoard: (boardId: string) => boardId === 'deleting-here',
+}));
 
 describe('gallery realtime runtime', () => {
   const handlers = new Map<string, (payload: never) => void>();
@@ -34,6 +42,7 @@ describe('gallery realtime runtime', () => {
   const detachVisibility = vi.fn();
   const getSessionUserId = () => sessionUserId;
   const onRevealRequest = vi.fn();
+  const onDeletion = vi.fn();
   const CLIENT_ORIGIN = 'this-client';
   const createRuntime = () =>
     createGalleryRealtimeRuntime({
@@ -41,6 +50,7 @@ describe('gallery realtime runtime', () => {
       getSessionUserId,
       invalidate,
       isClientQueueItemOrigin: (origin) => origin === CLIENT_ORIGIN,
+      onDeletion,
       onRevealRequest,
       isVisible: () => visible,
       onVisibilityChange: (handler) => {
@@ -84,6 +94,43 @@ describe('gallery realtime runtime', () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it('reports deleted media and boards at once, in a hidden tab too, and nothing for other changes', () => {
+    const runtime = createRuntime();
+    const change = (payload: object) => handlers.get('gallery_changed')?.({ board_ids: ['b1'], ...payload } as never);
+
+    onDeletion.mockClear();
+    visible = false;
+    runtime.start();
+    // The second is what a server older than this client sends.
+    change({ board_deleted: false, deleted_image_names: [], deleted_video_names: [] });
+    change({});
+    expect(onDeletion).not.toHaveBeenCalled();
+
+    change({ board_deleted: false, deleted_image_names: ['a.png'], deleted_video_names: ['a.mp4'] });
+    change({ board_deleted: true, deleted_image_names: [], deleted_video_names: [] });
+    change({ board_deleted: true, board_ids: ['deleting-here'] });
+    expect(onDeletion.mock.calls).toEqual([
+      [{ deletedBoardId: null, imageNames: ['a.png'], isOwn: false, videoNames: ['a.mp4'] }],
+      [{ deletedBoardId: 'b1', imageNames: [], isOwn: false, videoNames: [] }],
+      [{ deletedBoardId: 'deleting-here', imageNames: [], isOwn: true, videoNames: [] }],
+    ]);
+
+    runtime.dispose();
+    change({ board_deleted: true });
+    expect(onDeletion).toHaveBeenCalledTimes(3);
+  });
+
+  it('drops deleted media from an image cluster the Gallery is searching by', () => {
+    const runtime = createRuntime();
+    const clusterId = registerImageCluster(['image:gone.png', 'image:kept.png'], 'cluster');
+
+    runtime.start();
+    handlers.get('gallery_changed')?.({ board_ids: ['b1'], deleted_image_names: ['gone.png'] } as never);
+
+    expect(getImageCluster(clusterId)?.itemKeys).toEqual(['image:kept.png']);
+    runtime.dispose();
+  });
 
   it('coalesces a burst of upload and gallery change events into one invalidation and detaches on dispose', () => {
     const runtime = createRuntime();

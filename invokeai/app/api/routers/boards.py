@@ -8,7 +8,13 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_board_changes as _assert_board_changes
 from invokeai.app.api.routers._access import assert_board_read_access as _assert_board_read_access
-from invokeai.app.api.routers.gallery_events import announce_gallery_change, audience_before_change
+from invokeai.app.api.routers.gallery_events import (
+    MediaViewers,
+    announce_gallery_change,
+    audience_before_change,
+    image_viewers,
+    video_viewers,
+)
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.services.board_access.board_access_common import (
     BoardAction,
@@ -178,6 +184,8 @@ def delete_board(
     deleted_images: list[str] = []
     deleted_videos: list[str] = []
     board_deleted = False
+    seen_images: dict[str, MediaViewers] = {}
+    seen_videos: dict[str, MediaViewers] = {}
     # Once deleted, the board can no longer say who saw it.
     previous = audience_before_change([board_id])
 
@@ -206,6 +214,10 @@ def delete_board(
             is_intermediate=None,
             user_id=enumerate_user_id,
         )
+
+        if include_images is True:
+            seen_images = image_viewers(board_image_names)
+            seen_videos = video_viewers(board_video_names)
 
         if not ApiDependencies.invoker.services.boards.delete_if_unclaimed(board_id=board_id):
             # The access check above found the board, so it is either an inbox now or it vanished
@@ -259,7 +271,14 @@ def delete_board(
     finally:
         # Even when deleting its media failed partway: the board is gone, and its kept media is on no board now.
         if board_deleted:
-            announce_gallery_change(current_user, [board_id, "none"], previous)
+            announce_gallery_change(
+                current_user,
+                [board_id, "none"],
+                previous,
+                deleted_images={name: seen_images[name] for name in deleted_images if name in seen_images},
+                deleted_videos={name: seen_videos[name] for name in deleted_videos if name in seen_videos},
+                deleted_board_id=board_id,
+            )
 
 
 @boards_router.get(

@@ -574,6 +574,8 @@ type WorkbenchReducerAction =
       itemKeys: GalleryItemKey[];
       /** The caller selects a next image in `projectId` right after, so that project's comparison stays open. */
       keepComparisonForSuccessor?: boolean;
+      /** Only a selection this removal takes closes its comparison: one already waiting for a successor stays open. */
+      keepWaitingComparison?: boolean;
       projectId?: string;
     }
   | {
@@ -3537,7 +3539,8 @@ const getLocallyKnownGalleryItemsOnBoard = (
 const removeGalleryItemsFromAllProjects = (
   state: WorkbenchState,
   removedItemKeys: ReadonlySet<GalleryItemKey>,
-  successorProjectId: string | null = null
+  successorProjectId: string | null = null,
+  keepWaitingComparison = false
 ): WorkbenchState => {
   if (removedItemKeys.size === 0) {
     return state;
@@ -3578,7 +3581,10 @@ const removeGalleryItemsFromAllProjects = (
       const nextSelectedImageName = selectedNameKey && removedItemKeys.has(selectedNameKey) ? null : selectedImageName;
       const nextCompareImage =
         (compareImageKey && removedItemKeys.has(compareImageKey)) ||
-        (!keepComparisonForSuccessor && !nextSelectedImage && !nextSelectedImageName)
+        (!keepComparisonForSuccessor &&
+          !(keepWaitingComparison && !selectedImage && !selectedImageName) &&
+          !nextSelectedImage &&
+          !nextSelectedImageName)
           ? null
           : compareImage;
 
@@ -6246,7 +6252,8 @@ const reduceWorkbenchAction = (
       return removeGalleryItemsFromAllProjects(
         state,
         new Set(action.itemKeys),
-        action.keepComparisonForSuccessor ? (action.projectId ?? state.activeProjectId) : null
+        action.keepComparisonForSuccessor ? (action.projectId ?? state.activeProjectId) : null,
+        action.keepWaitingComparison
       );
     }
     case 'reconcileDeletedGalleryBoard': {
