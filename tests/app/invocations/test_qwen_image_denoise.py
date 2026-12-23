@@ -577,9 +577,14 @@ class TestMultipleReferenceLatents:
         _, transformer, _ = _run_edit_denoise(monkeypatch, tmp_path, [_field("x")], latents)
         assert transformer.calls[0]["img_shapes"] == [[(1, 4, 4), (1, height // 16, width // 16)]]
 
-    def test_empty_list_on_an_edit_transformer_raises(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize(
+        ("zero_cond_t", "variant"),
+        [(True, None), (False, QwenImageVariantType.Edit)],
+        ids=["edit-2511", "edit-2509"],
+    )
+    def test_empty_list_on_an_edit_transformer_raises(self, monkeypatch, tmp_path, zero_cond_t, variant):
         with pytest.raises(ValueError, match="empty"):
-            _run_edit_denoise(monkeypatch, tmp_path, [], {})
+            _run_edit_denoise(monkeypatch, tmp_path, [], {}, zero_cond_t=zero_cond_t, variant=variant)
 
 
 class _Forward(Exception):

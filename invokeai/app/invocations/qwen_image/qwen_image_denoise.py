@@ -492,7 +492,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
             ref_latents_list.append(ref)
         ref_latents = ref_latents_list[0] if ref_latents_list and not multi_reference else None
         if multi_reference:
-            self._validate_reference_list(ref_latents_list, out_channels, has_zero_cond_t)
+            self._validate_reference_list(ref_latents_list, out_channels, is_edit or has_zero_cond_t)
 
         # Generate noise (16 channels - the output latent channels)
         noise = self._get_noise(
