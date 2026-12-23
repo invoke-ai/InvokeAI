@@ -1,8 +1,10 @@
 import type { QueueItemReadModel } from '@features/queue/contracts';
 import type * as QueuePublicApi from '@features/queue/publicApi';
 import type { QueueItemDetailReadModel } from '@features/queue/react';
+import type { Project } from '@workbench/projectContracts';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { buildQueueItemOrigin } from '@features/queue/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act } from 'react';
@@ -12,6 +14,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueueItemActions } from './QueueItemActions';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const location = vi.hoisted(() => ({ open: vi.fn(), reveal: vi.fn(), project: null as unknown as Project }));
+vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useActiveProjectSelector: <T,>(select: (project: Project) => T) => select(location.project),
+  useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: location.project }) }),
+}));
+vi.mock('@workbench/useOpenWorkbenchWidget', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useOpenWorkbenchWidget: () => location.open,
+}));
+vi.mock('@features/workflow/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  revealWorkflowNode: location.reveal,
+}));
 const readDetail = vi.hoisted(() => vi.fn<(itemId: number) => Promise<QueueItemDetailReadModel>>());
 vi.mock('@features/queue/publicApi', async (importOriginal) => ({
   ...(await importOriginal<typeof QueuePublicApi>()),
@@ -30,6 +46,7 @@ vi.mock('./useQueueItemRecall', () => ({
 
 const item = { batchId: 'batch-9', id: 9, status: 'failed' } as QueueItemReadModel;
 const detail = (workflow: Record<string, unknown> | null): QueueItemDetailReadModel => ({
+  failedSourceNodeId: null,
   errorMessage: 'Out of memory',
   errorTraceback: 'Traceback…',
   errorType: 'OutOfMemoryError',
@@ -76,6 +93,73 @@ const button = (label: string) =>
 const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? '';
 
 describe('QueueItemActions details', () => {
+  const project = (workflowId = 'workflow', nodeId = 'failed-node'): Project =>
+    ({
+      id: 'project',
+      queue: {
+        items: [
+          {
+            id: 'run',
+            backendItemIds: [10],
+            retriedBackendItemIds: [9],
+            snapshot: { backendSubmission: { kind: 'workflow', projectWorkflowId: 'workflow' } },
+          },
+        ],
+      },
+      workflows: {
+        activeWorkflowId: workflowId,
+        entries: [{ document: { id: workflowId, nodes: [{ id: nodeId }] } }],
+      },
+    }) as unknown as Project;
+  const failed = { ...item, origin: buildQueueItemOrigin('run', 'project'), sessionId: 'session-9' };
+
+  it('locates the original failed attempt after a retry only if the node still exists and the editor opens', async () => {
+    location.project = project();
+    location.open.mockClear().mockReturnValue({ ok: true, region: 'center' });
+    location.reveal.mockClear();
+    readDetail.mockResolvedValue({ ...detail(null), failedSourceNodeId: 'failed-node' });
+    await render(failed);
+    await vi.waitFor(() => expect(button('widgets.queue.locateFailedNode')).toBeDefined());
+
+    const locate = () => act(() => button('widgets.queue.locateFailedNode')!.click());
+    location.project = project('copy');
+    await locate();
+    expect(location.reveal).not.toHaveBeenCalled();
+
+    location.project = project('workflow', 'other-node');
+    await locate();
+    expect(location.open).not.toHaveBeenCalled();
+    expect(location.reveal).not.toHaveBeenCalled();
+
+    location.project = project();
+    location.open.mockReturnValueOnce({ ok: false, reason: 'unavailable' });
+    await locate();
+    expect(location.open).toHaveBeenCalledOnce();
+    expect(location.reveal).not.toHaveBeenCalled();
+
+    await locate();
+    expect(location.open).toHaveBeenCalledTimes(2);
+    expect(location.open).toHaveBeenLastCalledWith('workflow', {
+      preferredRegions: ['center'],
+      requireCenterView: true,
+    });
+    expect(location.reveal).toHaveBeenCalledExactlyOnceWith('failed-node', {
+      projectId: 'project',
+      workflowId: 'workflow',
+    });
+  });
+
+  it.each([
+    { ...failed, origin: buildQueueItemOrigin('run', 'other') },
+    { ...failed, id: 11 },
+    { ...failed, parentItemId: 5 },
+  ])('does not fetch location for an unrelated or nested item', async (unrelated) => {
+    location.project = project();
+    await render(unrelated);
+    expect(readDetail).not.toHaveBeenCalled();
+    expect(button('widgets.queue.locateFailedNode')).toBeUndefined();
+  });
+
   it('reads the saved execution data only when opened, and offers a retry when the read fails', async () => {
     readDetail.mockRejectedValueOnce(new Error('Queue item 9 not found'));
     await render();

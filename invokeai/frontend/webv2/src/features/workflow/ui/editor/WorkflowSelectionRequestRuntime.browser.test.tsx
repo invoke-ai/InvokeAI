@@ -13,6 +13,7 @@ import {
   workflowFitViewRequestStore,
   type WorkflowFlowInstance,
 } from './flowInstanceStore';
+import { UNMEASURED_WORKFLOW_NODE_SIZE } from './performanceConstants';
 import { requestNodeSelection, revealWorkflowNode, workflowSelectionStore } from './selectionStore';
 import { WorkflowSelectionRequestRuntime } from './WorkflowSelectionRequestRuntime';
 
@@ -86,6 +87,8 @@ describe('WorkflowSelectionRequestRuntime', () => {
         <ReactFlowProvider>
           <WorkflowSelectionRequestRuntime
             {...SCOPE}
+            documentNodes={[]}
+            region="center"
             fitOnMount={null}
             flowInstance={flowInstance}
             isLargeGraph={false}
@@ -110,6 +113,8 @@ describe('WorkflowSelectionRequestRuntime', () => {
         <ReactFlowProvider>
           <WorkflowSelectionRequestRuntime
             {...SCOPE}
+            documentNodes={[]}
+            region="center"
             fitOnMount={null}
             flowInstance={flowInstance}
             isLargeGraph={false}
@@ -151,22 +156,39 @@ describe('WorkflowSelectionRequestRuntime', () => {
   };
 
   let providerKey = 0;
+  const captured: { store: ReturnType<typeof useStoreApi> | null } = { store: null };
+  const CaptureStore = () => {
+    const store = useStoreApi();
+    useMountEffect(() => {
+      captured.store = store;
+    });
+    return null;
+  };
 
   // `initialNodes` only seed a provider on mount, so each step renders a fresh provider.
   const renderFit = async (
     flowInstance: WorkflowFlowInstance,
     initialNodes: Node[],
     {
+      documentNodes = initialNodes,
       fitOnMount = null,
       isLargeGraph = false,
       workflowId = SCOPE.workflowId,
-    }: { fitOnMount?: ReturnType<typeof target>[] | null; isLargeGraph?: boolean; workflowId?: string } = {}
+    }: {
+      documentNodes?: { id: string }[];
+      fitOnMount?: ReturnType<typeof target>[] | null;
+      isLargeGraph?: boolean;
+      workflowId?: string;
+    } = {}
   ) => {
     providerKey += 1;
     await act(() => {
       root?.render(
         <ReactFlowProvider key={providerKey} initialNodes={initialNodes}>
+          <CaptureStore />
           <WorkflowSelectionRequestRuntime
+            documentNodes={documentNodes}
+            region="center"
             fitOnMount={fitOnMount}
             flowInstance={flowInstance}
             isLargeGraph={isLargeGraph}
@@ -181,6 +203,113 @@ describe('WorkflowSelectionRequestRuntime', () => {
     await act(waitForPendingSelection);
     await settleFrames();
   };
+
+  it('reveals an offscreen failed node only in its originating editor, after that node mounts', async () => {
+    const { fitBounds, flowInstance } = fakeFlow();
+    revealWorkflowNode('failed', SCOPE);
+    const offscreen = flowNode('failed', 4000, 60, false);
+
+    await renderFit(flowInstance, [offscreen], { isLargeGraph: true, workflowId: 'another-copy' });
+    await renderFit(flowInstance, [flowNode('other', 0, 0)], { documentNodes: [offscreen], isLargeGraph: true });
+    expect(fitBounds).not.toHaveBeenCalled();
+    expect(workflowSelectionStore.getSnapshot().selectionRequest?.nodeIds).toEqual(['failed']);
+
+    await act(() => captured.store?.getState().setNodes([flowNode('other', 0, 0), offscreen]));
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith(
+      { x: 4000, y: 60, ...UNMEASURED_WORKFLOW_NODE_SIZE },
+      { duration: 0 }
+    );
+    expect(workflowSelectionStore.getSnapshot().selectionRequest).toBeNull();
+  });
+
+  it('sends a scoped reveal to the center when a bottom editor shows the same workflow', async () => {
+    const node = flowNode('failed', 200, 100);
+    const bottom = fakeFlow();
+    const center = fakeFlow();
+    const bottomSelection = vi.fn();
+    const centerSelection = vi.fn();
+
+    await act(() =>
+      root?.render(
+        <>
+          <ReactFlowProvider initialNodes={[node]}>
+            <WorkflowSelectionRequestRuntime
+              {...SCOPE}
+              documentNodes={[node]}
+              fitOnMount={null}
+              flowInstance={bottom.flowInstance}
+              isLargeGraph={false}
+              reduceMotion
+              region="bottom"
+              selectNodes={bottomSelection}
+            />
+          </ReactFlowProvider>
+          <ReactFlowProvider initialNodes={[node]}>
+            <WorkflowSelectionRequestRuntime
+              {...SCOPE}
+              documentNodes={[node]}
+              fitOnMount={null}
+              flowInstance={center.flowInstance}
+              isLargeGraph={false}
+              reduceMotion
+              region="center"
+              selectNodes={centerSelection}
+            />
+          </ReactFlowProvider>
+        </>
+      )
+    );
+    act(() => revealWorkflowNode('failed', SCOPE));
+    expect(bottom.fitBounds).not.toHaveBeenCalled();
+    expect(bottomSelection).not.toHaveBeenCalled();
+    expect(centerSelection).toHaveBeenCalledExactlyOnceWith(['failed']);
+    expect(center.fitBounds).toHaveBeenCalledOnce();
+  });
+
+  it('drops a pending target when deleted from the document before XYFlow mounts it', async () => {
+    const { fitBounds, flowInstance } = fakeFlow();
+    const showDocument = (documentNodes: { id: string }[]) =>
+      act(() =>
+        root?.render(
+          <ReactFlowProvider>
+            <WorkflowSelectionRequestRuntime
+              {...SCOPE}
+              documentNodes={documentNodes}
+              fitOnMount={null}
+              flowInstance={flowInstance}
+              isLargeGraph
+              reduceMotion
+              region="center"
+              selectNodes={vi.fn()}
+            />
+          </ReactFlowProvider>
+        )
+      );
+    await showDocument([{ id: 'failed' }]);
+    act(() => revealWorkflowNode('failed', SCOPE));
+    expect(workflowSelectionStore.getSnapshot().selectionRequest).not.toBeNull();
+    await showDocument([]);
+    expect(workflowSelectionStore.getSnapshot().selectionRequest).toBeNull();
+    await renderFit(flowInstance, [flowNode('failed', 0, 0)]);
+    expect(fitBounds).not.toHaveBeenCalled();
+  });
+
+  it('supersedes a scheduled whole-document fit only for the workflow being revealed', async () => {
+    const { fitBounds, flowInstance } = fakeFlow();
+    const nodes = [flowNode('a', 0, 0), flowNode('b', 800, 400)];
+    await renderFit(flowInstance, nodes);
+    act(() => {
+      requestWorkflowFitView(SCOPE, nodes);
+      revealWorkflowNode('b', SCOPE);
+    });
+    await settleFrames();
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith({ x: 800, y: 400, width: 80, height: 40 }, { duration: 0 });
+    act(() => {
+      requestWorkflowFitView({ ...SCOPE, workflowId: 'other' }, nodes);
+      revealWorkflowNode('a', SCOPE);
+    });
+    expect(workflowFitViewRequestStore.getSnapshot().request?.scope.workflowId).toBe('other');
+  });
 
   it('fits a request once the flow shows the requested nodes measured at their positions, then clears it', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
@@ -284,23 +413,13 @@ describe('WorkflowSelectionRequestRuntime', () => {
   it('gives up the mount fit once the user moves the view first', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
     templates.status = 'loading';
-    const captured: { store: ReturnType<typeof useStoreApi> | null } = { store: null };
-    // No pane is mounted here, so the move is written where a pan would land: the flow store's transform.
-    const CaptureStore = () => {
-      const store = useStoreApi();
-
-      useMountEffect(() => {
-        captured.store = store;
-      });
-
-      return null;
-    };
-
     await act(() => {
       root?.render(
         <ReactFlowProvider initialNodes={[flowNode('a', 0, 0)]}>
           <CaptureStore />
           <WorkflowSelectionRequestRuntime
+            documentNodes={[{ id: 'a' }]}
+            region="center"
             fitOnMount={[target('a', 0, 0)]}
             flowInstance={flowInstance}
             isLargeGraph={false}
@@ -313,6 +432,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
       );
     });
     await act(waitForPendingSelection);
+    // No pane is mounted here, so the move is written where a pan would land: the flow store's transform.
     await act(() => captured.store?.setState({ transform: [200, 100, 1.5] }));
 
     templates.status = 'loaded';

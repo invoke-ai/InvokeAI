@@ -1,10 +1,11 @@
 import type { InvocationTemplates } from '@features/workflow/contracts';
+import type { WorkflowRegion } from '@features/workflow/ui/contracts';
 import type { InternalNode, Rect, Transform } from '@xyflow/react';
 
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useStoreApi } from '@xyflow/react';
-import { useEffectEvent, useRef } from 'react';
+import { useEffectEvent, useRef, type RefObject } from 'react';
 
 import type { WorkflowFlowEdge, WorkflowFlowNode } from './flowAdapters';
 
@@ -17,7 +18,7 @@ import {
   type WorkflowFlowInstance,
 } from './flowInstanceStore';
 import { UNMEASURED_WORKFLOW_NODE_SIZE } from './performanceConstants';
-import { clearNodeSelectionRequest, workflowSelectionStore } from './selectionStore';
+import { clearNodeSelectionRequest, workflowSelectionStore, type WorkflowSelectionSnapshot } from './selectionStore';
 
 /** A node whose template exists renders as a placeholder card until its rebuilt data carries that template. */
 const isAwaitingTemplate = (internal: InternalNode<WorkflowFlowNode>, templates: InvocationTemplates): boolean => {
@@ -81,6 +82,8 @@ const getWorkflowFitBounds = (
 };
 
 interface WorkflowSelectionRequestRuntimeProps {
+  documentNodes: readonly { id: string }[];
+  region: WorkflowRegion;
   /** The document's nodes when this editor opened without a remembered viewport; fitted once they are shown. */
   fitOnMount: readonly WorkflowFitViewTarget[] | null;
   flowInstance: WorkflowFlowInstance;
@@ -93,6 +96,8 @@ interface WorkflowSelectionRequestRuntimeProps {
 
 /** Applies outside selection and fit-view requests while a workflow flow instance is mounted. */
 export const WorkflowSelectionRequestRuntime = ({
+  documentNodes,
+  region,
   fitOnMount,
   flowInstance,
   isLargeGraph,
@@ -106,10 +111,13 @@ export const WorkflowSelectionRequestRuntime = ({
   // The viewport the editor opened at; a move away from it before the mount fit lands is the user's, and wins.
   const mountTransform = useRef<Transform | null>(null);
   const settleFrame = useRef<number | null>(null);
+  const revealRequest = workflowSelectionStore.useSelector(({ selectionRequest }) =>
+    selectionRequest?.scope ? selectionRequest : null
+  );
   const applyRequestedSelection = useEffectEvent(() => {
     const selectionRequest = workflowSelectionStore.getSnapshot().selectionRequest;
 
-    if (!selectionRequest) {
+    if (!selectionRequest || selectionRequest.scope) {
       return;
     }
 
@@ -241,5 +249,95 @@ export const WorkflowSelectionRequestRuntime = ({
   });
   /* eslint-enable react-hooks/rules-of-hooks */
 
+  if (
+    region !== 'center' ||
+    revealRequest?.scope?.projectId !== projectId ||
+    revealRequest.scope.workflowId !== workflowId
+  ) {
+    return null;
+  }
+
+  const nodeId = revealRequest.nodeIds[0];
+  const hasTarget = nodeId && documentNodes.some((node) => node.id === nodeId);
+  // Recheck on deletion even if the flow never mounted the requested node.
+  return (
+    <PendingNodeReveal
+      key={`${revealRequest.token}:${hasTarget}`}
+      flowInstance={flowInstance}
+      isLargeGraph={isLargeGraph}
+      nodeId={hasTarget ? nodeId : null}
+      pendingMountFit={pendingMountFit}
+      reduceMotion={reduceMotion}
+      revealRequest={revealRequest}
+      selectNodes={selectNodes}
+    />
+  );
+};
+
+type PendingNodeRevealProps = Pick<
+  WorkflowSelectionRequestRuntimeProps,
+  'flowInstance' | 'isLargeGraph' | 'reduceMotion' | 'selectNodes'
+> & {
+  nodeId: string | null;
+  pendingMountFit: RefObject<WorkflowSelectionRequestRuntimeProps['fitOnMount']>;
+  revealRequest: NonNullable<WorkflowSelectionSnapshot['selectionRequest']>;
+};
+
+const PendingNodeReveal = ({
+  flowInstance,
+  isLargeGraph,
+  nodeId,
+  pendingMountFit,
+  reduceMotion,
+  revealRequest,
+  selectNodes,
+}: PendingNodeRevealProps) => {
+  const store = useStoreApi<WorkflowFlowNode, WorkflowFlowEdge>();
+  const onFlowChange = useEffectEvent(() => {
+    if (workflowSelectionStore.getSnapshot().selectionRequest !== revealRequest) {
+      return;
+    }
+    const fit = workflowFitViewRequestStore.getSnapshot().request;
+    if (
+      fit &&
+      fit.scope.projectId === revealRequest.scope?.projectId &&
+      fit.scope.workflowId === revealRequest.scope.workflowId
+    ) {
+      clearWorkflowFitViewRequest();
+    }
+    if (!nodeId) {
+      clearNodeSelectionRequest();
+      return;
+    }
+
+    pendingMountFit.current = null;
+    const flow = store.getState();
+    const target = flow.nodeLookup.get(nodeId);
+    if (!target || (!isLargeGraph && (!target.measured.width || !target.measured.height))) {
+      return;
+    }
+
+    clearNodeSelectionRequest();
+    selectNodes(revealRequest.nodeIds);
+    const { x, y } = target.internals.positionAbsolute;
+    void fitWorkflowBounds(
+      flowInstance,
+      {
+        height: target.measured.height || UNMEASURED_WORKFLOW_NODE_SIZE.height,
+        width: target.measured.width || UNMEASURED_WORKFLOW_NODE_SIZE.width,
+        x,
+        y,
+      },
+      { ...flow, maxZoom: Math.min(flow.maxZoom, 1.25) },
+      reduceMotion ? 0 : 300
+    );
+  });
+
+  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
+  useMountEffect(() => {
+    onFlowChange();
+    return store.subscribe(onFlowChange);
+  });
+  /* eslint-enable react-hooks/rules-of-hooks */
   return null;
 };
