@@ -690,6 +690,18 @@ describe('component policies', () => {
     ).toEqual([]);
   });
 
+  it('compares a fractional aspect ratio limit the way the server does', () => {
+    const model: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: { max_aspect_ratio: 1.1, modes: ['txt2img'] },
+    };
+    const reasons = (width: number, height: number) =>
+      getGenerationValidationReasons(model, createSettings(model, { height, width }));
+
+    expect(reasons(1100, 1000)).toEqual([]);
+    expect(reasons(1101, 1000)).toEqual(['External Model supports an aspect ratio of at most 1.1:1.']);
+  });
+
   it('counts the Canvas init image against the input images of an external model', () => {
     const model: GenerateModelConfig = {
       ...externalModel,

@@ -3203,7 +3203,7 @@ const getDimensionValidationIssues = (model: GenerateModelConfig, settings: Gene
     const maxAspect = getExternalMaxAspectRatio(model);
     const minPixels = getExternalMinImagePixels(model);
 
-    if (maxAspect !== null && Math.max(width, height) / Math.min(width, height) > maxAspect) {
+    if (maxAspect !== null && Math.max(width, height) > maxAspect * Math.min(width, height)) {
       issues.push(
         issue(
           'dimensions:providerMaxAspect',
@@ -3221,7 +3221,7 @@ const getDimensionValidationIssues = (model: GenerateModelConfig, settings: Gene
           'providerMinArea',
           `${model.name} requires an image area of at least ${minPixels.toLocaleString('en-US')} pixels.`,
           target,
-          { name: model.name, pixels: minPixels.toLocaleString('en-US') }
+          { name: model.name, pixels: minPixels }
         )
       );
     }
