@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "revision": 1,
+  "revision": 2,
   "provider": {
     "id": "minimax",
     "name": "MiniMax",
