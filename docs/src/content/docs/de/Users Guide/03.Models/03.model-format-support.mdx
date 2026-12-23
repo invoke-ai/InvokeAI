@@ -1,7 +1,7 @@
 ---
 title: Unterstützte Modellformate
 description: Welche Dateiformate und Quantisierungen InvokeAI für jede Modellfamilie, jeden Text-Encoder, jedes VAE und jeden Adapter lädt.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -248,6 +248,34 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
   integrierten Vorschau-Decoder), `taehv1_5` und die „super“-TAEHV-Decoder. Sie werden als unbekannte Modelle installiert.
 - Ein Diffusers-`AutoencoderTiny`-Ordner (zum Beispiel das `madebyollin/taesdxl`-Repository als Ganzes) wird als
   VAE installiert und nicht für Vorschauen verwendet. Installieren Sie stattdessen die Einzeldatei.
+
+## Upscaler
+
+| Upscaler | Diffusers | Einzeldatei (bf16) | fp8 scaled | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | R | ✓ (x1 eingeschränkt) | ✓ | ✓ | R |
+
+- Kandinsky ImageSR läuft im Workflow-Knoten **Kandinsky ImageSR Upscale**. Der Diffusers-Ordner bringt sein eigenes
+  FLUX.1-VAE mit; die GGUF-, INT8- und FP8-Builds enthalten nur den Transformer und brauchen ein am Knoten
+  angeschlossenes FLUX.1-VAE. Der Transformer läuft unabhängig von `precision` in bf16, da seine eingebackenen
+  Tabellen nur so laufen.
+- Die Einzeldateien werden an der eingebetteten Transformer-Konfiguration erkannt (`kandinsky-imagesr.transformer_config`;
+  ein GGUF deklariert zusätzlich `general.architecture` `kandinsky-imagesr`; die FP8-Datei bettet
+  `kandinsky_image_sr_config` ein) und müssen genau den Transformer enthalten, den sie beschreibt. Ein GGUF dieser
+  Architektur, dessen Konfiguration fehlt oder ungültig ist, oder eine Datei, deren Konfiguration oder Tensoren nicht
+  passen, wird abgelehnt (**R**). Eine Safetensors-Datei ohne die eingebettete Konfiguration wird nicht erkannt.
+- **fp8 scaled** bezeichnet die FP8-Datei der Community aus `visualbruno/Kandinsky-ImageSR-2.0`: float8_e4m3fn-Gewichte
+  mit je einer Skala, dazu ihre pro Zeitschritt eingebackene Modulation. Sie backt x2 und x4 für jede Creativity-Stufe
+  ein, x1 aber nur für Creativity 5 bis 8; der Knoten meldet das, wenn eine andere Stufe verlangt wird. Ihre Gewichte
+  bleiben in fp8, wo das Gerät es unterstützt, und werden sonst in bf16 umgewandelt. Die bf16-Datei desselben
+  Repositorys berechnet ihre Modulation zur Laufzeit und wird abgelehnt (**R**), ebenso jede Datei im Layout der
+  FP8-Datei, die nicht eingebacken oder nicht float8_e4m3fn ist.
+- **int8** bedeutet den veröffentlichten INT8-ConvRot-Build (`int8_tensorwise`); andere Quantisierungsmarker, auch
+  int4, werden abgelehnt (**R**). **GGUF** umfasst die llama.cpp-Typen; `Q8_CR` und `Q4_CR` aus ComfyUI-GGUF werden
+  abgelehnt (**R**).
+- Es laden nur die eingebackenen Veröffentlichungen: Ein Transformer, dessen Konfiguration nicht eingebacken ist
+  (`baked_visual_modulation` false oder fehlend), wird abgelehnt (**R**), ebenso ein TorchAO-quantisierter, mit einer
+  Meldung, die die Quantisierung nennt.
 
 ## LoRAs und Adapter
 
