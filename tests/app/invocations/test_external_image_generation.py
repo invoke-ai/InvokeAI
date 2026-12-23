@@ -84,6 +84,33 @@ def test_external_invocation_builds_request_and_outputs() -> None:
     assert output.collection[0].image_name == "result.png"
 
 
+def test_generic_node_refuses_too_many_inputs_before_loading_any_image() -> None:
+    model_config = ExternalApiModelConfig(
+        key="minimax_test",
+        name="MiniMax H3-Image",
+        provider_id="minimax",
+        provider_model_id="MiniMax-H3-Image",
+        capabilities=ExternalModelCapabilities(modes=["txt2img", "img2img"], supports_reference_images=True),
+    )
+    context = _build_context(model_config, Image.new("RGB", (16, 16)))
+    context._services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
+    context.images.get_pil.side_effect = AssertionError("An oversized request must not load images")
+
+    invocation = ExternalImageGenerationInvocation(
+        id="external_node",
+        model=ModelIdentifierField.from_config(model_config),
+        mode="img2img",
+        prompt="A prompt",
+        init_image=ImageField(image_name="init.png"),
+        reference_images=[ImageField(image_name=f"ref-{index}.png") for index in range(16)],
+    )
+
+    with pytest.raises(ExternalProviderCapabilityError, match="at most 16 inputs"):
+        invocation.invoke(context)
+
+    context.images.get_pil.assert_not_called()
+
+
 def test_provider_specific_external_invocation_rejects_wrong_provider() -> None:
     model_config = _build_model().model_copy(update={"provider_id": "gemini"})
     model_field = ModelIdentifierField.from_config(model_config)

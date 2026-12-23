@@ -69,6 +69,11 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
                 f"Selected model provider '{model_config.provider_id}' does not match node provider '{self.provider_id}'"
             )
 
+        # Refuse an oversized request before loading its source images.
+        context._services.external_generation.check_input_images(
+            model_config, len(self.reference_images) + (self.init_image is not None)
+        )
+
         init_image = None
         if self.init_image is not None:
             init_image = context.images.get_pil(self.init_image.image_name, mode="RGB")
@@ -436,3 +441,33 @@ class AtlasCloudImageGenerationInvocation(BaseExternalImageGenerationInvocation)
     )
     mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint", ui_hidden=True)
     reference_images: list[ImageField] = InputField(default=[], description="Reference images", ui_hidden=True)
+
+
+@invocation(
+    "minimax_image_generation",
+    title="MiniMax Image Generation",
+    tags=["external", "generation", "minimax"],
+    category="image",
+    version="1.0.0",
+    classification=Classification.Deprecated,
+)
+class MiniMaxImageGenerationInvocation(BaseExternalImageGenerationInvocation):
+    """Generate and edit images with MiniMax H3-Image."""
+
+    provider_id = "minimax"
+
+    model: ModelIdentifierField = InputField(
+        description=FieldDescriptions.main_model,
+        ui_model_base=[BaseModelType.External],
+        ui_model_type=[ModelType.ExternalImageGenerator],
+        ui_model_format=[ModelFormat.ExternalApi],
+        ui_model_provider_id=["minimax"],
+    )
+
+    mode: ExternalGenerationMode = InputField(default="txt2img", description="Generation mode.", ui_hidden=True)
+    seed: int | None = InputField(default=None, description=FieldDescriptions.seed, ui_hidden=True)
+    image_size: str | None = InputField(default=None, description="Uses width and height instead.", ui_hidden=True)
+    init_image: ImageField | None = InputField(
+        default=None, description="Init image (use reference_images instead)", ui_hidden=True
+    )
+    mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint", ui_hidden=True)

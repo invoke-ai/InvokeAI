@@ -25,6 +25,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
     ExternalProviderStatus,
+    check_input_image_count,
 )
 from invokeai.app.services.external_generation.external_options import resolve_provider_options
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalImageSize
@@ -51,6 +52,10 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
     @property
     def catalog(self) -> ExternalCatalog:
         return self._catalog
+
+    def check_input_images(self, model: ExternalApiModelConfig, count: int) -> None:
+        # A stored record may predate the limit, so the catalog's capabilities decide.
+        check_input_image_count(self._catalog.apply_to_config(model), count)
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         self._raise_if_locked(request)
@@ -148,6 +153,20 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
                 raise ExternalProviderCapabilityError(
                     f"{request.model.name} supports a maximum size of {capabilities.max_image_size.width}x{capabilities.max_image_size.height}"
                 )
+
+        if capabilities.min_image_pixels is not None and request.width * request.height < capabilities.min_image_pixels:
+            raise ExternalProviderCapabilityError(
+                f"{request.model.name} requires an image area of at least {capabilities.min_image_pixels:,} pixels"
+            )
+
+        if capabilities.max_aspect_ratio is not None and (
+            max(request.width, request.height) > capabilities.max_aspect_ratio * min(request.width, request.height)
+        ):
+            raise ExternalProviderCapabilityError(
+                f"{request.model.name} supports an aspect ratio of at most {capabilities.max_aspect_ratio:g}:1"
+            )
+
+        check_input_image_count(request.model, len(request.reference_images) + (request.init_image is not None))
 
         if capabilities.allowed_aspect_ratios:
             aspect_ratio = _format_aspect_ratio(request.width, request.height)
