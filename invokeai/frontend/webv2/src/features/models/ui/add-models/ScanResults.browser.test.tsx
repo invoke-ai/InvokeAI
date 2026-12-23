@@ -47,13 +47,21 @@ const WINDOWS_SCAN = {
   results: [{ is_installed: false, path: 'C:\\Users\\me\\loras\\x.safetensors' }],
 };
 
-const Harness = () => (
+// A folder linked under a second name: the row's path is not the one the model was recorded under.
+const ALIAS_SCAN = {
+  path: '/home/user/shared',
+  results: [
+    { installed_model_key: 'installed-key', is_installed: true, path: '/home/user/shared/juggernaut.safetensors' },
+  ],
+};
+
+const Harness = ({ scan = SCAN }: { scan?: typeof SCAN }) => (
   <ChakraProvider value={system}>
     <ScanResults
       fp8Storage={false}
       inplace
       pendingSources={NO_PENDING}
-      scan={SCAN}
+      scan={scan}
       onClear={noop}
       onInstall={noop}
       onInstallAll={noop}
@@ -258,5 +266,45 @@ describe('ScanResults row context menu', () => {
     await act(() => userEvent.click(menuItem('view-model')!));
 
     expect(getModelsUiSnapshotForTests()).toMatchObject({ activeModelKey: 'installed-key', activeTab: 'details' });
+  });
+});
+
+describe('ScanResults row reached through a symlink', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const viewModelButton = () =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.viewModel');
+
+  beforeEach(async () => {
+    accountLifecycle.activate('scan-results-alias', ':user:scan-results-alias');
+    setModelsSnapshotForTests({ models: [installedModel], status: 'loaded' });
+    updateModelsUi({ activeModelKey: null, activeTab: 'add' });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(() => {
+      root.render(<Harness scan={ALIAS_SCAN} />);
+    });
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    host.remove();
+    accountLifecycle.invalidate();
+  });
+
+  it('opens the model the scan matched under its recorded path', async () => {
+    await act(() => viewModelButton()!.click());
+
+    expect(getModelsUiSnapshotForTests()).toMatchObject({ activeModelKey: 'installed-key', activeTab: 'details' });
+  });
+
+  it('stops offering the matched model once the library no longer holds it', async () => {
+    await act(async () => {
+      setModelsSnapshotForTests({ models: [], status: 'loaded' });
+      await Promise.resolve();
+    });
+
+    expect(viewModelButton()).toBeUndefined();
   });
 });
