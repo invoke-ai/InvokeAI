@@ -126,6 +126,8 @@ export const EXPORT_STYLE_PROPERTIES = [
   'line-height',
   'letter-spacing',
   'text-align',
+  'text-box-edge',
+  'text-box-trim',
   'text-overflow',
   'text-decoration',
   'text-transform',

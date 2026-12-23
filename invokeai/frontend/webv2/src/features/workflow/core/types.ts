@@ -8,6 +8,8 @@ export interface FieldType {
   name: string;
   cardinality: FieldCardinality;
   batch: boolean;
+  /** A default permits omission, but only a nullable field accepts a connected None. */
+  nullable?: boolean;
   /** Set when a `ui_type` override replaced the parsed type; both sides count for connection equality. */
   originalType?: FieldType;
 }
@@ -230,8 +232,30 @@ export interface WorkflowMetadata {
   workflowVersion: string;
 }
 
+export type WorkflowBranches = Record<string, { return_id: string; true_members: string[]; false_members: string[] }>;
+
+const isIdList = (value: unknown) =>
+  Array.isArray(value) && value.every((id) => typeof id === 'string' && id.length > 0);
+
+export const isWorkflowBranches = (value: unknown): value is WorkflowBranches =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(
+    ([id, spec]) =>
+      id.length > 0 &&
+      typeof spec === 'object' &&
+      spec !== null &&
+      Object.keys(spec).length === 3 &&
+      typeof spec.return_id === 'string' &&
+      spec.return_id.length > 0 &&
+      isIdList(spec.true_members) &&
+      isIdList(spec.false_members)
+  );
+
 /** The project-owned workflow document. `version: 2` distinguishes it from the Phase-1 placeholder graph. */
 export interface ProjectGraphState extends WorkflowMetadata {
+  branches?: WorkflowBranches;
   /** Identifies this project copy; a library template id never becomes a document id. */
   id: string;
   version: 2;

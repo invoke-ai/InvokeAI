@@ -258,6 +258,15 @@ describe('AddNodeDialog search', () => {
     expect(onAddNode).toHaveBeenCalledExactlyOnceWith(TEMPLATES.integer);
   });
 
+  it('offers Branch as one linked pair, even when searching for the return', async () => {
+    const branch = template('branch', 'Branch', 'workflow');
+    const join = template('branch_return', 'Branch Return', 'workflow');
+    templatesStore.snapshot = { error: null, status: 'loaded', templates: { branch, branch_return: join } };
+    const { onAddNode, search } = await renderOpen({ groupByCategory: false });
+    await act(() => userEvent.type(search, 'branch return{Enter}'));
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(branch, join);
+  });
+
   it('acts on the cleared list when Enter follows a clear before the results catch up', async () => {
     const { onAddNode, onAddNote, onOpenChange, search } = await renderOpen();
     await act(() => userEvent.type(search, 'notes'));

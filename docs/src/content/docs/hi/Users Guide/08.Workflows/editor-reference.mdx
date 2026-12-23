@@ -102,7 +102,8 @@ nodes के कुछ समूह लगभग हर इमेज workflow �
 * **इमेज और latents।** Models, pixels पर नहीं, बल्कि compressed *latents* पर काम करते हैं। **Image to Latents**, image-to-image के लिए, VAE से इमेज को encode करता है; **Latents to Image** नतीजे को वापस pixels में decode करता है।
 * **Scaling।** **Scale Image** और **Resize Image**, pixels का आकार बदलते हैं, **Scale Latents** और **Resize Latents**, latents का आकार बदलते हैं, और **Image-to-Image** एक upscaling model चलाता है। Latents पहले से compressed होते हैं, इसलिए इमेज को बड़ा करके फिर refine करना अक्सर latents को बड़ा करने से ज़्यादा डिटेल देता है।
 * **Control और LoRAs।** **ControlNet** node एक control इमेज को, जो आमतौर पर **Canny Edge Detection** या **Depth Anything Depth Estimation** जैसे processing node से तैयार की जाती है, denoise node के लिए control इनपुट में बदलता है। **Apply LoRA** nodes (हर model परिवार के लिए एक, जैसे **Apply LoRA - SDXL**) model के UNet और text encoders में एक LoRA जोड़ते हैं।
-* **Iteration और batches।** **Iterate** किसी collection के हर आइटम के लिए graph के बाकी हिस्से को एक बार चलाता है, और **Collect** कई मानों को एक collection में इकट्ठा करता है। उदाहरण के लिए, **Random Range** seeds की एक सूची बनाता है और **Iterate** उन्हें एक-एक करके noise node को देता है, जिससे हर seed के लिए एक इमेज बनती है। ज़्यादा जटिल दोहराव के लिए, [Loop Nodes](/users-guide/workflows/loop-nodes/) देखें।
+* **Iteration और batches।** **Iterate** किसी collection के हर आइटम के लिए graph के बाकी हिस्से को एक बार चलाता है, और **Collect** कई मानों को एक collection में इकट्ठा करता है। उदाहरण के लिए, **Random Range** seeds की एक सूची बनाता है और **Iterate** उन्हें एक-एक करके noise node को देता है, जिससे हर seed के लिए एक इमेज बनती है। ज़्यादा जटिल दोहराव के लिए, [लूप और शाखाएँ](/users-guide/workflows/loop-nodes/) देखें।
+* **शर्त के आधार पर चरण चलाना।** [Branch और Branch Return](/users-guide/workflows/loop-nodes/#run-only-the-selected-branch) से सिर्फ़ चुनी हुई शाखा को असाइन किए गए nodes चलते हैं। मसलन, आप भाषा मॉडल चलाए बिना मूल prompt रख सकते हैं।
 
 ## Community nodes जोड़ना
 
@@ -117,6 +118,7 @@ Workflow graph editor या बाएँ Workflow पैनल में focus 
 | Shortcut | Action |
 |---|---|
 | **Shift+A** या **Space** | एक node जोड़ें |
+| **Shift+F10** | फ़ोकस वाले node का कॉन्टेक्स्ट मेनू खोलें |
 | **Ctrl+C** / **Ctrl+V** | Nodes को उनके बीच के कनेक्शनों के साथ कॉपी / पेस्ट करें |
 | **Ctrl+Shift+V** | Nodes पेस्ट करें, graph के बाकी हिस्से से उन्हें फ़ीड करने वाले कनेक्शन बनाए रखते हुए |
 | **Ctrl+D** | चुने गए nodes को duplicate करें |

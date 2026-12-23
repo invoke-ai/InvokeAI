@@ -1,7 +1,7 @@
 import type { WorkflowBackendGraph } from './graphContracts';
 import type {
   FieldInputTemplate,
-  FieldOutputTemplate,
+  FieldType,
   InvocationTemplates,
   InvocationTemplatesSnapshot,
   ProjectGraphState,
@@ -12,8 +12,9 @@ import { compileProjectGraph, getProjectGraphReadiness, type WorkflowSeedAssignm
 import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import { createWorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
-import { formatWorkflowReadinessReason } from './readinessIssues';
+import { formatWorkflowReadinessReason, isWorkflowIssueReason } from './readinessIssues';
 import { isInvocationNode } from './types';
+import { resolveWorkflowBranches } from './validation';
 
 const READINESS_IMAGE_NAME = 'layer-action-readiness.png';
 const SOURCE_NODE_ID = 'layer-workflow-source';
@@ -50,8 +51,8 @@ export interface BuiltLayerWorkflowGraph {
   outputNodeId: string;
 }
 
-const isSingleImageField = (field: FieldInputTemplate | FieldOutputTemplate): boolean =>
-  field.type.name === 'ImageField' && field.type.cardinality === 'SINGLE' && !field.type.batch;
+const isSingleImageField = (type: FieldType): boolean =>
+  type.name === 'ImageField' && type.cardinality === 'SINGLE' && !type.batch;
 
 const getNodeLabel = (node: WorkflowInvocationNode, templates: InvocationTemplates): string =>
   node.data.label || templates[node.data.type]?.title || node.data.type;
@@ -137,7 +138,7 @@ export const getLayerWorkflowInputs = (
     }
 
     for (const field of sortInputFields(getNodeInputTemplates(candidate, template))) {
-      if (!isSingleImageField(field) || connectedInputs.has(`${candidate.id}:${field.name}`)) {
+      if (!isSingleImageField(field.type) || connectedInputs.has(`${candidate.id}:${field.name}`)) {
         continue;
       }
 
@@ -156,9 +157,13 @@ export const getLayerWorkflowOutputs = (
   templates: InvocationTemplates
 ): WorkflowImageBinding[] => {
   const bindings: WorkflowImageBinding[] = [];
+  const branches = resolveWorkflowBranches(document, templates);
+  if (isWorkflowIssueReason(branches)) {
+    return [];
+  }
 
   for (const candidate of document.nodes) {
-    if (!isInvocationNode(candidate) || candidate.data.type === 'image') {
+    if (!isInvocationNode(candidate) || candidate.data.type === 'image' || branches?.owners.has(candidate.id)) {
       continue;
     }
 
@@ -168,8 +173,17 @@ export const getLayerWorkflowOutputs = (
       continue;
     }
 
+    const pair = document.branches?.[candidate.id];
+    const result = pair && branches?.merged.get(pair.return_id);
     for (const field of Object.values(template.outputs)) {
-      if (!isSingleImageField(field)) {
+      const imageOutput =
+        candidate.data.type === 'branch'
+          ? field.name === 'value' &&
+            !result?.missingValue &&
+            result?.types?.size &&
+            [...result.types].every((type) => !type.nullable && isSingleImageField(type.originalType ?? type))
+          : isSingleImageField(field.type);
+      if (!imageOutput) {
         continue;
       }
 

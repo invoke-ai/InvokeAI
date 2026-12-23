@@ -102,7 +102,8 @@ Algunos grupos de nodos aparecen en casi todos los workflows de imagen. Saber lo
 * **Imágenes y latentes.** Los modelos trabajan con *latentes* comprimidos, no con píxeles. **Image to Latents** codifica una imagen con un VAE, para imagen a imagen; **Latents to Image** decodifica el resultado de vuelta a píxeles.
 * **Escalado.** **Scale Image** y **Resize Image** redimensionan píxeles, **Scale Latents** y **Resize Latents** redimensionan latentes, e **Image-to-Image** ejecuta un modelo de escalado. Los latentes ya están comprimidos, así que ampliar la imagen y después refinarla suele dar más detalle que ampliar los latentes.
 * **Control y LoRAs.** Un nodo **ControlNet** convierte una imagen de control, normalmente preparada por un nodo de procesamiento como **Canny Edge Detection** o **Depth Anything Depth Estimation**, en una entrada de control para el nodo de eliminación de ruido. Los nodos **Apply LoRA** (uno por familia de modelos, como **Apply LoRA - SDXL**) añaden un LoRA al UNet y a los codificadores de texto del modelo.
-* **Iteración y lotes.** **Iterate** ejecuta el resto del grafo una vez por cada elemento de una colección, y **Collect** reúne varios valores en una colección. Por ejemplo, **Random Range** crea una lista de semillas e **Iterate** se las pasa una a una al nodo de ruido, generando una imagen por semilla. Para repeticiones más complejas, consulta [Nodos de bucle](/users-guide/workflows/loop-nodes/).
+* **Iteración y lotes.** **Iterate** ejecuta el resto del grafo una vez por cada elemento de una colección, y **Collect** reúne varios valores en una colección. Por ejemplo, **Random Range** crea una lista de semillas e **Iterate** se las pasa una a una al nodo de ruido, generando una imagen por semilla. Para repeticiones más complejas, consulta [Bucles y ramas](/users-guide/workflows/loop-nodes/).
+* **Pasos condicionales.** Con [Branch y Branch Return](/users-guide/workflows/loop-nodes/#run-only-the-selected-branch) solo se ejecutan los nodos asignados a la rama elegida. Por ejemplo, puedes omitir el modelo de lenguaje y conservar el prompt original.
 
 ## Añadir nodos de la comunidad
 
@@ -117,6 +118,7 @@ Los atajos siguientes funcionan mientras el editor de workflows tiene el foco. E
 | Atajo | Acción |
 |---|---|
 | **Shift+A** o **Space** | Añadir un nodo |
+| **Shift+F10** | Abrir el menú contextual del nodo que tiene el foco |
 | **Ctrl+C** / **Ctrl+V** | Copiar / pegar nodos, con las conexiones entre ellos |
 | **Ctrl+Shift+V** | Pegar nodos, conservando las conexiones que los alimentaban desde el resto del grafo |
 | **Ctrl+D** | Duplicar los nodos seleccionados |

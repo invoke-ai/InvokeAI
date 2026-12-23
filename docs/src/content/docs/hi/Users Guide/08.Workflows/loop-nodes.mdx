@@ -1,13 +1,14 @@
 ---
-title: Loop Nodes
-description: किसी collection पर workflow steps दोहराएँ और वैकल्पिक रूप से एक iteration से अगले iteration तक values ले जाएँ।
+title: लूप और शाखाएँ
+description: For और Iterate से steps दोहराएँ या Branch और Branch Return से सिर्फ़ चुने हुए steps चलाएँ।
 sidebar:
   order: 4
-lastUpdated: 2026-11-07
+lastUpdated: 2026-12-19
 ---
 
 Loop nodes किसी workflow को collection के हर item के लिए steps के एक ही समूह को दोहराने देते हैं। उदाहरण के लिए, एक workflow
 detector द्वारा पाई गई हर इमेज को process कर सकता है, कई seeds आज़मा सकता है, या एक बार में एक item करके परिणामों का collection बना सकता है।
+कौन से चरण चलेंगे, यह तय करने के लिए [सिर्फ़ चुनी हुई शाखा चलाएँ](#run-only-the-selected-branch) देखें।
 
 मुख्य loop दो nodes का उपयोग करता है:
 
@@ -225,7 +226,84 @@ state अपने आप बाहरी loop की state नहीं बन�
 जब loop को मौजूदा item के बाद रुकना हो, तो `ForReturn.continue_condition` को `False` पर सेट करें। पूरे हुए iterations के
 परिणाम और state सामान्य अंतिम outputs के माध्यम से उपलब्ध रहते हैं।
 
+## सिर्फ़ चुनी हुई शाखा चलाएँ
+
+**Branch** और **Branch Return** से चुनें कि भाषा मॉडल की मदद से prompt बेहतर बनाना है या मूल टेक्स्ट ही रखना है।
+**Branch** पर **Condition** स्विच तय करता है कि कौन सी शाखा चलेगी।
+
+1. **Add node** में **Branch** या **Branch Return** खोजें और **Branch + Branch Return** चुनें।
+   एडिटर अपने आप **Branch Linkage** दिखाता है। यह कनेक्शन जोड़ी की पहचान कराता है और इससे डेटा नहीं जाता।
+   **Condition** सीधे सेट करें या एक **Boolean Primitive** जोड़ें।
+2. दो **String Primitive** nodes जोड़ें। पहले का नाम **Original** और उसकी वैल्यू `raw` रखें। दूसरे का नाम **Keep original**
+   रखें। **Text LLM** जोड़ें, एक मॉडल चुनें और उसे prompt बेहतर बनाने के निर्देश दें।
+3. **Text LLM** चुनें। नीचे वाले टूलबार या node के कॉन्टेक्स्ट मेनू से **Assign branch** खोलें और **Branch 1 · True** चुनें।
+   **Keep original** को **Branch 1 · False** में असाइन करें। **Original** को दोनों शाखाओं से बाहर रखें।
+4. चाहें तो **True** में **Call Saved Workflow** भी जोड़ें। ऐसा workflow चुनें जिसमें **Workflow Return** हो और कोई
+   अनिवार्य इनपुट न हो। असाइनमेंट का असर देखने के लिए इस कॉल से कोई तार न जोड़ें।
+5. नीचे दिखाए अनुसार nodes जोड़ें। **Branch Return** पर कोई आउटपुट नहीं है। **Branch** के **Output** को
+   **Collect** के **Collection Item** से जोड़ें।
+
+```text
+Original.value      -> Text LLM.prompt
+Original.value      -> Keep original.value
+Text LLM.value      -> Branch Return.true_input
+Keep original.value -> Branch Return.false_input
+Branch.value        -> Collect.item
+```
+
+![True शाखा में Text LLM और बिना तार वाला Call Saved Workflow है। False शाखा मूल टेक्स्ट को Branch Return तक पहुँचाती है। Branch नतीजा Collect को देता है।](../../contributing/assets/workflow-branch.png)
+
+**Condition** बंद होने पर **Collect** को `raw` मिलता है। मॉडल और सेव किया हुआ workflow नहीं चलते। स्विच चालू होने
+पर **True** के **सभी** nodes के सफल होने के बाद `Branch.value` से बेहतर किया गया टेक्स्ट मिलता है। इसमें बिना तार वाली
+कॉल भी शामिल है। कोई चरण विफल होने या रन रद्द होने पर नतीजे का इंतज़ार कर रहे nodes नहीं चलते। दूसरी शाखा भी नहीं चलती।
+
+आप **False** शाखा खाली छोड़कर **Original** को सीधे **Branch Return** के **False** इनपुट से भी जोड़ सकते हैं।
+किसी मौजूदा **If** के साथ नतीजे का इस्तेमाल करने के लिए `Branch.value` को `If.true_input` से जोड़ें और
+`If.false_input` पर दूसरा विकल्प दें।
+
+### Prompt और seed एक साथ लौटाएँ
+
+हर शाखा एक वैल्यू लौटा सकती है। Prompt और उसके seed को एक साथ रखने के लिए दोनों को एक ही state में सेव करें।
+इसके लिए लूप की ज़रूरत नहीं है।
+
+1. हर शाखा में एक **String Primitive**, एक **Integer Primitive** और दो **Set Loop State Value** nodes जोड़ें।
+   **True** के लिए `sunrise` और `42`, **False** के लिए `sunset` और `7` रखें।
+2. पहले **Set Loop State Value** पर **Key** को `prompt` पर सेट करें और स्ट्रिंग को **Value** से जोड़ें।
+   इसके **State** आउटपुट को दूसरे node के **State** इनपुट से जोड़ें। दूसरे node की **Key** को `seed` पर सेट करें
+   और पूर्णांक को **Value** से जोड़ें। दूसरे node के **State** आउटपुट को **Branch Return** की उसी शाखा के इनपुट से जोड़ें।
+3. दोनों शाखाओं के बाहर दो **Get Loop State Value** nodes के **State** इनपुट से `Branch.value` को जोड़ें।
+   एक से `prompt` पढ़ें और दूसरे से `seed`।
+
+![हर शाखा prompt और seed को एक state में रखती है। दो Get Loop State Value nodes चुनी हुई True शाखा से sunrise और 42 पढ़ते हैं।](../../contributing/assets/workflow-branch-values.png)
+
+### शाखा का असाइनमेंट बदलें
+
+- **एक या अधिक nodes चुनें** और **Assign branch** का इस्तेमाल करें। कीबोर्ड से किसी node पर फ़ोकस करें,
+  **Shift+F10** दबाएँ और **Assign branch** चुनें। विकल्प बंद हो तो चयन से नोट्स, कनेक्टर और कंट्रोल nodes हटाएँ।
+  **Branch** का नाम बदलने पर उसके सदस्यों और बॉक्स के लेबल भी बदल जाते हैं। किसी node को बॉक्स के अंदर या बाहर
+  खींचने से उसका असाइनमेंट नहीं बदलता।
+- **जोड़ी और उसके सदस्यों को लूप और दूसरी शाखाओं के बाहर रखें।** लूप के अंतिम आउटपुट लें या पहले **Collect** से
+  आइटम इकट्ठा करें। बैच और जनरेटर के कंट्रोल बाहर रखें। चक्र बनने से रोकने के लिए **Condition** को इनपुट देने वाले
+  और **Output** पढ़ने वाले nodes जोड़ी के बाहर रखें।
+- **कनेक्शन जाँचें।** बाहर के nodes सामान्य रूप से चलते हैं और किसी भी शाखा को डेटा दे सकते हैं। असाइन किया गया node
+  सिर्फ़ अपनी शाखा या उसके रिटर्न इनपुट को डेटा दे सकता है। नतीजा सिर्फ़ `Branch.value` से बाहर आता है। Canvas की किसी
+  लेयर के workflow में यह आउटपुट तभी चुनें जब दोनों शाखाएँ एक-एक इमेज लौटाती हों।
+- **दोनों रिटर्न इनपुट जाँचें**, भले ही शर्त तय हो। हर इनपुट पर ज़्यादा से ज़्यादा एक तार लगा सकते हैं। आगे के हर इनपुट को
+  सभी संभावित नतीजे स्वीकार करने चाहिए। रिटर्न इनपुट खाली होने पर शाखा अपना काम सफलतापूर्वक पूरा करके `None` लौटाती है।
+  अगर नतीजे का इस्तेमाल नहीं होता या आगे के सभी इनपुट
+  `None` स्वीकार करते हैं, तो कोई एक या दोनों रिटर्न इनपुट खाली छोड़ सकते हैं। मसलन, `Collect.item` इसे स्वीकार करता है,
+  लेकिन `Iterate.collection` को एक collection चाहिए।
+- **जोड़ी को कॉपी या डुप्लिकेट करने के लिए** **Branch** और **Branch Return** दोनों के साथ मनचाहे सदस्य चुनें।
+  सिर्फ़ सदस्य चुनने पर **Copy** और **Paste** से बनी कॉपियाँ सभी शाखाओं के बाहर रहती हैं और स्विच की दोनों स्थितियों में
+  चल सकती हैं। **Duplicate** से बनी कॉपियाँ अपनी मूल शाखा में ही रहती हैं।
+- **अधूरी जोड़ी को ठीक करें**, तभी workflow चल पाएगा। डिलीट करने का बदलाव Undo करें या बचे हुए सदस्य चुनकर
+  **Assign branch** में **Outside any branch** या किसी दूसरी जोड़ी की शाखा चुनें। अगर **Branch** या **Branch Return**
+  में से कोई अकेला बचा है तो उसे डिलीट करें और कनेक्शन जाँचें।
+
 ## If की शाखाएँ कब चलती हैं
+
+पुराने **If** node का इस्तेमाल सिर्फ़ मौजूदा workflows के साथ संगतता के लिए करें। नए workflows में शर्त के आधार पर
+काम चलाने के लिए **Branch** और **Branch Return** का उपयोग करें।
 
 `If` अपनी चुनी गई branch की value लौटाता है। अधिकांश workflows में, इसकी condition resolve होने के बाद, execution
 engine दोनों branch paths को स्वीकार करता है लेकिन केवल चुनी गई branch की value को `If` से जोड़ता है। दूसरे path का काम
@@ -242,12 +320,18 @@ engine दोनों branch paths को स्वीकार करता �
 - न चुने गए paths execution समाप्त होने से पहले काम या side effects कर सकते हैं, जैसे फ़ाइल सेव करना या किसी provider को
   call करना।
 
-दो संकीर्ण shapes lazy रहते हैं: private branch paths वाला और बिना किसी अन्य control flow या iterator axes वाला एक root `If`; और एक
-सटीक छह-node, सात-edge single-axis `Iterate -> If -> Collect` graph। मिश्रित graph में, एक बिना-input वाला collection
-source एक `Iterate` को input देता है; इसका `item` सीधे `If.condition` और हर branch के लिए एक producer को input देता है; हर producer
-उसी item का उपयोग करता है और केवल अपनी संबंधित branch input को input देता है; और `If.value` एक terminal
-`Collect.item` का एकमात्र input है। अतिरिक्त nodes या edges `If` को eager बना देते हैं। Errors या cancellation भी workflow को जल्दी रोक सकते हैं, इसलिए eager
-execution यह गारंटी नहीं देता कि हर node पूरा होगा।
+नीचे दिए गए एक अक्ष वाले अपवाद के अलावा, `If` दूसरी शाखा तब छोड़ सकता है जब दोनों रास्ते निजी हों और दो `If`
+nodes के बीच का कोई रास्ता किसी `If` की condition या चुने हुए input को प्रभावित न करे। पूरे graph में `For`,
+`ForReturn` या सेव किए हुए workflow की कॉल नहीं होनी चाहिए। उस `If` के control flow में उसके पहले या बाद में
+`Iterate` या `Collect` भी नहीं होना चाहिए। अलग पड़े `Iterate` या `Collect` subgraphs की वजह से ही दोनों शाखाएँ
+चलाना ज़रूरी नहीं होता। किसी तय condition से हटी शाखा से ही पहुँचे जा सकने वाले nested `If` और उसके निजी nodes
+भी छोड़ दिए जाते हैं। साझा inputs, एक output से कई कनेक्शन या बाहरी उपभोक्ता संबंधित nodes को सक्रिय रखते हैं।
+
+यही नियम ठीक छह nodes और सात कनेक्शन वाले एक अक्ष के `Iterate -> If -> Collect` graph में भी लागू होता है।
+बिना input वाला एक collection source एक `Iterate` को डेटा देता है। उसका `item` सीधे `If.condition` और हर
+शाखा के एक producer को मिलता है। हर producer उसी item का उपयोग करता है और सिर्फ़ अपनी शाखा के input को डेटा
+देता है। अंतिम `Collect.item` का एकमात्र input `If.value` है। अतिरिक्त nodes या कनेक्शन होने पर दोनों शाखाएँ चल
+सकती हैं। किसी त्रुटि या रद्द होने की वजह से सभी nodes का काम पूरा होने से पहले ही workflow रुक सकता है।
 
 ## Collection के type की जाँच
 
@@ -272,4 +356,4 @@ collector या iterator connection तक जाएँ, फिर workflow क
 - `Cartesian Product of Collections` का उपयोग सावधानी से करें: बड़े inputs बहुत सारे pairs बना सकते हैं।
 
 इन connections के पीछे के execution और validation नियमों के लिए, contributor reference देखें:
-[`Loop Nodes Architecture`](/contributing/loop-nodes/)।
+[Loop and Branch Architecture](/contributing/loop-nodes/)।

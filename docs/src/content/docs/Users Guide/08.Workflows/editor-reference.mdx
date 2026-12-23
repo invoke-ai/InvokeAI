@@ -102,7 +102,8 @@ A few groups of nodes appear in almost every image workflow. Knowing what they d
 * **Images and latents.** Models work on compressed *latents*, not pixels. **Image to Latents** encodes an image with a VAE, for image-to-image; **Latents to Image** decodes the result back into pixels.
 * **Scaling.** **Scale Image** and **Resize Image** resize pixels, **Scale Latents** and **Resize Latents** resize latents, and **Image-to-Image** runs an upscaling model. Latents are already compressed, so enlarging the image and then refining it often gives more detail than enlarging the latents.
 * **Control and LoRAs.** A **ControlNet** node turns a control image, usually prepared by a processing node such as **Canny Edge Detection** or **Depth Anything Depth Estimation**, into a control input for the denoise node. **Apply LoRA** nodes (one per model family, such as **Apply LoRA - SDXL**) add a LoRA to the model's UNet and text encoders.
-* **Iteration and batches.** **Iterate** runs the rest of the graph once for each item in a collection, and **Collect** gathers several values into a collection. For example, **Random Range** makes a list of seeds and **Iterate** feeds them one at a time to the noise node, generating one image per seed. For more complex repetition, see [Loop Nodes](/users-guide/workflows/loop-nodes/).
+* **Iteration and batches.** **Iterate** runs the rest of the graph once for each item in a collection, and **Collect** gathers several values into a collection. For example, **Random Range** makes a list of seeds and **Iterate** feeds them one at a time to the noise node, generating one image per seed. For more complex repetition, see [Loops and Branches](/users-guide/workflows/loop-nodes/).
+* **Conditional steps.** [Branch and Branch Return](/users-guide/workflows/loop-nodes/#run-only-the-selected-branch) run only the nodes assigned to the selected side. For example, you can skip a language model and keep the original prompt.
 
 ## Adding community nodes
 
@@ -117,6 +118,7 @@ The shortcuts below work while the workflow editor has focus. On macOS, use **Cm
 | Shortcut | Action |
 |---|---|
 | **Shift+A** or **Space** | Add a node |
+| **Shift+F10** | Open the focused node’s context menu |
 | **Ctrl+C** / **Ctrl+V** | Copy / paste nodes, with the connections between them |
 | **Ctrl+Shift+V** | Paste nodes, keeping the connections that fed them from the rest of the graph |
 | **Ctrl+D** | Duplicate the selected nodes |

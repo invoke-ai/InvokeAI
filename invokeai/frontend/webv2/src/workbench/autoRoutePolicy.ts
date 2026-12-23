@@ -81,6 +81,7 @@ const GRAPH_EDIT_CONFIDENCE = {
   removeEdges: true,
   removeFormElement: false,
   removeNodes: true,
+  setBranchMembership: true,
   setContainerLayout: false,
   setFieldDescription: false,
   setFieldLabel: false,

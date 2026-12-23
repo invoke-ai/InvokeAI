@@ -1,4 +1,5 @@
 import type { XYPosition } from '@features/workflow/contracts';
+import type { ReactNode } from 'react';
 
 import { Icon, Menu, Portal } from '@chakra-ui/react';
 import { useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
@@ -43,6 +44,7 @@ export type WorkflowContextMenuPaste = (withConnections: boolean, position?: XYP
 
 export const NodeContextMenu = ({
   canPaste,
+  children,
   menuState,
   onClose,
   onAddConnector,
@@ -55,6 +57,7 @@ export const NodeContextMenu = ({
   onUpdate,
 }: {
   canPaste: boolean;
+  children?: ReactNode;
   menuState: WorkflowContextMenuState | null;
   onClose: () => void;
   onAddConnector: (position: XYPosition) => void;
@@ -112,6 +115,7 @@ export const NodeContextMenu = ({
                     <CommandShortcut commandId="workflows.duplicateSelection" />
                   </Menu.ItemCommand>
                 </Menu.Item>
+                {children}
                 <Menu.Item value="fit-selection" onClick={onFitSelection}>
                   <Icon as={MaximizeIcon} boxSize="3.5" />
                   <Menu.ItemText>{t('nodes.contextFitSelection')}</Menu.ItemText>

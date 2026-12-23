@@ -5,12 +5,14 @@ from fastapi.testclient import TestClient
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.session_queue.session_queue_common import (
     Batch,
     EnqueueBatchReceipt,
     EnqueueProjectNotFoundError,
     EnqueueReceiptLimitError,
 )
+from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.graph import Graph
 
 RECEIPT_ROUTE = "/api/v1/queue/default/enqueue_batch/receipt"
@@ -93,3 +95,136 @@ def test_project_scoped_enqueue_missing_project_is_404(mock_queue_invoker: Magic
     )
 
     assert response.status_code == 404
+
+
+@pytest.fixture
+def branch_queue(mock_queue_invoker: MagicMock, mock_invoker: Invoker) -> SessionQueue:
+    queue = SessionQueue(mock_invoker.services.database)
+    queue.start(mock_invoker)
+    mock_queue_invoker.services.session_queue = queue
+    return queue
+
+
+def _branch_batch(with_workflow: bool) -> dict:
+    nodes = {
+        "entry": {"id": "entry", "type": "branch", "condition": False},
+        "join": {"id": "join", "type": "branch_return"},
+        "call": {"id": "call", "type": "call_saved_workflow", "workflow_id": "child"},
+    }
+    branches = {"entry": {"return_id": "join", "true_members": ["call"], "false_members": []}}
+    batch = {"graph": {"nodes": nodes, "edges": [], "branches": branches}}
+    if with_workflow:
+        batch["workflow"] = {
+            "name": "Optional child",
+            "author": "",
+            "description": "",
+            "version": "1.0.0",
+            "contact": "",
+            "tags": "",
+            "notes": "",
+            "exposedFields": [],
+            "meta": {"version": "3.0.0", "category": "user"},
+            "nodes": [{"type": "invocation", "id": key, "data": node} for key, node in nodes.items()],
+            "edges": [],
+            "branches": branches,
+        }
+    return batch
+
+
+@pytest.mark.parametrize("with_workflow", [False, True])
+def test_enqueue_structured_branch_keeps_detached_call(
+    client: TestClient, branch_queue: SessionQueue, with_workflow: bool
+) -> None:
+    batch = _branch_batch(with_workflow)
+    response = client.post(ENQUEUE_ROUTE, json={"batch": batch})
+
+    assert response.status_code == 200, response.text
+    item = branch_queue.get_queue_item(response.json()["item_ids"][0])
+    assert item.session.graph.model_dump()["branches"] == batch["graph"]["branches"]
+    if with_workflow:
+        assert item.workflow is not None
+        assert item.workflow.branches == item.session.graph.branches
+    else:
+        assert item.workflow is None
+
+
+@pytest.mark.parametrize("with_workflow", [False, True])
+def test_enqueue_rejects_missing_structured_branch_ownership_before_insertion(
+    client: TestClient, branch_queue: SessionQueue, with_workflow: bool
+) -> None:
+    batch = _branch_batch(with_workflow)
+    if with_workflow:
+        # The graph is valid alone, but would run the workflow's detached true member unconditionally.
+        batch["graph"]["branches"] = {"entry": {"return_id": "join", "true_members": [], "false_members": []}}
+    else:
+        del batch["graph"]["branches"]
+
+    response = client.post(ENQUEUE_ROUTE, json={"batch": batch})
+
+    assert response.status_code == 422, response.text
+    message = response.json()["detail"][0]["msg"]
+    assert ("Branch ownership" if with_workflow else "Unpaired Branch") in message
+    assert branch_queue.list_all_queue_items("default") == []
+
+
+@pytest.mark.parametrize(
+    ("node_id", "field", "items"),
+    [
+        ("join", "true_input", ["bypass"]),
+        ("entry", "type", ["boolean"]),
+        ("call", "id", ["outside"]),
+        ("entry", "condition", [0, 1]),
+        ("entry", "condition", [False, 1.0]),
+        ("entry", "condition", ["true", "false"]),
+    ],
+)
+def test_enqueue_rejects_invalid_structured_branch_substitutions(
+    client: TestClient, branch_queue: SessionQueue, node_id: str, field: str, items: list
+) -> None:
+    batch = _branch_batch(False)
+    batch["data"] = [[{"node_path": node_id, "field_name": field, "items": items}]]
+
+    response = client.post(ENQUEUE_ROUTE, json={"batch": batch})
+
+    assert response.status_code == 422, response.text
+    assert f"{node_id}.{field}" in response.json()["detail"][0]["msg"]
+    assert branch_queue.list_all_queue_items("default") == []
+
+
+def test_enqueue_structured_branch_boolean_condition_batch(client: TestClient, branch_queue: SessionQueue) -> None:
+    batch = _branch_batch(False)
+    batch["data"] = [[{"node_path": "entry", "field_name": "condition", "items": [False, True]}]]
+
+    response = client.post(ENQUEUE_ROUTE, json={"batch": batch})
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    conditions = result["batch"]["data"][0][0]["items"]
+    assert conditions[0] is False and conditions[1] is True
+    first, second = [branch_queue.get_queue_item(item_id) for item_id in result["item_ids"]]
+    assert first.session.graph.nodes["entry"].condition is False
+    assert second.session.graph.nodes["entry"].condition is True
+
+    summaries = client.post("/api/v1/queue/default/item_summaries_by_ids", json={"item_ids": result["item_ids"]})
+    assert summaries.status_code == 200, summaries.text
+    off, on = summaries.json()
+    assert off["field_values"][0]["value"] is False
+    assert on["field_values"][0]["value"] is True
+
+
+def test_legacy_if_boolean_batch_replays_its_numeric_receipt(client: TestClient, branch_queue: SessionQueue) -> None:
+    datum = {"node_path": "choose", "field_name": "condition", "items": [0.0, 1.0]}
+    batch = {
+        "idempotency_key": "legacy-if-batch",
+        "graph": {"id": "legacy-graph", "nodes": {"choose": {"id": "choose", "type": "if"}}},
+        "data": [[datum]],
+    }
+    original = client.post(ENQUEUE_ROUTE, json={"batch": batch})
+    assert original.status_code == 200, original.text
+
+    datum["items"] = [False, True]
+    replay = client.post(ENQUEUE_ROUTE, json={"batch": batch})
+
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["item_ids"] == original.json()["item_ids"]
+    assert len(branch_queue.list_all_queue_items("default")) == 2

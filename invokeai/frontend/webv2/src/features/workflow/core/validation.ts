@@ -6,9 +6,11 @@ import type {
   InvocationTemplates,
   ProjectGraphState,
   WorkflowEdge,
+  WorkflowInvocationNode,
   WorkflowNode,
 } from './types';
 
+import { isExecutableInvocationType } from './batch';
 import {
   CONNECTOR_INPUT_HANDLE,
   CONNECTOR_OUTPUT_HANDLE,
@@ -16,11 +18,21 @@ import {
   resolveConnectorTargetsIndexed,
   resolveLoopLinkagePath,
 } from './connectors';
+import {
+  BRANCH_LINKAGE_FIELD,
+  getCanonicalWorkflowEdges,
+  getWorkflowExecutionPlan,
+  LOOP_LINKAGE_FIELD,
+} from './forLoops';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate } from './inputTemplates';
+import {
+  createWorkflowIssue,
+  isWorkflowIssueReason,
+  type WorkflowIssueReason,
+  type WorkflowReadinessIssueKind,
+} from './readinessIssues';
 import { isConnectorNode, isInvocationNode } from './types';
-
-export const LOOP_LINKAGE_FIELD = 'loop_linkage';
 
 /** Resolve connector passthrough types from the first upstream invocation output before validating connections. */
 
@@ -151,48 +163,284 @@ export const wouldCreateCycle = (
   return false;
 };
 
-export const hasAnyCycle = (nodes: WorkflowNode[], edges: WorkflowEdge[]): boolean => {
-  const adjacency = new Map<string, string[]>();
+export const canBeBranchMember = (node: WorkflowNode): boolean =>
+  isInvocationNode(node) &&
+  isExecutableInvocationType(node.data.type) &&
+  !['branch', 'branch_return', 'iterate', 'for', 'for_return', 'workflow_return'].includes(node.data.type);
 
+const isDataOutput = (type: string, field: string): boolean =>
+  type !== 'branch_return' && (type !== 'branch' || field === 'value');
+
+type BranchDocument = Pick<ProjectGraphState, 'nodes' | 'edges' | 'branches'>;
+
+type BranchArm = { entry: string; target: string; field: string };
+type BranchIssue = (kind: WorkflowReadinessIssueKind, nodeId: string) => WorkflowIssueReason;
+
+const indexBranchOwners = (
+  branches: NonNullable<BranchDocument['branches']>,
+  byId: Map<string, WorkflowInvocationNode>,
+  templates: InvocationTemplates,
+  issue: BranchIssue
+): Map<string, BranchArm> | WorkflowIssueReason => {
+  const returns = new Set<string>();
+  const owners = new Map<string, BranchArm>();
+
+  for (const [entry, spec] of Object.entries(branches)) {
+    const target = spec.return_id;
+    if (byId.get(entry)?.data.type !== 'branch' || byId.get(target)?.data.type !== 'branch_return') {
+      const member = [...spec.true_members, ...spec.false_members].find((id) => byId.has(id));
+      return member ? issue('branchOrphanMember', member) : issue('branchPair', byId.has(entry) ? entry : target);
+    }
+    if (!templates.branch || !templates.branch_return) {
+      return templates.branch
+        ? createWorkflowIssue('unknownNodeType', { type: 'branch_return' }, { nodeId: target })
+        : createWorkflowIssue('unknownNodeType', { type: 'branch' }, { nodeId: entry });
+    }
+    if (returns.has(target)) {
+      return issue('branchPair', entry);
+    }
+    returns.add(target);
+    for (const arm of ['true', 'false'] as const) {
+      const owner = { entry, target, field: `${arm}_input` };
+      for (const id of spec[`${arm}_members`]) {
+        const member = byId.get(id);
+        if (!member || !canBeBranchMember(member) || !Object.hasOwn(templates, member.data.type) || owners.has(id)) {
+          return issue('branchMember', id);
+        }
+        owners.set(id, owner);
+      }
+    }
+  }
+  for (const node of byId.values()) {
+    if (
+      (node.data.type === 'branch' && !Object.hasOwn(branches, node.id)) ||
+      (node.data.type === 'branch_return' && !returns.has(node.id))
+    ) {
+      return issue('branchPair', node.id);
+    }
+  }
+  return owners;
+};
+
+// Collect requires one item type even without a typed consumer. Unknown values add no constraint.
+const hasMixedCollectorTypes = (types: Set<FieldType>): boolean => {
+  const names = new Set<string>();
+  for (const type of types) {
+    const name = type.originalType?.name ?? type.name;
+    if (!['AnyField', 'CollectionField', 'CollectionItemField', 'EnumField'].includes(name)) {
+      names.add(name);
+    }
+  }
+  if (names.size === 2 && names.has('IntegerField') && (names.has('FloatField') || names.has('BooleanField'))) {
+    return false;
+  }
+  return names.size > 1;
+};
+
+interface BranchResult {
+  types?: Set<FieldType>;
+  branchId?: string;
+  // Keep the offending return for both a missing result and an item collected from one.
+  missingValue?: string;
+  missingItem?: string;
+}
+
+export const resolveWorkflowBranches = (
+  document: BranchDocument,
+  templates: InvocationTemplates,
+  mode: 'editing' | 'execution' = 'execution'
+): { owners: Map<string, BranchArm>; merged: Map<string, BranchResult> } | WorkflowIssueReason | null => {
+  if (
+    !document.branches &&
+    !document.nodes.some((n) => isInvocationNode(n) && (n.data.type === 'branch' || n.data.type === 'branch_return'))
+  ) {
+    return null;
+  }
+
+  const nodes = document.nodes.filter(isInvocationNode);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const issue: BranchIssue = (kind, nodeId) => {
+    const node = byId.get(nodeId);
+    return createWorkflowIssue(
+      kind,
+      { node: node?.data.label || (node && templates[node.data.type]?.title) || nodeId },
+      { nodeId }
+    );
+  };
+  const owners = indexBranchOwners(document.branches ?? {}, byId, templates, issue);
+  if (!(owners instanceof Map)) {
+    return owners;
+  }
+
+  const invalidCondition = (node: WorkflowInvocationNode) =>
+    createWorkflowIssue(
+      'invalidInput',
+      { node: node.data.label || 'Branch', field: 'condition' },
+      { nodeId: node.id, fieldName: 'condition' }
+    );
+  const plan = getWorkflowExecutionPlan(document);
+  if (!plan.order) {
+    const member = plan.cycle.find((id, index, cycle) => {
+      const arm = owners.get(id);
+      return arm && (arm.entry === cycle.at(index - 1) || arm.target === cycle[(index + 1) % cycle.length]);
+    });
+    return member ? issue('branchCycle', member) : createWorkflowIssue('cycle');
+  }
+  const edges = getCanonicalWorkflowEdges(document);
+  const incoming = new Map<string, (typeof edges)[number][]>();
   for (const edge of edges) {
+    const { source, destination } = edge;
     if (edge.type === 'loop_linkage') {
       continue;
     }
-    const targets = adjacency.get(edge.source);
-    if (targets) {
-      targets.push(edge.target);
+    if (
+      !isDataOutput(byId.get(source.node_id)!.data.type, source.field) ||
+      (destination.field === BRANCH_LINKAGE_FIELD && byId.get(destination.node_id)?.data.type === 'branch_return')
+    ) {
+      return issue('branchOutput', source.node_id);
+    }
+    const owner = owners.get(source.node_id);
+    if (
+      owner &&
+      owner !== owners.get(destination.node_id) &&
+      (owner.target !== destination.node_id || owner.field !== destination.field)
+    ) {
+      return issue('branchWire', source.node_id);
+    }
+    const inputs = incoming.get(destination.node_id);
+    if (inputs) {
+      inputs.push(edge);
     } else {
-      adjacency.set(edge.source, [edge.target]);
+      incoming.set(destination.node_id, [edge]);
     }
   }
-
-  const state = new Map<string, 'visiting' | 'done'>();
-
-  const visit = (nodeId: string): boolean => {
-    const nodeState = state.get(nodeId);
-
-    if (nodeState === 'visiting') {
-      return true;
-    }
-
-    if (nodeState === 'done') {
-      return false;
-    }
-
-    state.set(nodeId, 'visiting');
-
-    for (const nextNodeId of adjacency.get(nodeId) ?? []) {
-      if (visit(nextNodeId)) {
-        return true;
+  // Follow the data wires in precedence order. An Any output on a join, If or Collect must not
+  // conceal a concrete result that is incompatible with a destination further downstream.
+  const depths = new Map<string, number>();
+  const merged = new Map<string, BranchResult>();
+  for (const id of plan.order) {
+    const node = byId.get(id)!;
+    const type = node.data.type;
+    const inputs = incoming.get(id) ?? [];
+    if (type === 'branch') {
+      const literal = node.data.inputs.condition?.value;
+      if (literal !== undefined && typeof literal !== 'boolean') {
+        return invalidCondition(node);
       }
     }
+    if (type === 'branch_return' && (node.data.inputs[BRANCH_LINKAGE_FIELD]?.value ?? null) !== null) {
+      return issue('branchOutput', id);
+    }
+    const armInputs =
+      type === 'branch_return' || type === 'if'
+        ? inputs.filter((edge) => edge.destination.field === 'true_input' || edge.destination.field === 'false_input')
+        : [];
+    if (
+      type === 'branch_return' &&
+      (armInputs.length !== inputs.length ||
+        new Set(armInputs.map((e) => e.destination.field)).size !== inputs.length ||
+        ['true_input', 'false_input'].some((key) => (node.data.inputs[key]?.value ?? null) !== null))
+    ) {
+      return issue('branchResult', id);
+    }
+    const propagates = type === 'branch_return' || type === 'collect' || (type === 'if' && armInputs.length === 2);
+    const types = propagates ? new Set<FieldType>() : undefined;
+    let branchId = type === 'branch_return' ? id : undefined;
+    let missingValue = mode === 'execution' && type === 'branch_return' && armInputs.length < 2 ? id : undefined;
+    let missingItem: string | undefined;
+    let depth = 0;
+    for (const { source, destination } of inputs) {
+      const upstream = byId.get(source.node_id)!;
+      const sourceType = upstream.data.type;
+      const field = destination.field;
+      const output = templates[sourceType]?.outputs[source.field];
+      if (type === 'branch_return' && (!output || !isExecutableInvocationType(sourceType))) {
+        return issue('branchResult', id);
+      }
+      // For iteration values remain local even through Collect. Only final outputs leave that loop.
+      let inputDepth = depths.get(upstream.id) ?? 0;
+      if (sourceType === 'for' && output?.outputScope !== 'final') {
+        inputDepth = Infinity;
+      }
+      if (sourceType === 'iterate') {
+        inputDepth++;
+      }
+      if (type === 'collect' && field === 'item' && sourceType !== 'for') {
+        inputDepth--;
+      }
+      depth = Math.max(depth, inputDepth);
 
-    state.set(nodeId, 'done');
+      // Branch owns the public output, but the pair's result inputs determine its possible types.
+      const origin =
+        sourceType === 'iterate' && source.field !== 'item'
+          ? undefined
+          : merged.get(document.branches?.[upstream.id]?.return_id ?? upstream.id);
+      if (!types && !origin && type !== 'branch') {
+        continue;
+      }
+      const possible = origin?.types?.size ? origin.types : output ? [output.type] : [];
+      const target = getNodeInputTemplate(node, templates[type], field);
+      if (
+        type === 'branch' &&
+        (inputs.length > 1 ||
+          field !== 'condition' ||
+          !output ||
+          !target ||
+          [...possible].some((t) => !validateConnectionTypes(t, target.type)))
+      ) {
+        return invalidCondition(node);
+      }
+      for (const value of possible) {
+        if (origin?.branchId && target && !validateConnectionTypes(value, target.type)) {
+          return issue('branchResult', origin.branchId);
+        }
+        if (type === 'collect' || field === 'true_input' || field === 'false_input') {
+          branchId ??= origin?.branchId;
+          types?.add(
+            type === 'collect' && field === 'item'
+              ? { name: value.originalType?.name ?? value.name, cardinality: 'COLLECTION', batch: false }
+              : value
+          );
+        }
+      }
+      if (!origin?.missingValue && !origin?.missingItem) {
+        continue;
+      }
+      if (origin.missingValue && target && target.type.nullable !== true) {
+        return issue('branchMissingResult', origin.missingValue);
+      }
+      if (origin.missingItem && target && !['AnyField', 'CollectionField'].includes(target.type.name)) {
+        return issue('branchMissingResult', origin.missingItem);
+      }
+      if (type === 'collect') {
+        missingItem ??= origin.missingValue ?? origin.missingItem;
+      } else if (type === 'iterate' && field === 'collection') {
+        missingValue ??= origin.missingItem;
+      } else if (field === 'true_input' || field === 'false_input') {
+        missingValue ??= origin.missingValue;
+        missingItem ??= origin.missingItem;
+      }
+    }
+    depths.set(id, depth);
+    if (depth && (type === 'branch' || type === 'branch_return' || owners.has(id))) {
+      return issue('branchFrame', id);
+    }
+    if (types || missingValue || missingItem) {
+      if (type === 'collect' && branchId && types && hasMixedCollectorTypes(types)) {
+        return issue('branchResult', branchId);
+      }
+      merged.set(id, { types, branchId, missingValue, missingItem });
+    }
+  }
+  return { owners, merged };
+};
 
-    return false;
-  };
-
-  return nodes.some((node) => visit(node.id));
+export const validateBranches = (
+  document: BranchDocument,
+  templates: InvocationTemplates
+): WorkflowIssueReason | null => {
+  const result = resolveWorkflowBranches(document, templates);
+  return isWorkflowIssueReason(result) ? result : null;
 };
 
 export interface ConnectionCandidate {
@@ -218,6 +466,7 @@ export const getCompatibleInputTemplate = (
     inputTemplates.find(
       (inputTemplate) =>
         !inputTemplate.uiHidden &&
+        !(template.type === 'branch_return' && inputTemplate.name === BRANCH_LINKAGE_FIELD) &&
         // Skip internal inputs for unresolved source guesses, but retain them for known matching types such as
         // MetadataField.
         !(sourceType === null && inputTemplate.fieldKind === 'internal') &&
@@ -234,7 +483,9 @@ export const getCompatibleOutputTemplate = (
   return (
     Object.values(template.outputs).find(
       (outputTemplate) =>
-        !outputTemplate.uiHidden && (targetType === null || validateConnectionTypes(outputTemplate.type, targetType))
+        !outputTemplate.uiHidden &&
+        isDataOutput(template.type, outputTemplate.name) &&
+        (targetType === null || validateConnectionTypes(outputTemplate.type, targetType))
     ) ?? null
   );
 };
@@ -333,7 +584,7 @@ export const getWorkflowTargetFieldType = (
 
 const hasValidSourceHandle = (node: WorkflowNode, handle: string, templates: InvocationTemplates): boolean => {
   if (isInvocationNode(node)) {
-    return templates[node.data.type]?.outputs[handle] !== undefined;
+    return isDataOutput(node.data.type, handle) && templates[node.data.type]?.outputs[handle] !== undefined;
   }
 
   return isConnectorNode(node) && handle === CONNECTOR_OUTPUT_HANDLE;
@@ -566,7 +817,7 @@ export interface ValidateConnectionOptions {
 /** Returns a human-readable rejection reason, or null when the connection is valid. */
 export const validateConnection = (
   candidate: ConnectionCandidate,
-  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  document: BranchDocument,
   templates: InvocationTemplates,
   options?: ValidateConnectionOptions
 ): string | null => {
@@ -585,7 +836,10 @@ export const validateConnection = (
     return 'Both ends of a connection must be workflow nodes.';
   }
 
-  if (!hasValidSourceHandle(sourceNode, sourceHandle, templates)) {
+  if (
+    !hasValidSourceHandle(sourceNode, sourceHandle, templates) ||
+    (isInvocationNode(targetNode) && targetNode.data.type === 'branch_return' && targetHandle === BRANCH_LINKAGE_FIELD)
+  ) {
     return 'One of the fields has no known definition.';
   }
 
@@ -619,6 +873,28 @@ export const validateConnection = (
       )
     ) {
       return 'For loop linkage must connect a For to its ForReturn.';
+    }
+  }
+
+  if (document.branches && !isLoopLinkageHandle(targetHandle)) {
+    const edges = ignoredEdgeId === undefined ? document.edges : getEdgesWithoutIgnored(document.edges, ignoredEdgeId);
+    // Let the user connect a consumer before wiring both arms. Readiness checks missing results.
+    const issue = resolveWorkflowBranches(
+      {
+        ...document,
+        edges: [
+          ...edges,
+          { id: 'candidate', type: 'default', source: sourceNodeId, sourceHandle, target: targetNodeId, targetHandle },
+        ],
+      },
+      templates,
+      'editing'
+    );
+    if (
+      isWorkflowIssueReason(issue) &&
+      !isWorkflowIssueReason(resolveWorkflowBranches(document, templates, 'editing'))
+    ) {
+      return issue.workflowIssue.message;
     }
   }
 

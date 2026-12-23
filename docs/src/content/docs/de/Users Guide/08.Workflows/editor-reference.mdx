@@ -102,7 +102,8 @@ Einige Gruppen von Nodes kommen in fast jedem Bild-Workflow vor. Wenn Sie wissen
 * **Bilder und Latents.** Modelle arbeiten mit komprimierten *Latents*, nicht mit Pixeln. **Image to Latents** kodiert ein Bild mit einem VAE, für Bild-zu-Bild; **Latents to Image** dekodiert das Ergebnis zurück in Pixel.
 * **Skalierung.** **Scale Image** und **Resize Image** ändern die Größe von Pixeln, **Scale Latents** und **Resize Latents** die Größe von Latents, und **Image-to-Image** führt ein Upscaling-Modell aus. Latents sind bereits komprimiert, daher liefert es oft mehr Details, das Bild zu vergrößern und dann zu verfeinern, als die Latents zu vergrößern.
 * **Steuerung und LoRAs.** Ein Node **ControlNet** wandelt ein Kontrollbild, meist von einem Verarbeitungs-Node wie **Canny Edge Detection** oder **Depth Anything Depth Estimation** vorbereitet, in eine Steuerungseingabe für den Denoise-Node um. **Apply LoRA**-Nodes (einer pro Modellfamilie, etwa **Apply LoRA - SDXL**) fügen dem UNet und den Text-Encodern des Modells eine LoRA hinzu.
-* **Iteration und Batches.** **Iterate** führt den Rest des Graphen einmal für jedes Element einer Sammlung aus, und **Collect** sammelt mehrere Werte in einer Sammlung. **Random Range** erzeugt zum Beispiel eine Liste von Seeds, und **Iterate** übergibt sie nacheinander an den Noise-Node, sodass pro Seed ein Bild entsteht. Für komplexere Wiederholungen siehe [Loop Nodes](/users-guide/workflows/loop-nodes/).
+* **Iteration und Batches.** **Iterate** führt den Rest des Graphen einmal für jedes Element einer Sammlung aus, und **Collect** sammelt mehrere Werte in einer Sammlung. **Random Range** erzeugt zum Beispiel eine Liste von Seeds, und **Iterate** übergibt sie nacheinander an den Noise-Node, sodass pro Seed ein Bild entsteht. Für komplexere Wiederholungen siehe [Schleifen und Verzweigungen](/users-guide/workflows/loop-nodes/).
+* **Bedingte Schritte.** Mit [Branch und Branch Return](/users-guide/workflows/loop-nodes/#run-only-the-selected-branch) laufen nur die Nodes, die dem ausgewählten Zweig zugewiesen sind. So können Sie etwa ein Sprachmodell überspringen und den ursprünglichen Prompt beibehalten.
 
 ## Community-Nodes hinzufügen
 
@@ -117,6 +118,7 @@ Die folgenden Tastenkürzel funktionieren, während der Workflow-Editor den Foku
 | Tastenkürzel | Aktion |
 |---|---|
 | **Shift+A** oder **Space** | Einen Node hinzufügen |
+| **Shift+F10** | Das Kontextmenü des fokussierten Nodes öffnen |
 | **Ctrl+C** / **Ctrl+V** | Nodes kopieren / einfügen, mit den Verbindungen zwischen ihnen |
 | **Ctrl+Shift+V** | Nodes einfügen und dabei die Verbindungen beibehalten, die sie aus dem Rest des Graphen gespeist haben |
 | **Ctrl+D** | Die ausgewählten Nodes duplizieren |

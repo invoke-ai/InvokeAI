@@ -1,13 +1,14 @@
 ---
-title: Loop Nodes
-description: Repeat workflow steps over a collection and optionally carry values from one iteration to the next.
+title: Loops and Branches
+description: Repeat steps with For and Iterate, or run only the selected steps with Branch and Branch Return.
 sidebar:
   order: 4
-lastUpdated: 2026-11-07
+lastUpdated: 2026-12-19
 ---
 
 Loop nodes let a workflow repeat the same group of steps for every item in a collection. For example, a workflow can
 process every image found by a detector, try several seeds, or build a collection of results one item at a time.
+To choose which steps run, skip to [Run Only The Selected Branch](#run-only-the-selected-branch).
 
 The main loop uses two nodes:
 
@@ -225,7 +226,82 @@ An empty collection is a successful loop with zero body iterations:
 Set `ForReturn.continue_condition` to `False` when the loop should stop after the current item. The results and state
 from completed iterations remain available through the normal final outputs.
 
+## Run Only The Selected Branch
+
+Use **Branch** and **Branch Return** to switch between improving a prompt with a language model and keeping the
+original text. The **Condition** switch on **Branch** chooses which group of nodes runs.
+
+1. In **Add node**, search for **Branch** or **Branch Return** and choose **Branch + Branch Return**.
+   The editor draws **Branch Linkage** automatically. It marks the pair and carries no data.
+   Set **Condition** directly or connect a **Boolean Primitive**.
+2. Add two **String Primitive** nodes. Name one **Original** and set its value to `raw`. Name the other **Keep original**.
+   Add **Text LLM**, choose a model and give it instructions to improve the prompt.
+3. Select **Text LLM**. Open **Assign branch** from the bottom toolbar or the node’s context menu and choose
+   **Branch 1 · True**. Assign **Keep original** to **Branch 1 · False**. Leave **Original** outside both groups.
+4. Optionally, add **Call Saved Workflow** to **True**. Pick a workflow with a **Workflow Return** and no required
+   inputs. Leave the call disconnected to see how assignment controls execution.
+5. Connect the nodes as shown. **Branch Return** has no output sockets. Connect **Output** on **Branch** to
+   **Collection Item** on **Collect**.
+
+```text
+Original.value      -> Text LLM.prompt
+Original.value      -> Keep original.value
+Text LLM.value      -> Branch Return.true_input
+Keep original.value -> Branch Return.false_input
+Branch.value        -> Collect.item
+```
+
+![The True group contains Text LLM and a disconnected Call Saved Workflow. The False group passes the original text to Branch Return. Branch sends the result to Collect.](../../contributing/assets/workflow-branch.png)
+
+With **Condition** off, **Collect** receives `raw`. The model and the saved workflow stay idle. With it on,
+`Branch.value` delivers the enhanced text after **every** node in **True** succeeds, including the disconnected call.
+If a step fails or the run is canceled, the nodes waiting for the result do not run. The other group stays idle.
+
+You can also leave **False** empty and connect **Original** directly to **False** on **Branch Return**.
+To use the result with an existing **If**, connect `Branch.value` to `If.true_input` and supply an alternative on
+`If.false_input`.
+
+### Return a Prompt and a Seed Together
+
+Each side can return one value. To keep a prompt and its seed together, store both in a single state. No loop is needed.
+
+1. In each group, add a **String Primitive**, an **Integer Primitive** and two **Set Loop State Value** nodes.
+   Use `sunrise` and `42` for **True**, `sunset` and `7` for **False**.
+2. On the first **Set Loop State Value**, set **Key** to `prompt` and connect the string to **Value**.
+   Connect its **State** output to **State** on the second node. Set the second **Key** to `seed` and connect the
+   integer to **Value**. Send the second **State** output to the matching input on **Branch Return**.
+3. Outside both groups, connect `Branch.value` to **State** on two **Get Loop State Value** nodes. Read `prompt`
+   from one and `seed` from the other.
+
+![Each side builds a state with prompt and seed. Two Get Loop State Value nodes read sunrise and 42 from the selected True side.](../../contributing/assets/workflow-branch-values.png)
+
+### Edit Branch Assignments
+
+- **Select one or more nodes** and use **Assign branch**. For keyboard access, focus a node, press **Shift+F10**
+  and choose **Assign branch**. If the control is disabled, remove notes, connectors and control nodes from the
+  selection. Renaming **Branch** updates the labels on its members and outlines. Dragging a node across an outline
+  does not change its assignment.
+- **Keep the pair and its members outside loops and other branches.** Use a loop’s final outputs or gather items
+  with **Collect** first. Leave batch and generator controls outside. Keep nodes that supply **Condition** or read
+  **Output** outside the pair to avoid cycles.
+- **Check the connections.** Outside nodes run normally and can feed either side. An assigned node can feed only
+  its own group or the matching return input. Only `Branch.value` carries a result out. For a Canvas layer workflow,
+  choose this output when both sides return a single image.
+- **Check both return inputs**, even with a fixed condition. Each accepts at most one wire. Every possible result
+  must match every destination. An unwired side returns `None` after its work succeeds. You can leave either or
+  both unwired if nothing needs the result or every destination accepts `None`. For example, `Collect.item`
+  accepts it, but `Iterate.collection` needs a collection.
+- **Copy or duplicate a pair** by selecting both **Branch** and **Branch Return** plus any members you want to
+  include. If you select only members, **Copy** and **Paste** put the copies outside any branch, where they can
+  run on either condition. **Duplicate** keeps them in their original group.
+- **Repair an incomplete pair** before running the workflow. Undo the deletion or select the remaining members and
+  use **Assign branch** to choose **Outside any branch** or a different pair. Delete any remaining unpaired
+  **Branch** or **Branch Return** and check the connections.
+
 ## If Branch Execution
+
+Keep the legacy **If** node for compatibility with existing workflows. For new conditional work, use **Branch**
+and **Branch Return**.
 
 An `If` returns the value from its selected branch. In most workflows, after its condition resolves, the execution
 engine admits both branch paths but attaches only the selected branch value to the `If`. The other path's work may be
@@ -278,4 +354,4 @@ the collector or iterator connection, then update the workflow so its collection
 - Use `Cartesian Product of Collections` carefully: large inputs can produce many pairs.
 
 For the execution and validation rules behind these connections, see the contributor reference:
-[`Loop Nodes Architecture`](/contributing/loop-nodes/).
+[Loop and Branch Architecture](/contributing/loop-nodes/).

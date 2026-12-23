@@ -1,13 +1,14 @@
 ---
-title: Nodos de bucle
-description: Repite pasos de un workflow sobre una colección y, opcionalmente, pasa valores de una iteración a la siguiente.
+title: Bucles y ramas
+description: Repite pasos con For e Iterate o ejecuta solo los pasos elegidos con Branch y Branch Return.
 sidebar:
   order: 4
-lastUpdated: 2026-11-07
+lastUpdated: 2026-12-19
 ---
 
 Los nodos de bucle permiten que un workflow repita el mismo grupo de pasos para cada elemento de una colección. Por ejemplo, un workflow puede
 procesar cada imagen encontrada por un detector, probar varias semillas o construir una colección de resultados elemento a elemento.
+Para decidir qué pasos se ejecutan, ve a [Ejecutar solo la rama elegida](#run-only-the-selected-branch).
 
 El bucle principal usa dos nodos:
 
@@ -225,7 +226,87 @@ Una colección vacía es un bucle correcto con cero iteraciones del cuerpo:
 Establece `ForReturn.continue_condition` en `False` cuando el bucle deba detenerse después del elemento actual. Los resultados y el estado
 de las iteraciones completadas siguen disponibles a través de las salidas finales habituales.
 
+## Ejecutar solo la rama elegida
+
+Usa **Branch** y **Branch Return** para elegir entre mejorar un prompt con un modelo de lenguaje o conservar el
+texto original. El interruptor **Condition** de **Branch** elige qué rama se ejecuta.
+
+1. En **Add node**, busca **Branch** o **Branch Return** y elige **Branch + Branch Return**.
+   El editor dibuja **Branch Linkage** automáticamente. Esta conexión identifica el par y no transmite datos.
+   Define **Condition** directamente o conecta un **Boolean Primitive**.
+2. Añade dos nodos **String Primitive**. Llama **Original** al primero y asígnale el valor `raw`. Llama al segundo
+   **Keep original**. Añade **Text LLM**, elige un modelo y dale instrucciones para mejorar el prompt.
+3. Selecciona **Text LLM**. Abre **Assign branch** en la barra de herramientas inferior o en el menú contextual del
+   nodo y elige **Branch 1 · True**. Asigna **Keep original** a **Branch 1 · False**. Deja **Original** fuera de ambas ramas.
+4. Si quieres, añade **Call Saved Workflow** a **True**. Elige un workflow con **Workflow Return** y sin entradas
+   obligatorias. Deja la llamada sin conectar para ver cómo la asignación controla la ejecución.
+5. Conecta los nodos como se muestra en la imagen. **Branch Return** no tiene salidas. Conecta **Output** de
+   **Branch** a **Collection Item** de **Collect**.
+
+```text
+Original.value      -> Text LLM.prompt
+Original.value      -> Keep original.value
+Text LLM.value      -> Branch Return.true_input
+Keep original.value -> Branch Return.false_input
+Branch.value        -> Collect.item
+```
+
+![La rama True contiene Text LLM y un Call Saved Workflow sin conectar. La rama False pasa el texto original a Branch Return. Branch envía el resultado a Collect.](../../contributing/assets/workflow-branch.png)
+
+Con **Condition** desactivado, **Collect** recibe `raw`. El modelo y el workflow guardado no se ejecutan.
+Al activar **Condition**, `Branch.value` entrega el texto mejorado cuando **todos** los nodos de **True** terminan con
+éxito, incluida la llamada sin conectar. Si falla un paso o se cancela la ejecución, los nodos que esperan el resultado
+no se ejecutan. La otra rama sigue inactiva.
+
+También puedes dejar **False** sin nodos y conectar **Original** directamente a la entrada **False** de **Branch Return**.
+Para usar el resultado con un **If** existente, conecta `Branch.value` a `If.true_input` y proporciona una alternativa
+en `If.false_input`.
+
+### Devolver un prompt y una semilla juntos
+
+Cada rama puede devolver un valor. Para mantener juntos el prompt y su semilla, guárdalos en un mismo estado.
+No necesitas un bucle.
+
+1. En cada rama, añade un **String Primitive**, un **Integer Primitive** y dos nodos **Set Loop State Value**.
+   Usa `sunrise` y `42` para **True**, `sunset` y `7` para **False**.
+2. En el primer **Set Loop State Value**, escribe `prompt` en **Key** y conecta la cadena a **Value**.
+   Conecta su salida **State** a la entrada **State** del segundo nodo. En este, escribe `seed` en **Key** y
+   conecta el entero a **Value**. Conecta la salida **State** del segundo nodo a la entrada correspondiente de
+   **Branch Return**.
+3. Fuera de ambas ramas, conecta `Branch.value` a la entrada **State** de dos nodos **Get Loop State Value**.
+   Lee `prompt` en uno y `seed` en el otro.
+
+![Cada rama crea un estado con el prompt y la semilla. Dos nodos Get Loop State Value leen sunrise y 42 de la rama True seleccionada.](../../contributing/assets/workflow-branch-values.png)
+
+### Cambiar la asignación de ramas
+
+- **Selecciona uno o varios nodos** y usa **Assign branch**. Con el teclado, sitúa el foco en un nodo, pulsa
+  **Shift+F10** y elige **Assign branch**. Si la opción está desactivada, quita de la selección las notas, los
+  conectores y los nodos de control. Al cambiar el nombre de **Branch**, se actualizan las etiquetas de los miembros
+  y de los contornos. Arrastrar un nodo fuera o dentro del contorno no cambia su asignación.
+- **Mantén el par y sus miembros fuera de los bucles y de otras ramas.** Usa las salidas finales de un bucle o reúne
+  los elementos con **Collect** primero. Deja fuera los controles de lotes y generadores. Para evitar ciclos, deja
+  fuera del par los nodos que alimentan **Condition** o leen **Output**.
+- **Revisa las conexiones.** Los nodos externos se ejecutan normalmente y pueden alimentar cualquiera de las ramas.
+  Un nodo asignado solo puede alimentar su propia rama o la entrada de retorno correspondiente. El resultado sale por
+  `Branch.value`. En un workflow de capa del lienzo, elige esta salida cuando ambas ramas devuelvan una sola imagen
+  cada una.
+- **Comprueba las dos entradas de retorno**, incluso si la condición es fija. Cada una acepta como máximo una
+  conexión. Cada destino debe aceptar todos los resultados posibles. Una rama sin conexión de retorno devuelve
+  `None` cuando termina con éxito. Puedes dejar una o ambas entradas sin conectar si no se usa el resultado o todos
+  los destinos aceptan `None`. Por ejemplo, `Collect.item`
+  lo acepta, pero `Iterate.collection` necesita una colección.
+- **Para copiar o duplicar un par**, selecciona **Branch** y **Branch Return** junto con los miembros que quieras
+  incluir. Si solo seleccionas miembros, **Copy** y **Paste** dejan las copias fuera de las ramas y se pueden
+  ejecutar con cualquiera de los dos valores de la condición. **Duplicate** las mantiene en su rama original.
+- **Repara los pares incompletos** antes de ejecutar el workflow. Deshaz la eliminación o selecciona los miembros
+  restantes y usa **Assign branch** para elegir **Outside any branch** o una rama de otro par. Elimina cualquier
+  **Branch** o **Branch Return** que se haya quedado sin pareja y revisa las conexiones.
+
 ## Ejecución de ramas If
+
+Usa el nodo antiguo **If** solo por compatibilidad con workflows existentes. Para nuevos pasos condicionales,
+usa **Branch** y **Branch Return**.
 
 Un `If` devuelve el valor de su rama seleccionada. En la mayoría de los workflows, después de que se resuelve su condición, el motor de
 ejecución admite ambas rutas de rama, pero solo vincula al `If` el valor de la rama seleccionada. El trabajo de la otra ruta puede
@@ -242,12 +323,20 @@ Esto tiene algunas consecuencias:
 - Las rutas no seleccionadas pueden realizar trabajo o tener efectos secundarios, como guardar un archivo o llamar a un proveedor, antes de que termine
   la ejecución.
 
-Dos formas restringidas siguen siendo perezosas: un `If` raíz con rutas de rama privadas y sin ningún otro flujo de control ni ejes de iterador; y un
-grafo `Iterate -> If -> Collect` de un solo eje con exactamente seis nodos y siete conexiones. En el grafo mixto, un único origen de colección
-sin entradas alimenta un `Iterate`; su `item` alimenta directamente `If.condition` y un productor para cada rama; cada productor
-consume ese mismo elemento y alimenta solo su entrada de rama correspondiente; e `If.value` es la única entrada de un
-`Collect.item` terminal. Los nodos o conexiones adicionales hacen que el `If` sea ansioso (eager). Los errores o la cancelación también pueden detener un workflow antes de tiempo, así que la ejecución
-ansiosa no garantiza que todos los nodos terminen.
+Aparte de la excepción de un solo eje que se explica a continuación, `If` puede omitir la otra rama si ambas rutas
+son privadas y ninguna ruta entre nodos `If` afecta a la condición o entrada elegida de un `If`. El grafo tampoco
+debe contener `For`, `ForReturn` ni llamadas a workflows guardados, y no puede haber `Iterate` ni `Collect` antes
+o después del `If` en su flujo de control. Los subgrafos desconectados de `Iterate` o `Collect` por sí solos no
+obligan a ejecutar ambas ramas. También se omiten un `If` anidado y sus nodos privados si solo son accesibles por
+una rama descartada por una condición fija. Las entradas compartidas, las salidas con varios destinos y los
+consumidores externos mantienen activos los nodos correspondientes.
+
+Esto también se aplica a un grafo `Iterate -> If -> Collect` de un solo eje con exactamente seis nodos y siete
+conexiones. Un único origen de colección sin entradas alimenta un `Iterate`. Su `item` alimenta directamente
+`If.condition` y un productor por rama. Cada productor consume el mismo elemento y alimenta solo la entrada
+correspondiente de su rama. `If.value` es la única entrada de un `Collect.item` terminal. Con nodos o conexiones
+adicionales, ambas ramas pueden ejecutarse. Un error o una cancelación puede detener el workflow antes de que
+terminen todos los nodos.
 
 ## Comprobaciones de tipo de las colecciones
 
@@ -272,4 +361,4 @@ la conexión del recopilador o del iterador y luego actualiza el workflow para q
 - Usa `Cartesian Product of Collections` con cuidado: las entradas grandes pueden producir muchos pares.
 
 Para conocer las reglas de ejecución y validación que hay detrás de estas conexiones, consulta la referencia para colaboradores:
-[`Loop Nodes Architecture`](/contributing/loop-nodes/).
+[Loop and Branch Architecture](/contributing/loop-nodes/).

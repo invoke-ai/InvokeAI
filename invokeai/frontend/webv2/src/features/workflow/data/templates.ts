@@ -317,15 +317,22 @@ const parseFieldProperty = (property: JsonObject): FieldType | null => {
   const override = getUiTypeOverride(property);
   const parsed = parseFieldType(property);
 
-  if (override) {
-    if (parsed && (parsed.name !== override.name || parsed.cardinality !== override.cardinality)) {
-      override.originalType = parsed;
-    }
-
-    return override;
+  if (override && parsed && (parsed.name !== override.name || parsed.cardinality !== override.cardinality)) {
+    override.originalType = parsed;
   }
 
-  return parsed;
+  const type = override ?? parsed;
+  // Required inputs also advertise null while the invocation is waiting for its connections.
+  if (
+    type &&
+    property.orig_required !== true &&
+    (Array.isArray(property.anyOf)
+      ? property.anyOf.some((variant) => isJsonObject(variant) && variant.type === 'null')
+      : type.name === 'AnyField' && !property.type && !parsed)
+  ) {
+    type.nullable = true;
+  }
+  return type;
 };
 
 const parseInvocationSchema = (schema: JsonObject, schemas: JsonObject): InvocationTemplate | null => {

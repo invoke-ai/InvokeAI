@@ -23396,6 +23396,9 @@
                     ]
                   },
                   "type": "array"
+                },
+                {
+                  "type": "boolean"
                 }
               ]
             },
@@ -25225,6 +25228,259 @@
         "required": ["output_meta", "bounding_box", "type", "type"],
         "title": "BoundingBoxOutput",
         "type": "object"
+      },
+      "BranchInvocation": {
+        "category": "workflow",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Run only the nodes assigned to the selected arm.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": false,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "condition": {
+            "default": false,
+            "description": "Choose the true or false arm",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Condition",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "branch",
+            "default": "branch",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["logic", "conditional"],
+        "title": "Branch",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/BranchOutput"
+        }
+      },
+      "BranchOutput": {
+        "class": "output",
+        "properties": {
+          "selected": {
+            "description": "The selected arm",
+            "field_kind": "output",
+            "title": "Selected",
+            "type": "boolean",
+            "ui_hidden": true
+          },
+          "branch_linkage": {
+            "default": "branch_linkage",
+            "description": "The linkage to the matching Branch Return",
+            "field_kind": "output",
+            "title": "Branch Linkage",
+            "ui_hidden": false,
+            "ui_type": "AnyField"
+          },
+          "value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The selected value after all work in the selected arm succeeds",
+            "field_kind": "output",
+            "output_scope": "final",
+            "title": "Output",
+            "ui_hidden": false,
+            "ui_type": "AnyField"
+          },
+          "type": {
+            "const": "branch_output",
+            "default": "branch_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "selected", "branch_linkage", "value", "type", "type"],
+        "title": "BranchOutput",
+        "type": "object"
+      },
+      "BranchReturnInvocation": {
+        "category": "workflow",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Publish the chosen value once all work in the selected arm succeeds.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": false,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "branch_linkage": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The linkage from the matching Branch",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Branch Linkage",
+            "ui_type": "AnyField"
+          },
+          "true_input": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "True",
+            "ui_type": "AnyField"
+          },
+          "false_input": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "False",
+            "ui_type": "AnyField"
+          },
+          "type": {
+            "const": "branch_return",
+            "default": "branch_return",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["logic", "conditional"],
+        "title": "Branch Return",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/BranchReturnOutput"
+        }
+      },
+      "BranchReturnOutput": {
+        "class": "output",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The selected value",
+            "field_kind": "output",
+            "title": "Value",
+            "ui_hidden": true,
+            "ui_type": "AnyField"
+          },
+          "type": {
+            "const": "branch_return_output",
+            "default": "branch_return_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "value", "type", "type"],
+        "title": "BranchReturnOutput",
+        "type": "object"
+      },
+      "BranchSpec": {
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "title": "Return Id"
+          },
+          "true_members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "True Members"
+          },
+          "false_members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "False Members"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["return_id", "true_members", "false_members"],
+        "title": "BranchSpec",
+        "description": "The return and explicitly owned nodes for one Branch, by source node ID."
       },
       "BulkDeleteModelsRequest": {
         "properties": {
@@ -48986,6 +49242,12 @@
                   "$ref": "#/components/schemas/BoundingBoxInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/BranchInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/BranchReturnInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/CLIPSkipInvocation"
                 },
                 {
@@ -50096,6 +50358,13 @@
             "type": "array",
             "title": "Edges",
             "description": "The connections between nodes and their fields in this graph"
+          },
+          "branches": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BranchSpec"
+            },
+            "type": "object",
+            "title": "Branches"
           }
         },
         "type": "object",
@@ -50163,6 +50432,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/BoundingBoxOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/BranchOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/BranchReturnOutput"
                 },
                 {
                   "$ref": "#/components/schemas/CLIPOutput"
@@ -59981,6 +60256,12 @@
                 "$ref": "#/components/schemas/BoundingBoxInvocation"
               },
               {
+                "$ref": "#/components/schemas/BranchInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchReturnInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/CLIPSkipInvocation"
               },
               {
@@ -61156,6 +61437,12 @@
                 "$ref": "#/components/schemas/BoundingBoxOutput"
               },
               {
+                "$ref": "#/components/schemas/BranchOutput"
+              },
+              {
+                "$ref": "#/components/schemas/BranchReturnOutput"
+              },
+              {
                 "$ref": "#/components/schemas/CLIPOutput"
               },
               {
@@ -61768,6 +62055,12 @@
               },
               {
                 "$ref": "#/components/schemas/BoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchReturnInvocation"
               },
               {
                 "$ref": "#/components/schemas/CLIPSkipInvocation"
@@ -63017,6 +63310,12 @@
           "bounding_box": {
             "$ref": "#/components/schemas/BoundingBoxOutput"
           },
+          "branch": {
+            "$ref": "#/components/schemas/BranchOutput"
+          },
+          "branch_return": {
+            "$ref": "#/components/schemas/BranchReturnOutput"
+          },
           "calculate_image_tiles": {
             "$ref": "#/components/schemas/CalculateImageTilesOutput"
           },
@@ -64141,6 +64440,8 @@
           "boolean_collection",
           "boolean_logic",
           "bounding_box",
+          "branch",
+          "branch_return",
           "calculate_image_tiles",
           "calculate_image_tiles_even_split",
           "calculate_image_tiles_min_overlap",
@@ -64638,6 +64939,12 @@
               },
               {
                 "$ref": "#/components/schemas/BoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchReturnInvocation"
               },
               {
                 "$ref": "#/components/schemas/CLIPSkipInvocation"
@@ -65994,6 +66301,12 @@
               },
               {
                 "$ref": "#/components/schemas/BoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BranchReturnInvocation"
               },
               {
                 "$ref": "#/components/schemas/CLIPSkipInvocation"
@@ -106186,6 +106499,9 @@
                   ]
                 },
                 "type": "array"
+              },
+              {
+                "type": "boolean"
               }
             ],
             "title": "Value",
@@ -136349,6 +136665,13 @@
             "title": "Edges",
             "description": "The edges of the workflow."
           },
+          "branches": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BranchSpec"
+            },
+            "type": "object",
+            "title": "Branches"
+          },
           "form": {
             "anyOf": [
               {
@@ -137534,6 +137857,13 @@
             "type": "array",
             "title": "Edges",
             "description": "The edges of the workflow."
+          },
+          "branches": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BranchSpec"
+            },
+            "type": "object",
+            "title": "Branches"
           },
           "form": {
             "anyOf": [

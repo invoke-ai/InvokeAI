@@ -1,13 +1,14 @@
 ---
-title: Schleifen-Nodes
-description: Workflow-Schritte für eine Collection wiederholen und optional Werte von einer Iteration zur nächsten weitergeben.
+title: Schleifen und Verzweigungen
+description: Schritte mit For und Iterate wiederholen oder mit Branch und Branch Return nur ausgewählte Schritte ausführen.
 sidebar:
   order: 4
-lastUpdated: 2026-11-07
+lastUpdated: 2026-12-19
 ---
 
 Mit Schleifen-Nodes kann ein Workflow dieselbe Gruppe von Schritten für jedes Element einer Collection wiederholen. Ein Workflow kann zum Beispiel
 jedes von einem Detektor gefundene Bild verarbeiten, mehrere Seeds ausprobieren oder eine Collection von Ergebnissen Element für Element aufbauen.
+Wie Sie festlegen, welche Schritte laufen, steht unter [Nur den ausgewählten Zweig ausführen](#run-only-the-selected-branch).
 
 Die Hauptschleife verwendet zwei Nodes:
 
@@ -224,7 +225,93 @@ Eine leere Collection ist eine erfolgreiche Schleife ohne Iterationen des Körpe
 Setzen Sie `ForReturn.continue_condition` auf `False`, wenn die Schleife nach dem aktuellen Element enden soll. Die Ergebnisse und der Zustand
 abgeschlossener Iterationen bleiben über die normalen endgültigen Ausgänge verfügbar.
 
+## Nur den ausgewählten Zweig ausführen
+
+Mit **Branch** und **Branch Return** können Sie einen Prompt von einem Sprachmodell verbessern lassen oder den
+ursprünglichen Text beibehalten. Der Schalter **Condition** an **Branch** bestimmt, welcher Zweig läuft.
+
+1. Suchen Sie unter **Add node** nach **Branch** oder **Branch Return** und wählen Sie **Branch + Branch Return**.
+   Der Editor zeichnet **Branch Linkage** automatisch ein. Diese Verbindung kennzeichnet das Paar und überträgt keine
+   Daten. Stellen Sie **Condition** direkt ein oder schließen Sie ein **Boolean Primitive** an.
+2. Fügen Sie zwei **String Primitive**-Nodes hinzu. Nennen Sie den ersten **Original** und geben Sie ihm den Wert
+   `raw`. Nennen Sie den zweiten **Keep original**. Fügen Sie **Text LLM** hinzu, wählen Sie ein Modell und geben Sie
+   ihm die Anweisung, den Prompt zu verbessern.
+3. Wählen Sie **Text LLM** aus. Öffnen Sie **Assign branch** in der unteren Symbolleiste oder im Kontextmenü des Nodes und
+   wählen Sie **Branch 1 · True**. Weisen Sie **Keep original** dem Zweig **Branch 1 · False** zu. Lassen Sie
+   **Original** außerhalb beider Zweige.
+4. Optional können Sie **Call Saved Workflow** dem Zweig **True** zuweisen. Wählen Sie einen Workflow mit einem
+   **Workflow Return** und ohne Pflichteingaben. Lassen Sie den Aufruf ohne Verbindung, um zu sehen, wie die
+   Zuweisung die Ausführung steuert.
+5. Verbinden Sie die Nodes wie abgebildet. **Branch Return** hat keine Ausgänge. Verbinden Sie **Output** an
+   **Branch** mit **Collection Item** an **Collect**.
+
+```text
+Original.value      -> Text LLM.prompt
+Original.value      -> Keep original.value
+Text LLM.value      -> Branch Return.true_input
+Keep original.value -> Branch Return.false_input
+Branch.value        -> Collect.item
+```
+
+![Der True-Zweig enthält Text LLM und einen unverbundenen Call Saved Workflow. Der False-Zweig leitet den ursprünglichen Text an Branch Return weiter. Branch gibt das Ergebnis an Collect aus.](../../contributing/assets/workflow-branch.png)
+
+Ist **Condition** aus, erhält **Collect** den Wert `raw`. Das Modell und der gespeicherte Workflow bleiben inaktiv.
+Ist der Schalter an, liefert `Branch.value` den verbesserten Text, sobald **alle** Nodes in **True** erfolgreich
+abgeschlossen sind, auch der unverbundene Aufruf. Bei einem Fehler oder Abbruch laufen die Nodes, die auf das
+Ergebnis warten, nicht. Der andere Zweig bleibt inaktiv.
+
+Sie können **False** auch leer lassen und **Original** direkt mit **False** an **Branch Return** verbinden.
+Um das Ergebnis mit einem vorhandenen **If** zu verwenden, verbinden Sie `Branch.value` mit `If.true_input`
+und schließen Sie eine Alternative an `If.false_input` an.
+
+### Prompt und Seed zusammen zurückgeben
+
+Jeder Zweig kann einen Wert zurückgeben. Speichern Sie Prompt und Seed in einem gemeinsamen Zustand, damit sie
+zusammenbleiben. Dafür brauchen Sie keine Schleife.
+
+1. Fügen Sie in jedem Zweig ein **String Primitive**, ein **Integer Primitive** und zwei **Set Loop State Value**-Nodes
+   hinzu. Verwenden Sie `sunrise` und `42` für **True**, `sunset` und `7` für **False**.
+2. Stellen Sie am ersten **Set Loop State Value** den **Key** auf `prompt` und verbinden Sie den String mit **Value**.
+   Verbinden Sie den Ausgang **State** mit **State** am zweiten Node. Setzen Sie dort **Key** auf `seed` und verbinden
+   Sie die Ganzzahl mit **Value**. Verbinden Sie den zweiten Ausgang **State** mit dem passenden Eingang an
+   **Branch Return**.
+3. Verbinden Sie außerhalb beider Zweige `Branch.value` mit **State** an zwei **Get Loop State Value**-Nodes.
+   Lesen Sie am einen `prompt`, am anderen `seed` aus.
+
+![Jeder Zweig speichert Prompt und Seed in einem Zustand. Zwei Get Loop State Value-Nodes lesen sunrise und 42 aus dem gewählten True-Zweig.](../../contributing/assets/workflow-branch-values.png)
+
+### Zuweisungen ändern
+
+- **Wählen Sie einen oder mehrere Nodes** und verwenden Sie **Assign branch**. Mit der Tastatur fokussieren Sie
+  einen Node, drücken **Shift+F10** und wählen **Assign branch**. Ist die Option deaktiviert, entfernen Sie Notizen,
+  Verbinder und Steuerungs-Nodes aus der Auswahl. Wenn Sie **Branch** umbenennen, ändert sich die Beschriftung der
+  Mitglieder und Umrandungen. Das Verschieben über eine Umrandung hinweg ändert die Zuweisung nicht.
+- **Lassen Sie das Paar und seine Mitglieder außerhalb von Schleifen und anderen Zweigen.** Verwenden Sie die
+  Endergebnisse der Schleife oder sammeln Sie die Elemente zuerst mit **Collect**. Batch- und Generator-Nodes bleiben
+  außerhalb. Auch Nodes, die **Condition** speisen oder **Output** lesen, müssen außerhalb des Paars bleiben, damit
+  kein Zyklus entsteht.
+- **Prüfen Sie die Verbindungen.** Externe Nodes laufen wie gewohnt und können beide Zweige versorgen. Ein
+  zugewiesener Node darf nur den eigenen Zweig oder den passenden Rückgabeeingang versorgen. Nur `Branch.value`
+  gibt ein Ergebnis nach außen weiter. Wählen Sie diesen Ausgang für einen Workflow auf einer Canvas-Ebene, wenn
+  beide Zweige jeweils ein einzelnes Bild zurückgeben.
+- **Prüfen Sie beide Rückgabeeingänge**, auch bei fester Bedingung. Jeder erlaubt höchstens eine Verbindung.
+  Jedes Ziel muss alle möglichen Ergebnisse akzeptieren. Ein Zweig ohne angeschlossenen Rückgabeeingang liefert
+  nach erfolgreichem Abschluss `None`. Sie können einen oder beide Eingänge frei lassen, wenn das Ergebnis ungenutzt
+  bleibt oder alle Ziele `None` akzeptieren. Zum Beispiel
+  akzeptiert `Collect.item` den Wert `None`, aber `Iterate.collection` braucht eine Collection.
+- **Um ein Paar zu kopieren oder zu duplizieren**, wählen Sie **Branch** und **Branch Return** zusammen mit den
+  gewünschten Mitgliedern aus. Wählen Sie nur Mitglieder aus, liegen die Kopien nach **Copy** und **Paste**
+  außerhalb aller Zweige und können bei beiden Schalterstellungen laufen. Mit **Duplicate** bleiben sie in ihrem
+  ursprünglichen Zweig.
+- **Reparieren Sie ein unvollständiges Paar** vor dem Ausführen. Machen Sie den Löschvorgang rückgängig oder
+  wählen Sie die verbliebenen Mitglieder aus und weisen Sie ihnen über **Assign branch** die Option
+  **Outside any branch** oder einen Zweig eines anderen Paars zu. Löschen Sie den gegebenenfalls noch vorhandenen
+  einzelnen **Branch** oder **Branch Return** und prüfen Sie die Verbindungen.
+
 ## Ausführung von If-Branches
+
+Nutze den älteren **If**-Node nur für die Kompatibilität mit vorhandenen Workflows. Verwende für neue bedingte
+Abläufe **Branch** und **Branch Return**.
 
 Ein `If` gibt den Wert seines ausgewählten Branches zurück. In den meisten Workflows lässt die Ausführungs-Engine, nachdem die Bedingung aufgelöst ist,
 beide Branch-Pfade zu, hängt aber nur den Wert des ausgewählten Branches an das `If`. Die Arbeit des anderen Pfads wird dann
@@ -241,11 +328,19 @@ Das hat einige Folgen:
 - Nicht ausgewählte Pfade können Arbeit oder Nebeneffekte ausführen, etwa eine Datei speichern oder einen Anbieter aufrufen, bevor die Ausführung
   endet.
 
-Zwei enge Formen bleiben lazy: ein Wurzel-`If` mit privaten Branch-Pfaden und ohne weiteren Kontrollfluss oder Iterator-Achsen; und ein
-Graph `Iterate -> If -> Collect` mit genau sechs Nodes, sieben Kanten und einer einzigen Achse. Im gemischten Graphen speist eine eingangslose Collection-Quelle ein `Iterate`; dessen `item` speist direkt `If.condition` und je einen Producer für jeden Branch; jeder Producer
-verarbeitet dasselbe Element und speist nur seinen entsprechenden Branch-Eingang; und `If.value` ist der einzige Eingang eines abschließenden
-`Collect.item`. Zusätzliche Nodes oder Kanten machen das `If` eager. Fehler oder ein Abbruch können einen Workflow ebenfalls vorzeitig beenden, daher
-garantiert eine eager Ausführung nicht, dass jeder Node abgeschlossen wird.
+Abgesehen vom folgenden Sonderfall mit einer Achse kann `If` den anderen Zweig überspringen, wenn beide Pfade privat
+sind und kein Pfad zwischen `If`-Nodes die Bedingung oder den ausgewählten Eingang eines `If` beeinflusst. Dazu darf
+der Graph weder `For`, `ForReturn` noch einen Aufruf eines gespeicherten Workflows enthalten. Im Kontrollfluss des
+`If` darf kein `Iterate` oder `Collect` vor- oder nachgelagert sein. Getrennte `Iterate`- oder `Collect`-Teilgraphen
+erzwingen allein keine vorzeitige Ausführung beider Zweige. Ein verschachteltes `If` und seine privaten Nodes werden
+ebenfalls übersprungen, wenn sie nur über einen durch eine feste Bedingung verworfenen Zweig erreichbar sind.
+Gemeinsame Eingaben, verzweigte Ausgaben oder externe Abnehmer halten die betroffenen Nodes aktiv.
+
+Das Überspringen gilt auch für einen einachsigen Graphen `Iterate -> If -> Collect` mit genau sechs Nodes und sieben
+Kanten. Eine Collection-Quelle ohne Eingänge speist ein `Iterate`. Sein `item` speist direkt `If.condition` und je einen
+Erzeuger pro Zweig. Jeder verarbeitet dasselbe Element und speist nur seinen zugehörigen Zweigeingang. `If.value` ist
+die einzige Eingabe eines abschließenden `Collect.item`. Weitere Nodes oder Kanten lassen beide Zweige laufen. Fehler
+oder ein Abbruch können den Workflow vorzeitig beenden, sodass nicht jeder Node abgeschlossen werden muss.
 
 ## Typprüfungen für Collections
 
@@ -270,4 +365,4 @@ Collector- oder Iterator-Verbindung und passen Sie den Workflow dann so an, dass
 - Verwenden Sie `Cartesian Product of Collections` mit Bedacht: Große Eingaben können sehr viele Paare erzeugen.
 
 Die Ausführungs- und Validierungsregeln hinter diesen Verbindungen beschreibt die Referenz für Mitwirkende:
-[`Loop Nodes Architecture`](/contributing/loop-nodes/).
+[Loop and Branch Architecture](/contributing/loop-nodes/).
