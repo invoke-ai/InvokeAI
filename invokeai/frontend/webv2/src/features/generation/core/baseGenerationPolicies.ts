@@ -592,6 +592,7 @@ export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
   minimax: 'minimax_image_generation',
   openai: 'openai_image_generation',
   seedream: 'seedream_image_generation',
+  worldrouter: 'worldrouter_image_generation',
 };
 
 export const getExternalProviderNodeType = (providerId: unknown): string | null =>

@@ -1,0 +1,46 @@
+---
+title: WorldRouter
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke admite [WorldRouter](https://www.worldrouter.ai), una pasarela compatible con OpenAI cuya API de imágenes ofrece **GPT Image 2** y los modelos **GPT Image 2.5 / 2.6 Flare y Sunburst** con una sola clave de API.
+
+## Obtener una clave de API
+
+<Steps>
+1. Inicia sesión en [worldrouter.ai](https://www.worldrouter.ai).
+2. Crea una clave de API en la página [API Keys](https://www.worldrouter.ai/dashboard/api-keys) y añade crédito a la cuenta.
+</Steps>
+
+## Configuración
+
+Añade tu clave a `api_keys.yaml` en el directorio raíz de Invoke:
+
+```yaml
+external_worldrouter_api_key: "your-worldrouter-api-key"
+
+# Opcional — se muestra el valor predeterminado:
+external_worldrouter_base_url: "https://inference-api.worldrouter.ai"
+```
+
+Reinicia Invoke para aplicar el cambio.
+
+## Modelos disponibles
+
+| Modelo | Modos | Relaciones de aspecto | Lote | Notas |
+| --- | --- | --- | --- | --- |
+| **GPT Image 2** | txt2img | 3:2 | 1 | La ruta de WorldRouter devuelve una imagen de 1536×1024 por solicitud. Se factura por token. |
+| **GPT Image 2.6 Flare** | txt2img | 1:1, 3:2, 2:3 | hasta 2 | Se factura por solicitud. |
+| **GPT Image 2.6 Sunburst** | txt2img | 1:1, 3:2, 2:3 | hasta 2 | Se factura por solicitud. |
+| **GPT Image 2.5 Flare** | txt2img | 1:1, 3:2, 2:3 | hasta 2 | Se factura por solicitud. |
+| **GPT Image 2.5 Sunburst** | txt2img | 1:1, 3:2, 2:3 | hasta 2 | Se factura por solicitud. |
+
+Todos los modelos de WorldRouter solo permiten generar imágenes a partir de texto: no admiten imágenes de referencia, img2img ni inpainting, y no se envían la semilla ni el prompt negativo. Los precios actuales figuran en el [catálogo de modelos de WorldRouter](https://www.worldrouter.ai/models).
+
+## Consejos
+
+<Steps>
+1. GPT Image 2 devuelve datos en Base64; los modelos 2.5 / 2.6 devuelven una URL de descarga, que Invoke obtiene mediante su descargador protegido contra SSRF con un límite de 32 MiB.
+2. Si falla la descarga de una imagen de un lote, se devuelven las demás imágenes.
+</Steps>

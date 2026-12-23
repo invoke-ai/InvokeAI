@@ -1,0 +1,46 @@
+---
+title: WorldRouter
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke unterstützt [WorldRouter](https://www.worldrouter.ai), ein OpenAI-kompatibles Gateway, dessen Images API **GPT Image 2** und **GPT Image 2.5 / 2.6 Flare und Sunburst** über einen einzigen API-Schlüssel bereitstellt.
+
+## API-Schlüssel erhalten
+
+<Steps>
+1. Melden Sie sich bei [worldrouter.ai](https://www.worldrouter.ai) an.
+2. Erstellen Sie auf der Seite [API Keys](https://www.worldrouter.ai/dashboard/api-keys) einen API-Schlüssel und laden Sie Guthaben auf Ihr Konto.
+</Steps>
+
+## Konfiguration
+
+Fügen Sie Ihren Schlüssel zur Datei `api_keys.yaml` im Invoke-Stammverzeichnis hinzu:
+
+```yaml
+external_worldrouter_api_key: "your-worldrouter-api-key"
+
+# Optional — Standardwert:
+external_worldrouter_base_url: "https://inference-api.worldrouter.ai"
+```
+
+Starten Sie Invoke neu, damit die Änderung wirksam wird.
+
+## Verfügbare Modelle
+
+| Modell | Modi | Seitenverhältnisse | Stapel | Hinweise |
+| --- | --- | --- | --- | --- |
+| **GPT Image 2** | txt2img | 3:2 | 1 | Die WorldRouter-Route liefert ein Bild mit 1536×1024 Pixeln pro Anfrage. Abrechnung pro Token. |
+| **GPT Image 2.6 Flare** | txt2img | 1:1, 3:2, 2:3 | bis zu 2 | Abrechnung pro Anfrage. |
+| **GPT Image 2.6 Sunburst** | txt2img | 1:1, 3:2, 2:3 | bis zu 2 | Abrechnung pro Anfrage. |
+| **GPT Image 2.5 Flare** | txt2img | 1:1, 3:2, 2:3 | bis zu 2 | Abrechnung pro Anfrage. |
+| **GPT Image 2.5 Sunburst** | txt2img | 1:1, 3:2, 2:3 | bis zu 2 | Abrechnung pro Anfrage. |
+
+Alle WorldRouter-Modelle unterstützen nur Text-zu-Bild: Referenzbilder, img2img und Inpainting werden nicht unterstützt. Seed und negativer Prompt werden nicht gesendet. Aktuelle Preise finden Sie im [WorldRouter-Modellkatalog](https://www.worldrouter.ai/models).
+
+## Tipps
+
+<Steps>
+1. GPT Image 2 liefert Base64-Daten; die Modelle 2.5 / 2.6 liefern eine Download-URL. Invoke lädt das Bild über seinen SSRF-geschützten Downloader mit einer Obergrenze von 32 MiB herunter.
+2. Wenn der Download eines Bildes im Stapel fehlschlägt, werden die anderen Bilder trotzdem zurückgegeben.
+</Steps>

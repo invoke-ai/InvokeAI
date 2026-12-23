@@ -24,6 +24,7 @@ from invokeai.app.services.external_generation.providers import (
     MiniMaxProvider,
     OpenAIProvider,
     SeedreamProvider,
+    WorldRouterProvider,
 )
 from invokeai.app.services.external_generation.startup import sync_configured_external_starter_models
 from invokeai.app.services.files.files_disk import DiskFileService
@@ -192,6 +193,7 @@ class ApiDependencies:
                 MiniMaxProvider.provider_id: MiniMaxProvider(app_config=configuration, logger=logger),
                 OpenAIProvider.provider_id: OpenAIProvider(app_config=configuration, logger=logger),
                 SeedreamProvider.provider_id: SeedreamProvider(app_config=configuration, logger=logger),
+                WorldRouterProvider.provider_id: WorldRouterProvider(app_config=configuration, logger=logger),
             },
             logger=logger,
             record_store=model_record_service,

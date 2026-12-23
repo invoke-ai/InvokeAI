@@ -1,0 +1,46 @@
+---
+title: WorldRouter
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke में [WorldRouter](https://www.worldrouter.ai) का समर्थन है। यह OpenAI-संगत गेटवे है, जिसकी Images API एक ही API कुंजी से **GPT Image 2** और **GPT Image 2.5 / 2.6 Flare और Sunburst** मॉडल उपलब्ध कराती है।
+
+## API कुंजी प्राप्त करना
+
+<Steps>
+1. [worldrouter.ai](https://www.worldrouter.ai) पर साइन इन करें।
+2. [API Keys](https://www.worldrouter.ai/dashboard/api-keys) पेज पर API कुंजी बनाएँ और खाते में क्रेडिट जोड़ें।
+</Steps>
+
+## कॉन्फ़िगरेशन
+
+अपने Invoke रूट डायरेक्टरी की `api_keys.yaml` फ़ाइल में कुंजी जोड़ें:
+
+```yaml
+external_worldrouter_api_key: "your-worldrouter-api-key"
+
+# वैकल्पिक — डिफ़ॉल्ट मान:
+external_worldrouter_base_url: "https://inference-api.worldrouter.ai"
+```
+
+बदलाव लागू करने के लिए Invoke को पुनः शुरू करें।
+
+## उपलब्ध मॉडल
+
+| मॉडल | मोड | आस्पेक्ट रेशियो | बैच | टिप्पणियाँ |
+| --- | --- | --- | --- | --- |
+| **GPT Image 2** | txt2img | 3:2 | 1 | WorldRouter का रूट हर अनुरोध पर एक 1536×1024 इमेज देता है। बिलिंग प्रति टोकन होती है। |
+| **GPT Image 2.6 Flare** | txt2img | 1:1, 3:2, 2:3 | अधिकतम 2 | बिलिंग प्रति अनुरोध होती है। |
+| **GPT Image 2.6 Sunburst** | txt2img | 1:1, 3:2, 2:3 | अधिकतम 2 | बिलिंग प्रति अनुरोध होती है। |
+| **GPT Image 2.5 Flare** | txt2img | 1:1, 3:2, 2:3 | अधिकतम 2 | बिलिंग प्रति अनुरोध होती है। |
+| **GPT Image 2.5 Sunburst** | txt2img | 1:1, 3:2, 2:3 | अधिकतम 2 | बिलिंग प्रति अनुरोध होती है। |
+
+सभी WorldRouter मॉडल केवल टेक्स्ट-टू-इमेज के लिए हैं: रेफ़रेंस इमेज, img2img और inpaint समर्थित नहीं हैं। सीड और नेगेटिव प्रॉम्प्ट नहीं भेजे जाते। मौजूदा कीमतें [WorldRouter मॉडल कैटलॉग](https://www.worldrouter.ai/models) में दी गई हैं।
+
+## सुझाव
+
+<Steps>
+1. GPT Image 2 Base64 डेटा देता है; 2.5 / 2.6 मॉडल डाउनलोड URL देते हैं। Invoke इसे SSRF-सुरक्षित डाउनलोडर से डाउनलोड करता है, जिसकी सीमा 32 MiB है।
+2. यदि बैच की एक इमेज डाउनलोड नहीं हो पाती, तो बाकी इमेज फिर भी लौटाई जाती हैं।
+</Steps>

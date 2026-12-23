@@ -4,6 +4,7 @@ from invokeai.app.services.external_generation.providers.gemini import GeminiPro
 from invokeai.app.services.external_generation.providers.minimax import MiniMaxProvider
 from invokeai.app.services.external_generation.providers.openai import OpenAIProvider
 from invokeai.app.services.external_generation.providers.seedream import SeedreamProvider
+from invokeai.app.services.external_generation.providers.worldrouter import WorldRouterProvider
 
 __all__ = [
     "AlibabaCloudProvider",
@@ -12,4 +13,5 @@ __all__ = [
     "MiniMaxProvider",
     "OpenAIProvider",
     "SeedreamProvider",
+    "WorldRouterProvider",
 ]
