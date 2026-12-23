@@ -1,4 +1,5 @@
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
+import type { Rect } from '@xyflow/react';
 import type { TFunction } from 'i18next';
 
 import { createExternalStore } from '@platform/state/externalStore';
@@ -12,6 +13,7 @@ import { getWorkflowFlowInstance } from './flowInstanceStore';
  * One export runs at a time from either entry point.
  */
 export interface WorkflowPngExportHost {
+  getBounds?: (nodes: Rect | null) => Rect | null;
   /** Mounts the offscreen full-graph view and returns its flow element. */
   prepare: () => Promise<HTMLElement>;
   /** Unmounts that view. */
@@ -61,7 +63,10 @@ export const exportWorkflowPng = async ({
   exportStore.patchSnapshot({ isExporting: true });
   try {
     const { runWorkflowPngExport } = await import('./workflowPngExportRun');
-    await runWorkflowPngExport({ bounds: flow.getNodesBounds(flow.getNodes()), host, notifications, t, workflowName });
+    const nodes = flow.getNodes();
+    const nodeBounds = flow.getNodesBounds(nodes);
+    const bounds = host.getBounds?.(nodes.length ? nodeBounds : null) ?? nodeBounds;
+    await runWorkflowPngExport({ bounds, host, notifications, t, workflowName });
   } catch {
     notifications.error(t('widgets.workflow.exportImageFailed'));
   } finally {

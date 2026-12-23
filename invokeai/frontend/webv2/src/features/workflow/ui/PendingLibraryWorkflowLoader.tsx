@@ -77,7 +77,7 @@ export const PendingWorkflowLoader = () => {
           return;
         }
 
-        const { document: parsed, warnings: parseWarnings } = parseWorkflowJson(raw);
+        const { document: parsed, warnings: parseWarnings } = parseWorkflowJson(raw, t);
         const { document, warnings: updateWarnings } = updateLoadedWorkflowNodes(parsed, t);
         const warnings = [...parseWarnings, ...updateWarnings];
 

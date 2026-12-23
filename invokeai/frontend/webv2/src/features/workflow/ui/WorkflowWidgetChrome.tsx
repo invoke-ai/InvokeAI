@@ -1014,7 +1014,7 @@ export const WorkflowDialogHost = () => {
       file
         .text()
         .then((text) => {
-          const { document: parsed, warnings: parseWarnings } = parseWorkflowJson(JSON.parse(text));
+          const { document: parsed, warnings: parseWarnings } = parseWorkflowJson(JSON.parse(text), t);
           const { document, warnings: updateWarnings } = updateLoadedWorkflowNodes(parsed, t);
           const warnings = [...parseWarnings, ...updateWarnings];
 
