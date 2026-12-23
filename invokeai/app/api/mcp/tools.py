@@ -348,14 +348,18 @@ async def _generate(
         # The queue is the record of what the tab queued; its report only says when to look.
         item_ids = await anyio.to_thread.run_sync(find_invoked_items, user, invoke_id)
         if not item_ids:
-            return {
-                "invoke_id": invoke_id,
-                "status": "unconfirmed",
-                "detail": f"The editor tab has not reported queueing this generation within {ENQUEUE_TIMEOUT_S:.0f}s. "
+            detail = (
+                f"The editor tab has not reported queueing this generation within {ENQUEUE_TIMEOUT_S:.0f}s. "
                 f"It may still queue it. Call wait_for_result(invoke_id='{invoke_id}') to check before generating "
-                "again.",
-                "requested": requested,
-            }
+                "again."
+            )
+            if targets.invoke_target_sid(user.user_id) is None:
+                # Not "nothing queued": a tab that lost its connection can still queue it once it reconnects.
+                detail += (
+                    " No InvokeAI editor tab is open for this account now, so it was most likely closed: unless it "
+                    "reconnects, nothing will queue. Ask the user to open the editor, or use run_workflow."
+                )
+            return {"invoke_id": invoke_id, "status": "unconfirmed", "detail": detail, "requested": requested}
         # Read from the queued graphs: what will run, after the tab expanded prompts, drew seeds and saved drafts.
         read = await anyio.to_thread.run_sync(read_effective, kind, item_ids, set(type(parameters).model_fields))
         if outcome is not None:

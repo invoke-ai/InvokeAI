@@ -264,4 +264,31 @@ describe('registerInvokeTarget', () => {
     onStatus('connected');
     expect(sent.slice(3)).toEqual([['unregister_invoke_target', {}]]);
   });
+
+  it('unregisters when the page is hidden and registers again when it is restored from the back/forward cache', () => {
+    const sent: unknown[] = [];
+    const hub: Pick<SocketHub, 'emit' | 'onConnectionChange'> = {
+      emit: (event, payload) => {
+        sent.push([event, payload]);
+      },
+      onConnectionChange: () => () => {},
+    };
+    const target = new EventTarget();
+    const pageShow = (persisted: boolean) => Object.assign(new Event('pageshow'), { persisted });
+
+    const unregister = registerInvokeTarget({ hasFocus: () => true, hub, target: target as unknown as Window });
+    target.dispatchEvent(new Event('pagehide'));
+    // A first load's pageshow is not a restore; the connect registers that page.
+    target.dispatchEvent(pageShow(false));
+    target.dispatchEvent(pageShow(true));
+    expect(sent).toEqual([
+      ['unregister_invoke_target', {}],
+      ['register_invoke_target', { focused: true }],
+    ]);
+
+    unregister();
+    target.dispatchEvent(new Event('pagehide'));
+    target.dispatchEvent(pageShow(true));
+    expect(sent.slice(2)).toEqual([['unregister_invoke_target', {}]]);
+  });
 });

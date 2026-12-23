@@ -359,6 +359,7 @@ async def test_a_generate_the_tab_has_not_confirmed_can_be_found_by_its_invoke_i
     invoke_id = result["invoke_id"]
     assert result["status"] == "unconfirmed"
     assert f"wait_for_result(invoke_id='{invoke_id}')" in result["detail"]
+    assert "most likely closed" not in result["detail"]
     not_queued = await tools.wait_for_result(user1, invoke_id=invoke_id, timeout_s=0.05)
     assert not_queued["status"] == "not_queued" and "may still queue it after reconnecting" in not_queued["detail"]
 
@@ -375,6 +376,25 @@ async def test_a_generate_the_tab_has_not_confirmed_can_be_found_by_its_invoke_i
     assert tools.find_invoked_items(user1, "%") == []
     with pytest.raises(tools.McpToolError, match="exactly one"):
         await tools.wait_for_result(user1, mine, invoke_id=invoke_id)
+
+
+@pytest.mark.anyio
+async def test_a_generate_whose_tab_closes_meanwhile_says_so(
+    monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData
+) -> None:
+    monkeypatch.setattr(tools, "ENQUEUE_TIMEOUT_S", 0.2)
+    tabs = _tabs(("tab", user1.user_id))
+
+    async def close_the_tab() -> None:
+        await _invoke_id(services)
+        await tabs._handle_unregister_invoke_target("tab")  # the tab's pagehide
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(close_the_tab)
+            result = await tools.generate_image(user1, tabs, RecallParameter())
+    assert result["status"] == "unconfirmed"
+    assert "most likely closed" in result["detail"] and "run_workflow" in result["detail"]
 
 
 @pytest.mark.anyio

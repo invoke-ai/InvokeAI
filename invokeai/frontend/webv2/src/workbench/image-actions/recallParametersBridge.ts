@@ -99,7 +99,8 @@ const attachLazyRecallRuntime = <Module>({
  * Offer this tab's socket as the one the backend sends a requested generation to (an MCP `generate_*` call): register
  * again on each connect (a new socket id) and whenever the window gains focus. The backend prefers the latest focused
  * registration, so say whether the window has focus. Unregister on dispose, so a tab without these runtimes is never
- * picked.
+ * picked, and when the page is hidden for good or put in the back/forward cache, so a closed tab stops being picked at
+ * once rather than when its socket times out; a page restored from that cache registers again.
  */
 export const registerInvokeTarget = ({
   hasFocus,
@@ -112,17 +113,27 @@ export const registerInvokeTarget = ({
 }): (() => void) => {
   const register = (focused: boolean) => hub.emit('register_invoke_target', { focused });
   const onFocus = () => register(true);
+  const unregister = () => hub.emit('unregister_invoke_target', {});
+  const onPageShow = (event: Event) => {
+    if ((event as PageTransitionEvent).persisted) {
+      register(hasFocus());
+    }
+  };
   const detachConnection = hub.onConnectionChange((status) => {
     if (status === 'connected') {
       register(hasFocus());
     }
   });
   target.addEventListener('focus', onFocus);
+  target.addEventListener('pagehide', unregister);
+  target.addEventListener('pageshow', onPageShow);
 
   return () => {
     detachConnection();
     target.removeEventListener('focus', onFocus);
-    hub.emit('unregister_invoke_target', {});
+    target.removeEventListener('pagehide', unregister);
+    target.removeEventListener('pageshow', onPageShow);
+    unregister();
   };
 };
 
