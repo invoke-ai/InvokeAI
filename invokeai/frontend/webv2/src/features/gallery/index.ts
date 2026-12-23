@@ -64,6 +64,7 @@ import {
   unstarGalleryImages,
   uploadGalleryImage,
   uploadGalleryVideo,
+  uploadUnlistedImage,
 } from './data/backend';
 
 /** The most media names one gallery request may carry; the gallery's own transports batch past it. */
@@ -91,6 +92,8 @@ export const galleryVideos = {
 export const galleryTransfers = {
   downloadArchive: downloadGalleryArchive,
   upload: uploadGalleryImage,
+  /** An image only a project surface refers to, out of every gallery view. */
+  uploadUnlisted: uploadUnlistedImage,
   uploadVideo: uploadGalleryVideo,
 } as const;
 

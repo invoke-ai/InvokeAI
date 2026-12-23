@@ -18,6 +18,7 @@ import { hasActiveQueueRuns, hasInFlightQueueRuns } from '@workbench/queue-integ
 import type { CanvasEditIntent } from './autoRoutePolicy';
 import type { CanvasProjectMutation } from './canvasProjectMutations';
 
+import { getBrowserId } from './browserId';
 import { clearLayerPanelStates, reconcileLayerPanelStates } from './layerPanelState';
 import { createLayoutPresetActivator, loadLayoutPresetWidgets } from './layoutPresetActivation';
 import { getLayoutPresetArrangement, resolveSavedLayoutPreset } from './layoutPresetSnapshots';
@@ -108,10 +109,42 @@ export type ProjectCommandResult =
         | 'target-already-open';
     };
 
+/**
+ * Masks this workbench uploaded for a project's Edit draft and has not sent. Only these may be deleted once the draft
+ * lets them go: a sent mask is named by its step, its image metadata and whatever is recalled from them, and a mask
+ * that came from anywhere else (a recall, a project copy, another tab) may be named by work this one cannot see. Owned
+ * by the store, so it ends with the workbench (and its account); a project's entry goes when the project closes.
+ */
+const createUnsentEditMasks = () => {
+  const byProject = new Map<string, Set<string>>();
+
+  return {
+    forget: (projectId: string, imageName: string): void => {
+      byProject.get(projectId)?.delete(imageName);
+    },
+    has: (projectId: string, imageName: string): boolean => byProject.get(projectId)?.has(imageName) ?? false,
+    remember: (projectId: string, imageName: string): void => {
+      const names = byProject.get(projectId) ?? new Set<string>();
+
+      names.add(imageName);
+      byProject.set(projectId, names);
+    },
+    /** Keeps the entries of these projects only. */
+    retain: (projectIds: ReadonlySet<string>): void => {
+      for (const projectId of byProject.keys()) {
+        if (!projectIds.has(projectId)) {
+          byProject.delete(projectId);
+        }
+      }
+    },
+  };
+};
+
 const createCommands = (
   dispatch: WorkbenchDispatch,
   getState: () => WorkbenchState,
-  layoutPresetActivator: Pick<ReturnType<typeof createLayoutPresetActivator>, 'activate' | 'invalidate'>
+  layoutPresetActivator: Pick<ReturnType<typeof createLayoutPresetActivator>, 'activate' | 'invalidate'>,
+  unsentEditMasks: ReturnType<typeof createUnsentEditMasks>
 ) => {
   const command = createCommandFactory(dispatch);
 
@@ -124,6 +157,16 @@ const createCommands = (
           ...(projectId ? { projectId } : {}),
         })
       ),
+    },
+    edit: {
+      abandonStep: command('abandonEditStep'),
+      /** A step is being sent with this mask: from now on it is the step's, whatever the draft does. */
+      forgetUnsentMask: unsentEditMasks.forget,
+      /** This workbench uploaded the mask for the project's draft. */
+      rememberUnsentMask: unsentEditMasks.remember,
+      reset: command('resetEdit'),
+      selectChild: command('selectEditChild'),
+      start: command('startEditTree'),
     },
     canvas: {
       apply: (
@@ -159,7 +202,7 @@ const createCommands = (
         'removeGalleryItems',
         (
           itemKeys: ActionPayload<'removeGalleryItems'>['itemKeys'],
-          options?: Pick<ActionPayload<'removeGalleryItems'>, 'keepComparisonForSuccessor' | 'projectId'>
+          options?: Pick<ActionPayload<'removeGalleryItems'>, 'keepComparisonForSuccessor' | 'optimistic' | 'projectId'>
         ) => ({ itemKeys, ...options })
       ),
       reconcileDeletedBoardOutcome: command(
@@ -520,13 +563,23 @@ const createCommands = (
       clearCompleted: command('clearCompletedQueueItems'),
       markBackendCancelled: command('markQueueItemBackendCancelled'),
       markBackendSubmitted: command('markQueueItemBackendSubmitted'),
+      markProjectQueueLoaded: command('settleStaleEditNodes', ({ projectId }: { projectId: string }) => ({
+        origin: getBrowserId(),
+        projectId,
+      })),
       noteFirstProgressFrame: command('noteQueueItemFirstProgressFrame'),
       recordSubmissionRetry: command('recordQueueItemSubmissionRetry'),
       setCancellationPending: command('setQueueItemCancellationPending'),
       setLocalRecoveryState: command('setQueueItemLocalRecoveryState'),
       routePartialResults: command('routeQueueItemPartialResults'),
       routeResults: command('routeQueueItemResults'),
-      reopenForRetry: command('reopenQueueItemForRetry'),
+      reopenForRetry: command(
+        'reopenQueueItemForRetry',
+        (payload: Omit<ActionPayload<'reopenQueueItemForRetry'>, 'origin'>) => ({
+          ...payload,
+          origin: getBrowserId(),
+        })
+      ),
       restoreFromJournal: command('restoreQueueItemsFromJournal'),
       stageRetriedCanvasResults: command('stageRetriedCanvasResults'),
       setConnectionStatus: command('setBackendConnectionStatus'),
@@ -758,6 +811,8 @@ export interface WorkbenchQueries {
   getProject(projectId: string): Project | null;
   getSnapshot(): WorkbenchSnapshot;
   isActiveProject(projectId: string): boolean;
+  /** This workbench uploaded the mask for the project's Edit draft and no step was sent with it. */
+  isUnsentEditMask(projectId: string, imageName: string): boolean;
 }
 
 export interface WorkbenchInternalStore {
@@ -979,6 +1034,7 @@ export const createWorkbenchStore = (
   let persistedRevision = 0;
   let invalidateLayoutPresetActivation = (): void => undefined;
   const snapshotStore = createExternalStore(createSnapshot(state, hasHydrated));
+  const unsentEditMasks = createUnsentEditMasks();
   const diagnostics: AutosaveDiagnosticState = { loggedRetryReason: null };
 
   const setSnapshotState = (nextState: WorkbenchState, nextHasHydrated = hasHydrated): void => {
@@ -1006,6 +1062,9 @@ export const createWorkbenchStore = (
           widgetRecovery.set(id, createWidgetRecovery());
         }
       }
+    }
+    if (nextState.projects !== state.projects) {
+      unsentEditMasks.retain(new Set(nextState.projects.map((candidate) => candidate.id)));
     }
     state = nextState;
     hasHydrated = nextHasHydrated;
@@ -1064,7 +1123,7 @@ export const createWorkbenchStore = (
       }),
   });
   invalidateLayoutPresetActivation = layoutPresetActivator.invalidate;
-  const commands = createCommands(dispatch, getState, layoutPresetActivator);
+  const commands = createCommands(dispatch, getState, layoutPresetActivator, unsentEditMasks);
 
   return {
     commands,
@@ -1080,6 +1139,7 @@ export const createWorkbenchStore = (
       getProject: (projectId) => state.projects.find((project) => project.id === projectId) ?? null,
       getSnapshot: snapshotStore.getSnapshot,
       isActiveProject: (projectId) => state.activeProjectId === projectId,
+      isUnsentEditMask: unsentEditMasks.has,
     },
     setHasHydrated: (nextHasHydrated) => setSnapshotState(state, nextHasHydrated),
     subscribe: snapshotStore.subscribe,
