@@ -79,10 +79,15 @@ export const collectGenerationIssueScenarios = ({ namedReferences = false } = {}
   };
   const minimax: GenerateModelConfig = {
     ...external,
-    capabilities: { max_image_size: { height: 4096, width: 4096 }, modes: ['txt2img', 'img2img'] },
-    key: 'minimax-h3-image',
-    name: 'MiniMax H3-Image',
-    provider_id: 'minimax',
+    capabilities: {
+      max_aspect_ratio: 3,
+      max_image_size: { height: 4096, width: 4096 },
+      min_image_pixels: 655_360,
+      modes: ['txt2img', 'img2img'],
+    },
+    key: 'limited-image',
+    name: 'Limited Image',
+    provider_id: 'limited',
   };
   const issues = [
     ...getGenerationValidationIssues(minimax, settingsFor(minimax, { height: 128, width: 512 })),

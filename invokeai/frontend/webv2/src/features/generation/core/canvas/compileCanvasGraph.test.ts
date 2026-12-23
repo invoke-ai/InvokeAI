@@ -401,8 +401,11 @@ describe('compileCanvasGraph', () => {
       const minimax: GenerateModelConfig = {
         ...editModel,
         capabilities: {
+          max_aspect_ratio: 3,
           max_image_size: { height: 4096, width: 4096 },
+          max_input_images: 16,
           max_reference_images: 16,
+          min_image_pixels: 655_360,
           modes: ['txt2img', 'img2img'],
           supports_reference_images: true,
         },

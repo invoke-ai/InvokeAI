@@ -542,8 +542,11 @@ describe('compileGenerateGraph', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
       capabilities: {
+        max_aspect_ratio: 3,
         max_image_size: { height: 4096, width: 4096 },
+        max_input_images: 16,
         max_reference_images: 16,
+        min_image_pixels: 655_360,
         modes: ['txt2img', 'img2img'],
         supports_negative_prompt: false,
         supports_reference_images: true,
@@ -582,7 +585,7 @@ describe('compileGenerateGraph', () => {
     });
 
     it('rejects a provider-incompatible aspect ratio or image area before submission', () => {
-      expect(() => compile(model, { height: 600, width: 2000 })).toThrow('aspect ratio between 1:3 and 3:1');
+      expect(() => compile(model, { height: 600, width: 2000 })).toThrow('aspect ratio of at most 3:1');
       expect(() => compile(model, { height: 800, width: 800 })).toThrow('image area of at least 655,360');
     });
   });

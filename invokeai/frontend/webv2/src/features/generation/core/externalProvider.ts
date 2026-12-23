@@ -17,20 +17,24 @@ import { getExternalOptionsMetadata, resolveExternalOptionValues } from './exter
 export const isExternalGenerationMode = (value: unknown): value is ExternalGenerationMode =>
   value === 'txt2img' || value === 'img2img' || value === 'inpaint';
 
-// MiniMax H3-Image's free-form output and edit limits. The backend also validates workflow requests.
-export const MINIMAX_H3_IMAGE_MIN_PIXELS = 655_360;
-export const MINIMAX_H3_IMAGE_MAX_ASPECT = 3;
-export const MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES = 16;
-
-export const isMiniMaxImageModel = (model: GenerateModelConfig): boolean =>
-  model.type === 'external_image_generator' && model.provider_id === 'minimax';
-
 const getCapabilities = (model: GenerateModelConfig | undefined): ExternalModelCapabilities | null =>
   model?.type === 'external_image_generator' ? (model.capabilities ?? null) : null;
 
 /** Init, reference and output images of one request share this total; null when the model sets none. */
 export const getExternalMaxTotalImages = (model: GenerateModelConfig | undefined): number | null =>
   getCapabilities(model)?.max_total_images ?? null;
+
+/** Init and reference images of one request share this total; null when the model sets none. */
+export const getExternalMaxInputImages = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.max_input_images ?? null;
+
+/** The smallest output area (width times height) the provider accepts; null when the model sets none. */
+export const getExternalMinImagePixels = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.min_image_pixels ?? null;
+
+/** The largest output aspect ratio (long side over short side) the provider accepts; null when the model sets none. */
+export const getExternalMaxAspectRatio = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.max_aspect_ratio ?? null;
 
 export const getExternalResolutionPresets = (model: GenerateModelConfig | undefined): ExternalResolutionPreset[] => {
   const presets = getCapabilities(model)?.resolution_presets;

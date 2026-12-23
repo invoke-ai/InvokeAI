@@ -20,6 +20,9 @@
         "supports_negative_prompt": false,
         "max_images_per_request": 10,
         "max_reference_images": 16,
+        "max_input_images": 16,
+        "min_image_pixels": 655360,
+        "max_aspect_ratio": 3,
         "max_image_size": {
           "width": 4096,
           "height": 4096
@@ -56,6 +59,9 @@
         "supports_negative_prompt": false,
         "max_images_per_request": 10,
         "max_reference_images": 16,
+        "max_input_images": 16,
+        "min_image_pixels": 655360,
+        "max_aspect_ratio": 3,
         "max_image_size": {
           "width": 4096,
           "height": 4096

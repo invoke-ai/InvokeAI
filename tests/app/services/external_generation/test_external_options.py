@@ -667,6 +667,92 @@ def test_max_total_images_counts_inputs_and_outputs_for_any_protocol(tmp_path: P
     assert len(provider.requests) == 1
 
 
+# ---- the capability limits are enforced for every protocol ----
+
+
+def _limited_service(
+    provider: _FakeProvider, **limits: Any
+) -> tuple[ExternalGenerationService, ExternalApiModelConfig]:
+    capabilities = {"modes": ["txt2img", "img2img"], "supports_reference_images": True, **limits}
+    service = ExternalGenerationService({"atlascloud": provider}, LOGGER, catalog=CATALOG)
+    model = ExternalApiModelConfig(
+        key="m",
+        name="Limited",
+        provider_id="atlascloud",
+        provider_model_id="limited",
+        capabilities=ExternalModelCapabilities(**capabilities),
+    )
+    return service, model
+
+
+@pytest.mark.parametrize(
+    ("limits", "size", "message"),
+    [
+        ({"min_image_pixels": 655_360}, (1024, 640), None),
+        ({"min_image_pixels": 655_360}, (1023, 640), "Limited requires an image area of at least 655,360 pixels"),
+        ({"max_aspect_ratio": 3}, (3072, 1024), None),
+        ({"max_aspect_ratio": 3}, (1024, 3073), "Limited supports an aspect ratio of at most 3:1"),
+        ({"max_aspect_ratio": 1.5}, (1600, 1000), "Limited supports an aspect ratio of at most 1.5:1"),
+    ],
+)
+def test_output_size_limits_refuse_before_the_provider_is_called(
+    limits: dict[str, Any], size: tuple[int, int], message: str | None
+) -> None:
+    provider = _FakeProvider()
+    service, model = _limited_service(provider, **limits)
+    request = _request("openai", "gpt-image-1", {}, model=model, width=size[0], height=size[1])
+
+    if message is None:
+        service.generate(request)
+        assert len(provider.requests) == 1
+    else:
+        with pytest.raises(ExternalProviderCapabilityError, match=message):
+            service.generate(request)
+        assert provider.requests == []
+
+
+@pytest.mark.parametrize(("references", "init", "accepted"), [(3, False, True), (2, True, True), (3, True, False)])
+def test_max_input_images_counts_the_init_image_with_the_references(
+    references: int, init: bool, accepted: bool
+) -> None:
+    provider = _FakeProvider()
+    service, model = _limited_service(provider, max_input_images=3)
+    image = Image.new("RGB", (8, 8))
+    request = _request(
+        "openai",
+        "gpt-image-1",
+        {},
+        model=model,
+        mode="img2img" if init else "txt2img",
+        init_image=image if init else None,
+        reference_images=[ExternalReferenceImage(image=image)] * references,
+    )
+
+    if accepted:
+        service.generate(request)
+        assert len(provider.requests) == 1
+    else:
+        with pytest.raises(ExternalProviderCapabilityError, match="Limited supports at most 3 inputs, .* got 4"):
+            service.generate(request)
+        assert provider.requests == []
+
+
+def test_the_node_check_counts_inputs_against_the_catalog_limit_not_the_stored_record() -> None:
+    """A record stored by an older Invoke has no `max_input_images`; the catalog's value decides."""
+    stored = ExternalApiModelConfig(
+        key="m",
+        name="MiniMax H3-Image",
+        provider_id="minimax",
+        provider_model_id="MiniMax-H3-Image",
+        capabilities=ExternalModelCapabilities(modes=["txt2img", "img2img"], supports_reference_images=True),
+    )
+    service = ExternalGenerationService({}, LOGGER, catalog=CATALOG)
+
+    service.check_input_images(stored, 16)
+    with pytest.raises(ExternalProviderCapabilityError, match="at most 16 inputs"):
+        service.check_input_images(stored, 17)
+
+
 def test_a_stored_record_without_options_still_gets_the_catalog_options_and_the_total_limit_and_keeps_the_flags(
     mock_sqlite_database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:

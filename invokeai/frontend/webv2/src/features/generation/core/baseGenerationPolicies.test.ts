@@ -667,6 +667,55 @@ describe('component policies', () => {
     }
   });
 
+  it('rejects an output area or aspect ratio beyond the limits the model declares, and accepts the boundary', () => {
+    const model: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: { max_aspect_ratio: 3, min_image_pixels: 655_360, modes: ['txt2img'] },
+    };
+    const reasons = (width: number, height: number) =>
+      getGenerationValidationReasons(model, createSettings(model, { height, width }));
+
+    expect(reasons(1024, 640)).toEqual([]);
+    expect(reasons(3072, 1024)).toEqual([]);
+    expect(reasons(1024, 3072)).toEqual([]);
+    expect(reasons(1023, 640)).toEqual(['External Model requires an image area of at least 655,360 pixels.']);
+    expect(reasons(4096, 1024)).toEqual(['External Model supports an aspect ratio of at most 3:1.']);
+    expect(reasons(1024, 4096)).toEqual(['External Model supports an aspect ratio of at most 3:1.']);
+    expect(reasons(128, 512)).toEqual([
+      'External Model supports an aspect ratio of at most 3:1.',
+      'External Model requires an image area of at least 655,360 pixels.',
+    ]);
+    expect(
+      getGenerationValidationReasons(externalModel, createSettings(externalModel, { height: 64, width: 4096 }))
+    ).toEqual([]);
+  });
+
+  it('counts the Canvas init image against the input images of an external model', () => {
+    const model: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: { max_input_images: 3, modes: ['txt2img', 'img2img'], supports_reference_images: true },
+    };
+    const referenceImages = Array.from({ length: 3 }, (_, i) => ({
+      id: `reference-${i}`,
+      isEnabled: true,
+      config: {
+        type: 'external_reference_image' as const,
+        image: {
+          imageName: `reference-${i}.png`,
+          width: 512,
+          height: 512,
+          original: { image: { image_name: `reference-${i}.png`, width: 512, height: 512 } },
+        },
+      },
+    }));
+    const settings = createSettings(model, { referenceImages });
+
+    expect(getGenerationValidationReasons(model, settings, 'txt2img')).toEqual([]);
+    expect(getGenerationValidationReasons(model, settings, 'img2img')).toEqual([
+      'External Model supports at most 2 reference images. Turn off or remove the extra ones.',
+    ]);
+  });
+
   it('warns when only visible Canvas content would exceed the reference budget', () => {
     const model: GenerateModelConfig = {
       ...externalModel,

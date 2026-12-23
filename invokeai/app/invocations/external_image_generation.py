@@ -11,13 +11,11 @@ from invokeai.app.invocations.fields import (
 )
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.invocations.primitives import ImageCollectionOutput
-from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGenerationRequest,
     ExternalGenerationResult,
     ExternalReferenceImage,
 )
-from invokeai.app.services.external_generation.protocols.minimax import MINIMAX_MAX_INPUT_IMAGES
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalGenerationMode
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
@@ -67,6 +65,11 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
             raise ValueError(
                 f"Selected model provider '{model_config.provider_id}' does not match node provider '{self.provider_id}'"
             )
+
+        # Refuse an oversized request before loading its source images.
+        context._services.external_generation.check_input_images(
+            model_config, len(self.reference_images) + (self.init_image is not None)
+        )
 
         init_image = None
         if self.init_image is not None:
@@ -453,11 +456,3 @@ class MiniMaxImageGenerationInvocation(BaseExternalImageGenerationInvocation):
         default=None, description="Init image (use reference_images instead)", ui_hidden=True
     )
     mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint", ui_hidden=True)
-
-    def invoke(self, context: InvocationContext) -> ImageCollectionOutput:
-        # Reject oversized requests before loading their source images.
-        if len(self.reference_images) + int(self.init_image is not None) > MINIMAX_MAX_INPUT_IMAGES:
-            raise ExternalProviderCapabilityError(
-                f"MiniMax image edits accept at most {MINIMAX_MAX_INPUT_IMAGES} inputs, including the init image"
-            )
-        return super().invoke(context)

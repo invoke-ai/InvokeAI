@@ -10,6 +10,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
     ExternalProviderStatus,
 )
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 
 if TYPE_CHECKING:
     from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
@@ -39,6 +40,12 @@ class ExternalGenerationServiceBase(ABC):
     @abstractmethod
     def catalog(self) -> "ExternalCatalog":
         """The providers and models this service can generate with."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def check_input_images(self, model: ExternalApiModelConfig, count: int) -> None:
+        """Raise `ExternalProviderCapabilityError` when `count` input images (init image plus references) exceed the
+        model's limit. A node calls it before it loads any image."""
         raise NotImplementedError
 
     @abstractmethod

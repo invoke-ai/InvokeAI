@@ -38550,6 +38550,45 @@
             ],
             "title": "Max Total Images",
             "description": "Most images a request may carry, counting inputs and outputs together"
+          },
+          "max_input_images": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Input Images",
+            "description": "Most input images a request may send: the init image plus the references"
+          },
+          "min_image_pixels": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Image Pixels",
+            "description": "Smallest output area, width x height"
+          },
+          "max_aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Aspect Ratio",
+            "description": "Largest output aspect ratio, long side over short side"
           }
         },
         "additionalProperties": false,
@@ -100627,7 +100666,7 @@
       "MiniMaxImageGenerationInvocation": {
         "category": "image",
         "class": "invocation",
-        "classification": "stable",
+        "classification": "deprecated",
         "description": "Generate and edit images with MiniMax H3-Image.",
         "node_pack": "invokeai",
         "properties": {

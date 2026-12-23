@@ -26,6 +26,8 @@ from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_starter
 
+REFERENCE = ExternalReferenceImage(Image.new("RGB", (128, 128)))
+
 
 @pytest.fixture
 def model(request: pytest.FixtureRequest) -> ExternalApiModelConfig:
@@ -213,6 +215,7 @@ def test_invocation_rejects_too_many_inputs_before_loading_images(
     context = Mock()
     context.models.get_config.return_value = model
     context.images.get_pil.side_effect = AssertionError("Invalid reference count must not load images")
+    context._services.external_generation = _service()
 
     with pytest.raises(ExternalProviderCapabilityError, match="at most 16 inputs"):
         node.invoke(context)
@@ -279,6 +282,55 @@ def test_rejects_invalid_requests_before_sending(
     with pytest.raises(ExternalProviderCapabilityError, match=message):
         _service().generate(replace(generation_request, **updates))
     post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"width": 512, "height": 512}, "MiniMax H3-Image requires an image area of at least 655,360 pixels"),
+        ({"width": 4096, "height": 1024}, "MiniMax H3-Image supports an aspect ratio of at most 3:1"),
+        (
+            {"mode": "img2img", "init_image": Image.new("RGB", (128, 128)), "reference_images": [REFERENCE] * 16},
+            "MiniMax H3-Image supports at most 16 inputs, including the init image, got 17",
+        ),
+    ],
+)
+def test_the_catalog_limits_are_enforced_by_the_service_before_the_protocol(
+    monkeypatch: pytest.MonkeyPatch,
+    generation_request: ExternalGenerationRequest,
+    updates: dict[str, object],
+    message: str,
+) -> None:
+    post = Mock()
+    monkeypatch.setattr(requests, "post", post)
+
+    with pytest.raises(ExternalProviderCapabilityError, match=message):
+        _service().generate(replace(generation_request, **updates))
+
+    post.assert_not_called()
+
+
+def test_the_catalog_limits_accept_their_boundary_values(
+    monkeypatch: pytest.MonkeyPatch, generation_request: ExternalGenerationRequest
+) -> None:
+    post = Mock(return_value=_response({"data": [{"b64_json": _jpeg()}]}))
+    monkeypatch.setattr(requests, "post", post)
+    service = _service()
+
+    # Exactly 655,360 pixels, then exactly 3:1, then 16 inputs including the init image.
+    service.generate(replace(generation_request, width=1024, height=640, num_images=1))
+    service.generate(replace(generation_request, width=3072, height=1024, num_images=1))
+    service.generate(
+        replace(
+            generation_request,
+            mode="img2img",
+            num_images=1,
+            init_image=Image.new("RGB", (128, 128)),
+            reference_images=[REFERENCE] * 15,
+        )
+    )
+
+    assert post.call_count == 3
 
 
 def test_custom_edit_model_still_requires_an_input(

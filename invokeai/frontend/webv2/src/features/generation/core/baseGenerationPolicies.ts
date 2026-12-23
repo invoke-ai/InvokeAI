@@ -88,11 +88,10 @@ import {
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
   getExternalResolutionPresets,
+  getExternalMaxAspectRatio,
+  getExternalMaxInputImages,
   getExternalMaxTotalImages,
-  isMiniMaxImageModel,
-  MINIMAX_H3_IMAGE_MAX_ASPECT,
-  MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES,
-  MINIMAX_H3_IMAGE_MIN_PIXELS,
+  getExternalMinImagePixels,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
 } from './externalProvider';
@@ -3199,28 +3198,30 @@ const getDimensionValidationIssues = (model: GenerateModelConfig, settings: Gene
     );
   }
 
-  if (issues.length === 0 && isMiniMaxImageModel(model)) {
+  if (issues.length === 0 && model.type === 'external_image_generator') {
     const { height, width } = settings;
-    const area = width * height;
-    const aspect = Math.max(width, height) / Math.min(width, height);
+    const maxAspect = getExternalMaxAspectRatio(model);
+    const minPixels = getExternalMinImagePixels(model);
 
-    if (aspect > MINIMAX_H3_IMAGE_MAX_ASPECT) {
+    if (maxAspect !== null && Math.max(width, height) / Math.min(width, height) > maxAspect) {
       issues.push(
         issue(
-          'dimensions:minimaxAspect',
-          'minimaxAspect',
-          'MiniMax H3-Image requires an aspect ratio between 1:3 and 3:1.',
-          target
+          'dimensions:providerMaxAspect',
+          'providerMaxAspect',
+          `${model.name} supports an aspect ratio of at most ${maxAspect}:1.`,
+          target,
+          { name: model.name, ratio: maxAspect }
         )
       );
     }
-    if (area < MINIMAX_H3_IMAGE_MIN_PIXELS) {
+    if (minPixels !== null && width * height < minPixels) {
       issues.push(
         issue(
-          'dimensions:minimaxArea',
-          'minimaxArea',
-          'MiniMax H3-Image requires an image area of at least 655,360 pixels.',
-          target
+          'dimensions:providerMinArea',
+          'providerMinArea',
+          `${model.name} requires an image area of at least ${minPixels.toLocaleString('en-US')} pixels.`,
+          target,
+          { name: model.name, pixels: minPixels.toLocaleString('en-US') }
         )
       );
     }
@@ -3274,11 +3275,12 @@ const getReferenceImageValidationIssues = (
   mode: GenerationValidationMode
 ): GenerationIssue[] => {
   const issues: GenerationIssue[] = [];
-  // MiniMax counts the Canvas composite against the same limit as the additional references.
-  const referenceLimit = getReferenceImageLimit(model);
-  const maxReferenceImages = isMiniMaxImageModel(model)
-    ? Math.min(referenceLimit, MINIMAX_H3_IMAGE_MAX_INPUT_IMAGES - (mode === 'img2img' ? 1 : 0))
-    : referenceLimit;
+  // The Canvas composite of an img2img request is an input image and counts against the same limit as the references.
+  const maxInputImages = getExternalMaxInputImages(model);
+  const maxReferenceImages =
+    maxInputImages === null
+      ? getReferenceImageLimit(model)
+      : Math.min(getReferenceImageLimit(model), maxInputImages - (mode === 'img2img' ? 1 : 0));
   const active = settings.referenceImages.filter(isReferenceImageActive);
 
   if (takesReferenceImages(model) && active.length > maxReferenceImages) {

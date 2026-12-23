@@ -160,6 +160,12 @@ export interface ExternalModelCapabilities {
   max_reference_images?: number | null;
   /** Init, reference and output images of one request together. */
   max_total_images?: number | null;
+  /** Init and reference images of one request together. */
+  max_input_images?: number | null;
+  /** Smallest output area, width times height. */
+  min_image_pixels?: number | null;
+  /** Largest output aspect ratio, long side over short side. */
+  max_aspect_ratio?: number | null;
   allowed_aspect_ratios?: string[] | null;
   aspect_ratio_sizes?: Record<string, ExternalImageSize> | null;
   resolution_presets?: unknown[] | null;

@@ -20,7 +20,7 @@ from invokeai.app.services.external_generation.image_utils import decode_image_b
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
 
 # The most inputs (init image plus references) one MiniMax image edit accepts. The catalog's `max_reference_images`
-# and the invocation's pre-check follow it.
+# and `max_input_images` follow it; the protocol checks again because an admin may edit the catalog.
 MINIMAX_MAX_INPUT_IMAGES = 16
 _REQUEST_TIMEOUT = (10, 660)
 _MAX_EDIT_BODY_BYTES = 64 * 1024 * 1024
