@@ -25,6 +25,7 @@ from invokeai.app.services.events.events_common import (
     DownloadProgressEvent,
     DownloadStartedEvent,
     FastAPIEvent,
+    GalleryChangedEvent,
     ImageIndexEventBase,
     ImageIndexStatusEvent,
     ImageIndexUpdatedEvent,
@@ -292,6 +293,7 @@ class SocketIO:
         register_events(IMAGE_INDEX_EVENTS, self._handle_image_index_event)
         register_events(INTERMEDIATES_EVENTS, self._handle_intermediates_event)
         register_events(MEDIA_EVENTS, self._handle_media_event)
+        register_events({GalleryChangedEvent}, self._handle_gallery_changed)
         register_events(USER_EVENTS, self._handle_user_access_changed)
 
     async def _handle_connect(self, sid: str, environ: dict, auth: dict | None) -> bool:
@@ -1449,6 +1451,20 @@ class SocketIO:
         if audience is not None:
             rooms.extend(f"user:{user_id}" for user_id in audience.user_ids)
         await self._sio.emit(event=event_name, data=payload, room=list(dict.fromkeys(rooms)))
+
+    async def _handle_gallery_changed(self, event: FastAPIEvent[GalleryChangedEvent]) -> None:
+        """Route a gallery change to those who could see an affected board when it was made: everyone, when one of
+        them is not restricted, or else the boards' owners and members. The user who made it and admins always get
+        it."""
+        event_name, event_data = event
+        payload = event_data.model_dump(mode="json")
+        if not self._is_multiuser_enabled():
+            await self._sio.emit(event=event_name, data=payload, room="admin")
+        elif event_data._everyone:
+            await self._sio.emit(event=event_name, data=payload)
+        else:
+            rooms = [f"user:{event_data.user_id}", "admin", *(f"user:{u}" for u in event_data._audience_user_ids)]
+            await self._sio.emit(event=event_name, data=payload, room=list(dict.fromkeys(rooms)))
 
     async def _handle_bulk_image_download_event(self, event: FastAPIEvent[BulkDownloadEventBase]) -> None:
         event_name, event_data = event

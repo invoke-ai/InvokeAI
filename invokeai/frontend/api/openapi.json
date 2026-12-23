@@ -47051,6 +47051,32 @@
         "title": "FrontendConfig",
         "description": "Presentation settings any signed-in user may read; never include private runtime configuration here."
       },
+      "GalleryChangedEvent": {
+        "description": "Event model for gallery_changed\n\nTells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,\nedited or deleted, so open galleries refresh. Sent to those who can see an affected board (see\n`SocketIO._handle_gallery_changed`); \"none\" stands for items on no board, which only their owners see.",
+        "properties": {
+          "timestamp": {
+            "description": "The timestamp of the event",
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "user_id": {
+            "description": "The user who made the change",
+            "title": "User Id",
+            "type": "string"
+          },
+          "board_ids": {
+            "description": "The boards whose contents or settings changed; 'none' for no board",
+            "items": {
+              "type": "string"
+            },
+            "title": "Board Ids",
+            "type": "array"
+          }
+        },
+        "required": ["timestamp", "user_id", "board_ids"],
+        "title": "GalleryChangedEvent",
+        "type": "object"
+      },
       "GalleryItem": {
         "properties": {
           "kind": {

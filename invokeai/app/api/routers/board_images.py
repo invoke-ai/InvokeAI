@@ -12,6 +12,7 @@ from invokeai.app.api.routers._access import (
     assert_image_action as _assert_image_action,
 )
 from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE
+from invokeai.app.api.routers.gallery_events import announces_gallery_change
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.images import ImageName
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -112,6 +113,7 @@ def _assert_image_direct_owner(image_name: str, current_user: CurrentUserOrDefau
     status_code=201,
     response_model=AddImagesToBoardResult,
 )
+@announces_gallery_change
 def add_image_to_board(
     current_user: CurrentUserOrDefault,
     board_id: str = Body(description="The id of the board to add to"),
@@ -149,6 +151,7 @@ def add_image_to_board(
     status_code=201,
     response_model=RemoveImagesFromBoardResult,
 )
+@announces_gallery_change
 def remove_image_from_board(
     current_user: CurrentUserOrDefault,
     image_name: str = Body(description="The name of the image to remove", embed=True),
@@ -203,6 +206,7 @@ def remove_image_from_board(
     status_code=201,
     response_model=AddImagesToBoardResult,
 )
+@announces_gallery_change
 def add_images_to_board(
     current_user: CurrentUserOrDefault,
     board_id: str = Body(description="The id of the board to add to"),
@@ -301,6 +305,7 @@ def add_images_to_board(
     status_code=201,
     response_model=RemoveImagesFromBoardResult,
 )
+@announces_gallery_change
 def remove_images_from_board(
     current_user: CurrentUserOrDefault,
     image_names: list[ImageName] = Body(

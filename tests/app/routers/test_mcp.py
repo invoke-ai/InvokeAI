@@ -27,6 +27,7 @@ from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.board_access.board_access_common import GeneralAccess
 from invokeai.app.services.board_images.board_images_default import BoardImagesService
 from invokeai.app.services.events.events_common import (
+    GalleryChangedEvent,
     RecallParametersUpdatedEvent,
     UserAccessChangedEvent,
     VideoRecallRequestedEvent,
@@ -60,6 +61,7 @@ _MODULES = (
     "invokeai.app.api.routers.images",
     "invokeai.app.api.routers.videos",
     "invokeai.app.api.routers.projects",
+    "invokeai.app.api.routers.gallery_events",
 )
 
 
@@ -1259,6 +1261,71 @@ def test_media_is_moved_and_starred_with_the_item_routes_access_rules(
     removed = tools.move_to_board(user1, "none", ["mine.png"], ["mine.mp4"])
     assert removed["images"]["done"] == ["mine.png"] and removed["videos"]["done"] == ["mine.mp4"]
     assert services.board_image_records.get_board_for_image("mine.png") is None
+
+
+def _announced(services: Any) -> list[tuple[list[str], bool, set[str]]]:
+    """The gallery changes announced since the last call: boards, whether everyone sees them, and who else does."""
+    events = [event for event in services.events.events if isinstance(event, GalleryChangedEvent)]
+    services.events.events.clear()
+    return [(event.board_ids, event._everyone, set(event._audience_user_ids)) for event in events]
+
+
+def test_gallery_changes_are_announced_to_those_who_could_see_the_boards(
+    services: Any, mock_invoker: Invoker, disk_images: DiskImageFileStorage, user1: TokenData, user2: TokenData
+) -> None:
+    services.board_images = BoardImagesService()
+    services.board_images.start(mock_invoker)
+    services.urls = SimpleNamespace(get_image_url=lambda name, thumbnail=False: f"/{name}")
+    disk_images.save(Image.new("RGB", (4, 4)), "mine.png")
+    _save_image(services, "mine.png", user1.user_id)
+    services.events.events.clear()
+
+    board_id = tools.create_board(user1, "Cats")["board_id"]
+    assert _announced(services) == [([board_id], False, {user1.user_id})]
+    tools.move_to_board(user1, board_id, ["mine.png"], [])
+    assert sorted(_announced(services)) == sorted([([board_id], False, {user1.user_id}), (["none"], False, set())])
+    tools.set_starred(user1, True, ["mine.png"], [])
+    assert _announced(services) == [([board_id], False, {user1.user_id})]
+    # Nothing changed, nothing announced.
+    tools.set_starred(user1, True, ["missing.png"], [])
+    assert _announced(services) == []
+
+    tools.update_board(user1, board_id, general_access=GeneralAccess.Viewer)
+    assert _announced(services) == [([board_id], True, {user1.user_id})]
+    # Those who could see it before it was made private refresh too, so it leaves their galleries.
+    tools.update_board(user1, board_id, general_access=GeneralAccess.Restricted)
+    assert _announced(services) == [([board_id], True, {user1.user_id})]
+
+    # A move from a private board to a public one announces each board to its own audience only.
+    public_id = tools.create_board(user1, "Public")["board_id"]
+    tools.update_board(user1, public_id, general_access=GeneralAccess.Viewer)
+    _announced(services)
+    tools.move_to_board(user1, public_id, ["mine.png"], [])
+    assert sorted(_announced(services)) == sorted([([public_id], True, set()), ([board_id], False, {user1.user_id})])
+
+    tools.delete_board(user1, board_id)
+    assert _announced(services) == [([board_id], False, {user1.user_id}), (["none"], False, set())]
+    tools.delete_media(user1, ["mine.png"], [])
+    assert _announced(services) == [([public_id], True, set())]
+
+
+@pytest.mark.anyio
+async def test_a_gallery_change_reaches_only_those_who_can_see_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    socketio = _tabs()
+    monkeypatch.setattr(socketio, "_is_multiuser_enabled", lambda: True)
+
+    async def routed(everyone: bool, audience: tuple[str, ...]) -> dict[str, Any]:
+        socketio._sio.emit.reset_mock()
+        event = GalleryChangedEvent.build("alice", ["b1"], everyone, audience)
+        await socketio._handle_gallery_changed(("gallery_changed", event))
+        [call] = socketio._sio.emit.call_args_list
+        assert call.kwargs["data"] == {"board_ids": ["b1"], "user_id": "alice", "timestamp": event.timestamp}
+        return call.kwargs
+
+    assert "room" not in await routed(True, ())
+    assert (await routed(False, ("bob", "alice")))["room"] == ["user:alice", "admin", "user:bob"]
+    monkeypatch.setattr(socketio, "_is_multiuser_enabled", lambda: False)
+    assert (await routed(False, ()))["room"] == "admin"
 
 
 def test_delete_media_deletes_only_what_the_caller_may_delete(

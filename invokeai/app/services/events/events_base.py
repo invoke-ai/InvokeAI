@@ -12,6 +12,7 @@ from invokeai.app.services.events.events_common import (
     DownloadProgressEvent,
     DownloadStartedEvent,
     EventBase,
+    GalleryChangedEvent,
     ImageIndexStatusEvent,
     ImageIndexUpdatedEvent,
     ImageMapProjectionReadyEvent,
@@ -413,6 +414,13 @@ class EventServiceBase:
                 board_id=image_dto.board_id,
             )
         )
+
+    def emit_gallery_changed(
+        self, user_id: str, board_ids: list[str], everyone: bool, audience_user_ids: tuple[str, ...]
+    ) -> None:
+        """Emitted when media moved, was starred or deleted, or a board was created, edited or deleted. `everyone` and
+        `audience_user_ids` say who may see the boards, for routing; they are not sent."""
+        self.dispatch(GalleryChangedEvent.build(user_id, board_ids, everyone, audience_user_ids))
 
     def emit_video_uploaded(self, video_dto: "VideoDTO", user_id: str) -> None:
         """Emitted when a gallery-visible video arrives through the upload API"""

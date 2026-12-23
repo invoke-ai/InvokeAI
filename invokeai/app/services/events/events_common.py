@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Coroutine, Generic, Literal, Op
 
 from fastapi_events.handlers.local import local_handler
 from fastapi_events.registry.payload_schema import registry as payload_schema
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from invokeai.app.services.image_records.image_records_common import ImageCategory
 from invokeai.app.services.intermediates.intermediates_common import IntermediatesOperation
@@ -1156,6 +1156,35 @@ class ImageUploadedEvent(MediaUploadedEventBase):
             user_id=user_id,
             board_id=board_id,
         )
+
+
+@payload_schema.register
+class GalleryChangedEvent(EventBase):
+    """Event model for gallery_changed
+
+    Tells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,
+    edited or deleted, so open galleries refresh. Sent to those who can see an affected board (see
+    `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see.
+    """
+
+    __event_name__ = "gallery_changed"
+
+    user_id: str = Field(description="The user who made the change")
+    board_ids: list[str] = Field(description="The boards whose contents or settings changed; 'none' for no board")
+
+    # Server-side routing only, never sent: who may see the boards, as decided when the change was made. A board that
+    # was deleted or made private can no longer say who saw it before.
+    _everyone: bool = PrivateAttr(default=False)
+    _audience_user_ids: tuple[str, ...] = PrivateAttr(default=())
+
+    @classmethod
+    def build(
+        cls, user_id: str, board_ids: list[str], everyone: bool, audience_user_ids: tuple[str, ...]
+    ) -> "GalleryChangedEvent":
+        event = cls(user_id=user_id, board_ids=board_ids)
+        event._everyone = everyone
+        event._audience_user_ids = audience_user_ids
+        return event
 
 
 @payload_schema.register
