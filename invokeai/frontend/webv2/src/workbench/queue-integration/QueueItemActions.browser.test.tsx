@@ -93,7 +93,7 @@ const button = (label: string) =>
 const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? '';
 
 describe('QueueItemActions details', () => {
-  const project = (workflowId = 'workflow'): Project =>
+  const project = (workflowId = 'workflow', nodeId = 'failed-node'): Project =>
     ({
       id: 'project',
       queue: {
@@ -108,26 +108,41 @@ describe('QueueItemActions details', () => {
       },
       workflows: {
         activeWorkflowId: workflowId,
-        entries: [{ document: { id: workflowId, nodes: [{ id: 'failed-node' }] } }],
+        entries: [{ document: { id: workflowId, nodes: [{ id: nodeId }] } }],
       },
     }) as unknown as Project;
   const failed = { ...item, origin: buildQueueItemOrigin('run', 'project'), sessionId: 'session-9' };
 
-  it('locates the original failed attempt after a retry and checks the workflow again at activation', async () => {
+  it('locates the original failed attempt after a retry only if the node still exists and the editor opens', async () => {
     location.project = project();
-    location.open.mockReturnValue({ ok: true });
+    location.open.mockClear().mockReturnValue({ ok: true, region: 'center' });
     location.reveal.mockClear();
     readDetail.mockResolvedValue({ ...detail(null), failedSourceNodeId: 'failed-node' });
     await render(failed);
     await vi.waitFor(() => expect(button('widgets.queue.locateFailedNode')).toBeDefined());
 
+    const locate = () => act(() => button('widgets.queue.locateFailedNode')!.click());
     location.project = project('copy');
-    await act(() => button('widgets.queue.locateFailedNode')!.click());
+    await locate();
+    expect(location.reveal).not.toHaveBeenCalled();
+
+    location.project = project('workflow', 'other-node');
+    await locate();
+    expect(location.open).not.toHaveBeenCalled();
     expect(location.reveal).not.toHaveBeenCalled();
 
     location.project = project();
-    await act(() => button('widgets.queue.locateFailedNode')!.click());
-    expect(location.open).toHaveBeenCalledWith('workflow', { preferredRegions: ['center'], requireCenterView: true });
+    location.open.mockReturnValueOnce({ ok: false, reason: 'unavailable' });
+    await locate();
+    expect(location.open).toHaveBeenCalledOnce();
+    expect(location.reveal).not.toHaveBeenCalled();
+
+    await locate();
+    expect(location.open).toHaveBeenCalledTimes(2);
+    expect(location.open).toHaveBeenLastCalledWith('workflow', {
+      preferredRegions: ['center'],
+      requireCenterView: true,
+    });
     expect(location.reveal).toHaveBeenCalledExactlyOnceWith('failed-node', {
       projectId: 'project',
       workflowId: 'workflow',
