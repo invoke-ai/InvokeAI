@@ -18769,7 +18769,8 @@ export type components = {
          *
          *     Tells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,
          *     edited or deleted, so open galleries refresh. Sent to those who can see an affected board (see
-         *     `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see.
+         *     `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see. A large
+         *     deletion is sent as several events.
          */
         GalleryChangedEvent: {
             /**
@@ -18787,6 +18788,24 @@ export type components = {
              * @description The boards whose contents or settings changed; 'none' for no board
              */
             board_ids: string[];
+            /**
+             * Board Deleted
+             * @description Whether the boards themselves were deleted
+             * @default false
+             */
+            board_deleted: boolean;
+            /**
+             * Deleted Image Names
+             * @description Images on the boards that were deleted for good
+             * @default []
+             */
+            deleted_image_names: string[];
+            /**
+             * Deleted Video Names
+             * @description Videos on the boards that were deleted for good
+             * @default []
+             */
+            deleted_video_names: string[];
         };
         /**
          * GalleryItem

@@ -2618,6 +2618,152 @@ describe('project content and the caller’s workspace', () => {
   });
 });
 
+describe('a change that is not the user’s edit', () => {
+  /** Two tabs on one project. `clean` is what an event changes in both, `edit` what the user changes. */
+  const openTwoTabs = async () => {
+    const owner = captureAccountScope();
+    const api = createApi();
+    const project = createDraftProject([]);
+    api.records.set(project.id, toSplitRecord(project));
+    vi.mocked(api.loadSession).mockResolvedValue({
+      account: createInitialWorkbenchState().account,
+      activeProjectId: project.id,
+      openProjectIds: [project.id],
+    });
+    const openTab = async (id: string) => {
+      const service = createDurableSyncedWorkbenchPersistence(owner, {
+        api,
+        draftStore: Promise.resolve(createMemoryProjectDraftStore()),
+        editorSession: Promise.resolve({ id, release: () => Promise.resolve() }),
+        now: () => now,
+        writerToken: `writer-${id}`,
+      });
+      let current = (await service.loadWorkbench()).state.projects[0]!;
+      return {
+        applyWithoutSaving: (change: (project: Project) => Project) =>
+          service.applyWithoutSaving(
+            () => [current],
+            () => {
+              current = change(current);
+            }
+          ),
+        edit: (change: (project: Project) => Project) => {
+          current = change(current);
+        },
+        save: () => service.saveWorkbench(stateWith([current])),
+        service,
+        state: () => stateWith([current]),
+      };
+    };
+    return {
+      api,
+      idle: await openTab('idle'),
+      inUse: await openTab('in-use'),
+      workspace: () => api.records.get(project.id)!.workspace!,
+    };
+  };
+  const withPrompts =
+    (...prompts: string[]) =>
+    (project: Project): Project => ({
+      ...project,
+      promptHistory: prompts.map((positivePrompt) => ({ negativePrompt: null, positivePrompt })),
+    });
+
+  it('is not saved by an idle tab, which neither conflicts nor overtakes the tab in use', async () => {
+    const { idle, inUse, workspace } = await openTwoTabs();
+
+    // The idle tab hears first, twice, and must not move the revision the other tab is about to save on.
+    idle.applyWithoutSaving(withPrompts('cleaned'));
+    idle.applyWithoutSaving(withPrompts('cleaned again'));
+    await expect(idle.save()).resolves.toMatchObject({ conflicts: [], hasPendingChanges: false });
+    expect(workspace().revision).toBe(1);
+    expect(idle.service.journalBeforeUnload(idle.state())).toEqual({ kind: 'nothing-to-journal' });
+
+    inUse.edit(withPrompts('edited'));
+    await expect(inUse.save()).resolves.toMatchObject({ conflicts: [] });
+    await expect(idle.save()).resolves.toMatchObject({ conflicts: [], hasPendingChanges: false });
+    expect(workspace()).toMatchObject({ data: { promptHistory: [{ positivePrompt: 'edited' }] }, revision: 2 });
+  });
+
+  it('is saved with the next edit, and once saved over is an edit like any other', async () => {
+    const { inUse, workspace } = await openTwoTabs();
+
+    inUse.applyWithoutSaving(withPrompts('cleaned'));
+    inUse.edit(withPrompts('cleaned', 'edited'));
+    await inUse.save();
+    expect(workspace().data).toMatchObject({
+      promptHistory: [{ positivePrompt: 'cleaned' }, { positivePrompt: 'edited' }],
+    });
+
+    // Undone back to the cleaned document, which the server no longer matches.
+    inUse.edit(withPrompts('cleaned'));
+    await inUse.save();
+    expect(workspace().data).toMatchObject({ promptHistory: [{ positivePrompt: 'cleaned' }] });
+    expect(workspace().revision).toBe(3);
+  });
+
+  it('is an edit when the user makes the same change after the project was saved without it', async () => {
+    const { inUse, workspace } = await openTwoTabs();
+
+    inUse.applyWithoutSaving(withPrompts('cleaned'));
+    inUse.edit(withPrompts('edited'));
+    await inUse.save();
+    // Back to the document first saved, then to what the cleanup had made of it.
+    inUse.edit(withPrompts());
+    await inUse.save();
+    inUse.edit(withPrompts('cleaned'));
+    await inUse.save();
+
+    expect(workspace()).toMatchObject({ data: { promptHistory: [{ positivePrompt: 'cleaned' }] }, revision: 4 });
+  });
+
+  it('stays unsaved when another one follows while a save of the first waits its turn', async () => {
+    const { api, idle, workspace } = await openTwoTabs();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(api.getProject).mockImplementationOnce(async () => {
+      await held;
+      throw new TypeError('offline');
+    });
+    const opening = idle.service.hydrateProjectFromServer('other');
+
+    idle.applyWithoutSaving(withPrompts('cleaned'));
+    const saving = idle.save();
+    idle.applyWithoutSaving(withPrompts('cleaned again'));
+    release();
+    await Promise.all([opening, saving]);
+
+    expect(workspace().revision).toBe(1);
+  });
+
+  it('leaves nothing pending once an edit too large to save is undone back to it', async () => {
+    const { inUse } = await openTwoTabs();
+
+    inUse.applyWithoutSaving(withPrompts('cleaned'));
+    const cleaned = inUse.state().projects[0]!;
+    inUse.edit((project) => ({ ...project, name: 'x'.repeat(33 * 1024 * 1024) }));
+    await expect(inUse.save()).resolves.toMatchObject({ error: expect.any(String), hasPendingChanges: true });
+    inUse.edit(() => cleaned);
+
+    await expect(inUse.save()).resolves.toMatchObject({ error: null, hasPendingChanges: false, shouldRetry: false });
+  });
+
+  it('does not hold back an edit that was still unsaved', async () => {
+    const { inUse, workspace } = await openTwoTabs();
+
+    inUse.edit(withPrompts('typed'));
+    inUse.applyWithoutSaving(withPrompts('typed', 'cleaned'));
+    await inUse.save();
+
+    expect(workspace()).toMatchObject({
+      data: { promptHistory: [{ positivePrompt: 'typed' }, { positivePrompt: 'cleaned' }] },
+      revision: 2,
+    });
+  });
+});
+
 describe('a push that saved one half and not the other', () => {
   it('still saves the content when an undo returns to what was last acknowledged whole', async () => {
     const owner = captureAccountScope();

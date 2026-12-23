@@ -157,6 +157,20 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
           gallery.reconcileDeletedBoardOutcome(outcome);
           removeDeletedQueueResultImages(queryClient, outcome.deletedImageNames);
         },
+        // Every tab showing the board refreshes its count and page; saving them from an idle one would conflict with the
+        // tab in use.
+        setPage: (page, options) =>
+          options?.isClamp
+            ? persistence.applyWithoutSaving(
+                () => store.getState().projects,
+                () => gallery.setPage(page)
+              )
+            : gallery.setPage(page),
+        setPageInfo: (totalImages) =>
+          persistence.applyWithoutSaving(
+            () => store.getState().projects,
+            () => gallery.setPageInfo(totalImages)
+          ),
         selectItem: (item, selectionPage) =>
           selectionPage === undefined ? gallery.selectItem(item) : gallery.selectItem(item, undefined, selectionPage),
         setItemMultiSelection: (itemKeys, primaryItem, selectionPage) =>

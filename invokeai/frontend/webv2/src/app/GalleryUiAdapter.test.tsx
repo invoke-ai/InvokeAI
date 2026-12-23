@@ -64,12 +64,13 @@ vi.mock('@workbench/useOpenWorkbenchWidget', async (importOriginal) => {
       actual.openWorkbenchWidget(store.commands.widgets, () => [previewWidget], widgetId, options),
   };
 });
+const applyWithoutSaving = vi.hoisted(() => vi.fn((_getProjects: () => unknown, change: () => void) => change()));
 vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(store.getSnapshot().activeProject),
   useOptionalWorkbenchCommands: () => store.commands,
   useWorkbenchCommands: () => store.commands,
   useWorkbenchInternalStore: () => store,
-  useWorkbenchPersistenceService: () => ({ ensureProjectOnServer: () => Promise.resolve() }),
+  useWorkbenchPersistenceService: () => ({ applyWithoutSaving, ensureProjectOnServer: () => Promise.resolve() }),
   useWorkbenchQueries: () => store.queries,
   useWorkbenchSelector: (selector: (snapshot: WorkbenchSnapshot) => unknown) => selector(store.getSnapshot()),
 }));
@@ -96,6 +97,20 @@ beforeEach(() => {
   store = createWorkbenchStore();
 });
 afterEach(() => accountLifecycle.invalidate());
+
+it('saves the page the user turned to, and not the count and page a refreshed listing brings', () => {
+  const { gallery } = renderAdapter();
+  const projectId = activeProject().id;
+
+  gallery.setPage(3);
+  expect(values(projectId)).toMatchObject({ galleryPage: 3 });
+  expect(applyWithoutSaving).not.toHaveBeenCalled();
+
+  gallery.setPageInfo(70);
+  gallery.setPage(1, { isClamp: true });
+  expect(values(projectId)).toMatchObject({ galleryPage: 1, galleryTotalImages: 70 });
+  expect(applyWithoutSaving).toHaveBeenCalledTimes(2);
+});
 
 describe('Gallery live-follow adapter', () => {
   it('passes the followed session through and reveals Preview only for a tile click', () => {

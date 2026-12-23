@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal, Optional
 
 from invokeai.app.services.events.events_common import (
@@ -416,11 +417,28 @@ class EventServiceBase:
         )
 
     def emit_gallery_changed(
-        self, user_id: str, board_ids: list[str], everyone: bool, audience_user_ids: tuple[str, ...]
+        self,
+        user_id: str,
+        board_ids: list[str],
+        everyone: bool,
+        audience_user_ids: tuple[str, ...],
+        board_deleted: bool = False,
+        deleted_image_names: Sequence[str] = (),
+        deleted_video_names: Sequence[str] = (),
     ) -> None:
         """Emitted when media moved, was starred or deleted, or a board was created, edited or deleted. `everyone` and
         `audience_user_ids` say who may see the boards, for routing; they are not sent."""
-        self.dispatch(GalleryChangedEvent.build(user_id, board_ids, everyone, audience_user_ids))
+        self.dispatch(
+            GalleryChangedEvent.build(
+                user_id,
+                board_ids,
+                everyone,
+                audience_user_ids,
+                board_deleted,
+                deleted_image_names,
+                deleted_video_names,
+            )
+        )
 
     def emit_video_uploaded(self, video_dto: "VideoDTO", user_id: str) -> None:
         """Emitted when a gallery-visible video arrives through the upload API"""

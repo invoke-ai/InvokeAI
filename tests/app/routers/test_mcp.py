@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from invokeai.app.api.mcp import tools
-from invokeai.app.api.routers import recall_parameters
+from invokeai.app.api.routers import gallery_events, recall_parameters
+from invokeai.app.api.routers import images as images_router
+from invokeai.app.api.routers import videos as videos_router
 from invokeai.app.api.routers.recall_parameters import RecallParameter
 from invokeai.app.api.routers.video_recall import VideoRecallParameter
 from invokeai.app.api.sockets import SocketIO
@@ -40,7 +42,9 @@ from invokeai.app.services.session_queue.session_queue_common import Batch, Batc
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.graph import Graph
+from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.app.services.users.users_common import UserUpdateRequest
+from invokeai.app.services.video_files.video_files_disk import DiskVideoFileStorage
 from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
 from invokeai.backend.model_manager.taxonomy import ModelType
@@ -1360,6 +1364,184 @@ def test_gallery_changes_are_announced_to_those_who_could_see_the_boards(
     assert _announced(services) == [([public_id], True, set())]
 
 
+def _deletions(services: Any) -> list[tuple[list[str], bool, list[str], list[str], bool]]:
+    """Each gallery change since the last call: boards, whether deleted, deleted images and videos, sent to everyone."""
+    events = [event for event in services.events.events if isinstance(event, GalleryChangedEvent)]
+    services.events.events.clear()
+    return [(e.board_ids, e.board_deleted, e.deleted_image_names, e.deleted_video_names, e._everyone) for e in events]
+
+
+def test_deletions_name_the_deleted_media_to_its_own_boards_audience(
+    monkeypatch: pytest.MonkeyPatch,
+    services: Any,
+    mock_invoker: Invoker,
+    disk_images: DiskImageFileStorage,
+    tmp_path: Path,
+    user1: TokenData,
+) -> None:
+    services.board_images = BoardImagesService()
+    services.board_images.start(mock_invoker)
+    services.videos = VideoService()
+    services.videos.start(mock_invoker)
+    services.video_files = DiskVideoFileStorage(tmp_path / "videos")
+    services.video_files.start(mock_invoker)
+    private, public, gone = (tools.create_board(user1, name)["board_id"] for name in ("Private", "Public", "Gone"))
+    tools.update_board(user1, public, general_access=GeneralAccess.Viewer)
+    placed = {"a.png": private, "b.png": public, "c.png": gone, "d.png": gone, "e.png": gone, "f.png": gone}
+    for name, board_id in placed.items():
+        disk_images.save(Image.new("RGB", (4, 4)), name)
+        _save_image(services, name, user1.user_id)
+        services.board_image_records.add_image_to_board(board_id, name)
+    for name, board_id in (("a.mp4", private), ("c.mp4", gone)):
+        _save_video(services, name, user1.user_id)
+        services.board_video_records.add_video_to_board(board_id, name)
+    _deletions(services)
+
+    tools.delete_media(user1, ["a.png", "b.png", "missing.png"], ["a.mp4"])
+    assert _deletions(services) == [
+        ([private], False, ["a.png"], [], False),
+        ([public], False, ["b.png"], [], True),
+        ([private], False, [], ["a.mp4"], False),
+    ]
+
+    # A board larger than one event's worth of names arrives in several.
+    monkeypatch.setattr(gallery_events, "MAX_DELETED_NAMES_PER_EVENT", 3)
+    tools.delete_board(user1, gone, delete_media=True)
+    first, second, unboarded = _deletions(services)
+    assert first[:2] == second[:2] == ([gone], True)
+    assert (len(first[2]), len(second[2])) == (3, 1)
+    assert sorted(first[2] + second[2]) == ["c.png", "d.png", "e.png", "f.png"]
+    assert (first[3], second[3]) == (["c.mp4"], [])
+    assert unboarded == (["none"], False, [], [], False)
+
+    # Its media kept, a deleted board names none of it.
+    kept = tools.create_board(user1, "Kept")["board_id"]
+    _deletions(services)
+    tools.delete_board(user1, kept)
+    assert _deletions(services) == [([kept], True, [], [], False), (["none"], False, [], [], False)]
+
+
+def test_an_admins_deletion_reaches_each_owner_and_only_as_it_was_seen_before(
+    services: Any,
+    mock_invoker: Invoker,
+    disk_images: DiskImageFileStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    user1: TokenData,
+    user2: TokenData,
+) -> None:
+    services.board_images = BoardImagesService()
+    services.board_images.start(mock_invoker)
+    services.videos = VideoService()
+    services.videos.start(mock_invoker)
+    services.video_files = DiskVideoFileStorage(tmp_path / "videos")
+    services.video_files.start(mock_invoker)
+    admin = TokenData(user_id="the-admin", email="the-admin@test.com", is_admin=True)
+    # user2's items stayed on user1's boards when user2 lost access to them.
+    lost, gone = (tools.create_board(user1, name)["board_id"] for name in ("Lost", "Gone"))
+    placed = {"u1.png": (user1, None), "u2.png": (user2, None), "l1.png": (user1, lost), "l2.png": (user2, lost)}
+    for name, (owner, board_id) in {**placed, "g2.png": (user2, gone)}.items():
+        disk_images.save(Image.new("RGB", (4, 4)), name)
+        _save_image(services, name, owner.user_id)
+        if board_id is not None:
+            services.board_image_records.add_image_to_board(board_id, name)
+    _save_video(services, "u2.mp4", user2.user_id)
+    services.events.events.clear()
+
+    def routed() -> list[tuple[list[str], list[str], list[str], bool, tuple[str, ...]]]:
+        events = [event for event in services.events.events if isinstance(event, GalleryChangedEvent)]
+        services.events.events.clear()
+        return [
+            (e.board_ids, e.deleted_image_names, e.deleted_video_names, e._everyone, e._audience_user_ids)
+            for e in events
+        ]
+
+    # The board opens to everyone while its media is being deleted: they never could see it, and are not told of it.
+    delete_many = services.images.delete_many
+
+    def opened_meanwhile(names: list[str]) -> Any:
+        outcome = delete_many(names)
+        tools.update_board(user1, lost, general_access=GeneralAccess.Viewer)
+        services.events.events.clear()
+        return outcome
+
+    monkeypatch.setattr(services.images, "delete_many", opened_meanwhile)
+    tools.delete_media(admin, list(placed), ["u2.mp4"])
+    assert routed() == [
+        (["none"], ["u1.png", "u2.png"], [], False, ()),
+        (["none"], ["u1.png"], [], False, (user1.user_id,)),
+        (["none"], ["u2.png"], [], False, (user2.user_id,)),
+        ([lost], ["l1.png", "l2.png"], [], False, (user1.user_id,)),
+        ([lost], ["l2.png"], [], False, (user2.user_id,)),
+        (["none"], [], ["u2.mp4"], False, ()),
+        (["none"], [], ["u2.mp4"], False, (user2.user_id,)),
+    ]
+
+    monkeypatch.setattr(services.images, "delete_many", delete_many)
+    # An item whose board cannot be read is deleted unnamed, and costs no other item its name.
+    for name in ("v1.png", "v2.png"):
+        disk_images.save(Image.new("RGB", (4, 4)), name)
+        _save_image(services, name, user2.user_id)
+    services.events.events.clear()
+    board_of = services.board_image_records.get_board_for_image
+    unread = ["v1.png"]
+
+    def board_of_or_locked(name: str) -> Any:
+        if name in unread:
+            unread.remove(name)
+            raise RuntimeError("database is locked")
+        return board_of(name)
+
+    monkeypatch.setattr(services.board_image_records, "get_board_for_image", board_of_or_locked)
+    tools.delete_media(admin, ["v1.png", "v2.png"], [])
+    assert not any(services.image_records.exists(name) for name in ("v1.png", "v2.png"))
+    assert routed() == [
+        (["none"], ["v2.png"], [], False, ()),
+        (["none"], ["v2.png"], [], False, (user2.user_id,)),
+    ]
+
+    tools.delete_board(admin, gone, delete_media=True)
+    assert routed() == [
+        ([gone], ["g2.png"], [], False, (user1.user_id,)),
+        ([gone], ["g2.png"], [], False, (user2.user_id,)),
+        (["none"], [], [], False, ()),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_single_and_uncategorized_deletions_name_the_media(
+    kind: str,
+    services: Any,
+    mock_invoker: Invoker,
+    disk_images: DiskImageFileStorage,
+    tmp_path: Path,
+    user1: TokenData,
+) -> None:
+    services.board_images = BoardImagesService()
+    services.board_images.start(mock_invoker)
+    services.videos = VideoService()
+    services.videos.start(mock_invoker)
+    services.video_files = DiskVideoFileStorage(tmp_path / "videos")
+    services.video_files.start(mock_invoker)
+    services.urls = LocalUrlService()
+    for name in ("one", "two"):
+        if kind == "image":
+            disk_images.save(Image.new("RGB", (4, 4)), name)
+            _save_image(services, name, user1.user_id)
+        else:
+            _save_video(services, name, user1.user_id)
+    services.events.events.clear()
+
+    if kind == "image":
+        images_router.delete_image(current_user=user1, image_name="one")
+        images_router.delete_uncategorized_images(current_user=user1)
+        assert _deletions(services) == [(["none"], False, [name], [], False) for name in ("one", "two")]
+    else:
+        videos_router.delete_video(current_user=user1, video_name="one")
+        videos_router.delete_uncategorized_videos(current_user=user1)
+        assert _deletions(services) == [(["none"], False, [], [name], False) for name in ("one", "two")]
+
+
 @pytest.mark.anyio
 async def test_a_gallery_change_reaches_only_those_who_can_see_it(monkeypatch: pytest.MonkeyPatch) -> None:
     socketio = _tabs()
@@ -1370,7 +1552,14 @@ async def test_a_gallery_change_reaches_only_those_who_can_see_it(monkeypatch: p
         event = GalleryChangedEvent.build("alice", ["b1"], everyone, audience)
         await socketio._handle_gallery_changed(("gallery_changed", event))
         [call] = socketio._sio.emit.call_args_list
-        assert call.kwargs["data"] == {"board_ids": ["b1"], "user_id": "alice", "timestamp": event.timestamp}
+        assert call.kwargs["data"] == {
+            "board_ids": ["b1"],
+            "board_deleted": False,
+            "deleted_image_names": [],
+            "deleted_video_names": [],
+            "user_id": "alice",
+            "timestamp": event.timestamp,
+        }
         return call.kwargs
 
     assert "room" not in await routed(True, ())

@@ -140,6 +140,9 @@ export type SaveDraftAsNew = (input: SaveDraftAsNewInput) => Promise<ProjectWith
 /** How many unacknowledged bodies of each half a page remembers sending: a few retries' worth, each up to 32 MiB. */
 const SENT_HALVES_KEPT = 4;
 
+/** How many documents `applyWithoutSaving` left a queued save may still hold, each up to 32 MiB. */
+const UNSAVED_CHANGES_KEPT = 4;
+
 const PROJECT_ENSURE_FAILURE_REUSE_MS = 5_000;
 
 /** One create for content and workspace, so the copy never exists without the workspace. */
@@ -490,6 +493,12 @@ export interface DurableSyncedWorkbenchPersistence {
   acknowledgeProjectResolution(projectId: string): void;
   abortProjectResolution(projectId: string): void;
   adoptProjectRecord(record: ProjectWithWorkspaceDTO): ProjectLoadResult;
+  /**
+   * Runs a change that is not the user's edit (media deleted elsewhere, a refreshed count). A project that had nothing
+   * to save still has nothing to save after it, so an idle tab never writes over, or conflicts with, the tab in use.
+   * The change is saved with the project's next edit; a reload before that starts from the saved project again.
+   */
+  applyWithoutSaving(getProjects: () => Project[], change: () => void): void;
   clearWorkbench(): Promise<void>;
   close(): void;
   deleteRecoverableDraft(
@@ -628,6 +637,11 @@ export const createDurableSyncedWorkbenchPersistence = (
   const projectsRequiringDocumentUpgrade = new Set<string>();
   /** Bodies sent per half since both were last acknowledged; any of them on the server is our own lost answer. */
   const sentHalves = new Map<string, { content: string[]; workspace: string[] }>();
+  /**
+   * What `applyWithoutSaving` left of a saved project, standing for that saved document until something is staged. The
+   * latest few: a save waiting in the queue still holds an earlier one.
+   */
+  const unsavedChanges = new Map<string, { documents: string[]; pushedDoc: string }>();
   const pendingBoardAssignments = new Map<string, ProjectBoardAssignment>();
   const retargetedProjects = new Map<
     string,
@@ -1049,6 +1063,16 @@ export const createDurableSyncedWorkbenchPersistence = (
     );
   };
 
+  /** The server holds the document, apart from what `applyWithoutSaving` changed. */
+  const isSaved = (projectId: string, documentJson: string): boolean => {
+    const pushedDoc = syncEntries.get(projectId)?.pushedDoc;
+    const unsaved = unsavedChanges.get(projectId);
+    return (
+      pushedDoc !== undefined &&
+      (pushedDoc === documentJson || (unsaved?.pushedDoc === pushedDoc && unsaved.documents.includes(documentJson)))
+    );
+  };
+
   const createProjectSavePlan = (inputProject: Project, journalAtRequest: JournalIdentity | undefined) => {
     const project = resolveInputProject(inputProject);
     const serialized = serializeProjectDocumentV3Json(project);
@@ -1062,7 +1086,7 @@ export const createDurableSyncedWorkbenchPersistence = (
       (sentHalves.has(project.id) && existingDraft?.documentJson !== serialized.documentJson) ||
       (!entry && existingDraft?.documentJson !== serialized.documentJson) ||
       (entry !== undefined &&
-        entry.pushedDoc !== serialized.documentJson &&
+        !isSaved(project.id, serialized.documentJson) &&
         existingDraft?.documentJson !== serialized.documentJson);
     const needsPush =
       needsStage ||
@@ -1092,6 +1116,7 @@ export const createDurableSyncedWorkbenchPersistence = (
       hasPending = true;
       throw new ProjectDocumentTooLargeError(serialized.byteSize);
     }
+    unsavedChanges.delete(project.id);
     const generation = nextGeneration(project.id);
     noteGeneration(project.id, generation);
     const entry = syncEntries.get(project.id);
@@ -1856,7 +1881,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         : { documentJson: plan.serialized.documentJson, kind: 'unsynced' };
     }
     if (!plan.existingDraft) {
-      if (syncEntries.get(plan.project.id)?.pushedDoc === plan.serialized.documentJson) {
+      if (isSaved(plan.project.id, plan.serialized.documentJson)) {
         pendingProjectIds.delete(plan.project.id);
         recomputeHasPending();
         return { documentJson: plan.serialized.documentJson, kind: 'acknowledged' };
@@ -2047,7 +2072,7 @@ export const createDurableSyncedWorkbenchPersistence = (
     const volatile = volatileDrafts.get(projectId);
     return volatile
       ? volatile.documentJson === documentJson && !localDraftFailures.has(projectDraftFailureKey(projectId))
-      : syncEntries.get(projectId)?.pushedDoc === documentJson;
+      : isSaved(projectId, documentJson);
   };
 
   /** Marks this writer's journal settled, then deletes it; false while the targeted journal could still come back. */
@@ -2665,6 +2690,33 @@ export const createDurableSyncedWorkbenchPersistence = (
         projectEnsures.set(project.id, ensure);
       }
       return ensure.then(assertProjectIdentityCurrent);
+    },
+    applyWithoutSaving: (getProjects, change) => {
+      const before = new Map(getProjects().map((project) => [project.id, project]));
+      change();
+      for (const project of getProjects()) {
+        const previous = before.get(project.id);
+        if (!previous || previous === project) {
+          continue;
+        }
+        const id = resolveProjectId(project.id);
+        const entry = syncEntries.get(id);
+        const hasUnsavedWork = pendingProjectIds.has(id) || sentHalves.has(id) || volatileDrafts.has(id);
+        if (
+          entry &&
+          !hasUnsavedWork &&
+          isSaved(id, serializeProjectDocumentV3Json(resolveInputProject(previous)).documentJson)
+        ) {
+          const unsaved = unsavedChanges.get(id);
+          const earlier = unsaved?.pushedDoc === entry.pushedDoc ? unsaved.documents : [];
+          unsavedChanges.set(id, {
+            documents: [...earlier, serializeProjectDocumentV3Json(resolveInputProject(project)).documentJson].slice(
+              -UNSAVED_CHANGES_KEPT
+            ),
+            pushedDoc: entry.pushedDoc,
+          });
+        }
+      }
     },
     flushProjectToServer: (project) => {
       if (isTerminallyCleared) {
@@ -3789,6 +3841,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         return;
       }
       syncEntries.delete(projectId);
+      unsavedChanges.delete(projectId);
       sentHalves.delete(projectId);
       conflicts.delete(projectId);
       schemaRefusals.delete(projectId);

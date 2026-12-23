@@ -37,7 +37,11 @@ from invokeai.app.api.routers._limits import (
     MAX_IMAGE_BATCH_SIZE,
     MAX_SEARCH_TEXT_LENGTH,
 )
-from invokeai.app.api.routers.gallery_events import announces_gallery_change
+from invokeai.app.api.routers.gallery_events import (
+    announce_gallery_change,
+    announces_gallery_change,
+    image_viewers,
+)
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -258,7 +262,6 @@ def create_image_upload_entry(
 
 
 @images_router.delete("/i/{image_name}", operation_id="delete_image", response_model=DeleteImagesResult)
-@announces_gallery_change
 def delete_image(
     current_user: CurrentUserOrDefault,
     image_name: str = Path(description="The name of the image to delete"),
@@ -281,6 +284,7 @@ def delete_image(
         raise HTTPException(status_code=500, detail="Failed to delete image")
 
     board_id = image_dto.board_id or "none"
+    viewers = image_viewers([image_name])
     try:
         ApiDependencies.invoker.services.images.delete(image_name)
     except ImageRecordNotFoundException:
@@ -290,6 +294,7 @@ def delete_image(
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete image")
 
+    announce_gallery_change(current_user, [board_id], deleted_images=viewers)
     return DeleteImagesResult(
         deleted_images=[image_name],
         # Every failure path above raises, so a returned result always describes a completed
@@ -628,7 +633,6 @@ def list_image_dtos(
 
 
 @images_router.post("/delete", operation_id="delete_images_from_list", response_model=DeleteImagesResult)
-@announces_gallery_change
 def delete_images_from_list(
     current_user: CurrentUserOrDefault,
     image_names: list[ImageName] = Body(
@@ -643,10 +647,16 @@ def delete_images_from_list(
         raise
 
     names = partition_image_action(image_names, current_user, ItemAction.Delete)
+    viewers = image_viewers(names.allowed)
     try:
         outcome = ApiDependencies.invoker.services.images.delete_many(names.allowed)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete images")
+    announce_gallery_change(
+        current_user,
+        outcome.affected_boards,
+        deleted_images={name: viewers[name] for name in outcome.done if name in viewers},
+    )
     return DeleteImagesResult(
         deleted_images=outcome.done,
         failed_images=outcome.failed + names.undecided,
@@ -680,7 +690,6 @@ def get_gone_images(
 
 
 @images_router.delete("/uncategorized", operation_id="delete_uncategorized_images", response_model=DeleteImagesResult)
-@announces_gallery_change
 def delete_uncategorized_images(
     current_user: CurrentUserOrDefault,
 ) -> DeleteImagesResult:
@@ -697,10 +706,16 @@ def delete_uncategorized_images(
     )
 
     names = partition_image_action(image_names, current_user, ItemAction.Delete)
+    viewers = image_viewers(names.allowed)
     try:
         outcome = ApiDependencies.invoker.services.images.delete_many(names.allowed)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete images")
+    announce_gallery_change(
+        current_user,
+        outcome.affected_boards,
+        deleted_images={name: viewers[name] for name in outcome.done if name in viewers},
+    )
     return DeleteImagesResult(
         deleted_images=outcome.done,
         failed_images=outcome.failed + names.undecided,

@@ -1,5 +1,8 @@
 import type { BackendConnectionStatus } from '@platform/transport/types';
 
+import { toGalleryItemKey } from '@features/gallery/core/items';
+import { pruneImageClusterMembers } from '@features/gallery/core/semanticImageQuery';
+import { isDeletingGalleryBoard } from '@features/gallery/data/backend';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 
 export interface GalleryRealtimeBackend {
@@ -14,6 +17,23 @@ interface QueueItemStatusChangedPayload {
   origin: string | null;
   status: string;
   user_id: string;
+}
+
+/** The backend's `gallery_changed` payload; a server older than this client sends only `board_ids`. */
+interface GalleryChangedPayload {
+  board_deleted?: boolean;
+  board_ids: string[];
+  deleted_image_names?: string[];
+  deleted_video_names?: string[];
+}
+
+/** Media, and for a board deletion its board, that some client deleted: possibly this one. */
+export interface GalleryDeletion {
+  deletedBoardId: string | null;
+  imageNames: string[];
+  /** This tab is deleting the board: its user's edit, so it is saved. */
+  isOwn: boolean;
+  videoNames: string[];
 }
 
 /**
@@ -44,6 +64,7 @@ export const createGalleryRealtimeRuntime = ({
   isClientQueueItemOrigin,
   isVisible = () => true,
   minIntervalMs = 1000,
+  onDeletion,
   onRevealRequest,
   onVisibilityChange,
 }: {
@@ -56,6 +77,8 @@ export const createGalleryRealtimeRuntime = ({
   isClientQueueItemOrigin: (origin: string | null) => boolean;
   isVisible?: () => boolean;
   minIntervalMs?: number;
+  /** Drops what the workbench still holds of deleted media; runs in hidden tabs too, and for this tab's own deletions. */
+  onDeletion?: (deletion: GalleryDeletion) => void;
   onVisibilityChange?: (listener: () => void) => () => void;
   /** Receives the backend item id of each of those completions whose batch asked to be revealed. */
   onRevealRequest?: (queueItemId: number) => void;
@@ -117,6 +140,33 @@ export const createGalleryRealtimeRuntime = ({
     }
   };
 
+  const handleGalleryChanged = (event: GalleryChangedPayload): void => {
+    if (!isActive()) {
+      return;
+    }
+
+    requestInvalidation();
+
+    const imageNames = event.deleted_image_names ?? [];
+    const videoNames = event.deleted_video_names ?? [];
+    const deletedBoardId = event.board_deleted ? (event.board_ids[0] ?? null) : null;
+
+    if (deletedBoardId === null && imageNames.length === 0 && videoNames.length === 0) {
+      return;
+    }
+
+    pruneImageClusterMembers([
+      ...imageNames.map((name) => toGalleryItemKey({ kind: 'image', name })),
+      ...videoNames.map((name) => toGalleryItemKey({ kind: 'video', name })),
+    ]);
+    onDeletion?.({
+      deletedBoardId,
+      imageNames,
+      isOwn: deletedBoardId !== null && isDeletingGalleryBoard(deletedBoardId),
+      videoNames,
+    });
+  };
+
   const start = (): void => {
     if (isStarted || !isAccountScopeCurrent(owner)) {
       return;
@@ -131,7 +181,7 @@ export const createGalleryRealtimeRuntime = ({
     detachers.push(
       backend.on('image_uploaded', requestInvalidation),
       backend.on('video_uploaded', requestInvalidation),
-      backend.on('gallery_changed', requestInvalidation),
+      backend.on('gallery_changed', handleGalleryChanged),
       backend.on('queue_item_status_changed', handleQueueItemStatusChanged),
       backend.onConnectionChange((status) => {
         const isReconnect = previousStatus === 'disconnected' && status === 'connected';

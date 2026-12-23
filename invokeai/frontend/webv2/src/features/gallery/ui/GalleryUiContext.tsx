@@ -97,7 +97,8 @@ export interface GalleryCommandsPort {
   setCompareItem(image: GalleryImageItem | null): void;
   setCompareImage(image: GalleryImage | null): void;
   setItemMultiSelection(itemKeys: GalleryItemKey[], primaryItem: GalleryItem, selectionPage?: number): void;
-  setPage(page: number): void;
+  /** `isClamp`: the listing shrank and took the page away, which is not the user's edit to save. */
+  setPage(page: number, options?: { isClamp: boolean }): void;
   setPageInfo(totalImages: number): void;
   setSearchTerm(searchTerm: string): void;
   setStarredOnly(starredOnly: boolean): void;

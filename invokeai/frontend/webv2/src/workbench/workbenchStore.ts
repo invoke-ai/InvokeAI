@@ -159,7 +159,7 @@ const createCommands = (
         'removeGalleryItems',
         (
           itemKeys: ActionPayload<'removeGalleryItems'>['itemKeys'],
-          options?: Pick<ActionPayload<'removeGalleryItems'>, 'keepComparisonForSuccessor' | 'projectId'>
+          options?: Omit<ActionPayload<'removeGalleryItems'>, 'itemKeys'>
         ) => ({ itemKeys, ...options })
       ),
       reconcileDeletedBoardOutcome: command(

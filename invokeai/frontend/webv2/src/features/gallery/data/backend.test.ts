@@ -22,6 +22,7 @@ import {
   galleryBoardExists,
   deleteGalleryBoard,
   deleteGalleryImages,
+  isDeletingGalleryBoard,
   getGalleryImageByName,
   getGalleryImagesByNames,
   getGalleryItemLocation,
@@ -63,6 +64,24 @@ describe('deleteGalleryBoard outcomes', () => {
       failedImageNames: ['locked.png'],
       failedVideoNames: ['locked.mp4'],
     });
+  });
+
+  it('knows which boards this tab is deleting until each is answered', async () => {
+    let fail!: (error: Error) => void;
+    mocks.apiFetchJson.mockRejectedValueOnce(new Error('already gone'));
+    mocks.apiFetchJson.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      })
+    );
+
+    const again = deleteGalleryBoard('board-1', true);
+    const deleting = deleteGalleryBoard('board-1', true);
+    await expect(again).rejects.toThrow('already gone');
+    expect([isDeletingGalleryBoard('board-1'), isDeletingGalleryBoard('board-2')]).toEqual([true, false]);
+    fail(new Error('offline'));
+    await expect(deleting).rejects.toThrow('offline');
+    expect(isDeletingGalleryBoard('board-1')).toBe(false);
   });
 
   it('maps removed board relationships when retaining the board contents', async () => {

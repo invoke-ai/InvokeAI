@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Coroutine, Generic, Literal, Optional, Protocol, TypeAlias, TypeVar
 
 from fastapi_events.handlers.local import local_handler
@@ -1164,13 +1165,17 @@ class GalleryChangedEvent(EventBase):
 
     Tells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,
     edited or deleted, so open galleries refresh. Sent to those who can see an affected board (see
-    `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see.
+    `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see. A large
+    deletion is sent as several events.
     """
 
     __event_name__ = "gallery_changed"
 
     user_id: str = Field(description="The user who made the change")
     board_ids: list[str] = Field(description="The boards whose contents or settings changed; 'none' for no board")
+    board_deleted: bool = Field(default=False, description="Whether the boards themselves were deleted")
+    deleted_image_names: list[str] = Field(default=[], description="Images on the boards that were deleted for good")
+    deleted_video_names: list[str] = Field(default=[], description="Videos on the boards that were deleted for good")
 
     # Server-side routing only, never sent: who may see the boards, as decided when the change was made. A board that
     # was deleted or made private can no longer say who saw it before.
@@ -1179,9 +1184,22 @@ class GalleryChangedEvent(EventBase):
 
     @classmethod
     def build(
-        cls, user_id: str, board_ids: list[str], everyone: bool, audience_user_ids: tuple[str, ...]
+        cls,
+        user_id: str,
+        board_ids: list[str],
+        everyone: bool,
+        audience_user_ids: tuple[str, ...],
+        board_deleted: bool = False,
+        deleted_image_names: Sequence[str] = (),
+        deleted_video_names: Sequence[str] = (),
     ) -> "GalleryChangedEvent":
-        event = cls(user_id=user_id, board_ids=board_ids)
+        event = cls(
+            user_id=user_id,
+            board_ids=board_ids,
+            board_deleted=board_deleted,
+            deleted_image_names=list(deleted_image_names),
+            deleted_video_names=list(deleted_video_names),
+        )
         event._everyone = everyone
         event._audience_user_ids = audience_user_ids
         return event

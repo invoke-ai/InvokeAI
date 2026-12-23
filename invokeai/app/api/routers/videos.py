@@ -41,7 +41,11 @@ from invokeai.app.api.routers._access import (
     assert_video_read_access as _assert_video_read_access,
 )
 from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_SEARCH_TEXT_LENGTH, MAX_VIDEO_BATCH_SIZE
-from invokeai.app.api.routers.gallery_events import announces_gallery_change
+from invokeai.app.api.routers.gallery_events import (
+    announce_gallery_change,
+    announces_gallery_change,
+    video_viewers,
+)
 from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -631,7 +635,6 @@ async def upload_video(
 # every other request and socket event — for the duration of the delete. The batch
 # siblings below are sync for the same reason.
 @videos_router.delete("/i/{video_name}", operation_id="delete_video", response_model=DeleteVideosResult)
-@announces_gallery_change
 def delete_video(
     current_user: CurrentUserOrDefault,
     video_name: str = PathParam(description="The name of the video to delete"),
@@ -649,11 +652,13 @@ def delete_video(
         raise HTTPException(status_code=404, detail="Video not found")
 
     board_id = video_dto.board_id or "none"
+    viewers = video_viewers([video_name])
     try:
         ApiDependencies.invoker.services.videos.delete(video_name)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete video")
 
+    announce_gallery_change(current_user, [board_id], deleted_videos=viewers)
     return DeleteVideosResult(
         deleted_videos=[video_name],
         failed_videos=[],
@@ -662,13 +667,18 @@ def delete_video(
 
 
 @videos_router.post("/delete", operation_id="delete_videos_from_list", response_model=DeleteVideosResult)
-@announces_gallery_change
 def delete_videos_from_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
 ) -> DeleteVideosResult:
     names = partition_video_action(batch.video_names, current_user, ItemAction.Delete)
+    viewers = video_viewers(names.allowed)
     outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed)
+    announce_gallery_change(
+        current_user,
+        outcome.affected_boards,
+        deleted_videos={name: viewers[name] for name in outcome.done if name in viewers},
+    )
     return DeleteVideosResult(
         deleted_videos=outcome.done,
         failed_videos=outcome.failed + names.undecided,
@@ -677,7 +687,6 @@ def delete_videos_from_list(
 
 
 @videos_router.delete("/uncategorized", operation_id="delete_uncategorized_videos", response_model=DeleteVideosResult)
-@announces_gallery_change
 def delete_uncategorized_videos(
     current_user: CurrentUserOrDefault,
 ) -> DeleteVideosResult:
@@ -692,7 +701,13 @@ def delete_uncategorized_videos(
         is_admin=current_user.is_admin,
     )
     names = partition_video_action(names_result.video_names, current_user, ItemAction.Delete)
+    viewers = video_viewers(names.allowed)
     outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed)
+    announce_gallery_change(
+        current_user,
+        outcome.affected_boards,
+        deleted_videos={name: viewers[name] for name in outcome.done if name in viewers},
+    )
     return DeleteVideosResult(
         deleted_videos=outcome.done,
         failed_videos=outcome.failed + names.undecided,
