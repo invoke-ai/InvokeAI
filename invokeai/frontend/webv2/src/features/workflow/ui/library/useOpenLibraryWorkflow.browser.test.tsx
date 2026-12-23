@@ -42,7 +42,11 @@ vi.mock('@features/workflow/queries', async () => ({
   touchLibraryWorkflowOpenedAt: () => Promise.resolve(),
 }));
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) => (key === 'widgets.workflow.invalidVisualGroup' ? 'Gruppe übersprungen' : key),
+  }),
+}));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -201,6 +205,18 @@ describe('useOpenLibraryWorkflow replace', () => {
       scope: { projectId: 'project-1', workflowId: 'copy-1' },
     });
     expect(onOpened).toHaveBeenCalledTimes(1);
+  });
+
+  it('fits the retained frame and reports a duplicate in the workflow load notice', async () => {
+    const frame = { id: 'f', label: 'Empty', x: 8000, y: 4000, width: 400, height: 300 };
+    library.getLibraryWorkflowRecordCached.mockResolvedValue({
+      ...RECORD,
+      workflow: { ...RECORD.workflow, nodes: [], form: { ...RECORD.workflow.form, visualGroups: [frame, frame] } },
+    });
+    await runReplace();
+
+    expect(workflowFitViewRequestStore.getSnapshot().request).toMatchObject({ nodes: [], visualGroups: [frame] });
+    expect(notifications.info).toHaveBeenCalledWith('workflowLibrary.loadWarning', 'Gruppe übersprungen');
   });
 
   it('replaces nothing when another project became active while the template loaded', async () => {

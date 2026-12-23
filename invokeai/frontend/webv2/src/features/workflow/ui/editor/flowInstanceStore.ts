@@ -1,4 +1,4 @@
-import type { XYPosition } from '@features/workflow/contracts';
+import type { WorkflowRect, XYPosition } from '@features/workflow/contracts';
 import type { ReactFlowInstance } from '@xyflow/react';
 
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
@@ -78,9 +78,14 @@ export interface WorkflowFitViewScope {
   workflowId: string;
 }
 
+interface WorkflowFitViewTargets {
+  nodes: readonly WorkflowFitViewTarget[];
+  visualGroups?: readonly WorkflowRect[];
+}
+
 export interface WorkflowFitViewRequestSnapshot {
   /** A pending request to fit the graph once exactly these nodes are mounted and measured (e.g. after a load). */
-  request: { nodes: readonly WorkflowFitViewTarget[]; scope: WorkflowFitViewScope; token: number } | null;
+  request: (WorkflowFitViewTargets & { scope: WorkflowFitViewScope; token: number }) | null;
 }
 
 /** Lives here rather than in the selection store so the library load paths stay out of the editor's startup graph. */
@@ -92,12 +97,16 @@ registerAccountOwnedResource({
 });
 
 /** Fits a document whose editor stays mounted across the change; a newly mounted editor fits on its own. */
-export const requestWorkflowFitView = (scope: WorkflowFitViewScope, nodes: readonly WorkflowFitViewTarget[]): void => {
+export const requestWorkflowFitView = (
+  scope: WorkflowFitViewScope,
+  { nodes, visualGroups }: WorkflowFitViewTargets
+): void => {
   const previousToken = workflowFitViewRequestStore.getSnapshot().request?.token ?? 0;
 
   workflowFitViewRequestStore.setSnapshot({
     request: {
       nodes: nodes.map(({ id, position }) => ({ id, position })),
+      visualGroups,
       scope: { projectId: scope.projectId, workflowId: scope.workflowId },
       token: previousToken + 1,
     },

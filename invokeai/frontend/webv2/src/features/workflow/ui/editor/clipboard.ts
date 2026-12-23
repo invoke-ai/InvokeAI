@@ -1,13 +1,10 @@
 import type { ProjectGraphState, WorkflowEdge, WorkflowNode, XYPosition } from '@features/workflow/contracts';
 
-import { isConnectorNode } from '@features/workflow/contracts';
 import {
   createWorkflowGraphIndex,
   createWorkflowId,
-  getConnectorInputEdgeIndexed,
-  getConnectorOutputEdgesIndexed,
+  getBridgingConnectorIds,
   LOOP_LINKAGE_FIELD,
-  type WorkflowGraphIndex,
 } from '@features/workflow/utility';
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
@@ -49,84 +46,6 @@ registerAccountOwnedResource({
   clear: clearWorkflowClipboard,
   name: 'workflow-clipboard',
 });
-
-/**
- * Unselected connectors that carry a copied node's output on to another copied node. Copying them keeps A → C → B
- * intact when only A and B are selected.
- */
-const getBridgingConnectorIds = (
-  nodes: WorkflowNode[],
-  index: WorkflowGraphIndex,
-  copiedIds: ReadonlySet<string>
-): Set<string> => {
-  const upstreamCache = new Map<string, boolean>();
-  const downstreamCache = new Map<string, boolean>();
-
-  const isConnectorId = (id: string): boolean => {
-    const node = index.nodesById.get(id);
-    return node !== undefined && isConnectorNode(node);
-  };
-
-  const startsAtCopiedNode = (connectorId: string, visiting: Set<string>): boolean => {
-    const cached = upstreamCache.get(connectorId);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    const source = getConnectorInputEdgeIndexed(connectorId, index)?.source;
-    let result = false;
-
-    if (source !== undefined && !visiting.has(source)) {
-      visiting.add(source);
-      result = copiedIds.has(source) || (isConnectorId(source) && startsAtCopiedNode(source, visiting));
-    }
-
-    upstreamCache.set(connectorId, result);
-    return result;
-  };
-
-  const reachesCopiedNode = (connectorId: string, visiting: Set<string>): boolean => {
-    const cached = downstreamCache.get(connectorId);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    let result = false;
-
-    for (const edge of getConnectorOutputEdgesIndexed(connectorId, index)) {
-      if (visiting.has(edge.target)) {
-        continue;
-      }
-
-      visiting.add(edge.target);
-
-      if (copiedIds.has(edge.target) || (isConnectorId(edge.target) && reachesCopiedNode(edge.target, visiting))) {
-        result = true;
-        break;
-      }
-    }
-
-    downstreamCache.set(connectorId, result);
-    return result;
-  };
-
-  const bridgingIds = new Set<string>();
-
-  for (const node of nodes) {
-    if (
-      isConnectorNode(node) &&
-      !copiedIds.has(node.id) &&
-      startsAtCopiedNode(node.id, new Set([node.id])) &&
-      reachesCopiedNode(node.id, new Set([node.id]))
-    ) {
-      bridgingIds.add(node.id);
-    }
-  }
-
-  return bridgingIds;
-};
 
 const isLoopLinkageEdge = (edge: WorkflowEdge): boolean =>
   edge.type === 'loop_linkage' || edge.targetHandle === LOOP_LINKAGE_FIELD;

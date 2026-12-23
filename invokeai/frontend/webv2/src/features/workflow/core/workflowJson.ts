@@ -283,7 +283,7 @@ const parseForm = (
   return form;
 };
 
-export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
+export const parseWorkflowJson = (raw: unknown, translate: (key: string) => string = (key) => key): ParsedWorkflow => {
   const parsed = zWorkflowJson.safeParse(raw);
 
   if (!parsed.success) {
@@ -414,7 +414,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
     if (isWorkflowGroupFrame(frame) && !visualGroups.has(frame.id)) {
       visualGroups.set(frame.id, frame);
     } else {
-      warnings.push('Skipped an invalid or duplicate visual group.');
+      warnings.push(translate('widgets.workflow.invalidVisualGroup'));
     }
   }
   const document: ProjectGraphState = {

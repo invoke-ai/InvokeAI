@@ -5176,6 +5176,7 @@
         "outputs": "Outputs",
         "template": "Template"
       },
+      "invalidVisualGroup": "Skipped an invalid or duplicate visual group.",
       "latestOutput": "Latest output",
       "library": "Workflow library",
       "libraryWithEllipsis": "Workflow library…",

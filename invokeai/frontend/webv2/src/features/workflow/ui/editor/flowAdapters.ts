@@ -22,6 +22,7 @@ import {
   CONNECTOR_INPUT_HANDLE,
   CONNECTOR_OUTPUT_HANDLE,
   createWorkflowGraphIndex,
+  getBridgingConnectorIds,
   getFieldTypeColor,
   getFieldTypeLabel,
   getEdgesWithLoopLinkageAliases,
@@ -673,7 +674,8 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
   if (selection.length === 1 && !loops.length && !branches) {
     return null;
   }
-  const { nodesById } = createWorkflowGraphIndex(nodes, edges);
+  const index = createWorkflowGraphIndex(nodes, edges);
+  const { nodesById } = index;
   const ids = new Set(selection);
   const boundaryIds = new Set<string>();
   const bodies = loops.map(({ bodyNodeIds }) => ({ members: bodyNodeIds, outlined: bodyNodeIds }));
@@ -729,6 +731,15 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
 
   if (ids.size < 2) {
     return null;
+  }
+  // Loop outlines track invocations only. The frame also owns the connectors between them.
+  if (boundaryIds.size) {
+    for (const id of getBridgingConnectorIds(nodes, index, boundaryIds)) {
+      if (nodesById.get(id)?.visualGroup) {
+        return null;
+      }
+      ids.add(id);
+    }
   }
   return { nodeIds: [...ids], boundaryIds: [...boundaryIds] };
 };

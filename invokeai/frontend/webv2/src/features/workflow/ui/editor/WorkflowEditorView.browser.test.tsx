@@ -16,7 +16,7 @@ import { commands, userEvent } from 'vitest/browser';
 import '@xyflow/react/dist/style.css';
 
 import { clearWorkflowClipboard, copyNodesToClipboard } from './clipboard';
-import { getWorkflowFlowInstance } from './flowInstanceStore';
+import { getWorkflowFlowInstance, requestWorkflowFitView } from './flowInstanceStore';
 import { CONTENT_VISIBILITY_ZOOM } from './InvocationFlowNode';
 import { WorkflowEditorView } from './WorkflowEditorView';
 import { useWorkflowPngExportState } from './workflowPngExport';
@@ -507,24 +507,48 @@ describe('WorkflowEditorView fit selection', () => {
     expect(positions()).toEqual(nudged);
   });
 
-  it('groups a whole loop from one body node and moves its dashed outline with the named frame', async () => {
+  it('moves the loop and its internal connectors together without moving an outside consumer', async () => {
     const start = addNode('start', 0, 0);
     start.data.type = 'for';
     const end = addNode('end', 760, 0);
     end.data.type = 'for_return';
     const loop: ProjectGraphState = {
       ...createProjectGraph('loop'),
-      nodes: [start, addNode('body', 380, 0), end],
+      nodes: [
+        start,
+        addNode('body', 380, 0),
+        end,
+        { id: 'item', type: 'connector', position: { x: 340, y: -200 }, data: { label: '' } },
+        { id: 'link', type: 'connector', position: { x: 720, y: 420 }, data: { label: '' } },
+        addNode('outside', 1200, 0),
+      ],
       edges: [
-        { id: 'iteration', type: 'default', source: 'start', sourceHandle: 'item', target: 'body', targetHandle: 'a' },
+        { id: 'iteration', type: 'default', source: 'start', sourceHandle: 'item', target: 'item', targetHandle: 'in' },
+        { id: 'input', type: 'default', source: 'item', sourceHandle: 'out', target: 'body', targetHandle: 'a' },
         { id: 'output', type: 'default', source: 'body', sourceHandle: 'value', target: 'end', targetHandle: 'output' },
         {
           id: 'pair',
-          type: 'loop_linkage',
+          type: 'default',
           source: 'start',
           sourceHandle: 'loop_linkage',
+          target: 'link',
+          targetHandle: 'in',
+        },
+        {
+          id: 'return',
+          type: 'default',
+          source: 'link',
+          sourceHandle: 'out',
           target: 'end',
           targetHandle: 'loop_linkage',
+        },
+        {
+          id: 'consumer',
+          type: 'default',
+          source: 'start',
+          sourceHandle: 'collection',
+          target: 'outside',
+          targetHandle: 'a',
         },
       ],
     };
@@ -552,12 +576,15 @@ describe('WorkflowEditorView fit selection', () => {
     expect(outer.top).toBeLessThan(inner.top);
     expect(outer.right).toBeGreaterThan(inner.right);
     expect(outer.bottom).toBeGreaterThan(inner.bottom);
+    expect(outer.top).toBeLessThan(getNode('item').getBoundingClientRect().top);
+    expect(outer.bottom).toBeGreaterThan(getNode('link').getBoundingClientRect().bottom);
     const handle = host.querySelector<HTMLButtonElement>('[aria-label="widgets.workflow.toolbar.moveGroup"]')!;
     handle.focus();
     await userEvent.keyboard('{ArrowRight}');
     await expect
       .poll(() => project.getSnapshot().projectGraph.nodes.map((node) => node.position.x))
-      .toEqual([10, 390, 770]);
+      .toEqual([10, 390, 770, 350, 730, 1200]);
+    await expect.poll(() => frame()!.getBoundingClientRect().left).toBeGreaterThan(outer.left);
   });
 
   it('keeps empty frames visible and changes membership once when a pointer drag ends', async () => {
@@ -579,16 +606,45 @@ describe('WorkflowEditorView fit selection', () => {
     const from = { x: start.x + start.width / 2, y: start.top + 4 };
     const zoom = getWorkflowFlowInstance()!.getZoom();
     const to = { x: from.x + 650 * zoom, y: from.y };
-    const initial = frame('a').style.transform;
+    const initial = frame('a').getBoundingClientRect().toJSON();
     await commands.mouseDragPath([from, { x: from.x + 12, y: from.y }, to], window.innerWidth);
     await expect.poll(() => project.getSnapshot().projectGraph.nodes[0]?.visualGroup?.id).toBe('b');
     expect(project.getSnapshot().projectGraph.visualGroups).toEqual([a, b]);
-    expect(frame('a').style.transform).toBe(initial);
+    expect(frame('a').getBoundingClientRect().toJSON()).toEqual(initial);
     expect(
       vi
         .mocked(adapter.commands.editGraph)
         .mock.calls.filter(([action]) => action.type === 'setNodePositions' && action.fromDrag)
     ).toHaveLength(1);
+  });
+
+  it('fits a distant frame when replacing an ungrouped workflow with a frame-only template', async () => {
+    const project = createProjectStore(graph);
+    await renderEditor(root, project);
+    await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
+
+    const frame = { id: 'f', label: 'Empty', x: 8000, y: 4000, width: 400, height: 300 };
+    const replacement = { ...graph, nodes: [], visualGroups: [frame] };
+    await act(() => {
+      project.setGraph(replacement);
+      requestWorkflowFitView({ projectId: PROJECT_ID, workflowId: graph.id }, replacement);
+    });
+
+    const viewport = host.getBoundingClientRect();
+    await expect
+      .poll(() => {
+        const rect = host.querySelector<HTMLElement>('[data-workflow-visual-group="f"]')?.getBoundingClientRect();
+        return (
+          rect &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.left >= viewport.left &&
+          rect.top >= viewport.top &&
+          rect.right <= viewport.right &&
+          rect.bottom <= viewport.bottom
+        );
+      })
+      .toBe(true);
   });
 
   it('arranges nodes and their membership together, leaving the frame in place', async () => {

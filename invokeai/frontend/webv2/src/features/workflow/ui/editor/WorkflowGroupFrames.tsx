@@ -86,9 +86,12 @@ const Frame = memo(
         borderWidth="2px"
         borderColor="border.emphasized"
         borderRadius="lg"
-        transform={`translate(${frame.x + (preview?.x ?? 0)}px, ${frame.y + (preview?.y ?? 0)}px)`}
-        w={`${frame.width}px`}
-        h={`${frame.height}px`}
+        // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- inline geometry avoids generating a class per drag position
+        style={{
+          height: frame.height,
+          transform: `translate(${frame.x + (preview?.x ?? 0)}px, ${frame.y + (preview?.y ?? 0)}px)`,
+          width: frame.width,
+        }}
       >
         <Flex
           pos="absolute"
