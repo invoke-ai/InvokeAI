@@ -8,6 +8,7 @@ import torch
 from invokeai.backend.quantization.sdnq.utils import (
     SDNQQuantizationType,
     apply_svd_correction,
+    apply_svd_correction_by_block,
     dequantize_asymmetric,
     dequantize_int5_per_group,
     dequantize_symmetric,
@@ -108,6 +109,7 @@ def apply_to_quantized_tensor(func, args, kwargs):
         svd_up=_align(sdnq_tensor._svd_up),
         svd_down=_align(sdnq_tensor._svd_down),
         group_size=sdnq_tensor._group_size,
+        svd_blocks=sdnq_tensor._svd_blocks,
     )
 
 
@@ -204,6 +206,7 @@ class SDNQTensor(torch.Tensor):
         svd_up: Optional[torch.Tensor] = None,
         svd_down: Optional[torch.Tensor] = None,
         group_size: Optional[int] = None,
+        svd_blocks: Optional[tuple[tuple[int, int], ...]] = None,
     ):
         # Use tensor_shape (the dequantized shape) for the wrapper, not data.shape (packed shape)
         # This ensures PyTorch's load_state_dict sees the correct shape for assignment
@@ -236,6 +239,7 @@ class SDNQTensor(torch.Tensor):
         svd_up: Optional[torch.Tensor] = None,
         svd_down: Optional[torch.Tensor] = None,
         group_size: Optional[int] = None,
+        svd_blocks: Optional[tuple[tuple[int, int], ...]] = None,
     ):
         self.quantized_data = data
         self._quantization_type = quantization_type
@@ -246,6 +250,9 @@ class SDNQTensor(torch.Tensor):
         self._svd_up = svd_up
         self._svd_down = svd_down
         self._group_size = group_size
+        # (rows, rank) of each part of a fused weight, in order. `svd_up` then holds one flat run of rows * rank
+        # values per part, and `svd_down` the parts' rows. None: one correction for the whole weight.
+        self._svd_blocks = svd_blocks
 
     def __repr__(self, *, tensor_contents=None):
         return (
@@ -383,7 +390,15 @@ class SDNQTensor(torch.Tensor):
             )
 
         # Apply SVD correction if present
-        if self.has_svd:
+        if self.has_svd and self._svd_blocks is not None:
+            dequantized = apply_svd_correction_by_block(
+                dequantized,
+                self._svd_up,
+                self._svd_down,
+                self._svd_blocks,
+                dtype=self.compute_dtype,
+            )
+        elif self.has_svd:
             dequantized = apply_svd_correction(
                 dequantized,
                 self._svd_up,
