@@ -5,6 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from invokeai.mcp.catalog import describe_workflow, list_shared_workflows
 from invokeai.mcp.gallery import list_boards, search_gallery
 from invokeai.mcp.jobs import get_job_results, get_job_status
+from invokeai.mcp.media import get_media
 from invokeai.mcp.models import list_models
 from invokeai.mcp.submission import acknowledge_submission, submit_workflow
 
@@ -20,4 +21,5 @@ def create_mcp_server() -> MCPServer:
     server.add_tool(get_job_results)
     server.add_tool(list_boards)
     server.add_tool(search_gallery)
+    server.add_tool(get_media)
     return server

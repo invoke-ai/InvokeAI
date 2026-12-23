@@ -35,6 +35,7 @@ from invokeai.app.services.workflow_records.workflow_records_common import Workf
 from invokeai.app.util.misc import SEED_MAX
 from invokeai.mcp.auth import require_mcp_user
 from invokeai.mcp.catalog import (
+    _check_media_inputs,
     _model_inputs,
     _schema_value_matches,
     _workflow_parameters,
@@ -42,6 +43,7 @@ from invokeai.mcp.catalog import (
     get_shared_workflow,
     writable_board,
 )
+from invokeai.mcp.model_inputs import ModelInputs
 
 _ACCEPTED_SEED_MODES = frozenset({"fixed", "random"})
 _RECEIPT_LIMIT_TOOL_ERROR = (
@@ -122,7 +124,9 @@ def _reject_unsupported_nodes(workflow: WorkflowWithoutID) -> None:
             raise ToolError("Batch and generator nodes are not supported by submit_workflow")
 
 
-def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]) -> None:
+def _apply_parameters(
+    workflow: WorkflowWithoutID, parameters: Mapping[str, Any]
+) -> tuple[ModelInputs, list[dict[str, Any]]]:
     models = _model_inputs(workflow)
     described_parameters = _workflow_parameters(workflow, models)
     by_name = {parameter["name"]: parameter for parameter in described_parameters}
@@ -142,7 +146,7 @@ def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]
         and _schema_value_matches(parameter["input_schema"], parameter["input_schema"]["default"], {})
     }
     for parameter in all_parameters.values():
-        if "model_filters" in parameter:
+        if "model_filters" in parameter or "media_kind" in parameter:
             continue
         mode = parameter.get("seed_mode", "fixed")
         if mode not in _ACCEPTED_SEED_MODES:
@@ -186,6 +190,7 @@ def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]
             instance = {}
             inputs[parameter["field_name"]] = instance
         instance["value"] = value
+    return models, described_parameters
 
 
 def _prepare_submission(
@@ -218,7 +223,8 @@ def _prepare_submission(
     try:
         workflow = WorkflowWithoutID.model_validate(record.workflow.model_dump(exclude={"id"}))
         _reject_unsupported_nodes(workflow)
-        _apply_parameters(workflow, parameters)
+        models, exposed = _apply_parameters(workflow, parameters)
+        _check_media_inputs(models, exposed, token, parameters)
         graph = build_graph_from_workflow(workflow.model_dump(mode="python"), workflow_mode="root")
         graph.validate_self()
     except (ValueError, KeyError, TypeError) as error:

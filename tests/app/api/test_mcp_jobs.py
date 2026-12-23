@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import threading
 from contextlib import contextmanager
@@ -11,8 +10,8 @@ import pytest
 from sqlalchemy import insert, select
 
 from invokeai.app.api.dependencies import ApiDependencies
-from invokeai.app.invocations.fields import ImageField
-from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.invocations.fields import ImageField, VideoField
+from invokeai.app.invocations.primitives import ImageOutput, VideoInvocation, VideoOutput
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.session_queue.session_queue_common import DEFAULT_QUEUE_ID, Batch
@@ -23,6 +22,8 @@ from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.graph import Graph
 from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.app.services.users.users_common import SYSTEM_USER_ID, UserCreateRequest, UserUpdateRequest
+from invokeai.app.services.video_files.video_files_disk import DiskVideoFileStorage
+from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.mcp.auth import MCP_USER_SCOPE_KEY
 
 
@@ -87,6 +88,9 @@ def job_env(database: Database, mock_invoker: Any, monkeypatch: pytest.MonkeyPat
         thumbnail_root=tmp_path,
     )
     mock_invoker.services.urls = LocalUrlService()
+    mock_invoker.services.video_files = DiskVideoFileStorage(tmp_path / "videos")
+    mock_invoker.services.videos = VideoService()
+    mock_invoker.services.videos.start(mock_invoker)
     images = mock_invoker.services.images
     images.start(mock_invoker)
     monkeypatch.setattr(ApiDependencies, "invoker", mock_invoker, raising=False)
@@ -130,18 +134,66 @@ def _save_image(
     job_env.image_paths[image_name] = path
 
 
+def _save_video(
+    job_env: SimpleNamespace, name: str, *, user_id: str = "job-owner", is_intermediate: bool = False
+) -> VideoOutput:
+    services = job_env.invoker.services
+    services.video_records.save(
+        video_name=name,
+        video_origin=ResourceOrigin.INTERNAL,
+        video_category=ImageCategory.GENERAL,
+        width=16,
+        height=8,
+        duration=2.5,
+        fps=24,
+        has_workflow=False,
+        is_intermediate=is_intermediate,
+        user_id=user_id,
+    )
+    services.video_files.get_path(name).write_bytes(b"original video")
+    services.video_files.get_path(name, thumbnail=True).write_bytes(b"poster")
+    return VideoOutput.build(services.videos.get_dto(name))
+
+
 def _set_results(job_env: SimpleNamespace, item_id: int, results: dict[str, Any]) -> None:
     item = job_env.queue.get_queue_item(item_id)
     item.session.results = results
     job_env.queue.set_queue_item_session(item_id, item.session)
 
 
-def _assert_result_content(result: Any, image_count: int) -> None:
-    assert [block.type for block in result.content] == ["image"] * image_count + ["text"]
-    assert json.loads(result.content[-1].text) == result.structured_content
+def _track_owner_lookups(job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, kind: str) -> list[str]:
+    records = getattr(job_env.invoker.services, f"{kind}_records")
+    get_owner = records.get_user_id
+    lookups: list[str] = []
+
+    def track(name: str) -> str | None:
+        lookups.append(name)
+        return get_owner(name)
+
+    monkeypatch.setattr(records, "get_user_id", track)
+    return lookups
 
 
-def test_status_and_results_return_queue_state_and_final_image_content(job_env: SimpleNamespace) -> None:
+def _track_media_reads(job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    opened: list[Path] = []
+    original = Path.open
+
+    def track(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if mode.startswith("r") and path.is_relative_to(job_env.tmp_path):
+            opened.append(path)
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track)
+    return opened
+
+
+def _assert_result_content(result: Any) -> None:
+    [block] = result.content
+    assert block.type == "text"
+    assert json.loads(block.text) == result.structured_content
+
+
+def test_status_and_results_return_queue_state_and_final_image_metadata(job_env: SimpleNamespace) -> None:
     image_name = "final-output.png"
     image_bytes = b"final image bytes"
     intermediate_name = "intermediate-output.png"
@@ -221,18 +273,16 @@ def test_status_and_results_return_queue_state_and_final_image_content(job_env: 
         "thumbnail_url": f"/api/v1/images/i/{image_name}/thumbnail",
         "width": 8,
         "height": 8,
-        "embedded": True,
-        "content_block_index": 0,
     }
     assert structured["items"][1]["error_message"] == "Job failed; detailed error omitted."
+    assert structured["items"][1]["videos"] == []
     assert structured["items"][2]["error_message"] == "Job failed; detailed error omitted."
     assert structured["items"][3]["error_message"] == "Job failed; detailed error omitted."
     assert all("error_traceback" not in item for item in structured["items"])
     assert "TRACEBACK_SECRET" not in str(structured)
     assert "/mnt/AI/InvokeAI3/outputs/private.png" not in str(status_result)
     assert "/mnt/AI/InvokeAI3/outputs/private.png" not in str(structured)
-    _assert_result_content(result, image_count=1)
-    assert base64.b64decode(result.content[0].data) == image_bytes
+    _assert_result_content(result)
 
 
 def test_system_job_transfer_preserves_mcp_access_and_scopes_its_receipt(
@@ -270,6 +320,7 @@ def test_system_job_transfer_preserves_mcp_access_and_scopes_its_receipt(
         job_env,
         item_id,
         {
+            "transferred-video": _save_video(job_env, "transferred.mp4", user_id=SYSTEM_USER_ID),
             "transferred-node": ImageOutput(image=ImageField(image_name=image_name), width=8, height=8),
             "foreign-node": ImageOutput(image=ImageField(image_name=foreign_image_name), width=8, height=8),
         },
@@ -292,7 +343,9 @@ def test_system_job_transfer_preserves_mcp_access_and_scopes_its_receipt(
         ("transferred-node", "available"),
         ("foreign-node", "unavailable"),
     ]
-    assert base64.b64decode(source_result.content[0].data) == image_bytes
+    _assert_result_content(source_result)
+    assert source_result.structured_content["items"][0]["images"][0]["image_name"] == image_name
+    assert source_result.structured_content["items"][0]["videos"][0]["video_name"] == "transferred.mp4"
 
     users_service = job_env.invoker.services.users
     first_admin = users_service.create_admin(
@@ -388,7 +441,7 @@ def test_status_and_results_read_queue_items_through_the_api_projection(
     assert status["items"][-1]["status"] == "completed"
     assert result.structured_content["items"][0]["status"] == "completed"
     assert result.structured_content["items"][0]["images"][0]["image_name"] == image_name
-    assert base64.b64decode(result.content[0].data) == image_bytes
+    _assert_result_content(result)
     assert status_calls == [(DEFAULT_QUEUE_ID, requested_ids), (DEFAULT_QUEUE_ID, item_ids)]
     assert projected_calls == item_ids
 
@@ -440,7 +493,7 @@ def test_results_preflight_all_ids_before_loading_any_api_item(
         "batch_id": owned_batch_id,
         "item_ids": requested_ids,
     }
-    _assert_result_content(result, image_count=0)
+    _assert_result_content(result)
 
 
 def test_results_recheck_current_queue_item_owner_after_api_projection(
@@ -462,12 +515,17 @@ def test_results_recheck_current_queue_item_owner_after_api_projection(
         return item.model_copy(update={"user_id": "other-user"}) if item_id == item_ids[1] else item
 
     monkeypatch.setattr(job_env.queue, "get_queue_item_for_api", get_transferred_item)
+    monkeypatch.setattr(
+        job_env.invoker.services.image_records,
+        "get",
+        lambda _name: pytest.fail("image looked up before all owners checked"),
+    )
 
     result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
 
     assert projected_calls == item_ids
     assert result.structured_content == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
-    _assert_result_content(result, image_count=0)
+    _assert_result_content(result)
 
 
 def test_results_hide_item_pruned_after_preflight_before_api_load(
@@ -488,20 +546,22 @@ def test_results_hide_item_pruned_after_preflight_before_api_load(
 
     assert projected_calls == item_ids
     assert result.structured_content == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
-    _assert_result_content(result, image_count=0)
+    _assert_result_content(result)
 
 
-def test_results_skip_image_primitive_pass_through_using_execution_source_mapping(job_env: SimpleNamespace) -> None:
+def test_results_keep_generated_images_and_explicit_returns_but_skip_direct_and_connected_echoes(
+    job_env: SimpleNamespace,
+) -> None:
     from invokeai.app.invocations.external_image_generation import OpenAIImageGenerationInvocation
-    from invokeai.app.invocations.fields import LTX2AudioConditioningField, VideoField
-    from invokeai.app.invocations.image import ImageCropInvocation
+    from invokeai.app.invocations.fields import LTX2AudioConditioningField
+    from invokeai.app.invocations.image import ImageCropInvocation, ShowImageInvocation
+    from invokeai.app.invocations.infill import InfillColorInvocation
     from invokeai.app.invocations.ltx2.ltx2_audio_conditioning import LTX2AudioConditioningOutput
     from invokeai.app.invocations.model import ModelIdentifierField
     from invokeai.app.invocations.primitives import (
         ImageCollectionInvocation,
         ImageCollectionOutput,
         ImageInvocation,
-        VideoOutput,
     )
     from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
     from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
@@ -513,13 +573,15 @@ def test_results_skip_image_primitive_pass_through_using_execution_source_mappin
     batch_id, item_ids = _enqueue(job_env)
     item_id = item_ids[0]
     item = job_env.queue.get_queue_item(item_id)
-    item.session.graph.add_node(
-        ImageInvocation(id="gallery-input-node", image=ImageField(image_name="gallery-input.png"))
-    )
-    item.session.graph.add_node(
-        ImageCollectionInvocation(id="gallery-collection-node", images=[ImageField(image_name="gallery-input.png")])
-    )
-    item.session.graph.add_node(ImageCropInvocation(id="crop-node", image=ImageField(image_name="gallery-input.png")))
+    source = ImageField(image_name="gallery-input.png")
+    item.session.graph.add_node(ImageInvocation(id="gallery-input-node", image=source))
+    item.session.graph.add_node(ImageCollectionInvocation(id="gallery-collection-node", images=[source]))
+    item.session.graph.add_node(ShowImageInvocation(id="show", image=source))
+    item.session.graph.add_node(InfillColorInvocation(id="infill"))
+    item.session.execution_graph.add_node(InfillColorInvocation(id="prepared-infill", image=source))
+    item.session.prepared_source_mapping["prepared-infill"] = "infill"
+    item.session.graph.add_node(InfillColorInvocation(id="converted", image=source))
+    item.session.graph.add_node(ImageCropInvocation(id="crop-node", image=source))
     item.session.graph.add_node(
         OpenAIImageGenerationInvocation(
             id="collection-producer-node",
@@ -539,8 +601,11 @@ def test_results_skip_image_primitive_pass_through_using_execution_source_mappin
     item.session.prepared_iteration_paths["execution-crop-iteration"] = (0,)
     item.session.prepared_source_mapping["execution-produced-collection"] = "collection-producer-node"
     item.session.results = {
-        "execution-gallery-input": ImageOutput(image=ImageField(image_name="gallery-input.png"), width=8, height=8),
-        "execution-gallery-collection": ImageCollectionOutput(collection=[ImageField(image_name="gallery-input.png")]),
+        "show": ImageOutput(image=source, width=8, height=8),
+        # Infill returns the source unchanged when the input has no alpha channel.
+        "prepared-infill": ImageOutput(image=source, width=8, height=8),
+        "execution-gallery-input": ImageOutput(image=source, width=8, height=8),
+        "execution-gallery-collection": ImageCollectionOutput(collection=[source]),
         "execution-crop-iteration": ImageOutput(image=ImageField(image_name="iteration-output.png"), width=8, height=8),
         "execution-produced-collection": ImageCollectionOutput(
             collection=[ImageField(image_name="generated-collection-output.png")]
@@ -564,8 +629,8 @@ def test_results_skip_image_primitive_pass_through_using_execution_source_mappin
             num_frames=1,
             fps=1,
         ),
-        "final-node": ImageOutput(image=ImageField(image_name="final-output.png"), width=8, height=8),
-        "return-node": WorkflowReturnOutput(values={"image": ImageField(image_name="gallery-input.png")}),
+        "converted": ImageOutput(image=ImageField(image_name="final-output.png"), width=8, height=8),
+        "return-node": WorkflowReturnOutput(values={"image": source}),
     }
     job_env.queue.set_queue_item_session(item_id, item.session)
     job_env.queue.complete_queue_item(item_id)
@@ -576,9 +641,151 @@ def test_results_skip_image_primitive_pass_through_using_execution_source_mappin
     assert [(image["node_id"], image["image_name"]) for image in images] == [
         ("execution-crop-iteration", "iteration-output.png"),
         ("execution-produced-collection", "generated-collection-output.png"),
-        ("final-node", "final-output.png"),
+        ("converted", "final-output.png"),
         ("return-node", "gallery-input.png"),
     ]
+
+
+def test_results_include_only_metadata_for_mixed_outputs_and_exclude_inputs(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.app.invocations.video_frame_extract_range import ExtractVideoRangeOutput
+    from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
+
+    source = _save_video(job_env, "input.mp4")
+    output = _save_video(job_env, "trimmed.mp4")
+    _save_image(job_env, "final.png", b"final image")
+    batch_id, item_ids = _enqueue(job_env, runs=2)
+    item = job_env.queue.get_queue_item(item_ids[0])
+    item.session.graph.add_node(VideoInvocation(id="input", video=source.video))
+    item.session.prepared_source_mapping["exec-input"] = "input"
+    item.session.results = {
+        "exec-input": source,
+        "exec-trim": ExtractVideoRangeOutput(
+            video=output.video,
+            source_video=source.video,
+            width=16,
+            height=8,
+            num_frames=60,
+            fps=24,
+            duration=2.5,
+            start_frame=0,
+            end_frame=59,
+        ),
+        "temp": _save_video(job_env, "temp.mp4", is_intermediate=True),
+        "return": WorkflowReturnOutput(
+            values={
+                "videos": [VideoField(video_name="trimmed.mp4")] * 4,
+                "metadata": {"video_name": "input.mp4", "other": "metadata"},
+            }
+        ),
+    }
+    job_env.queue.set_queue_item_session(item_ids[0], item.session)
+    _set_results(
+        job_env, item_ids[1], {"final": ImageOutput(image=ImageField(image_name="final.png"), width=8, height=8)}
+    )
+    for item_id in item_ids:
+        job_env.queue.complete_queue_item(item_id)
+
+    reads = _track_media_reads(job_env, monkeypatch)
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids}, root_path="/invoke")
+    assert reads == []
+    _assert_result_content(result)
+    first, second = result.structured_content["items"]
+    assert second["images"][0]["image_name"] == "final.png"
+    assert second["videos"] == []
+    assert [(video["node_id"], video["video_name"]) for video in first["videos"]] == [
+        ("exec-trim", "trimmed.mp4"),
+        *[("return", "trimmed.mp4")] * 4,
+    ]
+    assert [video["video_index"] for video in first["videos"]] == [0, 0, 1, 2, 3]
+    assert first["videos"][0] == {
+        "node_id": "exec-trim",
+        "video_index": 0,
+        "video_name": "trimmed.mp4",
+        "status": "available",
+        "width": 16,
+        "height": 8,
+        "fps": 24.0,
+        "duration": 2.5,
+        "video_url": "/invoke/api/v1/videos/i/trimmed.mp4/full",
+        "thumbnail_url": "/invoke/api/v1/videos/i/trimmed.mp4/thumbnail",
+    }
+
+
+def test_results_count_repeats_across_items_but_check_each_name_once_per_request(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE
+    from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
+
+    _save_image(job_env, "mine.png", b"image")
+    private = _save_video(job_env, "private.mp4", user_id="other-user")
+    image = ImageField(image_name="mine.png")
+    batch_id, ids = _enqueue(job_env, runs=3)
+    boundary = WorkflowReturnOutput(
+        values={"images": [image] * MAX_IMAGE_BATCH_SIZE, "videos": [private.video] * MAX_VIDEO_BATCH_SIZE}
+    )
+    _set_results(job_env, ids[0], {"return": boundary})
+    _set_results(job_env, ids[1], {"more": ImageOutput(image=image, width=8, height=8)})
+    _set_results(job_env, ids[2], {"more": private})
+    image_lookups = _track_owner_lookups(job_env, monkeypatch, "image")
+    video_lookups = _track_owner_lookups(job_env, monkeypatch, "video")
+
+    for kind, extra_id in (("image", ids[1]), ("video", ids[2])):
+        with pytest.raises(ToolError, match=f"{kind} references") as error:
+            _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": [ids[0], extra_id]})
+        assert "private.mp4" not in str(error.value)
+    assert not image_lookups and not video_lookups
+
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": [ids[0]]})
+    [item] = result.structured_content["items"]
+    assert [entry["image_index"] for entry in item["images"]] == list(range(MAX_IMAGE_BATCH_SIZE))
+    assert all(entry["image_name"] == "mine.png" for entry in item["images"])
+    assert item["videos"] == [
+        {"node_id": "return", "video_index": i, "status": "unavailable"} for i in range(MAX_VIDEO_BATCH_SIZE)
+    ]
+    assert image_lookups == ["mine.png"] and video_lookups == ["private.mp4"]
+
+
+def test_video_results_recheck_read_access_and_hide_deleted_outputs(job_env: SimpleNamespace) -> None:
+    from invokeai.app.services.board_records.board_records_common import BoardChanges
+
+    services = job_env.invoker.services
+    board = services.board_records.save("shared", "other-user")
+    batch_id, item_ids = _enqueue(job_env)
+    _set_results(
+        job_env,
+        item_ids[0],
+        {
+            "shared": _save_video(job_env, "shared.mp4", user_id="other-user"),
+            "file": _save_video(job_env, "missing-file.mp4"),
+            "record": _save_video(job_env, "missing-record.mp4"),
+        },
+    )
+    services.board_video_records.add_video_to_board(board.board_id, "shared.mp4")
+    services.board_records.update(board.board_id, BoardChanges(general_access="viewer"))
+    job_env.queue.complete_queue_item(item_ids[0])
+    args = {"batch_id": batch_id, "item_ids": item_ids}
+
+    result = _call_tool("get_job_results", args)
+    assert [video["video_name"] for video in result.structured_content["items"][0]["videos"]] == [
+        "shared.mp4",
+        "missing-file.mp4",
+        "missing-record.mp4",
+    ]
+    _assert_result_content(result)
+    assert _call_tool("get_job_results", args, user_id="other-user").structured_content["status"] == "unavailable"
+    services.board_records.update(board.board_id, BoardChanges(general_access="restricted"))
+    services.video_files.get_path("missing-file.mp4").unlink()
+    services.video_records.delete("missing-record.mp4")
+    result = _call_tool("get_job_results", args)
+    assert result.structured_content["items"][0]["videos"] == [
+        {"node_id": node, "video_index": 0, "status": "unavailable"} for node in ("shared", "file", "record")
+    ]
+    _assert_result_content(result)
 
 
 def test_status_and_results_replace_all_error_messages_with_safe_text(job_env: SimpleNamespace) -> None:
@@ -617,7 +824,7 @@ def test_status_and_results_replace_all_error_messages_with_safe_text(job_env: S
         assert windows_path not in str(result.structured_content)
         assert network_path not in str(result.structured_content)
         if tool_name == "get_job_results":
-            _assert_result_content(result, image_count=0)
+            _assert_result_content(result)
 
 
 def test_results_ignore_image_references_nested_in_metadata(job_env: SimpleNamespace) -> None:
@@ -664,7 +871,9 @@ def test_results_ignore_image_references_nested_in_metadata(job_env: SimpleNames
 
     result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
     images = result.structured_content["items"][0]["images"]
-
+    _assert_result_content(result)
+    assert all("embedded" not in image and "content_block_index" not in image for image in images)
+    assert all(image["image_url"] and image["thumbnail_url"] for image in images)
     assert [image["node_id"] for image in images] == [
         "final-node",
         "collection-node",
@@ -764,6 +973,8 @@ def test_results_reject_excess_polls_until_cancelled_workers_finish(
                     await task
             with pytest.raises(ToolError, match="busy.*retry"):
                 await asyncio.to_thread(_call_tool, "get_job_results", arguments[2])
+            with pytest.raises(ToolError, match="busy.*retry"):
+                await server.call_tool("get_media", {"kind": "image", "name": "preview.png"}, context=ctx)
             status = await server.call_tool("get_job_status", arguments[2], context=ctx)
             assert status.structured_content["status"] == "available"
         finally:
@@ -772,6 +983,9 @@ def test_results_reject_excess_polls_until_cancelled_workers_finish(
 
     asyncio.run(asyncio.wait_for(poll(), timeout=10))
     assert _call_tool("get_job_results", arguments[2]).structured_content["status"] == "available"
+    assert (
+        _call_tool("get_media", {"kind": "image", "name": "preview.png"}).structured_content["status"] == "unavailable"
+    )
 
 
 def test_status_and_results_hide_foreign_mismatched_and_pruned_items(job_env: SimpleNamespace) -> None:
@@ -806,7 +1020,7 @@ def test_status_and_results_hide_foreign_mismatched_and_pruned_items(job_env: Si
             assert structured == {"status": "unavailable", "batch_id": batch_id, "item_ids": item_ids}
             assert "items" not in structured
             if tool_name == "get_job_results":
-                _assert_result_content(result, image_count=0)
+                _assert_result_content(result)
 
 
 @pytest.mark.parametrize("missing_storage_root", [None, "image_root", "thumbnail_root"])
@@ -850,7 +1064,7 @@ def test_results_mark_deleted_and_unreadable_images_unavailable_but_keep_other_o
     assert "image_name" not in images[1]
     assert "image_url" not in images[1]
     assert "foreign.png" not in str(result.structured_content)
-    _assert_result_content(result, image_count=1)
+    _assert_result_content(result)
 
 
 def test_results_recheck_image_path_after_mutation_lock(job_env: SimpleNamespace) -> None:
@@ -879,8 +1093,8 @@ def test_results_recheck_image_path_after_mutation_lock(job_env: SimpleNamespace
 
     image = result.structured_content["items"][0]["images"][0]
     assert image["status"] == "available"
-    assert image["embedded"] is True
-    assert base64.b64decode(result.content[0].data) == image_bytes
+    assert image["image_name"] == image_name
+    _assert_result_content(result)
 
 
 def test_results_bound_cumulative_image_lock_waits_and_keep_readable_siblings(
@@ -918,7 +1132,7 @@ def test_results_bound_cumulative_image_lock_waits_and_keep_readable_siblings(
         now += timeout
         yield False
 
-    monkeypatch.setattr("invokeai.mcp.jobs.monotonic", monotonic, raising=False)
+    monkeypatch.setattr("invokeai.mcp.media.monotonic", monotonic)
     monkeypatch.setattr("invokeai.app.services.images.images_default.monotonic", monotonic, raising=False)
     job_env.invoker.services.image_moves = SimpleNamespace(
         is_maintenance_active=lambda: False,
@@ -934,71 +1148,8 @@ def test_results_bound_cumulative_image_lock_waits_and_keep_readable_siblings(
         ("second-missing", "unavailable"),
         ("readable", "available"),
     ]
-    assert base64.b64decode(result.content[0].data) == b"readable"
-
-
-def test_results_embed_at_most_four_images_and_keep_urls_for_the_rest(job_env: SimpleNamespace) -> None:
-    names = [f"image-{index}.png" for index in range(5)]
-    for name in names:
-        _save_image(job_env, name, name.encode())
-    batch_id, item_ids = _enqueue(job_env)
-    _set_results(
-        job_env,
-        item_ids[0],
-        {
-            f"node-{index}": ImageOutput(image=ImageField(image_name=name), width=8, height=8)
-            for index, name in enumerate(names)
-        },
-    )
-    job_env.queue.complete_queue_item(item_ids[0])
-
-    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
-    images = result.structured_content["items"][0]["images"]
-
-    assert sum(image["embedded"] for image in images) == 4
-    _assert_result_content(result, image_count=4)
-    assert [image["content_block_index"] for image in images[:4]] == [0, 1, 2, 3]
-    assert images[-1]["image_url"] == "/api/v1/images/i/image-4.png/full"
-    assert images[-1]["embedded"] is False
-    assert images[-1]["content_block_index"] is None
-
-
-def test_results_enforce_raw_byte_limit_at_boundary_and_for_oversized_images(job_env: SimpleNamespace) -> None:
-    from invokeai.mcp.jobs import MAX_EMBEDDED_IMAGE_BYTES
-
-    boundary_name = "boundary.png"
-    extra_name = "extra.png"
-    oversized_name = "oversized.png"
-    _save_image(job_env, boundary_name, b"b" * MAX_EMBEDDED_IMAGE_BYTES)
-    _save_image(job_env, extra_name, b"x")
-    _save_image(job_env, oversized_name, b"o" * (MAX_EMBEDDED_IMAGE_BYTES + 1))
-    batch_id, item_ids = _enqueue(job_env, runs=2)
-    _set_results(
-        job_env,
-        item_ids[0],
-        {
-            "boundary-node": ImageOutput(image=ImageField(image_name=boundary_name), width=8, height=8),
-            "extra-node": ImageOutput(image=ImageField(image_name=extra_name), width=8, height=8),
-        },
-    )
-    _set_results(
-        job_env,
-        item_ids[1],
-        {"oversized-node": ImageOutput(image=ImageField(image_name=oversized_name), width=8, height=8)},
-    )
-    job_env.queue.complete_queue_item(item_ids[0])
-    job_env.queue.complete_queue_item(item_ids[1])
-
-    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
-    first_images, second_images = [item["images"] for item in result.structured_content["items"]]
-
-    _assert_result_content(result, image_count=1)
-    assert first_images[0]["embedded"] is True
-    content_index = first_images[0]["content_block_index"]
-    assert len(base64.b64decode(result.content[content_index].data)) == MAX_EMBEDDED_IMAGE_BYTES
-    assert first_images[1]["embedded"] is False
-    assert second_images[0]["embedded"] is False
-    assert second_images[0]["image_url"] == f"/api/v1/images/i/{oversized_name}/full"
+    _assert_result_content(result)
+    assert images[-1]["image_name"] == "readable.png"
 
 
 def test_job_tools_are_registered(monkeypatch):

@@ -416,7 +416,7 @@ def test_mcp_image_url_uses_scope_root_for_nested_and_root_deployments(
 
     from invokeai.app import api_app
     from invokeai.app.api_app import SubPathASGIMiddleware
-    from invokeai.mcp.jobs import _request_path
+    from invokeai.mcp.media import _request_path
 
     monkeypatch.setattr(
         api_app,

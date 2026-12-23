@@ -14,7 +14,7 @@ from starlette.requests import Request
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.invocations.baseinvocation import RESERVED_NODE_ATTRIBUTE_FIELD_NAMES
-from invokeai.app.invocations.fields import UIType, WithBoard
+from invokeai.app.invocations.fields import ImageField, UIType, VideoField, WithBoard
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.board_access.board_access_common import (
     BoardAccess,
@@ -23,6 +23,7 @@ from invokeai.app.services.board_access.board_access_common import (
     BoardRole,
 )
 from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
+from invokeai.app.services.shared.media_references import MediaKind
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.shared.workflow_graph_builder import InvalidWorkflowInputError, resolve_workflow_edges
 from invokeai.app.services.workflow_records.workflow_records_common import (
@@ -32,6 +33,7 @@ from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowRecordOrderBy,
 )
 from invokeai.mcp.auth import require_mcp_user
+from invokeai.mcp.media import MediaBatch, MediaUnavailable, media_input_schema
 from invokeai.mcp.model_inputs import ModelInputs
 
 _MAX_PAGE = 1_000
@@ -544,6 +546,89 @@ def _apply_form_number_settings(schema: dict[str, Any], settings: Any) -> None:
         schema["multipleOf"] = step
 
 
+def _media_kind(annotation: Any) -> MediaKind | None:
+    if annotation in (ImageField, ImageField | None):
+        return "image"
+    if annotation in (VideoField, VideoField | None):
+        return "video"
+    return None
+
+
+def _media_collection_kind(annotation: Any) -> MediaKind | None:
+    # Collections and single-or-list inputs are saved dependencies only. Never advertise them as parameters.
+    for part in (annotation, *get_args(annotation)):
+        if get_origin(part) is list and (args := get_args(part)):
+            return _media_kind(args[0])
+    return None
+
+
+def _check_media_inputs(
+    models: ModelInputs,
+    exposed: list[dict[str, Any]],
+    user: TokenData,
+    supplied: Mapping[str, Any] | None = None,
+) -> None:
+    """Check saved references for description or the completed run copy before queue admission."""
+    public = {(p["node_id"], p["field_name"]): p for p in exposed if "media_kind" in p}
+    batch = MediaBatch(user)
+    pending: list[tuple[MediaKind, dict[str, Any] | None, list[Any]]] = []
+    for node_id, data in models.nodes.items():
+        node_type = data.get("type")
+        invocation = models.invocations.get(node_type) if isinstance(node_type, str) else None
+        if invocation is None:
+            continue
+        for field_name, field in invocation.model_fields.items():
+            key = node_id, field_name
+            extra = field.json_schema_extra
+            if key in models.connected or not isinstance(extra, Mapping) or extra.get("field_kind") != "input":
+                continue
+            kind = _media_kind(field.annotation)
+            collection = kind is None
+            if kind is None:
+                kind = _media_collection_kind(field.annotation)
+                if kind is None:
+                    continue
+
+            parameter = public.get(key)
+            value = models.saved_value(node_id, field_name)
+            if value is None and (supplied is None or parameter is None or parameter["name"] not in supplied):
+                if not extra.get("orig_required", field.is_required()):
+                    continue
+                if parameter is not None:
+                    if supplied is not None:
+                        raise ToolError(f"Missing required workflow parameter: {parameter['name']}")
+                    continue
+            references = value if collection and isinstance(value, list) else [value]
+            if references:
+                batch.reserve(kind, len(references))
+                pending.append((kind, parameter, references))
+
+    for kind, parameter, references in pending:
+        try:
+            name_key = f"{kind}_name"
+            for reference in references:
+                if not isinstance(reference, dict) or reference.keys() != {name_key}:
+                    raise MediaUnavailable
+                batch.record(kind, reference[name_key])
+        except MediaUnavailable:
+            if parameter is None:
+                message = "The workflow has an unavailable hidden media input"
+                if supplied is not None:
+                    raise ToolError(message) from None
+                models.unsupported.append(message)
+            elif supplied is None:
+                parameter["required"] = True
+                parameter["selection_error"] = "Saved media unavailable. Choose an accessible gallery item."
+            else:
+                raise ToolError(
+                    f"Invalid value for workflow parameter: {parameter['name']}. Choose an accessible gallery {kind}."
+                ) from None
+        else:
+            if supplied is None and parameter is not None:
+                parameter["required"] = False
+                parameter["input_schema"]["default"] = references[0]
+
+
 def _field_parameter(
     node_id: str,
     field_name: str,
@@ -588,13 +673,22 @@ def _field_parameter(
         if original_required and (not isinstance(instance, Mapping) or not instance.get("value")):
             models.unsupported.append("A required file or resource input cannot be supplied through MCP")
         return None
-    model = models.fields.get((node_id, field_name))
-    if model is not None:
+    selection = models.fields.get((node_id, field_name))
+    if kind := _media_kind(field_info.annotation):
+        selection = {
+            "name": f"{node_id}::{field_name}",
+            "node_id": node_id,
+            "field_name": field_name,
+            "required": extra.get("orig_required", field_info.is_required()),
+            "media_kind": kind,
+            "input_schema": media_input_schema(kind),
+        }
+    if selection is not None:
         label = instance.get("label") if isinstance(instance, Mapping) else None
-        model["input_schema"]["title"] = (
+        selection["input_schema"]["title"] = (
             label if isinstance(label, str) and label else field_schema.get("title", field_name)
         )
-        return model
+        return selection
     if not _is_supported_schema(field_schema, definitions):
         return None
 
@@ -764,6 +858,7 @@ def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str,
         models = _model_inputs(workflow)
         parameters = _workflow_parameters(workflow, models)
         models.resolve(parameters)
+        _check_media_inputs(models, parameters, token)
     except InvalidWorkflowInputError as error:
         raise ToolError("Workflow graph is invalid or cannot be described") from error
 

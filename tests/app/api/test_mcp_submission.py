@@ -1944,6 +1944,7 @@ def test_each_conditional_controlnet_must_match_the_consuming_denoiser(
         _submission_workflow(
             nodes=[
                 _workflow_node("base", "sdxl_model_loader", {"model": {"value": {"key": "main"}}}),
+                _workflow_node("image", "blank_image", {}),
                 _workflow_node("a", "controlnet", {}),
                 _workflow_node("b", "controlnet", {}),
                 _workflow_node("switch", "if", {}),
@@ -1952,6 +1953,8 @@ def test_each_conditional_controlnet_must_match_the_consuming_denoiser(
             ],
             edges=_model_edges(
                 [
+                    ("image", "image", "a", "image"),
+                    ("image", "image", "b", "image"),
                     ("base", "unet", "render", "unet"),
                     ("a", "control", "switch", "true_input"),
                     ("b", "control", "switch", "false_input"),
