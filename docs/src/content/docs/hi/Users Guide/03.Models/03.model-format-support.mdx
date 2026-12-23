@@ -53,6 +53,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
 | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
 
+- **MOSS-TARD** (`lylogummy/MOSS-TARD-v1`, MOSS-Image का एक finetune) की single files, dense और int8, load होती हैं और अपने साथ आई artist engram table इस्तेमाल करती हैं। अलग table `MossTard_v1_engrams_only_bf16.safetensors` MOSS-Image का embedding है (देखें [MOSS-Image](/users-guide/models/local-models/moss-image/#moss-tard-artist-engrams))।
 - **int8** का मतलब ComfyUI के `int8_convrot` (`int8_tensorwise`) builds हैं; NVIDIA GPUs पर [int8 Compute](/configuration/optimization/int8-compute/)
   उन्हें int8 tensor cores पर चलाता है। **int4** का मतलब उनके packed 4-bit समकक्ष हैं, `convrot_w4a4` और
   `int4_tensorwise`, जिन्हें ज़्यादातर builds int8 layers के साथ मिलाते हैं। **nvfp4** और **fp8 scaled** का मतलब ComfyUI के checkpoint
@@ -263,7 +264,7 @@ starter models करते हैं, उसे किसी नाम की �
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR और LoHA भी, DoRA अस्वीकार किया जाता है) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers, native safetensors और GGUF main models पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता) | ✗ | |
-| MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
+| MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | artist engram tables (embedding, MOSS-TARD के साथ) |
 | CogView4 | ✗ | ✗ | |
 
 FLUX.1 और FLUX.2 ऐसे ComfyUI/OneTrainer PEFT LoRAs भी स्वीकार करते हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं।

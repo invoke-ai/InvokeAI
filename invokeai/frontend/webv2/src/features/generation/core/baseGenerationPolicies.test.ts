@@ -1540,6 +1540,25 @@ describe('the Qwen3.5 encoder slots of Anima-3.8B and MOSS-Image', () => {
   });
 });
 
+describe('the artist engram slot of MOSS-Image', () => {
+  const slotOf = (model: MainModelConfig) =>
+    getComponentSectionPolicy(model, createSettings(model)).slots.find((s) => s.key === 'mossImageEngramModel');
+
+  it('is offered to MOSS-Image alone', () => {
+    expect(slotOf(createModel('moss-image', { format: 'checkpoint' }))).toBeDefined();
+    expect(slotOf(createModel('flux2', { format: 'checkpoint' }))).toBeUndefined();
+  });
+
+  it('says whether an empty pick means the embedded table or none', () => {
+    expect(slotOf(createModel('moss-image', { format: 'checkpoint', has_artist_engrams: true }))?.placeholder).toBe(
+      'Embedded in model'
+    );
+    expect(slotOf(createModel('moss-image', { format: 'checkpoint', has_artist_engrams: false }))?.placeholder).toBe(
+      'None'
+    );
+  });
+});
+
 describe('Text LLM records that also serve as an encoder', () => {
   const textLlm = (roleType: string, roleVariant: string): ComponentModelConfig => ({
     base: 'any',

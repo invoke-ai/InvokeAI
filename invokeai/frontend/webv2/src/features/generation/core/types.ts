@@ -309,6 +309,8 @@ export interface GenerateSettings extends ComponentSlotSettings {
   qwenImageEncoderQuantization: QwenImageEncoderQuantization;
   /** Unique and ascending; empty skips none. No effect at CFG 1, which runs no negative branch. */
   mossImageUncondSkipLayers: number[];
+  /** Scales every artist's prompt weight; read only while an engram table applies (`getMossImageEngramTable`). */
+  mossImageEngramStrength: number;
   /** PiD replaces VAE decode with caption-conditioned 4× output; requires a PiD decoder and Gemma-2 encoder. */
   pidMode: PidMode;
   pidSteps: number;

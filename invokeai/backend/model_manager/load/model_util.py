@@ -22,6 +22,7 @@ from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline im
 from invokeai.backend.image_util.segment_anything.segment_anything_pipeline import SegmentAnythingPipeline
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.taxonomy import AnyModel
+from invokeai.backend.moss_image.engrams import ArtistEngramTable
 from invokeai.backend.onnx.onnx_runtime import IAIOnnxRuntimeModel
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -82,6 +83,7 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         model,
         (
             TextualInversionModelRaw,
+            ArtistEngramTable,
             IPAdapter,
             ModelPatchRaw,
             SpandrelImageToImageModel,

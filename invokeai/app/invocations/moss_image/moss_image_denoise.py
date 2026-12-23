@@ -186,11 +186,11 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
                     init_latents=init_model_space, inpaint_mask=inpaint_mask, noise=noise
                 )
 
-        positive = self._load_conditioning(context, self.positive_conditioning, device, dtype)
-        negative = None
+        positive, positive_bias = self._load_conditioning(context, self.positive_conditioning, device, dtype)
+        negative = negative_bias = None
         if use_cfg:
             assert self.negative_conditioning is not None
-            negative = self._load_conditioning(context, self.negative_conditioning, device, dtype)
+            negative, negative_bias = self._load_conditioning(context, self.negative_conditioning, device, dtype)
         text_dim = int(transformer_config.text_dim)
         for name, embeds in (("positive", positive), ("negative", negative)):
             if embeds is not None and embeds.shape[-1] != text_dim:
@@ -205,6 +205,7 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
             height=self.height,
             width=self.width,
             text_tokens=max(e.shape[1] for e in (positive, negative) if e is not None),
+            has_attention_mask=positive_bias is not None or negative_bias is not None,
             loras=loras,
             model_format=record.format,
             device=device,
@@ -239,6 +240,8 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 uncond_skip_layers=skip_layers,
                 step_callback=step_callback,
                 inpaint_extension=inpaint_extension,
+                positive_bias=positive_bias,
+                negative_bias=negative_bias,
             )
 
         return to_raw_latent(result, bn).cpu()
@@ -327,10 +330,20 @@ class MossImageDenoiseInvocation(BaseInvocation, WithMetadata):
         field: MossImageConditioningField,
         device: torch.device,
         dtype: torch.dtype,
-    ) -> torch.Tensor:
-        """One prompt's embeddings as a batch of one, (1, L, text_dim)."""
+    ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """One prompt's embeddings as a batch of one, (1, L, text_dim), and its attention bias (1, L) in float32, or
+        None when the prompt carries none."""
         conditioning = context.conditioning.load(field.conditioning_name)
         info = conditioning.conditionings[0]
         if not isinstance(info, MossImageConditioningInfo):
             raise TypeError(f"Expected MossImageConditioningInfo, got {type(info).__name__}.")
-        return info.prompt_embeds.to(device=device, dtype=dtype).unsqueeze(0)
+        embeds = info.prompt_embeds.to(device=device, dtype=dtype).unsqueeze(0)
+        bias = info.text_attention_bias
+        if bias is None:
+            return embeds, None
+        if bias.shape != embeds.shape[1:2]:
+            raise ValueError(
+                f"The conditioning's attention bias has {bias.numel()} entries for {embeds.shape[1]} text tokens; "
+                "it must hold one per token. Re-run the prompt node."
+            )
+        return embeds, bias.to(device=device, dtype=torch.float32).unsqueeze(0)

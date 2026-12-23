@@ -211,6 +211,7 @@ from invokeai.backend.model_manager.configs.text_llm import (
     TextLLM_Qwen3VLEncoder_Config,
 )
 from invokeai.backend.model_manager.configs.textual_inversion import (
+    TI_File_MossImage_Config,
     TI_File_SD1_Config,
     TI_File_SD2_Config,
     TI_File_SDXL_Config,
@@ -691,6 +692,7 @@ AnyModelConfig = Annotated[
         Annotated[WanT5Encoder_WanT5Encoder_Config, WanT5Encoder_WanT5Encoder_Config.get_tag()],
         Annotated[WanT5Encoder_GGUF_Config, WanT5Encoder_GGUF_Config.get_tag()],
         # TI - file format
+        Annotated[TI_File_MossImage_Config, TI_File_MossImage_Config.get_tag()],
         Annotated[TI_File_SD1_Config, TI_File_SD1_Config.get_tag()],
         Annotated[TI_File_SD2_Config, TI_File_SD2_Config.get_tag()],
         Annotated[TI_File_SDXL_Config, TI_File_SDXL_Config.get_tag()],

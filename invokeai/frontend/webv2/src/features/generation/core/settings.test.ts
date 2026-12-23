@@ -354,6 +354,26 @@ describe('the Anima inpaint adapter settings', () => {
   });
 });
 
+describe('the MOSS-Image engram settings', () => {
+  it('defaults the strength, clamps it to the node range and drops a malformed table pick', () => {
+    expect(normalizeGenerateSettings(legacyStoredValues)).toMatchObject({
+      mossImageEngramModel: null,
+      mossImageEngramStrength: 1,
+    });
+    const table = { base: 'moss-image', key: 'engrams', name: 'MossTard engrams', type: 'embedding' };
+    expect(
+      normalizeGenerateSettings({ ...legacyStoredValues, mossImageEngramModel: table, mossImageEngramStrength: 9 })
+    ).toMatchObject({ mossImageEngramModel: table, mossImageEngramStrength: 2.5 });
+    expect(
+      normalizeGenerateSettings({
+        ...legacyStoredValues,
+        mossImageEngramModel: { key: 'no-name' },
+        mossImageEngramStrength: -1,
+      })
+    ).toMatchObject({ mossImageEngramModel: null, mossImageEngramStrength: 0 });
+  });
+});
+
 describe('the MOSS-Image skip layers', () => {
   it('parses comma-separated block indices into unique ascending ones, an empty field into none', () => {
     expect(parseMossImageSkipLayers(' 26, 22,24 ,22')).toEqual([22, 24, 26]);

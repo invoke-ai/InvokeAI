@@ -85,6 +85,7 @@ def estimate_moss_image_denoise_working_memory(
     height: int,
     width: int,
     text_tokens: int,
+    has_attention_mask: bool = False,
     loras: Sequence[ModelPatchRaw] = (),
     model_format: ModelFormat,
     device: torch.device,
@@ -93,8 +94,10 @@ def estimate_moss_image_denoise_working_memory(
     """What one forward of `transformer` at `height` x `width` over `text_tokens` prompt tokens needs on `device`.
 
     The positive and negative passes run one after the other, so `text_tokens` is the longer prompt's length, not the
-    sum. `transformer` is read unlocked, before the lock this reservation applies to. `loras` are the LoRA patches the
-    forward applies, with the transformer's `model_format`, which decides whether they run as sidecars.
+    sum. `has_attention_mask` is whether either pass carries an engram attention bias, a mask that some builds have no
+    fused SDPA kernel for. `transformer` is read unlocked, before the lock this reservation applies to. `loras` are
+    the LoRA patches the forward applies, with the transformer's `model_format`, which decides whether they run as
+    sidecars.
     """
     num_heads = int(transformer.config.num_heads)
     image_tokens = (height // MOSS_IMAGE_TOKEN_SCALE) * (width // MOSS_IMAGE_TOKEN_SCALE)
@@ -108,6 +111,7 @@ def estimate_moss_image_denoise_working_memory(
             num_heads=num_heads,
             head_dim=int(transformer.config.dim) // num_heads,
             seq_len=image_tokens + text_tokens,
+            has_attn_mask=has_attention_mask,
         ),
         "dequant_bytes": peak_dequant_transient_bytes(transformer, dtype),
         "fp8_cast_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),

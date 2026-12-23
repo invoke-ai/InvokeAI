@@ -43,6 +43,23 @@ describe('getPromptTriggerOptions', () => {
     ]);
   });
 
+  it('leaves MOSS-TARD engram tables out: they hold artists, not `<name>` embeddings', () => {
+    const options = getPromptTriggerOptions({
+      compatibleEmbeddingsLabel: 'Compatible embeddings',
+      loras: [],
+      mainModelLabel: 'Main model',
+      models: [
+        { base: 'moss-image', name: 'MossTard engrams', type: 'embedding' },
+        { base: 'sdxl', name: 'easynegative', type: 'embedding' },
+      ] as never,
+      selectedModel: { base: 'moss-image', name: 'MOSS-Image' } as never,
+      wildcards: [],
+      wildcardsLabel: 'Wildcards',
+    });
+
+    expect(options).toEqual([]);
+  });
+
   it('skips disabled LoRAs and embeddings of another base', () => {
     const labels = build().map((option) => option.label);
 

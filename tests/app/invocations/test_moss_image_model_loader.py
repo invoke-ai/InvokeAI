@@ -30,6 +30,25 @@ _CONFIGS = {
     "moss-single": SimpleNamespace(
         name="moss-image-dit", base=BaseModelType.MossImage, type=ModelType.Main, format=ModelFormat.Checkpoint
     ),
+    "moss-tard": SimpleNamespace(
+        name="MossTard_v1_bf16",
+        base=BaseModelType.MossImage,
+        type=ModelType.Main,
+        format=ModelFormat.Checkpoint,
+        has_artist_engrams=True,
+    ),
+    "engrams": SimpleNamespace(
+        name="MossTard_v1_engrams_only_bf16",
+        base=BaseModelType.MossImage,
+        type=ModelType.TextualInversion,
+        format=ModelFormat.EmbeddingFile,
+    ),
+    "sd-embedding": SimpleNamespace(
+        name="easynegative",
+        base=BaseModelType.StableDiffusion1,
+        type=ModelType.TextualInversion,
+        format=ModelFormat.EmbeddingFile,
+    ),
     "flux2-vae": SimpleNamespace(name="FLUX.2 VAE", base=BaseModelType.Flux2, type=ModelType.VAE),
     "sdxl-vae": SimpleNamespace(name="SDXL VAE", base=BaseModelType.StableDiffusionXL, type=ModelType.VAE),
     "qwen35-9b": SimpleNamespace(
@@ -44,12 +63,20 @@ _CONFIGS = {
 }
 
 
-def _load(main: str, vae: str | None = None, encoder: str | None = None) -> MossImageModelLoaderOutput:
+def _load(
+    main: str,
+    vae: str | None = None,
+    encoder: str | None = None,
+    engrams: str | None = None,
+    strength: float = 1.0,
+) -> MossImageModelLoaderOutput:
     context = SimpleNamespace(models=SimpleNamespace(get_config=lambda identifier: _CONFIGS[identifier.key]))
     return MossImageModelLoaderInvocation(
         model=_model(main, _CONFIGS[main].base, ModelType.Main),
         vae_model=_model(vae, _CONFIGS[vae].base, ModelType.VAE) if vae else None,
         qwen3_5_encoder_model=_model(encoder, BaseModelType.Any, ModelType.Qwen35Encoder) if encoder else None,
+        engram_model=_model(engrams, _CONFIGS[engrams].base, ModelType.TextualInversion) if engrams else None,
+        engram_strength=strength,
     ).invoke(context)  # type: ignore[arg-type]
 
 
@@ -111,6 +138,33 @@ def test_a_vae_from_another_latent_space_is_refused() -> None:
 def test_a_main_model_of_another_architecture_is_refused() -> None:
     with pytest.raises(ValueError, match="'Krea-2' is not a MOSS-Image main model"):
         _load("krea2")
+
+
+class TestArtistEngrams:
+    def test_a_moss_tard_checkpoint_hands_out_its_own_table(self) -> None:
+        output = _load("moss-tard", vae="flux2-vae", encoder="qwen35-9b", strength=1.5)
+
+        assert output.engrams is not None
+        assert (output.engrams.engrams.key, output.engrams.engrams.submodel_type) == ("moss-tard", SubModelType.Engrams)
+        assert output.engrams.strength == 1.5
+
+    def test_a_standalone_table_replaces_the_checkpoints(self) -> None:
+        output = _load("moss-tard", vae="flux2-vae", encoder="qwen35-9b", engrams="engrams", strength=0.5)
+
+        assert output.engrams is not None
+        assert (output.engrams.engrams.key, output.engrams.engrams.submodel_type) == ("engrams", None)
+        assert output.engrams.strength == 0.5
+
+    def test_a_standalone_table_serves_a_model_that_has_none(self) -> None:
+        assert _load("moss-diffusers", engrams="engrams").engrams is not None
+
+    @pytest.mark.parametrize("main", ["moss-diffusers", "moss-single"])
+    def test_a_model_without_a_table_hands_out_none(self, main: str) -> None:
+        assert _load(main, vae="flux2-vae", encoder="qwen35-9b").engrams is None
+
+    def test_an_embedding_of_another_architecture_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="'easynegative' is not a MOSS-TARD artist engram table"):
+            _load("moss-tard", vae="flux2-vae", encoder="qwen35-9b", engrams="sd-embedding")
 
 
 def _load_with_roles(encoder_key: str) -> MossImageModelLoaderOutput:

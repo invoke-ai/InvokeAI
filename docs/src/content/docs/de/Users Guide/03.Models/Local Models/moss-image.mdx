@@ -303,6 +303,46 @@ Kleine Sprachmodelle mit etwa 1,5 bis 1,7 Milliarden Parametern, etwa **Qwen2.5 
 werden für diesen System-Prompt nicht empfohlen: Sie schreiben für fast jede Anfrage Layouts, und ihre
 Entwürfe sind oft ungültig.
 
+## MOSS-TARD-Künstler-Engrams
+
+[MOSS-TARD](https://huggingface.co/lylogummy/MOSS-TARD-v1) ist ein MOSS-Image-Finetune von lylogummy, der 5002 Künstler unter ihren Danbooru-Namen kennt. Jeder Künstler ist als 4 Vektoren gespeichert, als *Engram*, im Raum der Ausgabe des Qwen3.5-9B-Encoders. Nennt ein Prompt einen Künstler, setzt InvokeAI dessen Engram vor die Kodierung des Prompts.
+
+Zwei Arten von Dateien tragen die Engram-Tabelle:
+
+- **MOSS-TARD-Checkpoints** mit eingebetteter Tabelle: `MossTard_v1_bf16.safetensors` (dicht) und `MossTard_v1_int8_convrot.safetensors` (int8). Sie werden wie andere MOSS-Image-Transformer als Einzeldatei installiert und geladen und nutzen automatisch ihre eigene Tabelle.
+- **Die eigenständige Tabelle** `MossTard_v1_engrams_only_bf16.safetensors` wird als MOSS-Image-Embedding (Basis `moss-image`) installiert. Sie funktioniert nur mit MOSS-Image. Eine Tabelle, die mit einer früheren Version als Unknown installiert wurde, lässt sich mit **Re-identify model** im Modellmanager korrigieren; früher installierte Checkpoints bekommen ihre Tabelle beim Start per Datenbankmigration erkannt, dafür ist nichts zu tun. Ein Checkpoint, dessen Datei beim ersten Start nicht erreichbar war (etwa auf einem abgesteckten Laufwerk), wird ohne Tabelle eingetragen: Verwenden Sie **Re-identify model**, sobald die Datei wieder da ist.
+
+In der Komponente **Artist Engrams** neben dem Qwen3.5-Encoder und dem VAE (Tab Generate) oder im Feld **Artist Engrams** des Nodes **Main Model - MOSS-Image** überschreibt eine eigenständige Tabelle die eigene Tabelle des Checkpoints. So können auch andere MOSS-Image-Modelle, etwa MOSS-Image Base, die Künstler nutzen. Der Autor des Modells empfiehlt auf Modellen, auf denen MOSS-TARD nicht trainiert wurde, eine höhere Stärke von etwa 1,5; in den Tests von InvokeAI auf MOSS-Image Base zeigten sich Artefakte aber schon bei 1. Der Regler **Engram strength** direkt unter der Komponente (nur sichtbar, solange eine Tabelle gilt) oder das Node-Feld **Engram Strength** skaliert das Gewicht jedes Künstlers, von 0 bis 2,5, Standard 1. Bei 0 werden die Trigger weiterhin aus dem Prompt entfernt, aber es werden keine Engrams angewendet. Ohne Tabelle wird der Prompt unverändert kodiert.
+
+### Künstler-Trigger
+
+Die Trigger funktionieren im positiven und im negativen Prompt und entsprechen den ComfyUI-Nodes von MOSS-TARD. Mehrere Künstler lassen sich kombinieren.
+
+| Schreiben | Bedeutung |
+| --------- | --------- |
+| `by wlop` | Künstler `wlop` mit Gewicht 1 |
+| `@wlop` | Dasselbe |
+| `<artist:wlop:1.2>` oder `<engram:wlop:1.2>` | Künstler mit Gewicht 1,2 |
+| `(by wlop:0.8)` oder `(@wlop:0.8)` | Künstler mit Gewicht 0,8 |
+| `wlop:0.8` als eigener, durch Komma getrennter Teil | Künstler mit Gewicht 0,8 |
+| `wlop` als eigener, durch Komma getrennter Teil | Künstler mit Gewicht 1, wenn der Name in der Tabelle steht. Gängige Tags schützt eine Stoppwortliste, einige Tags und kurze `by`-Wendungen treffen aber trotzdem einen Künstler (siehe unten). |
+
+Kleine Tippfehler werden toleriert: `by wlpo` findet `wlop`. Die Namen sind die Danbooru-Namen aus dem Vokabular der Tabelle, etwa `wlop`, `mika pikazo`, `chen bin` oder `kantoku`. Eine Autovervollständigung gibt es noch nicht.
+
+Erkannte Trigger werden vor dem Kodieren aus dem Prompt entfernt; der Rest bleibt genau, wie geschrieben. In einem JSON-Layout-Prompt (Canvas-Regional-Guidance, ein getipptes kompiliertes Layout oder ein kompilierter Entwurf) werden Trigger nur aus den `caption`-Texten gelesen; alles andere im JSON bleibt, wie es steht. Eine Caption, die nur einen Trigger enthielt, wird leer. Ein Trigger in der Caption einer Region wendet den Künstler auf das ganze Bild an: Engramme sind ein globales Präfix, nicht regional.
+
+Einige gewöhnliche Tags lösen sich zu Künstlern auf, deren Name diesen Tag in Klammern trägt, etwa `wave` → `by hhh (wave)`, `color` → `by kara (color)`, `cotton` → `by mocha (cotton)`, `sunset beach` → `by hammer (sunset beach)`, `silver fox` → `by ginko (silver fox)` oder `royal milk` → `by miko (royal milk)`. Kurze `by X`-Wendungen können über das Präfix treffen: `by night` findet `by nightcat`. Die Server-Log-Zeile `MOSS-TARD engram: …` nennt jeden Treffer; prüfe sie, wenn ein Tag aus dem Prompt verschwindet oder ein unerwarteter Stil auftaucht.
+
+### Funktionsweise und was zu erwarten ist
+
+Die 4 Vektoren jedes erkannten Künstlers werden vor die Kodierung des Prompts gesetzt. Ein Gewicht ungleich 1 oder ein langer Prompt (über etwa 64 Tokens, die die Engrams verwässern) fügt zusätzlich einen Attention-Bias hinzu, der die Aufmerksamkeit auf diese Vektoren verstärkt oder abschwächt, wie in ComfyUI. Der Bias verlängert die Generierung um einige Prozent.
+
+In den Tests von InvokeAI auf einer RTX 4090:
+
+- Stärken oder Gewichte über etwa 1 übersteuern das Bild tendenziell: fremde Objekte, buchstabenartige Artefakte oder ein einfarbiger Look.
+- Längere Tag-Prompts sehen sauberer aus als kurze.
+- Wie stark ein Künstler durchkommt, schwankt zwischen den Künstlern stark.
+
 ## LoRA
 
 MOSS-Image-LoRAs werden wie alle anderen installiert und erscheinen im Generate-Panel unter **Concepts**. Sie funktionieren mit Base und
@@ -334,7 +374,7 @@ Gewichten, statt mit ihnen verschmolzen zu werden.
 ## Upscaling
 
 Das [Upscale-Panel](/users-guide/image-generation/upscale/) verfeinert mit MOSS-Image, einschließlich aktivierter LoRAs. Sein
-MOSS-Image-Tab listet die Komponenten und Standardwerte auf, die der Detail-Durchlauf verwendet.
+MOSS-Image-Tab listet die Komponenten und Standardwerte auf, die der Detail-Durchlauf verwendet. Upscale hat keine Engram-Auswahl: Es nutzt die eigene Tabelle eines MOSS-TARD-Checkpoints mit Stärke 1. Bei anderen MOSS-Image-Modellen bleiben Künstler-Trigger im Text.
 
 ## Einschränkungen
 
@@ -346,7 +386,7 @@ MOSS-Image-Tab listet die Komponenten und Standardwerte auf, die der Detail-Durc
 
 | Node                              | Zweck                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------- |
-| **Main Model - MOSS-Image**       | Lädt den Transformer sowie den Qwen3.5-9B-Encoder und das VAE aus der Pipeline oder aus den ausgewählten eigenständigen Modellen |
+| **Main Model - MOSS-Image**       | Lädt den Transformer sowie den Qwen3.5-9B-Encoder und das VAE aus der Pipeline oder aus den ausgewählten eigenständigen Modellen. Seine Eingänge **Artist Engrams** (eine eigenständige Tabelle) und **Engram Strength** speisen den Ausgang **Artist Engrams**, den du mit dem Eingang **Artist Engrams** jedes **Prompt - MOSS-Image**-Nodes verbindest, positiv und negativ. Ohne diese Verbindung wirken keine Engrams, und die Trigger bleiben im Text |
 | **Layout Prompt - MOSS-Image**    | Erstellt den Prompt, den das Modell kodiert, aus einem Prompt, der Bildgröße und einer Liste von Regionen, jeweils mit Typ, Caption, sichtbarem Text bei Text-Regionen und einem Pixelrahmen `[x1, y1, x2, y2]` ab der oberen linken Ecke des Bildes. Kompiliert einen Layout-Entwurf in der angegebenen Größe. Jeder MOSS-Image-Graph aus dem Generate-Tab und dem Canvas verwendet ihn; sein Regions-Eingang hat kein Editor-Widget |
 | **Prompt - MOSS-Image**           | Kodiert einen Prompt mit dem Qwen3.5-9B-Encoder                            |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Wenden eine LoRA oder eine Sammlung davon auf den Transformer an |

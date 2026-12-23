@@ -304,6 +304,46 @@ Los modelos de lenguaje pequeños, de entre 1.5 y 1.7B parámetros, como **Qwen2
 no se recomiendan para este prompt de sistema: escriben diseños para casi todas las solicitudes, y sus
 borradores suelen no ser válidos.
 
+## Engrams de artistas de MOSS-TARD
+
+[MOSS-TARD](https://huggingface.co/lylogummy/MOSS-TARD-v1) es un finetune de MOSS-Image de lylogummy que conoce 5002 artistas por sus nombres de Danbooru. Cada artista se guarda como 4 vectores, un *engram*, en el espacio de la salida del encoder Qwen3.5 9B. Cuando un prompt nombra a un artista, InvokeAI coloca el engram de ese artista delante de la codificación del prompt.
+
+Dos tipos de archivos llevan la tabla de engrams:
+
+- **Checkpoints de MOSS-TARD** con la tabla incrustada: `MossTard_v1_bf16.safetensors` (denso) y `MossTard_v1_int8_convrot.safetensors` (int8). Se instalan y cargan como otros transformers de MOSS-Image de un solo archivo y usan su propia tabla automáticamente.
+- **La tabla independiente** `MossTard_v1_engrams_only_bf16.safetensors` se instala como un embedding de MOSS-Image (base `moss-image`). Solo funciona con MOSS-Image. Una tabla que con una versión anterior se instaló como Unknown se corrige con **Re-identify model** en el gestor de modelos; los checkpoints instalados antes reciben su tabla detectada mediante una migración de la base de datos al iniciar, sin que tengas que hacer nada. Un checkpoint cuyo archivo no estaba accesible en ese primer inicio (por ejemplo, en una unidad desconectada) se registra sin tabla: usa **Re-identify model** cuando el archivo vuelva a estar disponible.
+
+En el componente **Artist Engrams**, junto al encoder Qwen3.5 y al VAE (pestaña Generate), o en el campo **Artist Engrams** del nodo **Main Model - MOSS-Image**, una tabla independiente sustituye a la propia del checkpoint. Así, otros modelos MOSS-Image, como MOSS-Image Base, también pueden usar los artistas. El autor del modelo sugiere una intensidad mayor, de aproximadamente 1,5, en modelos con los que MOSS-TARD no se entrenó, pero las pruebas de InvokeAI en MOSS-Image Base mostraron artefactos ya con 1. El control deslizante **Engram strength**, justo debajo del componente (solo visible mientras se aplica una tabla), o el campo de nodo **Engram Strength** escala el peso de cada artista, de 0 a 2,5, por defecto 1. Con 0 los disparadores se siguen eliminando del prompt, pero no se aplica ningún engram. Sin tabla, el prompt se codifica sin cambios.
+
+### Disparadores de artistas
+
+Los disparadores funcionan en el prompt positivo y en el negativo y coinciden con los nodos de MOSS-TARD para ComfyUI. Se pueden combinar varios artistas.
+
+| Escribe | Significado |
+| ------- | ----------- |
+| `by wlop` | Artista `wlop` con peso 1 |
+| `@wlop` | Lo mismo |
+| `<artist:wlop:1.2>` o `<engram:wlop:1.2>` | Artista con peso 1,2 |
+| `(by wlop:0.8)` o `(@wlop:0.8)` | Artista con peso 0,8 |
+| `wlop:0.8` como parte propia separada por comas | Artista con peso 0,8 |
+| `wlop` como parte propia separada por comas | Artista con peso 1, si el nombre está en la tabla. Las etiquetas comunes están protegidas por una lista de palabras vacías, pero algunas etiquetas y frases cortas con `by` aun así coinciden con un artista (véase abajo). |
+
+Se toleran pequeños errores de escritura: `by wlpo` encuentra `wlop`. Los nombres son los de Danbooru del vocabulario de la tabla, como `wlop`, `mika pikazo`, `chen bin` o `kantoku`. Todavía no hay autocompletado.
+
+Los disparadores reconocidos se eliminan del prompt antes de codificarlo; el resto queda exactamente como se escribió. En un prompt de diseño en JSON (guía regional del Canvas, un diseño compilado escrito a mano o un borrador compilado), los disparadores se leen solo de los textos `caption`; el resto del JSON queda tal como está. Un caption que solo contenía un disparador queda vacío. Un disparador en el caption de una región aplica al artista a toda la imagen: los engrams son un prefijo global, no regional.
+
+Algunas etiquetas corrientes se resuelven a artistas cuyo nombre lleva esa etiqueta entre paréntesis, por ejemplo `wave` → `by hhh (wave)`, `color` → `by kara (color)`, `cotton` → `by mocha (cotton)`, `sunset beach` → `by hammer (sunset beach)`, `silver fox` → `by ginko (silver fox)` o `royal milk` → `by miko (royal milk)`. Las frases cortas `by X` pueden coincidir por prefijo: `by night` encuentra `by nightcat`. La línea de registro del servidor `MOSS-TARD engram: …` nombra cada coincidencia; revísala cuando una etiqueta desaparezca del prompt o aparezca un estilo inesperado.
+
+### Cómo funciona y qué esperar
+
+Los 4 vectores de cada artista reconocido se colocan delante de la codificación del prompt. Un peso distinto de 1 o un prompt largo (de más de unos 64 tokens, que diluyen los engrams) añade además un sesgo de atención que refuerza o debilita la atención hacia esos vectores, como hace ComfyUI. El sesgo añade un pequeño porcentaje al tiempo de generación.
+
+En las pruebas de InvokeAI en una RTX 4090:
+
+- Intensidades o pesos por encima de aproximadamente 1 tienden a sobrecargar la imagen: objetos ajenos, artefactos con forma de letras o un aspecto monocromo.
+- Los prompts largos de etiquetas se ven más limpios que los cortos.
+- Lo marcado que se nota un artista varía mucho entre artistas.
+
 ## LoRA
 
 Los LoRA de MOSS-Image se instalan como cualquier otro y aparecen en **Concepts** en el panel Generate. Funcionan con Base y
@@ -335,7 +375,7 @@ pesos en lugar de fusionarse con ellos.
 ## Escalado
 
 El [panel Upscale](/users-guide/image-generation/upscale/) refina con MOSS-Image, incluidos los LoRA activados. Su
-pestaña MOSS-Image muestra los componentes y los valores predeterminados que usa la pasada de detalle.
+pestaña MOSS-Image muestra los componentes y los valores predeterminados que usa la pasada de detalle. Upscale no tiene selector de engrams: usa la tabla propia de un checkpoint de MOSS-TARD con intensidad 1. En otros modelos MOSS-Image, los disparadores de artistas se quedan en el texto.
 
 ## Limitaciones
 
@@ -347,7 +387,7 @@ pestaña MOSS-Image muestra los componentes y los valores predeterminados que us
 
 | Nodo                              | Función                                                                    |
 | --------------------------------- | -------------------------------------------------------------------------- |
-| **Main Model - MOSS-Image**       | Carga el transformer, y el codificador Qwen3.5 9B y el VAE desde el pipeline o desde los modelos independientes seleccionados |
+| **Main Model - MOSS-Image**       | Carga el transformer, y el codificador Qwen3.5 9B y el VAE desde el pipeline o desde los modelos independientes seleccionados. Sus entradas **Artist Engrams** (una tabla independiente) y **Engram Strength** alimentan la salida **Artist Engrams**, que conectas a la entrada **Artist Engrams** de cada nodo **Prompt - MOSS-Image**, positivo y negativo. Sin esa conexión no se aplica ningún engram y los disparadores se quedan en el texto |
 | **Layout Prompt - MOSS-Image**    | Crea el prompt que codifica el modelo a partir de un prompt, el tamaño de la imagen y una lista de regiones, cada una con un tipo, un caption, el texto visible en las regiones de texto y una caja en píxeles `[x1, y1, x2, y2]` desde la esquina superior izquierda de la imagen. Compila un borrador de diseño al tamaño indicado. Todos los grafos de MOSS-Image de la pestaña Generate y del Canvas lo usan; su entrada de regiones no tiene widget de edición |
 | **Prompt - MOSS-Image**           | Codifica un prompt con el codificador Qwen3.5 9B                           |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Aplican un LoRA, o una colección de ellos, al transformer |

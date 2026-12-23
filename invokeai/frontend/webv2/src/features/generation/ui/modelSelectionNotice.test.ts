@@ -1,6 +1,7 @@
 import type { GenerateSettings } from '@features/generation/core/types';
 import type { TFunction } from 'i18next';
 
+import { COMPONENT_SLOTS } from '@features/generation/core/componentSlots';
 import i18n from 'i18next';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -46,6 +47,12 @@ describe('describeModelSwitchChanges', () => {
       'Turned off, kept for later: 2 concepts and 1 reference image.',
       'Size set to 2848×1600.',
     ]);
+  });
+
+  it('names every component slot, so a removed pick never shows its raw key', () => {
+    for (const { label, setting } of COMPONENT_SLOTS) {
+      expect(t(`widgets.generate.switchSubjects.${setting}`).toLowerCase(), setting).toBe(label.toLowerCase());
+    }
   });
 
   it('says nothing for a switch that changed nothing else', () => {

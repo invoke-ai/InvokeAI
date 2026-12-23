@@ -2,6 +2,7 @@ import type { GenerationModelCatalogItem as ModelConfig } from '@features/genera
 import type { GenerateLora, GenerateModelConfig } from '@features/generation/core/types';
 import type { PromptTriggerKey } from '@features/generation/ui/promptFields/promptFocus';
 
+import { isMossImageEngramTable } from '@features/generation/core/componentCompatibility';
 import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { useWildcards } from '@features/generation/ui/useWildcards';
 import { useMemo } from 'react';
@@ -72,7 +73,7 @@ export const getPromptTriggerOptions = ({
 
   if (selectedModel) {
     for (const model of models) {
-      if (model.type === 'embedding' && model.base === selectedModel.base) {
+      if (model.type === 'embedding' && model.base === selectedModel.base && !isMossImageEngramTable(model)) {
         options.push({
           group: compatibleEmbeddingsLabel,
           kind: 'embedding',

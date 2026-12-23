@@ -183,6 +183,8 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("minimax_h3_text_encoder_model", T.MODEL),
     ("minimax_h3_transformer_model", T.MODEL),
     # Moss Image
+    ("moss_image_engram_model", T.MODEL),
+    ("moss_image_engram_strength", T.FLOAT),
     ("moss_image_layout_prompt", T.STRING),
     ("moss_image_uncond_skip_layers", T.INTEGER),
     # Qwen Image

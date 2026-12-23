@@ -19,7 +19,7 @@ import {
   toGraphContract,
   toModelIdentifier,
 } from '@features/generation/graph';
-import { getDenoisingStartClipping } from '@features/generation/settings';
+import { DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH, getDenoisingStartClipping } from '@features/generation/settings';
 
 import type { UpscaleTileControlNet } from './settings';
 import type { CompiledUpscaleGraph, SpandrelModelConfig, UpscaleWidgetValues } from './types';
@@ -189,6 +189,9 @@ const toPipelineSettings = (settings: UpscaleWidgetValues, model: MainModelConfi
     componentSourceModel: null,
     loras: settings.loras,
     mistralEncoderModel: components.mistralEncoderModel,
+    // A MOSS-TARD checkpoint's own table applies at the default strength; Upscale offers no picker for it.
+    mossImageEngramModel: null,
+    mossImageEngramStrength: DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH,
     qwen35EncoderModel: components.qwen35EncoderModel,
     qwen3EncoderModel: components.qwen3EncoderModel,
     qwen3VLEncoderModel: components.qwen3VlEncoderModel,

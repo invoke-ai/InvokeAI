@@ -42,6 +42,7 @@ import {
   isQwen3Vl8bEncoder,
   isQwen3Vl8bVisionTower,
   isMiniMaxH3ImageEncoder,
+  getMossImageEngramTable,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
   isVisionTextLlm,
@@ -2080,6 +2081,19 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
   };
 };
 
+/** The engram table the loader would hand the prompt nodes: a compatible standalone pick, else the main's own. */
+const getMossImageEngrams = (
+  settings: Pick<GenerateSettings, 'mossImageEngramModel' | 'mossImageEngramStrength'>,
+  model: MainModelConfig
+) => {
+  const standalone = settings.mossImageEngramModel;
+  const source = getMossImageEngramTable(model, standalone);
+
+  return source
+    ? { standalone: source === 'standalone' ? standalone : null, strength: settings.mossImageEngramStrength }
+    : null;
+};
+
 interface MossImagePipelineExtras extends PipelineExtras {
   /** The node whose text the positive encoder reads instead of the prompt: Generate's layout prompt. */
   positivePromptSource?: (
@@ -2100,6 +2114,7 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
     requireComponent(vaeModel, 'MOSS-Image VAE');
   }
 
+  const engrams = getMossImageEngrams(settings, model);
   const graph: BackendGraphContract = { edges: [], id: createId('moss_image_graph'), nodes: {} };
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
   // The negative branch runs only above CFG 1, where the node requires its conditioning.
@@ -2107,6 +2122,8 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
   const modelLoader = addNode(graph, {
     id: 'model_loader',
     model,
+    ...(engrams ? { engram_strength: engrams.strength } : {}),
+    ...(engrams?.standalone ? { engram_model: engrams.standalone } : {}),
     qwen3_5_encoder_model: qwen35EncoderModel ?? undefined,
     type: 'moss_image_model_loader',
     vae_model: vaeModel ?? undefined,
@@ -2144,12 +2161,18 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
   // The denoise node reads the VAE's BatchNorm statistics, which define the latent space it works in.
   addEdge(graph, modelLoader, 'vae', denoise, 'vae');
   addEdge(graph, modelLoader, 'qwen3_5_encoder', posCond, 'qwen3_5_encoder');
+  if (engrams) {
+    addEdge(graph, modelLoader, 'engrams', posCond, 'engrams');
+  }
   const promptSource = extras.positivePromptSource?.(graph, positivePrompt) ?? positivePrompt;
   addEdge(graph, promptSource, 'value', posCond, 'prompt');
   addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
 
   if (negCond) {
     addEdge(graph, modelLoader, 'qwen3_5_encoder', negCond, 'qwen3_5_encoder');
+    if (engrams) {
+      addEdge(graph, modelLoader, 'engrams', negCond, 'engrams');
+    }
     addEdge(graph, negativePrompt, 'value', negCond, 'prompt');
     addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
   }
@@ -2194,6 +2217,7 @@ const buildMossImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
 
   addMetadata(graph, output, settings, model, 'moss_image_txt2img', projectSettings, {
     moss_image_uncond_skip_layers: [...settings.mossImageUncondSkipLayers],
+    ...(getMossImageEngrams(settings, model) ? { moss_image_engram_strength: settings.mossImageEngramStrength } : {}),
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');

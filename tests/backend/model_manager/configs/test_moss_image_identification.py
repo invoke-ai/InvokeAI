@@ -14,6 +14,7 @@ import gguf
 import numpy as np
 import pytest
 import torch
+from safetensors.torch import load_file, save_file
 
 from invokeai.backend.model_hash.model_hash import ModelHash
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
@@ -25,12 +26,20 @@ from invokeai.backend.model_manager.configs.main import (
     Main_GGUF_MossImage_Config,
 )
 from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
+from invokeai.backend.model_manager.configs.textual_inversion import (
+    TI_File_MossImage_Config,
+    TI_File_SD1_Config,
+    TI_File_SD2_Config,
+    TI_File_SDXL_Config,
+)
 from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from tests.backend.model_manager.load.moss_image_fixtures import CONVROT_MARKER, fuse_qkv_keys, int8_convrot_keys
 from tests.backend.model_manager.load.state_dicts import moss_image_dit_keys, moss_image_vae_keys
 from tests.backend.model_manager.load.state_dicts.utils import write_shrunk_safetensors
+from tests.backend.moss_image.engram_fixtures import ARTISTS, engram_rows, vocab_json, write_engram_file
 from tests.fixtures.quantized_payloads import q8_cr_marker, quantize_convrot, write_gguf
 
 Keys = dict[str, tuple[list[int], str]]
@@ -473,3 +482,114 @@ def test_a_pipeline_folder_with_another_transformer_is_refused(tmp_path: Path) -
     refusal = result.details[Main_Diffusers_MossImage_Config.__name__]
     assert isinstance(refusal, InvalidMatchError)
     assert "SomethingElse" in str(refusal)
+
+
+def _with_engram_table(path: Path, *, metadata: dict[str, str] | None, rows: int = len(ARTISTS)) -> Path:
+    """A shrunk transformer file with MOSS-TARD's table added, which the shrinking helper would cut to a few values."""
+    tensors = load_file(path)
+    tensors["moss_engrams.weight"] = engram_rows(rows)
+    save_file(tensors, str(path), metadata=metadata)
+    return path
+
+
+_MOSS_TARD_METADATA = {"vocab_json": vocab_json(ARTISTS), "engram.tensor_key": "moss_engrams.weight"}
+
+
+@pytest.mark.parametrize("layout", ["bf16-fused", "int8-convrot"])
+def test_a_moss_tard_checkpoint_is_the_same_main_model_and_offers_its_engrams(tmp_path: Path, layout: str) -> None:
+    if layout == "bf16-fused":
+        path = write_shrunk_safetensors(tmp_path / "MossTard_v1_bf16.safetensors", fuse_qkv_keys(_dit()))
+    else:
+        keys, markers = int8_convrot_keys(_dit())
+        path = write_shrunk_safetensors(tmp_path / "MossTard_v1_int8_convrot.safetensors", keys, markers=markers)
+    _with_engram_table(path, metadata=_MOSS_TARD_METADATA)
+
+    result = _identify(path)
+
+    assert type(result.config) is Main_Checkpoint_MossImage_Config
+    assert result.match_count == 1
+    assert result.config.has_artist_engrams is True
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [None, {"engram.tensor_key": "moss_engrams.weight"}, {"vocab_json": "{not json"}, {"vocab_json": "{}"}],
+    ids=["no-metadata", "no-vocab", "broken-vocab", "empty-vocab"],
+)
+def test_a_table_without_a_usable_vocabulary_is_not_offered_but_the_checkpoint_still_installs(
+    tmp_path: Path, metadata: dict[str, str] | None
+) -> None:
+    path = write_shrunk_safetensors(tmp_path / "moss.safetensors", fuse_qkv_keys(_dit()))
+    _with_engram_table(path, metadata=metadata)
+
+    result = _identify(path)
+
+    assert type(result.config) is Main_Checkpoint_MossImage_Config
+    assert result.config.has_artist_engrams is False
+
+
+def test_a_table_with_a_row_missing_is_not_offered(tmp_path: Path) -> None:
+    path = write_shrunk_safetensors(tmp_path / "moss.safetensors", fuse_qkv_keys(_dit()))
+    _with_engram_table(path, metadata=_MOSS_TARD_METADATA, rows=len(ARTISTS) - 1)
+
+    assert _identify(path).config.has_artist_engrams is False
+
+
+@pytest.mark.parametrize("override", [True, False])
+def test_an_override_of_the_engram_flag_wins_over_the_header(tmp_path: Path, override: bool) -> None:
+    path = write_shrunk_safetensors(tmp_path / "moss.safetensors", fuse_qkv_keys(_dit()))
+    _with_engram_table(path, metadata=_MOSS_TARD_METADATA)
+    mod = ModelOnDisk(path)
+    fields = {**ModelConfigFactory.build_common_fields(mod), "has_artist_engrams": override}
+
+    config = Main_Checkpoint_MossImage_Config.from_model_on_disk(mod, fields)
+
+    assert config.has_artist_engrams is override
+
+
+def test_a_plain_transformer_offers_no_engrams(tmp_path: Path) -> None:
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-image-dit.safetensors", _dit()))
+
+    assert result.config.has_artist_engrams is False
+
+
+def test_a_standalone_engram_table_is_a_moss_image_embedding(tmp_path: Path) -> None:
+    result = _identify(write_engram_file(tmp_path / "MossTard_v1_engrams_only_bf16.safetensors"))
+
+    assert type(result.config) is TI_File_MossImage_Config
+    assert result.config.type is ModelType.TextualInversion
+    assert result.config.base is BaseModelType.MossImage
+    assert result.config.format is ModelFormat.EmbeddingFile
+    assert result.match_count == 1
+
+
+@pytest.mark.parametrize("config", [TI_File_SD1_Config, TI_File_SD2_Config, TI_File_SDXL_Config])
+def test_the_stable_diffusion_embedding_configs_refuse_an_engram_table(tmp_path: Path, config: type) -> None:
+    path = write_engram_file(tmp_path / "MossTard_v1_engrams_only_bf16.safetensors")
+
+    with pytest.raises(NotAMatchError):
+        config.from_model_on_disk(ModelOnDisk(path), {})
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["no-vocab", "other-width", "two-dimensional", "extra-tensor", "row-mismatch"],
+)
+def test_a_file_that_is_not_an_engram_table_is_not_a_moss_image_embedding(tmp_path: Path, case: str) -> None:
+    path = tmp_path / "table.safetensors"
+    tensors = {"weight": engram_rows()}
+    metadata = {"vocab_json": vocab_json(ARTISTS)}
+    if case == "no-vocab":
+        metadata = {}
+    elif case == "other-width":
+        tensors = {"weight": torch.ones(len(ARTISTS), 2, 2560, dtype=torch.bfloat16)}
+    elif case == "two-dimensional":
+        tensors = {"weight": torch.ones(len(ARTISTS), 4096, dtype=torch.bfloat16)}
+    elif case == "extra-tensor":
+        tensors["other"] = torch.ones(2)
+    elif case == "row-mismatch":
+        tensors = {"weight": engram_rows(len(ARTISTS) + 1)}
+    save_file(tensors, str(path), metadata=metadata)
+
+    with pytest.raises(NotAMatchError):
+        TI_File_MossImage_Config.from_model_on_disk(ModelOnDisk(path), {})
