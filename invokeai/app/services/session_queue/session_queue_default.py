@@ -323,7 +323,12 @@ class SessionQueue(SessionQueueBase):
             # Checked under the admission lock: the room the survey saw may have been taken meanwhile.
             if all_or_none and min(len(prepared_values), max_new_queue_items) < requested_count:
                 max_new_queue_items = 0
-            priority = q.session_queue.top_pending_priority(queue_id) + 1 if prepend else 0
+            priority = 0
+            if prepend:
+                if self.__invoker.services.configuration.remote_workers_enabled:
+                    priority = q.session_queue.top_admission_backlog_priority(queue_id) + 1
+                else:
+                    priority = q.session_queue.top_pending_priority(queue_id) + 1
             values_to_insert = prepared_values[:max_new_queue_items]
             if priority != 0:
                 values_to_insert = [(*value[:5], priority, *value[6:]) for value in values_to_insert]
@@ -1592,17 +1597,20 @@ class SessionQueue(SessionQueueBase):
                 RetriedQueueItem(source_item_id=root_item_id, item_id=item_id) for root_item_id, _, item_id in admitted
             ],
         )
-        self.__invoker.services.events.emit_queue_items_retried(
-            retry_result,
-            user_ids=list(dict.fromkeys(user_id for _, user_id, _ in admitted)),
-            retried_item_ids_by_user=retried_item_ids_by_user,
-        )
-        if self.__invoker.services.configuration.remote_workers_enabled:
-            remote_roots = {root_id for root_id, _, _, has_remote_dispatch in clones if has_remote_dispatch}
-            remote_item_ids = [item_id for root_id, _, item_id in admitted if root_id in remote_roots]
-            if remote_item_ids:
-                from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
+        try:
+            self.__invoker.services.events.emit_queue_items_retried(
+                retry_result,
+                user_ids=list(dict.fromkeys(user_id for _, user_id, _ in admitted)),
+                retried_item_ids_by_user=retried_item_ids_by_user,
+            )
+        finally:
+            # The clones have committed, even if publishing their notification fails.
+            if self.__invoker.services.configuration.remote_workers_enabled:
+                remote_roots = {root_id for root_id, _, _, has_remote_dispatch in clones if has_remote_dispatch}
+                remote_item_ids = [item_id for root_id, _, item_id in admitted if root_id in remote_roots]
+                if remote_item_ids:
+                    from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
 
-                self._remote_worker_runtime_used = True
-                schedule_remote_worker_pools(remote_item_ids, self.__invoker.services)
+                    self._remote_worker_runtime_used = True
+                    schedule_remote_worker_pools(remote_item_ids, self.__invoker.services)
         return retry_result

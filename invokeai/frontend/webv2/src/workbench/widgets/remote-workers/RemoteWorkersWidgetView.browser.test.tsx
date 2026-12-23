@@ -6,6 +6,7 @@ import { loadRemoteWorkersSettings, getRemoteWorkersSettings } from '@features/q
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { system } from '@theme/system';
+import { createInstance } from 'i18next';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,12 +14,12 @@ import { page, userEvent } from 'vitest/browser';
 
 import { RemoteWorkersWidgetView } from './RemoteWorkersWidgetView';
 
-const mocks = vi.hoisted(() => ({ apiFetchJson: vi.fn() }));
+const mocks = vi.hoisted(() => ({ apiFetchJson: vi.fn(), translate: vi.fn((key: string) => key) }));
 vi.mock('@platform/transport/http', async (importOriginal) => ({
   ...(await importOriginal<typeof HttpModule>()),
   apiFetchJson: (...args: unknown[]) => mocks.apiFetchJson(...args),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mocks.translate }) }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -82,6 +83,15 @@ describe('Remote Workers credential lifecycle', () => {
   });
 
   it('retains a rejected address draft and only changes active workers after Done succeeds', async () => {
+    const response = await fetch('/locales/de.json');
+    expect(response.ok).toBe(true);
+    const locale = (await response.json()) as {
+      widgets: { remoteWorkers: { workers: { invalidAddresses: string; saveError: string } } };
+    };
+    const german = locale.widgets.remoteWorkers.workers;
+    const i18n = createInstance();
+    await i18n.init({ lng: 'de', fallbackLng: false, resources: { de: { translation: locale } } });
+    mocks.translate.mockImplementation((key) => i18n.t(key));
     let savedUrls = workerUrl;
     let rejectSave = true;
     const writes = () => mocks.apiFetchJson.mock.calls.filter(([, init]) => init?.method === 'PUT');
@@ -135,10 +145,14 @@ describe('Remote Workers credential lifecycle', () => {
       expect(editor()?.value).toBe('https://');
       expect(writes()).toHaveLength(0);
       expect(getRemoteWorkersSettings().workerUrls).toBe(workerUrl);
+      await act(() => userEvent.click(button('doneEditingAddresses')!));
+      await expect.poll(() => host.querySelector('[role="alert"]')?.textContent).toBe(german.invalidAddresses);
+      expect(editor()?.value).toBe('https://');
+      expect(writes()).toHaveLength(0);
       const draft = 'https://Worker.test:443/A/';
       await act(() => userEvent.fill(editor()!, draft));
       await act(() => userEvent.click(button('doneEditingAddresses')!));
-      await expect.poll(() => host.querySelector('[role="alert"]')?.textContent).toBe('Address not authorized');
+      await expect.poll(() => host.querySelector('[role="alert"]')?.textContent).toBe(german.saveError);
       expect(editor()?.value).toBe(draft);
       expect(getRemoteWorkersSettings().workerUrls).toBe(workerUrl);
       rejectSave = false;
@@ -146,6 +160,56 @@ describe('Remote Workers credential lifecycle', () => {
       await expect.poll(editor).toBeNull();
       expect(getRemoteWorkersSettings().workerUrls).toBe('https://worker.test/A');
       expect(writes()).toHaveLength(2);
+    } finally {
+      mocks.translate.mockImplementation((key) => key);
+      await act(() => root.unmount());
+      accountLifecycle.invalidate();
+      host.remove();
+    }
+  });
+
+  it('announces a rejected preference save and clears the alert after a successful retry', async () => {
+    let enabled = true;
+    let rejectSave = true;
+    mocks.apiFetchJson.mockReset().mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/v1/remote_workers/settings') {
+        if (init?.method === 'PUT') {
+          if (rejectSave) {
+            return Promise.reject(new ApiError(JSON.stringify({ detail: 'Settings rejected' }), 422));
+          }
+          const settings = JSON.parse(String(init.body));
+          enabled = settings.enabled;
+          return Promise.resolve(settings);
+        }
+        return Promise.resolve({ enabled, adminAutoTransferEnabled: false });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${path}`));
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        accountLifecycle.activate('remote-worker-preference-error');
+        await loadRemoteWorkersSettings();
+        root.render(
+          <ChakraProvider value={system}>
+            <RemoteWorkersWidgetView {...widgetProps} />
+          </ChakraProvider>
+        );
+      });
+      const toggle = page.getByText('widgets.remoteWorkers.enable', { exact: true });
+      await act(() => userEvent.click(toggle));
+      await expect
+        .poll(() => host.querySelector('[role="alert"]')?.textContent)
+        .toBe('widgets.remoteWorkers.errors.settingsSaveFailed');
+      await expect.poll(() => getRemoteWorkersSettings().enabled).toBe(true);
+      rejectSave = false;
+      await act(() => userEvent.click(toggle));
+      await expect.poll(() => enabled).toBe(false);
+      await expect.poll(() => host.querySelector('[role="alert"]')).toBeNull();
+      await act(() => loadRemoteWorkersSettings());
+      expect(getRemoteWorkersSettings().enabled).toBe(false);
     } finally {
       await act(() => root.unmount());
       accountLifecycle.invalidate();

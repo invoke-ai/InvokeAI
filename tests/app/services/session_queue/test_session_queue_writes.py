@@ -2070,7 +2070,7 @@ def test_revoked_unstarted_remote_only_job_fails_atomically(queue: SessionQueue,
 
 @pytest.mark.usefixtures("approved_remote_worker")
 @pytest.mark.parametrize("status", ["canceled", "in_progress", "waiting"])
-def test_revoked_job_failure_does_not_overwrite_started_or_canceled_item(
+def test_revoked_job_failure_preserves_active_canceled_or_primary_started_item(
     queue: SessionQueue, monkeypatch, status
 ) -> None:
     from types import SimpleNamespace
@@ -2085,10 +2085,9 @@ def test_revoked_job_failure_does_not_overwrite_started_or_canceled_item(
     if status == "canceled":
         queue.cancel_queue_item(item_id)
     else:
-        assert (
-            queue.transition_queue_item_if_status(item_id, "in_progress", ("pending",), device="remote:Worker")
-            is not None
-        )
+        # A suspended primary execution is not a remote admission retry.
+        device = "cuda:0" if status == "waiting" else "remote:Worker"
+        assert queue.transition_queue_item_if_status(item_id, "in_progress", ("pending",), device=device) is not None
         if status == "waiting":
             assert queue.transition_queue_item_if_status(item_id, "waiting", ("in_progress",)) is not None
     monkeypatch.setattr(worker_pool, "_destination_policy", lambda: WorkerDestinationPolicy([], {}))
@@ -2108,6 +2107,77 @@ def test_revoked_job_failure_does_not_overwrite_started_or_canceled_item(
     item = queue.get_queue_item(item_id)
     assert item.status == status
     assert item.error_type != "RemoteWorkerConfigurationError"
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+def test_revoked_requeued_remote_job_releases_capacity_after_restart(
+    database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+    from invokeai.app.util.remote_worker_security import WorkerDestinationPolicy
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    queue = _service(database, events, max_queue_size=1, remote_workers_enabled=True)
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), False, "alice")).item_ids
+    assert queue.transition_queue_item_if_status(item_id, "in_progress", ("pending",), device="remote:Worker")
+    assert queue.transition_queue_item_if_status(item_id, "waiting", ("in_progress",))
+    assert queue.get_queue_item(item_id).started_at is not None
+    assert queue.get_admission_backlog_count(QUEUE) == 1
+    assert asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).enqueued == 0
+
+    monkeypatch.setattr(worker_pool, "_destination_policy", lambda: WorkerDestinationPolicy([], {}))
+    queue = _service(database, events, max_queue_size=1, remote_workers_enabled=True)
+    assert queue.get_queue_item(item_id).status == "pending"
+    assert queue.get_admission_backlog_count(QUEUE) == 1
+    assert asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).enqueued == 0
+
+    assert not worker_pool.ensure_remote_worker_pool(SimpleNamespace(session_queue=queue), item_id)
+    item = queue.get_queue_item(item_id)
+    assert item.status == "failed"
+    assert item.error_type == "RemoteWorkerConfigurationError"
+    assert "no longer authorized" in item.error_message
+    assert queue.get_admission_backlog_count(QUEUE) == 0
+    [local_id] = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).item_ids
+    assert queue.dequeue(device="cuda:0").item_id == local_id
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+def test_revoked_remote_job_failure_does_not_overwrite_newer_waiting_sequence(
+    queue: SessionQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+    from invokeai.app.util.remote_worker_security import WorkerDestinationPolicy
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), False, "alice")).item_ids
+    assert queue.transition_queue_item_if_status(item_id, "in_progress", ("pending",), device="remote:Worker")
+    assert queue.transition_queue_item_if_status(item_id, "waiting", ("in_progress",))
+    observed_sequence = queue.get_queue_item(item_id).status_sequence
+    monkeypatch.setattr(worker_pool, "_destination_policy", lambda: WorkerDestinationPolicy([], {}))
+    original_settings = worker_pool._settings_for_queue_item
+
+    def claim_and_requeue(snapshot):
+        settings = original_settings(snapshot)
+        assert snapshot.status_sequence == observed_sequence
+        assert queue.transition_queue_item_if_status(item_id, "in_progress", ("waiting",), device="remote:Worker")
+        assert queue.transition_queue_item_if_status(item_id, "waiting", ("in_progress",))
+        return settings
+
+    services = SimpleNamespace(session_queue=queue)
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_pool, "_settings_for_queue_item", claim_and_requeue)
+        assert not worker_pool.ensure_remote_worker_pool(services, item_id)
+
+    item = queue.get_queue_item(item_id)
+    assert item.status == "waiting"
+    assert item.status_sequence > observed_sequence
+    assert item.error_type is None
+    assert not worker_pool.ensure_remote_worker_pool(services, item_id)
+    assert queue.get_queue_item(item_id).status == "failed"
 
 
 @pytest.mark.parametrize("mode", ["Distributed", "Remote Only"])
@@ -2240,6 +2310,112 @@ def test_mixed_retry_schedules_only_the_remote_clone(queue: SessionQueue, monkey
     assert schedule.call_args.args[0] == [clones[remote_id]]
     claimed = queue.dequeue(device="cuda:0")
     assert claimed is not None and claimed.item_id == clones[local_id]
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+@pytest.mark.parametrize("mode", ["Distributed", "Remote Only"])
+def test_committed_remote_retry_schedules_once_when_notification_fails(
+    queue: SessionQueue,
+    events: TestEventService,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: Literal["Distributed", "Remote Only"],
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    schedule = Mock()
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+    [remote_id] = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch(mode), False, "alice")).item_ids
+    [local_id] = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).item_ids
+    queue.cancel_queue_item(remote_id)
+    queue.cancel_queue_item(local_id)
+    schedule.reset_mock()
+    notification = Mock(side_effect=RuntimeError("notification unavailable"))
+    monkeypatch.setattr(events, "emit_queue_items_retried", notification)
+
+    with pytest.raises(RuntimeError, match="notification unavailable"):
+        queue.retry_items_by_id(QUEUE, [local_id, remote_id])
+
+    notification.assert_called_once()
+    pending = queue.get_root_queue_item_ids(QUEUE, "alice", ("pending",))
+    assert len(pending) == 2
+    clones = {queue.get_queue_item(item_id).retried_from_item_id: item_id for item_id in pending}
+    assert set(clones) == {local_id, remote_id}
+    schedule.assert_called_once()
+    assert schedule.call_args.args[0] == [clones[remote_id]]
+
+
+def test_disabled_native_retry_keeps_notification_failure_contract(
+    database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    queue = _service(database, events, remote_workers_enabled=False)
+    [item_id] = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).item_ids
+    queue.cancel_queue_item(item_id)
+    schedule = Mock(side_effect=AssertionError("Disabled queue entered remote scheduler"))
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+    monkeypatch.setattr(events, "emit_queue_items_retried", Mock(side_effect=RuntimeError("notification unavailable")))
+
+    with pytest.raises(RuntimeError, match="notification unavailable"):
+        queue.retry_items_by_id(QUEUE, [item_id])
+
+    [clone_id] = queue.get_root_queue_item_ids(QUEUE, "alice", ("pending",))
+    assert queue.get_queue_item(clone_id).retried_from_item_id == item_id
+    schedule.assert_not_called()
+
+
+@pytest.mark.usefixtures("approved_remote_worker")
+@pytest.mark.parametrize("requeued", [False, True])
+def test_remote_prepend_overtakes_parked_remote_work(
+    database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch, requeued: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import worker_pool
+
+    monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+    queue = _service(database, events, remote_workers_enabled=True)
+    # A native parent already executing does not compete for the next prepend priority.
+    _item(database, status="waiting", priority=100, started_at="2026-01-01 00:00:00.000")
+    worker = WorkerSpec(url="http://remote-worker.test:9090", name="Remote 1", slot=1)
+    services = SimpleNamespace(session_queue=queue)
+    first = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), True, "alice"))
+    [first_id] = first.item_ids
+    assert first.priority == 1
+    assert queue.dequeue(device="cuda:0") is None
+    if requeued:
+        claimed = _claim_for_worker(services, queue_id=QUEUE, user_id="alice", worker=worker, excluded=set())
+        assert claimed is not None and claimed[0].item_id == first_id
+        assert queue.transition_queue_item_if_status(first_id, "waiting", ("in_progress",)) is not None
+    assert queue.get_queue_item(first_id).status == "waiting"
+
+    second = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), True, "alice"))
+    [second_id] = second.item_ids
+    assert second.priority == 2
+    assert queue.dequeue(device="cuda:0") is None
+    claimed = _claim_for_worker(services, queue_id=QUEUE, user_id="alice", worker=worker, excluded=set())
+    assert claimed is not None and claimed[0].item_id == second_id
+    assert queue.get_queue_item(first_id).status == "waiting"
+
+
+def test_disabled_native_prepend_keeps_pending_only_priority(
+    database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("Native prepend entered the remote backlog priority query")
+
+    monkeypatch.setattr(SessionQueueQueries, "top_admission_backlog_priority", unexpected)
+    queue = _service(database, events, remote_workers_enabled=False, session_queue_mode="FIFO")
+    _item(database, status="waiting", priority=100)
+    first = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), True, "alice"))
+    second = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), True, "alice"))
+    assert (first.priority, second.priority) == (1, 2)
+    claimed = queue.dequeue(device="cuda:0")
+    assert claimed is not None and claimed.item_id == second.item_ids[0]
 
 
 def test_previously_enabled_runtime_is_stopped_even_if_disabled_before_shutdown(

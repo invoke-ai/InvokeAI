@@ -15,6 +15,7 @@ vi.mock('@platform/transport/http', async (importOriginal) => ({
 
 import { ApiError } from '@platform/transport/http';
 
+import { applyRemoteWorkersToGraph, captureRemoteWorkersSettings } from './remoteWorkersGraph';
 import {
   DEFAULT_REMOTE_WORKERS_SETTINGS,
   ensureRemoteWorkersSettings,
@@ -22,6 +23,7 @@ import {
   getRemoteWorkersSettings,
   loadRemoteWorkersSettings,
   remoteWorkersAvailabilityStore,
+  remoteWorkersSettingsSaveErrorStore,
   saveRemoteWorkerAddresses,
   setRemoteWorkerEnabled,
   setRemoteWorkerName,
@@ -264,6 +266,151 @@ describe('remote worker server settings', () => {
     await loadRemoteWorkersSettings();
     expect(remoteWorkersAvailabilityStore.getSnapshot().autoTransferEnabled).toBe(true);
     expect(getRemoteWorkersSettings().autoTransferMissingModels).toBe(true);
+  });
+
+  it('persists local-only mode after the server discards a stale transfer host and rebases queued edits', async () => {
+    vi.useFakeTimers();
+    const saved = {
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
+      enabled: true,
+      workerUrls: 'https://worker.test/A',
+      modelTransferHost: '192.168.1.200',
+    };
+    mocks.apiFetchJson.mockResolvedValue({ ...saved, adminAutoTransferEnabled: true });
+    await loadRemoteWorkersSettings();
+    const { promise: first, resolve: resolveFirst } = deferred();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson
+      .mockReturnValueOnce(first)
+      .mockImplementation((_path: string, init?: RequestInit) => Promise.resolve(JSON.parse(String(init?.body))));
+    setRemoteWorkersSettings({ enabled: false });
+    await vi.advanceTimersByTimeAsync(250);
+    setRemoteWorkersSettings({ keepRemoteCopies: true });
+    await vi.advanceTimersByTimeAsync(250);
+    const acknowledged = { ...saved, enabled: false, modelTransferHost: '' };
+    resolveFirst(acknowledged);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+    const persisted = { ...acknowledged, keepRemoteCopies: true };
+    expect(JSON.parse(String(mocks.apiFetchJson.mock.calls[1]?.[1]?.body))).toEqual(persisted);
+    expect(getRemoteWorkersSettings()).toEqual(persisted);
+
+    mocks.apiFetchJson.mockResolvedValue({ ...persisted, adminAutoTransferEnabled: false });
+    await loadRemoteWorkersSettings();
+    expect(getRemoteWorkersSettings()).toEqual(persisted);
+    const graph = { id: 'native', nodes: { prompt: { id: 'prompt', type: 'string' } }, edges: [] };
+    expect(applyRemoteWorkersToGraph(graph, null, 'gallery', captureRemoteWorkersSettings())).toBe(graph);
+  });
+
+  it('reports rejected preferences after rollback and clears the error on acknowledged retry or account change', async () => {
+    vi.useFakeTimers();
+    const saved = { ...DEFAULT_REMOTE_WORKERS_SETTINGS, enabled: true };
+    mocks.apiFetchJson.mockResolvedValue(saved);
+    await loadRemoteWorkersSettings();
+    mocks.apiFetchJson.mockImplementation((_path: string, init?: RequestInit) =>
+      init?.method === 'PUT' ? Promise.reject(new Error('Settings rejected')) : Promise.resolve(saved)
+    );
+    setRemoteWorkersSettings({ enabled: false });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(getRemoteWorkersSettings().enabled).toBe(true);
+    expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(true);
+
+    mocks.apiFetchJson.mockImplementation((_path: string, init?: RequestInit) =>
+      Promise.resolve(init?.method === 'PUT' ? JSON.parse(String(init.body)) : saved)
+    );
+    setRemoteWorkersSettings({ enabled: false });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(getRemoteWorkersSettings().enabled).toBe(false);
+    expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(false);
+
+    mocks.apiFetchJson.mockRejectedValueOnce(new Error('Settings rejected'));
+    setRemoteWorkersSettings({ enabled: true });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(true);
+    accountLifecycle.activate('new-settings-owner');
+    await loadRemoteWorkersSettings();
+    expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(false);
+  });
+
+  it.each([false, true])(
+    'requires reconciliation after a lost settings write response (committed=%s)',
+    async (committed) => {
+      vi.useFakeTimers();
+      const saved = { ...DEFAULT_REMOTE_WORKERS_SETTINGS, workerUrls: 'https://worker.test/A' };
+      mocks.apiFetchJson.mockResolvedValue(saved);
+      await loadRemoteWorkersSettings();
+      const owner = captureAccountScope();
+      mocks.apiFetchJson.mockRejectedValue(new Error('Connection lost'));
+      setRemoteWorkersSettings({ enabled: true, dispatchMode: 'remote_only' });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(true);
+      expect(getRemoteWorkersSettings()).toEqual(saved);
+      expect(await ensureRemoteWorkersSettings(owner)).toBe(false);
+      const graph = { id: 'native', nodes: { prompt: { id: 'prompt', type: 'string' } }, edges: [] };
+      expect(applyRemoteWorkersToGraph(graph, null, 'gallery', captureRemoteWorkersSettings())).toBe(graph);
+
+      // The failed response might have been lost after the primary committed the new preference.
+      const persisted = committed ? { ...saved, enabled: true, dispatchMode: 'remote_only' as const } : saved;
+      mocks.apiFetchJson.mockResolvedValue(persisted);
+      expect(await ensureRemoteWorkersSettings(owner)).toBe(true);
+      expect(getRemoteWorkersSettings()).toEqual(persisted);
+      expect(ensureRemoteWorkersSettings(owner)).toBe(true);
+    }
+  );
+
+  it('keeps readiness invalid after an older write fails until the queued replacement is acknowledged', async () => {
+    vi.useFakeTimers();
+    const { promise: first, reject: rejectFirst } = deferred();
+    const { promise: second, resolve: resolveSecond } = deferred();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const owner = captureAccountScope();
+    setRemoteWorkersSettings({ enabled: true });
+    await vi.advanceTimersByTimeAsync(250);
+    setRemoteWorkersSettings({ enabled: false });
+    await vi.advanceTimersByTimeAsync(250);
+    rejectFirst(new Error('Connection lost'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+    expect(await ensureRemoteWorkersSettings(owner)).toBe(false);
+    resolveSecond(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ensureRemoteWorkersSettings(owner)).toBe(true);
+    expect(getRemoteWorkersSettings()).toEqual(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(false);
+  });
+
+  it('persists edits made while a replacement write is recovering from an older failure', async () => {
+    vi.useFakeTimers();
+    const { promise: first, reject: rejectFirst } = deferred();
+    const { promise: second, resolve: resolveSecond } = deferred();
+    const { promise: third, resolve: resolveThird } = deferred();
+    mocks.apiFetchJson.mockClear();
+    mocks.apiFetchJson.mockReturnValueOnce(first).mockReturnValueOnce(second).mockReturnValueOnce(third);
+    const owner = captureAccountScope();
+    setRemoteWorkersSettings({ enabled: true });
+    await vi.advanceTimersByTimeAsync(250);
+    setRemoteWorkersSettings({ enabled: false });
+    await vi.advanceTimersByTimeAsync(250);
+    rejectFirst(new Error('Connection lost'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+    expect(await ensureRemoteWorkersSettings(owner)).toBe(false);
+
+    setRemoteWorkersSettings({ keepRemoteCopies: true });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(2);
+    resolveSecond(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apiFetchJson).toHaveBeenCalledTimes(3);
+    const persisted = { ...DEFAULT_REMOTE_WORKERS_SETTINGS, keepRemoteCopies: true };
+    expect(JSON.parse(String(mocks.apiFetchJson.mock.calls[2]?.[1]?.body))).toEqual(persisted);
+    expect(await ensureRemoteWorkersSettings(owner)).toBe(false);
+    resolveThird(persisted);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ensureRemoteWorkersSettings(owner)).toBe(true);
+    expect(getRemoteWorkersSettings()).toEqual(persisted);
+    expect(remoteWorkersSettingsSaveErrorStore.getSnapshot().failed).toBe(false);
   });
 
   it('fails closed for absent transfer permission and clears it on account change or master disablement', async () => {

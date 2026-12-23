@@ -472,6 +472,35 @@ def test_matching_embedded_tags_allow_sidecar_for_missing_tags(storage, real_sou
     assert len(_sidecars(storage)) == 1
 
 
+@pytest.mark.ffmpeg
+def test_native_transient_metadata_read_retains_sidecar_fallback(storage, real_source, monkeypatch):
+    from invokeai.app.util.mp4_metadata import Mp4MetadataError
+
+    original = real_source.read_bytes()
+    inspected = read_mp4_tags(real_source, strict=True)
+    assert not inspected.keys() & {"invokeai_metadata", "invokeai_graph", "invokeai_workflow"}
+
+    def read_once(path, **kwargs):
+        if inspect.call_count == 1:
+            raise OSError("transient read failure")
+        return read_mp4_tags(path, **kwargs)
+
+    inspect = MagicMock(side_effect=read_once)
+    monkeypatch.setattr("invokeai.app.services.video_files.video_files_disk.read_mp4_tags", inspect)
+    monkeypatch.setattr(
+        "invokeai.app.services.video_files.video_files_disk.write_mp4_tags",
+        MagicMock(side_effect=Mp4MetadataError("simulated remux failure")),
+    )
+
+    storage.save(source_path=real_source, video_name=VIDEO_NAME, metadata='{"seed": 8}', move_source=False)
+
+    assert inspect.call_count == 2
+    assert inspect.call_args.kwargs["strict"] is True
+    assert storage.get_path(VIDEO_NAME).read_bytes() == original
+    assert len(_sidecars(storage)) == 1
+    assert real_source.read_bytes() == original
+
+
 def test_unreadable_source_provenance_cannot_be_published(storage, tmp_path, monkeypatch):
     source = _make_source(tmp_path)
     monkeypatch.setattr(

@@ -110,6 +110,22 @@ const normalizeSettings = (value: unknown): RemoteWorkersSettings => {
 };
 
 export const remoteWorkersStore = createExternalStore<RemoteWorkersSettings>(makeDefaultSettings());
+export const remoteWorkersSettingsSaveErrorStore = createExternalStore({ failed: false });
+
+type RemoteWorkerAddressErrorKey =
+  | 'widgets.remoteWorkers.workers.invalidAddresses'
+  | 'widgets.remoteWorkers.workers.addressSaveUnavailable'
+  | 'widgets.remoteWorkers.workers.addressSaveCancelled'
+  | 'widgets.remoteWorkers.workers.precedingSaveFailed';
+
+export class RemoteWorkerAddressError extends Error {
+  readonly translationKey: RemoteWorkerAddressErrorKey;
+
+  constructor(translationKey: RemoteWorkerAddressErrorKey) {
+    super(translationKey);
+    this.translationKey = translationKey;
+  }
+}
 
 // Server capability is not a user preference and must never be persisted in a settings PUT.
 export const remoteWorkersAvailabilityStore = createExternalStore<{
@@ -129,6 +145,8 @@ const isAdminDisabled = (error: unknown): boolean =>
   getApiErrorCode(error) === 'remote_workers_disabled';
 
 let loadedEpoch: number | null = null;
+// The last server-acknowledged settings are distinct from optimistic preference edits.
+let confirmedSettings = makeDefaultSettings();
 type SettingsPatch = Partial<Omit<RemoteWorkersSettings, 'workerUrls'>> & { workerUrls?: never };
 let pendingBeforeLoad: SettingsPatch = {};
 type AddressSave = {
@@ -156,9 +174,9 @@ const cancelPendingSave = (): void => {
   }
   saveTimer = undefined;
   pendingSave = undefined;
-  pendingAddress?.reject(new Error('Remote worker address save was cancelled.'));
+  pendingAddress?.reject(new RemoteWorkerAddressError('widgets.remoteWorkers.workers.addressSaveCancelled'));
   pendingAddress = undefined;
-  saveInFlight?.address?.reject(new Error('Remote worker address save was cancelled.'));
+  saveInFlight?.address?.reject(new RemoteWorkerAddressError('widgets.remoteWorkers.workers.addressSaveCancelled'));
 };
 
 const acceptAdminDisabled = (owner: AccountScope): void => {
@@ -168,10 +186,12 @@ const acceptAdminDisabled = (owner: AccountScope): void => {
   settingsRevision += 1;
   pendingBeforeLoad = {};
   cancelPendingSave();
+  remoteWorkersSettingsSaveErrorStore.setSnapshot({ failed: false });
   remoteWorkersAvailabilityStore.setSnapshot({ status: 'disabled', autoTransferEnabled: false });
   // This is an authoritative local-only baseline, not a transient read failure.
   loadedEpoch = owner.epoch;
-  remoteWorkersStore.setSnapshot(makeDefaultSettings());
+  confirmedSettings = makeDefaultSettings();
+  remoteWorkersStore.setSnapshot(confirmedSettings);
 };
 
 const acceptBootstrapDisabled = (owner: AccountScope): boolean => {
@@ -216,7 +236,7 @@ const flushPendingSave = (): void => {
     return;
   }
   if (!isAccountScopeCurrent(pending.owner)) {
-    pending.address?.reject(new Error('The account changed before the address save could start.'));
+    pending.address?.reject(new RemoteWorkerAddressError('widgets.remoteWorkers.workers.addressSaveCancelled'));
     return;
   }
 
@@ -228,22 +248,61 @@ const flushPendingSave = (): void => {
     body: JSON.stringify(saving.settings),
     signal: saving.owner.signal,
   })
-    .then(() => {
-      if (!saving.address || saveInFlight !== saving || !isAccountScopeCurrent(saving.owner)) {
+    .then((saved) => {
+      if (
+        saveInFlight !== saving ||
+        !isAccountScopeCurrent(saving.owner) ||
+        remoteWorkersAvailabilityStore.getSnapshot().status === 'disabled'
+      ) {
         return;
       }
-      const { workerUrls } = saving.settings;
-      // Rebase edits made while validation was in flight, so their next PUT cannot restore old addresses.
-      if (pendingSave) {
-        pendingSave.settings = withAddresses(pendingSave.settings, workerUrls);
+      const host = saved?.modelTransferHost;
+      confirmedSettings = {
+        ...saving.settings,
+        modelTransferHost: typeof host === 'string' ? host : saving.settings.modelTransferHost,
+      };
+      // If recovery is still in progress, wait for the newest queued preference write.
+      if (!pendingSave) {
+        loadedEpoch = saving.owner.epoch;
       }
-      remoteWorkersStore.setSnapshot(withAddresses(remoteWorkersStore.getSnapshot(), workerUrls));
+      remoteWorkersSettingsSaveErrorStore.setSnapshot({ failed: false });
+      let next = remoteWorkersStore.getSnapshot();
+      // The server can discard an obsolete transfer host. Acknowledge that change without
+      // overwriting a newer edit or allowing the next queued PUT to restore the old value.
+      if (typeof host === 'string' && host !== saving.settings.modelTransferHost) {
+        if (pendingSave?.settings.modelTransferHost === saving.settings.modelTransferHost) {
+          pendingSave.settings = { ...pendingSave.settings, modelTransferHost: host };
+        }
+        if (next.modelTransferHost === saving.settings.modelTransferHost) {
+          next = { ...next, modelTransferHost: host };
+        }
+      }
+      if (saving.address) {
+        const { workerUrls } = saving.settings;
+        // Rebase edits made while validation was in flight, so their next PUT cannot restore old addresses.
+        if (pendingSave) {
+          pendingSave.settings = withAddresses(pendingSave.settings, workerUrls);
+        }
+        next = withAddresses(next, workerUrls);
+      }
+      if (next !== remoteWorkersStore.getSnapshot()) {
+        remoteWorkersStore.setSnapshot(next);
+      }
     })
     .catch((error: unknown) => {
       failed = true;
       saving.address?.reject(error);
-      if (saveInFlight === saving && isAccountScopeCurrent(saving.owner) && isAdminDisabled(error)) {
-        acceptAdminDisabled(saving.owner);
+      if (saveInFlight === saving && isAccountScopeCurrent(saving.owner)) {
+        if (isAdminDisabled(error)) {
+          acceptAdminDisabled(saving.owner);
+        } else if (remoteWorkersAvailabilityStore.getSnapshot().status !== 'disabled') {
+          // A failed response may have committed on the server. Do not let invocation preparation
+          // treat the optimistic snapshot as a confirmed baseline while reconciliation is pending.
+          loadedEpoch = null;
+          if (!saving.address) {
+            remoteWorkersSettingsSaveErrorStore.setSnapshot({ failed: true });
+          }
+        }
       }
     })
     .finally(() => {
@@ -256,8 +315,9 @@ const flushPendingSave = (): void => {
       }
       if (failed && settingsRevision === saving.revision) {
         // An unsuccessful preference write cannot establish a baseline for the address commit.
-        pendingAddress?.reject(new Error('A preceding settings save failed. Retry the address edit.'));
+        pendingAddress?.reject(new RemoteWorkerAddressError('widgets.remoteWorkers.workers.precedingSaveFailed'));
         pendingAddress = undefined;
+        remoteWorkersStore.setSnapshot(confirmedSettings);
         void loadRemoteWorkersSettings();
       } else {
         flushPendingSave();
@@ -308,7 +368,8 @@ export const loadRemoteWorkersSettings = (): Promise<void> => {
       const pending = pendingBeforeLoad;
       pendingBeforeLoad = {};
       loadedEpoch = owner.epoch;
-      const next = { ...normalizeSettings(saved), ...pending };
+      confirmedSettings = normalizeSettings(saved);
+      const next = { ...confirmedSettings, ...pending };
       remoteWorkersStore.setSnapshot(next);
       remoteWorkersAvailabilityStore.setSnapshot({
         status: 'enabled',
@@ -350,10 +411,12 @@ export const ensureRemoteWorkersSettings = (owner: AccountScope): true | Promise
 const resetForAccountChange = (): void => {
   settingsRevision += 1;
   loadedEpoch = null;
+  confirmedSettings = makeDefaultSettings();
   pendingBeforeLoad = {};
   cancelPendingSave();
   saveInFlight = undefined;
   loadPromise = undefined;
+  remoteWorkersSettingsSaveErrorStore.setSnapshot({ failed: false });
   remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false });
   remoteWorkersStore.setSnapshot(makeDefaultSettings());
   if (captureAccountScope().accountId) {
@@ -385,7 +448,9 @@ export const setRemoteWorkersSettings = (patch: SettingsPatch): void => {
   const next = { ...remoteWorkersStore.getSnapshot(), ...patch };
   remoteWorkersStore.setSnapshot(next);
 
-  if (loadedEpoch !== owner.epoch) {
+  // A serialized replacement write already has a full settings snapshot. Keep edits
+  // in that write pipeline during recovery instead of buffering them for a GET that cannot start.
+  if (loadedEpoch !== owner.epoch && !saveInFlight && !pendingSave) {
     pendingBeforeLoad = { ...pendingBeforeLoad, ...patch };
     void loadRemoteWorkersSettings();
     return;
@@ -398,7 +463,7 @@ export const saveRemoteWorkerAddresses = async (raw: string): Promise<void> => {
   const owner = captureAccountScope();
   const urls = splitWorkerUrls(raw).map(canonicalWorkerUrl);
   if (urls.some((url) => url === undefined)) {
-    throw new Error('Enter valid HTTP or HTTPS worker base URLs without credentials, queries or fragments.');
+    throw new RemoteWorkerAddressError('widgets.remoteWorkers.workers.invalidAddresses');
   }
   if (
     !(await ensureRemoteWorkersSettings(owner)) ||
@@ -407,7 +472,7 @@ export const saveRemoteWorkerAddresses = async (raw: string): Promise<void> => {
     pendingAddress ||
     saveInFlight?.address
   ) {
-    throw new Error('Remote worker settings are unavailable or an address save is already in progress.');
+    throw new RemoteWorkerAddressError('widgets.remoteWorkers.workers.addressSaveUnavailable');
   }
   return new Promise<void>((resolve, reject) => {
     pendingAddress = { owner, workerUrls: [...new Set(urls)].join('\n'), resolve, reject };

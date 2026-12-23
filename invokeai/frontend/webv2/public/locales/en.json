@@ -3200,7 +3200,11 @@
         "editAddresses": "Edit worker addresses",
         "doneEditingAddresses": "Done editing addresses",
         "cancelEditingAddresses": "Cancel",
-        "saveError": "Could not save worker addresses. Enter valid HTTP or HTTPS base URLs and try again.",
+        "saveError": "Could not save worker addresses. Check the addresses and administrator permissions, then try again.",
+        "invalidAddresses": "Enter valid HTTP or HTTPS worker base URLs without credentials, queries or fragments.",
+        "addressSaveUnavailable": "Remote worker settings are unavailable or an address save is already in progress.",
+        "addressSaveCancelled": "Remote worker address save was cancelled.",
+        "precedingSaveFailed": "A preceding settings save failed. Retry the address edit.",
         "editorDescription": "One URL per line. Changes take effect after Done validates and saves the addresses. Worker names can be changed in each worker's expanded settings.",
         "urlsLabel": "Remote worker URLs",
         "statusHelp": "Paused means no availability checks while distributed rendering is off. When enabled: green = online, red = offline, orange = login required or not authorized by the administrator. These badges are display-only; the backend verifies reachability before a worker claims a job. The power icon excludes a worker from future submissions; already queued items retain their worker selection. Offline workers can accept eligible queued work after reconnecting. Passwords are encrypted on the primary instance; protect its runtime directory and use HTTPS across untrusted networks."
@@ -3231,6 +3235,7 @@
       "errors": {
         "settingsLoadTitle": "Remote Workers settings could not be loaded",
         "settingsLoadMessage": "Check the connection to the primary server and try invoking again.",
+        "settingsSaveFailed": "Could not save Remote Workers settings. Check your settings and try again.",
         "reservedNodeId": "Remote Only cannot dispatch because the reserved remote worker node ID is already in use.",
         "noEnabledWorkers": "Remote Only requires at least one enabled remote worker."
       },

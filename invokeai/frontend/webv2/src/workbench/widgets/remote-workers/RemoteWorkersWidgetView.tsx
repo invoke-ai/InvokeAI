@@ -8,7 +8,9 @@ import {
   refreshRemoteWorkerHealth,
   remoteWorkersAvailabilityStore,
   remoteWorkersHealthStore,
+  remoteWorkersSettingsSaveErrorStore,
   remoteWorkersStore,
+  RemoteWorkerAddressError,
   saveRemoteWorkerAddresses,
   setRemoteWorkerEnabled,
   setRemoteWorkerName,
@@ -371,7 +373,11 @@ const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
       }
     } catch (cause) {
       if (isAccountScopeCurrent(owner)) {
-        setError(getApiErrorMessage(cause, t('widgets.remoteWorkers.workers.saveError')));
+        setError(
+          t(
+            cause instanceof RemoteWorkerAddressError ? cause.translationKey : 'widgets.remoteWorkers.workers.saveError'
+          )
+        );
       }
     } finally {
       if (isAccountScopeCurrent(owner)) {
@@ -437,6 +443,7 @@ const WorkerAddressEditor = ({ workerUrls }: { workerUrls: string }) => {
 export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
   const { t } = useTranslation();
   const settings = remoteWorkersStore.useSnapshot();
+  const saveFailed = remoteWorkersSettingsSaveErrorStore.useSelector((state) => state.failed);
   const autoTransferAvailable = remoteWorkersAvailabilityStore.useSelector(
     (state) => state.status === 'enabled' && state.autoTransferEnabled
   );
@@ -465,6 +472,11 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
           </Switch.Control>
           <Switch.Label>{t('widgets.remoteWorkers.enable')}</Switch.Label>
         </Switch.Root>
+        {saveFailed ? (
+          <Text color="fg.error" fontSize="xs" role="alert">
+            {t('widgets.remoteWorkers.errors.settingsSaveFailed')}
+          </Text>
+        ) : null}
         <Text color="fg.muted" fontSize="xs">
           {t('widgets.remoteWorkers.description')}
         </Text>

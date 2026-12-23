@@ -1477,6 +1477,30 @@ def test_enqueue_edge_confirmed_rejection_does_not_replay(enqueue_edge_transport
     assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST"]
 
 
+def test_initial_maintenance_rejection_is_retryable(enqueue_edge_transport):
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteQueueAdmissionRejectedError
+
+    client, transport = enqueue_edge_transport(
+        _enqueue_edge_http_error(409, "Image storage maintenance is active"),
+    )
+    with pytest.raises(RemoteQueueAdmissionRejectedError):
+        client.enqueue_graph({"nodes": {}, "edges": []})
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST"]
+
+
+def test_maintenance_rejection_after_lost_response_is_uncertain(enqueue_edge_transport):
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteEnqueueUncertainError
+
+    client, transport = enqueue_edge_transport(
+        RemoteInvokeError("Initial response lost"),
+        _enqueue_edge_http_error(404, "Enqueue receipt not found"),
+        _enqueue_edge_http_error(409, "Image storage maintenance is active"),
+    )
+    with pytest.raises(RemoteEnqueueUncertainError):
+        client.enqueue_graph({"nodes": {}, "edges": []})
+    assert [call.args[0] for call in transport.call_args_list] == ["GET", "POST", "GET", "POST"]
+
+
 @pytest.mark.parametrize("eventually_accepted", [False, True])
 def test_enqueue_edge_cancellation_prevents_replay(enqueue_edge_transport, eventually_accepted):
     from invokeai.app.invocations.remote_worker.remote_client import (
@@ -2166,10 +2190,10 @@ def alternate_worker_environment(pool_environment, monkeypatch):
 
     queue.transition_queue_item_if_status = Mock(side_effect=transition)
 
-    def item_ids(*_args, statuses, **_kwargs):
+    def item_ids(_queue_id, _user_id, statuses):
         return [item.item_id] if item.status in statuses else []
 
-    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    queue.get_root_queue_item_ids = Mock(side_effect=item_ids)
     monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
     monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
     monkeypatch.setattr(
@@ -2196,6 +2220,114 @@ def alternate_worker_environment(pool_environment, monkeypatch):
         settings=settings,
         instance=instance,
     )
+
+
+@pytest.mark.parametrize("failure_boundary", ["roots", "item"])
+def test_failed_last_lane_scan_recovers_without_new_submission(
+    alternate_worker_environment, monkeypatch, failure_boundary
+):
+    import threading
+    from dataclasses import replace
+
+    env = alternate_worker_environment
+    env.item.queue_id = "default"
+    settings = replace(env.settings, workers=(env.first,))
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _: settings)
+    monkeypatch.setattr(worker_pool, "_POOLS", {})
+    monkeypatch.setattr(worker_pool, "_SCHEDULERS", {})
+    monkeypatch.setattr(worker_pool, "_LANE_THREAD_BUDGET", worker_pool._LaneThreadBudget())
+    monkeypatch.setattr(worker_pool, "_configured_global_capacity", lambda: 1)
+    monkeypatch.setattr(worker_pool, "_configured_remote_capacity", lambda *_: 1)
+    monkeypatch.setattr(worker_pool, "_DEFERRED_LANE_RETRY_SECONDS", 0.01)
+
+    original_scan = env.queue.get_root_queue_item_ids.side_effect
+    failures_remaining = 1 if failure_boundary == "roots" else 5
+
+    def scan(*args):
+        nonlocal failures_remaining
+        if failure_boundary == "roots" and failures_remaining:
+            failures_remaining -= 1
+            raise RuntimeError("temporary root lookup failure")
+        return original_scan(*args)
+
+    def read_item(_item_id):
+        nonlocal failures_remaining
+        # Initial scheduling reads must succeed so the last lane, not the
+        # scheduler's existing individual-hint retry, encounters the outage.
+        if (
+            failure_boundary == "item"
+            and failures_remaining
+            and threading.current_thread().name == f"invokeai-remote-pool-{env.first.name}-1"
+        ):
+            failures_remaining -= 1
+            raise RuntimeError("temporary queue item lookup failure")
+        return env.item
+
+    env.queue.get_root_queue_item_ids.side_effect = scan
+    env.queue.get_queue_item.side_effect = read_item
+    env.queue.get_recoverable_remote_worker_item_ids = Mock(
+        side_effect=lambda: [env.item.item_id] if env.item.status == "waiting" else []
+    )
+    ran = threading.Event()
+    calls = []
+
+    def run_job(_services, candidate, _settings, worker):
+        calls.append((candidate.item_id, worker))
+        candidate.status = "completed"
+        ran.set()
+        return "completed"
+
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+    try:
+        assert worker_pool.schedule_remote_worker_pools([env.item.item_id], env.services)
+        assert ran.wait(5), "Parked job did not recover after the last lane's scan failed"
+        assert failures_remaining == 0
+        assert calls == [(env.item.item_id, env.first)]
+        assert env.item.status == "completed"
+        env.queue.get_recoverable_remote_worker_item_ids.assert_called()
+    finally:
+        worker_pool.stop_remote_worker_pools(env.services)
+
+
+@pytest.mark.parametrize("boundary", ["eligible", "claim", "defer"])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_queue_item_scan_distinguishes_missing_items_from_read_failures(
+    alternate_worker_environment, boundary, deleted
+):
+    env = alternate_worker_environment
+    error = SessionQueueItemNotFoundError("Queue item deleted") if deleted else RuntimeError("queue unavailable")
+    env.queue.get_queue_item.side_effect = error
+
+    def scan():
+        if boundary == "eligible":
+            return worker_pool._has_eligible_item(env.services, queue_id="default", user_id="user-1", worker=env.first)
+        if boundary == "claim":
+            return worker_pool._claim_for_worker(
+                env.services, queue_id="default", user_id="user-1", worker=env.first, excluded=set()
+            )
+        return env.instance._pending_worker_ids(env.first)
+
+    if deleted:
+        assert scan() == {"eligible": False, "claim": None, "defer": []}[boundary]
+    else:
+        with pytest.raises(
+            worker_pool._RemoteRootScanError, match=f"Could not read remote queue item {env.item.item_id}"
+        ) as exc:
+            scan()
+        assert exc.value.__cause__ is error
+    env.queue.transition_queue_item_if_status.assert_not_called()
+
+
+def test_unknown_enqueue_conflict_is_not_requeued(alternate_worker_environment, monkeypatch):
+    from invokeai.app.invocations.remote_worker.remote_client import RemoteHTTPError
+
+    env = alternate_worker_environment
+    run_job = Mock(side_effect=RemoteHTTPError(409, "/api/v1/queue/default/enqueue_batch", "Idempotency conflict"))
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+    env.instance._run_lane(env.first)
+    env.instance._run_lane(env.second)
+    assert env.item.status == "failed"
+    run_job.assert_called_once()
 
 
 def test_permanent_failure_wakes_retired_alternate(alternate_worker_environment, monkeypatch):

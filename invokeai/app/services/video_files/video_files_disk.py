@@ -100,7 +100,12 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             # until replacement succeeds, even if Remote Workers is currently disabled.
             existing = None
             if not strict_provenance:
-                existing = read_mp4_tags(source_path, keys=EMBEDDED_METADATA_KEYS)
+                try:
+                    existing = read_mp4_tags(source_path, keys=EMBEDDED_METADATA_KEYS)
+                except OSError:
+                    # Retry a transient source read before deciding whether native best-effort
+                    # embedding is safe. Unknown provenance must never be published on failure.
+                    existing = read_mp4_tags(source_path, keys=EMBEDDED_METADATA_KEYS, strict=True)
                 strict_provenance = any(
                     portable_media_provenance(existing.get(key)) != existing.get(key)
                     for key in (GRAPH_KEY, WORKFLOW_KEY)

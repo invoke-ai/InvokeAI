@@ -517,6 +517,10 @@ def _local_worker_reservation(services: Any, first_seen: float | None) -> tuple[
     return idle, first_seen
 
 
+class _RemoteRootScanError(RuntimeError):
+    """A persisted-root scan failed; the lane must leave a recovery wakeup."""
+
+
 def _queue_item_ids(
     services: Any,
     *,
@@ -526,7 +530,22 @@ def _queue_item_ids(
 ) -> list[int]:
     if not statuses:
         return []
-    return services.session_queue.get_root_queue_item_ids(queue_id, user_id, statuses)
+    try:
+        return services.session_queue.get_root_queue_item_ids(queue_id, user_id, statuses)
+    except Exception as exc:
+        raise _RemoteRootScanError("Could not read remote queue roots") from exc
+
+
+def _queue_item_for_scan(services: Any, item_id: int) -> Any | None:
+    """Only a deleted item is absent; failed reads must retain a recovery wakeup."""
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
+    try:
+        return services.session_queue.get_queue_item(item_id)
+    except SessionQueueItemNotFoundError:
+        return None
+    except Exception as exc:
+        raise _RemoteRootScanError(f"Could not read remote queue item {item_id}") from exc
 
 
 def _cancel_revoked_remote_only_items(services: Any, queue_id: str, user_id: str) -> None:
@@ -570,9 +589,8 @@ def _claim_for_worker(
     for item_id in _queue_item_ids(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting")):
         if item_id in excluded:
             continue
-        try:
-            candidate = queue.get_queue_item(item_id)
-        except Exception:
+        candidate = _queue_item_for_scan(services, item_id)
+        if candidate is None:
             continue
         settings = _settings_for_remote_claim(candidate)
         if settings is None:
@@ -624,9 +642,8 @@ def _has_eligible_item(
     ):
         if excluded is not None and item_id in excluded:
             continue
-        try:
-            item = services.session_queue.get_queue_item(item_id)
-        except Exception:
+        item = _queue_item_for_scan(services, item_id)
+        if item is None:
             continue
         settings = _settings_for_remote_claim(item)
         if settings is not None and _matching_worker(settings, worker) is not None:
@@ -1861,11 +1878,19 @@ class _RemoteWorkerPool:
             self._host_slots.pop(lane_key[0], None)
 
     def _run_registered_lane(self, worker: WorkerSpec, lane_key: tuple[str, int]) -> None:
+        rescan = False
         try:
             self._run_lane(worker)
+        except _RemoteRootScanError as exc:
+            rescan = True
+            self.services.logger.warning(f"Remote Workers: {exc}; retrying persisted roots")
         finally:
             with self._guard:
                 self._forget_lane_locked(lane_key, threading.current_thread())
+            if rescan:
+                # A failed scan cannot supply item IDs. Retire this lane before
+                # asking the bounded scheduler to recover persisted roots.
+                _request_pool_rescan(self.services)
             _reclaim_idle_pool(self)
 
     def _pending_worker_ids(self, worker: WorkerSpec, excluded: set[int] | None = None) -> list[int]:
@@ -1877,9 +1902,8 @@ class _RemoteWorkerPool:
         ):
             if excluded is not None and item_id in excluded:
                 continue
-            try:
-                item = self.services.session_queue.get_queue_item(item_id)
-            except Exception:
+            item = _queue_item_for_scan(self.services, item_id)
+            if item is None:
                 continue
             settings = _settings_for_remote_claim(item)
             if settings is None or _matching_worker(settings, worker) is None:
@@ -2184,8 +2208,11 @@ class _RemoteWorkerPool:
                     continue
                 except Exception as exc:
                     excluded.add(int(queue_item.item_id))
-                    if isinstance(exc, (RemoteOutcomeUncertainError, RemoteExecutionFailedError)):
+                    if isinstance(exc, (RemoteOutcomeUncertainError, RemoteExecutionFailedError)) or (
+                        isinstance(exc, RemoteHTTPError) and exc.status_code == 409
+                    ):
                         # Once admitted, a job may have performed side effects.
+                        # Unknown enqueue conflicts are not safe admission retries either.
                         # Settle only the active claim; never requeue this graph.
                         self.services.logger.warning(
                             f"Remote Workers [{job_worker.name}]: automatic replay refused "
@@ -2351,7 +2378,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
         return False
     if not settings.workers:
         # Preserve legacy empty-worker behavior and Distributed local fallback.
-        # Only unstarted Remote Only roots with previously configured workers are rejected here.
+        # Fresh and safely requeued remote roots may have no remaining authorized worker.
         if settings.mode == "Remote Only" and item.status in {"pending", "waiting"}:
             helper = _helper_for_queue_item(item)
             submitted = _settings_from_helper(helper) if helper is not None else None
@@ -2368,7 +2395,7 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                 services.session_queue.transition_queue_item_if_status(
                     item.item_id,
                     "failed",
-                    ("pending", "waiting"),
+                    (item.status,),
                     error_type="RemoteWorkerConfigurationError",
                     error_message=(
                         "Remote Workers are disabled by the administrator."
@@ -2376,7 +2403,11 @@ def ensure_remote_worker_pool(services: Any, item_id: int, *, worker_key: str | 
                         else "All configured Remote Worker destinations are no longer authorized by the administrator."
                     ),
                     error_traceback="",
-                    require_unstarted=True,
+                    # Primary execution progress was rejected above. A remote
+                    # admission retry can retain its start stamp; compare the
+                    # observed sequence so a concurrent claim cannot be settled.
+                    require_unstarted=getattr(item, "started_at", None) is None,
+                    expected_status_sequence=getattr(item, "status_sequence", None) or 0,
                 )
         return False
 
@@ -2555,6 +2586,22 @@ def _defer_worker_lanes(
 ) -> None:
     """Retry an authorized worker later using persisted queue roots."""
     _enqueue_pool_requests(item_ids, services, worker_key=worker_key, retry_delay=retry_delay)
+
+
+def _request_pool_rescan(services: Any) -> None:
+    """Recover a failed lane scan without needing another submission or thread per lane."""
+    queue = services.session_queue
+    with _POOL_LOCK:
+        if _remote_shutdown_requested(services):
+            return
+        state = _SCHEDULERS.get(id(queue))
+        if state is None:
+            state = _PoolScheduler()
+            _SCHEDULERS[id(queue)] = state
+        if not state.rescan:
+            state.rescan = True
+            state.rescan_not_before = time.monotonic() + _DEFERRED_LANE_RETRY_SECONDS
+        _start_pool_scheduler_locked(services, state)
 
 
 def _enqueue_pool_requests(

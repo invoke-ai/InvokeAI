@@ -831,6 +831,15 @@ class RemoteInvokeClient:
         try:
             item_id = submit()
         except RemoteHTTPError as exc:
+            if exc.status_code == 409:
+                try:
+                    response = json.loads(exc.response_detail)
+                except json.JSONDecodeError:
+                    response = None
+                # The worker's maintenance guard runs before enqueue admission.
+                # Do not classify other conflicts or ambiguous replays as retryable.
+                if isinstance(response, dict) and response.get("detail") == "Image storage maintenance is active":
+                    raise RemoteQueueAdmissionRejectedError("Remote image storage maintenance is active") from exc
             # These initial responses explicitly reject queue admission.
             if exc.status_code in {400, 401, 403, 404, 405, 409, 422, 429}:
                 raise

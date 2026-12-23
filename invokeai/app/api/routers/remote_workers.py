@@ -129,6 +129,10 @@ def get_remote_worker_settings(current_user: CurrentUserOrDefault) -> RemoteWork
     saved = get_saved_settings(current_user.user_id)
     settings = RemoteWorkersSettings.model_validate(saved) if saved is not None else RemoteWorkersSettings()
     config = get_config()
+    # An inactive host override must not enter a new graph or block a preference edit.
+    # Reading preferences does not write to the account vault.
+    if not config.remote_worker_auto_transfer_enabled:
+        settings = settings.model_copy(update={"model_transfer_host": ""})
     return RemoteWorkersSettingsResponse(
         **settings.model_dump(),
         admin_auto_transfer_enabled=config.remote_workers_enabled and config.remote_worker_auto_transfer_enabled,
@@ -152,8 +156,13 @@ def put_remote_worker_settings(
     try:
         from invokeai.app.util.remote_worker_security import resolve_model_transfer_host
 
-        if body.model_transfer_host:
-            resolve_model_transfer_host(body.model_transfer_host, get_config().remote_worker_model_transfer_host)
+        config = get_config()
+        if not config.remote_worker_auto_transfer_enabled:
+            # A stale, now-hidden override cannot prevent disabling distributed rendering.
+            # Never persist an override while transfers are administratively disabled.
+            body = body.model_copy(update={"model_transfer_host": ""})
+        elif body.model_transfer_host:
+            resolve_model_transfer_host(body.model_transfer_host, config.remote_worker_model_transfer_host)
         policy = _destination_policy()
         for url in re.split(r"[,;\n\r]+", body.worker_urls):
             if url.strip():

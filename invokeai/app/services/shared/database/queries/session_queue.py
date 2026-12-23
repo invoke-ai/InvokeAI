@@ -537,11 +537,13 @@ _PENDING_COUNT = select(func.count()).where(_IN_QUEUE_UNINDEXED, _PENDING)
 # has already started; it does not compete with its own children for those slots. A remote
 # requeue retains its server-assigned remote device marker, so it is still part of the backlog.
 # Keep the status constraint explicit so SQLite seeks live rows rather than walking history.
-_ADMISSION_BACKLOG_COUNT = select(func.count()).where(
+_ADMISSION_BACKLOG = and_(
     _IN_QUEUE_UNINDEXED,
     _Q.status.in_([literal("pending"), literal("waiting")]),
     or_(_PENDING, _PARKED_REMOTE_ROOT),
 )
+_ADMISSION_BACKLOG_COUNT = select(func.count()).where(_ADMISSION_BACKLOG)
+_TOP_ADMISSION_BACKLOG_PRIORITY = select(func.max(_Q.priority)).where(_ADMISSION_BACKLOG)
 _TOP_PENDING_PRIORITY = select(func.max(_Q.priority)).where(_IN_QUEUE_UNINDEXED, _PENDING)
 # A batch is a few rows of the batch index; an index on the account would read the account's whole history.
 _IN_BATCH = and_(
@@ -1330,6 +1332,11 @@ class SessionQueueQueries(QueryModule):
     def top_pending_priority(self, conn: Connection, queue_id: str) -> int:
         """The highest priority of the queue's pending items; 0 for none."""
         return int(conn.execute(_TOP_PENDING_PRIORITY, {"queue_id": queue_id}).scalar() or 0)
+
+    @read
+    def top_admission_backlog_priority(self, conn: Connection, queue_id: str) -> int:
+        """The highest priority of pending and parked remote roots; 0 for none."""
+        return int(conn.execute(_TOP_ADMISSION_BACKLOG_PRIORITY, {"queue_id": queue_id}).scalar() or 0)
 
     @read
     def batch_taken(self, conn: Connection, queue_id: str, user_id: str, batch_id: str) -> bool:

@@ -126,6 +126,8 @@ def test_trusted_lan_settings_accept_private_worker_without_allowlist(worker_con
 @pytest.mark.parametrize("mode", ["restricted", "trusted_lan"])
 def test_settings_reject_unapproved_transfer_host(worker_config, mode):
     worker_config.remote_worker_security_mode = mode
+    worker_config.remote_workers_enabled = True
+    worker_config.remote_worker_auto_transfer_enabled = True
     owner = SimpleNamespace(user_id="alice")
     original = api.RemoteWorkersSettings(enabled=True, workerUrls="http://192.168.1.100:9090/Invoke")
     api.put_remote_worker_settings(owner, original)
@@ -139,3 +141,46 @@ def test_settings_reject_unapproved_transfer_host(worker_config, mode):
     )
     worker_config.remote_worker_model_transfer_host = "192.168.1.200"
     assert api.put_remote_worker_settings(owner, override) == override
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_settings_discard_obsolete_host_when_transfers_disabled(worker_config, enabled):
+    owner = SimpleNamespace(user_id="alice")
+    worker_config.remote_workers_enabled = True
+    worker_config.remote_worker_auto_transfer_enabled = True
+    worker_config.remote_worker_model_transfer_host = "192.168.1.200"
+    original = api.RemoteWorkersSettings(
+        enabled=True,
+        workerUrls="http://192.168.1.100:9090/Invoke",
+        modelTransferHost="192.168.1.200",
+    )
+    assert api.put_remote_worker_settings(owner, original) == original
+
+    worker_config.remote_worker_auto_transfer_enabled = False
+    worker_config.remote_worker_model_transfer_host = ""
+    read = api.get_remote_worker_settings(owner)
+    assert read.model_transfer_host == ""
+    assert read.auto_transfer_missing_models is True
+    assert credential_vault.get_saved_settings(owner.user_id)["modelTransferHost"] == original.model_transfer_host
+
+    # A client that has not refreshed its settings still sends the old override.
+    stale = original.model_copy(update={"enabled": enabled})
+    expected = stale.model_copy(update={"model_transfer_host": ""})
+    assert api.put_remote_worker_settings(owner, stale) == expected
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == expected.model_dump()
+    )
+    worker_config.remote_worker_auto_transfer_enabled = True
+    assert api.get_remote_worker_settings(owner).model_transfer_host == ""
+
+    # Disabling transfer validation does not disable the worker destination policy.
+    worker_config.remote_worker_auto_transfer_enabled = False
+    denied = stale.model_copy(update={"worker_urls": "http://192.168.1.101:9090"})
+    with pytest.raises(HTTPException) as error:
+        api.put_remote_worker_settings(owner, denied)
+    assert error.value.status_code == 422
+    assert (
+        api.get_remote_worker_settings(owner).model_dump(exclude={"admin_auto_transfer_enabled"})
+        == expected.model_dump()
+    )
