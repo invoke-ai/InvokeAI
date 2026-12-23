@@ -11,6 +11,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.config.external_api_keys import ExternalProviderCredentials
 from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
@@ -752,6 +753,27 @@ def test_the_node_check_counts_inputs_against_the_catalog_limit_not_the_stored_r
     service.check_input_images(stored, 16)
     with pytest.raises(ExternalProviderCapabilityError, match="at most 16 inputs"):
         service.check_input_images(stored, 17)
+
+
+def test_a_stored_record_without_the_size_limits_is_refused_by_the_catalog_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A MiniMax record stored before the limits existed follows the catalog through the service's overlay."""
+    stored = ExternalApiModelConfig(
+        key="minimax_stored",
+        name="MiniMax H3-Image",
+        provider_id="minimax",
+        provider_model_id="MiniMax-H3-Image",
+        capabilities=ExternalModelCapabilities(modes=["txt2img", "img2img"], supports_reference_images=True),
+    )
+    calls = _post(monkeypatch, {"data": [{"b64_json": _png()}]})
+    config = InvokeAIAppConfig(external_providers={"minimax": ExternalProviderCredentials(api_key="key")})
+    service = ExternalGenerationService({"minimax": build_provider("minimax", config, LOGGER)}, LOGGER, catalog=CATALOG)
+    request = _request("minimax", "MiniMax-H3-Image", {}, model=stored, width=512, height=512)
+
+    with pytest.raises(ExternalProviderCapabilityError, match="requires an image area of at least 655,360 pixels"):
+        service.generate(request)
+    assert calls == []
 
 
 def test_a_stored_record_without_options_still_gets_the_catalog_options_and_the_total_limit_and_keeps_the_flags(
