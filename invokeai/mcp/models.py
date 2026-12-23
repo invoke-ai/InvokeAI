@@ -13,12 +13,14 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.model_records import ModelRecordOrderBy, UnknownModelException
 from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH
+from invokeai.app.services.shared.workflow_graph_builder import InvalidWorkflowInputError
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.mcp.auth import require_mcp_user
-from invokeai.mcp.catalog import _MAX_PAGE, _MAX_PER_PAGE, _bounded_page
+from invokeai.mcp.catalog import _MAX_PAGE, _MAX_PER_PAGE, _bounded_page, _workflow_parameters, get_shared_workflow
 from invokeai.mcp.model_compatibility import is_local_model, is_main_model, model_compatibility
+from invokeai.mcp.model_inputs import match_model_field, model_field_compatibility
 
 _DEFAULT_FIELDS = {
     "width",
@@ -64,6 +66,27 @@ def _summary(model: AnyModelConfig) -> dict[str, Any]:
     }
 
 
+def _workflow_model_field(
+    workflow_id: str | None, revision: int | None, field_name: str | None
+) -> dict[str, Any] | None:
+    if workflow_id is None and revision is None and field_name is None:
+        return None
+    if workflow_id is None or revision is None or field_name is None:
+        raise ToolError("Provide workflow_id, revision and field_name together")
+    record = get_shared_workflow(workflow_id)
+    if record is None:
+        raise ToolError("Workflow not found or not available")
+    if record.revision != revision:
+        raise ToolError("Workflow revision is stale. Describe the workflow again")
+    try:
+        for parameter in _workflow_parameters(record.workflow):
+            if parameter["name"] == field_name and "model_filters" in parameter:
+                return parameter
+    except InvalidWorkflowInputError as error:
+        raise ToolError("Workflow graph is invalid or cannot be described") from error
+    raise ToolError("field_name must be the exact name of an exposed model parameter from describe_workflow")
+
+
 def list_models(
     ctx: Context[Any, Request],
     model_type: ModelType | None = None,
@@ -71,6 +94,9 @@ def list_models(
     variant: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
     query: Annotated[str, Field(min_length=1, max_length=255)] | None = None,
     compatible_with: Annotated[str, Field(min_length=1, max_length=MAX_KEY_LENGTH)] | None = None,
+    workflow_id: Annotated[str, Field(min_length=1)] | None = None,
+    revision: Annotated[int, Field(strict=True, gt=0)] | None = None,
+    field_name: Annotated[str, Field(min_length=1)] | None = None,
     page: Annotated[int, Field(strict=True, ge=0, le=_MAX_PAGE)] = 0,
     per_page: Annotated[int, Field(strict=True, ge=1, le=_MAX_PER_PAGE)] = 20,
 ) -> dict[str, Any]:
@@ -79,9 +105,12 @@ def list_models(
     Search names and keys by case-insensitive substring. model_type includes secondary roles and selects
     the variant to match. Pass a main model key as compatible_with to omit known mismatches. Results marked
     unknown lack enough information to confirm compatibility. Matches do not guarantee successful generation.
+    To filter by an exposed model input, supply workflow_id, revision and field_name together. Use
+    the exact parameter name (node_id::field) returned by describe_workflow as field_name.
     """
     require_mcp_user(ctx)
     page, per_page = _bounded_page(page, per_page)
+    parameter = _workflow_model_field(workflow_id, revision, field_name)
     services = ApiDependencies.invoker.services
     store = services.model_manager.store
     models_path = services.configuration.models_path
@@ -100,15 +129,21 @@ def list_models(
     total = 0
     # The store orders by folded name then key, but its type filter only sees the primary type.
     for model in store.search_by_attr(base_model=base, order_by=ModelRecordOrderBy.Name):
-        if not is_local_model(model):
-            continue
-        if model_type is not None and not serves_as(model, model_type):
-            continue
-        if variant is not None and role_variant(model, model_type or model.type) != variant:
-            continue
         if needle and needle not in model.name.casefold() and needle not in model.key.casefold():
             continue
-        match = model_compatibility(model, main, model_type) if main is not None else None
+        if parameter is not None:
+            view = match_model_field(model, parameter)
+            if view is None or (model_type is not None and model_type != view.type):
+                continue
+            if variant is not None and getattr(view, "variant", None) != variant:
+                continue
+            match = model_field_compatibility(view, main, parameter["field_name"]) if main is not None else None
+        else:
+            if not is_local_model(model) or (model_type is not None and not serves_as(model, model_type)):
+                continue
+            if variant is not None and role_variant(model, model_type or model.type) != variant:
+                continue
+            match = model_compatibility(model, main, model_type) if main is not None else None
         if (match and match[0] == "incompatible") or is_model_missing(model, models_path):
             continue
         if start <= total < start + per_page:

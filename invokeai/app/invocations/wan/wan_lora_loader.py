@@ -10,7 +10,7 @@ from invokeai.app.invocations.baseinvocation import (
 from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField
 from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, WanTransformerField
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.architectures.facets.variant import wan_lora_matches_main
+from invokeai.backend.architectures import wan_lora_matches_main
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelType,

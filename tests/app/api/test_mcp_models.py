@@ -11,6 +11,8 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.model_records import ModelRecordServiceSQL
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
 from invokeai.backend.model_manager.configs.controlnet import ControlNet_Checkpoint_Anima_Config
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
@@ -22,6 +24,7 @@ from invokeai.backend.model_manager.configs.lora import (
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Flux2_Config,
     Main_Checkpoint_Ideogram4_Config,
+    Main_Diffusers_SD1_Config,
     Main_Diffusers_SD3_Config,
 )
 from invokeai.mcp.auth import MCP_USER_SCOPE_KEY
@@ -34,7 +37,10 @@ from tests.fixtures.model_roles import text_llm_qwen3_folder
 def inventory(database: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModelRecordServiceSQL:
     store = ModelRecordServiceSQL(database, logging.getLogger(__name__))
     services = SimpleNamespace(
-        model_manager=SimpleNamespace(store=store), configuration=SimpleNamespace(models_path=tmp_path)
+        model_manager=SimpleNamespace(store=store),
+        configuration=SimpleNamespace(models_path=tmp_path),
+        workflow_records=WorkflowRecordsStorage(database),
+        logger=logging.getLogger(__name__),
     )
     monkeypatch.setattr(ApiDependencies, "invoker", SimpleNamespace(services=services), raising=False)
     return store
@@ -53,13 +59,17 @@ def _record(key: str, name: str) -> dict[str, Any]:
     }
 
 
-def _list(**filters: Any) -> dict[str, Any]:
+def _call(name: str, **filters: Any) -> dict[str, Any]:
     token = TokenData(user_id="reader", email="reader@mcp.test", is_admin=False)
     ctx = SimpleNamespace(
         request_context=SimpleNamespace(request=SimpleNamespace(scope={"state": {MCP_USER_SCOPE_KEY: token}}))
     )
-    result = asyncio.run(create_mcp_server().call_tool("list_models", filters, context=ctx))
+    result = asyncio.run(create_mcp_server().call_tool(name, filters, context=ctx))
     return result.structured_content
+
+
+def _list(**filters: Any) -> dict[str, Any]:
+    return _call("list_models", **filters)
 
 
 def test_pages_contain_only_installed_local_models_in_name_then_key_order(
@@ -251,3 +261,72 @@ def test_requires_authenticated_context_before_listing(monkeypatch: pytest.Monke
     monkeypatch.delattr(ApiDependencies, "invoker", raising=False)
     with pytest.raises(PermissionError, match="Authenticated MCP"):
         list_models(ctx=SimpleNamespace())
+
+
+def test_bundled_lora_filter_intersects_field_and_selected_main(
+    inventory: ModelRecordServiceSQL, tmp_path: Path
+) -> None:
+    ApiDependencies.invoker.services.workflow_records.start(ApiDependencies.invoker)
+    description = _call("describe_workflow", workflow_id="default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1")
+    fields = {p["field_name"]: p["name"] for p in description["parameters"]}
+    selection = {"workflow_id": description["workflow_id"], "revision": description["revision"]}
+    for model in [
+        Main_Diffusers_SD1_Config(**_record("main", "Main"), variant="normal", prediction_type="epsilon"),
+        Main_Diffusers_SD3_Config(**_record("sd3", "Wrong family")),
+        LoRA_LyCORIS_SD1_Config(**_record("fits", "Style")),
+        LoRA_LyCORIS_SD3_Config(**_record("wrong", "Style")),
+    ]:
+        inventory.add_model(model)
+        (tmp_path / model.path).touch()
+    lora = {**selection, "field_name": fields["lora"]}
+    assert [m["key"] for m in _list(**lora)["items"]] == ["fits"]
+    assert _list(**lora, model_type="main")["total"] == 0
+    assert _list(**lora, compatible_with="sd3")["total"] == 0
+    assert _list(**lora, compatible_with="main")["items"][0]["compatibility"] == "compatible"
+    with pytest.raises(ToolError, match="field_name"):
+        _list(**selection, field_name=fields["weight"])
+    with pytest.raises(ToolError, match="stale"):
+        _list(**{**lora, "revision": description["revision"] + 1})
+
+
+def test_public_encoder_filter_requires_the_exact_exposed_role_and_current_visibility(
+    inventory: ModelRecordServiceSQL, tmp_path: Path
+) -> None:
+    records = ApiDependencies.invoker.services.workflow_records
+    record = records.create(
+        WorkflowWithoutID(
+            name="Encoder",
+            author="",
+            description="",
+            version="1.0.0",
+            contact="",
+            tags="",
+            notes="",
+            exposedFields=[{"nodeId": "loader", "fieldName": "qwen3_encoder_model"}],
+            meta={"version": "3.0.0", "category": "user"},
+            nodes=[{"id": "loader", "type": "invocation", "data": {"type": "flux2_klein_model_loader", "inputs": {}}}],
+            edges=[],
+        ),
+        is_public=True,
+    )
+    model = inventory.add_model(text_llm_qwen3_folder("multi"))
+    (tmp_path / model.path).mkdir(parents=True)
+    selection = {"workflow_id": record.workflow_id, "revision": record.revision}
+    role = {**selection, "field_name": "loader::qwen3_encoder_model"}
+    assert [m["key"] for m in _list(**role, variant="qwen3_4b")["items"]] == ["multi"]
+    assert _list(**role, model_type="text_llm")["items"] == []
+    for name in ["loader::model", "qwen3_encoder_model"]:
+        with pytest.raises(ToolError, match="field_name"):
+            _list(**selection, field_name=name)
+    records.update_is_public(record.workflow_id, False)
+    for workflow_id in [record.workflow_id, "missing"]:
+        with pytest.raises(ToolError, match="not found or not available"):
+            _list(**{**role, "workflow_id": workflow_id})
+
+
+@pytest.mark.parametrize("missing", ["revision", "workflow_id", "field_name"])
+def test_workflow_filter_requires_all_three_arguments(missing: str) -> None:
+    selection = {"workflow_id": "id", "revision": 1, "field_name": "node::model"}
+    del selection[missing]
+    with pytest.raises(ToolError, match="together"):
+        _list(**selection)

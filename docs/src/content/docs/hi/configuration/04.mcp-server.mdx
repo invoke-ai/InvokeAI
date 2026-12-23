@@ -60,9 +60,27 @@ MCP tools अनुरोधकर्ता की InvokeAI अनुमति�
 
 उदाहरण के लिए, `{"model_type":"main","base":"sd-1"}` के साथ `list_models` कॉल करें। किसी मुख्य मॉडल की `key` को `compatible_with` में डालें। अगली कॉल में LoRA खोजने के लिए `model_type` को `lora` और ControlNet खोजने के लिए `controlnet` पर सेट करें। जिन मॉडलों की असंगति की पुष्टि हो चुकी है, वे परिणामों में नहीं दिखते। हर परिणाम में `compatibility` और `match_reason` देखें। `unknown` का मतलब है कि InvokeAI के पास संगतता की पुष्टि करने के लिए पर्याप्त जानकारी नहीं है।
 
-`list_models` किसी वर्कफ़्लो के अलग-अलग इनपुट की जाँच नहीं करता। आप `submit_workflow` को चुने हुए मॉडल नहीं भेज सकते। मॉडल न मिलने या असंगत होने पर कतार में शामिल रन भी विफल हो सकता है।
+वर्कफ़्लो इनपुट के मॉडल फ़िल्टर करने के लिए पहले `describe_workflow` कॉल करें। यह हर exposed मॉडल इनपुट के `model_filters` देता है। फिर उसका `workflow_id`, मौजूदा `revision`, और सटीक पैरामीटर नाम (`name`) को `field_name` के रूप में `list_models` को दें। नाम का रूप `node_id::field_name` होता है। यह फ़िल्टर केवल अनुरोधकर्ता के लिए उपलब्ध built-in या प्रकाशित वर्कफ़्लो पर काम करता है। सहेजे गए चुनाव स्थानीय मॉडल कुंजी और वजन का उपयोग करते हैं। `missing_parameters` उन अनिवार्य इनपुटों को दिखाता है जिनका सहेजा मान नहीं है, और `selection_error` अमान्य सहेजे चुनाव को बताता है। छिपे हुए असमर्थित मॉडल इनपुट सबमिशन रोक सकते हैं। `list_models` केवल स्थानीय रूप से इंस्टॉल मॉडल दिखाता है, बाहरी provider मॉडल उपलब्ध नहीं होते। परिणाम मिलना सफल generation की गारंटी नहीं है।
+
+Bundled **Text to Image - SD1.5, LoRA** वर्कफ़्लो का पहले वर्णन करें और सभी कॉल में लौटाया गया `workflow_id` और `revision` उपयोग करें। `describe_workflow` मॉडल इनपुटों के `model_filters` देता है। चुने गए SD 1 मुख्य मॉडल की key को `compatible_with` में देकर `list_models` से LoRA फ़ील्ड फ़िल्टर करें, ताकि ज्ञात असंगतियाँ हटें। सबमिट करते समय ठीक एक eligible स्थानीय मॉडल से मेल खाने वाला exact name या उसकी key दें। LoRA इनपुट weighted collection भी स्वीकार करते हैं, जैसे `[ {"key":"<lora-key>","weight":1} ]`, जिसमें अधिकतम 100 LoRA हो सकती हैं।
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+```
+
+Bundled वर्कफ़्लो में कोई output board सहेजा नहीं है, इसलिए `describe_workflow` `output_destinations: [{"type":"auto"}]` देता है। परिणाम अनुरोधकर्ता के सामान्य Auto destination पर जाता है, shared board पर नहीं। Board का access रखने वाला कोई भी व्यक्ति उसका output देख सकता है। Submit में output board बदलने का विकल्प नहीं है। साझा वर्कफ़्लो ऐसे board या model का संदर्भ दे सकते हैं जिन्हें अनुरोधकर्ता नहीं देख सकता। केवल अनुरोधकर्ता के लिए उपलब्ध built-in या प्रकाशित वर्कफ़्लो का वर्णन और सबमिशन किया जा सकता है।
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+```
+
+Revision `1` केवल उदाहरण है। `describe_workflow` से मिली revision उपयोग करें। इस logical submission को retry करते समय वही `idempotency_key` और वही request values रखें। नई submission के लिए नई key उपयोग करें।
 
 `describe_workflow` मौजूदा revision और समर्थित exposed inputs बताता है, जिनमें हर input का schema, उसकी अनिवार्यता और default शामिल हैं। कोई सहेजा गया मान तभी default के रूप में दिखाया जाता है जब वह उस schema के लिए वैध हो; अन्यथा schema का default उपयोग होता है। Seed inputs अपने सहेजे गए seed mode की जानकारी भी देते हैं; mode न होने पर `fixed` माना जाता है।
+
+यह अलग-अलग स्थिर root outputs के लिए `output_destinations` भी लौटाता है। Board entry में `type: "board"`, `board_id`, `owned_by_other`, और चेतावनी होती है कि board तक पहुँच रखने वाला कोई भी व्यक्ति output देख सकता है। Auto entry में `type: "auto"` होता है। खाली सूची का मतलब है कि कोई स्थिर root destination ज्ञात नहीं है। Dynamic या nested outputs इसमें शामिल नहीं होते। Submit करते समय board access फिर जाँची जाती है। Board उपलब्ध या लिखने योग्य न होने पर उस run में **Auto** उपयोग होता है। सहेजा workflow नहीं बदलता और submit में output board बदलने का विकल्प नहीं है।
+
+सबमिट करने से पहले workflow के models और inputs जाँचें। अनुरोधकर्ता की मौजूदा permissions अनुमति दें तो workflow configured models के ज़रिए prompt या media किसी external provider को भेज सकता है।
 
 वर्कफ़्लो की ID, revision और exposed parameters के मानों के साथ `submit_workflow` कॉल करें। सबमिशन पुरानी revision, अज्ञात parameters, और input schema से मेल न खाने वाले मानों को अस्वीकार करता है। यह एक run को queue में रखता है। लौटाई गई receipt IDs केवल root run की स्वीकृति बताती हैं; बनाए गए child workflow calls, InvokeAI की सामान्य अनुमतियों और queue सीमाओं के अंतर्गत child work को queue में रख सकते हैं। Queue batch-expansion nodes और generator nodes समर्थित नहीं हैं, भले ही वे जुड़े न हों; `range` जैसे सामान्य collection nodes अनुमत रहते हैं। `fixed` और `random` seed modes समर्थित हैं। Increment और decrement seed modes अस्वीकार किए जाते हैं। Seed न देने पर एक बार random seed चुना जाता है; seed का स्पष्ट मान fixed override की तरह काम करता है।
 

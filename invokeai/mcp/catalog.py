@@ -13,16 +13,26 @@ from pydantic import Field
 from starlette.requests import Request
 
 from invokeai.app.api.dependencies import ApiDependencies
-from invokeai.app.invocations.baseinvocation import InvocationRegistry
-from invokeai.app.invocations.fields import UIType
+from invokeai.app.invocations.baseinvocation import RESERVED_NODE_ATTRIBUTE_FIELD_NAMES
+from invokeai.app.invocations.fields import UIType, WithBoard
+from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.board_access.board_access_common import (
+    BoardAccess,
+    BoardAccessDeniedError,
+    BoardAction,
+    BoardRole,
+)
+from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.shared.workflow_graph_builder import InvalidWorkflowInputError, resolve_workflow_edges
 from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowCategory,
     WorkflowNotFoundError,
+    WorkflowRecordDTO,
     WorkflowRecordOrderBy,
 )
 from invokeai.mcp.auth import require_mcp_user
+from invokeai.mcp.model_inputs import ModelInputs
 
 _MAX_PAGE = 1_000
 _MAX_PER_PAGE = 100
@@ -170,13 +180,17 @@ def _node_maps(nodes: Any) -> dict[str, Mapping[str, Any]]:
         node_id = node.get("id")
         data = node.get("data")
         if isinstance(node_id, str) and isinstance(data, Mapping):
+            # Graph compilation copies saved inputs onto the node after setting its type and other attributes.
+            inputs = data.get("inputs")
+            if isinstance(inputs, Mapping) and not RESERVED_NODE_ATTRIBUTE_FIELD_NAMES.isdisjoint(inputs):
+                raise InvalidWorkflowInputError("Workflow inputs cannot override node attributes")
             by_id.setdefault(node_id, data)
     return by_id
 
 
-def _connected_inputs(workflow: Any) -> set[tuple[str, str]]:
+def _model_inputs(workflow: Any) -> ModelInputs:
     workflow_data = {"nodes": workflow.nodes, "edges": workflow.edges}
-    return {(edge.destination.node_id, edge.destination.field) for edge in resolve_workflow_edges(workflow_data)}
+    return ModelInputs(_node_maps(workflow.nodes), resolve_workflow_edges(workflow_data))
 
 
 def _is_resource_input(
@@ -534,35 +548,26 @@ def _field_parameter(
     node_id: str,
     field_name: str,
     node_data: Mapping[str, Any],
-    invocation_cache: dict[str, tuple[Any, Mapping[str, Any], Mapping[str, Any]] | None],
-    connected: set[tuple[str, str]],
+    models: ModelInputs,
     form_settings: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
     node_type = node_data.get("type")
-    if not isinstance(node_type, str) or (node_id, field_name) in connected:
+    if not isinstance(node_type, str) or (node_id, field_name) in models.connected:
         return None
-    if node_type not in invocation_cache:
-        invocation_class = InvocationRegistry.get_invocation_for_type(node_type)
-        if invocation_class is None:
-            invocation_cache[node_type] = None
-        else:
-            invocation_schema = invocation_class.model_json_schema()
-            properties = invocation_schema.get("properties")
-            definitions = invocation_schema.get("$defs", {})
-            invocation_cache[node_type] = (
-                (invocation_class, properties, definitions if isinstance(definitions, Mapping) else {})
-                if isinstance(properties, Mapping)
-                else None
-            )
-    cached = invocation_cache[node_type]
-    if cached is None:
+    invocation_class = models.invocations[node_type]
+    if invocation_class is None or field_name not in invocation_class.model_fields:
         return None
-
-    invocation_class, properties, definitions = cached
-    field_info = invocation_class.model_fields.get(field_name)
-    field_schema = properties.get(field_name)
-    if field_info is None or not isinstance(field_schema, Mapping):
+    if node_type not in models.schemas:
+        models.schemas[node_type] = invocation_class.model_json_schema()
+    schema = models.schemas[node_type]
+    properties = schema.get("properties")
+    definitions = schema.get("$defs", {})
+    field_info = invocation_class.model_fields[field_name]
+    field_schema = properties.get(field_name) if isinstance(properties, Mapping) else None
+    if not isinstance(field_schema, Mapping):
         return None
+    if not isinstance(definitions, Mapping):
+        definitions = {}
     extra = field_info.json_schema_extra
     if not isinstance(extra, Mapping):
         return None
@@ -577,8 +582,19 @@ def _field_parameter(
     input_kind = extra.get("input")
     original_required = extra.get("orig_required")
 
+    inputs = node_data.get("inputs")
+    instance = inputs.get(field_name) if isinstance(inputs, Mapping) else None
     if _is_resource_input(field_name, field_info, field_schema, definitions):
+        if original_required and (not isinstance(instance, Mapping) or not instance.get("value")):
+            models.unsupported.append("A required file or resource input cannot be supplied through MCP")
         return None
+    model = models.fields.get((node_id, field_name))
+    if model is not None:
+        label = instance.get("label") if isinstance(instance, Mapping) else None
+        model["input_schema"]["title"] = (
+            label if isinstance(label, str) and label else field_schema.get("title", field_name)
+        )
+        return model
     if not _is_supported_schema(field_schema, definitions):
         return None
 
@@ -594,8 +610,6 @@ def _field_parameter(
                     choice for choice in choices if not isinstance(choice, Mapping) or choice.get("type") != "null"
                 ]
     _apply_form_number_settings(input_schema, form_settings)
-    inputs = node_data.get("inputs")
-    instance = inputs.get(field_name) if isinstance(inputs, Mapping) else None
     is_seed = field_name == "seed" and input_schema.get("type") == "integer"
     seed_mode = None
     if is_seed:
@@ -643,10 +657,9 @@ def _field_parameter(
     return parameter
 
 
-def _workflow_parameters(workflow: Any, connected: set[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
-    nodes = _node_maps(workflow.nodes)
-    connected = connected if connected is not None else _connected_inputs(workflow)
-    invocation_cache: dict[str, tuple[Any, Mapping[str, Any], Mapping[str, Any]] | None] = {}
+def _workflow_parameters(workflow: Any, models: ModelInputs | None = None) -> list[dict[str, Any]]:
+    models = models or _model_inputs(workflow)
+    nodes = models.nodes
 
     def extract(references: Sequence[tuple[str, str, Mapping[str, Any] | None]]) -> list[dict[str, Any]]:
         parameters: list[dict[str, Any]] = []
@@ -658,7 +671,7 @@ def _workflow_parameters(workflow: Any, connected: set[tuple[str, str]] | None =
             node_data = nodes.get(node_id)
             if node_data is None:
                 continue
-            parameter = _field_parameter(node_id, field_name, node_data, invocation_cache, connected, form_settings)
+            parameter = _field_parameter(node_id, field_name, node_data, models, form_settings)
             if parameter is not None:
                 seen.add(key)
                 parameters.append(parameter)
@@ -670,30 +683,87 @@ def _workflow_parameters(workflow: Any, connected: set[tuple[str, str]] | None =
     return extract(_legacy_field_references(workflow.exposedFields))
 
 
-def _workflow_seed_parameters(workflow: Any, connected: set[tuple[str, str]]) -> list[dict[str, Any]]:
-    nodes = _node_maps(workflow.nodes)
-    invocation_cache: dict[str, tuple[Any, Mapping[str, Any], Mapping[str, Any]] | None] = {}
+def _workflow_seed_parameters(models: ModelInputs) -> list[dict[str, Any]]:
+    nodes = models.nodes
     return [
         parameter
         for node_id, node_data in nodes.items()
-        if (parameter := _field_parameter(node_id, "seed", node_data, invocation_cache, connected, None)) is not None
+        if (parameter := _field_parameter(node_id, "seed", node_data, models, None)) is not None
     ]
 
 
-def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str, Any]:
-    """Describe a built-in or published workflow and its direct, supported inputs."""
-    require_mcp_user(ctx)
+def get_shared_workflow(workflow_id: str) -> WorkflowRecordDTO | None:
+    """MCP exposes only bundled and published workflows, even to owners and administrators."""
     try:
         record = ApiDependencies.invoker.services.workflow_records.get(workflow_id)
     except WorkflowNotFoundError:
-        return {"status": "not_found"}
-
+        return None
     if record.workflow.meta.category is not WorkflowCategory.Default and not record.is_public:
+        return None
+    return record
+
+
+def writable_board(token: TokenData, board_id: str) -> BoardAccess | None:
+    try:
+        return ApiDependencies.invoker.services.board_access.require(
+            board_id, token.user_id, token.is_admin, BoardAction.AddMedia
+        )
+    except (BoardRecordNotFoundException, BoardAccessDeniedError):
+        return None
+
+
+def _output_destinations(models: ModelInputs, token: TokenData) -> list[dict[str, Any]]:
+    board_ids: set[str] = set()
+    auto = False
+    for node_id, data in models.nodes.items():
+        node_type = data.get("type")
+        if not isinstance(node_type, str) or (node_id, "board") in models.connected:
+            continue
+        invocation = models.invocations[node_type]
+        if invocation is None or not issubclass(invocation, WithBoard):
+            continue
+        value = models.saved_value(node_id, "board")
+        if value in (None, "auto", "none"):
+            auto = True
+        elif isinstance(value, Mapping) and isinstance(value.get("board_id"), str):
+            board_ids.add(value["board_id"])
+
+    destinations: list[dict[str, Any]] = []
+    for board_id in sorted(board_ids):
+        access = writable_board(token, board_id)
+        if access is None:
+            auto = True
+            continue
+        destinations.append(
+            {
+                "type": "board",
+                "board_id": board_id,
+                "owned_by_other": access.role is not BoardRole.Owner,
+                "warning": "Anyone with access to this board may see the output.",
+            }
+        )
+    if auto:
+        destinations.append({"type": "auto"})
+    return destinations
+
+
+def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str, Any]:
+    """Describe a built-in or published workflow and its supported inputs.
+
+    Review output_destinations before submitting. It lists distinct static board settings in the root workflow.
+    An empty list means none were found. Dynamic destinations and nested workflows may send outputs elsewhere.
+    Auto means no explicit board. Submission rechecks board access.
+    """
+    token = require_mcp_user(ctx)
+    record = get_shared_workflow(workflow_id)
+    if record is None:
         return {"status": "not_found"}
 
     workflow = record.workflow
     try:
-        parameters = _workflow_parameters(workflow)
+        models = _model_inputs(workflow)
+        parameters = _workflow_parameters(workflow, models)
+        models.resolve(parameters)
     except InvalidWorkflowInputError as error:
         raise ToolError("Workflow graph is invalid or cannot be described") from error
 
@@ -707,4 +777,7 @@ def describe_workflow(ctx: Context[Any, Request], workflow_id: str) -> dict[str,
         "category": workflow.meta.category.value,
         "tags": _tags(workflow.tags),
         "parameters": parameters,
+        "missing_parameters": [parameter["name"] for parameter in parameters if parameter["required"]],
+        "unsupported": models.unsupported,
+        "output_destinations": _output_destinations(models, token),
     }

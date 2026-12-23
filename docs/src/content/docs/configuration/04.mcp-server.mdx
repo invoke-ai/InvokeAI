@@ -60,9 +60,27 @@ Filter `list_models` by `model_type`, `base`, or `variant`. The type filter incl
 
 For example, call `list_models` with `{"model_type":"main","base":"sd-1"}`. Copy a main model's `key` into `compatible_with` and call again with `model_type` set to `lora` for LoRAs or `controlnet` for ControlNets. Known mismatches are excluded. Check `compatibility` and `match_reason` for each result. An `unknown` result means InvokeAI lacks enough information to confirm a match.
 
-`list_models` does not check individual workflow inputs. You cannot pass model selections to `submit_workflow`. A queued run can still fail if a model is missing or incompatible.
+To filter models for a workflow input, first call `describe_workflow`. It reports each exposed model input's `model_filters`. Then pass its `workflow_id`, current `revision`, and exact parameter `name` as `field_name` to `list_models`. Names use `node_id::field_name`. This filter works only for built-in or published workflows available to the caller. Saved selections use local model keys and weights. `missing_parameters` lists required inputs without saved values, and `selection_error` marks an invalid saved selection. Hidden unsupported model inputs can prevent submission. `list_models` shows installed local models only, so external-provider models are unavailable. A match does not guarantee successful generation.
+
+For the bundled **Text to Image - SD1.5, LoRA** workflow, describe it first and use the returned `workflow_id` and `revision` throughout. `describe_workflow` reports the model inputs' `model_filters`. Filter the LoRA field with `list_models`, passing the selected SD 1 main model's key as `compatible_with` to exclude known incompatibilities. Use a unique eligible model name or its key when submitting. A name must match exactly and identify only one eligible local model. LoRA inputs may also accept a weighted collection such as `[ {"key":"<lora-key>","weight":1} ]`, with up to 100 LoRAs.
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+```
+
+The bundled workflow has no saved output board, so `describe_workflow` reports `output_destinations: [{"type":"auto"}]`. This sends the result to the caller's normal Auto destination rather than a shared board. Board destinations can be seen by anyone with access to the board. Submission has no output-board override. Shared workflows can refer to boards or models the caller cannot see. Only built-in or published workflows available to the caller can be described and submitted.
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":1,"idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+```
+
+The revision `1` is an example; use the revision returned by `describe_workflow`. Keep the same `idempotency_key` and request values when retrying this logical submission. Use a new key for a new submission.
 
 `describe_workflow` reports the current revision and supported exposed inputs, including each input's schema, requiredness, and default. A saved value is advertised as the default when it is valid for that schema; otherwise the schema default is used. Seed inputs also report their saved seed mode, with a missing mode treated as `fixed`.
+
+It also returns `output_destinations` for distinct static root outputs. A board entry has `type: "board"`, `board_id`, `owned_by_other`, and a warning that anyone with access to the board may see the output. An Auto entry has `type: "auto"`. An empty list means there is no known static root destination. Dynamic or nested outputs are not covered. Board access is checked again at submission, and an unavailable or unwritable board falls back to **Auto** for that run. The saved workflow is unchanged, and submission has no output-board override.
+
+Before submitting, review the workflow's models and inputs. A workflow may send its prompt or media to an external provider through configured models when the caller's existing permissions allow it.
 
 Call `submit_workflow` with the workflow ID, revision, and exposed parameter values. Submission rejects a stale revision, unknown parameters, and values that do not match the input schemas. It queues one run. The returned receipt IDs identify only that root admission; authored child workflow calls can enqueue child work under standard InvokeAI permissions and queue limits. Queue batch-expansion nodes and generator nodes are unsupported, including disconnected ones; ordinary collection nodes such as `range` remain allowed. Seed modes `fixed` and `random` are supported. Increment and decrement seed modes are rejected. A random seed is drawn once when omitted; an explicit seed value acts as a fixed override.
 

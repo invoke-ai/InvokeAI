@@ -3,8 +3,7 @@
 from typing import Literal
 
 from invokeai.app.invocations.flux2.flux2_klein_model_loader import KLEIN_TO_QWEN3_VARIANT
-from invokeai.backend.architectures import FeaturesFacet, accepts_vae, get, get_variant_enum
-from invokeai.backend.architectures.facets.variant import wan_lora_matches_main
+from invokeai.backend.architectures import FeaturesFacet, accepts_vae, get, get_variant_enum, wan_lora_matches_main
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
 from invokeai.backend.model_manager.taxonomy import (

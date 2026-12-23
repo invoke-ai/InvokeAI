@@ -1,4 +1,6 @@
 import asyncio
+import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -13,6 +15,7 @@ from invokeai.app.services.board_access.board_access_common import GeneralAccess
 from invokeai.app.services.board_records.board_records_common import BoardChanges
 from invokeai.app.services.invocation_services import InvocationServices
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.model_records import ModelRecordServiceSQL
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
     Batch,
@@ -31,6 +34,7 @@ from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowRecordDTO,
     WorkflowWithoutID,
 )
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.mcp.auth import MCP_USER_SCOPE_KEY
 from tests.fixtures.database import capture_statements
 
@@ -335,10 +339,12 @@ def test_omitted_narrowed_random_seed_is_generated_once_and_replayed(
 
 
 def test_submit_resolves_public_workflow_output_boards_for_the_caller(services: InvocationServices) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
     boards = services.board_records
     private = boards.save("Private", "workflow-owner").board_id
     shared = boards.save("Shared", "workflow-owner").board_id
-    boards.update(shared, BoardChanges(general_access=GeneralAccess.Viewer))
+    boards.update(shared, BoardChanges(general_access=GeneralAccess.Contributor))
     own = boards.save("Own", "submission-owner").board_id
     destinations = {"private": private, "shared": shared, "repeat": shared, "own": own, "missing": "deleted"}
     workflow = _submission_workflow(
@@ -351,7 +357,22 @@ def test_submit_resolves_public_workflow_output_boards_for_the_caller(services: 
     queue = services.session_queue
 
     with capture_statements(services.database) as statements:
+        description = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)
+    board_reads = [sql for sql, _ in statements if sql.startswith("SELECT") and "boards" in sql]
+    assert 0 < len(board_reads) <= len(set(destinations.values()))
+    outputs = description["output_destinations"]
+    assert len(outputs) == 3
+    assert {"type": "auto"} in outputs
+    assert {d["board_id"]: d["owned_by_other"] for d in outputs if d["type"] == "board"} == {shared: True, own: False}
+    assert all(d["warning"] for d in outputs if d["type"] == "board")
+    assert private not in str(description) and "deleted" not in str(description)
+    assert description["parameters"] == []
+
+    # A description grants no rights. A new submission checks the current permissions.
+    boards.update(shared, BoardChanges(general_access=GeneralAccess.Viewer))
+    with capture_statements(services.database) as statements:
         accepted = _call_submit()
+    assert shared not in str(describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID))
     [item] = queue.list_all_queue_items(DEFAULT_QUEUE_ID)
     nodes = item.session.graph.nodes
     assert nodes["private"].board is None
@@ -373,7 +394,11 @@ def test_submit_resolves_public_workflow_output_boards_for_the_caller(services: 
     new_nodes = queue.get_queue_item(new["item_ids"][0]).session.graph.nodes
     assert new_nodes["shared"].board.board_id == new_nodes["repeat"].board.board_id == shared
 
-    admin = _call_submit(ctx=_ctx("system", is_admin=True))
+    admin_ctx = _ctx("system", is_admin=True)
+    admin_outputs = describe_workflow(admin_ctx, _WORKFLOW_ID)["output_destinations"]
+    assert any(d.get("board_id") == private and d["owned_by_other"] for d in admin_outputs)
+    assert {"type": "auto"} in admin_outputs
+    admin = _call_submit(ctx=admin_ctx)
     admin_nodes = queue.get_queue_item(admin["item_ids"][0]).session.graph.nodes
     assert admin_nodes["private"].board.board_id == private
     assert admin_nodes["missing"].board is None
@@ -771,9 +796,40 @@ def test_submit_workflow_accepts_collection_invocations_through_registered_tool(
     assert item.session.graph.nodes[f"{node_type}-1"].get_type() == node_type
 
 
-def test_submit_keeps_saved_lora_collections_but_rejects_caller_model_fields(
+@pytest.fixture
+def install_model(services: InvocationServices, tmp_path: Path) -> Any:
+    store = ModelRecordServiceSQL(services.database, logging.getLogger(__name__))
+    services.model_manager = SimpleNamespace(store=store)  # type: ignore[assignment]
+    services.configuration.models_dir = tmp_path
+
+    def install(key: str, base: str, kind: str = "main", format: str = "diffusers", **extra: Any) -> None:
+        config = {
+            "key": key,
+            "name": key,
+            "base": base,
+            "type": kind,
+            "format": format,
+            "path": key,
+            "source": "test/source",
+            "source_type": "path",
+            "file_size": 1,
+            "hash": f"hash-{key}",
+        }
+        if kind == "main" and base in ("sd-1", "sd-2", "sdxl"):
+            config.update(variant="normal", prediction_type="epsilon")
+        store.add_model(ModelConfigFactory.from_dict(config | extra))
+        (tmp_path / key).touch()
+
+    return install
+
+
+def test_submit_rebuilds_saved_lora_collection_and_rejects_raw_caller_records(
     services: InvocationServices,
+    install_model: Any,
 ) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    install_model("saved-lora", "flux3", "lora", "lycoris")
     saved_loras = [
         {
             "lora": {"key": "saved-lora", "hash": "hash", "name": "Saved LoRA", "base": "flux3", "type": "lora"},
@@ -786,7 +842,10 @@ def test_submit_keeps_saved_lora_collections_but_rejects_caller_model_fields(
     )
     _save_workflow(services, workflow)
 
-    with pytest.raises(ToolError, match="Unknown workflow parameter: lora-loader::loras"):
+    [field] = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)["parameters"]
+    assert field["input_schema"]["default"] == [{"key": "saved-lora", "weight": 0.75}]
+    assert "Saved LoRA" not in str(field)
+    with pytest.raises(ToolError, match="Invalid value for workflow parameter: lora-loader::loras"):
         _call_submit(parameters={"lora-loader::loras": [{"lora": {"key": "caller-lora"}, "weight": 1.0}]})
 
     _assert_no_submission(services)
@@ -796,6 +855,13 @@ def test_submit_keeps_saved_lora_collections_but_rejects_caller_model_fields(
     accepted_graph = _queued_graph(services)
     assert accepted_graph.nodes["lora-loader"].loras[0].lora.key == "saved-lora"
     assert accepted_graph.nodes["lora-loader"].loras[0].weight == 0.75
+    assert accepted_graph.nodes["lora-loader"].loras[0].lora.hash == "hash-saved-lora"
+    services.model_manager.store.del_model("saved-lora")
+    with pytest.raises(ToolError, match="installed model"):
+        _call_submit(idempotency_key="fresh")
+    [missing] = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)["parameters"]
+    assert missing["required"] and "default" not in missing["input_schema"]
+    assert "saved-lora" not in str(missing)
 
 
 @pytest.mark.parametrize(
@@ -1305,3 +1371,634 @@ def test_acknowledge_submission_is_owner_scoped_and_idempotent(
     acknowledged_by_queue = dict(receipts)
     assert acknowledged_by_queue[DEFAULT_QUEUE_ID] is not None
     assert acknowledged_by_queue["other-queue"] is None
+
+
+def test_bundled_lora_selection_preserves_order_and_rejects_missing_model(services: InvocationServices) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    services.workflow_records.start(ApiDependencies.invoker)
+    workflow_id = "default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1"
+    description = describe_workflow(_ctx("submission-owner"), workflow_id)
+    main, lora, weight = description["parameters"][:3]
+    assert [main["field_name"], lora["field_name"], weight["field_name"]] == ["model", "lora", "weight"]
+    assert main["model_filters"] == {"type": ["main"], "base": ["sd-1", "sd-2"]}
+    assert lora["model_filters"] == {"type": ["lora"], "base": ["sd-1"]}
+    assert description["missing_parameters"] == [main["name"], lora["name"]]
+    with pytest.raises(ToolError, match="Missing required workflow parameter"):
+        _call_submit(workflow_id=workflow_id)
+    _assert_no_submission(services)
+
+
+@pytest.mark.parametrize(
+    ("workflow_id", "main_base", "additional"),
+    [
+        ("default_7dde3e36-d78f-4152-9eea-00ef9c8124ed", "sd-1", None),
+        ("default_5e8b008d-c697-45d0-8883-085a954c6ace", "sdxl", "vae_model"),
+        ("default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1", "sd-1", "lora"),
+    ],
+    ids=["sd15", "sdxl", "sd15-lora"],
+)
+def test_bundled_model_selections_accept_only_compatible_records_and_replay_after_removal(
+    services: InvocationServices, install_model: Any, workflow_id: str, main_base: str, additional: str | None
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    services.workflow_records.start(ApiDependencies.invoker)
+    original = services.workflow_records.get(workflow_id)
+    description = describe_workflow(_ctx("submission-owner"), workflow_id)
+    fields = {parameter["field_name"]: parameter for parameter in description["parameters"]}
+    main = fields["model"]
+    install_model("local", main_base)
+    parameters = {main["name"]: {"key": "local"}}
+    if additional:
+        slot = fields[additional]
+        if additional == "lora":
+            install_model("alternate", "sd-2")
+            install_model("extra", "sd-1", "lora", "lycoris", name="Selected")
+            install_model("wrong", "sdxl", "lora", "lycoris", name="Selected")
+            parameters[fields["weight"]["name"]] = 0.65
+            invalid = {main["name"]: {"key": "alternate"}, slot["name"]: {"key": "extra"}}
+        else:
+            install_model("extra", "sdxl", "vae", name="Selected")
+            install_model("wrong", "sd-1", "vae", name="Selected")
+            invalid = parameters | {slot["name"]: {"key": "wrong"}}
+        with pytest.raises(ToolError, match="compatible installed model"):
+            _call_submit(workflow_id=workflow_id, parameters=invalid)
+        _assert_no_submission(services)
+        parameters[slot["name"]] = {"name": "Selected"}
+    first = _call_submit(workflow_id=workflow_id, parameters=parameters)
+    assert first["status"] == "accepted"
+    graph = _queued_graph(services)
+    assert graph.nodes[main["node_id"]].model.hash == "hash-local"
+    if additional:
+        assert getattr(graph.nodes[slot["node_id"]], additional).key == "extra"
+        if additional == "lora":
+            assert graph.nodes[slot["node_id"]].weight == 0.65
+    assert services.workflow_records.get(workflow_id).workflow == original.workflow
+    services.model_manager.store.del_model("local")
+    assert _call_submit(workflow_id=workflow_id, parameters=parameters) == first
+    parameters[main["name"]] = {"key": "another"}
+    with pytest.raises(ToolError, match="different request"):
+        _call_submit(workflow_id=workflow_id, parameters=parameters)
+    assert len(services.session_queue.list_all_queue_items(DEFAULT_QUEUE_ID)) == 1
+
+
+def test_bundled_encoder_and_lora_collection_validate_shape_and_preserve_weights(
+    services: InvocationServices, install_model: Any
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    services.workflow_records.start(ApiDependencies.invoker)
+    workflow_id = "default_ltx2_t2v_lora_collection"
+    description = describe_workflow(_ctx("submission-owner"), workflow_id)
+    fields = {parameter["field_name"]: parameter for parameter in description["parameters"]}
+    install_model("main", "ltx-2", variant="ltx2_dev", generation="2.5")
+    install_model("encoder", "ltx-2", "gemma4_encoder", "gemma4_encoder", weight_file="encoder.safetensors")
+    install_model("a", "ltx-2", "lora", "lycoris")
+    install_model("b", "ltx-2", "lora", "lycoris")
+    selected = {
+        fields["model"]["name"]: {"key": "main"},
+        fields["text_encoder_model"]["name"]: {"key": "encoder"},
+    }
+    loras = fields["loras"]
+    for invalid in (
+        {"key": "a"},
+        {"key": "a", "weight": True},
+        {"key": "b", "weight": "1"},
+        {"key": "main", "weight": 1},
+    ):
+        with pytest.raises(ToolError, match="Invalid value"):
+            _call_submit(workflow_id=workflow_id, parameters=selected | {loras["name"]: [invalid]})
+    with pytest.raises(ToolError, match="at most 100"):
+        _call_submit(workflow_id=workflow_id, parameters=selected | {loras["name"]: [{"key": "a", "weight": 1}] * 101})
+    _assert_no_submission(services)
+    values = [{"key": "b", "weight": 0.4}, {"name": "a", "weight": -0.1}]
+    parameters = selected | {loras["name"]: values}
+    _call_submit(workflow_id=workflow_id, parameters=parameters)
+    queued = _queued_graph(services).nodes[loras["node_id"]]
+    assert [(item.lora.key, item.weight) for item in queued.loras] == [("b", 0.4), ("a", -0.1)]
+    values[0]["weight"] = 0.5
+    with pytest.raises(ToolError, match="different request"):
+        _call_submit(workflow_id=workflow_id, parameters=parameters)
+
+
+@pytest.mark.parametrize(
+    ("workflow_id", "base"),
+    [
+        ("default_f96e794f-eb3e-4d01-a960-9b4e43402bcf", "sd-1"),
+        ("default_35658541-6d41-4a20-8ec5-4bf2561faed0", "sdxl"),
+    ],
+)
+def test_multidiffusion_intersects_both_controlnet_consumers(
+    services: InvocationServices, install_model: Any, workflow_id: str, base: str
+) -> None:
+    from invokeai.mcp.catalog import _model_inputs, _workflow_parameters, describe_workflow
+
+    services.workflow_records.start(ApiDependencies.invoker)
+    install_model("main", base)
+    install_model("upscaler", "any", "spandrel_image_to_image", "checkpoint")
+    install_model("control", base, "controlnet")
+    install_model("wrong", "sd-2", "controlnet")
+    if base == "sdxl":
+        install_model("decoder", base, "vae")
+    fields = {
+        p["model_filters"]["type"][0]: p
+        for p in describe_workflow(_ctx("submission-owner"), workflow_id)["parameters"]
+        if "model_filters" in p
+    }
+    control = fields["controlnet"]
+    assert control["model_filters"]["base"] == ["sd-1", "sd-2", "sdxl"]
+    assert control["field_name"] == "model"
+    chosen = {"main": "main", "spandrel_image_to_image": "upscaler", "controlnet": "control", "vae": "decoder"}
+    parameters = {field["name"]: {"key": chosen[kind]} for kind, field in fields.items()}
+    workflow = services.workflow_records.get(workflow_id).workflow
+    models = _model_inputs(workflow)
+    exposed = _workflow_parameters(workflow, models)
+    with pytest.raises(ToolError, match="compatible installed model"):
+        models.resolve(exposed, parameters | {control["name"]: {"key": "wrong"}})
+    assert models.resolve(exposed, parameters)[control["name"]]["hash"] == "hash-control"
+
+    # Changing only the second consumer must invalidate the shared generic model field.
+    _, second = [edge for edge in workflow.edges if edge["source"] == control["node_id"]]
+    second["targetHandle"] = "model"
+    models.nodes[second["target"]]["type"] = "main_model_loader"
+    assert control["name"] not in {field["name"] for field in _workflow_parameters(workflow)}
+
+
+def test_wan_experts_and_loras_must_fit_selected_transformer(services: InvocationServices, install_model: Any) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    services.workflow_records.start(ApiDependencies.invoker)
+    workflow_id = "default_wan22_t2v_lightning"
+    fields = describe_workflow(_ctx("submission-owner"), workflow_id)["parameters"]
+    [main] = [p for p in fields if p["field_name"] == "model"]
+    [low] = [p for p in fields if p["field_name"] == "transformer_low_noise_model"]
+    first, second = [p for p in fields if p["field_name"] == "lora"]
+    for key, expert in (("high", "high"), ("duplicate", "high"), ("low", "low")):
+        install_model(key, "wan", format="checkpoint", variant="t2v_a14b", expert=expert)
+    install_model("i2v", "wan", format="checkpoint", variant="i2v_a14b", expert="low")
+    for key in ("a", "b"):
+        install_model(key, "wan", "lora", "lycoris", variant="a14b")
+    install_model("5b", "wan", "lora", "lycoris", variant="5b")
+    parameters = {
+        main["name"]: {"key": "high"},
+        low["name"]: {"key": "low"},
+        first["name"]: {"key": "a"},
+        second["name"]: {"key": "b"},
+    }
+    for slot, key in [(low, "high"), (low, "duplicate"), (low, "i2v"), (second, "5b")]:
+        with pytest.raises(ToolError, match="compatible installed model"):
+            _call_submit(workflow_id=workflow_id, parameters=parameters | {slot["name"]: {"key": key}})
+    _assert_no_submission(services)
+    _call_submit(workflow_id=workflow_id, parameters=parameters)
+    loader = _queued_graph(services).nodes[main["node_id"]]
+    assert (loader.model.key, loader.transformer_low_noise_model.key) == ("high", "low")
+
+
+def test_submit_rejects_ambiguous_names_forged_identifiers_and_missing_files(
+    services: InvocationServices, install_model: Any, tmp_path: Path
+) -> None:
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node("loader", "main_model_loader", {})],
+            exposed_fields=[{"nodeId": "loader", "fieldName": "model"}],
+        ),
+    )
+    for key in ("a", "b"):
+        install_model(key, "sd-1", name="Same")
+    field = "loader::model"
+    with pytest.raises(ToolError, match="Ambiguous"):
+        _call_submit(parameters={field: {"name": "Same"}})
+    (tmp_path / "b").unlink()
+    for invalid in (
+        "a",
+        {"key": "a", "type": "main"},
+        {"key": "a", "name": "Same"},
+        {"key": "b"},
+        {"name": "same"},
+        {"key": "Same"},
+        {"name": "/a"},
+        {"key": "../a"},
+        {"key": True},
+        None,
+    ):
+        with pytest.raises(ToolError, match="Invalid value"):
+            _call_submit(parameters={field: invalid})
+    _assert_no_submission(services)
+    _call_submit(parameters={field: {"name": "Same"}})
+    assert _queued_graph(services).nodes["loader"].model.key == "a"
+
+
+def test_hidden_dependency_failure_does_not_disclose_saved_identifier(
+    services: InvocationServices, install_model: Any
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node("private-loader", "main_model_loader", {"model": {"value": {"key": "private-key"}}})]
+        ),
+    )
+    description = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)
+    assert description["unsupported"] and not description["parameters"]
+    assert "private" not in str(description)
+    with pytest.raises(ToolError, match="hidden model") as exc:
+        _call_submit()
+    assert "private" not in str(exc.value)
+    _assert_no_submission(services)
+
+
+def test_unavailable_invocations_and_restricted_files_are_not_missing_model_choices(
+    services: InvocationServices,
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[
+                _workflow_node("absent", "missing_processor", {}),
+                _workflow_node("file", "prompt_from_file", {"file_path": {"value": ""}}),
+            ],
+            exposed_fields=[{"nodeId": "file", "fieldName": "file_path"}],
+        ),
+    )
+    description = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)
+    assert not description["parameters"] and not description["missing_parameters"]
+    assert any("missing_processor" in issue for issue in description["unsupported"])
+    assert any("file" in issue for issue in description["unsupported"])
+
+
+def test_model_compatibility_follows_each_branch_when_two_loaders_share_a_weight(
+    services: InvocationServices, install_model: Any
+) -> None:
+    nodes = [_workflow_node("weight", "float", {"value": {"value": 0.5}})]
+    edges = []
+    for base, prefix in [("sd-1", ""), ("sdxl", "sdxl_")]:
+        install_model(base, base)
+        install_model(base + "-lora", base, "lora", "lycoris")
+        nodes.extend(
+            [
+                _workflow_node(
+                    base,
+                    "main_model_loader" if not prefix else "sdxl_model_loader",
+                    {"model": {"value": {"key": base}}},
+                ),
+                _workflow_node(base + "-lora", prefix + "lora_loader", {"lora": {"value": {"key": base + "-lora"}}}),
+            ]
+        )
+        for source, output, target in [(base, "unet", "unet"), ("weight", "value", "weight")]:
+            edges.append(
+                {
+                    "source": source,
+                    "sourceHandle": output,
+                    "target": base + "-lora",
+                    "targetHandle": target,
+                    "type": "default",
+                }
+            )
+    _save_workflow(services, _submission_workflow(nodes=nodes, edges=edges))
+    _call_submit()
+    graph = _queued_graph(services)
+    assert graph.nodes["sd-1-lora"].lora.base == "sd-1"
+    assert graph.nodes["sdxl-lora"].lora.base == "sdxl"
+
+
+def test_submission_reconstructs_authorized_secondary_encoder_role(
+    services: InvocationServices, install_model: Any, tmp_path: Path
+) -> None:
+    from tests.fixtures.model_roles import text_llm_qwen3_folder
+
+    install_model("klein", "flux2", format="checkpoint", variant="klein_4b")
+    model = services.model_manager.store.add_model(text_llm_qwen3_folder("multi"))
+    (tmp_path / model.path).mkdir(parents=True)
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node("loader", "flux2_klein_model_loader", {"model": {"value": {"key": "klein"}}})],
+            exposed_fields=[{"nodeId": "loader", "fieldName": "qwen3_encoder_model"}],
+        ),
+    )
+    _call_submit(parameters={"loader::qwen3_encoder_model": {"key": "multi"}})
+    identifier = _queued_graph(services).nodes["loader"].qwen3_encoder_model
+    assert (identifier.key, identifier.type) == ("multi", "qwen3_encoder")
+
+
+def test_submit_distinguishes_clip_variants_and_ideogram_transformer_branches(
+    services: InvocationServices, install_model: Any
+) -> None:
+    install_model("sd3", "sd-3", variant="sd3_medium")
+    install_model("large", "any", "clip_embed", variant="large")
+    install_model("gigantic", "any", "clip_embed", variant="gigantic")
+    for branch in ("conditional", "unconditional"):
+        install_model(branch, "ideogram-4", format="checkpoint", branch=branch)
+    fields = {"sd3": ["model", "clip_l_model"], "ideogram4": ["model", "unconditional_model"]}
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node(node, f"{node}_model_loader", {}) for node in fields],
+            exposed_fields=[{"nodeId": node, "fieldName": name} for node, names in fields.items() for name in names],
+        ),
+    )
+    parameters = {
+        "sd3::model": {"key": "sd3"},
+        "sd3::clip_l_model": {"key": "large"},
+        "ideogram4::model": {"key": "conditional"},
+        "ideogram4::unconditional_model": {"key": "unconditional"},
+    }
+    for field, wrong in [
+        ("sd3::clip_l_model", "gigantic"),
+        ("ideogram4::model", "unconditional"),
+        ("ideogram4::unconditional_model", "conditional"),
+    ]:
+        with pytest.raises(ToolError, match="compatible installed model"):
+            _call_submit(parameters=parameters | {field: {"key": wrong}})
+    _assert_no_submission(services)
+    _call_submit(parameters=parameters)
+    graph = _queued_graph(services)
+    assert graph.nodes["ideogram4"].unconditional_model.key == "unconditional"
+    assert graph.nodes["sd3"].clip_l_model.key == "large"
+
+
+def _model_edges(wires: list[tuple[str, str, str, str]]) -> list[dict[str, str]]:
+    return [
+        {"source": src, "sourceHandle": out, "target": dst, "targetHandle": inp, "type": "default"}
+        for src, out, dst, inp in wires
+    ]
+
+
+def test_controlnet_matches_the_consuming_denoiser_not_the_model_that_rendered_its_image(
+    services: InvocationServices, install_model: Any
+) -> None:
+    for base in ("sd-1", "sdxl"):
+        install_model(base, base)
+        install_model(f"{base}-control", base, "controlnet")
+    wires = [
+        ("first", "unet", "render", "unet"),
+        ("first", "vae", "decode", "vae"),
+        ("render", "latents", "decode", "latents"),
+        ("decode", "image", "adapter", "image"),
+        ("adapter", "control", "apply", "control"),
+        ("second", "unet", "apply", "unet"),
+    ]
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[
+                _workflow_node("first", "main_model_loader", {"model": {"value": {"key": "sd-1"}}}),
+                _workflow_node("render", "denoise_latents", {}),
+                _workflow_node("decode", "l2i", {}),
+                _workflow_node("adapter", "controlnet", {}),
+                _workflow_node("second", "sdxl_model_loader", {"model": {"value": {"key": "sdxl"}}}),
+                _workflow_node("apply", "denoise_latents", {}),
+            ],
+            edges=_model_edges(wires),
+            exposed_fields=[{"nodeId": "adapter", "fieldName": "control_model"}],
+        ),
+    )
+    with pytest.raises(ToolError, match="compatible installed model"):
+        _call_submit(parameters={"adapter::control_model": {"key": "sd-1-control"}})
+    _assert_no_submission(services)
+    _call_submit(parameters={"adapter::control_model": {"key": "sdxl-control"}})
+    assert _queued_graph(services).nodes["adapter"].control_model.key == "sdxl-control"
+
+
+@pytest.mark.parametrize(("loader", "valid", "invalid"), [("dev", "dev", "klein_4b"), ("klein", "klein_4b", "dev")])
+def test_flux2_loader_filters_described_variants_discovery_and_submission(
+    services: InvocationServices, install_model: Any, loader: str, valid: str, invalid: str
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+    from invokeai.mcp.models import list_models
+
+    for variant in (valid, invalid):
+        install_model(variant, "flux2", variant=variant)
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node("loader", f"flux2_{loader}_model_loader", {})],
+            exposed_fields=[{"nodeId": "loader", "fieldName": "model"}],
+        ),
+    )
+    ctx = _ctx("submission-owner")
+    [field] = describe_workflow(ctx, _WORKFLOW_ID)["parameters"]
+    variants = field["model_filters"].get("variant", [])
+    assert valid in variants and invalid not in variants
+    result = list_models(ctx, workflow_id=_WORKFLOW_ID, revision=1, field_name=field["name"])
+    assert [item["key"] for item in result["items"]] == [valid]
+    with pytest.raises(ToolError, match="compatible installed model"):
+        _call_submit(parameters={field["name"]: {"key": invalid}})
+    _assert_no_submission(services)
+    _call_submit(parameters={field["name"]: {"key": valid}})
+    assert _queued_graph(services).nodes["loader"].model.key == valid
+
+
+@pytest.mark.parametrize(("loader", "base"), [("flux2_dev", "flux2"), ("krea2", "krea-2")])
+def test_lora_collections_without_picker_hints_use_the_loader_family(
+    services: InvocationServices, install_model: Any, loader: str, base: str
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+    from invokeai.mcp.models import list_models
+
+    install_model("dev", "flux2", "lora", "lycoris", variant="dev")
+    install_model("klein", "flux2", "lora", "lycoris", variant="klein_4b")
+    install_model("krea", "krea-2", "lora", "lycoris")
+    install_model("unmarked", "flux2", "lora", "lycoris")
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node("loader", f"{loader}_lora_collection_loader", {"loras": {"value": []}})],
+            exposed_fields=[{"nodeId": "loader", "fieldName": "loras"}],
+        ),
+    )
+    ctx = _ctx("submission-owner")
+    description = describe_workflow(ctx, _WORKFLOW_ID)
+    assert not description["unsupported"]
+    [field] = description["parameters"]
+    assert field["input_schema"]["default"] == []
+    assert field["model_filters"]["base"] == [base]
+    valid = "dev" if base == "flux2" else "krea"
+    result = list_models(ctx, workflow_id=_WORKFLOW_ID, revision=1, field_name=field["name"])
+    expected = {"dev", "unmarked"} if base == "flux2" else {"krea"}
+    assert {item["key"] for item in result["items"]} == expected
+    with pytest.raises(ToolError, match="compatible installed model"):
+        _call_submit(parameters={field["name"]: [{"key": "klein", "weight": 1}]})
+    _assert_no_submission(services)
+    _call_submit(parameters={field["name"]: [{"key": valid, "weight": 0.25}]})
+    [lora] = _queued_graph(services).nodes["loader"].loras
+    assert (lora.lora.key, lora.weight) == (valid, 0.25)
+    empty = _call_submit(idempotency_key="empty-collection")
+    assert services.session_queue.get_queue_item(empty["item_ids"][0]).session.graph.nodes["loader"].loras == []
+
+
+@pytest.mark.parametrize(
+    ("merge", "output", "left", "right"),
+    [
+        ("img_paste", "image", "base_image", "image"),
+        ("if", "image", "true_input", "false_input"),
+        ("if", "width", "true_input", "false_input"),
+    ],
+)
+def test_separate_vaes_follow_their_latents_when_decoded_outputs_are_merged(
+    services: InvocationServices, install_model: Any, merge: str, output: str, left: str, right: str
+) -> None:
+    nodes = [_workflow_node("merge", merge, {})]
+    edges = []
+    for base, loader, target in [("sd-1", "main_model_loader", left), ("sdxl", "sdxl_model_loader", right)]:
+        install_model(base, base)
+        install_model(f"{base}-vae", base, "vae")
+        nodes.extend(
+            [
+                _workflow_node(base, loader, {"model": {"value": {"key": base}}}),
+                _workflow_node(f"{base}-render", "denoise_latents", {}),
+                _workflow_node(f"{base}-vae", "vae_loader", {"vae_model": {"value": {"key": f"{base}-vae"}}}),
+                _workflow_node(f"{base}-decode", "l2i", {}),
+            ]
+        )
+        edges.extend(
+            _model_edges(
+                [
+                    (base, "unet", f"{base}-render", "unet"),
+                    (f"{base}-render", "latents", f"{base}-decode", "latents"),
+                    (f"{base}-vae", "vae", f"{base}-decode", "vae"),
+                    (f"{base}-decode", output, "merge", target),
+                ]
+            )
+        )
+    _save_workflow(services, _submission_workflow(nodes=nodes, edges=edges))
+    _call_submit()
+    graph = _queued_graph(services)
+    assert graph.nodes["sd-1-vae"].vae_model.base == "sd-1"
+    assert graph.nodes["sdxl-vae"].vae_model.base == "sdxl"
+
+
+def test_model_inputs_reject_an_invalid_connected_node_type(services: InvocationServices) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    invalid = _workflow_node("target", "denoise_latents", {})
+    invalid["data"]["type"] = []
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[_workflow_node("loader", "main_model_loader", {}), invalid],
+            edges=_model_edges([("loader", "unet", "target", "unet")]),
+            exposed_fields=[{"nodeId": "loader", "fieldName": "model"}],
+        ),
+    )
+    assert describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)["unsupported"]
+
+
+def test_sdxl_base_lora_does_not_apply_to_the_refiner_receiving_its_latents(
+    services: InvocationServices, install_model: Any
+) -> None:
+    install_model("base", "sdxl")
+    install_model("base-lora", "sdxl", "lora", "lycoris")
+    install_model("refiner", "sdxl-refiner", variant="normal", prediction_type="epsilon")
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[
+                _workflow_node("base", "sdxl_model_loader", {"model": {"value": {"key": "base"}}}),
+                _workflow_node("adapter", "sdxl_lora_loader", {}),
+                _workflow_node("render", "denoise_latents", {}),
+                _workflow_node("refiner", "sdxl_refiner_model_loader", {"model": {"value": {"key": "refiner"}}}),
+                _workflow_node("refine", "denoise_latents", {}),
+            ],
+            edges=_model_edges(
+                [
+                    ("base", "unet", "adapter", "unet"),
+                    ("adapter", "unet", "render", "unet"),
+                    ("render", "latents", "refine", "latents"),
+                    ("refiner", "unet", "refine", "unet"),
+                ]
+            ),
+            exposed_fields=[{"nodeId": "adapter", "fieldName": "lora"}],
+        ),
+    )
+    _call_submit(parameters={"adapter::lora": {"key": "base-lora"}})
+    assert _queued_graph(services).nodes["adapter"].lora.key == "base-lora"
+
+
+@pytest.mark.parametrize("route", ["direct", "collect", "nested"])
+def test_each_conditional_controlnet_must_match_the_consuming_denoiser(
+    services: InvocationServices, install_model: Any, route: str
+) -> None:
+    install_model("main", "sdxl")
+    install_model("valid", "sdxl", "controlnet")
+    install_model("wrong", "sd-1", "controlnet")
+    routing = []
+    wires = []
+    source, output = "switch", "value"
+    if route == "nested":
+        routing.append(_workflow_node("outer", "if", {}))
+        wires.append((source, output, "outer", "true_input"))
+        wires.append(("b", "control", "outer", "false_input"))
+        source = "outer"
+    if route != "direct":
+        routing.append(_workflow_node("controls", "collect", {}))
+        wires.append((source, output, "controls", "item"))
+        source, output = "controls", "collection"
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[
+                _workflow_node("base", "sdxl_model_loader", {"model": {"value": {"key": "main"}}}),
+                _workflow_node("a", "controlnet", {}),
+                _workflow_node("b", "controlnet", {}),
+                _workflow_node("switch", "if", {}),
+                *routing,
+                _workflow_node("render", "denoise_latents", {}),
+            ],
+            edges=_model_edges(
+                [
+                    ("base", "unet", "render", "unet"),
+                    ("a", "control", "switch", "true_input"),
+                    ("b", "control", "switch", "false_input"),
+                    *wires,
+                    (source, output, "render", "control"),
+                ]
+            ),
+            exposed_fields=[{"nodeId": node, "fieldName": "control_model"} for node in ("a", "b")],
+        ),
+    )
+    selections = {key: {"key": "valid"} for key in ("a::control_model", "b::control_model")}
+    for name in selections:
+        with pytest.raises(ToolError, match="compatible installed model"):
+            _call_submit(parameters=selections | {name: {"key": "wrong"}})
+    _assert_no_submission(services)
+    _call_submit(parameters=selections)
+    assert _queued_graph(services).nodes["b"].control_model.key == "valid"
+
+
+def test_describing_a_conditional_cycle_still_reports_an_incompatible_controlnet(
+    services: InvocationServices, install_model: Any
+) -> None:
+    from invokeai.mcp.catalog import describe_workflow
+
+    install_model("main", "sdxl")
+    install_model("wrong", "sd-1", "controlnet")
+    _save_workflow(
+        services,
+        _submission_workflow(
+            nodes=[
+                _workflow_node("base", "sdxl_model_loader", {"model": {"value": {"key": "main"}}}),
+                _workflow_node("adapter", "controlnet", {"control_model": {"value": {"key": "wrong"}}}),
+                _workflow_node("a", "if", {}),
+                _workflow_node("b", "if", {}),
+                _workflow_node("render", "denoise_latents", {}),
+            ],
+            edges=_model_edges(
+                [
+                    ("base", "unet", "render", "unet"),
+                    ("adapter", "control", "a", "true_input"),
+                    ("a", "value", "b", "true_input"),
+                    ("b", "value", "a", "false_input"),
+                    ("b", "value", "render", "control"),
+                ]
+            ),
+            exposed_fields=[{"nodeId": "adapter", "fieldName": "control_model"}],
+        ),
+    )
+    description = describe_workflow(_ctx("submission-owner"), _WORKFLOW_ID)
+    assert description["missing_parameters"] == ["adapter::control_model"]

@@ -314,9 +314,51 @@ def test_describe_hides_private_workflows_from_owner_and_admin(catalog_records: 
         "category",
         "tags",
         "parameters",
+        "missing_parameters",
+        "unsupported",
+        "output_destinations",
     }
     assert default_result["status"] == "ok"
     assert default_result["workflow_id"] == default.workflow_id
+
+
+def test_describe_skips_connected_and_nested_board_inputs(catalog_records: Any) -> None:
+    workflow = catalog_records.create(
+        _workflow(
+            "Dynamic boards",
+            nodes=[
+                _node("source", {}, "string"),
+                _node("output", {"board": {"value": {"board_id": "ignored"}}}, "blank_image"),
+                _node(
+                    "child",
+                    {"saved_workflow_input::save::board": {"value": {"board_id": "nested"}}},
+                    "call_saved_workflow",
+                ),
+            ],
+            edges=[_edge("source", "value", "output", "board")],
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+    describe_workflow, _ = _catalog_tools()
+    assert describe_workflow(_ctx(), workflow.workflow_id)["output_destinations"] == []
+
+
+def test_describe_groups_unset_and_automatic_boards(catalog_records: Any) -> None:
+    workflow = catalog_records.create(
+        _workflow(
+            "Auto",
+            nodes=[
+                _node("unset", {}, "blank_image"),
+                _node("auto", {"board": {"value": "auto"}}, "blank_image"),
+                _node("none", {"board": {"value": "none"}}, "blank_image"),
+            ],
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+    describe_workflow, _ = _catalog_tools()
+    assert describe_workflow(_ctx(), workflow.workflow_id)["output_destinations"] == [{"type": "auto"}]
 
 
 def test_describe_defaults_missing_seed_mode_to_fixed(catalog_records: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,6 +502,44 @@ def test_describe_returns_safe_tool_error_for_unhashable_loop_target(
 
     with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be described"):
         describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("type", "blank_image"), ("id", "another"), ("use_cache", True), ("is_intermediate", True)]
+)
+def test_describe_rejects_node_attributes_in_saved_inputs(catalog_records: Any, name: str, value: Any) -> None:
+    workflow = catalog_records.create(
+        _workflow("Node attributes", nodes=[_node("node", {name: {"value": value}}, "string")]),
+        user_id="owner",
+        is_public=True,
+    )
+    describe_workflow, _ = _catalog_tools()
+    with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be described"):
+        describe_workflow(_ctx(), workflow.workflow_id)
+
+
+def test_submit_rejects_a_saved_type_that_would_hide_a_board_destination(
+    catalog_records: Any, mock_invoker: Any
+) -> None:
+    from invokeai.app.services.session_queue.session_queue_common import DEFAULT_QUEUE_ID
+    from invokeai.app.services.session_queue.session_queue_default import SessionQueue
+    from invokeai.mcp.submission import submit_workflow
+
+    services = mock_invoker.services
+    queue = SessionQueue(services.database)
+    queue.start(mock_invoker)
+    services.session_queue = queue
+    board = services.board_records.save("Output", "system")
+    node = _node(
+        "output", {"type": {"value": "blank_image"}, "board": {"value": {"board_id": board.board_id}}}, "string"
+    )
+    node["data"]["id"] = node["id"]
+    workflow = catalog_records.create(_workflow("Hidden output", nodes=[node]), user_id="owner", is_public=True)
+
+    with pytest.raises(ToolError, match="Workflow graph is invalid or cannot be submitted"):
+        asyncio.run(submit_workflow(_ctx("system"), workflow.workflow_id, workflow.revision, {}, "hidden-output"))
+    assert queue.get_queue_item_ids(DEFAULT_QUEUE_ID).item_ids == []
+    assert queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "hidden-output", "system") is None
 
 
 def test_describe_rejects_duplicate_ids_before_seed_modes_can_hide_fields(

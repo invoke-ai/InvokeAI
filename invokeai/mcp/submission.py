@@ -21,8 +21,6 @@ from invokeai.app.api.routers.image_move_maintenance import assert_image_move_ma
 from invokeai.app.invocations.baseinvocation import Classification, InvocationRegistry
 from invokeai.app.invocations.fields import WithBoard
 from invokeai.app.services.auth.token_service import TokenData
-from invokeai.app.services.board_access.board_access_common import BoardAction
-from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
     Batch,
@@ -33,18 +31,16 @@ from invokeai.app.services.session_queue.session_queue_common import (
     TooManySessionsError,
 )
 from invokeai.app.services.shared.workflow_graph_builder import build_graph_from_workflow
-from invokeai.app.services.workflow_records.workflow_records_common import (
-    WorkflowCategory,
-    WorkflowNotFoundError,
-    WorkflowWithoutID,
-)
+from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
 from invokeai.app.util.misc import SEED_MAX
 from invokeai.mcp.auth import require_mcp_user
 from invokeai.mcp.catalog import (
-    _connected_inputs,
+    _model_inputs,
     _schema_value_matches,
     _workflow_parameters,
     _workflow_seed_parameters,
+    get_shared_workflow,
+    writable_board,
 )
 
 _ACCEPTED_SEED_MODES = frozenset({"fixed", "random"})
@@ -127,15 +123,17 @@ def _reject_unsupported_nodes(workflow: WorkflowWithoutID) -> None:
 
 
 def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]) -> None:
-    connected_inputs = _connected_inputs(workflow)
-    described_parameters = _workflow_parameters(workflow, connected_inputs)
+    models = _model_inputs(workflow)
+    described_parameters = _workflow_parameters(workflow, models)
     by_name = {parameter["name"]: parameter for parameter in described_parameters}
     unknown_parameters = parameters.keys() - by_name.keys()
     if unknown_parameters:
         raise ToolError(f"Unknown workflow parameter: {sorted(unknown_parameters)[0]}")
 
+    model_values = models.resolve(described_parameters, parameters)
     all_parameters = dict(by_name)
-    for parameter in _workflow_seed_parameters(workflow, connected_inputs):
+    all_parameters.update((parameter["name"], parameter) for parameter in models.fields.values())
+    for parameter in _workflow_seed_parameters(models):
         all_parameters.setdefault(parameter["name"], parameter)
     valid_defaults = {
         name: parameter["input_schema"]["default"]
@@ -144,6 +142,8 @@ def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]
         and _schema_value_matches(parameter["input_schema"], parameter["input_schema"]["default"], {})
     }
     for parameter in all_parameters.values():
+        if "model_filters" in parameter:
+            continue
         mode = parameter.get("seed_mode", "fixed")
         if mode not in _ACCEPTED_SEED_MODES:
             raise ToolError("Increment and decrement seed modes are not supported by submit_workflow")
@@ -163,7 +163,9 @@ def _apply_parameters(workflow: WorkflowWithoutID, parameters: Mapping[str, Any]
     for parameter in all_parameters.values():
         name = parameter["name"]
         seed_mode = parameter.get("seed_mode")
-        if name in parameters:
+        if name in model_values:
+            value = model_values[name]
+        elif name in parameters:
             value = parameters[name]
         elif seed_mode == "random":
             value = _random_seed(parameter["input_schema"])
@@ -207,12 +209,8 @@ def _prepare_submission(
     if receipt is not None:
         return request_fingerprint, receipt
 
-    try:
-        record = services.workflow_records.get(workflow_id)
-    except WorkflowNotFoundError as error:
-        raise ToolError("Workflow not found or not available") from error
-
-    if record.workflow.meta.category is not WorkflowCategory.Default and not record.is_public:
+    record = get_shared_workflow(workflow_id)
+    if record is None:
         raise ToolError("Workflow not found or not available")
     if record.revision != revision:
         raise ToolError("Workflow revision is stale; describe the workflow again before submitting")
@@ -233,11 +231,7 @@ def _prepare_submission(
             continue
         board_id = node.board.board_id
         if board_id not in writable_boards:
-            try:
-                access = services.board_access.get(board_id, token.user_id, token.is_admin)
-                writable_boards[board_id] = access.allows(BoardAction.AddMedia)
-            except BoardRecordNotFoundException:
-                writable_boards[board_id] = False
+            writable_boards[board_id] = writable_board(token, board_id) is not None
         if not writable_boards[board_id]:
             node.board = None
 
@@ -280,6 +274,8 @@ async def submit_workflow(
 ) -> dict[str, Any]:
     """Submit one run of a public or built-in workflow.
 
+    Review describe_workflow first. Board viewers may see outputs. Workflows that call external providers
+    may send prompts and images to those providers and incur charges.
     Record the accepted batch and item IDs, then immediately call acknowledge_submission with the same key.
     """
     token = require_mcp_user(ctx)
