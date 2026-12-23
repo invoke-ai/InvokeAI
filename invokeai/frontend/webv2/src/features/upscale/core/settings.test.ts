@@ -179,6 +179,44 @@ describe('architecture-driven validation', () => {
     inputImage: { height: 64, image_name: 'in.png', width: 64 },
   });
 
+  it('loads projects saved before CFG rescale with it off', () => {
+    expect(normalizeUpscaleWidgetValues({ clipSkip: 0 })?.cfgRescaleMultiplier).toBe(0);
+  });
+
+  it('checks the CFG rescale range only where the field is shown', () => {
+    const values = {
+      ...upscaleReady([model('main', 'main', 'sdxl'), model('spandrel', 'spandrel_image_to_image', 'any')]),
+      cfgRescaleMultiplier: 1,
+    };
+
+    expect(getUpscaleValidationReasons(values)).toContain('CFG rescale must be between 0 and 0.99.');
+
+    setArchitectureCapabilities(
+      architectureCapabilitiesFixture.map((row) =>
+        row.base === 'sdxl' ? { ...row, features: { ...row.features, supports_cfg_rescale: false } } : row
+      )
+    );
+
+    expect(getUpscaleValidationReasons(values)).not.toContain('CFG rescale must be between 0 and 0.99.');
+  });
+
+  it('checks the CLIP skip range against the served maximum, and not where there is none', () => {
+    const values = {
+      ...upscaleReady([model('main', 'main', 'sd-1'), model('spandrel', 'spandrel_image_to_image', 'any')]),
+      clipSkip: 13,
+    };
+
+    expect(getUpscaleValidationReasons(values)).toContain('CLIP skip must be between 0 and 12.');
+
+    setArchitectureCapabilities(
+      architectureCapabilitiesFixture.map((row) =>
+        row.base === 'sd-1' ? { ...row, features: { ...row.features, clip_skip_max: null } } : row
+      )
+    );
+
+    expect(getUpscaleValidationReasons(values).some((reason) => reason.startsWith('CLIP skip'))).toBe(false);
+  });
+
   it('does not demand a tile ControlNet for an architecture that has none', () => {
     const values = upscaleReady([
       model('main', 'main', 'flux'),
