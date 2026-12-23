@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from pathlib import Path
 from typing import Collection, Optional, Sequence
 
@@ -7,6 +8,9 @@ from PIL import Image
 
 class VideoFileStorageBase(ABC):
     """Low-level service responsible for storing and retrieving video files."""
+
+    # Stores shared across processes must exclude repairs while a staged delete can still roll back.
+    staged_delete_lock: AbstractContextManager[object] = nullcontext()
 
     @abstractmethod
     def get_path(self, video_name: str, thumbnail: bool = False, video_subfolder: str = "") -> Path:
@@ -27,6 +31,8 @@ class VideoFileStorageBase(ABC):
         move_source: bool = True,
         duration: Optional[float] = None,
         fps: Optional[float] = None,
+        *,
+        upload_journal: object | None = None,
     ) -> None:
         """Saves a video by moving the file at `source_path` into storage, then writes a sibling
         WEBP thumbnail, plus an optional sidecar JSON of metadata/workflow/graph.
@@ -39,6 +45,8 @@ class VideoFileStorageBase(ABC):
         wrote, and moving it is both cheaper and the correct lifetime. A caller whose source is a
         file the server still owns — copying an existing video — must pass ``move_source=False``,
         or the copy will take the original's bytes with it.
+
+        Direct uploads supply their guarded ``begin_delete`` token for temporary remux files.
         """
         pass
 
@@ -58,13 +66,20 @@ class VideoFileStorageBase(ABC):
         pass
 
     @abstractmethod
+    def get_storage_paths(self, name: str, subfolder: str) -> list[Path]:
+        """Validated paths for the full file, thumbnail and any sidecar, in that order."""
+        pass
+
+    @abstractmethod
     def validate_delete_paths(self, video_name: str, video_subfolder: str = "") -> None:
         """Raises if any file path for the video is invalid."""
         pass
 
     @abstractmethod
-    def begin_delete(self, videos: Sequence[tuple[str, str]]) -> object:
-        """Durably records a purge intent before video records are removed."""
+    def begin_delete(self, videos: Sequence[tuple[str, str]], *, upload_guard: ExitStack | None = None) -> object:
+        """Durably records a purge intent before video records are removed.
+        An upload writer supplies an ExitStack to hold off startup recovery until it finishes.
+        """
         pass
 
     @abstractmethod

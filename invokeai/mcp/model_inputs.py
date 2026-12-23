@@ -13,11 +13,12 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.invocations.baseinvocation import BaseInvocation, InvocationRegistry
 from invokeai.app.invocations.fields import LatentsField
 from invokeai.app.invocations.flux2.flux2_klein_model_loader import KLEIN_TO_QWEN3_VARIANT
-from invokeai.app.invocations.model import LoRAField, ModelIdentifierField
+from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, is_self_contained_sdnq_flux1_pipeline
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH
 from invokeai.app.services.shared.graph import Edge, is_any
+from invokeai.backend.architectures import VaeFacet, require
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import ModelRoleError, serves_as, view_as
 from invokeai.backend.model_manager.taxonomy import (
@@ -40,6 +41,12 @@ _MAX_LORAS = 100
 _COLLECTION_BASES = {
     "flux2_dev_lora_collection_loader": BaseModelType.Flux2,
     "krea2_lora_collection_loader": BaseModelType.Krea2,
+}
+_LOADER_HINTS = {
+    "flux_model_loader": "Select T5, CLIP-L and VAE separately unless the FLUX model is a complete SDNQ pipeline.",
+    "wan_model_loader": (
+        "Single-file Wan models need a VAE and UMT5 encoder. A Wan Diffusers component_source can supply either or both."
+    ),
 }
 
 
@@ -122,9 +129,18 @@ def match_model_field(config: AnyModelConfig, parameter: Mapping[str, Any]) -> A
 
 
 def model_field_compatibility(
-    config: AnyModelConfig, main: AnyModelConfig, field_name: str
+    config: AnyModelConfig, main: AnyModelConfig, field_name: str, *, vae_override: bool = False
 ) -> tuple[Literal["compatible", "unknown", "incompatible"], str]:
     """Check the candidate against its selected main, including the role of a second Wan transformer."""
+    if field_name == "component_source" and main.base == BaseModelType.Wan:
+        if config.base != main.base or config.format != ModelFormat.Diffusers or config.type != ModelType.Main:
+            return "incompatible", "Select a Wan Diffusers folder."
+        if main.format == ModelFormat.Diffusers or vae_override:
+            return "compatible", "The loader takes its VAE from another input."
+        vaes = require(BaseModelType.Wan, VaeFacet)
+        if vaes.resolve(main.variant).isdisjoint(vaes.resolve(config.variant)):
+            return "incompatible", "The Wan component source has the wrong VAE for this transformer."
+        return "compatible", "The Wan component source supplies a compatible VAE and encoder."
     if field_name != "transformer_low_noise_model" or main.base != BaseModelType.Wan:
         return model_compatibility(config, main, config.type)
     expert = getattr(main, "expert", "none")
@@ -144,7 +160,12 @@ def model_field_compatibility(
 
 
 def _resolve_reference(
-    reference: Any, parameter: Mapping[str, Any], mains: list[AnyModelConfig], saved: bool
+    reference: Any,
+    parameter: Mapping[str, Any],
+    mains: list[AnyModelConfig],
+    saved: bool,
+    *,
+    vae_override: bool = False,
 ) -> AnyModelConfig:
     if not isinstance(reference, dict):
         raise ValueError("Expected a model reference")
@@ -153,12 +174,12 @@ def _resolve_reference(
     if reference.keys() not in ({"key"}, {"name"}):
         raise ValueError("Provide only a model key or an exact name")
     value = next(iter(reference.values()))
-    if not isinstance(value, str) or not value.strip() or "/" in value or "\\" in value or "\0" in value:
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
         raise ValueError("Expected a model key or an exact name")
     services = ApiDependencies.invoker.services
     store = services.model_manager.store
     if "key" in reference:
-        if len(value) > MAX_KEY_LENGTH:
+        if len(value) > MAX_KEY_LENGTH or "/" in value or "\\" in value:
             raise ValueError("Invalid model key")
         try:
             config = store.get_model(value)
@@ -171,7 +192,11 @@ def _resolve_reference(
         view
         for candidate in candidates
         if (view := match_model_field(candidate, parameter)) is not None
-        and all(model_field_compatibility(view, main, parameter["field_name"])[0] != "incompatible" for main in mains)
+        and all(
+            model_field_compatibility(view, main, parameter["field_name"], vae_override=vae_override)[0]
+            != "incompatible"
+            for main in mains
+        )
         and not is_model_missing(candidate, services.configuration.models_path)
     ]
     if not matches:
@@ -215,7 +240,7 @@ class ModelInputs:
     def __init__(self, nodes: dict[str, Mapping[str, Any]], edges: list[Edge]):
         self.nodes = nodes
         self.edges = edges
-        self.connected = {(edge.destination.node_id, edge.destination.field) for edge in edges}
+        self.connected = {(edge.destination.node_id, edge.destination.field): edge.source.node_id for edge in edges}
         self.unsupported: list[str] = []
         self.invocations: dict[str, type[BaseInvocation] | None] = {}
         self._node_classes: dict[str, type[BaseInvocation]] = {}
@@ -269,11 +294,53 @@ class ModelInputs:
                 "input_schema": _reference_schema(field.annotation in _COLLECTIONS),
                 "model_filters": filters,
             }
+            if name == "model" and (hint := _LOADER_HINTS.get(nodes[node_id]["type"])):
+                self.fields[node_id, name]["input_schema"]["description"] = hint
 
     def saved_value(self, node_id: str, name: str) -> Any:
         inputs = self.nodes[node_id].get("inputs")
         instance = inputs.get(name) if isinstance(inputs, Mapping) else None
         return instance.get("value") if isinstance(instance, Mapping) else None
+
+    def has_selection(self, node_id: str, name: str, parameters: Mapping[str, Any] | None = None) -> bool:
+        return (
+            (node_id, name) in self.connected
+            or (parameters is not None and f"{node_id}::{name}" in parameters)
+            or self.saved_value(node_id, name) is not None
+        )
+
+    def _check_loader_components(
+        self, mains: dict[str, AnyModelConfig], public: dict[str, dict[str, Any]], parameters: Mapping[str, Any] | None
+    ) -> None:
+        """Check conditional loader inputs only once the main is known, including a wired model identifier."""
+        for node_id, node in self.nodes.items():
+            main = mains.get(self.connected.get((node_id, "model"), node_id))
+            if main is None:
+                continue
+            if node.get("type") == "flux_model_loader" and not is_self_contained_sdnq_flux1_pipeline(main):
+                components: tuple[str, ...] = ("t5_encoder_model", "clip_embed_model", "vae_model")
+            elif node.get("type") == "wan_model_loader" and main.format != ModelFormat.Diffusers:
+                if self.has_selection(node_id, "component_source", parameters):
+                    continue
+                components = ("wan_t5_encoder_model", "vae_model")
+            else:
+                continue
+            missing = [f"{node_id}::{name}" for name in components if not self.has_selection(node_id, name, parameters)]
+            if not missing:
+                continue
+            choices = " and ".join(missing) if all(name in public for name in missing) else None
+            source = f"{node_id}::component_source"
+            if main.base == BaseModelType.Wan and source in public:
+                choices = f"{source} or {choices}" if choices else source
+                missing = [source]
+                public[source]["selection_error"] = f"Select {choices}."
+            if choices is None:
+                self.unsupported.append("The workflow has an unavailable hidden model input")
+            elif parameters is not None:
+                raise ToolError(f"Missing required workflow parameters: {choices}")
+            for name in missing:
+                if name in public:
+                    public[name]["required"] = True
 
     def _model_wire(self, edge: Edge, include_latents: bool) -> bool:
         target = self._node_classes.get(edge.destination.node_id)
@@ -294,9 +361,9 @@ class ModelInputs:
             raise ToolError(self.unsupported[0])
         if not self.fields:
             return {}
-        public = {parameter["name"] for parameter in exposed}
+        public = {parameter["name"]: parameter for parameter in exposed}
         resolved: dict[str, Any] = {}
-        mains: list[tuple[AnyModelConfig, str]] = []
+        mains: dict[str, AnyModelConfig] = {}
 
         @cache
         def consumer_graph(include_latents: bool) -> nx.DiGraph:
@@ -330,14 +397,21 @@ class ModelInputs:
                 elif parameters is not None:
                     raise ToolError(f"Missing required workflow parameter: {name}")
                 continue
-            # Only VAEs share a latent path with their main. Adapters stop at the consuming denoiser,
-            # even when a separate refiner receives its latents.
             related = []
-            if mains and not is_main(parameter):
+            if field == "component_source" and self.nodes[node_id]["type"] == "wan_model_loader":
+                # A source supplies this loader alone, even if another loader shares an encoder consumer.
+                main = mains.get(self.connected.get((node_id, "model"), node_id))
+                if main is not None:
+                    related.append(main)
+            elif mains and not is_main(parameter):
+                # Only VAEs share a latent path with their main. Adapters stop at the consuming denoiser,
+                # even when a separate refiner receives its latents.
                 include_latents = ModelType.VAE in parameter["model_filters"]["type"]
                 downstream = consumers(node_id, include_latents)
                 related = [
-                    main for main, loader in mains if not downstream.isdisjoint(main_consumers(loader, include_latents))
+                    main
+                    for loader, main in mains.items()
+                    if not downstream.isdisjoint(main_consumers(loader, include_latents))
                 ]
             try:
                 if parameter["input_schema"]["type"] == "array":
@@ -349,9 +423,10 @@ class ModelInputs:
                     else:
                         resolved[name] = [item.model_dump(mode="json") for item in loras]
                 else:
-                    config = _resolve_reference(value, parameter, related, saved)
+                    vae_override = field == "component_source" and self.has_selection(node_id, "vae_model", parameters)
+                    config = _resolve_reference(value, parameter, related, saved, vae_override=vae_override)
                     if is_main(parameter):
-                        mains.append((config, node_id))
+                        mains[node_id] = config
                     if parameters is None:
                         parameter["input_schema"]["default"] = {"key": config.key}
                     else:
@@ -366,6 +441,7 @@ class ModelInputs:
                     parameter["selection_error"] = "Saved model unavailable or incompatible. Choose an installed model."
                 else:
                     raise ToolError(f"Invalid value for workflow parameter: {name}. {error}") from error
+        self._check_loader_components(mains, public, parameters)
         if parameters is not None and self.unsupported:
             raise ToolError(self.unsupported[0])
         return resolved

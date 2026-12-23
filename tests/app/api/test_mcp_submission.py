@@ -429,31 +429,87 @@ def test_submit_resolves_public_workflow_output_boards_for_the_caller(services: 
     assert admin_nodes["missing"].board is None
 
 
-def test_submit_preserves_saved_call_dynamic_literals_in_accepted_graph(services: InvocationServices) -> None:
-    dynamic_input = "saved_workflow_input::child-prompt::value"
-    child_board = "saved_workflow_input::child-image::board"
+def test_submit_resolves_only_explicit_saved_call_board_literals(services: InvocationServices) -> None:
+    own = services.board_records.save("Own", "submission-owner").board_id
+    private = services.board_records.save("Private", "workflow-owner").board_id
+    connected = "saved_workflow_input::connected::board"
+    inputs = {
+        "workflow_id": {"value": "child-workflow"},
+        "saved_workflow_input::child-prompt::value": {"value": "the stored prompt"},
+        "saved_workflow_input::metadata::value": {"value": {"board_id": private}},
+        "saved_workflow_input::child-image::board": {"value": {"board_id": own}},
+        "saved_workflow_input::private::board": {"value": {"board_id": private}},
+        "saved_workflow_input::missing::board": {"value": {"board_id": "deleted"}},
+        "saved_workflow_input::auto::board": {"value": "auto"},
+        "saved_workflow_input::none::board": {"value": "none"},
+        connected: {"value": {"board_id": "unused"}},
+    }
     workflow = _submission_workflow(
         nodes=[
-            _workflow_node(
-                "call-1",
-                "call_saved_workflow",
-                {
-                    "workflow_id": {"value": "child-workflow"},
-                    dynamic_input: {"value": "the stored prompt"},
-                    child_board: {"value": {"board_id": "child-board"}},
-                },
-            )
-        ]
+            _workflow_node("call-1", "call_saved_workflow", inputs),
+            _workflow_node("direct", "blank_image", {"board": {"value": {"board_id": private}}}),
+            _workflow_node("source", "string", {"value": {"value": "none"}}),
+        ],
+        edges=_model_edges([("source", "value", "call-1", connected)]),
     )
     _save_workflow(services, workflow)
 
-    result = _call_submit()
+    with capture_statements(services.database) as statements:
+        _call_submit()
 
-    assert result["status"] == "accepted"
     assert _queued_graph(services).nodes["call-1"].workflow_inputs == {
-        dynamic_input: "the stored prompt",
-        child_board: {"board_id": "child-board"},
+        "saved_workflow_input::child-prompt::value": "the stored prompt",
+        "saved_workflow_input::metadata::value": {"board_id": private},
+        "saved_workflow_input::child-image::board": {"board_id": own},
+        "saved_workflow_input::private::board": "auto",
+        "saved_workflow_input::missing::board": "auto",
+        "saved_workflow_input::auto::board": "auto",
+        "saved_workflow_input::none::board": "none",
     }
+    assert services.workflow_records.get(_WORKFLOW_ID).workflow.nodes == workflow.nodes
+    board_reads = [sql for sql, _ in statements if sql.startswith("SELECT") and "boards" in sql]
+    assert len(board_reads) <= 3  # own, private, deleted
+
+
+def test_submit_spawns_child_with_auto_in_place_of_inaccessible_board(services: InvocationServices) -> None:
+    from threading import Event
+
+    from invokeai.app.services.session_processor.session_processor_default import DefaultSessionRunner
+    from tests.app.services.workflow_call_test_utils import _DummyStats
+
+    services.configuration.multiuser = True
+    services.performance_statistics = _DummyStats()
+    private = services.board_records.save("Private", "workflow-owner").board_id
+    child = services.workflow_records.create(
+        _submission_workflow(
+            nodes=[
+                _workflow_node("image", "blank_image", {"board": {"value": {"board_id": private}}}),
+                _workflow_node("return", "workflow_return", {}),
+            ],
+            exposed_fields=[{"nodeId": "image", "fieldName": "board"}],
+        ),
+        user_id="workflow-owner",
+        is_public=True,
+    )
+    inputs = {
+        "workflow_id": {"value": child.workflow.id},
+        "saved_workflow_input::image::board": {"value": {"board_id": private}},
+        "saved_workflow_input::removed::board": {"value": {"board_id": "deleted"}},
+    }
+    _save_workflow(services, _submission_workflow(nodes=[_workflow_node("call", "call_saved_workflow", inputs)]))
+    _call_submit()
+
+    parent = services.session_queue.dequeue()
+    assert parent is not None
+    invocation = parent.session.next()
+    assert invocation is not None
+    runner = DefaultSessionRunner()
+    runner.start(services, Event())
+    runner.run_node(invocation, parent)
+
+    spawned = services.session_queue.dequeue()
+    assert spawned is not None and spawned.parent_item_id == parent.item_id
+    assert spawned.session.graph.nodes["image"].board is None
 
 
 def test_submit_rejects_explicit_saved_workflow_selector_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1620,10 +1676,13 @@ def test_wan_experts_and_loras_must_fit_selected_transformer(services: Invocatio
     fields = describe_workflow(_ctx("submission-owner"), workflow_id)["parameters"]
     [main] = [p for p in fields if p["field_name"] == "model"]
     [low] = [p for p in fields if p["field_name"] == "transformer_low_noise_model"]
+    [source] = [p for p in fields if p["field_name"] == "component_source"]
+    assert not source["required"] and "component_source" in main["input_schema"]["description"]
     first, second = [p for p in fields if p["field_name"] == "lora"]
     for key, expert in (("high", "high"), ("duplicate", "high"), ("low", "low")):
         install_model(key, "wan", format="checkpoint", variant="t2v_a14b", expert=expert)
     install_model("i2v", "wan", format="checkpoint", variant="i2v_a14b", expert="low")
+    install_model("folder", "wan", variant="i2v_a14b")
     for key in ("a", "b"):
         install_model(key, "wan", "lora", "lycoris", variant="a14b")
     install_model("5b", "wan", "lora", "lycoris", variant="5b")
@@ -1633,6 +1692,10 @@ def test_wan_experts_and_loras_must_fit_selected_transformer(services: Invocatio
         first["name"]: {"key": "a"},
         second["name"]: {"key": "b"},
     }
+    with pytest.raises(ToolError, match="component_source") as missing:
+        _call_submit(workflow_id=workflow_id, parameters=parameters)
+    assert "vae_model" in str(missing.value) and "wan_t5_encoder_model" in str(missing.value)
+    parameters[source["name"]] = {"key": "folder"}
     for slot, key in [(low, "high"), (low, "duplicate"), (low, "i2v"), (second, "5b")]:
         with pytest.raises(ToolError, match="compatible installed model"):
             _call_submit(workflow_id=workflow_id, parameters=parameters | {slot["name"]: {"key": key}})
@@ -1640,10 +1703,12 @@ def test_wan_experts_and_loras_must_fit_selected_transformer(services: Invocatio
     _call_submit(workflow_id=workflow_id, parameters=parameters)
     loader = _queued_graph(services).nodes[main["node_id"]]
     assert (loader.model.key, loader.transformer_low_noise_model.key) == ("high", "low")
+    assert loader.component_source.key == "folder"
 
 
+@pytest.mark.parametrize("name", ["Same", "org/Same"])
 def test_submit_rejects_ambiguous_names_forged_identifiers_and_missing_files(
-    services: InvocationServices, install_model: Any, tmp_path: Path
+    services: InvocationServices, install_model: Any, tmp_path: Path, name: str
 ) -> None:
     _save_workflow(
         services,
@@ -1653,18 +1718,18 @@ def test_submit_rejects_ambiguous_names_forged_identifiers_and_missing_files(
         ),
     )
     for key in ("a", "b"):
-        install_model(key, "sd-1", name="Same")
+        install_model(key, "sd-1", name=name)
     field = "loader::model"
     with pytest.raises(ToolError, match="Ambiguous"):
-        _call_submit(parameters={field: {"name": "Same"}})
+        _call_submit(parameters={field: {"name": name}})
     (tmp_path / "b").unlink()
     for invalid in (
         "a",
         {"key": "a", "type": "main"},
-        {"key": "a", "name": "Same"},
+        {"key": "a", "name": name},
         {"key": "b"},
-        {"name": "same"},
-        {"key": "Same"},
+        {"name": name.lower()},
+        {"key": name},
         {"name": "/a"},
         {"key": "../a"},
         {"key": True},
@@ -1673,7 +1738,7 @@ def test_submit_rejects_ambiguous_names_forged_identifiers_and_missing_files(
         with pytest.raises(ToolError, match="Invalid value"):
             _call_submit(parameters={field: invalid})
     _assert_no_submission(services)
-    _call_submit(parameters={field: {"name": "Same"}})
+    _call_submit(parameters={field: {"name": name}})
     assert _queued_graph(services).nodes["loader"].model.key == "a"
 
 

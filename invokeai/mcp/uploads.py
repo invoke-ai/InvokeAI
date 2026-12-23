@@ -7,6 +7,7 @@ import json
 import tempfile
 from contextlib import suppress
 from contextvars import copy_context
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -35,9 +36,11 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.shared.database.queries.uploads import (
     UploadConflict,
+    UploadInterrupted,
     UploadPending,
     UploadReplay,
     UploadRequest,
+    UploadUnavailable,
 )
 from invokeai.app.services.shared.media_references import MediaKind
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
@@ -97,9 +100,13 @@ def _upload(
     digest = hashlib.sha256(json.dumps([kind, mime_type, board_id]).encode())
     digest.update(data)
     upload = UploadRequest(upload_key, digest.hexdigest(), board_id, user.is_admin, user.token_epoch)
-    name = services.database.queries.uploads.lookup(user.user_id, upload)
-    if name is not None:
-        return _replay(user, kind, name)
+    try:
+        name = services.database.queries.uploads.lookup(user.user_id, upload)
+    except UploadInterrupted as interrupted:
+        upload = replace(upload, interrupted_name=interrupted.media_name)
+    else:
+        if name is not None:
+            return _replay(user, kind, name)
 
     assert_board_write_access(board_id, user)
     try:
@@ -138,10 +145,12 @@ def _upload_in_worker(
         raise ToolError("Uploads are busy. Retry with the same upload_key.")
     try:
         return _upload(user, kind, mime_type, data_base64, upload_key, board_id)
+    except UploadUnavailable:
+        raise ToolError("Original upload unavailable")
     except UploadConflict:
         raise ToolError("This upload_key is already bound to a different upload")
     except UploadPending:
-        raise ToolError("Upload in progress or receipt limit reached. Retry later with the same upload_key.")
+        raise ToolError("Upload receipt limit reached. Retry with the same upload_key after older receipts expire.")
     except images.Unsupported16BitTransparency:
         raise ToolError("16-bit grayscale PNGs with transparency are unsupported. Provide an RGBA PNG.")
     except (BoardAccessDeniedError, BoardRecordNotFoundException, PermissionError):

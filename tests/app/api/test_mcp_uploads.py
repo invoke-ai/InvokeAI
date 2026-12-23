@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY
 from PIL import Image, PngImagePlugin
+from sqlalchemy import update
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.auth.token_service import TokenData, create_access_token, set_jwt_secret
@@ -30,6 +31,8 @@ from invokeai.app.services.invocation_services import InvocationServices
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.names.names_default import SimpleNameService
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.schema.images import images
+from invokeai.app.services.shared.database.schema.uploads import media_upload_receipts
 from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_files.video_files_disk import DiskVideoFileStorage
@@ -197,10 +200,21 @@ def test_upload_rejects_oversized_decoded_bytes_and_pixels(gallery: Any) -> None
 
 
 @pytest.mark.ffmpeg
-def test_mp4_upload_normalizes_video_and_replays_once(gallery: Any, tmp_path: Path) -> None:
+@pytest.mark.parametrize("before_remux", [False, True])
+def test_mp4_upload_normalizes_video_and_replays_once(
+    gallery: Any, tmp_path: Path, before_remux: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import imageio_ffmpeg
 
+    from invokeai.app.services.video_files import video_files_disk
+    from invokeai.app.util.mp4_metadata import write_mp4_tags
     from invokeai.app.util.video_thumbnails import probe_video_with_codec
+
+    def restart_during_remux(src: Path, dst: Path, tags: dict[str, str]) -> None:
+        write_mp4_tags(src, dst, tags)
+        DiskVideoFileStorage(tmp_path / "videos").start(ApiDependencies.invoker)
+
+    monkeypatch.setattr(video_files_disk, "write_mp4_tags", restart_during_remux)
 
     clip = tmp_path / "source.mp4"
     subprocess.run(
@@ -213,7 +227,12 @@ def test_mp4_upload_normalizes_video_and_replays_once(gallery: Any, tmp_path: Pa
             "-i",
             "testsrc2=s=64x48:r=8:d=1",
             "-c:v",
-            "mpeg4",
+            "libx264" if before_remux else "mpeg4",
+            *(
+                ["-metadata", "invokeai_workflow=bad-workflow", "-movflags", "+faststart+use_metadata_tags"]
+                if before_remux
+                else []
+            ),
             str(clip),
         ],
         check=True,
@@ -232,6 +251,19 @@ def test_mp4_upload_normalizes_video_and_replays_once(gallery: Any, tmp_path: Pa
     assert gallery.services.video_records.get_user_id(name) == gallery.owner.user_id
     assert probe_video_with_codec(Path(gallery.services.videos.get_path(name)))[4] == "h264"
     assert asyncio.run(_call(gallery.owner, args)) == uploaded
+    # An older server could have committed the receipt before finishing the MP4.
+    path = Path(gallery.services.videos.get_path(name))
+    original = path.read_bytes()
+    with gallery.services.database.begin(write=True) as conn:
+        conn.execute(update(media_upload_receipts).values(complete=False))
+    if before_remux:
+        assert gallery.services.videos.get_workflow(name) is None
+        assert original != clip.read_bytes()
+        path.write_bytes(clip.read_bytes())
+    else:
+        path.write_bytes(original[:32])
+    assert asyncio.run(_call(gallery.owner, args)) == uploaded
+    assert path.read_bytes() == original
     [event] = [event for event in gallery.services.events.events if isinstance(event, VideoUploadedEvent)]
     assert event.video_category == "user"
     assert (event.user_id, event.video_name) == (gallery.owner.user_id, name)
@@ -444,3 +476,112 @@ def test_multipart_and_direct_video_uploads_share_capacity(gallery: Any) -> None
                 await _call(gallery.owner, invalid)
 
     asyncio.run(asyncio.wait_for(run(), timeout=10))
+
+
+@pytest.mark.parametrize("failure", ["partial", "before_commit", "after_commit"])
+def test_interrupted_upload_recovers_one_file_and_one_record(
+    gallery: Any, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    services, owner = gallery.services, gallery.owner
+    board = services.board_records.save("Destination", owner.user_id)
+    args = {**_png(), "board_id": board.board_id}
+    original_save = services.image_files.save
+    save_record = services.image_records.save
+
+    def interrupt_save(**kwargs: Any) -> None:
+        original_save(**kwargs)
+        if failure == "partial":
+            path = services.image_files.get_path(kwargs["image_name"], image_subfolder=kwargs["image_subfolder"])
+            path.write_bytes(b"partial")
+        raise RuntimeError("interrupted after writing the file")
+
+    def lose_response(**kwargs: Any) -> None:
+        save_record(**kwargs)
+        raise RuntimeError("lost commit response")
+
+    with monkeypatch.context() as patch:
+        if failure == "after_commit":
+            patch.setattr(services.image_records, "save", lose_response)
+        else:
+            patch.setattr(services.image_files, "save", interrupt_save)
+        with pytest.raises(ToolError, match="save"):
+            asyncio.run(_call(owner, args))
+    original_names = services.board_image_records.get_all_board_image_names_for_board(board.board_id, None, None)
+    if failure == "after_commit":
+        assert len(original_names) == 1
+    else:
+        assert not original_names
+
+    uploaded = asyncio.run(_call(owner, args))
+    assert asyncio.run(_call(owner, args)) == uploaded
+    name = uploaded["name"]
+    assert not original_names or original_names == [name]
+    assert services.board_image_records.get_all_board_image_names_for_board(board.board_id, None, None) == [name]
+    assert [path.name for path in services.image_files.iter_image_paths()] == [name]
+    with Image.open(services.images.get_path(name)) as saved:
+        assert saved.getpixel((0, 0)) == (255, 0, 0, 255)
+
+
+@pytest.mark.parametrize("state", ["missing", "partial", "intact", "deleted", "transferred", "moved", "replaced"])
+def test_retry_repairs_only_the_original_interrupted_upload(gallery: Any, state: str) -> None:
+    services, owner = gallery.services, gallery.owner
+    board = services.board_records.save("Original", owner.user_id)
+    args = {**_png(), "board_id": board.board_id}
+    original = asyncio.run(_call(owner, args))
+    name = original["name"]
+    path = Path(services.images.get_path(name))
+    thumbnail = Path(services.images.get_path(name, thumbnail=True))
+    contents = path.read_bytes()
+    with services.database.begin(write=True) as conn:
+        conn.execute(update(media_upload_receipts).values(complete=False))
+        if state == "transferred":
+            conn.execute(update(images).where(images.c.image_name == name).values(user_id=gallery.other.user_id))
+
+    if state == "deleted":
+        services.images.delete(name)
+    elif state == "moved":
+        services.board_image_records.remove_image_from_board(name, board.board_id)
+    elif state == "missing":
+        path.unlink()
+        thumbnail.unlink()
+    elif state == "partial":
+        path.write_bytes(contents[:24])
+        thumbnail.unlink()
+    elif state == "replaced":
+        path.write_bytes(b"someone else's file")
+    before = path.read_bytes() if path.exists() else None
+
+    with pytest.raises(ToolError, match="different"):
+        asyncio.run(_call(owner, {**args, **_png("blue")}))
+    if state in ("deleted", "transferred", "moved", "replaced"):
+        with pytest.raises(ToolError, match="unavailable"):
+            asyncio.run(_call(owner, args))
+        assert (path.read_bytes() if path.exists() else None) == before
+    else:
+        assert asyncio.run(_call(owner, args)) == original
+        assert asyncio.run(_call(owner, args)) == original
+        assert path.read_bytes() == contents
+        assert thumbnail.is_file()
+    assert [item.name for item in services.image_files.iter_image_paths()] == ([] if state == "deleted" else [name])
+
+
+@pytest.mark.parametrize("collision", ["record", "file", "thumbnail"])
+def test_upload_cannot_overwrite_an_existing_name(
+    gallery: Any, monkeypatch: pytest.MonkeyPatch, collision: str
+) -> None:
+    services = gallery.services
+    services.configuration.image_subfolder_strategy = "flat"
+    name = asyncio.run(_call(gallery.other, _png()))["name"]
+    full, thumbnail = services.image_files.get_storage_paths(name, "")
+    if collision != "record":
+        services.image_records.delete(name)
+    if collision == "thumbnail":
+        full.unlink()
+    if collision == "file":
+        thumbnail.unlink()
+    before = {path: path.read_bytes() for path in (full, thumbnail) if path.exists()}
+    monkeypatch.setattr(services.names, "create_image_name", lambda: name)
+    with pytest.raises(ToolError, match="save"):
+        asyncio.run(_call(gallery.owner, _png("blue")))
+    assert {path: path.read_bytes() for path in (full, thumbnail) if path.exists()} == before
+    assert services.image_records.get_user_id(name) == (gallery.other.user_id if collision == "record" else None)

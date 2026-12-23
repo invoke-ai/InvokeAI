@@ -17,3 +17,4 @@ media_upload_receipts = table(
 )
 
 Index("idx_media_upload_receipts_expiry", media_upload_receipts.c.user_id, media_upload_receipts.c.expires_at)
+Index("idx_media_upload_receipts_global_expiry", media_upload_receipts.c.expires_at)

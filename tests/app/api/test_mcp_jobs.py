@@ -947,14 +947,18 @@ def test_results_reject_excess_polls_until_cancelled_workers_finish(
 
     from invokeai.mcp.server import create_mcp_server
 
-    batch_id, item_ids = _enqueue(job_env, runs=3)
-    arguments = [{"batch_id": batch_id, "item_ids": [item_id]} for item_id in item_ids]
-    started = threading.Barrier(3, timeout=10)
+    owners = ("job-owner", "other-user", "admin-user")
+    requests = []
+    for owner in owners:
+        batch_id, item_ids = _enqueue(job_env, user_id=owner)
+        requests.append({"batch_id": batch_id, "item_ids": item_ids})
+    started = threading.Barrier(2, timeout=10)
     finish = threading.Event()
     get_projected = job_env.queue.get_queue_item_for_api
+    held_ids = {request["item_ids"][0] for request in requests[:2]}
 
     def hold_first_two(item_id: int) -> Any:
-        if item_id in item_ids[:2]:
+        if item_id in held_ids:
             started.wait()
             assert finish.wait(timeout=10)
         return get_projected(item_id)
@@ -963,26 +967,31 @@ def test_results_reject_excess_polls_until_cancelled_workers_finish(
 
     async def poll() -> None:
         server = create_mcp_server()
-        ctx = _ctx("job-owner")
-        polls = [asyncio.create_task(server.call_tool("get_job_results", arg, context=ctx)) for arg in arguments[:2]]
+        ctx = _ctx(owners[0])
+        other_ctx = _ctx(owners[1])
+        polls = [asyncio.create_task(server.call_tool("get_job_results", requests[0], context=ctx))]
         try:
             await asyncio.to_thread(started.wait)
+            with pytest.raises(ToolError, match="busy.*retry"):
+                await server.call_tool("get_media", {"kind": "image", "name": "preview.png"}, context=ctx)
+            polls.append(asyncio.create_task(server.call_tool("get_job_results", requests[1], context=other_ctx)))
+            await asyncio.to_thread(started.wait)
+            with pytest.raises(ToolError, match="busy.*retry"):
+                await server.call_tool("get_job_results", requests[2], context=_ctx(owners[2]))
             for task in polls:
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task
             with pytest.raises(ToolError, match="busy.*retry"):
-                await asyncio.to_thread(_call_tool, "get_job_results", arguments[2])
-            with pytest.raises(ToolError, match="busy.*retry"):
-                await server.call_tool("get_media", {"kind": "image", "name": "preview.png"}, context=ctx)
-            status = await server.call_tool("get_job_status", arguments[2], context=ctx)
+                await server.call_tool("get_job_results", requests[2], context=_ctx(owners[2]))
+            status = await server.call_tool("get_job_status", requests[2], context=_ctx(owners[2]))
             assert status.structured_content["status"] == "available"
         finally:
             finish.set()
             await asyncio.gather(*polls, return_exceptions=True)
 
     asyncio.run(asyncio.wait_for(poll(), timeout=10))
-    assert _call_tool("get_job_results", arguments[2]).structured_content["status"] == "available"
+    assert _call_tool("get_job_results", requests[2], user_id=owners[2]).structured_content["status"] == "available"
     assert (
         _call_tool("get_media", {"kind": "image", "name": "preview.png"}).structured_content["status"] == "unavailable"
     )

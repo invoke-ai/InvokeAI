@@ -8,7 +8,6 @@ from collections.abc import Callable, Mapping
 from contextvars import copy_context
 from pathlib import Path
 from stat import S_ISREG
-from threading import BoundedSemaphore
 from time import monotonic
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -21,6 +20,7 @@ from pydantic import Field, TypeAdapter
 from starlette.requests import Request
 
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.request_capacity import RequestCapacity
 from invokeai.app.api.routers._access import assert_image_read_access, assert_video_read_access
 from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
@@ -36,7 +36,7 @@ from invokeai.app.services.video_records.video_records_common import VideoRecord
 from invokeai.mcp.auth import require_mcp_user
 
 _MAX_MEDIA_BYTES = 16 * 1024 * 1024
-_RESULT_BUILD_SLOTS = BoundedSemaphore(2)
+_RESULT_BUILD_CAPACITY = RequestCapacity(2, 1)
 
 MediaName = Annotated[str, Field(strict=True, min_length=1, max_length=255, pattern=r"^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$")]
 MediaContent = Literal["none", "preview", "original"]
@@ -201,22 +201,22 @@ def media_result(metadata: dict[str, Any], block: ImageContent | EmbeddedResourc
     return CallToolResult(content=[text] if block is None else [block, text], structured_content=metadata)
 
 
-def _release_result_slot(worker: asyncio.Future[CallToolResult]) -> None:
-    _RESULT_BUILD_SLOTS.release()
+def _release_result_slot(worker: asyncio.Future[CallToolResult], user_id: str) -> None:
+    _RESULT_BUILD_CAPACITY.release(user_id)
     if not worker.cancelled():
         worker.exception()  # Observe failures even if the client disconnected.
 
 
-async def build_media_result(build: Callable[..., CallToolResult], *args: Any) -> CallToolResult:
-    if not _RESULT_BUILD_SLOTS.acquire(blocking=False):
+async def build_media_result(user_id: str, build: Callable[..., CallToolResult], *args: Any) -> CallToolResult:
+    if _RESULT_BUILD_CAPACITY.claim(user_id) is not None:
         raise ToolError("Media results are busy. Please retry later.")
     try:
         worker = asyncio.get_running_loop().run_in_executor(None, copy_context().run, build, *args)
     except BaseException:
-        _RESULT_BUILD_SLOTS.release()
+        _RESULT_BUILD_CAPACITY.release(user_id)
         raise
     # Cancelling the request cannot stop a running thread. Keep its slot until it actually finishes.
-    worker.add_done_callback(_release_result_slot)
+    worker.add_done_callback(lambda completed: _release_result_slot(completed, user_id))
     return await asyncio.shield(worker)
 
 
@@ -242,4 +242,4 @@ async def get_media(
         metadata.update(kind=kind, name=name, embedded=block is not None, content_block_index=0 if block else None)
         return media_result(metadata, block)
 
-    return await build_media_result(build)
+    return await build_media_result(user.user_id, build)

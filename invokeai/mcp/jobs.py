@@ -236,4 +236,6 @@ async def get_job_results(ctx: Context[Any, Request], batch_id: BatchId, item_id
     """
     token = require_mcp_user(ctx)
     _validate_job_item_ids(item_ids)
-    return await build_media_result(_build_job_results, batch_id, item_ids, token, ctx.request_context.request.scope)
+    return await build_media_result(
+        token.user_id, _build_job_results, batch_id, item_ids, token, ctx.request_context.request.scope
+    )

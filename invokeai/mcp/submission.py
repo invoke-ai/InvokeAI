@@ -7,6 +7,7 @@ import math
 import secrets
 from collections.abc import Mapping
 from fractions import Fraction
+from functools import cache
 from math import gcd
 from typing import Annotated, Any
 
@@ -19,6 +20,7 @@ from starlette.requests import Request
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.baseinvocation import Classification, InvocationRegistry
+from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.fields import WithBoard
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.session_queue.session_queue_common import (
@@ -228,16 +230,23 @@ def _prepare_submission(
     except (ValueError, KeyError, TypeError) as error:
         raise ToolError("Workflow graph is invalid or cannot be submitted") from error
 
-    # MCP has no auto-add board. Resolve unavailable destinations to Auto only in the executable graph.
-    writable_boards: dict[str, bool] = {}
+    @cache
+    def can_write_board(board_id: str) -> bool:
+        return writable_board(token, board_id) is not None
+
+    # MCP has no auto-add board. Calls carry the Auto sentinel until the child graph is built.
     for node in graph.nodes.values():
-        if not isinstance(node, WithBoard) or node.board is None:
-            continue
-        board_id = node.board.board_id
-        if board_id not in writable_boards:
-            writable_boards[board_id] = writable_board(token, board_id) is not None
-        if not writable_boards[board_id]:
+        if isinstance(node, WithBoard) and node.board is not None and not can_write_board(node.board.board_id):
             node.board = None
+        if isinstance(node, CallSavedWorkflowInvocation):
+            for name, value in node.workflow_inputs.items():
+                if not name.endswith("::board") or not isinstance(value, Mapping):
+                    continue
+                board_id = value.get("board_id")
+                if isinstance(board_id, str) and not can_write_board(board_id):
+                    node.workflow_inputs[name] = "auto"
+                    # The runner skips obsolete literals only when they match the queued document.
+                    models.nodes[node.id]["inputs"][name]["value"] = "auto"
 
     return request_fingerprint, Batch(
         graph=graph,

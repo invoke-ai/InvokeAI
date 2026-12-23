@@ -2,13 +2,16 @@ import json
 import os
 import shutil
 import tempfile
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Collection, Optional, Sequence, Union
 
+from filelock import FileLock, Timeout
 from PIL import Image
 
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.shared.media_uploads import upload_journal_lock, upload_ready_for_recovery
 from invokeai.app.services.video_files.video_files_base import VideoFileStorageBase
 from invokeai.app.services.video_files.video_files_common import (
     EMBEDDED_METADATA_KEYS,
@@ -56,6 +59,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         self.__thumbnails_folder = self.__output_folder / "thumbnails"
         self.__sidecars_folder = self.__output_folder / "sidecars"
         self.__validate_storage_folders()
+        self.staged_delete_lock = FileLock(self.__output_folder / ".video-delete.lock")
 
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
@@ -75,6 +79,8 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         move_source: bool = True,
         duration: Optional[float] = None,
         fps: Optional[float] = None,
+        *,
+        upload_journal: object | None = None,
     ) -> None:
         logger = InvokeAILogger.get_logger()
         try:
@@ -101,7 +107,8 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 for key, value in ((METADATA_KEY, metadata), (WORKFLOW_KEY, workflow), (GRAPH_KEY, graph))
                 if value is not None
             }
-            embedded = self.__embed_tags(video_path, tags)
+            scratch = upload_journal.directory if isinstance(upload_journal, _PendingDelete) else None
+            embedded = self.__embed_tags(video_path, tags, scratch)
 
             thumbnail_name = get_video_thumbnail_name(video_name)
             thumbnail_path = self.get_path(thumbnail_name, thumbnail=True, video_subfolder=video_subfolder)
@@ -158,7 +165,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         self.commit_delete(token)
 
     def stage_delete(self, video_name: str, video_subfolder: str = "") -> _StagedDelete:
-        candidates = self.__delete_candidates(video_name, video_subfolder)
+        candidates = self.get_storage_paths(video_name, video_subfolder)
         staging_dir = Path(tempfile.mkdtemp(prefix=".delete_", dir=self.__output_folder))
         staged: list[tuple[Path, Path]] = []
         try:
@@ -181,22 +188,30 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             raise VideoFileDeleteException from e
 
     def validate_delete_paths(self, video_name: str, video_subfolder: str = "") -> None:
-        self.__delete_candidates(video_name, video_subfolder)
+        self.get_storage_paths(video_name, video_subfolder)
 
-    def begin_delete(self, videos: Sequence[tuple[str, str]]) -> _PendingDelete:
+    def begin_delete(
+        self, videos: Sequence[tuple[str, str]], *, upload_guard: ExitStack | None = None
+    ) -> _PendingDelete:
         # Resolving each path validates the names before anything is journalled; the paths are re-derived at commit.
         for name, subfolder in videos:
             self.validate_delete_paths(name, subfolder)
         directory = Path(tempfile.mkdtemp(prefix=".delete_", dir=self.__output_folder))
         try:
+            data = {"version": 2, "videos": videos}
+            if upload_guard is not None:
+                upload_guard.enter_context(upload_journal_lock(directory))
+                data["upload"] = True
             with open(directory / "manifest.json", "w", encoding="utf-8") as manifest:
-                json.dump({"version": 2, "videos": videos}, manifest)
+                json.dump(data, manifest)
                 manifest.flush()
                 os.fsync(manifest.fileno())
             self.__fsync_directory(directory)
             self.__fsync_directory(self.__output_folder)
             return _PendingDelete(directory=directory, videos=list(videos))
         except Exception as error:
+            if upload_guard is not None:
+                upload_guard.close()
             shutil.rmtree(directory, ignore_errors=True)
             raise VideoFileDeleteException from error
 
@@ -235,7 +250,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             raise VideoFileDeleteException from error
         shutil.rmtree(token.directory, ignore_errors=True)
 
-    def __delete_candidates(self, name: str, subfolder: str) -> list[Path]:
+    def get_storage_paths(self, name: str, subfolder: str) -> list[Path]:
         return [
             self.get_path(name, video_subfolder=subfolder),
             self.get_path(name, thumbnail=True, video_subfolder=subfolder),
@@ -243,7 +258,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         ]
 
     def __purge_files(self, name: str, subfolder: str) -> None:
-        for path in self.__delete_candidates(name, subfolder):
+        for path in self.get_storage_paths(name, subfolder):
             path.unlink(missing_ok=True)
 
     @staticmethod
@@ -257,7 +272,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             os.close(descriptor)
 
     def __persist_purges(self, videos: Sequence[tuple[str, str]]) -> None:
-        parents = {path.parent for name, subfolder in videos for path in self.__delete_candidates(name, subfolder)}
+        parents = {path.parent for name, subfolder in videos for path in self.get_storage_paths(name, subfolder)}
         for parent in parents:
             if parent.exists():
                 self.__fsync_directory(parent)
@@ -315,7 +330,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
     def get_graph(self, video_name: str, video_subfolder: str = "") -> Optional[str]:
         return self.__read_embedded_or_sidecar(video_name, GRAPH_KEY, video_subfolder)
 
-    def __embed_tags(self, video_path: Path, tags: dict[str, str]) -> bool:
+    def __embed_tags(self, video_path: Path, tags: dict[str, str], scratch: Path | None) -> bool:
         """Make ``video_path``'s keyed metadata carry exactly ``tags`` — the record being saved, which
         may be empty. False (and a warning) on any failure, leaving the original file untouched so the
         caller can fall back to a sidecar."""
@@ -328,8 +343,10 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             # cannot be read back as the record.
             if read_mp4_tags(video_path, keys=EMBEDDED_METADATA_KEYS) == tags:
                 return True
-            # Same directory, so the final os.replace is an atomic rename and never a cross-device copy.
-            fd, tmp_name = tempfile.mkstemp(prefix=_EMBED_TEMP_PREFIX, suffix=".mp4", dir=video_path.parent)
+            # A direct upload's locked journal owns this file. Another startup sweeps .embed_*
+            # recursively, so the journal's scratch file must use a different prefix.
+            prefix = "remux_" if scratch is not None else _EMBED_TEMP_PREFIX
+            fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=".mp4", dir=scratch or video_path.parent)
             os.close(fd)
             tmp_path = Path(tmp_name)
             write_mp4_tags(video_path, tmp_path, tags)
@@ -415,15 +432,20 @@ class DiskVideoFileStorage(VideoFileStorageBase):
 
     def __recover_staged_deletes(self) -> None:
         logger = InvokeAILogger.get_logger()
+        # Let a brief concurrent delete finish without waiting once per journal on a busy store.
+        lock_wait = 0.25
         for staging_dir in self.__output_folder.glob(".delete_*"):
             manifest_path = staging_dir / "manifest.json"
-            if not manifest_path.is_file():
-                if not any(staging_dir.iterdir()):
-                    staging_dir.rmdir()
-                continue
             try:
+                if not manifest_path.is_file():
+                    with suppress(FileNotFoundError):
+                        if not any(staging_dir.iterdir()):
+                            staging_dir.rmdir()
+                    continue
                 with open(manifest_path, encoding="utf-8") as manifest:
                     data = json.load(manifest)
+                if data.get("upload") and not upload_ready_for_recovery(staging_dir, self.__invoker.services):
+                    continue
                 if data.get("version") == 2:
                     videos = [(entry[0], entry[1]) for entry in data["videos"]]
                     for video_name, video_subfolder in videos:
@@ -436,11 +458,7 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                     continue
                 video_name = data["video_name"]
                 video_subfolder = data.get("video_subfolder", "")
-                candidates = [
-                    self.get_path(video_name, video_subfolder=video_subfolder),
-                    self.get_path(video_name, thumbnail=True, video_subfolder=video_subfolder),
-                    self.__get_sidecar_path(video_name, video_subfolder=video_subfolder),
-                ]
+                candidates = self.get_storage_paths(video_name, video_subfolder)
                 token = _StagedDelete(
                     directory=staging_dir,
                     files=[(source, staging_dir / str(index)) for index, source in enumerate(candidates)],
@@ -449,8 +467,19 @@ class DiskVideoFileStorage(VideoFileStorageBase):
                 # handled below by purging the staging dir (the delete had committed in
                 # the DB, so finish it). A surviving record means the delete never
                 # committed: restore the files.
-                self.__invoker.services.video_records.get(video_name)
-                self.rollback_delete(token)
+                with self.staged_delete_lock.acquire(timeout=lock_wait):
+                    self.__invoker.services.video_records.get(video_name)
+                    # Another server may already have repaired the missing files. Keep the whole
+                    # staged bundle together so even an old sidecar cannot leak into the repair.
+                    if any(live.exists() and staged.exists() for live, staged in token.files):
+                        logger.warning(f"Keeping conflicting staged files for {video_name} in {staging_dir}")
+                        continue
+                    self.rollback_delete(token)
+            except Timeout:
+                if lock_wait:
+                    logger.warning("Video storage busy. Deferred staged deletes will be retried at next startup.")
+                    lock_wait = 0
+                continue
             except Exception as error:
                 if isinstance(error, VideoRecordNotFoundException):
                     shutil.rmtree(staging_dir, ignore_errors=True)

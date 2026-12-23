@@ -42,6 +42,7 @@ from invokeai.app.services.shared.media_batch import (
     delete_by_names,
     update_by_names,
 )
+from invokeai.app.services.shared.media_uploads import save_media_files
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
 # A create holds the lock for milliseconds; a longer wait means maintenance or a move is running.
@@ -130,45 +131,48 @@ class ImageService(ImageServiceABC):
             # created_at), so this is not a rare window. The failure cleanup below takes the
             # lock again; the reentrant lock makes that safe.
             with self._image_mutation_lock():
-                # TODO: Consider using a transaction here to ensure consistency between storage and database
-                self.__invoker.services.image_records.save(
-                    # Non-nullable fields
-                    image_name=image_name,
-                    image_origin=image_origin,
-                    image_category=image_category,
-                    width=width,
-                    height=height,
-                    has_workflow=workflow is not None or graph is not None,
-                    # Meta fields
-                    is_intermediate=is_intermediate,
-                    # Nullable fields
-                    node_id=node_id,
-                    metadata=metadata,
-                    session_id=session_id,
-                    user_id=user_id,
-                    image_subfolder=image_subfolder,
-                    project_id=project_id,
-                    created_at=stated_created_at,
-                    upload=upload,
-                )
-                if board_id is not None and upload is None:
-                    try:
-                        self.__invoker.services.board_image_records.add_image_to_board(
-                            board_id=board_id, image_name=image_name
-                        )
-                    except Exception as e:
-                        self.__invoker.services.logger.warning(f"Failed to add image to board {board_id}: {str(e)}")
-                self.__invoker.services.image_files.save(
-                    image_name=image_name,
-                    image=image,
-                    metadata=metadata,
-                    workflow=workflow,
-                    graph=graph,
-                    resolved_inputs=resolved_inputs,
-                    image_subfolder=image_subfolder,
-                )
-                if upload is not None:
-                    self.__invoker.services.database.queries.uploads.complete(user_id, upload, image_name)
+
+                def save_file(_journal: object | None) -> None:
+                    self.__invoker.services.image_files.save(
+                        image_name=image_name,
+                        image=image,
+                        metadata=metadata,
+                        workflow=workflow,
+                        graph=graph,
+                        resolved_inputs=resolved_inputs,
+                        image_subfolder=image_subfolder,
+                    )
+
+                with save_media_files(
+                    self.__invoker.services, "image", image_name, image_subfolder, user_id, upload, save_file
+                ):
+                    self.__invoker.services.image_records.save(
+                        # Non-nullable fields
+                        image_name=image_name,
+                        image_origin=image_origin,
+                        image_category=image_category,
+                        width=width,
+                        height=height,
+                        has_workflow=workflow is not None or graph is not None,
+                        # Meta fields
+                        is_intermediate=is_intermediate,
+                        # Nullable fields
+                        node_id=node_id,
+                        metadata=metadata,
+                        session_id=session_id,
+                        user_id=user_id,
+                        image_subfolder=image_subfolder,
+                        project_id=project_id,
+                        created_at=stated_created_at,
+                        upload=upload,
+                    )
+                    if board_id is not None and upload is None:
+                        try:
+                            self.__invoker.services.board_image_records.add_image_to_board(
+                                board_id=board_id, image_name=image_name
+                            )
+                        except Exception as e:
+                            self.__invoker.services.logger.warning(f"Failed to add image to board {board_id}: {str(e)}")
                 self._record_file_size(image_name, image_subfolder)
             image_dto = self.get_dto(image_name)
 
@@ -179,7 +183,8 @@ class ImageService(ImageServiceABC):
             raise
         except ImageFileSaveException:
             self.__invoker.services.logger.error("Failed to save image file")
-            self.__clean_up_failed_save(image_name, image_subfolder, user_id, upload)
+            if upload is None:
+                self.__clean_up_failed_save(image_name, image_subfolder)
             raise
         except Exception as e:
             self.__invoker.services.logger.error(f"Problem saving image record and file: {str(e)}")
@@ -197,9 +202,7 @@ class ImageService(ImageServiceABC):
         except Exception as e:
             self.__invoker.services.logger.warning(f"Failed to record the file size of image {image_name}: {e}")
 
-    def __clean_up_failed_save(
-        self, image_name: str, image_subfolder: str, user_id: str | None = None, upload: UploadRequest | None = None
-    ) -> None:
+    def __clean_up_failed_save(self, image_name: str, image_subfolder: str) -> None:
         """Removes the half-created image left by a failed save, record first.
 
         Record-then-files is the order every delete path uses, and it is load-bearing rather than
@@ -245,10 +248,7 @@ class ImageService(ImageServiceABC):
             try:
                 # Deleting the record also removes any board association through the database foreign
                 # key cascade.
-                if upload is None:
-                    self.__invoker.services.image_records.delete(image_name)
-                else:
-                    self.__invoker.services.database.queries.uploads.rollback(user_id, upload, image_name)
+                self.__invoker.services.image_records.delete(image_name)
             except Exception as cleanup_error:
                 self.__invoker.services.logger.error(
                     f"Failed to clean up image record after save failure: {str(cleanup_error)}"

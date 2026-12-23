@@ -23,6 +23,7 @@ from invokeai.mcp.catalog import (
     _MAX_PER_PAGE,
     WorkflowRevision,
     _bounded_page,
+    _model_inputs,
     _workflow_parameters,
     require_workflow_revision,
 )
@@ -75,16 +76,17 @@ def _summary(model: AnyModelConfig) -> dict[str, Any]:
 
 def _workflow_model_field(
     workflow_id: str | None, revision: str | None, field_name: str | None
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, bool]:
     if workflow_id is None and revision is None and field_name is None:
-        return None
+        return None, False
     if workflow_id is None or revision is None or field_name is None:
         raise ToolError("Provide workflow_id, revision and field_name together")
     workflow = require_workflow_revision(workflow_id, revision)
     try:
-        for parameter in _workflow_parameters(workflow):
+        models = _model_inputs(workflow)
+        for parameter in _workflow_parameters(workflow, models):
             if parameter["name"] == field_name and "model_filters" in parameter:
-                return parameter
+                return parameter, models.has_selection(parameter["node_id"], "vae_model")
     except InvalidWorkflowInputError as error:
         raise ToolError("Workflow graph is invalid or cannot be described") from error
     raise ToolError("field_name must be the exact name of an exposed model parameter from describe_workflow")
@@ -113,7 +115,7 @@ def list_models(
     """
     require_mcp_user(ctx)
     page, per_page = _bounded_page(page, per_page)
-    parameter = _workflow_model_field(workflow_id, revision, field_name)
+    parameter, vae_override = _workflow_model_field(workflow_id, revision, field_name)
     services = ApiDependencies.invoker.services
     store = services.model_manager.store
     models_path = services.configuration.models_path
@@ -140,7 +142,11 @@ def list_models(
                 continue
             if variant is not None and getattr(view, "variant", None) != variant:
                 continue
-            match = model_field_compatibility(view, main, parameter["field_name"]) if main is not None else None
+            match = (
+                model_field_compatibility(view, main, parameter["field_name"], vae_override=vae_override)
+                if main is not None
+                else None
+            )
         else:
             if not is_local_model(model) or (model_type is not None and not serves_as(model, model_type)):
                 continue
