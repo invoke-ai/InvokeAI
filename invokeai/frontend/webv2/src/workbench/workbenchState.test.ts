@@ -502,6 +502,21 @@ describe('Invoke Front', () => {
 
     expect(getActiveProject(next).queue.items.map((item) => item.id)).toEqual(['mcp-1']);
   });
+  it('puts the results on the board the command names rather than the Gallery auto-add board', () => {
+    const submit = (galleryBoardId?: string) => {
+      const state = primeGenerate();
+      return workbenchReducer(state, {
+        backendSupportsCancellation: true,
+        ...(galleryBoardId ? { galleryBoardId } : {}),
+        projectId: state.activeProjectId,
+        route: { destination: 'gallery', destinationLocked: false, sourceId: 'generate', sourceLocked: false },
+        type: 'submitResolvedInvocationSnapshot',
+      });
+    };
+
+    expect(getQueuedSnapshot(submit('board-1'))?.galleryBoardId).toBe('board-1');
+    expect(getQueuedSnapshot(submit())?.galleryBoardId).not.toBe('board-1');
+  });
 });
 
 const getQueuedOutputNode = (state: WorkbenchState) => {

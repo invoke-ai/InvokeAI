@@ -88,6 +88,7 @@ export const createRecallParametersRuntime = ({
         adjusted: skips,
         commands,
         context,
+        ...(typeof parameters.invoke_destination === 'string' ? { destination: parameters.invoke_destination } : {}),
         invokeId,
         queries,
         sourceId: 'generate',

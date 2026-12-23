@@ -84,6 +84,8 @@ export interface SubmitResolvedInvocationDeps {
   prepend?: boolean;
   /** The local queue item id to submit under, for a caller that finds the item by origin; generated otherwise. */
   queueItemId?: string;
+  /** Gallery results go to this board (`'none'`: Uncategorized) rather than the Gallery's auto-add board. */
+  galleryBoardId?: string;
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications'>;
   prepareCanvasInvocation: (args: PrepareCanvasInvocationArgs) => Promise<void> | void;
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
@@ -183,6 +185,7 @@ export const submitResolvedInvocation = async ({
   commands,
   formatCanvasInvocationFailure,
   formatUpscaleMetadataFailure,
+  galleryBoardId,
   models,
   owner,
   prepareCanvasInvocation,
@@ -255,6 +258,7 @@ export const submitResolvedInvocation = async ({
         commands,
         formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure,
+        galleryBoardId,
         models,
         owner,
         prepareCanvasInvocation,
@@ -280,6 +284,7 @@ export const submitResolvedInvocation = async ({
       commands,
       formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
+      galleryBoardId,
       models,
       owner,
       prepareCanvasInvocation,
@@ -303,6 +308,7 @@ const dispatchResolvedInvocation = async (
     commands,
     formatCanvasInvocationFailure,
     formatUpscaleMetadataFailure,
+    galleryBoardId,
     models,
     owner,
     prepareCanvasInvocation,
@@ -368,6 +374,7 @@ const dispatchResolvedInvocation = async (
   commands.generation.submitResolved({
     runtime: captureInvocationRuntimeInputs(route.sourceId),
     backendSupportsCancellation: true,
+    ...(galleryBoardId ? { galleryBoardId } : {}),
     models,
     ...expansion,
     ...(prepend ? { prepend } : {}),

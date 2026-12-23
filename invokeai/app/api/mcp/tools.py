@@ -23,7 +23,7 @@ from invokeai.app.api.routers import image_map as image_map_routes
 from invokeai.app.api.routers import images as image_routes
 from invokeai.app.api.routers import projects as project_routes
 from invokeai.app.api.routers import videos as video_routes
-from invokeai.app.api.routers._access import assert_image_read_access
+from invokeai.app.api.routers._access import assert_board_write_access, assert_image_read_access
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.recall_parameters import RecallParameter, apply_recall_parameters
 from invokeai.app.api.routers.session_queue import get_queue_item_for_mutation
@@ -114,12 +114,19 @@ def get_image_parameters(user: TokenData, image_name: str) -> dict[str, Any]:
 
 
 def set_image_parameters(
-    user: TokenData, parameters: RecallParameter, strict: bool = False, invoke_id: Optional[str] = None
+    user: TokenData,
+    parameters: RecallParameter,
+    strict: bool = False,
+    invoke_id: Optional[str] = None,
+    destination: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Apply parameters to the user's Generate panel; with `invoke_id` the panel also queues a generation.
+    """Apply parameters to the user's Generate panel; with `invoke_id` the panel also queues a generation, its results
+    going to `destination` when given (see `generate_image`).
 
     Names that do not resolve are listed under `unresolved`; with `invoke_id` they refuse the request instead."""
-    return apply_recall_parameters(QUEUE_ID, parameters, user, strict=strict, invoke_id=invoke_id)
+    return apply_recall_parameters(
+        QUEUE_ID, parameters, user, strict=strict, invoke_id=invoke_id, invoke_destination=destination
+    )
 
 
 def set_video_parameters(
@@ -363,7 +370,13 @@ async def _generate(
         # Read from the queued graphs: what will run, after the tab expanded prompts, drew seeds and saved drafts.
         read = await anyio.to_thread.run_sync(read_effective, kind, item_ids, set(type(parameters).model_fields))
         if outcome is not None:
-            adjusted += outcome.get("adjusted") or []
+            adjusted += [
+                # A tab loaded before destinations existed queues to its default destination instead.
+                {"field": "destination", "reason": "ignored: the editor tab is out of date; ask the user to reload it"}
+                if skip.get("field") == "invoke_destination"
+                else skip
+                for skip in outcome.get("adjusted") or []
+            ]
         if read["effective"] is not None:
             adjusted += _differences(requested, read["effective"])
         read["effective"] = _without_aliases(read["effective"])
@@ -378,11 +391,25 @@ async def _generate(
 
 
 async def generate_image(
-    user: TokenData, targets: InvokeTargets, parameters: RecallParameter, strict: bool = False
+    user: TokenData,
+    targets: InvokeTargets,
+    parameters: RecallParameter,
+    strict: bool = False,
+    destination: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Apply parameters and queue a generation from the user's editor tab; returns the queued item ids."""
+    """Apply parameters and queue a generation from the user's editor tab; returns the queued item ids.
+
+    `destination`: `"canvas"` stages the results on the Canvas, a board id puts them on that board, `"none"` leaves
+    them on no board; by default they go to the Gallery's auto-add board."""
+    if destination not in (None, "canvas", "none"):
+        # The tab's own move onto the board checks again; this refuses before anything is queued.
+        await anyio.to_thread.run_sync(assert_board_write_access, destination, user)
     return await _generate(
-        user, targets, "image", parameters, lambda invoke_id: set_image_parameters(user, parameters, strict, invoke_id)
+        user,
+        targets,
+        "image",
+        parameters,
+        lambda invoke_id: set_image_parameters(user, parameters, strict, invoke_id, destination),
     )
 
 

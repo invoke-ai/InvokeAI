@@ -478,10 +478,12 @@ def apply_recall_parameters(
     strict: bool = False,
     append: bool = False,
     invoke_id: Optional[str] = None,
+    invoke_destination: Optional[str] = None,
 ) -> dict[str, Any]:
     """Store `parameters` for the user and send them to the user's Generate panel (see `update_recall_parameters`).
 
-    With `invoke_id`, the client also queues a generation under that id, even when no parameter was given.
+    With `invoke_id`, the client also queues a generation under that id, even when no parameter was given, and sends
+    its results to `invoke_destination` when given: `"canvas"`, a board id, or `"none"`. The caller checks the board.
     """
     logger = ApiDependencies.invoker.services.logger
 
@@ -604,6 +606,8 @@ def apply_recall_parameters(
         # stored as a recall parameter.
         if append:
             provided_params["append"] = True
+        if invoke_id is not None and invoke_destination is not None:
+            provided_params["invoke_destination"] = invoke_destination
 
         # Emit event to notify frontend of parameter updates
         try:

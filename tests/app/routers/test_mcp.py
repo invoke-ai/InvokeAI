@@ -398,6 +398,54 @@ async def test_a_generate_whose_tab_closes_meanwhile_says_so(
 
 
 @pytest.mark.anyio
+async def test_generate_image_sends_its_results_where_asked_and_only_to_a_board_the_user_may_add_to(
+    monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData, user2: TokenData
+) -> None:
+    monkeypatch.setattr(tools, "ENQUEUE_TIMEOUT_S", 0.01)
+    tabs = _tabs(("tab", user1.user_id))
+    mine = tools.create_board(user1, "Cats")["board_id"]
+    theirs = tools.create_board(user2, "Private")["board_id"]
+
+    for destination in (mine, "canvas", "none", None):
+        services.events.events.clear()
+        await tools.generate_image(user1, tabs, RecallParameter(), destination=destination)
+        [event] = services.events.events
+        assert event.parameters.get("invoke_destination") == destination
+
+    services.events.events.clear()
+    with pytest.raises(HTTPException) as refused:
+        await tools.generate_image(user1, tabs, RecallParameter(), destination=theirs)
+    assert refused.value.status_code == 403
+    assert services.events.events == []
+    # A plain recall carries no destination, even right after a generation that had one.
+    assert "invoke_destination" not in tools.set_image_parameters(user1, RecallParameter(seed=1))["parameters"]
+
+
+@pytest.mark.anyio
+async def test_generate_image_says_when_an_out_of_date_tab_ignored_the_destination(
+    monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData
+) -> None:
+    tabs = _tabs(("tab", user1.user_id))
+
+    async def old_tab_queues() -> None:
+        invoke_id = await _invoke_id(services)
+        _insert_queue_item(services.session_queue, user_id=user1.user_id, origin=f"webv2:p:p1:q:{invoke_id}")
+        tabs._record_invoke_outcome(
+            user1.user_id,
+            invoke_id,
+            {"item_ids": [1], "adjusted": [{"field": "invoke_destination", "reason": "unsupported"}]},
+        )
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(old_tab_queues)
+            result = await tools.generate_image(user1, tabs, RecallParameter(), destination="canvas")
+    assert [skip for skip in result["adjusted"] if skip["field"] in ("destination", "invoke_destination")] == [
+        {"field": "destination", "reason": "ignored: the editor tab is out of date; ask the user to reload it"}
+    ]
+
+
+@pytest.mark.anyio
 async def test_a_generate_whose_report_is_lost_returns_the_queued_items(
     monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData
 ) -> None:

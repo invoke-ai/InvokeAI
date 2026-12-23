@@ -162,7 +162,10 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
 
     @mcp.tool()
     async def generate_image(
-        ctx: Context, parameters: Optional[ImageParameters] = None, strict: bool = False
+        ctx: Context,
+        parameters: Optional[ImageParameters] = None,
+        strict: bool = False,
+        destination: Annotated[Optional[str], Field(min_length=1, max_length=255)] = None,
     ) -> dict[str, Any]:
         """Apply parameters (as set_image_parameters) and queue an image generation from the user's InvokeAI tab.
 
@@ -172,8 +175,13 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
         or changed). Refuses
         only when the model or a requested image cannot be used, or for the canvas-only denoise_strength and
         control_layers. Returns status "unconfirmed" when the tab has not reported in time: it may still queue, so call
-        wait_for_result(invoke_id=...) before generating again. Fails when no editor tab is open."""
-        return await tools.generate_image(_user(ctx), targets, parameters or ImageParameters(), strict)
+        wait_for_result(invoke_id=...) before generating again. Fails when no editor tab is open.
+
+        destination: where the results go. Omit it for the Gallery's auto-add board. A board_id from list_boards puts
+        them on that board (refused unless you may add media to it); "none" leaves them on no board. "canvas" stages
+        them on the user's Canvas for the user to accept onto a layer: staged images are not gallery items, so
+        wait_for_result reports the job's status but lists no outputs to read."""
+        return await tools.generate_image(_user(ctx), targets, parameters or ImageParameters(), strict, destination)
 
     @mcp.tool()
     async def generate_video(

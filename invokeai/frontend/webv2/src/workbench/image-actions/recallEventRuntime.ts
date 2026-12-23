@@ -244,13 +244,15 @@ export const bringRecallWidgetToFront = ({
 
 /**
  * Queue a generation from `sourceId` for a recall that asked for one (`invoke_id`), as Invoke does, under `invokeId` as
- * the local queue item id, always to the Gallery. Every way it ends without a queue item is reported to the backend;
- * `reportInvokeEnqueue` reports what becomes of the item.
+ * the local queue item id. Results go to the Gallery's auto-add board unless `destination` names a board (`'none'`:
+ * Uncategorized) or `'canvas'` (staged for the user to accept; the backend sends it for images only). Every way it ends
+ * without a queue item is reported to the backend; `reportInvokeEnqueue` reports what becomes of the item.
  */
 export const submitRecallInvocation = async ({
   adjusted,
   commands,
   context: { failInvoke, models, owner, projectId, receivedAt, reportQueued },
+  destination,
   invokeId,
   queries,
   sourceId,
@@ -260,6 +262,8 @@ export const submitRecallInvocation = async ({
   adjusted: readonly InvokeSkip[];
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications'>;
   context: RecallApplyContext;
+  /** `'canvas'`, a board id, or `'none'`; the backend checked the caller may add to the board. */
+  destination?: string;
   invokeId: string;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot'>;
   sourceId: 'generate' | 'video';
@@ -284,8 +288,9 @@ export const submitRecallInvocation = async ({
     commands,
     formatCanvasInvocationFailure: (failure) => describeCanvasInvocationFailure(t, failure),
     formatUpscaleMetadataFailure: (name) => t('widgets.gallery.itemActions.upscale.metadataFailed', { name }),
-    // A canvas destination would stage the results as intermediates the caller cannot read.
-    destinationOverride: 'gallery',
+    // Only on request: Canvas stages the results as intermediates the caller cannot read.
+    destinationOverride: destination === 'canvas' ? 'canvas' : 'gallery',
+    ...(destination && destination !== 'canvas' ? { galleryBoardId: destination } : {}),
     getModels: () => models,
     onSkipped: failInvoke,
     queries,

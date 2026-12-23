@@ -24,6 +24,11 @@ export interface ActiveInvocationSubmissionArgs {
   destinationOverride?: ResultDestination;
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
   formatUpscaleMetadataFailure: SubmitResolvedInvocationDeps['formatUpscaleMetadataFailure'];
+  /**
+   * Gallery results go to this board (`'none'`: Uncategorized) rather than the Gallery's auto-add board. Generate,
+   * Upscale and Video sources only: the Canvas source and workflows ignore it.
+   */
+  galleryBoardId?: string;
   getModels: () => readonly ModelConfig[] | undefined;
   /** Invoke Front: the backend runs this batch ahead of the user's other pending work. */
   prepend?: boolean;
@@ -83,6 +88,7 @@ export const submitActiveInvocation = async (
     destinationOverride,
     formatCanvasInvocationFailure,
     formatUpscaleMetadataFailure,
+    galleryBoardId,
     getModels,
     prepend,
     queries,
@@ -142,6 +148,7 @@ export const submitActiveInvocation = async (
       commands,
       formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
+      ...(galleryBoardId ? { galleryBoardId } : {}),
       models,
       owner,
       prepareCanvasInvocation,

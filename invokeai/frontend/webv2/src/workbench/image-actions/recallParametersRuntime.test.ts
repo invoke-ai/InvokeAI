@@ -335,6 +335,30 @@ describe('createRecallParametersRuntime', () => {
     runtime.dispose();
   });
 
+  it('sends the results where the request asks, without reporting the destination as a skipped field', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    const runtime = createRuntime(store, socket.hub);
+
+    socket.emit('recall_parameters_updated', { ...event({ invoke_destination: 'board-1' }), invoke_id: 'mcp-1' });
+    socket.emit('recall_parameters_updated', { ...event({ invoke_destination: 'canvas' }), invoke_id: 'mcp-2' });
+    for (let i = 0; i < 4; i++) {
+      await flush();
+    }
+
+    expect(invocationApi.submitActiveInvocation).toHaveBeenCalledWith(
+      expect.objectContaining({ destinationOverride: 'gallery', galleryBoardId: 'board-1', queueItemId: 'mcp-1' })
+    );
+    const toCanvas = invocationApi.submitActiveInvocation.mock.calls
+      .map(([args]) => args as { galleryBoardId?: string; destinationOverride: string; queueItemId: string })
+      .find((args) => args.queueItemId === 'mcp-2');
+    expect(toCanvas).toMatchObject({ destinationOverride: 'canvas' });
+    expect(toCanvas).not.toHaveProperty('galleryBoardId');
+    expect(socket.sent.map(({ payload }) => (payload as { skipped: unknown }).skipped)).toEqual([[], []]);
+
+    runtime.dispose();
+  });
+
   it('tells the backend why the panel did not submit', async () => {
     const store = createWorkbenchStore();
     const socket = createFakeSocketHub();

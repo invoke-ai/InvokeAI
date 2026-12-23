@@ -448,6 +448,8 @@ type WorkbenchReducerAction =
       projectId: string;
       /** The local queue item id to create; generated when absent. */
       queueItemId?: string;
+      /** Gallery results go to this board (`'none'`: Uncategorized) rather than the Gallery's auto-add board. */
+      galleryBoardId?: string;
       workflowId?: string;
       upscaleSourceMetadata?: UpscaleSourceMetadata;
     } & Partial<ExpandedPositivePrompts>)
@@ -4084,7 +4086,8 @@ const enqueueCompiledSnapshot = (
   canvasSnapshot?: CanvasStateContractV3,
   prepend = false,
   keepInvocationRoute = false,
-  queueItemId = createId('queue-item')
+  queueItemId = createId('queue-item'),
+  galleryBoardIdOverride?: string
 ): Project => {
   const submittedAt = now();
   const { generate, graph } = compiled;
@@ -4156,10 +4159,11 @@ const enqueueCompiledSnapshot = (
   const galleryBoardId =
     route.sourceId === 'workflow'
       ? null
-      : getGalleryAutoAddBoardId(
+      : (galleryBoardIdOverride ??
+        getGalleryAutoAddBoardId(
           applyWidgetDefaults(widgetStates.gallery?.values ?? {}, 'gallery', defaults),
           (boardId: string) => runtime.boardDestinationIds.includes(boardId)
-        );
+        ));
   const generatePresentationSettings = normalizeGenerateSettings(widgetStates.generate?.values);
   const videoPresentationDimensions =
     route.sourceId === 'video' && videoSettings?.model ? getVideoDimensions(videoSettings.model, videoSettings) : null;
@@ -4359,7 +4363,8 @@ const submitInvocationSnapshot = (
   workflowDocument?: ProjectGraphState,
   prepend = false,
   upscaleSourceMetadata?: UpscaleSourceMetadata,
-  queueItemId?: string
+  queueItemId?: string,
+  galleryBoardIdOverride?: string
 ): Project => {
   if (!isInvocationRouteValid(route)) {
     return project;
@@ -4390,7 +4395,8 @@ const submitInvocationSnapshot = (
     undefined,
     prepend,
     false,
-    queueItemId
+    queueItemId,
+    galleryBoardIdOverride
   );
 };
 
@@ -5639,7 +5645,8 @@ const reduceWorkbenchAction = (
             workflow?.document,
             action.prepend === true,
             action.upscaleSourceMetadata,
-            action.queueItemId
+            action.queueItemId,
+            action.galleryBoardId
           )
         ),
         action.projectId
