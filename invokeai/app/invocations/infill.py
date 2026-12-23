@@ -65,7 +65,7 @@ class InfillImageProcessorInvocation(BaseInvocation, WithMetadata, WithBoard):
         return ImageOutput.build(infilled_image_dto)
 
 
-@invocation("infill_rgba", title="Solid Color Infill", tags=["image", "inpaint"], category="inpaint", version="1.2.2")
+@invocation("infill_rgba", title="Solid Color Infill", tags=["image", "inpaint"], category="inpaint", version="1.2.3")
 class InfillColorInvocation(InfillImageProcessorInvocation):
     """Infills transparent areas of an image with a solid color"""
 
@@ -76,9 +76,7 @@ class InfillColorInvocation(InfillImageProcessorInvocation):
 
     def infill(self, image: Image.Image):
         solid_bg = Image.new("RGBA", image.size, self.color.tuple())
-        infilled = Image.alpha_composite(solid_bg, image.convert("RGBA"))
-        infilled.paste(image, (0, 0), image.split()[-1])
-        return infilled
+        return Image.alpha_composite(solid_bg, image.convert("RGBA"))
 
 
 @invocation("infill_tile", title="Tile Infill", tags=["image", "inpaint"], category="inpaint", version="1.2.3")
