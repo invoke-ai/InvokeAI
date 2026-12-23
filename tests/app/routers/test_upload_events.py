@@ -67,6 +67,7 @@ def _prepare_image_upload(monkeypatch: Any, mock_invoker: Invoker, is_intermedia
     monkeypatch.setattr(mock_invoker.services.images, "create", MagicMock(return_value=_image_dto(is_intermediate)))
     for target in (
         "invokeai.app.api.routers.images.ApiDependencies",
+        "invokeai.app.api.routers._uploads.ApiDependencies",
         "invokeai.app.api.routers._access.ApiDependencies",
         "invokeai.app.api.routers.image_move_maintenance.ApiDependencies",
         "invokeai.app.api.auth_dependencies.ApiDependencies",
@@ -226,7 +227,7 @@ def _prepare_video_upload(monkeypatch: Any, mock_invoker: Invoker) -> None:
     monkeypatch.setattr(
         videos, "probe_media_streams", lambda path: SimpleNamespace(video_codec="h264", audio_codec="aac")
     )
-    monkeypatch.setattr(videos, "_probe_decodable_video", lambda path: ((8, 8, 1.0, 8.0), None))
+    monkeypatch.setattr(videos, "_probe_decodable_video", lambda path, *, direct: ((8, 8, 1.0, 8.0), None))
 
 
 def _post_video(client: TestClient, is_intermediate: bool, video_category: str = "user") -> Any:

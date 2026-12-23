@@ -107,7 +107,7 @@ def test_project_write_limit_is_root_path_aware() -> None:
 def test_project_write_concurrency_refusal_is_retryable() -> None:
     app, calls = _build_app()
     middleware = ProjectWriteLimitASGIMiddleware(app, max_body_bytes=MAX_BODY, max_concurrent=1)
-    middleware._active = 1
+    middleware.capacity._active = 1
     client = TestClient(middleware)
 
     response = client.post("/api/v1/projects/", content=b"{}")

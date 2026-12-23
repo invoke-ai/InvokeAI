@@ -106,6 +106,22 @@ def test_saved_image_is_cached_independently_of_the_callers_object(disk_storage:
     assert canvas.info == {"caller": "kept"}
 
 
+def test_evicted_cache_entries_do_not_consume_fifo_capacity(disk_storage: DiskImageFileStorage):
+    cache = disk_storage._DiskImageFileStorage__cache  # type: ignore[attr-defined]
+    old_paths = [disk_storage.get_path(f"old-{index}.png") for index in range(10)]
+    for path in old_paths:
+        disk_storage._DiskImageFileStorage__set_cache(path, Image.new("RGB", (1, 1)))  # type: ignore[attr-defined]
+    disk_storage.evict_cache_paths(old_paths)
+
+    new_paths = [disk_storage.get_path(f"new-{index}.png") for index in range(11)]
+    for path in new_paths:
+        disk_storage._DiskImageFileStorage__set_cache(path, Image.new("RGB", (1, 1)))  # type: ignore[attr-defined]
+
+    assert len(cache) == 10
+    assert new_paths[0] not in cache
+    assert new_paths[-1] in cache
+
+
 def test_saving_over_an_existing_name_returns_the_new_image(disk_storage: DiskImageFileStorage):
     disk_storage.save(Image.new("RGB", (8, 8), (10, 20, 30)), "frame.png")
     assert disk_storage.get("frame.png").getpixel((0, 0)) == (10, 20, 30)

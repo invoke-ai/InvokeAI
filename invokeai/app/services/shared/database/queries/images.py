@@ -17,6 +17,7 @@ from sqlalchemy import (
     exists,
     false,
     func,
+    insert,
     literal,
     or_,
     select,
@@ -68,6 +69,7 @@ _RECORD = (
 )
 _RECORD_NAMES = tuple(column.name for column in _RECORD)
 
+_INSERT = insert(images)
 _GET = select(*_RECORD).where(_I.image_name == bindparam("image_name"))
 _GET_USER_ID = select(_I.user_id).where(_I.image_name == bindparam("image_name"))
 _GET_METADATA = select(_I.metadata).where(_I.image_name == bindparam("image_name"))
@@ -452,11 +454,12 @@ class ImageQueries(QueryModule):
         image_subfolder: str,
         project_id: Optional[str],
         created_at: Optional[str] = None,
+        strict: bool = False,
     ) -> None:
-        """Adds the image, unless an image of that name exists. It was created now, unless `created_at` (a timestamp
-        text, see `types.timestamp_text`) says when."""
+        """Adds the image, refusing a taken name in strict mode and keeping its row otherwise.
+        It was created now, unless `created_at` (a timestamp text, see `types.timestamp_text`) says when."""
         conn.execute(
-            _insert(conn.dialect.name),
+            _INSERT if strict else _insert(conn.dialect.name),
             {
                 "image_name": image_name,
                 "image_origin": image_origin.value,

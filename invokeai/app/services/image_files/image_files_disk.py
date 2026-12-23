@@ -8,9 +8,9 @@ import tempfile
 import threading
 import zlib
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from queue import Queue
 from typing import Optional, Union
 
 from PIL import Image, PngImagePlugin
@@ -23,6 +23,7 @@ from invokeai.app.services.image_files.image_files_common import (
     ImageFileSaveException,
 )
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.shared.media_uploads import upload_journal_lock, upload_ready_for_recovery
 from invokeai.app.util.no_replace import file_signature, publish_noreplace
 from invokeai.app.util.thumbnails import get_thumbnail_name, make_thumbnail
 from invokeai.backend.util.logging import InvokeAILogger
@@ -96,9 +97,8 @@ class DiskImageFileStorage(ImageFileStorageBase):
 
     def __init__(self, output_folder: Union[str, Path]):
         self.__cache: dict[Path, PILImageType] = {}
-        self.__cache_ids = Queue[Path]()
         self.__max_cache_size = 10  # TODO: get this from config
-        # Guards the cache structures (__cache / __cache_ids), which are read and mutated from
+        # Guards the cache, which is read and mutated from
         # multiple session-processor worker threads in multi-GPU parallel mode.
         self.__cache_lock = threading.Lock()
         self.__cache_generation = 0
@@ -415,7 +415,7 @@ class DiskImageFileStorage(ImageFileStorageBase):
         self.commit_delete(token)
 
     def stage_delete(self, image_name: str, image_subfolder: str = "") -> _StagedDelete:
-        candidates = self.__delete_candidates(image_name, image_subfolder)
+        candidates = self.get_storage_paths(image_name, image_subfolder)
         staging_dir = Path(tempfile.mkdtemp(prefix=".delete_", dir=self.__output_folder))
         staged: list[tuple[Path, Path]] = []
         try:
@@ -447,9 +447,11 @@ class DiskImageFileStorage(ImageFileStorageBase):
             raise ImageFileDeleteException from e
 
     def validate_delete_paths(self, image_name: str, image_subfolder: str = "") -> None:
-        self.__delete_candidates(image_name, image_subfolder)
+        self.get_storage_paths(image_name, image_subfolder)
 
-    def begin_delete(self, images: Sequence[tuple[str, str]]) -> _PendingDelete:
+    def begin_delete(
+        self, images: Sequence[tuple[str, str]], *, upload_guard: ExitStack | None = None
+    ) -> _PendingDelete:
         """Durably records the intent to purge these images' files, before their records are deleted.
 
         Callers delete the records first and purge afterwards, so the only inconsistency that can
@@ -466,14 +468,20 @@ class DiskImageFileStorage(ImageFileStorageBase):
             entries = [
                 {"image_name": image_name, "image_subfolder": image_subfolder} for image_name, image_subfolder in images
             ]
+            data = {"version": 2, "images": entries}
+            if upload_guard is not None:
+                upload_guard.enter_context(upload_journal_lock(journal_dir))
+                data["upload"] = True
             manifest_path = journal_dir / "manifest.json"
             with open(manifest_path, "w", encoding="utf-8") as manifest:
-                manifest.write(json.dumps({"version": 2, "images": entries}))
+                manifest.write(json.dumps(data))
                 manifest.flush()
                 os.fsync(manifest.fileno())
             self.__persist_journal_directory(journal_dir)
             return _PendingDelete(directory=journal_dir, images=[(name, subfolder) for name, subfolder in images])
         except Exception as e:
+            if upload_guard is not None:
+                upload_guard.close()
             shutil.rmtree(journal_dir, ignore_errors=True)
             raise ImageFileDeleteException from e
 
@@ -550,7 +558,7 @@ class DiskImageFileStorage(ImageFileStorageBase):
         except Exception as e:
             raise ImageFileDeleteException from e
 
-    def __delete_candidates(self, image_name: str, image_subfolder: str) -> list[Path]:
+    def get_storage_paths(self, image_name: str, image_subfolder: str) -> list[Path]:
         return [
             self.get_path(image_name, image_subfolder=image_subfolder),
             self.get_path(image_name, thumbnail=True, image_subfolder=image_subfolder),
@@ -558,7 +566,7 @@ class DiskImageFileStorage(ImageFileStorageBase):
 
     def __purge_files(self, image_name: str, image_subfolder: str) -> None:
         """Removes an image's file and thumbnail. Missing files are not an error."""
-        for path in self.__delete_candidates(image_name, image_subfolder):
+        for path in self.get_storage_paths(image_name, image_subfolder):
             with self.__cache_lock:
                 try:
                     path.unlink(missing_ok=True)
@@ -599,7 +607,7 @@ class DiskImageFileStorage(ImageFileStorageBase):
         """
         parents: dict[Path, None] = {}
         for image_name, image_subfolder in images:
-            for path in self.__delete_candidates(image_name, image_subfolder):
+            for path in self.get_storage_paths(image_name, image_subfolder):
                 parents[path.parent] = None
         for parent in parents:
             # A parent that no longer exists has no entries to make durable.
@@ -736,6 +744,8 @@ class DiskImageFileStorage(ImageFileStorageBase):
                     continue
                 with open(manifest_path, encoding="utf-8") as manifest:
                     data = json.load(manifest)
+                if data.get("upload") and not upload_ready_for_recovery(journal_dir, self.__invoker.services):
+                    continue
                 records = self.__invoker.services.image_records
                 images = self.__manifest_images(data)
                 for image_name, image_subfolder in images:
@@ -744,7 +754,7 @@ class DiskImageFileStorage(ImageFileStorageBase):
                         # ever holds staged files, at indices 0 and 1; a pending-delete journal
                         # moves nothing, so these lookups simply find nothing to restore.
                         restored = False
-                        for index, source in enumerate(self.__delete_candidates(image_name, image_subfolder)):
+                        for index, source in enumerate(self.get_storage_paths(image_name, image_subfolder)):
                             staged = journal_dir / str(index)
                             if staged.exists():
                                 source.parent.mkdir(parents=True, exist_ok=True)
@@ -795,7 +805,7 @@ class DiskImageFileStorage(ImageFileStorageBase):
         """Caches freshly written files, replacing entries of an earlier file under the same path.
 
         The generation bump discards any `get` that read the old file and has not cached it yet. An existing
-        entry is overwritten in place, so its id is not queued twice.
+        entry is overwritten in place, preserving its position in the FIFO order.
         """
         with self.__cache_lock:
             self.__cache_generation += 1
@@ -803,12 +813,6 @@ class DiskImageFileStorage(ImageFileStorageBase):
                 self.__insert_cache_locked(path, image)
 
     def __insert_cache_locked(self, image_name: Path, image: PILImageType) -> None:
-        if image_name in self.__cache:
-            self.__cache[image_name] = image
-            return
         self.__cache[image_name] = image
-        self.__cache_ids.put(image_name)  # TODO: this should refresh position for LRU cache
         if len(self.__cache) > self.__max_cache_size:
-            cache_id = self.__cache_ids.get()
-            if cache_id in self.__cache:
-                del self.__cache[cache_id]
+            del self.__cache[next(iter(self.__cache))]

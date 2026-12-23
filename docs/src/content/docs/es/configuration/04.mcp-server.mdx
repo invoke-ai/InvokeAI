@@ -1,0 +1,145 @@
+---
+title: Servidor MCP
+sidebar:
+  order: 4
+---
+
+InvokeAI puede ofrecer un servidor de Model Context Protocol (MCP) para listar modelos instalados y flujos de trabajo compartidos, enviar la ejecución de un flujo de trabajo y consultar su estado y los resultados de medios. El servidor es opcional y utiliza el listener de API existente de InvokeAI.
+
+## Activar el servidor
+
+Para un servidor manual o sin interfaz gráfica, inicia InvokeAI con el servidor MCP activado:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+El endpoint HTTP Streamable es `/api/mcp`. Utiliza el host y el puerto del listener de API existentes; no abre otro puerto. Si InvokeAI se sirve bajo `base_url: /invoke`, el endpoint es `/invoke/api/mcp`. Reinicia InvokeAI después de activar la opción.
+
+La activación del servidor es una opción exclusiva de la línea de comandos.
+
+Las migraciones `2026_10_29_add_session_queue_request_fingerprint`, `2026_10_30_add_media_upload_receipts` y `2026_12_15_index_media_upload_expiry` se ejecutan al actualizar aunque MCP esté desactivado. Antes, detén las escrituras y respalda la base de datos, también si es externa, y los archivos multimedia asociados. Las versiones anteriores de InvokeAI rechazan identificadores de migración desconocidos. Para restaurar o revertir, detén las escrituras y restaura o reconcilia la base de datos y los archivos multimedia juntos antes de volver a una versión anterior. Desactivar MCP no revierte las migraciones.
+
+## Autenticación
+
+En el modo multiusuario, cada solicitud debe incluir un token bearer de InvokeAI del usuario que la realiza. Si falta un token válido, la respuesta es HTTP `401`. [Inicia sesión a través de la API](/configuration/multi-user-mode/api-guide/#login-endpoint) para obtener un token. Los tokens caducan a las 24 horas de forma predeterminada o a los 7 días con `remember_me: true`.
+
+MCP no ofrece inicio de sesión OAuth ni renovación de tokens. La API de InvokeAI añade el encabezado `X-Refreshed-Token` a las respuestas autenticadas correctas de `POST`, `PUT`, `PATCH` y `DELETE`, incluidas las respuestas correctas de solicitudes HTTP `POST` de MCP. Un cliente que adopte este token de reemplazo puede mantener activa su sesión. En una prueba local del servidor de aplicaciones, Codex CLI 0.180.0 con `bearer_token_env_var` ignoró `X-Refreshed-Token` en dos llamadas sintéticas a herramientas. Con esta configuración, vuelve a conectarte o configura Codex de nuevo cuando caduque el token. No se ha verificado un selector de archivos nativo.
+
+En el modo de usuario único, InvokeAI proporciona su identidad del sistema y no exige un token. Cualquier cliente que pueda acceder al endpoint MCP recibe esa identidad, así que protege el acceso a la red con el mismo cuidado que el de la API, incluido TLS y los controles de acceso del proxy inverso.
+
+## Acceso remoto y proxies inversos
+
+El transporte MCP comprueba el encabezado de solicitud `Host` y, cuando está presente, `Origin`, para limitar las solicitudes de DNS rebinding. Los hosts locales y el host de enlace configurado de InvokeAI se permiten de forma predeterminada. Para permitir un nombre de host público, añade su origen exacto a `allow_origins` en `invokeai.yaml`:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+Usa el esquema público, el nombre de host y el puerto si no es el estándar; los valores de `Origin` no incluyen una ruta. Esto también configura CORS. No uses un comodín para el nombre de host de MCP.
+
+Al enlazar con `0.0.0.0`, el listener comodín no autoriza cualquier valor de `Host`. Permite el origen exacto del nombre de host y el puerto de tu LAN. Si los clientes usan `https://invoke.lan:9443`, configura exactamente ese origen.
+
+```yaml
+allow_origins:
+  - "https://invoke.lan:9443"
+```
+
+Si un proxy inverso sirve InvokeAI en `/invoke`, establece `base_url: /invoke` aunque el proxy elimine el prefijo antes de reenviar las solicitudes. De lo contrario, las URL de imágenes y miniaturas que devuelve `get_job_results` no incluirán el prefijo público. Configura `forwarded_allow_ips` con la IP del proxy para que InvokeAI confíe en sus encabezados `X-Forwarded-*`.
+
+Las herramientas MCP utilizan los permisos de InvokeAI de quien las llama. El catálogo de flujos de trabajo incluye los de la categoría Default y los públicos. Ser propietario del sistema por sí solo no hace visible un flujo de trabajo privado.
+
+`list_boards` enumera alfabéticamente los tableros que puedes consultar. Usa `offset` (0 de forma predeterminada) y `limit` (20 de forma predeterminada, máximo 100) para paginar; `has_more` indica si hay otra página. Los tableros archivados se omiten salvo que `include_archived` sea `true`. Cada tablero indica `can_read` y `can_add_media`; `project_id` solo se muestra a su propietario o a un administrador.
+
+`search_gallery` busca imágenes y vídeos finales, empezando por los más recientes. Admite `offset`, `limit` (1–100), `media_kind`, `search_term`, fechas inclusivas `created_from` y `created_to`, y `starred`. La respuesta incluye `total`. Si omites `board_id`, busca tus archivos o, si eres administrador, todos. Usa `none` para archivos sin tablero, `all` para esos archivos y los tableros activos que puedes consultar, o un ID de tablero accesible. Los resultados de tableros compartidos respetan tus permisos.
+
+`upload_media` acepta bytes PNG, JPEG, WebP o MP4 codificados por el cliente, hasta 2 MiB y 16.777.216 píxeles por imagen o fotograma de vídeo. Las cargas directas rechazan PNG en escala de grises de 16 bits con clave de transparencia para evitar perderla silenciosamente. Si corresponde, conviértelo explícitamente a RGBA primero. Las cargas MP4 directas admiten marcas MP4 comunes y requieren una pista de vídeo real. Si se rechaza otra marca de contenedor, usa el conversor multipart autenticado. El cliente lee y codifica en Base64 el archivo elegido; la herramienta no acepta rutas ni URL. Las cargas de vídeo MCP y multipart web comparten dos plazas activas globales y una por cuenta en modo multiusuario. Si la capacidad web está llena, responde HTTP `429`; MCP informa de que se puede reintentar más tarde. La plaza permanece ocupada hasta que termina el trabajo de carga, aunque el cliente se desconecte. Reutiliza un `upload_key` para reintentar los mismos bytes, tipo de medio, MIME y tablero. Su vigencia de siete días empieza cuando se confirma el recibo. Otro contenido con esa clave entra en conflicto.
+
+Tras una interrupción, reintenta con la misma clave y los mismos bytes. Si la carga se confirmó, el reintento devuelve el medio original. De lo contrario, la carga puede empezar de nuevo. Para un tablero opcional se requieren permisos de escritura. Se permiten hasta 10.000 recibos activos por cuenta. Las cargas nuevas eliminan recibos vencidos por lotes, y un reintento puede reutilizar la misma clave vencida. Después de una respuesta de capacidad ocupada o perdida, reintenta con la misma clave. Si el medio original falta o se transfirió, el reintento lo informa como no disponible en vez de volver a crearlo. Los archivos grandes y las imágenes que superen el límite de píxeles requieren la API multipart autenticada.
+
+Para una imagen 4K grande, carga el archivo elegido por el usuario mediante la ruta multipart autenticada normal. Protege el archivo de encabezados. Los ejemplos solo imprimen la referencia canónica del flujo.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-4k.png;type=image/png' \
+  'https://invoke.example.com/invoke/api/v1/images/upload?image_category=user&is_intermediate=false' \
+  | jq '{image_name}'
+```
+
+Para MP4, usa el mismo método. La ruta multipart transmite el archivo y acepta hasta 1 GiB.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-clip.mp4;type=video/mp4' \
+  'https://invoke.example.com/invoke/api/v1/videos/upload?video_category=user&is_intermediate=false' \
+  | jq '{video_name}'
+```
+
+No repitas a ciegas una carga multipart tras un tiempo de espera. Comprueba primero la galería; esta ruta no protege los reintentos con una clave.
+
+Usa `get_media` para recuperar un elemento accesible de la galería por su `name` exacto guardado, con `kind` en `image` o `video`. Los nombres no son rutas de archivo ni URL. `content` usa `preview` de forma predeterminada y devuelve la miniatura guardada en la galería o el póster del vídeo. No transmite vistas previas transitorias de generación, que son distintas de los medios intermedios guardados. Usa `none` para obtener solo URL u `original` para incrustar una imagen o un vídeo de hasta 16 MiB. Los originales más grandes devuelven metadatos y URL sin datos incrustados. El resultado contiene dimensiones, URL de medios y miniatura del mismo origen, estado de incrustación y metadatos JSON como último bloque de texto. Los vídeos incluyen duración y frecuencia de fotogramas. Las URL incluyen el prefijo `base_url` configurado. Ábrelas desde el mismo origen de InvokeAI y, en modo multiusuario, con el mismo token bearer. Los elementos inaccesibles o no disponibles solo devuelven `status: "unavailable"`. En entradas de flujo, usa `{"image_name":"<nombre-guardado>"}` para imágenes y `{"video_name":"<nombre-guardado>"}` para vídeos. Usa el nombre exacto que devuelve `search_gallery` o `get_media`.
+
+`describe_workflow` identifica las entradas expuestas de imagen y vídeo con `media_kind`. Su `input_schema` solo acepta un objeto `image_name` o `video_name`. Los medios guardados accesibles aparecen como valor predeterminado. Sustituye los medios guardados inaccesibles si aparece `selection_error`; las entradas obligatorias sin valor aparecen en `missing_parameters`. Las entradas multimedia ocultas e inaccesibles pueden impedir el envío. El acceso se vuelve a comprobar al enviar. No se aceptan rutas ni URL proporcionadas por quien realiza la solicitud.
+
+## Buscar y enviar flujos de trabajo
+
+`list_shared_workflows` enumera los flujos de trabajo disponibles para quien realiza la solicitud. `list_models` enumera los modelos instalados localmente en el servidor. En ambas herramientas, usa valores de 0 a 1000 para `page` (0 de forma predeterminada) y de 1 a 100 para `per_page` (20 de forma predeterminada).
+
+Filtra los resultados de `list_models` por `model_type`, `base` o `variant`. El filtro de tipo incluye las funciones secundarias del modelo. Usa `query` para buscar parte de un nombre o clave sin distinguir mayúsculas de minúsculas. La respuesta incluye los elementos de la página actual (`items`), el número total de coincidencias (`total`) y el número de páginas (`pages`). Cada elemento identifica el modelo por su clave estable (`key`) e indica su nombre, tipo, base, formato, variante y funciones. También incluye los detalles del subtipo, la descripción, las frases de activación y los ajustes predeterminados cuando están disponibles.
+
+Por ejemplo, llama a `list_models` con `{"model_type":"main","base":"sd-1"}`. Copia la clave `key` de un modelo principal en `compatible_with` y repite la llamada con `model_type` establecido en `lora` para buscar LoRA o en `controlnet` para buscar ControlNet. Se excluyen las incompatibilidades conocidas. Consulta `compatibility` y `match_reason` en cada resultado. El valor `unknown` indica que InvokeAI no tiene información suficiente para confirmar la compatibilidad.
+
+Para filtrar modelos para una entrada de flujo de trabajo, llama primero a `describe_workflow`. Esta herramienta devuelve los `model_filters` de cada entrada de modelo expuesta. Después, pasa a `list_models` su `workflow_id`, la `revision` actual y el nombre exacto del parámetro (`name`) como `field_name`. Los nombres tienen el formato `node_id::field_name`. El filtro solo sirve para flujos integrados o publicados disponibles para quien realiza la solicitud. Las selecciones guardadas usan claves y pesos de modelos locales. `missing_parameters` enumera entradas obligatorias sin valor guardado y `selection_error` señala una selección guardada no válida. Las entradas ocultas no compatibles pueden impedir el envío. `list_models` solo muestra modelos instalados localmente y no ofrece modelos de proveedores externos. Una coincidencia no garantiza que la generación termine correctamente.
+
+Los nombres de modelo deben coincidir exactamente, distinguen mayúsculas y minúsculas y pueden contener `/`, por ejemplo `org/model`; las claves no pueden contener `/`. Los modelos principales FLUX.1 necesitan `t5_encoder_model`, un codificador CLIP-L en `clip_embed_model` y `vae_model`, salvo que el modelo principal sea una instalación SDNQ completa y autónoma. Los checkpoints Wan y los modelos GGUF de archivo único necesitan `vae_model` y `wan_t5_encoder_model`. El VAE debe corresponder a la variante Wan: 16 canales para A14B y 48 para TI2V-5B. T2V e I2V A14B pueden compartir VAE. Un modelo principal Wan de Diffusers incluye el VAE y el codificador; `component_source` de Diffusers puede proporcionar uno o ambos componentes a un modelo de archivo único. La segunda entrada de transformador A14B es opcional.
+
+`describe_workflow` devuelve una `revision` opaca vinculada al documento raíz, su propietario y la versión guardada. Cópiala sin cambios en `list_models` filtrado por flujo y en `submit_workflow`. `list_shared_workflows` y las respuestas REST no la incluyen. Vuelve a describir un flujo editado o sustituido para una solicitud nueva. Un reintento aceptado conserva la revisión, `idempotency_key` y los valores originales.
+
+Primero, describe el flujo incluido **Text to Image - SD1.5, LoRA** y usa el `workflow_id` y la `revision` devueltos en todas las llamadas. `describe_workflow` devuelve los `model_filters` de las entradas de modelo. Filtra el campo LoRA con `list_models` y pasa la clave del modelo principal SD 1 elegido como `compatible_with` para excluir incompatibilidades conocidas. Al enviar, usa un nombre de modelo elegible y único o su clave. El nombre debe coincidir exactamente e identificar un solo modelo local elegible. Las entradas LoRA también aceptan una colección ponderada como `[ {"key":"<lora-key>","weight":1} ]`, con un máximo de 100 LoRA.
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+```
+
+El flujo incluido no tiene un tablero de salida guardado, así que `describe_workflow` informa `output_destinations: [{"type":"auto"}]`. El resultado va al destino Auto habitual de quien realiza la solicitud, no a un tablero compartido. Cualquiera que tenga acceso a un tablero puede ver sus resultados. El envío no permite cambiar el tablero de salida. Los flujos compartidos pueden hacer referencia a tableros o modelos que quien realiza la solicitud no puede ver. Solo se pueden describir y enviar flujos integrados o publicados disponibles para quien realiza la solicitud.
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+```
+
+Usa un `idempotency_key` nuevo para cada solicitud nueva.
+
+`describe_workflow` informa de la revisión actual y de las entradas expuestas compatibles, incluido el esquema, si cada entrada es obligatoria y su valor predeterminado. Un valor guardado se anuncia como predeterminado si es válido para ese esquema; de lo contrario, se utiliza el valor predeterminado del esquema. Las entradas de semilla también indican el modo de semilla guardado; si falta, se considera `fixed`.
+
+También devuelve `output_destinations` con los destinos raíz estáticos distintos. Una entrada de tablero contiene `type: "board"`, `board_id`, `owned_by_other` y una advertencia de que cualquiera con acceso al tablero puede ver el resultado. Una entrada Auto contiene `type: "auto"`. Una lista vacía indica que no hay un destino raíz estático conocido. No incluye destinos dinámicos ni anidados. El acceso al tablero se vuelve a comprobar al enviar el trabajo. Si el tablero no está disponible o no permite escritura, esa ejecución usa **Auto**. El flujo guardado no cambia y el envío no permite sustituir el tablero de salida.
+
+Antes de enviar, revisa los modelos y las entradas del flujo. Si los permisos actuales de quien realiza la solicitud lo permiten, el flujo puede enviar el prompt o los medios a un proveedor externo mediante modelos configurados.
+
+Llama a `submit_workflow` con el ID del flujo de trabajo, la revisión y los valores de los parámetros expuestos. El envío rechaza una revisión obsoleta, parámetros desconocidos y valores que no coinciden con los esquemas de entrada. Pone en cola una ejecución. Los ID de recibo devueltos identifican únicamente la admisión de la ejecución raíz; las llamadas a flujos de trabajo secundarios se ejecutan con los permisos de tiempo de ejecución y los límites de cola habituales de InvokeAI. Por ello, el propietario del flujo o un administrador puede invocar un flujo secundario privado desde una raíz pública. Los nodos de expansión de lotes de la cola y los nodos generadores no son compatibles, incluidos los que están desconectados; los nodos de colección comunes, como `range`, siguen permitidos. Se admiten los modos de semilla `fixed` y `random`. Se rechazan los modos de incremento y decremento. Si se omite la semilla, se genera una semilla aleatoria una sola vez; un valor de semilla explícito actúa como una sustitución fija.
+
+Si el flujo de trabajo raíz especifica un tablero de salida que no existe o en el que no tienes permiso de escritura, InvokeAI usa **Auto** para esa salida en esta ejecución. El flujo de trabajo guardado no cambia.
+
+El mismo cambio se aplica a los ID de tablero literales de un flujo secundario guardado. Si falta el tablero o no permite escritura, esa ejecución usa **Auto**. El flujo secundario guardado no cambia.
+
+Asigna una clave de idempotencia a cada envío lógico. Si se repite una solicitud aceptada con la misma clave y los mismos valores, devuelve los ID de lote y de elemento originales en vez de compilar o poner en cola otra ejecución. El orden de las claves de un objeto JSON no cambia la identidad de la solicitud, pero `30` y `30.0` son valores distintos. La repetición devuelve también el recuento `enqueued` original. Una solicitud distinta con la misma clave entra en conflicto.
+
+Los recibos sin confirmar permanecen guardados y cuentan para una cuota por cuenta compartida con la cola web. Si esa cuota está llena, se rechazan los nuevos envíos en vez de eliminar recibos. Guarda los ID de lote y de elemento aceptados y llama enseguida a `acknowledge_submission`. No esperes a que termine la generación ni a recibir los resultados. Los recibos confirmados se pueden reproducir durante siete días, sujetos a los límites generales de retención. Si repites un envío ya aceptado durante el mantenimiento del almacenamiento de imágenes, seguirás recibiendo su recibo. Los envíos nuevos fallan de inmediato sin añadir ningún trabajo a la cola. Vuelve a intentarlo cuando termine el mantenimiento.
+
+## Consultar trabajos y resultados de medios
+
+`get_job_status` y `get_job_results` reciben el ID de lote y los ID exactos de los elementos devueltos al enviar el trabajo. Proporciona entre 1 y 1000 ID de elemento únicos por llamada. Solo informan de elementos de la cola predeterminada que pertenecen a quien realizó la solicitud autenticada y a ese lote. Si falta un solo elemento solicitado, no tienes acceso a él o pertenece a otro lote, ambas herramientas devuelven `unavailable` para todo el trabajo sin detalles de ningún elemento.
+
+Tras transferir trabajo del modo de usuario único, el nuevo propietario de la cola puede consultar el trabajo con sus ID exactos, sujeto a los permisos de imagen; los reintentos y la confirmación siguen correspondiendo a la cuenta que lo envió.
+
+Los resultados proceden de esos elementos de la cola, no de las imágenes más recientes de la galería. Incluyen salidas finales accesibles de imagen y vídeo. Cada entrada indica el nombre guardado, el ID del nodo, el índice de salida, el estado, las dimensiones y las URL de medios y miniatura del mismo origen. Las entradas de vídeo también incluyen duración y frecuencia de fotogramas. Los medios inaccesibles o que falten se marcan como `unavailable`, sin metadatos ni URL. Un trabajo con éxito parcial puede incluir medios disponibles y estados de elementos fallidos. Se conservan el estado del trabajo y el tipo de error, pero se omiten los mensajes de error sin procesar.
+
+Cada llamada a `describe_workflow`, a una nueva solicitud de `submit_workflow` y a `get_job_results` permite hasta 1.000 referencias de imagen y 1.000 de vídeo. Los nombres repetidos también cuentan. Las solicitudes mayores fallan explícitamente, sin resultados parciales ni truncamiento. Al consultar el estado, reparte la solicitud en varias llamadas con menos IDs de elementos. `get_job_results` omite los medios que solo repiten o pasan sin cambios las entradas. Los medios que un flujo devuelve explícitamente sí se incluyen.
+
+En este contexto, «final» depende del indicador guardado `is_intermediate` del medio, que procede del valor guardado `isIntermediate` del nodo y es `false` si falta ese valor. Un flujo puede tener varias etapas intermedias anteriores, por lo que los resultados no deducen un único nodo final según el orden del flujo.
+
+`get_job_results` devuelve metadatos en `structuredContent` y como un bloque de texto JSON. No incrusta bytes de imagen ni pósteres de vídeo. Llama a `get_media` para obtener una miniatura guardada o un póster de vídeo, o un original de hasta 16 MiB. Los originales más grandes solo están disponibles mediante URL. Las URL de vídeo admiten solicitudes HTTP Range.
+
+Accede a las URL desde el mismo origen de InvokeAI y, en modo multiusuario, con el mismo token bearer válido. Las URL incluyen el `base_url` configurado. `get_media` y `get_job_results` comparten una capacidad de construcción de resultados de una tarea activa por cuenta y dos en todo el servidor. Si se agota, vuelve a intentarlo más tarde. La plaza sigue ocupada hasta que termina el trabajo, aunque el cliente se desconecte. También vuelve a llamar a `get_job_results` más tarde si el almacenamiento de imágenes está en mantenimiento.

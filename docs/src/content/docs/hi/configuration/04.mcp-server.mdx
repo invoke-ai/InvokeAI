@@ -1,0 +1,145 @@
+---
+title: MCP सर्वर
+sidebar:
+  order: 4
+---
+
+InvokeAI इंस्टॉल किए गए मॉडल और साझा किए गए वर्कफ़्लो सूचीबद्ध करने, किसी एक वर्कफ़्लो रन को सबमिट करने, और उस रन की स्थिति तथा media परिणाम देखने के लिए Model Context Protocol (MCP) सर्वर उपलब्ध करा सकता है। यह सर्वर वैकल्पिक है और InvokeAI के मौजूदा API listener का उपयोग करता है।
+
+## सर्वर चालू करें
+
+मैन्युअल या बिना ग्राफ़िकल इंटरफ़ेस वाले सर्वर के लिए, MCP सर्वर चालू करके InvokeAI शुरू करें:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+Streamable HTTP endpoint `/api/mcp` है। यह API listener के मौजूदा host और port का उपयोग करता है; कोई दूसरा port नहीं खोलता। यदि InvokeAI को `base_url: /invoke` के अंतर्गत सेवा दी जाती है, तो endpoint `/invoke/api/mcp` होगा। फ़्लैग चालू करने के बाद InvokeAI को पुनः शुरू करें।
+
+इस सर्वर को चालू करने की सेटिंग केवल CLI में उपलब्ध है।
+
+Database migrations `2026_10_29_add_session_queue_request_fingerprint`, `2026_10_30_add_media_upload_receipts`, और `2026_12_15_index_media_upload_expiry` upgrade में MCP बंद होने पर भी चलती हैं। Upgrade से पहले writes रोकें और database, बाहरी database सहित, तथा उससे जुड़ी media files का backup लें। InvokeAI के पुराने versions अज्ञात migration IDs अस्वीकार करते हैं। Restore या rollback करते समय writes रोकें और पुराने version पर लौटने से पहले database तथा media को साथ में restore या reconcile करें। MCP बंद करने से migrations वापस नहीं होतीं।
+
+## प्रमाणीकरण
+
+मल्टी-यूज़र मोड में, हर अनुरोध में अनुरोध करने वाले उपयोगकर्ता का InvokeAI bearer token होना चाहिए। वैध token न होने पर HTTP `401` मिलता है। Token पाने के लिए [API से साइन इन करें](/configuration/multi-user-mode/api-guide/#login-endpoint)। Token डिफ़ॉल्ट रूप से 24 घंटे तक और `remember_me: true` के साथ 7 दिन तक वैध रहता है।
+
+MCP OAuth साइन-इन या token नवीनीकरण की प्रक्रिया नहीं देता। InvokeAI का API सफलतापूर्वक प्रमाणित `POST`, `PUT`, `PATCH` और `DELETE` प्रतिक्रियाओं में `X-Refreshed-Token` header जोड़ता है; इसमें MCP HTTP `POST` की सफल प्रतिक्रियाएँ भी शामिल हैं। इस नए token को अपनाने वाला client अपना session सक्रिय रख सकता है। स्थानीय app-server परीक्षण में `bearer_token_env_var` के साथ Codex CLI 0.180.0 ने दो synthetic tool calls के दौरान `X-Refreshed-Token` को अनदेखा किया। इस सेटअप में token की अवधि समाप्त होने पर फिर से कनेक्ट करें या Codex को दोबारा कॉन्फ़िगर करें। Native file picker का सत्यापन नहीं हुआ है।
+
+सिंगल-यूज़र मोड में, InvokeAI अपनी सिस्टम पहचान देता है और token की आवश्यकता नहीं होती। MCP endpoint तक पहुँचने वाला कोई भी client यह पहचान प्राप्त कर सकता है, इसलिए नेटवर्क पहुँच की सुरक्षा API जैसी ही सावधानी से करें; इसमें TLS और reverse proxy के access control भी शामिल हैं।
+
+## दूरस्थ पहुँच और reverse proxy
+
+DNS rebinding अनुरोधों को सीमित करने के लिए MCP transport अनुरोध के `Host` और, मौजूद होने पर, `Origin` header की जाँच करता है। स्थानीय hosts और InvokeAI का कॉन्फ़िगर किया हुआ bind host डिफ़ॉल्ट रूप से अनुमत हैं। किसी सार्वजनिक hostname को अनुमति देने के लिए, उसका सटीक origin `invokeai.yaml` में `allow_origins` के अंतर्गत जोड़ें:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+यदि public port मानक नहीं है, तो public scheme, hostname और port का उपयोग करें; `Origin` मान में path नहीं होता। इससे CORS भी कॉन्फ़िगर होता है। MCP hostname के लिए wildcard का उपयोग न करें।
+
+`0.0.0.0` पर bind करने से wildcard listener सभी `Host` मानों को अनुमति नहीं देता। LAN hostname और port का सटीक origin अनुमति सूची में जोड़ें। यदि clients `https://invoke.lan:9443` का उपयोग करते हैं, तो यही origin सेट करें।
+
+```yaml
+allow_origins:
+  - "https://invoke.lan:9443"
+```
+
+यदि reverse proxy से InvokeAI का पता `/invoke` है, तो `base_url: /invoke` सेट करें, भले ही proxy अनुरोध आगे भेजने से पहले prefix हटा देता हो। वरना `get_job_results` से मिले छवि और thumbnail के URL में public prefix नहीं होगा। `forwarded_allow_ips` में proxy का IP सेट करें ताकि InvokeAI उसके `X-Forwarded-*` headers पर भरोसा करे।
+
+MCP tools अनुरोधकर्ता की InvokeAI अनुमतियों का उपयोग करते हैं। वर्कफ़्लो कैटलॉग में Default श्रेणी के वर्कफ़्लो और public वर्कफ़्लो शामिल हैं। केवल system का मालिक होना किसी private वर्कफ़्लो को देखने की अनुमति नहीं देता।
+
+`list_boards` उन बोर्डों को नाम के क्रम में सूचीबद्ध करता है जिन्हें आप पढ़ सकते हैं। परिणामों के पेज देखने के लिए `offset` (डिफ़ॉल्ट 0) और `limit` (डिफ़ॉल्ट 20, अधिकतम 100) दें; `has_more` अगला पेज होने का संकेत देता है। Archived बोर्ड तभी दिखते हैं जब `include_archived` `true` हो। हर बोर्ड में `can_read` और `can_add_media` मिलता है; `project_id` केवल मालिक या administrator को दिखता है।
+
+`search_gallery` अंतिम images और videos को सबसे नए से खोजता है। इसमें `offset`, `limit` (1–100), `media_kind`, `search_term`, शामिल दोनों छोर वाली `created_from` और `created_to` तारीखें, और `starred` फ़िल्टर उपलब्ध हैं। जवाब में `total` मिलता है। `board_id` छोड़ने पर आपके media खोजे जाते हैं, और administrator के लिए सभी media। बिना बोर्ड वाले media के लिए `none`, ऐसे media और पढ़ने योग्य सक्रिय बोर्डों के लिए `all`, या किसी पढ़ने योग्य बोर्ड की ID दें। साझा बोर्डों के परिणाम आपकी board permissions के अनुसार होते हैं।
+
+`upload_media` client द्वारा encode किए PNG, JPEG, WebP या MP4 bytes स्वीकार करता है, अधिकतम 2 MiB और image या video frame के 16,777,216 pixels। Direct uploads पारदर्शिता की key वाले 16-bit grayscale PNG अस्वीकार करते हैं, ताकि transparency चुपचाप न खोए। उपयुक्त हो तो पहले स्पष्ट रूप से RGBA में बदलें। Direct MP4 uploads सामान्य MP4 major brands स्वीकार करते हैं और इनमें video track होना चाहिए। कोई दूसरी container brand अस्वीकार हो तो authenticated multipart converter उपयोग करें। Client चुनी file पढ़कर Base64 encode करता है; tool path या URL नहीं लेता। MCP और web multipart video uploads में दो global active slots साझा हैं, multi-user mode में प्रति account एक slot। Web capacity भरने पर HTTP `429` मिलता है; MCP retry योग्य busy error देता है। Client disconnect होने पर भी slot upload का काम पूरा होने तक सक्रिय रहता है। समान bytes, media kind, MIME type और board के retry के लिए वही `upload_key` उपयोग करें। इसकी सात दिन की अवधि receipt commit होने पर शुरू होती है। अलग upload conflict देता है।
+
+Upload रुकने के बाद उसी key और bytes से retry करें। Upload commit हो चुका हो तो retry मूल media लौटाता है। अन्यथा upload फिर से शुरू हो सकता है। Optional board पर write permission चाहिए। प्रति account 10,000 active receipts तक हो सकती हैं। नए uploads समाप्त receipts को batches में हटाते हैं और उसी समाप्त key को retry में फिर उपयोग किया जा सकता है। Busy response या खोए हुए जवाब के बाद उसी key से retry करें। मूल media मौजूद न हो या transfer हो चुका हो तो retry उसे unavailable बताता है, फिर से नहीं बनाता। बड़ी files और pixel सीमा से ऊपर की images के लिए authenticated multipart API उपयोग करें।
+
+सीमा से बड़ी 4K image को उपयोगकर्ता की चुनी file के रूप में सामान्य authenticated multipart route पर upload करें। Header file सुरक्षित रखें। उदाहरण केवल workflow input द्वारा स्वीकार canonical reference दिखाते हैं।
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-4k.png;type=image/png' \
+  'https://invoke.example.com/invoke/api/v1/images/upload?image_category=user&is_intermediate=false' \
+  | jq '{image_name}'
+```
+
+MP4 के लिए भी यही तरीका अपनाएँ। Multipart route file stream करता है और 1 GiB तक स्वीकार करता है।
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-clip.mp4;type=video/mp4' \
+  'https://invoke.example.com/invoke/api/v1/videos/upload?video_category=user&is_intermediate=false' \
+  | jq '{video_name}'
+```
+
+Timeout के बाद multipart upload को आँख मूँदकर दोबारा न भेजें। पहले gallery जाँचें; इस route में retry key नहीं है।
+
+`get_media` से सटीक सहेजे हुए `name` द्वारा कोई पहुँच योग्य gallery item पाएँ; `kind` को `image` या `video` रखें। नाम file paths या URLs नहीं होते। `content` का default `preview` है और यह gallery में सहेजा thumbnail या video poster लौटाता है। यह क्षणिक generation previews stream नहीं करता। ये previews सहेजे intermediate media से अलग हैं। केवल URLs के लिए `none`, या 16 MiB तक मूल image या video embed करने के लिए `original` दें। बड़े originals बिना embedded data के केवल metadata और URLs लौटाते हैं। परिणाम में dimensions, उसी origin के media और thumbnail URLs, embed स्थिति, और आखिरी text block में JSON metadata आते हैं। Video में duration और frame rate भी होते हैं। URLs में configured `base_url` prefix होता है। इन्हें उसी InvokeAI origin से, और multi-user mode में उसी bearer token के साथ खोलें। अनुपलब्ध या पहुँच से बाहर item केवल `status: "unavailable"` लौटाता है। Workflow inputs में image fields के लिए `{"image_name":"<stored-name>"}` और video fields के लिए `{"video_name":"<stored-name>"}` दें। `search_gallery` या `get_media` से मिला सटीक नाम उपयोग करें।
+
+`describe_workflow` खुले image और video inputs को `media_kind` से पहचानता है। उनका `input_schema` केवल `image_name` या `video_name` वाला object स्वीकार करता है। पहुँच योग्य सहेजा media default के रूप में दिखता है। `selection_error` होने पर पहुँच से बाहर सहेजे media को बदलें; बिना मान वाले अनिवार्य inputs `missing_parameters` में दिखते हैं। छिपे हुए पहुँच से बाहर media inputs submission रोक सकते हैं। Submit करते समय access फिर जाँची जाती है। उपयोगकर्ता द्वारा दिए paths और URLs स्वीकार नहीं होते।
+
+## वर्कफ़्लो देखें और सबमिट करें
+
+`list_shared_workflows` अनुरोधकर्ता के लिए उपलब्ध वर्कफ़्लो सूचीबद्ध करता है। `list_models` सर्वर पर स्थानीय रूप से इंस्टॉल किए गए मॉडल दिखाता है। दोनों टूल में `page` के लिए 0 से 1000 तक (डिफ़ॉल्ट 0) और `per_page` के लिए 1 से 100 तक (डिफ़ॉल्ट 20) का मान दें।
+
+`list_models` के परिणामों को `model_type`, `base` या `variant` के आधार पर फ़िल्टर करें। प्रकार के आधार पर फ़िल्टर करते समय मॉडल की अन्य भूमिकाएँ भी गिनी जाती हैं। `query` से नाम या कुंजी का कोई हिस्सा खोजें। खोज में बड़े और छोटे अक्षरों का अंतर मायने नहीं रखता। जवाब में मौजूदा पेज के परिणाम (`items`), कुल परिणामों की संख्या (`total`) और पेजों की संख्या (`pages`) मिलती है। हर परिणाम में मॉडल की स्थायी कुंजी (`key`), नाम, प्रकार, बेस, फ़ॉर्मैट, वेरिएंट और भूमिकाएँ मिलती हैं। उपलब्ध होने पर उपप्रकार की जानकारी, विवरण, ट्रिगर वाक्यांश और डिफ़ॉल्ट सेटिंग भी मिलती हैं।
+
+उदाहरण के लिए, `{"model_type":"main","base":"sd-1"}` के साथ `list_models` कॉल करें। किसी मुख्य मॉडल की `key` को `compatible_with` में डालें। अगली कॉल में LoRA खोजने के लिए `model_type` को `lora` और ControlNet खोजने के लिए `controlnet` पर सेट करें। जिन मॉडलों की असंगति की पुष्टि हो चुकी है, वे परिणामों में नहीं दिखते। हर परिणाम में `compatibility` और `match_reason` देखें। `unknown` का मतलब है कि InvokeAI के पास संगतता की पुष्टि करने के लिए पर्याप्त जानकारी नहीं है।
+
+वर्कफ़्लो इनपुट के मॉडल फ़िल्टर करने के लिए पहले `describe_workflow` कॉल करें। यह हर exposed मॉडल इनपुट के `model_filters` देता है। फिर उसका `workflow_id`, मौजूदा `revision`, और सटीक पैरामीटर नाम (`name`) को `field_name` के रूप में `list_models` को दें। नाम का रूप `node_id::field_name` होता है। यह फ़िल्टर केवल अनुरोधकर्ता के लिए उपलब्ध built-in या प्रकाशित वर्कफ़्लो पर काम करता है। सहेजे गए चुनाव स्थानीय मॉडल कुंजी और वजन का उपयोग करते हैं। `missing_parameters` उन अनिवार्य इनपुटों को दिखाता है जिनका सहेजा मान नहीं है, और `selection_error` अमान्य सहेजे चुनाव को बताता है। छिपे हुए असमर्थित मॉडल इनपुट सबमिशन रोक सकते हैं। `list_models` केवल स्थानीय रूप से इंस्टॉल मॉडल दिखाता है, बाहरी provider मॉडल उपलब्ध नहीं होते। परिणाम मिलना सफल generation की गारंटी नहीं है।
+
+मॉडल नाम का सटीक, case-sensitive मिलान होता है और उनमें `/` हो सकता है, जैसे `org/model`; मॉडल key में `/` नहीं हो सकता। FLUX.1 main मॉडल को `t5_encoder_model`, CLIP-L के लिए `clip_embed_model`, और `vae_model` चाहिए, जब तक main मॉडल पूर्ण self-contained SDNQ install न हो। Single-file Wan checkpoint और GGUF मॉडल को `vae_model` और `wan_t5_encoder_model` चाहिए। VAE Wan variant से मेल खाना चाहिए: A14B के लिए 16-channel और TI2V-5B के लिए 48-channel। T2V और I2V A14B एक ही VAE उपयोग कर सकते हैं। Diffusers Wan main में VAE और encoder दोनों होते हैं; Diffusers `component_source` single-file main के लिए एक या दोनों दे सकता है। दूसरा A14B transformer input वैकल्पिक है।
+
+`describe_workflow` ऐसा अपारदर्शी `revision` देता है जो root document, मालिक और सहेजे गए version से जुड़ा होता है। इसे बिना बदले workflow-filtered `list_models` और `submit_workflow` में दें। `list_shared_workflows` और REST responses यह मान नहीं देते। Workflow edit या replace होने पर नए request के लिए फिर describe करें। Accepted retry में मूल revision, `idempotency_key` और request values ही भेजें।
+
+Bundled **Text to Image - SD1.5, LoRA** वर्कफ़्लो का पहले वर्णन करें और सभी कॉल में लौटाया गया `workflow_id` और `revision` उपयोग करें। `describe_workflow` मॉडल इनपुटों के `model_filters` देता है। चुने गए SD 1 मुख्य मॉडल की key को `compatible_with` में देकर `list_models` से LoRA फ़ील्ड फ़िल्टर करें, ताकि ज्ञात असंगतियाँ हटें। सबमिट करते समय ठीक एक eligible स्थानीय मॉडल से मेल खाने वाला exact name या उसकी key दें। LoRA इनपुट weighted collection भी स्वीकार करते हैं, जैसे `[ {"key":"<lora-key>","weight":1} ]`, जिसमें अधिकतम 100 LoRA हो सकती हैं।
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+```
+
+Bundled वर्कफ़्लो में कोई output board सहेजा नहीं है, इसलिए `describe_workflow` `output_destinations: [{"type":"auto"}]` देता है। परिणाम अनुरोधकर्ता के सामान्य Auto destination पर जाता है, shared board पर नहीं। Board का access रखने वाला कोई भी व्यक्ति उसका output देख सकता है। Submit में output board बदलने का विकल्प नहीं है। साझा वर्कफ़्लो ऐसे board या model का संदर्भ दे सकते हैं जिन्हें अनुरोधकर्ता नहीं देख सकता। केवल अनुरोधकर्ता के लिए उपलब्ध built-in या प्रकाशित वर्कफ़्लो का वर्णन और सबमिशन किया जा सकता है।
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+```
+
+हर नए request के लिए नया `idempotency_key` उपयोग करें।
+
+`describe_workflow` मौजूदा revision और समर्थित exposed inputs बताता है, जिनमें हर input का schema, उसकी अनिवार्यता और default शामिल हैं। कोई सहेजा गया मान तभी default के रूप में दिखाया जाता है जब वह उस schema के लिए वैध हो; अन्यथा schema का default उपयोग होता है। Seed inputs अपने सहेजे गए seed mode की जानकारी भी देते हैं; mode न होने पर `fixed` माना जाता है।
+
+यह अलग-अलग स्थिर root outputs के लिए `output_destinations` भी लौटाता है। Board entry में `type: "board"`, `board_id`, `owned_by_other`, और चेतावनी होती है कि board तक पहुँच रखने वाला कोई भी व्यक्ति output देख सकता है। Auto entry में `type: "auto"` होता है। खाली सूची का मतलब है कि कोई स्थिर root destination ज्ञात नहीं है। Dynamic या nested outputs इसमें शामिल नहीं होते। Submit करते समय board access फिर जाँची जाती है। Board उपलब्ध या लिखने योग्य न होने पर उस run में **Auto** उपयोग होता है। सहेजा workflow नहीं बदलता और submit में output board बदलने का विकल्प नहीं है।
+
+सबमिट करने से पहले workflow के models और inputs जाँचें। अनुरोधकर्ता की मौजूदा permissions अनुमति दें तो workflow configured models के ज़रिए prompt या media किसी external provider को भेज सकता है।
+
+वर्कफ़्लो की ID, revision और exposed parameters के मानों के साथ `submit_workflow` कॉल करें। सबमिशन पुरानी revision, अज्ञात parameters, और input schema से मेल न खाने वाले मानों को अस्वीकार करता है। यह एक run को queue में रखता है। लौटाई गई receipt IDs केवल root run की स्वीकृति बताती हैं; child workflow calls InvokeAI की सामान्य runtime permissions और queue सीमाओं के साथ चलते हैं। इसलिए workflow का owner या administrator सार्वजनिक root के अंतर्गत private child workflow चला सकता है। Queue batch-expansion nodes और generator nodes समर्थित नहीं हैं, भले ही वे जुड़े न हों; `range` जैसे सामान्य collection nodes अनुमत रहते हैं। `fixed` और `random` seed modes समर्थित हैं। Increment और decrement seed modes अस्वीकार किए जाते हैं। Seed न देने पर एक बार random seed चुना जाता है; seed का स्पष्ट मान fixed override की तरह काम करता है।
+
+अगर मूल वर्कफ़्लो में तय किया गया आउटपुट बोर्ड मौजूद नहीं है या आपको उस पर लिखने की अनुमति नहीं है, तो InvokeAI इस रन में उस आउटपुट के लिए **Auto** इस्तेमाल करता है। सहेजा गया वर्कफ़्लो नहीं बदलता।
+
+सहेजे गए child workflow में सीधे दिए board ID पर भी यही fallback लागू होता है। Board मौजूद न हो या लिखने योग्य न हो तो उस run में **Auto** उपयोग होता है। सहेजा गया child workflow नहीं बदलता।
+
+हर तार्किक सबमिशन को idempotency key दें। उसी key और उन्हीं अनुरोध मानों के साथ स्वीकार किया गया अनुरोध दोहराने पर, नया run compile या queue करने के बजाय वही batch और item IDs मिलते हैं। JSON object में keys का क्रम अनुरोध की पहचान नहीं बदलता, लेकिन `30` और `30.0` अलग मान हैं। Retry में मूल `enqueued` गिनती लौटती है। उसी key के साथ कोई अलग अनुरोध conflict होता है।
+
+बिना acknowledge की गई receipts संग्रहीत रहती हैं और प्रति खाते की उस quota में गिनी जाती हैं जो web queue के साथ साझा है। Quota भरने पर receipts हटाने के बजाय नए submissions अस्वीकार होते हैं। स्वीकार की गई batch और item IDs सहेजकर तुरंत `acknowledge_submission` कॉल करें। Generation या results की प्रतीक्षा न करें। Acknowledged receipts सात दिनों तक दोबारा मिल सकती हैं, और उन पर सामान्य retention सीमाएँ भी लागू रहती हैं। Image storage के रखरखाव के दौरान भी पहले से स्वीकार किया गया अनुरोध दोहराने पर उसकी receipt मिलती है। नए सबमिशन तुरंत विफल हो जाते हैं और queue में कोई जॉब नहीं जुड़ता। रखरखाव पूरा होने के बाद उन्हें फिर से सबमिट करें।
+
+## जॉब और मीडिया परिणाम देखें
+
+`get_job_status` और `get_job_results` में सबमिशन से मिली batch ID और सटीक item IDs दें। हर call में 1 से 1000 तक अलग-अलग item IDs दें। ये केवल default queue के उन items की जानकारी देते हैं जो प्रमाणित अनुरोधकर्ता और उस batch से संबंधित हैं। अगर माँगा गया एक भी item मौजूद नहीं है, आपकी पहुँच से बाहर है या किसी दूसरे batch का है, तो दोनों tools पूरे जॉब के लिए `unavailable` लौटाते हैं और किसी भी item का विवरण नहीं देते।
+
+सिंगल-यूज़र काम का transfer होने के बाद, नया queue owner सटीक IDs से उस job को पढ़ सकता है, बशर्ते उसे छवियों की अनुमति हो; retry और acknowledgement सबमिट करने वाले खाते के पास ही रहते हैं।
+
+परिणाम उन्हीं queue items से आते हैं, gallery की सबसे नई छवियों से नहीं। इनमें पहुँच योग्य अंतिम image और video outputs शामिल होते हैं. हर entry में सहेजा नाम, node ID, output index, status, dimensions और उसी origin के media तथा thumbnail URLs होते हैं। Video entries में duration और frame rate भी होते हैं। पहुँच से बाहर या अनुपलब्ध media को metadata या URL के बिना `unavailable` दिखाया जाता है। आंशिक रूप से सफल job में उपलब्ध media और विफल item स्थितियाँ, दोनों हो सकती हैं। Job status और error type बनाए रखे जाते हैं, लेकिन कच्चे error messages नहीं लौटाए जाते।
+
+`describe_workflow`, नए `submit_workflow` और `get_job_results` की हर call में अधिकतम 1,000 image और 1,000 video references हो सकते हैं। दोहराए गए नाम भी गिने जाते हैं। बड़ी requests स्पष्ट रूप से विफल होती हैं, बिना अधूरे परिणाम या truncation के। Polling के समय कम item IDs लेकर कई calls करें। `get_job_results` उन media को छोड़ता है जो केवल inputs को जस का तस लौटाते या pass through करते हैं। Workflow द्वारा स्पष्ट रूप से लौटाए गए media फिर भी शामिल होते हैं।
+
+यहाँ “अंतिम” media के सहेजे गए `is_intermediate` flag पर निर्भर करता है। यह node के सहेजे गए `isIntermediate` मान से आता है और मान न होने पर `false` होता है। Workflow में पहले के कई intermediate चरण हो सकते हैं, इसलिए परिणाम workflow क्रम से एक final node नहीं चुनते।
+
+`get_job_results` metadata को `structuredContent` और JSON text block, दोनों में लौटाता है। यह image bytes या video posters embed नहीं करता। सहेजा हुआ thumbnail या video poster, या 16 MiB तक का एक original लेने के लिए `get_media` कॉल करें। इससे बड़े originals केवल URL से उपलब्ध हैं। Video URLs HTTP Range requests समर्थित करते हैं।
+
+URLs उसी InvokeAI origin से और multi-user mode में उसी वैध bearer token के साथ खोलें। कॉन्फ़िगर किया `base_url` URLs में शामिल होता है। `get_media` और `get_job_results` की साझा result-build सीमा प्रति account एक सक्रिय build और server पर कुल दो है। सीमा भरने पर बाद में retry करें। Client disconnect होने पर भी काम पूरा होने तक slot सक्रिय रहता है। Image storage रखरखाव में हो तो `get_job_results` बाद में फिर कॉल करें।

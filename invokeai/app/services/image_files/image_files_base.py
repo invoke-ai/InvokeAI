@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Iterator, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Optional
 
@@ -107,17 +108,23 @@ class ImageFileStorageBase(ABC):
         pass
 
     @abstractmethod
+    def get_storage_paths(self, name: str, subfolder: str) -> list[Path]:
+        """Validated paths for the full file, thumbnail and any sidecar, in that order."""
+        pass
+
+    @abstractmethod
     def validate_delete_paths(self, image_name: str, image_subfolder: str = "") -> None:
         """Raises if any file path for the image is invalid."""
         pass
 
     @abstractmethod
-    def begin_delete(self, images: Sequence[tuple[str, str]]) -> object:
+    def begin_delete(self, images: Sequence[tuple[str, str]], *, upload_guard: ExitStack | None = None) -> object:
         """Durably records the intent to purge the (image_name, image_subfolder) pairs' files.
 
         Call this before deleting the records, then ``commit_delete()`` after. If the process dies
         in between, startup recovery uses the journal to purge the files of every listed image
         whose record is gone, and leaves the files of every image whose record survives.
+        An upload writer supplies an ExitStack to hold off startup recovery until it finishes.
         """
         pass
 

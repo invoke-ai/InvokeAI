@@ -4,7 +4,7 @@ import logging
 import re
 import sys
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Optional
 
@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import invokeai.frontend.webv2 as webv2_dir
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.frontend import mount_frontend
+from invokeai.app.api.request_capacity import RequestCapacity
 from invokeai.app.api.routers import (
     app_info,
     auth,
@@ -72,6 +73,40 @@ app_config = get_config()
 logger = InvokeAILogger.get_logger(config=app_config)
 
 loop = asyncio.new_event_loop()
+
+
+def _mount_mcp_server(app: FastAPI, enabled: bool) -> Any | None:
+    if not enabled:
+        return None
+
+    from invokeai.mcp.server import create_mcp_server
+    from invokeai.mcp.transport import build_mcp_transport
+
+    server = create_mcp_server()
+    transport = build_mcp_transport(server, app_config)
+    session_manager = server.session_manager
+    app.add_route("/api/mcp", transport, methods=["GET", "POST", "DELETE"], name="mcp")
+
+    async def unsupported_mcp_discovery(_request: Request) -> JSONResponse:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    # Clients insert the public MCP path after the discovery name, even when a proxy strips the base path.
+    mcp_paths = ("/api/mcp", "/{base_path:path}/api/mcp")
+    for resource in ("oauth-protected-resource", "oauth-authorization-server", "openid-configuration"):
+        suffixes = ["", *mcp_paths]
+        if resource == "oauth-protected-resource":
+            # Only protected resource discovery preserves the endpoint's trailing slash.
+            suffixes.extend(f"{path}/" for path in mcp_paths)
+        for suffix in suffixes:
+            app.add_route(
+                f"/.well-known/{resource}{suffix}",
+                unsupported_mcp_discovery,
+                methods=["GET"],
+                name=f"mcp-discovery-{resource}{suffix}",
+            )
+
+    app.state.mcp_session_manager_run = session_manager.run
+    return session_manager
 
 
 def _log_always(msg: str) -> None:
@@ -157,38 +192,40 @@ def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) ->
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Add startup event to load dependencies
-    ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
-
-    # Log the server address when it starts - in case the network log level is not high enough to see the startup log
-    proto = "https" if app_config.ssl_certfile else "http"
-    msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
-
-    _log_always(msg)
-
-    # Only a hint: a failed lookup must not abort startup, which would skip the shutdown in the `finally` below.
+    initialized = False
+    socket_started = False
     try:
-        admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
-    except Exception as e:
-        logger.warning(f"Could not look up the administrator account: {e}")
-    else:
-        for line in admin_lines:
-            _log_always(line)
+        ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
+        initialized = True
 
-    # Re-derive open sockets' authorization from the database on a timer. This is what
-    # catches user changes made by another process — the `invoke-usermod` / `invoke-userdel`
-    # CLIs — which cannot raise an in-process event. `socket_io` is created further down
-    # this module and is bound by the time the app is served.
-    socket_io.start()
+        # Log the address even when the network log level is higher than info.
+        proto = "https" if app_config.ssl_certfile else "http"
+        msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
+        _log_always(msg)
 
-    try:
-        yield
+        # Only a hint: a failed lookup must not abort startup and skip resource cleanup.
+        try:
+            admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
+        except Exception as e:
+            logger.warning(f"Could not look up the administrator account: {e}")
+        else:
+            for line in admin_lines:
+                _log_always(line)
+
+        mcp_session_manager_run = getattr(app.state, "mcp_session_manager_run", None)
+        mcp_lifespan = mcp_session_manager_run() if mcp_session_manager_run is not None else nullcontext()
+        async with mcp_lifespan:
+            socket_started = True
+            # Re-derive open sockets' authorization after changes made by another process.
+            socket_io.start()
+            yield
     finally:
-        # In a `finally` so an exception propagating into the generator cannot leave the
-        # sweep running against a half-torn-down process, or skip the thread shutdown.
-        socket_io.stop()
-        # Shut down threads
-        ApiDependencies.shutdown()
+        try:
+            if socket_started:
+                socket_io.stop()
+        finally:
+            if initialized:
+                ApiDependencies.shutdown()
 
 
 # Create the app
@@ -533,26 +570,28 @@ class RequestBodyLimitASGIMiddleware:
         too_large_detail: Callable[[int, int], str | dict[str, object]],
         capacity_refusal_detail: Callable[[bool], str | dict[str, object]],
         max_body_bytes: int,
-        max_concurrent: int,
+        max_concurrent: int | None = None,
         max_concurrent_per_user: int | None = None,
         identify_user: Callable[[Scope], tuple[bool, str | None] | Awaitable[tuple[bool, str | None]]] | None = None,
         idle_timeout_seconds: float = 120.0,
         max_upload_duration_seconds: float = 30 * 60,
         retry_after_seconds: int = 5,
+        capacity: RequestCapacity | None = None,
     ) -> None:
         self.app = app
         self.matches_request = matches_request
         self.too_large_detail = too_large_detail
         self.capacity_refusal_detail = capacity_refusal_detail
         self.max_body_bytes = max_body_bytes
-        self.max_concurrent = max_concurrent
-        self.max_concurrent_per_user = max_concurrent_per_user
+        if capacity is None:
+            if max_concurrent is None:
+                raise ValueError("Request capacity or a concurrency limit is required")
+            capacity = RequestCapacity(max_concurrent, max_concurrent_per_user)
+        self.capacity = capacity
         self.identify_user = identify_user
         self.idle_timeout_seconds = idle_timeout_seconds
         self.max_upload_duration_seconds = max_upload_duration_seconds
         self.retry_after_seconds = retry_after_seconds
-        self._active = 0
-        self._active_by_user: dict[str, int] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -598,30 +637,15 @@ class RequestBodyLimitASGIMiddleware:
             )
             return await response(scope, receive, send)
 
-        def has_capacity() -> bool:
-            return self._active < self.max_concurrent and (
-                per_user_key is None
-                or self.max_concurrent_per_user is None
-                or self._active_by_user.get(per_user_key, 0) < self.max_concurrent_per_user
-            )
-
-        if self._active >= self.max_concurrent:
+        refused = self.capacity.claim(per_user_key)
+        if refused is not None:
             response = JSONResponse(
-                {"detail": self.capacity_refusal_detail(False)},
+                {"detail": self.capacity_refusal_detail(refused == "user")},
                 status_code=429,
                 headers={"Retry-After": str(self.retry_after_seconds), **close_header},
             )
             return await response(scope, receive, send)
 
-        if not has_capacity():
-            response = JSONResponse(
-                {"detail": self.capacity_refusal_detail(True)},
-                status_code=429,
-                headers={"Retry-After": str(self.retry_after_seconds), **close_header},
-            )
-            return await response(scope, receive, send)
-
-        self._claim_capacity(per_user_key)
         received = 0
         # Only reading the body to its end proves the client has finished sending. This must
         # NOT be seeded from Content-Length: h11 accepts `Content-Length: 0` alongside
@@ -673,22 +697,7 @@ class RequestBodyLimitASGIMiddleware:
         try:
             await self.app(scope, limited_receive, close_if_answered_early)
         finally:
-            self._release_capacity(per_user_key)
-
-    def _claim_capacity(self, per_user_key: str | None) -> None:
-        self._active += 1
-        if per_user_key is not None:
-            self._active_by_user[per_user_key] = self._active_by_user.get(per_user_key, 0) + 1
-
-    def _release_capacity(self, per_user_key: str | None) -> None:
-        self._active -= 1
-        if per_user_key is None:
-            return
-        remaining = self._active_by_user.get(per_user_key, 0) - 1
-        if remaining > 0:
-            self._active_by_user[per_user_key] = remaining
-        else:
-            self._active_by_user.pop(per_user_key, None)
+            self.capacity.release(per_user_key)
 
 
 # The video-recall routes that take an upload ingest it exactly as /videos/upload does, so they
@@ -712,14 +721,16 @@ class VideoUploadLimitASGIMiddleware(RequestBodyLimitASGIMiddleware):
         self,
         app: ASGIApp,
         max_body_bytes: int,
-        max_concurrent: int,
+        max_concurrent: int | None = None,
         max_concurrent_per_user: int | None = None,
         identify_user: Callable[[Scope], tuple[bool, str | None] | Awaitable[tuple[bool, str | None]]] | None = None,
         idle_timeout_seconds: float = 120.0,
         max_upload_duration_seconds: float = 30 * 60,
+        capacity: RequestCapacity | None = None,
     ) -> None:
         super().__init__(
             app=app,
+            capacity=capacity,
             matches_request=_is_video_upload,
             too_large_detail=lambda _actual, limit: f"Video upload exceeds maximum request size ({limit} bytes)",
             capacity_refusal_detail=lambda per_user: (
@@ -835,8 +846,7 @@ app.add_middleware(SlidingWindowTokenMiddleware)
 app.add_middleware(
     VideoUploadLimitASGIMiddleware,
     max_body_bytes=videos.MAX_UPLOAD_REQUEST_SIZE,
-    max_concurrent=videos.MAX_CONCURRENT_VIDEO_UPLOADS,
-    max_concurrent_per_user=videos.MAX_CONCURRENT_VIDEO_UPLOADS_PER_USER,
+    capacity=videos.VIDEO_UPLOAD_CAPACITY,
     identify_user=_identify_video_upload_user_async,
 )
 app.add_middleware(
@@ -935,6 +945,8 @@ app.include_router(projects.projects_router, prefix="/api")
 app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
+
+_mount_mcp_server(app, getattr(InvokeAIArgs.args, "enable_mcp_server", False))
 
 app.openapi = get_openapi_func(app)
 

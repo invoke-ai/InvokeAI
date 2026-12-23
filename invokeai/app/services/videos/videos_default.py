@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
@@ -14,6 +16,7 @@ from invokeai.app.services.image_records.image_records_common import (
 )
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -26,6 +29,7 @@ from invokeai.app.services.shared.media_batch import (
     delete_by_names,
     update_by_names,
 )
+from invokeai.app.services.shared.media_uploads import save_media_files
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import (
     VideoFileDeleteException,
@@ -55,6 +59,12 @@ class VideoService(VideoServiceABC):
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
 
+    @contextmanager
+    def _staged_delete_lock(self) -> Iterator[None]:
+        # A second service sharing this store must not repair files moved aside by a pending delete.
+        with self._delete_lock, self.__invoker.services.video_files.staged_delete_lock:
+            yield
+
     def create(
         self,
         source_path: Path,
@@ -76,6 +86,7 @@ class VideoService(VideoServiceABC):
         move_source: bool = True,
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> VideoDTO:
         if video_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -96,62 +107,81 @@ class VideoService(VideoServiceABC):
 
         record_saved = False
         board_attached = False
+        repairing = upload is not None and upload.interrupted_name is not None
         try:
-            self.__invoker.services.video_records.save(
-                video_name=video_name,
-                video_origin=video_origin,
-                video_category=video_category,
-                width=width,
-                height=height,
-                duration=duration,
-                fps=fps,
-                has_workflow=workflow is not None or graph is not None,
-                is_intermediate=is_intermediate,
-                node_id=node_id,
-                metadata=metadata,
-                session_id=session_id,
-                user_id=user_id,
-                video_subfolder=video_subfolder,
-                project_id=project_id,
-                created_at=stated_created_at,
-            )
-            record_saved = True
-            if board_id is not None:
-                # Board attachment is deliberately best-effort, mirroring ImageService.create:
-                # this is reachable when the board is deleted between the caller's access
-                # check and this insert, and failing the whole create here would destroy a
-                # just-generated video over a cosmetic categorization problem. The returned
-                # DTO reports the video's *actual* board (None on fallback), so callers are
-                # not told the attachment succeeded.
-                try:
-                    self.__invoker.services.board_video_records.add_video_to_board(
-                        board_id=board_id, video_name=video_name
-                    )
-                    board_attached = True
-                except Exception as e:
-                    self.__invoker.services.logger.warning(f"Failed to add video to board {board_id}: {str(e)}")
 
-            self.__invoker.services.video_files.save(
-                source_path=source_path,
-                video_name=video_name,
-                video_subfolder=video_subfolder,
-                metadata=metadata,
-                workflow=workflow,
-                graph=graph,
-                first_frame=first_frame,
-                move_source=move_source,
-                duration=duration,
-                fps=fps,
-            )
+            def save_file(journal: object | None) -> None:
+                self.__invoker.services.video_files.save(
+                    source_path=source_path,
+                    video_name=video_name,
+                    video_subfolder=video_subfolder,
+                    metadata=metadata,
+                    workflow=workflow,
+                    graph=graph,
+                    first_frame=first_frame,
+                    move_source=move_source and not repairing,
+                    duration=duration,
+                    fps=fps,
+                    **({"upload_journal": journal} if journal is not None else {}),
+                )
+
+            with save_media_files(
+                self.__invoker.services,
+                "video",
+                video_name,
+                video_subfolder,
+                user_id,
+                upload,
+                save_file,
+                video_source=source_path,
+                repair_lock=self._staged_delete_lock(),
+            ):
+                self.__invoker.services.video_records.save(
+                    video_name=video_name,
+                    video_origin=video_origin,
+                    video_category=video_category,
+                    width=width,
+                    height=height,
+                    duration=duration,
+                    fps=fps,
+                    has_workflow=workflow is not None or graph is not None,
+                    is_intermediate=is_intermediate,
+                    node_id=node_id,
+                    metadata=metadata,
+                    session_id=session_id,
+                    user_id=user_id,
+                    video_subfolder=video_subfolder,
+                    project_id=project_id,
+                    created_at=stated_created_at,
+                    upload=upload,
+                )
+                record_saved = True
+                if board_id is not None and upload is None:
+                    # Board attachment is deliberately best-effort, mirroring ImageService.create:
+                    # this is reachable when the board is deleted between the caller's access
+                    # check and this insert, and failing the whole create here would destroy a
+                    # just-generated video over a cosmetic categorization problem. The returned
+                    # DTO reports the video's *actual* board (None on fallback), so callers are
+                    # not told the attachment succeeded.
+                    try:
+                        self.__invoker.services.board_video_records.add_video_to_board(
+                            board_id=board_id, video_name=video_name
+                        )
+                        board_attached = True
+                    except Exception as e:
+                        self.__invoker.services.logger.warning(f"Failed to add video to board {board_id}: {str(e)}")
             self._record_file_size(video_name, video_subfolder)
 
             video_dto = self.get_dto(video_name)
-            self._on_changed(video_dto)
-            return video_dto
+            if upload is None:
+                self._on_changed(video_dto)
         except VideoRecordSaveException:
             self.__invoker.services.logger.error("Failed to save video record")
             raise
         except Exception as e:
+            if upload is not None:
+                # The upload journal owns file cleanup. A committed receipt must survive later failures.
+                raise
             # Roll back any DB-side state we created so the gallery doesn't end up with a
             # ghost record whose file endpoints 404. Most commonly triggered by
             # VideoFileSaveException (disk save or sidecar write failure), but we also
@@ -185,6 +215,10 @@ class VideoService(VideoServiceABC):
             else:
                 self.__invoker.services.logger.error(f"Problem saving video record and file: {str(e)}")
             raise
+
+        if upload is not None:
+            self._on_changed(video_dto)
+        return video_dto
 
     def _record_file_size(self, video_name: str, video_subfolder: str) -> None:
         """Best-effort size accounting; an unmeasured row reads as unknown, never zero."""
@@ -394,7 +428,7 @@ class VideoService(VideoServiceABC):
             raise e
 
     def delete(self, video_name: str) -> None:
-        with self._delete_lock:
+        with self._staged_delete_lock():
             token: object | None = None
             record_deleted = False
             try:

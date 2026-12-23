@@ -471,6 +471,7 @@ _STAYS_WITH_SYSTEM = {
     ("intermediates_browser_holds", "user_id"): "a short lease an open browser holds",
     ("image_projections", "user_id"): "a cache, rebuilt per account",
     ("session_queue_enqueue_receipts", "user_id"): "a receipt that makes one enqueue request idempotent",
+    ("media_upload_receipts", "user_id"): "an upload retry receipt stays with its submitting account",
     ("orphaned_projects_2026_08_06", "user_id"): "quarantine a migration kept for recovery",
 }
 

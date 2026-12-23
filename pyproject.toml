@@ -85,6 +85,9 @@ dependencies = [
 
   # Core application dependencies, pinned for reproducible builds.
   "fastapi-events",
+  # Pin the tested MCPServer and Streamable HTTP session manager APIs. The SDK pulls in pyjwt[crypto]
+  # on every platform, so the locked cryptography must provide a Windows ARM64 wheel.
+  "mcp==2.3.0",
   "filelock>=3.20.1",                     # cross-process lock for the shared model download cache
   # The old pin sat at 0.118.3 because 0.119.0 crashed generating our OpenAPI schema. That was a FastAPI bug, not
   # ours (`KeyError: '$ref'` in fastapi/_compat/v2.py, which assumed every field mapping carries a `$ref`), and it
@@ -606,6 +609,7 @@ version = { attr = "invokeai.version.__version__" }
   "invokeai.frontend.webv1.static*",
   "invokeai.configs*",
   "invokeai.app*",
+  "invokeai.mcp*",
   "invokeai.invocation_api*",
 ]
 

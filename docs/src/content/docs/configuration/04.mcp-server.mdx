@@ -1,0 +1,145 @@
+---
+title: MCP Server
+sidebar:
+  order: 4
+---
+
+InvokeAI can expose a Model Context Protocol (MCP) server for listing installed models and shared workflows, submitting one workflow run, and checking that run's status and media results. The server is opt-in and uses the existing InvokeAI API listener.
+
+## Enable the server
+
+For a manual or headless server, start InvokeAI with the MCP server enabled:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+The Streamable HTTP endpoint is `/api/mcp`. It uses the API listener's existing host and port; it does not open another port. If InvokeAI is served under `base_url: /invoke`, the endpoint is `/invoke/api/mcp`. Restart InvokeAI after enabling the flag.
+
+Enabling the server is a CLI-only setting.
+
+The `2026_10_29_add_session_queue_request_fingerprint`, `2026_10_30_add_media_upload_receipts`, and `2026_12_15_index_media_upload_expiry` migrations run during upgrade even when MCP is disabled. Before upgrading, stop writes and back up the database, including an external database, and associated media files. Older InvokeAI versions reject unknown migration IDs. For restore or rollback, stop writes and restore or reconcile the database and media together before returning to an older version. Disabling MCP does not reverse migrations.
+
+## Authentication
+
+In multi-user mode, each request must include an InvokeAI bearer token for the user making the request. A missing or invalid token receives HTTP `401`. [Sign in through the API](/configuration/multi-user-mode/api-guide/#login-endpoint) to get a token. Tokens expire after 24 hours by default or 7 days with `remember_me: true`.
+
+MCP does not provide OAuth sign-in or token renewal. InvokeAI's API adds an `X-Refreshed-Token` header to successful authenticated `POST`, `PUT`, `PATCH`, and `DELETE` responses, including successful MCP HTTP `POST` responses. A client that adopts this replacement token can keep its session active. In a local app-server test, Codex CLI 0.180.0 with `bearer_token_env_var` ignored `X-Refreshed-Token` across two synthetic tool calls. Reconnect or reconfigure after token expiry when using this setup. A native file picker has not been verified.
+
+In single-user mode, InvokeAI supplies its system identity and does not require a token. Any client that can reach the MCP endpoint receives that identity, so protect network access with the same care as the API, including TLS and reverse-proxy access controls.
+
+## Remote access and reverse proxies
+
+The MCP transport checks the request `Host` and, when present, `Origin` to limit DNS-rebinding requests. Local hosts and the configured InvokeAI bind host are allowed by default. To allow a public hostname, add its exact origin to `allow_origins` in `invokeai.yaml`:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+Use the public scheme, hostname, and port if it is nonstandard; `Origin` values do not include a path. This also configures CORS. Do not use a wildcard for the MCP hostname.
+
+When binding to `0.0.0.0`, the wildcard listener does not authorize arbitrary `Host` values. Allow the exact origin for your LAN hostname and port. For example, use `https://invoke.lan:9443` when that is the address clients use.
+
+```yaml
+allow_origins:
+  - "https://invoke.lan:9443"
+```
+
+If a reverse proxy serves InvokeAI at `/invoke`, set `base_url: /invoke` even if the proxy strips the prefix before forwarding requests. Otherwise, the image and thumbnail URLs returned by `get_job_results` will lack the public prefix. Set `forwarded_allow_ips` to the proxy's IP so InvokeAI trusts its `X-Forwarded-*` headers.
+
+MCP tools use the caller's InvokeAI permissions. The workflow catalog includes Default-category workflows and public workflows. System ownership alone does not expose a private workflow.
+
+`list_boards` lists boards you can read, alphabetically. Use `offset` (default 0) and `limit` (default 20, maximum 100) to page through results; `has_more` indicates another page. Archived boards are omitted unless `include_archived` is `true`. Each board reports `can_read` and `can_add_media`; `project_id` is shown only to its owner or an administrator.
+
+`search_gallery` searches final images and videos, newest first. It supports `offset` and `limit` (1–100), plus `media_kind`, `search_term`, inclusive `created_from` and `created_to` dates, and `starred`. The response includes `total`. Omit `board_id` to search your media, or all media for an administrator. Use `none` for unboarded media, `all` for unboarded media and readable active boards, or a readable board ID. Shared-board results follow your board permissions.
+
+`upload_media` accepts `kind`, `mime_type`, client-generated `data_base64`, a unique `upload_key`, and optional `board_id`. Supported MIME types are PNG, JPEG, WebP, and MP4. Decoded data is limited to 2 MiB and images or video frames to 16,777,216 pixels. Direct uploads reject 16-bit grayscale PNGs with transparency keys to prevent silent transparency loss. Convert explicitly to RGBA first if appropriate. Direct MP4 uploads accept common MP4 major brands and require an actual video track. If another container brand is rejected, use the authenticated multipart converter. The client reads and base64-encodes the user's chosen file; the tool accepts bytes, not a path or URL. For video, MCP and web multipart uploads share two global active slots and one slot per account in multi-user mode. A full web upload capacity returns HTTP `429`; MCP reports a retryable busy error. A slot remains occupied until the upload work finishes, even if the client disconnects. Reuse an upload key to retry identical bytes with the same kind, MIME type, and board. Its seven-day lifetime starts when the receipt commits. A different upload under that key conflicts.
+
+After an interruption, retry with the same key and bytes. If the upload committed, the retry returns the original media. Otherwise the upload can start again. Uploads require permission to add media to the optional board. Up to 10,000 live receipts count per account. New uploads remove expired receipts in batches, and retrying an expired key can reuse that key. Retry the same key after a busy response or lost reply. If the original media is missing or was transferred, a retry reports it unavailable instead of recreating it. Larger files and images above the pixel limit need the authenticated multipart API.
+
+For a 4K image that exceeds the direct limits, upload the user's chosen file through the normal authenticated multipart route. The header file must be protected. These examples print only the canonical reference accepted by workflow inputs.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-4k.png;type=image/png' \
+  'https://invoke.example.com/invoke/api/v1/images/upload?image_category=user&is_intermediate=false' \
+  | jq '{image_name}'
+```
+
+Use the same approach for an MP4. The multipart upload endpoint streams the file and accepts up to 1 GiB.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  --header @/path/to/protected-headers \
+  --form 'file=@/path/to/user-chosen-clip.mp4;type=video/mp4' \
+  'https://invoke.example.com/invoke/api/v1/videos/upload?video_category=user&is_intermediate=false' \
+  | jq '{video_name}'
+```
+
+Do not replay multipart uploads blindly after a timeout. They have no upload-key replay protection. Check the gallery for the result before deciding whether to send another upload.
+
+Use `get_media` to fetch one accessible gallery item by its exact stored `name`, with `kind` set to `image` or `video`. Names are not file paths or URLs. `content` defaults to `preview`, which returns the saved gallery thumbnail or video poster. It does not stream transient generation previews, and those previews are distinct from saved intermediate media. Use `none` for URLs only or `original` to embed an image or video up to 16 MiB. Larger originals return metadata and URLs without embedded data. The result includes dimensions, same-origin media and thumbnail URLs, embedding status, and JSON metadata as the last text block. Videos also include duration and frame rate. Returned URLs include the configured `base_url`; fetch them from the same InvokeAI origin and, in multi-user mode, with the same bearer token. Unavailable or inaccessible items return only `status: "unavailable"`. In workflow inputs, use `{"image_name":"<stored-name>"}` for image fields and `{"video_name":"<stored-name>"}` for video fields. Use the exact stored name returned by `search_gallery` or `get_media`.
+
+`describe_workflow` identifies exposed image and video inputs by `media_kind`. Their `input_schema` accepts exactly an `image_name` or `video_name` object. Accessible saved media appears as the default. Replace inaccessible saved media when `selection_error` is present; required inputs without a value appear in `missing_parameters`. Hidden inaccessible media inputs can make submission unavailable. Access is checked again when submitting. Caller-supplied paths and URLs are not accepted.
+
+## Browse and submit workflows
+
+`list_shared_workflows` lists workflows available to the caller. `list_models` lists models installed locally on the server. For both tools, use `page` from 0 to 1000 (default 0) and `per_page` from 1 to 100 (default 20).
+
+Filter `list_models` by `model_type`, `base`, or `variant`. The type filter includes secondary roles. Use `query` to match part of a name or key, ignoring case. The response includes the current page of `items`, the `total` number of matches, and the number of `pages`. Each item identifies the model by its stable `key` and includes its name, type, base, format, variant, and roles. Results can also include subtype details, a description, trigger phrases, and default settings.
+
+For example, call `list_models` with `{"model_type":"main","base":"sd-1"}`. Copy a main model's `key` into `compatible_with` and call again with `model_type` set to `lora` for LoRAs or `controlnet` for ControlNets. Known mismatches are excluded. Check `compatibility` and `match_reason` for each result. An `unknown` result means InvokeAI lacks enough information to confirm a match.
+
+To filter models for a workflow input, first call `describe_workflow`. It reports each exposed model input's `model_filters`. Then pass its `workflow_id`, current `revision`, and exact parameter `name` as `field_name` to `list_models`. Names use `node_id::field_name`. This filter works only for built-in or published workflows available to the caller. Saved selections use local model keys and weights. `missing_parameters` lists required inputs without saved values, and `selection_error` marks an invalid saved selection. Hidden unsupported model inputs can prevent submission. `list_models` shows installed local models only, so external-provider models are unavailable. A match does not guarantee successful generation.
+
+Model names are exact and case-sensitive, and may contain `/` such as `org/model`; model keys cannot contain `/`. FLUX.1 main models need `t5_encoder_model`, CLIP-L `clip_embed_model`, and `vae_model`, unless the main model is a complete self-contained SDNQ install. Single-file Wan checkpoints and GGUF models need `vae_model` and `wan_t5_encoder_model`. The VAE must match the Wan variant: 16-channel for A14B and 48-channel for TI2V-5B. T2V and I2V A14B can share a VAE. A Diffusers Wan main supplies the VAE and encoder; a Diffusers `component_source` can supply either or both for a single-file main. The second A14B transformer input is optional.
+
+`describe_workflow` returns an opaque `revision` tied to the root document, owner, and stored version. Copy it unchanged into workflow-filtered `list_models` and `submit_workflow`. `list_shared_workflows` and REST responses do not provide it. After editing or replacing a workflow, describe it again for a new request. An accepted retry uses the original revision, `idempotency_key`, and request values.
+
+For the bundled **Text to Image - SD1.5, LoRA** workflow, describe it first and use the returned `workflow_id` and `revision` throughout. `describe_workflow` reports the model inputs' `model_filters`. Filter the LoRA field with `list_models`, passing the selected SD 1 main model's key as `compatible_with` to exclude known incompatibilities. Use a unique eligible model name or its key when submitting. A name must match exactly and identify only one eligible local model. LoRA inputs may also accept a weighted collection such as `[ {"key":"<lora-key>","weight":1} ]`, with up to 100 LoRAs.
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","field_name":"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora","model_type":"lora","compatible_with":"<selected-sd-1-main-model-key>"}
+```
+
+The bundled workflow has no saved output board, so `describe_workflow` reports `output_destinations: [{"type":"auto"}]`. This sends the result to the caller's normal Auto destination rather than a shared board. Board destinations can be seen by anyone with access to the board. Submission has no output-board override. Shared workflows can refer to boards or models the caller cannot see. Only built-in or published workflows available to the caller can be described and submitted.
+
+```json
+{"workflow_id":"default_e71d153c-2089-43c7-bd2c-f61f37d4c1c1","revision":"<revision-from-describe_workflow>","idempotency_key":"fox-prompt-001","parameters":{"24e9d7ed-4836-4ec4-8f9e-e747721f9818::model":{"key":"<main-model-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::lora":{"key":"<lora-key>"},"c41e705b-f2e3-4d1a-83c4-e34bb9344966::weight":1,"c3fa6872-2599-4a82-a596-b3446a66cf8b::prompt":"A red fox in a snowy forest"}}
+```
+
+Use a new `idempotency_key` for each new request.
+
+`describe_workflow` reports the current revision and supported exposed inputs, including each input's schema, requiredness, and default. A saved value is advertised as the default when it is valid for that schema; otherwise the schema default is used. Seed inputs also report their saved seed mode, with a missing mode treated as `fixed`.
+
+It also returns `output_destinations` for distinct static root outputs. A board entry has `type: "board"`, `board_id`, `owned_by_other`, and a warning that anyone with access to the board may see the output. An Auto entry has `type: "auto"`. An empty list means there is no known static root destination. Dynamic or nested outputs are not covered. Board access is checked again at submission, and an unavailable or unwritable board falls back to **Auto** for that run. The saved workflow is unchanged, and submission has no output-board override.
+
+Before submitting, review the workflow's models and inputs. A workflow may send its prompt or media to an external provider through configured models when the caller's existing permissions allow it.
+
+Call `submit_workflow` with the workflow ID, revision, and exposed parameter values. Submission rejects a stale revision, unknown parameters, and values that do not match the input schemas. It queues one run. The returned receipt IDs identify only that root admission; authored child workflow calls run with ordinary InvokeAI runtime permissions and queue limits. A workflow owner or administrator can therefore invoke a private child workflow under a public root. Queue batch-expansion nodes and generator nodes are unsupported, including disconnected ones; ordinary collection nodes such as `range` remain allowed. Seed modes `fixed` and `random` are supported. Increment and decrement seed modes are rejected. A random seed is drawn once when omitted; an explicit seed value acts as a fixed override.
+
+If the root workflow specifies an output board that is missing or you cannot write to, InvokeAI uses **Auto** for that output on this run. The saved workflow stays unchanged.
+
+The same fallback applies to direct board ID literals passed into a saved child workflow. A missing or unwritable board uses **Auto** for that run, and the saved child workflow stays unchanged.
+
+Give each logical submission an idempotency key. Repeating an accepted request with the same key and request values returns the original batch and item IDs rather than compiling or enqueueing another run. JSON object key order does not change the request identity, while `30` and `30.0` are different values. A replay returns the original `enqueued` count. A different request with the same key is a conflict.
+
+Unacknowledged receipts remain stored and count toward a per-account quota shared with the web queue. If that quota is full, new submissions are rejected rather than evicting receipts. Record the accepted batch and item IDs, then call `acknowledge_submission` immediately. Do not wait for generation or results. Acknowledged receipts remain replayable for seven days, subject to the overall retention limits. During image-storage maintenance, retrying an accepted submission still returns its receipt. New submissions fail immediately without adding a job to the queue. Retry them after maintenance ends.
+
+## Check jobs and media results
+
+`get_job_status` and `get_job_results` take the batch ID and exact item IDs returned by submission. Provide 1–1000 unique item IDs per call. They only report items in the default queue that belong to the authenticated caller and that batch. If even one requested item is missing, inaccessible, or in another batch, both tools return `unavailable` for the entire job without any item details.
+
+After transfer of single-user work, the new queue owner can read the job by its exact IDs subject to image permissions; retry and acknowledgement remain with the submitting account.
+
+Results come from those queue items, not from the newest gallery images. They include accessible final image and video outputs. Each entry reports its stored name, node ID, output index, status, dimensions, and same-origin media and thumbnail URLs. Video entries also include duration and frame rate. Inaccessible or missing media is marked `unavailable` without its metadata or URLs. A partially successful job can include both available media and failed item statuses. Job status and error type are kept, but raw error messages are omitted.
+
+Each `describe_workflow`, new `submit_workflow`, and `get_job_results` call allows up to 1,000 image and 1,000 video references. Repeated names count toward these limits. Larger requests fail explicitly without partial results or truncation. When polling, request fewer item IDs across multiple calls. `get_job_results` omits media that only echoes inputs or passes them through unchanged. Media returned explicitly by a workflow is still included.
+
+Here, “final” follows the media record's saved `is_intermediate` flag, which comes from the node's saved `isIntermediate` value and defaults to `false` when that value is missing. A workflow can have multiple earlier intermediate stages, so results do not infer a single final node from workflow order.
+
+`get_job_results` returns metadata in `structuredContent` and as a JSON text block. It does not embed image bytes or video posters. Call `get_media` for a requested saved thumbnail or video poster, or for one original up to 16 MiB. Larger originals are available by URL only. Video URLs support HTTP range requests.
+
+Fetch URLs using the same InvokeAI origin and, in multi-user mode, the same valid bearer token. A configured `base_url` is included in returned URLs. `get_media` and `get_job_results` share a result-build capacity of one active build per account and two across the server. If that capacity is full, retry later. A slot remains occupied until the work finishes, even if the client disconnects. Also retry `get_job_results` later if image storage is under maintenance.

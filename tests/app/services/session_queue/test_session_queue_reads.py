@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import pytest
 from pydantic_core import to_jsonable_python
-from sqlalchemy import insert
+from sqlalchemy import event, insert
 
 from invokeai.app.invocations.primitives import IntegerInvocation
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
@@ -55,6 +55,8 @@ def _item(
     queue_id: str = QUEUE,
     origin: Optional[str] = None,
     destination: Optional[str] = None,
+    error_type: Optional[str] = None,
+    error_message: Optional[str] = None,
     parent_item_id: Optional[int] = None,
     workflow: Optional[str] = None,
     session_payload: Optional[dict[str, Any]] = None,
@@ -72,6 +74,8 @@ def _item(
         "created_at": created_at,
         "origin": origin,
         "destination": destination,
+        "error_type": error_type,
+        "error_message": error_message,
         "parent_item_id": parent_item_id,
         "workflow": workflow,
         "field_values": json.dumps([{"node_path": "n", "field_name": "seed", "value": 7}]),
@@ -109,6 +113,36 @@ class TestItems:
         item = database.queries.session_queue.item(item_id)
 
         assert item is not None and item["user_username"] is None and item["user_email"] is None
+
+    def test_status_projection_reads_only_existing_ids_in_one_queue_scoped_query(
+        self, database: Database, service: SessionQueue
+    ) -> None:
+        failed_id = _item(
+            database, status="failed", batch_id="batch-a", error_type="ValueError", error_message="private detail"
+        )
+        completed_id = _item(database, status="completed", batch_id="batch-b")
+        other_queue_id = _item(database, status="pending", queue_id="another")
+
+        statements: list[str] = []
+
+        def record_statement(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(database.engine, "before_cursor_execute", record_statement)
+        try:
+            statuses = service.get_queue_item_statuses_by_ids(QUEUE, [completed_id, other_queue_id, 404, failed_id])
+            assert service.get_queue_item_statuses_by_ids(QUEUE, []) == []
+        finally:
+            event.remove(database.engine, "before_cursor_execute", record_statement)
+
+        assert len(statements) == 1
+        assert [(status.item_id, status.batch_id, status.user_id, status.status) for status in statuses] == [
+            (completed_id, "batch-b", "alice", "completed"),
+            (failed_id, "batch-a", "alice", "failed"),
+        ]
+        assert statuses[0].error_type is None and statuses[0].has_error_message is False
+        assert statuses[1].error_type == "ValueError" and statuses[1].has_error_message is True
 
     def test_the_next_pending_item_is_the_highest_priority_then_the_oldest(self, database: Database) -> None:
         _item(database, priority=0, created_at="2026-01-01 00:00:00.000")
