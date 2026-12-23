@@ -222,17 +222,19 @@ def test_registered_tools_advertise_catalog_pagination_limits() -> None:
     tools = {tool.name: tool for tool in asyncio.run(create_mcp_server().list_tools())}
     assert set(tools) == {
         "list_shared_workflows",
+        "list_models",
         "describe_workflow",
         "submit_workflow",
         "acknowledge_submission",
         "get_job_status",
         "get_job_results",
     }
-    properties = tools["list_shared_workflows"].input_schema["properties"]
-    for field, minimum, maximum in (("page", 0, 1000), ("per_page", 1, 100)):
-        assert properties[field]["type"] == "integer"
-        assert properties[field]["minimum"] == minimum
-        assert properties[field]["maximum"] == maximum
+    for tool in ("list_shared_workflows", "list_models"):
+        properties = tools[tool].input_schema["properties"]
+        for field, minimum, maximum in (("page", 0, 1000), ("per_page", 1, 100)):
+            assert properties[field]["type"] == "integer"
+            assert properties[field]["minimum"] == minimum
+            assert properties[field]["maximum"] == maximum
 
 
 @pytest.mark.parametrize(

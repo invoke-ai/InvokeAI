@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI kann einen Model Context Protocol (MCP)-Server bereitstellen, um gemeinsam genutzte Workflows aufzulisten, einen Workflow-Lauf zu übermitteln und dessen Status sowie Bildergebnisse abzurufen. Der Server ist standardmäßig deaktiviert und verwendet den vorhandenen InvokeAI-API-Listener.
+InvokeAI kann einen Model Context Protocol (MCP)-Server bereitstellen, um installierte Modelle und gemeinsam genutzte Workflows aufzulisten, einen Workflow-Lauf zu übermitteln und dessen Status sowie Bildergebnisse abzurufen. Der Server ist standardmäßig deaktiviert und verwendet den vorhandenen InvokeAI-API-Listener.
 
 ## Server aktivieren
 
@@ -50,7 +50,13 @@ MCP-Tools verwenden die InvokeAI-Berechtigungen des Aufrufers. Der Workflow-Kata
 
 ## Workflows durchsuchen und übermitteln
 
-`list_shared_workflows` listet die Workflows auf, die dem Aufrufer zur Verfügung stehen. Verwende für `page` Werte von 0 bis 1000 (Standard 0) und für `per_page` Werte von 1 bis 100 (Standard 20).
+`list_shared_workflows` listet die Workflows auf, die dem Aufrufer zur Verfügung stehen. `list_models` listet die lokal auf dem Server installierten Modelle auf. Verwende bei beiden Tools für `page` Werte von 0 bis 1000 (Standard 0) und für `per_page` Werte von 1 bis 100 (Standard 20).
+
+Filtere die Ergebnisse von `list_models` nach `model_type`, `base` oder `variant`. Der Typfilter berücksichtigt auch weitere Rollen eines Modells. Mit `query` suchst du nach Teilen eines Namens oder Schlüssels, unabhängig von der Groß- und Kleinschreibung. Die Antwort enthält die Einträge der aktuellen Seite (`items`), die Gesamtzahl der Treffer (`total`) und die Anzahl der Seiten (`pages`). Jeder Eintrag enthält den eindeutigen, dauerhaften Schlüssel (`key`), Namen, Typ, Basis, Format, Variante und Rollen des Modells. Je nach Modell kommen Angaben zum Untertyp, eine Beschreibung, Trigger-Phrasen und Standardeinstellungen hinzu.
+
+Rufe zum Beispiel `list_models` mit `{"model_type":"main","base":"sd-1"}` auf. Übernimm den `key` eines Hauptmodells in `compatible_with` und setze beim nächsten Aufruf `model_type` für LoRAs auf `lora` oder für ControlNets auf `controlnet`. Bekannte inkompatible Modelle werden ausgeblendet. Prüfe bei jedem Treffer `compatibility` und `match_reason`. Bei `unknown` fehlen InvokeAI die Angaben, um die Kompatibilität zu bestätigen.
+
+`list_models` prüft keine einzelnen Workflow-Eingaben. Du kannst keine Modellauswahl an `submit_workflow` übergeben. Ein eingereihter Lauf kann scheitern, wenn ein Modell fehlt oder inkompatibel ist.
 
 `describe_workflow` gibt die aktuelle Revision und die unterstützten freigegebenen Eingaben an, einschließlich Schema, Pflichtangabe und Standardwert jeder Eingabe. Ein gespeicherter Wert wird als Standardwert angegeben, wenn er für dieses Schema gültig ist; andernfalls wird der Schema-Standardwert verwendet. Seed-Eingaben geben außerdem ihren gespeicherten Seed-Modus an; fehlt er, gilt `fixed`.
 
@@ -73,5 +79,3 @@ Die Ergebnisse stammen aus diesen Warteschlangenelementen, nicht aus den neueste
 Für reine Textclients gibt `get_job_results` die strukturierten Metadaten auch als JSON-Text zurück. Die Bilddaten stehen nur in den Bildblöcken.
 
 Jeder Ergebnisaufruf bettet höchstens vier Bilder und insgesamt höchstens 16 MiB Rohbilddaten ein. Zugängliche Ausgaben, die diese Grenzen überschreiten, enthalten weiterhin Bild- und Vorschaubild-URLs, jedoch keine eingebetteten Bilddaten. Im Mehrbenutzermodus erfordert das Abrufen dieser URLs dasselbe gültige Bearer-Token. Rufe `get_job_results` später erneut auf, wenn der Bildspeicher gewartet wird oder der Serverprozess bereits zwei Ergebnisantworten vorbereitet.
-
-Der Workflow-Katalog listet die Kompatibilität mit Modellen, LoRAs oder ControlNets noch nicht auf. Ein Workflow kann daher aufgelistet und zur Warteschlange angenommen werden, selbst wenn seine Ressourcen zur Ausführungszeit nicht verfügbar oder inkompatibel sind.

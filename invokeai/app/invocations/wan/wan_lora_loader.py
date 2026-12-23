@@ -10,10 +10,10 @@ from invokeai.app.invocations.baseinvocation import (
 from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField
 from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, WanTransformerField
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.architectures.facets.variant import wan_lora_matches_main
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelType,
-    WanLoRAVariantType,
     WanVariantType,
 )
 
@@ -64,9 +64,7 @@ def _assert_lora_variant_matches_main(lora_config: object, main_config: object, 
     main_variant = getattr(main_config, "variant", None)
     if lora_variant is None or main_variant is None:
         return
-    lora_is_5b = lora_variant == WanLoRAVariantType.Wan5B
-    main_is_5b = main_variant == WanVariantType.TI2V_5B
-    if lora_is_5b != main_is_5b:
+    if not wan_lora_matches_main(lora_variant, main_variant):
         raise ValueError(
             f"LoRA '{lora_key}' targets Wan {lora_variant.value.upper()} models, but the "
             f"transformer is a {main_variant.value} model. A14B and 5B LoRAs are not interchangeable."

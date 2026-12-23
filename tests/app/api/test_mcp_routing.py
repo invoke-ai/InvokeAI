@@ -227,6 +227,7 @@ def test_mcp_is_exact_public_endpoint_and_server_state_is_not_exposed(
     names = {tool["name"] for tool in mcp.json()["result"]["tools"]}
     assert names == {
         "list_shared_workflows",
+        "list_models",
         "describe_workflow",
         "submit_workflow",
         "acknowledge_submission",

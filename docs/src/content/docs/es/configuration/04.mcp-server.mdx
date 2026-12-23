@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI puede ofrecer un servidor de Model Context Protocol (MCP) para listar flujos de trabajo compartidos, enviar la ejecución de un flujo de trabajo y consultar su estado y los resultados de imágenes. El servidor es opcional y utiliza el listener de API existente de InvokeAI.
+InvokeAI puede ofrecer un servidor de Model Context Protocol (MCP) para listar modelos instalados y flujos de trabajo compartidos, enviar la ejecución de un flujo de trabajo y consultar su estado y los resultados de imágenes. El servidor es opcional y utiliza el listener de API existente de InvokeAI.
 
 ## Activar el servidor
 
@@ -50,7 +50,13 @@ Las herramientas MCP utilizan los permisos de InvokeAI de quien las llama. El ca
 
 ## Buscar y enviar flujos de trabajo
 
-`list_shared_workflows` enumera los flujos de trabajo disponibles para quien realiza la solicitud. Usa valores de 0 a 1000 para `page` (0 de forma predeterminada) y de 1 a 100 para `per_page` (20 de forma predeterminada).
+`list_shared_workflows` enumera los flujos de trabajo disponibles para quien realiza la solicitud. `list_models` enumera los modelos instalados localmente en el servidor. En ambas herramientas, usa valores de 0 a 1000 para `page` (0 de forma predeterminada) y de 1 a 100 para `per_page` (20 de forma predeterminada).
+
+Filtra los resultados de `list_models` por `model_type`, `base` o `variant`. El filtro de tipo incluye las funciones secundarias del modelo. Usa `query` para buscar parte de un nombre o clave sin distinguir mayúsculas de minúsculas. La respuesta incluye los elementos de la página actual (`items`), el número total de coincidencias (`total`) y el número de páginas (`pages`). Cada elemento identifica el modelo por su clave estable (`key`) e indica su nombre, tipo, base, formato, variante y funciones. También incluye los detalles del subtipo, la descripción, las frases de activación y los ajustes predeterminados cuando están disponibles.
+
+Por ejemplo, llama a `list_models` con `{"model_type":"main","base":"sd-1"}`. Copia la clave `key` de un modelo principal en `compatible_with` y repite la llamada con `model_type` establecido en `lora` para buscar LoRA o en `controlnet` para buscar ControlNet. Se excluyen las incompatibilidades conocidas. Consulta `compatibility` y `match_reason` en cada resultado. El valor `unknown` indica que InvokeAI no tiene información suficiente para confirmar la compatibilidad.
+
+`list_models` no comprueba las entradas de cada flujo de trabajo. No puedes enviar una selección de modelos a `submit_workflow`. Una ejecución en cola puede fallar si falta un modelo o es incompatible.
 
 `describe_workflow` informa de la revisión actual y de las entradas expuestas compatibles, incluido el esquema, si cada entrada es obligatoria y su valor predeterminado. Un valor guardado se anuncia como predeterminado si es válido para ese esquema; de lo contrario, se utiliza el valor predeterminado del esquema. Las entradas de semilla también indican el modo de semilla guardado; si falta, se considera `fixed`.
 
@@ -73,5 +79,3 @@ Los resultados proceden de esos elementos de la cola, no de las imágenes más r
 Para los clientes que solo admiten texto, `get_job_results` también devuelve los metadatos estructurados como texto JSON. Los bytes de las imágenes solo aparecen en los bloques de imagen.
 
 Cada llamada de resultados incrusta como máximo cuatro imágenes y un total máximo de 16 MiB de datos de imagen sin procesar. Las salidas accesibles que superan esos límites siguen incluyendo las URL de imagen y miniatura, pero no los datos de imagen incrustados. En modo multiusuario, para obtener esas URL se necesita el mismo token bearer válido. Vuelve a llamar a `get_job_results` más tarde si el almacenamiento de imágenes está en mantenimiento o el proceso del servidor ya está preparando dos respuestas de resultados.
-
-El catálogo de flujos de trabajo todavía no indica la compatibilidad con modelos, LoRA o ControlNet. Por ello, un flujo puede aparecer en la lista y aceptarse en la cola aunque sus recursos no estén disponibles o sean incompatibles cuando se ejecute.

@@ -4,7 +4,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI can expose a Model Context Protocol (MCP) server for listing shared workflows, submitting one workflow run, and checking that run's status and image results. The server is opt-in and uses the existing InvokeAI API listener.
+InvokeAI can expose a Model Context Protocol (MCP) server for listing installed models and shared workflows, submitting one workflow run, and checking that run's status and image results. The server is opt-in and uses the existing InvokeAI API listener.
 
 ## Enable the server
 
@@ -50,7 +50,13 @@ MCP tools use the caller's InvokeAI permissions. The workflow catalog includes D
 
 ## Browse and submit workflows
 
-`list_shared_workflows` lists workflows available to the caller. Use `page` from 0 to 1000 (default 0) and `per_page` from 1 to 100 (default 20).
+`list_shared_workflows` lists workflows available to the caller. `list_models` lists models installed locally on the server. For both tools, use `page` from 0 to 1000 (default 0) and `per_page` from 1 to 100 (default 20).
+
+Filter `list_models` by `model_type`, `base`, or `variant`. The type filter includes secondary roles. Use `query` to match part of a name or key, ignoring case. The response includes the current page of `items`, the `total` number of matches, and the number of `pages`. Each item identifies the model by its stable `key` and includes its name, type, base, format, variant, and roles. Results can also include subtype details, a description, trigger phrases, and default settings.
+
+For example, call `list_models` with `{"model_type":"main","base":"sd-1"}`. Copy a main model's `key` into `compatible_with` and call again with `model_type` set to `lora` for LoRAs or `controlnet` for ControlNets. Known mismatches are excluded. Check `compatibility` and `match_reason` for each result. An `unknown` result means InvokeAI lacks enough information to confirm a match.
+
+`list_models` does not check individual workflow inputs. You cannot pass model selections to `submit_workflow`. A queued run can still fail if a model is missing or incompatible.
 
 `describe_workflow` reports the current revision and supported exposed inputs, including each input's schema, requiredness, and default. A saved value is advertised as the default when it is valid for that schema; otherwise the schema default is used. Seed inputs also report their saved seed mode, with a missing mode treated as `fixed`.
 
@@ -73,5 +79,3 @@ Results come from those queue items, not from the newest gallery images. They in
 For text-only clients, `get_job_results` also returns its structured metadata as JSON text. Image bytes appear only in image content blocks.
 
 Each results call embeds at most four images and at most 16 MiB of raw image data in total. Accessible outputs that do not fit those limits still include image and thumbnail URLs without embedded image data. In multi-user mode, fetching those URLs requires the same valid bearer token. Retry `get_job_results` later if image storage is under maintenance or the server process is already preparing two result responses.
-
-The workflow catalog does not yet list model, LoRA, or ControlNet compatibility. A workflow may therefore be listed and accepted for queueing even if its resources are unavailable or incompatible at execution time.
