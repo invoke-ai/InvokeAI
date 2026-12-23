@@ -6,10 +6,12 @@ import sys
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -61,6 +63,7 @@ from invokeai.app.services.config.config_default import INIT_FILE, InvokeAIAppCo
 from invokeai.app.services.shared.database.errors import TransientDatabaseError
 from invokeai.app.services.shared.database.startup import database_environment_variable
 from invokeai.app.services.users.users_base import UserServiceBase
+from invokeai.app.services.users.users_common import UserDTO
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
@@ -113,6 +116,13 @@ def _launcher_obstacle(config: InvokeAIAppConfig) -> str | None:
     return "database" if database_environment_variable(config) else None
 
 
+def _sign_in_name(user: UserDTO) -> str:
+    """The name an account signs in with: its username, its email, or the username with the email beside it."""
+    if user.username and user.email:
+        return f"{user.username} ({user.email})"
+    return user.username or user.email or user.user_id
+
+
 def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> list[str]:
     """Tell whoever reads the console which account administers a multiuser instance, and which installation a
     command that resets it must use. Values are listed, never built into a command: a shell would expand a `$` in
@@ -120,21 +130,21 @@ def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) ->
     if not config.multiuser:
         return []
     obstacle = _launcher_obstacle(config)
-    email = users.get_admin_email()
-    if email is None:
+    admin = users.get_first_admin()
+    if admin is None:
         lines = [
             "No administrator account yet: open Invoke in a browser to create one, or run invoke-useradd --admin "
             f"in Invoke's environment, {_PASS_INSTALLATION}"
         ]
     elif obstacle is None:
         lines = [
-            f"Administrator account: {email}",
+            f"Administrator account: {_sign_in_name(admin)}",
             "To reset its password: use Reset password in the Invoke launcher while Invoke is stopped, or run "
             f"invoke-usermod in Invoke's environment, {_PASS_INSTALLATION}",
         ]
     else:
         lines = [
-            f"Administrator account: {email}",
+            f"Administrator account: {_sign_in_name(admin)}",
             "To reset its password: run invoke-usermod in Invoke's environment, "
             f"{_PASS_INSTALLATION} The Invoke launcher cannot select this {obstacle}.",
         ]
@@ -205,6 +215,23 @@ async def http_error(request: Request, error: StarletteHTTPException) -> Respons
     if transient is not None:
         return _database_busy(request, transient)
     return await http_exception_handler(request, error)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    # FastAPI's answer, but for the lone surrogates a body can carry: each error echoes its input, and a response that
+    # cannot be encoded as UTF-8 would turn the 422 into a 500.
+    return JSONResponse(status_code=422, content={"detail": _without_lone_surrogates(jsonable_encoder(error.errors()))})
+
+
+def _without_lone_surrogates(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_without_lone_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {_without_lone_surrogates(key): _without_lone_surrogates(item) for key, item in value.items()}
+    return value
 
 
 def _database_busy(request: Request, error: TransientDatabaseError) -> JSONResponse:

@@ -6,6 +6,7 @@ import type {
 /* eslint-disable react-perf/jsx-no-new-function-as-prop */
 
 import { Alert, Box, chakra, Checkbox, Input, Portal, Spinner, Stack, Text } from '@chakra-ui/react';
+import { getUserLabel } from '@features/identity';
 import { formatBytes } from '@platform/i18n/languages';
 import { Button, CloseButton } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
@@ -128,7 +129,9 @@ const AffectedDocuments = ({
               <Text as="span" color="fg.muted">
                 {' '}
                 {t('intermediates.dialog.affectedOwner', {
-                  owner: document.userDisplayName || document.userEmail || t('intermediates.owner.unknownAccount'),
+                  owner:
+                    getUserLabel({ email: document.userEmail, username: document.userUsername }) ||
+                    t('intermediates.owner.unknownAccount'),
                 })}
               </Text>
             ) : null}

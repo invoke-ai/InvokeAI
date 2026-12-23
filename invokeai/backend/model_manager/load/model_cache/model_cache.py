@@ -549,6 +549,10 @@ def patch_transfer_lock(
         yield
 
 
+def _is_raw_checkpoint(model: AnyModel) -> bool:
+    return isinstance(model, dict) and not hasattr(model, "to")
+
+
 class ModelCache:
     """A cache for managing models in memory.
 
@@ -1108,6 +1112,9 @@ class ModelCache:
 
         # Use the provided execution device, or fall back to the cache's default
         effective_execution_device = execution_device if execution_device is not None else self._execution_device
+        # Raw checkpoint dictionaries stay in RAM. Their size must never evict device weights on lock.
+        if _is_raw_checkpoint(model):
+            effective_execution_device = torch.device("cpu")
 
         partial_loading, keep_ram_copy = self.memory_manager.placement_policy(effective_execution_device)
 
@@ -1933,7 +1940,9 @@ class ModelCache:
         """
         cached_model = cache_entry.cached_model
         if isinstance(cached_model, CachedModelWithPartialLoad):
-            cached_model.begin_streaming_lock(self.memory_manager.device_reserve_bytes(working_mem_bytes))
+            cached_model.begin_streaming_lock(
+                self.memory_manager.device_reserve_bytes(working_mem_bytes), ram_only=ram_only
+            )
         cache_entry.lock(ram_only=ram_only)
         self._locks_held += 1
 
@@ -2017,15 +2026,10 @@ class ModelCache:
             f"Locking model {cache_entry.key} (Type: {cache_entry.cached_model.model.__class__.__name__})"
         )
 
-        # A CPU compute_device means there's no VRAM load to do. This happens in two distinct situations:
-        #   1. The model is explicitly configured cpu_only, but the cache's default execution device is a GPU.
-        #   2. The whole install is CPU-only (no GPU), so every model's compute_device is CPU by default.
-        # Only case 1 is noteworthy - surface it at INFO with the "(cpu_only)" cause so it mirrors the
-        # "Loaded model ... onto <device> device" line emitted for GPU loads below. Case 2 would fire for every
-        # lock of every model and says nothing about a per-model choice, so keep it at DEBUG and drop the wording.
+        # Only explicit CPU placement merits an INFO message. Raw checkpoints and CPU installs stay on CPU by default.
         model_compute_device = cache_entry.cached_model.compute_device
         if model_compute_device.type == "cpu":
-            if self._execution_device.type != "cpu":
+            if self._execution_device.type != "cpu" and not _is_raw_checkpoint(cache_entry.cached_model.model):
                 self._logger.info(
                     f"Loaded model '{cache_entry.key}' ({cache_entry.cached_model.model.__class__.__name__}) onto "
                     f"cpu device (cpu_only); skipping VRAM load"
@@ -2547,8 +2551,13 @@ class ModelCache:
     def _register_loaded_model_handle(self, cache_entry: CacheRecord, handle: Any) -> bool:
         if not memory_manager.device_is_integrated_cuda(self._execution_device):
             return False
-        cache_entry.live_handles.add(handle)
+        self._register_integrated_cuda_handle(cache_entry, handle)
         return True
+
+    @synchronized
+    def _register_integrated_cuda_handle(self, cache_entry: CacheRecord, handle: Any) -> None:
+        # Serialize registration with eviction. Finalizers stay lock-free.
+        cache_entry.live_handles.add(handle)
 
     def _release_loaded_model_handle(self, cache_entry: CacheRecord) -> None:
         """Queue release of an integrated-device handle from its finalizer.

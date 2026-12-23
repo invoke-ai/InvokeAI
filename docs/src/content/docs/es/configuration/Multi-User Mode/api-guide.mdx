@@ -51,11 +51,13 @@ En el modo de un solo usuario, `GET /api/v1/auth/status` devuelve `multiuser_ena
 
 ```json
 {
-  "email": "user@example.com",
+  "identifier": "john",
   "password": "SecurePassword123",
   "remember_me": false
 }
 ```
+
+`identifier` es obligatorio: un nombre de usuario o una dirección de correo electrónico, y el servidor los distingue por la `@`: un identificador con `@` es un correo electrónico, cualquier otro es un nombre de usuario. El nombre de usuario se compara sin distinguir mayúsculas de minúsculas. Un identificador vacío recibe `422`. Un cuerpo con el campo antiguo `email` en su lugar se sigue aceptando, pero envíe `identifier`.
 
 **Respuesta (éxito):**
 
@@ -65,7 +67,7 @@ En el modo de un solo usuario, `GET /api/v1/auth/status` devuelve `multiuser_ena
   "user": {
     "user_id": "abc123",
     "email": "user@example.com",
-    "display_name": "John Doe",
+    "username": "john",
     "is_admin": false,
     "is_active": true,
     "created_at": "2024-01-15T10:00:00Z",
@@ -80,9 +82,11 @@ En el modo de un solo usuario, `GET /api/v1/auth/status` devuelve `multiuser_ena
 
 ```json
 {
-  "detail": "Incorrect email or password"
+  "detail": "Incorrect username, email or password"
 }
 ```
+
+Un objeto de usuario tiene un `username`, un `email` o ambos: el que le falta a una cuenta es `null`.
 
 **Códigos de estado:**
 
@@ -172,11 +176,11 @@ class InvokeAIClient:
         self.base_url = base_url
         self.token = None
 
-    def login(self, email, password, remember_me=False):
+    def login(self, identifier, password, remember_me=False):
         """Authenticate and store token."""
         url = f"{self.base_url}/api/v1/auth/login"
         payload = {
-            "email": email,
+            "identifier": identifier,
             "password": password,
             "remember_me": remember_me
         }
@@ -225,8 +229,8 @@ class InvokeAIClient:
 
 # Usage
 client = InvokeAIClient()
-user = client.login("user@example.com", "SecurePassword123")
-print(f"Logged in as: {user['display_name']}")
+user = client.login("john", "SecurePassword123")
+print(f"Logged in as: {user['username'] or user['email']}")
 
 boards = client.get_boards()
 print(f"User has {len(boards['items'])} boards")
@@ -253,7 +257,7 @@ def safe_api_call(client, method, *args, **kwargs):
         if e.response.status_code == 401:
             print("Authentication failed or token expired")
             # Re-authenticate
-            client.login(email, password)
+            client.login(identifier, password)
             # Retry
             return func(*args, **kwargs)
         elif e.response.status_code == 403:
@@ -284,14 +288,14 @@ class InvokeAIClient {
     this.token = null;
   }
 
-  async login(email, password, rememberMe = false) {
+  async login(identifier, password, rememberMe = false) {
     const response = await fetch(`${this.baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        email,
+        identifier,
         password,
         remember_me: rememberMe,
       }),
@@ -366,8 +370,8 @@ class InvokeAIClient {
   const client = new InvokeAIClient();
 
   try {
-    const user = await client.login('user@example.com', 'SecurePassword123');
-    console.log(`Logged in as: ${user.display_name}`);
+    const user = await client.login('john', 'SecurePassword123');
+    console.log(`Logged in as: ${user.username ?? user.email}`);
 
     const boards = await client.getBoards();
     console.log(`User has ${boards.items.length} boards`);
@@ -386,15 +390,15 @@ class InvokeAIClient {
 
 ```typescript
 interface LoginRequest {
-  email: string;
+  identifier: string; // a username or an email
   password: string;
   remember_me?: boolean;
 }
 
 interface User {
   user_id: string;
-  email: string;
-  display_name: string;
+  email: string | null;
+  username: string | null;
   is_admin: boolean;
   is_active: boolean;
   created_at: string;
@@ -424,14 +428,14 @@ class InvokeAIClient {
   }
 
   async login(
-    email: string,
+    identifier: string,
     password: string,
     rememberMe: boolean = false
   ): Promise<User> {
     const response = await fetch(`${this.baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, remember_me: rememberMe }),
+      body: JSON.stringify({ identifier, password, remember_me: rememberMe }),
     });
 
     if (!response.ok) {
@@ -477,7 +481,7 @@ class InvokeAIClient {
 TOKEN=$(curl -X POST http://localhost:9090/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
-    "email": "user@example.com",
+    "identifier": "john",
     "password": "SecurePassword123",
     "remember_me": false
   }' | jq -r '.token')
@@ -688,11 +692,13 @@ guardado de la interfaz; el resto espera a la [transferencia](#single-user-work)
 
 ```json
 {
+  "username": "admin",
   "email": "admin@example.com",
-  "display_name": "Administrator",
   "password": "SecureAdminPass123"
 }
 ```
+
+La cuenta necesita un `username`, un `email` o ambos. Una solicitud sin ninguno recibe `400` con el detalle `An account needs a username or an email`, y un nombre de usuario o un correo electrónico que ya está en uso recibe `400` con el detalle `... already exists`. Un nombre de usuario o un correo electrónico no válido recibe `422` con un detalle estructurado que nombra el campo, por ejemplo `loc` `["body", "username"]` y el mensaje `Username cannot contain @`. Las [reglas de los nombres de usuario](/configuration/multi-user-mode/admin-guide/#usernames) están en la guía del administrador. El cuerpo no puede llevar campos desconocidos: uno recibe `422`.
 
 **Respuesta:**
 
@@ -702,7 +708,7 @@ guardado de la interfaz; el resto espera a la [transferencia](#single-user-work)
   "user": {
     "user_id": "abc123",
     "email": "admin@example.com",
-    "display_name": "Administrator",
+    "username": "admin",
     "is_admin": true,
     "is_active": true
   }
@@ -729,7 +735,7 @@ Authorization: Bearer <token>
 {
   "user_id": "abc123",
   "email": "user@example.com",
-  "display_name": "John Doe",
+  "username": "john",
   "is_admin": false,
   "is_active": true,
   "created_at": "2024-01-15T10:00:00Z",
@@ -758,7 +764,7 @@ Authorization: Bearer <admin_token>
   {
     "user_id": "abc123",
     "email": "user@example.com",
-    "display_name": "John Doe",
+    "username": "john",
     "is_admin": false,
     "is_active": true,
     "created_at": "2024-01-15T10:00:00Z",
@@ -795,7 +801,7 @@ No se cuentan las filas cuya clave el administrador ya usa, ya que una transfere
 
 **Endpoint:** `POST /api/v1/auth/single-user-work/transfer`
 
-**Descripción:** mueve ese trabajo al administrador que hace la llamada. `invoke-usermod --email <email> --return-to-single-user`
+**Descripción:** mueve ese trabajo al administrador que hace la llamada. `invoke-usermod --user <username or email> --return-to-single-user`
 devuelve el trabajo de una cuenta a `system` antes de cambiar al modo de un solo usuario. Una repetición solo mueve lo que `system` haya recibido desde entonces.
 La respuesta indica lo que se movió, con la forma anterior, y lo que se quedó con `system` porque el administrador ya usa
 su clave: un nombre de wildcard o el archivo de una fuente privada. El estado guardado de la interfaz se queda con `system`.
@@ -832,12 +838,14 @@ a intentarlo cuando termine) o si el administrador modificó mientras tanto una 
 
 ```json
 {
+  "username": "newuser",
   "email": "newuser@example.com",
-  "display_name": "New User",
   "password": "TempPassword123",
   "is_admin": false
 }
 ```
+
+Igual que en la configuración inicial, `username` y `email` son opcionales cada uno, pero se exige uno de los dos (`400` en caso contrario); uno que ya está en uso recibe `400` con el detalle `... already exists`, uno no válido recibe `422`, y un campo desconocido recibe `422`. Una cuenta solo con nombre de usuario envía `{"username": "newuser", "password": "TempPassword123"}`.
 
 **Respuesta:**
 
@@ -845,7 +853,7 @@ a intentarlo cuando termine) o si el administrador modificó mientras tanto una 
 {
   "user_id": "xyz789",
   "email": "newuser@example.com",
-  "display_name": "New User",
+  "username": "newuser",
   "is_admin": false,
   "is_active": true,
   "created_at": "2024-01-15T16:00:00Z"
@@ -860,19 +868,22 @@ a intentarlo cuando termine) o si el administrador modificó mientras tanto una 
 
 ```json
 {
-  "display_name": "Updated Name",
+  "username": "renamed",
+  "email": null,
   "is_active": true,
   "is_admin": false
 }
 ```
+
+Solo cambian los campos del cuerpo: envíe únicamente lo que cambia. `username` y `email` con el valor `null` (o `""`) se borran, lo que funciona mientras la cuenta conserve el otro (`400` en caso contrario). Los valores no válidos y los campos desconocidos reciben `422`. `PATCH /api/v1/auth/me` acepta `username`, `email`, `current_password` y `new_password` de la misma manera, para el usuario con sesión iniciada. Cambiar por esa vía el nombre de usuario o el correo electrónico, incluso para borrarlo, requiere `current_password`: si falta o es incorrecta, la respuesta es `400`.
 
 **Respuesta:**
 
 ```json
 {
   "user_id": "xyz789",
-  "email": "newuser@example.com",
-  "display_name": "Updated Name",
+  "email": null,
+  "username": "renamed",
   "is_admin": false,
   "is_active": true
 }
@@ -948,7 +959,7 @@ Cada tablero describe el acceso que tiene a él quien hace la llamada:
 - `my_role`: el rol propio de quien hace la llamada: `viewer`, `contributor`, `editor` u `owner`; `null` cuando solo los derechos de administrador dan acceso.
 - `allowed_actions`: las acciones sobre el tablero que puede realizar quien hace la llamada. Los clientes deben decidir qué ofrecer a partir de esta lista y no a partir de `my_role`.
 - `admin_override`: `true` cuando los derechos de administrador dan a quien hace la llamada más de lo que da `my_role`.
-- `owner_username`: el nombre visible del propietario. Los administradores ven el correo electrónico de un propietario que no tiene nombre visible; los demás usuarios ven `Unknown user`.
+- `owner_username`: el nombre de usuario del propietario. Los administradores y el propio propietario ven el correo electrónico de un propietario sin nombre de usuario; los demás usuarios ven `Unknown user`.
 - `project_id`: solo se muestra al propietario del tablero y a los administradores. Del mismo modo, el `project_id` del DTO de una imagen o un video solo indica el proyecto en el que se creó al propietario de ese proyecto y a los administradores; todos los demás ven `null`.
 
 Solo un tablero que no existe responde `404`. Un tablero que quien hace la llamada no puede abrir responde `403` con el detalle `{"code": "board_unreadable", "message": "Not authorized to access this board"}`, y una acción que el rol de quien hace la llamada no permite responde `403` con el código `board_action_denied` y el mensaje `Not authorized to change this board`: el propietario del tablero puede revertir una denegación, así que los clientes no deben tratarla como si el tablero ya no existiera, y el código distingue un acceso perdido de un rol desactualizado sin tener que comparar el mensaje. El inbox de un proyecto rechaza el cambio de nombre, el archivado, el traslado, la eliminación y el cambio de acceso general con `409`; esas acciones siguen a su proyecto.
@@ -1037,7 +1048,7 @@ def make_request(client, func, *args, **kwargs):
             if retry_count >= max_retries - 1:
                 raise
             # Re-authenticate
-            client.login(email, password)
+            client.login(identifier, password)
             retry_count += 1
         except Exception as e:
             logger.error(f"Request failed: {e}")
@@ -1100,10 +1111,10 @@ class APIClient:
     def __init__(self):
         self.token = None
 
-    def login(self, email, password):
+    def login(self, identifier, password):
         response = requests.post(
             "http://localhost:9090/api/v1/auth/login",
-            json={"email": email, "password": password}
+            json={"identifier": identifier, "password": password}
         )
         self.token = response.json()["token"]
 
@@ -1166,7 +1177,7 @@ class AdaptiveInvokeAIClient:
         except:
             return False
 
-    def login(self, email, password):
+    def login(self, identifier, password):
         """Login (only needed in multi-user mode)."""
         if not self.multiuser_mode:
             print("Single-user mode: login not required")
@@ -1174,7 +1185,7 @@ class AdaptiveInvokeAIClient:
 
         response = requests.post(
             f"{self.base_url}/api/v1/auth/login",
-            json={"email": email, "password": password}
+            json={"identifier": identifier, "password": password}
         )
         self.token = response.json()["token"]
 
@@ -1258,7 +1269,7 @@ logger.info(f"Token: {token}")  # Bad!
 
 # Use environment variables for credentials
 import os
-email = os.environ.get("INVOKEAI_EMAIL")
+identifier = os.environ.get("INVOKEAI_USERNAME")
 password = os.environ.get("INVOKEAI_PASSWORD")
 ```
 
@@ -1267,11 +1278,9 @@ password = os.environ.get("INVOKEAI_PASSWORD")
 Valida siempre las entradas del usuario:
 
 ```python
-import re
-
-def validate_email(email):
-    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-    return re.match(pattern, email) is not None
+def validate_username(username):
+    """A username has 1 to 64 characters and no @."""
+    return 1 <= len(username.strip()) <= 64 and "@" not in username
 
 def validate_password(password):
     """Check password meets requirements."""

@@ -211,7 +211,16 @@ def test_get_external_provider_statuses(monkeypatch: Any, mock_invoker: Invoker,
     ]
 
 
-def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
+@pytest.mark.parametrize(
+    ("provider_id", "starter_sources"),
+    [
+        ("openai", None),
+        ("minimax", ["external://minimax/MiniMax-H3-Image", "external://minimax/MiniMax-H3-Image-Highspeed"]),
+    ],
+)
+def test_external_provider_config_update_and_reset(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, provider_id: str, starter_sources: list[str] | None
+) -> None:
     mock_store = Mock()
     mock_store.search_by_attr.return_value = []
     mock_install = Mock()
@@ -222,49 +231,52 @@ def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoke
     monkeypatch.setattr("invokeai.app.api.routers.app_info.ApiDependencies", MockApiDependencies(mock_invoker))
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
 
-    for provider_id in ("gemini", "openai"):
-        response = client.delete(f"/api/v1/app/external_providers/config/{provider_id}")
+    for reset_provider in ("gemini", provider_id):
+        response = client.delete(f"/api/v1/app/external_providers/config/{reset_provider}")
         assert response.status_code == 200
 
     response = client.get("/api/v1/app/external_providers/config")
     assert response.status_code == 200
     payload = response.json()
-    openai_config = _get_provider_config(payload, "openai")
-    assert openai_config["api_key_configured"] is False
-    assert openai_config["base_url"] is None
+    provider_config = _get_provider_config(payload, provider_id)
+    assert provider_config["api_key_configured"] is False
+    assert provider_config["base_url"] is None
 
     response = client.post(
-        "/api/v1/app/external_providers/config/openai",
-        json={"api_key": "openai-key", "base_url": "https://api.openai.test"},
+        f"/api/v1/app/external_providers/config/{provider_id}",
+        json={"api_key": "provider-key", "base_url": "https://api.provider.test"},
     )
     assert response.status_code == 200
     payload = response.json()
     assert payload["api_key_configured"] is True
-    assert payload["base_url"] == "https://api.openai.test"
+    assert payload["base_url"] == "https://api.provider.test"
 
     response = client.get("/api/v1/app/external_providers/config")
     assert response.status_code == 200
     payload = response.json()
-    openai_config = _get_provider_config(payload, "openai")
-    assert openai_config["api_key_configured"] is True
-    assert openai_config["base_url"] == "https://api.openai.test"
+    provider_config = _get_provider_config(payload, provider_id)
+    assert provider_config["api_key_configured"] is True
+    assert provider_config["base_url"] == "https://api.provider.test"
+
+    if starter_sources is not None:
+        assert [call.args[0] for call in mock_install.heuristic_import.call_args_list] == starter_sources
 
     config_path = app_info.get_config().config_file_path
     api_keys_path = app_info.get_config().api_keys_file_path
-    assert not config_path.exists() or "external_openai" not in config_path.read_text()
+    assert not config_path.exists() or f"external_{provider_id}" not in config_path.read_text()
     saved = read_api_keys_file(api_keys_path)
-    assert saved.providers["openai"].api_key == "openai-key"
-    assert saved.providers["openai"].base_url == "https://api.openai.test"
+    assert saved.providers[provider_id].api_key == "provider-key"
+    assert saved.providers[provider_id].base_url == "https://api.provider.test"
     assert saved.legacy == {}
 
-    response = client.delete("/api/v1/app/external_providers/config/openai")
+    response = client.delete(f"/api/v1/app/external_providers/config/{provider_id}")
     assert response.status_code == 200
     payload = response.json()
     assert payload["api_key_configured"] is False
     assert payload["base_url"] is None
 
-    assert not config_path.exists() or "external_openai" not in config_path.read_text()
-    assert "openai" not in read_api_keys_file(api_keys_path).providers
+    assert not config_path.exists() or f"external_{provider_id}" not in config_path.read_text()
+    assert provider_id not in read_api_keys_file(api_keys_path).providers
 
 
 def test_reset_external_provider_config_removes_provider_models(
@@ -592,7 +604,7 @@ def test_update_runtime_config_rejects_non_admin_users(
     assert response.json()["detail"] == "Admin privileges required"
 
 
-@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "openai", "seedream"])
+@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "minimax", "openai", "seedream"])
 def test_set_external_provider_config_rejects_non_admin_users(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient, provider_id: str
 ) -> None:
@@ -614,7 +626,7 @@ def test_set_external_provider_config_rejects_non_admin_users(
     assert response.json()["detail"] == "Admin privileges required"
 
 
-@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "openai", "seedream"])
+@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "minimax", "openai", "seedream"])
 def test_reset_external_provider_config_rejects_non_admin_users(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient, provider_id: str
 ) -> None:

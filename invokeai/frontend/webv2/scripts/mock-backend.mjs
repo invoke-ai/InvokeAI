@@ -314,7 +314,7 @@ const matchingIntermediates = (rows, { isAdmin, ownerFilter, projectId, search }
     .filter(
       (row) =>
         !needle ||
-        [row.project_name, ...(isAdmin ? [row.user_display_name, row.user_email] : [])].some((value) =>
+        [row.project_name, ...(isAdmin ? [row.user_username, row.user_email] : [])].some((value) =>
           (value ?? '').toLowerCase().includes(needle)
         )
     );
@@ -323,13 +323,13 @@ const MOCK_USER_TOKEN = 'mock-user-token';
 
 const mockNonAdminUser = () => ({
   created_at: '2026-01-01T00:00:00Z',
-  display_name: 'Fixture User',
   email: 'fixture-user@example.com',
   is_active: true,
   is_admin: false,
   last_login_at: null,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: MOCK_USER_ID,
+  username: 'Fixture User',
 });
 
 const clone = (value) => structuredClone(value);
@@ -414,6 +414,7 @@ const EXTERNAL_PROVIDERS = [
     'Image generation with Google Gemini (Nano Banana).',
     'https://generativelanguage.googleapis.com',
   ],
+  ['minimax', 'MiniMax', 'Image generation with MiniMax H3-Image.', 'https://api.minimax.io'],
   ['openai', 'OpenAI', 'Image generation with OpenAI GPT Image.', 'https://api.openai.com'],
   [
     'seedream',
@@ -1589,6 +1590,10 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (isMultiuserCaller(faults) && path.startsWith('/api/v1/auth/')) {
         const sessionUser = { ...mockNonAdminUser(), is_admin: isAdminCaller(faults) };
         if (method === 'POST' && path === '/api/v1/auth/login') {
+          const { identifier } = await readJsonBody(request);
+          if (typeof identifier !== 'string' || identifier.trim() === '') {
+            return json(422, { detail: [{ loc: ['body', 'identifier'], msg: 'identifier is required' }] });
+          }
           return json(200, { expires_in: 86_400, token: MOCK_USER_TOKEN, user: sessionUser });
         }
         if (method === 'GET' && path === '/api/v1/auth/me') {
@@ -2287,7 +2292,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               started_at: null,
               status: 'pending',
               updated_at: now,
-              user_display_name: 'Fixture User',
+              user_username: 'Fixture User',
               user_email: 'fixture@example.test',
               user_id: MOCK_USER_ID,
             });
@@ -2352,7 +2357,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
                     'destination',
                     'batch_id',
                     'user_id',
-                    'user_display_name',
+                    'user_username',
                     'user_email',
                     'field_values',
                     'parent_item_id',
@@ -2762,7 +2767,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               .map((row) => ({
                 kind: 'project',
                 user_id: row.user_id,
-                user_display_name: row.user_display_name,
+                user_username: row.user_username,
                 user_email: row.user_email,
                 owner_id: row.project_id ?? 'unassigned',
                 name: row.project_name,

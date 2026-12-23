@@ -19,7 +19,7 @@ class TokenData(BaseModel):
     """Data stored in JWT token."""
 
     user_id: str
-    email: str
+    email: str | None = None
     is_admin: bool
     remember_me: bool = False
     # Revocation epoch copied from the user record when the token was minted. A token

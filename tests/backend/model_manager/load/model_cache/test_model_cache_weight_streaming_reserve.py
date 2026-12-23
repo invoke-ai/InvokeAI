@@ -244,21 +244,23 @@ def test_overlapping_locks_keep_the_larger_reserve_until_last_unlock(integrated_
 def test_trim_of_a_fully_resident_lock_keeps_its_working_reserve(
     cache, integrated_lock, fake_streaming, monkeypatch, room_mb, trim_mb
 ):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    from invokeai.backend.model_manager.load.model_cache import tensor_aliases
+
     _, runtime = fake_streaming
     patch_integrated_cuda(monkeypatch, host_available=128 * MB)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
     cache.memory_manager._max_vram_cache_size_gb = None
 
-    def load_all(record, budget, max_bytes, *, working_mem_bytes):
+    def fake_copy(tensor, device, *, placement):
         # Stand in for the CUDA destination only. The trim restores the real CPU shadow.
-        cached = record.cached_model
-        assert budget >= cached.total_bytes()
-        cached.model.to("meta")
-        cached._cur_vram_bytes = cached.total_bytes()
-        return cached.total_bytes(), False
+        with FakeTensorMode():
+            return torch.empty(tensor.shape, dtype=tensor.dtype, device=device)
 
-    monkeypatch.setattr(cache.memory_manager, "_move_model_to_vram", load_all)
+    monkeypatch.setattr(tensor_aliases, "copy_weight_to_device", fake_copy)
     with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert integrated_lock.resident_weight_bytes == LAYERS * WEIGHT_MB * MB
         assert not runtime.registered
         # At 27 MiB the plan fits but a pin does not. At 19 MiB even the plan is one byte short.
         room = room_mb * MB - 1

@@ -2,7 +2,8 @@
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from functools import reduce
 from pathlib import Path
 from typing import Any, Optional
 
@@ -80,11 +81,13 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
     convert_flux2_vae_bfl_to_diffusers,
+    flux2_gguf_conversion_bytes,
 )
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
+    held_tensor_bytes,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
@@ -117,6 +120,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     safetensors_backend,
     strip_layer_path_prefix,
 )
+from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
 from invokeai.backend.quantization.int8_convrot import (
@@ -129,6 +133,7 @@ from invokeai.backend.quantization.sdnq.loaders import (
     raise_on_incomplete_sdnq_load,
     sdnq_sd_loader,
 )
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.t5.t5_encoder import (
     infer_t5_encoder_config,
@@ -1678,6 +1683,9 @@ class Flux2GGUFCheckpointModel(ModelLoader):
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
         # Convert BFL format state dict to diffusers format
+        cache_bytes, host_bytes = flux2_gguf_conversion_bytes(sd)
+        if host_bytes:
+            self._ram_cache.memory_manager.admit_construction(cache_bytes, host_bytes_needed=host_bytes)
         converted_sd = convert_flux2_bfl_to_diffusers(sd)
 
         # Detect architecture from checkpoint keys
@@ -1895,6 +1903,25 @@ class FluxReduxModelLoader(ModelLoader):
 _is_sdnq_folder = is_sdnq_folder
 
 
+def _sdnq_fusion_peak_bytes(groups: Iterable[tuple[torch.Tensor, ...]]) -> int:
+    """Completed projections stay live while the next group decodes and concatenates."""
+    completed = peak = 0
+    for group in groups:
+        decoded = 0
+        dtypes = []
+        for tensor in group:
+            if isinstance(tensor, SDNQTensor):
+                size = tensor.shape.numel() * tensor.compute_dtype.itemsize
+                peak = max(peak, completed + decoded + HOST_DEQUANT_PEAK_COPIES * size)
+                decoded += size
+                dtypes.append(tensor.compute_dtype)
+            else:
+                dtypes.append(tensor.dtype)
+        completed += sum(t.shape.numel() for t in group) * reduce(torch.promote_types, dtypes).itemsize
+        peak = max(peak, completed + decoded)
+    return peak
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.Main, format=ModelFormat.SDNQQuantized)
 class FluxSDNQDiffusersModel(ModelLoader):
     """Class to load SDNQ-quantized Flux models in diffusers format."""
@@ -1992,24 +2019,21 @@ class FluxSDNQDiffusersModel(ModelLoader):
         load_state_dict_ignoring_extras(model, sd, source="SDNQ FLUX transformer", assign=True)
         return model
 
-    def _convert_diffusers_sd_to_bfl(self, sd: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def _convert_diffusers_sd_to_bfl(self, source: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Convert a Flux transformer state dict from diffusers format to BFL format.
 
-        Note: For SDNQTensor objects, Q/K/V tensors are dequantized before fusion since
-        torch.cat doesn't work with quantized tensors. Other layers retain quantization.
+        Plan every concatenation before decoding. Other layers retain their quantization.
         """
-        from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+        sd = source.copy()
+        new_sd: dict[str, torch.Tensor] = {}
+        fusions: dict[str, tuple[torch.Tensor, ...]] = {}
 
-        # Helper to dequantize SDNQTensor or return as-is
+        def plan_linear(prefix: str, target: str, *parts: str) -> None:
+            for suffix in ("bias", "weight"):
+                fusions[f"{target}.{suffix}"] = tuple(sd.pop(f"{prefix}.{part}.{suffix}") for part in parts)
+
         def maybe_dequantize(t: torch.Tensor) -> torch.Tensor:
-            if isinstance(t, SDNQTensor):
-                return t.get_dequantized_tensor()
-            return t
-
-        # Helper to fuse weights, handling SDNQTensor
-        def fuse_weights(*tensors: torch.Tensor) -> torch.Tensor:
-            dequantized = [maybe_dequantize(t) for t in tensors]
-            return torch.cat(dequantized, dim=0)
+            return t.get_dequantized_tensor() if isinstance(t, SDNQTensor) else t
 
         def _swap_scale_shift_halves(t: torch.Tensor) -> torch.Tensor:
             """Swap the (scale, shift) halves along dim 0 to (shift, scale).
@@ -2023,10 +2047,6 @@ class FluxSDNQDiffusersModel(ModelLoader):
                 return t
             scale, shift = t.chunk(2, dim=0)
             return torch.cat([shift, scale], dim=0)
-
-        # Make a shallow copy so we can pop keys
-        sd = sd.copy()
-        new_sd: dict[str, torch.Tensor] = {}
 
         # Basic 1-to-1 key conversions
         basic_key_map = {
@@ -2069,8 +2089,9 @@ class FluxSDNQDiffusersModel(ModelLoader):
             v = sd.pop(old_key, None)
             if v is not None:
                 if old_key in SWAP_SCALE_SHIFT_KEYS:
-                    v = _swap_scale_shift_halves(v)
-                new_sd[new_key] = v
+                    fusions[new_key] = (v,)
+                else:
+                    new_sd[new_key] = v
 
         # Handle the double_blocks (19 blocks for FLUX)
         block_index = 0
@@ -2078,29 +2099,10 @@ class FluxSDNQDiffusersModel(ModelLoader):
             from_prefix = f"transformer_blocks.{block_index}"
             to_prefix = f"double_blocks.{block_index}"
 
-            # txt_attn.qkv (fuse add_q, add_k, add_v)
-            new_sd[f"{to_prefix}.txt_attn.qkv.bias"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.add_q_proj.bias"),
-                sd.pop(f"{from_prefix}.attn.add_k_proj.bias"),
-                sd.pop(f"{from_prefix}.attn.add_v_proj.bias"),
+            plan_linear(
+                from_prefix, f"{to_prefix}.txt_attn.qkv", "attn.add_q_proj", "attn.add_k_proj", "attn.add_v_proj"
             )
-            new_sd[f"{to_prefix}.txt_attn.qkv.weight"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.add_q_proj.weight"),
-                sd.pop(f"{from_prefix}.attn.add_k_proj.weight"),
-                sd.pop(f"{from_prefix}.attn.add_v_proj.weight"),
-            )
-
-            # img_attn.qkv (fuse to_q, to_k, to_v)
-            new_sd[f"{to_prefix}.img_attn.qkv.bias"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.bias"),
-                sd.pop(f"{from_prefix}.attn.to_k.bias"),
-                sd.pop(f"{from_prefix}.attn.to_v.bias"),
-            )
-            new_sd[f"{to_prefix}.img_attn.qkv.weight"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.weight"),
-                sd.pop(f"{from_prefix}.attn.to_k.weight"),
-                sd.pop(f"{from_prefix}.attn.to_v.weight"),
-            )
+            plan_linear(from_prefix, f"{to_prefix}.img_attn.qkv", "attn.to_q", "attn.to_k", "attn.to_v")
 
             # 1-to-1 key mappings for double block
             double_block_key_map = {
@@ -2144,19 +2146,7 @@ class FluxSDNQDiffusersModel(ModelLoader):
             from_prefix = f"single_transformer_blocks.{block_index}"
             to_prefix = f"single_blocks.{block_index}"
 
-            # linear1 (fuse to_q, to_k, to_v, proj_mlp)
-            new_sd[f"{to_prefix}.linear1.bias"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.bias"),
-                sd.pop(f"{from_prefix}.attn.to_k.bias"),
-                sd.pop(f"{from_prefix}.attn.to_v.bias"),
-                sd.pop(f"{from_prefix}.proj_mlp.bias"),
-            )
-            new_sd[f"{to_prefix}.linear1.weight"] = fuse_weights(
-                sd.pop(f"{from_prefix}.attn.to_q.weight"),
-                sd.pop(f"{from_prefix}.attn.to_k.weight"),
-                sd.pop(f"{from_prefix}.attn.to_v.weight"),
-                sd.pop(f"{from_prefix}.proj_mlp.weight"),
-            )
+            plan_linear(from_prefix, f"{to_prefix}.linear1", "attn.to_q", "attn.to_k", "attn.to_v", "proj_mlp")
 
             # 1-to-1 key mappings for single block
             single_block_key_map = {
@@ -2176,6 +2166,18 @@ class FluxSDNQDiffusersModel(ModelLoader):
                     new_sd[f"{to_prefix}.{to_key}"] = v
 
             block_index += 1
+
+        # The source stays live throughout conversion. Only the extra peak needs fresh host space.
+        peak = _sdnq_fusion_peak_bytes(fusions.values())
+        if peak:
+            self._ram_cache.memory_manager.admit_construction(
+                held_tensor_bytes(source.values()) + peak, host_bytes_needed=peak
+            )
+        for key, group in fusions.items():
+            if len(group) == 1:
+                new_sd[key] = _swap_scale_shift_halves(group[0])
+            else:
+                new_sd[key] = torch.cat([maybe_dequantize(t) for t in group], dim=0)
 
         # Any remaining keys that weren't converted - just pass through
         for k, v in sd.items():
