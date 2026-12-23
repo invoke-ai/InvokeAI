@@ -1,0 +1,75 @@
+---
+title: MCP-Server
+description: Lassen Sie KI-Assistenten wie Claude Code mit InvokeAI Bilder und Videos generieren und verfeinern.
+sidebar:
+  order: 4
+---
+
+InvokeAI stellt das [Model Context Protocol](https://modelcontextprotocol.io) unter `/mcp` über Streamable HTTP bereit. Ein dort verbundener MCP-Client kann Ihre installierten Modelle nachschlagen, Parameter in den Panels Generate und Video setzen, Generierungen und gespeicherte Workflows in die Warteschlange stellen, auf sie warten, die Ergebnisse ansehen und Ihre Galerie organisieren: sie durchsuchen, Boards und deren Freigabe verwalten sowie Bilder und Videos verschieben, mit einem Stern markieren oder löschen.
+
+## Einen Client verbinden
+
+Der Endpunkt authentifiziert wie der Rest der API: Im Mehrbenutzermodus (dem Standard) benötigt jede Anfrage ein Bearer-Token. Sie erhalten eines, indem Sie sich über den [Login-Endpunkt](/configuration/multi-user-mode/api-guide/#login-endpoint) anmelden. Im Einzelbenutzermodus ist kein Token nötig.
+
+Das Token ist Ihre Sitzung: Wer es besitzt, hat vollen Zugriff auf Ihr Konto, nicht nur auf diese Tools. Halten Sie es aus gemeinsam genutzten Konfigurationsdateien heraus. Es läuft nach einem Tag ab, oder nach sieben Tagen, wenn Sie sich mit `remember_me` anmelden; melden Sie sich dann erneut an und aktualisieren Sie den Client.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+```
+
+**Andere Clients:** Jeder MCP-Client, der sich mit Streamable-HTTP-Servern verbindet und einen eigenen Header senden kann, funktioniert: Geben Sie ihm die URL `http://localhost:9090/mcp` und den Header `Authorization: Bearer <token>`. Clients, die sich nur per OAuth anmelden können, können sich im Mehrbenutzermodus nicht verbinden.
+
+Verwenden Sie statt `localhost:9090` Host und Port Ihres Servers. Der Endpunkt lehnt Anfragen ab, die von Webseiten gesendet werden (jede Anfrage mit einem `Origin`-Header), daher können browserbasierte Clients ihn nicht direkt verwenden.
+
+## Tools
+
+| Tool | Was es tut |
+| --- | --- |
+| `list_models` | Installierte Modelle, filterbar nach Typ und Basis: Name, Schlüssel, Basis, Typ, Format, Beschreibung, die Standardeinstellungen des Modells und seine Trigger-Phrasen. |
+| `get_image_parameters` | Die in einem Galeriebild aufgezeichneten Generierungsparameter. |
+| `set_image_parameters` | Übernimmt Parameter in das Panel Generate Ihrer geöffneten InvokeAI-Tabs, wie es `POST /api/v1/recall/{queue_id}` tut. |
+| `set_video_parameters` | Übernimmt Parameter in das Panel Video, wie es `POST /api/v1/recall/video/{queue_id}` tut. |
+| `generate_image`, `generate_video` | Übernehmen Parameter und stellen dann eine Generierung aus Ihrem zuletzt fokussierten InvokeAI-Editor-Tab in die Warteschlange, genau wie dessen Invoke-Schaltfläche, immer in die Galerie. Sie generieren mit dem, was der Tab übernehmen konnte, und geben Folgendes zurück: die `invoke_id`, die IDs der Warteschlangeneinträge in Warteschlangenreihenfolge, `requested` (die angeforderten Parameter), `effective` (die Einstellungen, mit denen der erste Eintrag läuft, vom Server aus dem eingereihten Graphen gelesen: das Modell, die Prompts in erweiterter Form, der tatsächliche Seed, Größe, Schritte und der Rest; unterscheiden sich die Einträge eines Batches nur im Seed, listet `seeds` sie alle in Warteschlangenreihenfolge auf, andernfalls listet `effective_per_item` die Einstellungen jedes Eintrags, beide in der Reihenfolge der Eintrags-IDs und mit null für einen Eintrag, der gelöscht wurde, bevor er gelesen wurde; `computed_at_run_time` nennt Einstellungen, deren Wert erst während der Generierung feststeht, etwa eine automatische LTX-2-Frame-Anzahl oder einen Seed, den ein anderer Node zieht, und `effective` lässt sie weg; können die Einstellungen nicht gelesen werden, ist `effective` null und `effective_error` nennt den Grund) und `adjusted` (was weggelassen oder geändert wurde, etwa ein VAE oder LoRA, das nicht zum Modell passt, eine Größe oder Frame-Anzahl, die auf einen vom Modell akzeptierten Wert gerundet wurde, oder eine Einstellung, die ein anderes Modell nicht hat). Sie lehnen ab und generieren nichts nur dann, wenn das Hauptmodell oder ein angefordertes Bild oder Video nicht verwendet werden kann. `denoise_strength` und `control_layers` gibt es nur auf dem Canvas und werden immer abgelehnt; eine Generierung verändert den Canvas nie. |
+| `list_workflows` | Die gespeicherten Workflows, die Sie ausführen dürfen, nach Namen: Ihre eigenen, die mitgelieferten und die für Sie freigegebenen (ein Administrator sieht alle). Eine optionale `query` durchsucht Namen und Beschreibung. |
+| `get_workflow` | Die Beschreibung eines Workflows, seine Notizen und die Felder, die sein Formular anbietet, jeweils mit Override-Schlüssel (`<node_id>.<field_name>`), Beschriftung, Node und aktuellem Wert. `needs_workflow_editor` ist bei einem Workflow vorhanden, der hier nicht ausgeführt werden kann. |
+| `run_workflow` | Stellt einen gespeicherten Workflow ohne Browser-Tab in die Warteschlange. `field_overrides` ordnet dem Override-Schlüssel eines Feldes aus `get_workflow` einen Wert zu: Ein Bild ist `{"image_name": "..."}`, ein Modell sein Name oder Schlüssel. Nur Felder, die das Formular des Workflows anbietet, können gesetzt werden, und keines, das seinen Wert von einem anderen Node erhält. Die Werte werden in den Workflow geschrieben, sodass der mit jeder Ausgabe gespeicherte Workflow sie zeigt. Workflows mit Batch- oder Generator-Nodes benötigen den Workflow-Editor. |
+| `wait_for_result` | Wartet bis zu `timeout_s` Sekunden (höchstens 60; erneut aufrufen, um weiter zu warten) auf einen Warteschlangeneintrag und gibt seinen Status, Fehler sowie die Namen der ausgegebenen Bilder und Videos zurück; `deleted`, wenn der Eintrag während des Wartens entfernt wird. Nimmt eine `item_id` oder die `invoke_id` aus `generate_image` oder `generate_video` entgegen: Dann wartet es zuerst, bis diese Anfrage eingereiht ist, listet jeden dafür eingereihten Eintrag auf und wartet auf den neuesten. `not_queued` bedeutet, dass Ihre Warteschlange noch keinen Eintrag dafür enthält oder seine Einträge entfernt wurden. Ein Tab, der seine Verbindung verloren hat, kann ihn nach dem Wiederverbinden noch einreihen, prüfen Sie also erneut, bevor Sie noch einmal generieren. |
+| `get_image` | Gibt ein Galeriebild auf `max_size` Pixel skaliert zurück (standardmäßig 1024), damit der Assistent es sehen kann. |
+| `search_gallery` | Ihre Bilder und Videos, neueste zuerst, abgeglichen wie im Suchfeld der Galerie und gefiltert nach Board, Stern, Art oder Erstellungsdatum. Ohne `board_id` durchsucht es Ihre eigenen Einträge; eine Board-ID beschränkt die Suche auf dieses Board, `all` fügt jedes für Sie freigegebene Board hinzu, und `none` steht für Ihre Einträge, die auf keinem Board liegen. Gibt die Gesamtzahl und eine Seite mit bis zu 100 Einträgen zurück. |
+| `list_boards` | Die Boards, die Sie öffnen können, nach Namen, jeweils mit Eigentümer, allgemeinem Zugriff, Archivstatus sowie Anzahl der Bilder und Videos. |
+| `list_projects` | Ihre Projekte: wo ein Board erstellt oder hinverschoben werden kann. |
+| `create_board` | Erstellt ein Board, dessen Eigentümer Sie sind, in der Bibliothek oder in einem Ihrer Projekte. |
+| `update_board` | Benennt ein Board um, archiviert es oder hebt die Archivierung auf, legt sein Titelbild fest, setzt seinen allgemeinen Zugriff (`restricted`, `viewer` oder `contributor`: die Rolle, die jedes andere Konto erhält) oder verschiebt es in eines Ihrer Projekte oder mit `library` in die Bibliothek. Den allgemeinen Zugriff ändern und verschieben kann nur der Eigentümer des Boards. |
+| `delete_board` | Löscht ein Board. Seine Bilder und Videos bleiben erhalten, auf keinem Board, es sei denn, `delete_media` ist true: Dann werden die eigenen Einträge des Eigentümers darauf endgültig gelöscht, und die Einträge anderer Benutzer bleiben erhalten, auf keinem Board. Löscht ein Administrator das Board eines anderen (`list_boards` kennzeichnet es mit `admin_override`), werden die Einträge aller Benutzer darauf gelöscht. |
+| `move_to_board` | Verschiebt Ihre Bilder und Videos auf ein Board, zu dem Sie hinzufügen dürfen, oder mit `none` von ihrem Board herunter. |
+| `set_starred` | Markiert Bilder und Videos mit einem Stern oder entfernt ihn. |
+| `delete_media` | Löscht Bilder und Videos endgültig. |
+
+Die Board- und Medien-Tools folgen denselben Regeln wie die Galerie in der Weboberfläche, weil sie dieselben API-Routen verwenden. Die Medien-Tools melden für jede Art, was erledigt wurde und welche der angegebenen Namen nicht (abgelehnt, fehlend oder fehlgeschlagen). Der Server bittet den Assistenten, vor jedem Löschen bei Ihnen nachzufragen, und kennzeichnet `delete_board` und `delete_media` als destruktiv für Clients, die vor solchen Tools nachfragen.
+
+Die Parameter-Tools nehmen ihre Einstellungen innerhalb von `parameters` entgegen, nie auf oberster Ebene, und jedes Tool lehnt Argumente ab, die es nicht kennt, sodass eine falsch platzierte oder falsch geschriebene Einstellung fehlschlägt, statt ignoriert zu werden. Zum Beispiel `generate_image` mit:
+
+```json
+{ "parameters": { "model": "<model name or key>", "positive_prompt": "a red fox in snow", "steps": 25, "seed": 1234 } }
+```
+
+Die Ressource `invokeai://models` listet die installierten Modelle mit ihren Standardeinstellungen auf, und `invokeai://models/{key}` gibt den vollständigen Eintrag eines Modells zurück.
+
+Jedes Tool handelt als der angemeldete Benutzer: Es sieht und ändert nur die Bilder, Videos, Boards, Warteschlangeneinträge und Workflows, die dieser Benutzer auch in der Weboberfläche sehen und ändern darf.
+
+## Einschränkungen
+
+- `generate_image` und `generate_video` benötigen den InvokeAI-Editor, geöffnet in einem Browser-Tab, der als derselbe Benutzer angemeldet ist. Der Graph wird von der Weboberfläche erstellt, daher wird die Anfrage an den zuletzt fokussierten Editor-Tab gesendet, der sie einreiht. Ohne einen solchen Tab schlagen die Tools fehl und schlagen `run_workflow` vor.
+- Der Tab meldet, was passiert ist: die Warteschlangeneinträge, die er eingereiht hat, oder warum er nichts eingereiht hat (zum Beispiel ist kein Modell ausgewählt oder er bereitet noch eine andere Anfrage vor), und das Tool gibt dies zurück. Wird innerhalb von 30 Sekunden nichts gemeldet oder eingereiht, gibt das Tool `unconfirmed` mit der `invoke_id` der Anfrage zurück: Der Tab kann sie noch einreihen. Der Assistent sollte `wait_for_result` mit dieser `invoke_id` aufrufen, bevor er die Generierung erneut anfordert, damit sie nicht zweimal läuft. Der Tab verwirft eine Anfrage, mit deren Einreihung er nicht innerhalb von 25 Sekunden nach Erhalt begonnen hat. Eine Anfrage, die er bereits während einer Verbindungsunterbrechung eingereiht hat, kann den Server nach dem Wiederverbinden noch erreichen.
+- Der Tab reiht die Generierung aus dem Projekt ein, das in ihm geöffnet ist. Wechseln oder schließen Sie Projekte, während die Anfrage eintrifft, wird nichts eingereiht, und das Tool meldet dies.
+- Kann ein angefordertes Bild oder Video nicht verwendet werden, lehnt der Tab die Generierung ab, nachdem er den Rest der Anfrage bereits in sein Panel übernommen hat.
+- Ein Tab, der sich nach einer kurzen Netzwerkunterbrechung wieder verbindet, ohne erneut fokussiert zu werden, kann hinter einem älteren Tab eingestuft werden, der zuletzt fokussiert wurde.
+- Der Tab ignoriert ein Ereignis, das er nicht lesen kann oder das zu einem anderen Konto gehört, ohne es zu melden, daher endet eine solche Anfrage als `unconfirmed`.
+- `effective` wird aus den Metadaten des eingereihten Graphen gelesen, zeigt also nur, was der Editor dort aufzeichnet: Zum Beispiel zeichnet ein MiniMax-H3-Video keine CFG-Skala auf und Video keinen Scheduler.
+- Eine Änderung, die noch im Prompt-Feld des Tabs getippt wird, kann den angeforderten Prompt überschreiben, bevor der Tab einreiht. Der eingereihte Prompt weicht dann von der Anfrage ab, und `adjusted` zeigt das.
+- Ein erneut versuchter Warteschlangeneintrag behält seinen Ursprung, daher listet `wait_for_result` mit einer `invoke_id` auch Wiederholungen der Einträge dieser Anfrage auf.
+- Ein Tab, der abrupt geschlossen wird (ein Absturz oder Netzwerkverlust), bleibt das Ziel, bis der Server es bemerkt, was bis zu 45 Sekunden dauern kann; eine in dieser Zeit an ihn gesendete Anfrage ist wie oben `unconfirmed`.
+- `wait_for_result` listet die Bilder und Videos auf, die der Warteschlangeneintrag selbst gespeichert hat: kein Eingabebild, das ein Node nur durchreicht, und nicht die Ausgaben von Workflows, die er aufruft.
+- Eingereihte Arbeit läuft in Ihrer Warteschlange wie jede andere Generierung und erscheint in Ihrer Galerie.

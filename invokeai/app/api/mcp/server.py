@@ -4,12 +4,14 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, Literal, Optional
+from datetime import date
+from typing import Annotated, Any, Literal, Optional
 
 import anyio
 from fastapi import HTTPException
 from mcp.server.fastmcp import Context, FastMCP, Image
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.types import ToolAnnotations
 from pydantic import ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
@@ -19,6 +21,7 @@ from starlette.types import Receive, Scope, Send
 
 from invokeai.app.api.auth_dependencies import get_current_user_or_default, security
 from invokeai.app.api.mcp import tools
+from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE, MAX_SEARCH_TEXT_LENGTH
 from invokeai.app.api.routers.recall_parameters import (
     ControlNetRecallParameter,
     IPAdapterRecallParameter,
@@ -28,6 +31,9 @@ from invokeai.app.api.routers.recall_parameters import (
 )
 from invokeai.app.api.routers.video_recall import VideoRecallParameter
 from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.board_access.board_access_common import GeneralAccess
+from invokeai.app.services.board_records.board_records_common import BOARD_NAME_MAX_LENGTH
+from invokeai.app.services.gallery.gallery_base import GalleryMediaKind
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
 # Where the endpoint leaves the authenticated user for the tools; the SDK hands tools the request that carried them.
@@ -71,7 +77,10 @@ InvokeAI generates images and videos with locally installed models.
 the steps, CFG and size its installer recommends.
 - generate_image / generate_video apply parameters to the user's most recently focused InvokeAI editor tab and \
 queue a generation from it, always to the gallery (never the canvas), so the result is a gallery image or video. They \
-need an open editor tab; run_workflow queues a saved workflow without one.
+need an open editor tab; run_workflow queues a saved workflow without one. Find a workflow with list_workflows, \
+then read its fields with get_workflow: each field's override is the key run_workflow's field_overrides takes.
+- Settings you leave out keep the panel's current values, such as an earlier negative prompt or LoRA. effective shows \
+them, adjusted does not. Send "" to clear a prompt, or strict to reset the rest of the image settings.
 - They generate with whatever the tab could apply and return requested (what you asked for), effective (the \
 settings the first queued item runs with, read from its graph: the expanded prompt, the real seed; seeds lists each \
 item's seed when a batch differs only by seed; computed_at_run_time names settings a node computes as it runs) \
@@ -84,7 +93,19 @@ always refused.
 - Every queueing tool returns queue item ids: pass one to wait_for_result, then show results with get_image. A \
 generate_* call that returns status "unconfirmed" may still be queued: call wait_for_result with its invoke_id before \
 generating again.
+- Boards (the gallery's folders): list_boards, search_gallery (images and videos by text, board, starred, kind or \
+date), list_projects, create_board, update_board (rename, archive, cover image, general_access, move between the \
+Library and a project), delete_board, and for media move_to_board, set_starred and delete_media. general_access is \
+the role every other account gets: restricted, viewer or contributor; only a board's owner can change it. Ask the \
+user before delete_media, and before delete_board, especially with delete_media, which deletes the owner's items on \
+the board for good (and everyone's, for an admin deleting another user's board).
 - To refine, read an image's parameters with get_image_parameters and generate again with the changes."""
+
+
+# Image and video names for the media tools: one batch, as the routes cap theirs.
+MediaNames = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=255)]], Field(max_length=MAX_IMAGE_BATCH_SIZE)
+]
 
 
 def _user(ctx: Context) -> TokenData:
@@ -123,7 +144,7 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
     async def set_image_parameters(parameters: ImageParameters, ctx: Context, strict: bool = False) -> dict[str, Any]:
         """Apply parameters to the Generate panel of the user's open InvokeAI tabs, without generating.
 
-        Models are given by name. With strict, parameters not given are reset. Unknown models are reported under
+        Models are given by name or key. With strict, parameters not given are reset. Unknown models are reported under
         `unresolved` and left unchanged."""
         return await anyio.to_thread.run_sync(tools.set_image_parameters, _user(ctx), parameters, strict)
 
@@ -168,14 +189,145 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
         return await tools.generate_video(_user(ctx), targets, parameters or VideoRecallParameter(), mode, strict)
 
     @mcp.tool()
+    async def list_workflows(
+        ctx: Context, query: Annotated[Optional[str], Field(max_length=MAX_SEARCH_TEXT_LENGTH)] = None
+    ) -> list[dict[str, Any]]:
+        """List the saved workflows you may run (your own, bundled and shared ones), optionally matching query
+        against name and description."""
+        return await anyio.to_thread.run_sync(tools.list_workflows, _user(ctx), query)
+
+    @mcp.tool()
+    async def get_workflow(workflow_id: str, ctx: Context) -> dict[str, Any]:
+        """A saved workflow's description and the fields its form exposes: each field's override key for
+        run_workflow, label, node and current value. needs_workflow_editor is present when it cannot run here."""
+        return await anyio.to_thread.run_sync(tools.get_workflow, _user(ctx), workflow_id)
+
+    @mcp.tool()
     async def run_workflow(
         workflow_id: str, ctx: Context, field_overrides: Optional[dict[str, Any]] = None
     ) -> dict[str, Any]:
         """Queue a saved workflow without a browser tab. Returns the queued item_ids.
 
-        field_overrides maps "<node_id>.<field_name>" to a value (an image is {"image_name": "..."}). Workflows
+        field_overrides maps a field's override key from get_workflow ("<node_id>.<field_name>", a field the
+        workflow's form exposes) to a value: an image is {"image_name": "..."}, a model its name or key. Workflows
         with batch or generator nodes need the workflow editor."""
         return await tools.run_workflow(_user(ctx), workflow_id, field_overrides or {})
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def list_boards(
+        ctx: Context,
+        query: Annotated[Optional[str], Field(max_length=BOARD_NAME_MAX_LENGTH)] = None,
+        include_archived: bool = False,
+    ) -> list[dict[str, Any]]:
+        """List the boards you can open (your own and those shared with you), by name; query matches part of the
+        name. Each has its id, owner, general_access, archived state and image and video counts; admin_override
+        marks a board only your admin rights let you change."""
+        return await anyio.to_thread.run_sync(tools.list_boards, _user(ctx), query, include_archived)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def search_gallery(
+        ctx: Context,
+        search_term: Annotated[Optional[str], Field(max_length=MAX_SEARCH_TEXT_LENGTH)] = None,
+        board_id: Optional[str] = None,
+        starred: Optional[bool] = None,
+        media_kind: Optional[GalleryMediaKind] = None,
+        created_from: Optional[date] = None,
+        created_to: Optional[date] = None,
+        offset: Annotated[int, Field(ge=0)] = 0,
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    ) -> dict[str, Any]:
+        """Find gallery images and videos you can see, newest first (an admin's searches without a board, and with
+        "none", cover every account's items). search_term matches as the gallery's search box
+        does (prompts and other metadata). Without board_id it searches your own items; board_id narrows to one board you can open, "all" adds every board
+        shared with you, and "none" means your items on no board.
+        Dates are YYYY-MM-DD, inclusive. Returns total and a page of items; show one with get_image."""
+        return await anyio.to_thread.run_sync(
+            tools.search_gallery,
+            _user(ctx),
+            search_term,
+            board_id,
+            starred,
+            media_kind,
+            created_from,
+            created_to,
+            offset,
+            limit,
+        )
+
+    @mcp.tool()
+    async def create_board(
+        name: Annotated[str, Field(min_length=1, max_length=BOARD_NAME_MAX_LENGTH)],
+        ctx: Context,
+        project_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Create a board you own, in the Library or in one of your projects. It starts restricted (only you)."""
+        return await anyio.to_thread.run_sync(tools.create_board, _user(ctx), name, project_id)
+
+    @mcp.tool()
+    async def update_board(
+        board_id: str,
+        ctx: Context,
+        name: Annotated[Optional[str], Field(min_length=1, max_length=BOARD_NAME_MAX_LENGTH)] = None,
+        archived: Optional[bool] = None,
+        cover_image_name: Optional[str] = None,
+        general_access: Optional[GeneralAccess] = None,
+        project_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Change a board: rename it, archive or unarchive it, set its cover image, set general_access (the role
+        every other account gets: restricted, viewer or contributor), or move it: project_id is one of your projects
+        (list_projects) or "library". Renaming, archiving and the cover need edit rights; general_access and moving
+        need the owner. Give only what changes."""
+        return await anyio.to_thread.run_sync(
+            tools.update_board, _user(ctx), board_id, name, archived, cover_image_name, general_access, project_id
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def list_projects(ctx: Context) -> list[dict[str, Any]]:
+        """List your projects (id, name, inbox board): where create_board and update_board can put a board."""
+        return await anyio.to_thread.run_sync(tools.list_projects, _user(ctx))
+
+    @mcp.tool()
+    async def move_to_board(
+        board_id: str,
+        ctx: Context,
+        image_names: Optional[MediaNames] = None,
+        video_names: Optional[MediaNames] = None,
+    ) -> dict[str, Any]:
+        """Move your images and videos onto a board you can add to, or with board_id "none" off their board. Returns
+        per kind what moved (done) and what did not (not_done: refused, missing or failed)."""
+        return await anyio.to_thread.run_sync(
+            tools.move_to_board, _user(ctx), board_id, image_names or [], video_names or []
+        )
+
+    @mcp.tool()
+    async def set_starred(
+        starred: bool,
+        ctx: Context,
+        image_names: Optional[MediaNames] = None,
+        video_names: Optional[MediaNames] = None,
+    ) -> dict[str, Any]:
+        """Star (starred true) or unstar images and videos. Returns per kind done and not_done."""
+        return await anyio.to_thread.run_sync(
+            tools.set_starred, _user(ctx), starred, image_names or [], video_names or []
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+    async def delete_media(
+        ctx: Context,
+        image_names: Optional[MediaNames] = None,
+        video_names: Optional[MediaNames] = None,
+    ) -> dict[str, Any]:
+        """Permanently delete images and videos you may delete. Confirm with the user first. Returns per kind what was
+        deleted (done) and what was not (not_done)."""
+        return await anyio.to_thread.run_sync(tools.delete_media, _user(ctx), image_names or [], video_names or [])
+
+    @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+    async def delete_board(board_id: str, ctx: Context, delete_media: bool = False) -> dict[str, Any]:
+        """Delete a board you own (an admin: any board). Its images and videos stay, on no board, unless delete_media
+        is true: then the owner's own items on it are deleted permanently, and other users' contributions stay, on no
+        board. An admin deleting someone else's board (admin_override in list_boards) deletes everyone's items on it.
+        Confirm with the user first."""
+        return await anyio.to_thread.run_sync(tools.delete_board, _user(ctx), board_id, delete_media)
 
     @mcp.tool()
     async def wait_for_result(

@@ -1,0 +1,75 @@
+---
+title: Servidor MCP
+description: Permite que asistentes de IA como Claude Code generen y refinen imágenes y videos con InvokeAI.
+sidebar:
+  order: 4
+---
+
+InvokeAI sirve el [Model Context Protocol](https://modelcontextprotocol.io) en `/mcp`, mediante HTTP transmisible (streamable HTTP). Un cliente MCP conectado allí puede consultar tus modelos instalados, establecer los parámetros de los paneles Generate y Video, poner en cola generaciones y workflows guardados, esperarlas, ver los resultados y organizar tu galería: buscar en ella, gestionar los tableros y su uso compartido, y mover, destacar o eliminar imágenes y videos.
+
+## Conectar un cliente
+
+El endpoint se autentica como el resto de la API: en el modo multiusuario (el predeterminado) cada solicitud necesita un token bearer. Obtén uno iniciando sesión a través del [endpoint de inicio de sesión](/configuration/multi-user-mode/api-guide/#login-endpoint). En el modo de un solo usuario no se necesita token.
+
+El token es tu sesión: quien lo tenga tiene acceso completo a tu cuenta, no solo a estas herramientas. Mantenlo fuera de los archivos de configuración compartidos. Caduca al cabo de un día, o de siete días si inicias sesión con `remember_me`; después, vuelve a iniciar sesión y actualiza el cliente.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+```
+
+**Otros clientes:** funciona cualquier cliente MCP que se conecte a servidores HTTP transmisibles y pueda enviar un encabezado personalizado: indícale la URL `http://localhost:9090/mcp` y el encabezado `Authorization: Bearer <token>`. Los clientes que solo pueden iniciar sesión con OAuth no pueden conectarse en el modo multiusuario.
+
+Usa el host y el puerto de tu servidor en lugar de `localhost:9090`. El endpoint rechaza las solicitudes enviadas por páginas web (cualquier solicitud con un encabezado `Origin`), así que los clientes basados en el navegador no pueden usarlo directamente.
+
+## Herramientas
+
+| Herramienta | Qué hace |
+| --- | --- |
+| `list_models` | Los modelos instalados, filtrables por tipo y base: nombre, clave, base, tipo, formato, descripción, los ajustes predeterminados del modelo y sus frases de activación. |
+| `get_image_parameters` | Los parámetros de generación registrados en una imagen de la galería. |
+| `set_image_parameters` | Aplica parámetros al panel Generate de tus pestañas abiertas de InvokeAI, como hace `POST /api/v1/recall/{queue_id}`. |
+| `set_video_parameters` | Aplica parámetros al panel Video, como hace `POST /api/v1/recall/video/{queue_id}`. |
+| `generate_image`, `generate_video` | Aplican parámetros y después ponen en cola una generación desde la pestaña del editor de InvokeAI que enfocaste más recientemente, exactamente como lo haría su botón Invoke, siempre hacia la galería. Generan con lo que la pestaña haya podido aplicar y devuelven el `invoke_id`, los id de los elementos de la cola en el orden de la cola, `requested` (los parámetros solicitados), `effective` (los ajustes con los que se ejecuta el primer elemento en cola, leídos por el servidor del grafo en cola: el modelo, los prompts tal como se expandieron, la semilla real, el tamaño, los pasos y el resto; cuando los elementos de un lote solo difieren en la semilla, `seeds` las enumera todas en el orden de la cola; si no, `effective_per_item` enumera los ajustes de cada elemento, ambos en el orden de los id de los elementos, con null para un elemento eliminado antes de leerse; `computed_at_run_time` nombra los ajustes cuyo valor solo se conoce cuando se ejecuta la generación, como un número de fotogramas automático de LTX-2 o una semilla que extrae otro nodo, y `effective` los omite; si no se pueden leer los ajustes, `effective` es null y `effective_error` indica por qué) y `adjusted` (lo que se descartó o cambió, como un VAE o un LoRA que no encaja con el modelo, un tamaño o un número de fotogramas ajustado a lo que admite el modelo, o un ajuste que otro modelo no tiene). Solo se niegan, sin generar nada, cuando no se puede usar el modelo principal o una imagen o un video solicitados. `denoise_strength` y `control_layers` son exclusivos del lienzo y siempre se rechazan; una generación nunca cambia el lienzo. |
+| `list_workflows` | Los workflows guardados que puedes ejecutar, por nombre: los tuyos, los incluidos y los compartidos contigo (un administrador los ve todos). Una `query` opcional busca coincidencias en el nombre y la descripción. |
+| `get_workflow` | La descripción y las notas de un workflow, y los campos que expone su formulario, cada uno con su clave de sustitución (`<node_id>.<field_name>`), etiqueta, nodo y valor actual. `needs_workflow_editor` aparece en un workflow que no se puede ejecutar aquí. |
+| `run_workflow` | Pone en cola un workflow guardado sin una pestaña del navegador. `field_overrides` asigna a la clave de sustitución de un campo, obtenida de `get_workflow`, un valor: una imagen es `{"image_name": "..."}`, un modelo su nombre o su clave. Solo se pueden establecer los campos que expone el formulario del workflow, y no uno que toma su valor de otro nodo. Los valores se escriben en el workflow, así que el workflow guardado con cada salida los muestra. Los workflows con nodos de lote o generadores necesitan el editor de workflows. |
+| `wait_for_result` | Espera hasta `timeout_s` segundos (como máximo 60; vuelve a llamarla para seguir esperando) a un elemento de la cola y devuelve su estado, su error y los nombres de las imágenes y videos de salida; `deleted` si el elemento se elimina mientras espera. Acepta un `item_id`, o el `invoke_id` de `generate_image` o `generate_video`: entonces primero espera a que esa solicitud se ponga en cola y enumera todos los elementos puestos en cola para ella, esperando al más reciente. `not_queued` significa que tu cola todavía no tiene ningún elemento para ella, o que sus elementos se borraron. Una pestaña que perdió la conexión aún puede ponerla en cola al reconectarse, así que vuelve a comprobarlo antes de generar de nuevo. |
+| `get_image` | Devuelve una imagen de la galería escalada para caber en `max_size` píxeles (1024 de forma predeterminada), para que el asistente pueda verla. |
+| `search_gallery` | Tus imágenes y videos, de más reciente a más antiguo, con las mismas coincidencias que el cuadro de búsqueda de la galería, y filtrados por tablero, destacados, tipo o fecha de creación. Sin `board_id` busca en tus propios elementos; un id de tablero lo limita a ese tablero, `all` añade todos los tableros compartidos contigo, y `none` significa tus elementos que no están en ningún tablero. Devuelve el total y una página de hasta 100 elementos. |
+| `list_boards` | Los tableros que puedes abrir, por nombre, con el propietario de cada uno, su acceso general, su estado de archivado y su número de imágenes y videos. |
+| `list_projects` | Tus proyectos: donde se puede crear un tablero o adonde se puede mover. |
+| `create_board` | Crea un tablero tuyo, en la Biblioteca o en uno de tus proyectos. |
+| `update_board` | Cambia el nombre de un tablero, lo archiva o lo desarchiva, establece su imagen de portada, establece su acceso general (`restricted`, `viewer` o `contributor`: el rol que recibe cualquier otra cuenta), o lo mueve a uno de tus proyectos o, con `library`, a la Biblioteca. Cambiar el acceso general y mover requieren ser el propietario del tablero. |
+| `delete_board` | Elimina un tablero. Sus imágenes y videos se conservan, sin tablero, salvo que `delete_media` sea true: entonces los elementos propios del propietario que hay en él se eliminan definitivamente, y los elementos de otros usuarios se conservan, sin tablero. Un administrador que elimina el tablero de otra persona (`list_boards` lo marca con `admin_override`) elimina los elementos de todos los usuarios que hay en él. |
+| `move_to_board` | Mueve tus imágenes y videos a un tablero al que puedas añadir elementos, o con `none` los saca de su tablero. |
+| `set_starred` | Destaca o deja de destacar imágenes y videos. |
+| `delete_media` | Elimina imágenes y videos definitivamente. |
+
+Las herramientas de tableros y de medios siguen las mismas reglas que la galería en la interfaz web, porque pasan por las mismas rutas de la API. Las herramientas de medios indican, para cada tipo, qué se hizo y cuáles de los nombres indicados no (rechazados, inexistentes o fallidos). El servidor pide al asistente que lo confirme contigo antes de eliminar nada, y marca `delete_board` y `delete_media` como destructivas para los clientes que preguntan antes de usar esas herramientas.
+
+Las herramientas de parámetros reciben sus ajustes dentro de `parameters`, nunca en el nivel superior, y todas las herramientas rechazan los argumentos que no aceptan, así que un ajuste mal colocado o mal escrito falla en lugar de ignorarse. Por ejemplo, `generate_image` con:
+
+```json
+{ "parameters": { "model": "<model name or key>", "positive_prompt": "a red fox in snow", "steps": 25, "seed": 1234 } }
+```
+
+El recurso `invokeai://models` enumera los modelos instalados con sus ajustes predeterminados, e `invokeai://models/{key}` devuelve el registro completo de un modelo.
+
+Cada herramienta actúa como el usuario que ha iniciado sesión: ve y cambia solo las imágenes, videos, tableros, elementos de la cola y workflows que ese usuario puede ver y cambiar en la interfaz web.
+
+## Limitaciones
+
+- `generate_image` y `generate_video` necesitan el editor de InvokeAI abierto en una pestaña del navegador con la sesión iniciada como el mismo usuario. El grafo lo construye la interfaz web, así que la solicitud se envía a la pestaña del editor que enfocaste más recientemente, que la pone en cola. Sin una, las herramientas fallan y sugieren `run_workflow`.
+- La pestaña informa de lo que ocurrió: los elementos que puso en cola, o por qué no puso nada en cola (por ejemplo, no hay ningún modelo seleccionado, o todavía está preparando otro), y la herramienta lo devuelve. Si no se informa ni se pone en cola nada en 30 segundos, la herramienta devuelve `unconfirmed` con el `invoke_id` de la solicitud: la pestaña aún puede ponerla en cola. El asistente debe llamar a `wait_for_result` con ese `invoke_id` antes de volver a pedir la generación, para que no se ejecute dos veces. La pestaña abandona una solicitud que no ha empezado a poner en cola en los 25 segundos siguientes a recibirla. Una solicitud que ya puso en cola mientras estaba desconectada aún puede llegar al servidor después de reconectarse.
+- La pestaña pone en cola la generación desde el proyecto que tiene abierto. Si cambias de proyecto o cierras proyectos mientras llega la solicitud, no se pone nada en cola y la herramienta lo indica.
+- Cuando no se puede usar una imagen o un video solicitados, la pestaña rechaza la generación después de haber aplicado ya el resto de la solicitud a su panel.
+- Una pestaña que se reconecta tras un corte de red sin volver a enfocarse puede quedar por debajo de una pestaña más antigua que se enfocó más recientemente.
+- La pestaña ignora sin informar un evento que no puede leer o que pertenece a otra cuenta, así que esa solicitud termina como `unconfirmed`.
+- `effective` se lee de los metadatos del grafo en cola, así que muestra solo lo que el editor registra allí: por ejemplo, un video de MiniMax H3 no registra la escala CFG y el video no registra el planificador.
+- Una edición que todavía se está escribiendo en el cuadro de prompt de la pestaña puede guardarse sobre el prompt solicitado antes de que la pestaña ponga la solicitud en cola. El prompt en cola difiere entonces de la solicitud, y `adjusted` lo muestra.
+- Un elemento de la cola reintentado conserva su origen, así que `wait_for_result` con un `invoke_id` también enumera los reintentos de los elementos de esa solicitud.
+- Una pestaña que se cierra de forma abrupta (un bloqueo o una pérdida de red) sigue siendo el destino hasta que el servidor se da cuenta, lo que puede tardar hasta 45 segundos; una solicitud enviada a ella en ese tiempo queda `unconfirmed`, como se indicó arriba.
+- `wait_for_result` enumera las imágenes y los videos que guardó el propio elemento de la cola: no una imagen de entrada que un nodo solo transmite, ni las salidas de los workflows a los que llama.
+- El trabajo en cola se ejecuta en tu cola como cualquier otra generación y aparece en tu galería.

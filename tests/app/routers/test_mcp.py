@@ -22,8 +22,10 @@ from invokeai.app.api.routers.video_recall import VideoRecallParameter
 from invokeai.app.api.sockets import SocketIO
 from invokeai.app.api_app import app, mcp_endpoint
 from invokeai.app.invocations.fields import ImageField
-from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.invocations.primitives import ImageInvocation, ImageOutput
 from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.board_access.board_access_common import GeneralAccess
+from invokeai.app.services.board_images.board_images_default import BoardImagesService
 from invokeai.app.services.events.events_common import (
     RecallParametersUpdatedEvent,
     UserAccessChangedEvent,
@@ -38,7 +40,9 @@ from invokeai.app.services.session_queue.session_queue_default import SessionQue
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.graph import Graph
 from invokeai.app.services.users.users_common import UserUpdateRequest
+from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.backend.model_manager.taxonomy import ModelType
 from tests.app.routers.conftest import MockApiDependencies, _auth
 from tests.app.services.session_queue.test_session_queue_status_user_scoping import _insert_queue_item
 from tests.fixtures.sqlite_database import sqlite_cursor_of
@@ -49,6 +53,13 @@ _MODULES = (
     "invokeai.app.api.routers.video_recall",
     "invokeai.app.api.routers.session_queue",
     "invokeai.app.api.routers.image_move_maintenance",
+    "invokeai.app.api.routers.boards",
+    "invokeai.app.api.routers.gallery",
+    "invokeai.app.api.routers._access",
+    "invokeai.app.api.routers.board_images",
+    "invokeai.app.api.routers.images",
+    "invokeai.app.api.routers.videos",
+    "invokeai.app.api.routers.projects",
 )
 
 
@@ -575,6 +586,31 @@ async def test_generate_refuses_a_model_that_does_not_resolve_and_stores_nothing
     assert services.client_state_persistence.get_by_key(user1.user_id, "recall_steps") == "7"
 
 
+def test_image_models_are_named_by_the_key_list_models_returns(services: Any, user1: TokenData) -> None:
+    installed = {
+        "main-key": SimpleNamespace(key="main-key", type=ModelType.Main),
+        "lora-key": SimpleNamespace(key="lora-key", type=ModelType.LoRA),
+    }
+
+    def get_model(key: str) -> Any:
+        if key not in installed:
+            raise UnknownModelException(key)
+        return installed[key]
+
+    services.model_manager.store.get_model.side_effect = get_model
+    services.model_manager.store.search_by_attr.return_value = []
+    applied = tools.set_image_parameters(
+        user1, RecallParameter(model="main-key", loras=[{"model_name": "lora-key"}, {"model_name": "main-key"}])
+    )
+    assert applied["parameters"]["model"] == "main-key"
+    assert [lora["model_key"] for lora in applied["parameters"]["loras"]] == ["lora-key"]
+    # A key of another type is not a match.
+    assert applied["unresolved"] == ["1 of 2 loras"]
+    # Not a key: found by name.
+    services.model_manager.store.search_by_attr.return_value = [installed["main-key"]]
+    assert tools.set_image_parameters(user1, RecallParameter(model="SDXL"))["parameters"]["model"] == "main-key"
+
+
 def test_a_plain_recall_stores_its_parameters_before_resolving_them(
     monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData
 ) -> None:
@@ -779,7 +815,9 @@ async def test_a_revoked_socket_stops_being_an_invoke_target(monkeypatch: pytest
     assert seen == [None]
 
 
-def _save_image(services: Any, name: str, user_id: str, is_intermediate: bool = False) -> None:
+def _save_image(
+    services: Any, name: str, user_id: str, is_intermediate: bool = False, session_id: str | None = None
+) -> None:
     services.image_records.save(
         image_name=name,
         image_origin=ResourceOrigin.INTERNAL,
@@ -789,12 +827,17 @@ def _save_image(services: Any, name: str, user_id: str, is_intermediate: bool = 
         has_workflow=False,
         is_intermediate=is_intermediate,
         user_id=user_id,
+        session_id=session_id,
     )
 
 
-def _finish(queue: SessionQueue, item_id: int, status: str, results: dict[str, Any] | None = None) -> None:
+def _finish(
+    queue: SessionQueue, item_id: int, status: str, results: dict[str, Any] | None = None, inputs: tuple[Any, ...] = ()
+) -> None:
     item = queue.get_queue_item(item_id)
     session = item.session
+    for node in inputs:
+        session.graph.add_node(node)
     session.results = results or {}
     with sqlite_cursor_of(queue) as cursor:
         cursor.execute(
@@ -814,19 +857,32 @@ async def test_wait_for_result_returns_final_outputs_to_the_owner_only(
     services: Any, user1: TokenData, user2: TokenData
 ) -> None:
     queue = services.session_queue
-    _save_image(services, "final.png", user1.user_id)
-    _save_image(services, "step.png", user1.user_id, is_intermediate=True)
     item_id = _insert_queue_item(queue, user_id=user1.user_id)
+    session_id = queue.get_queue_item(item_id).session_id
+    _save_image(services, "final.png", user1.user_id, session_id=session_id)
+    _save_image(services, "step.png", user1.user_id, is_intermediate=True, session_id=session_id)
+    # An edit's source image, named by the graph, passes through an image node's output.
+    _save_image(services, "source.png", user1.user_id, session_id="earlier")
+    # A cached decode returns the image an earlier session saved: still this job's output.
+    _save_image(services, "cached.png", user1.user_id, session_id="earlier")
     image = ImageOutput(image=ImageField(image_name="final.png"), width=10, height=10)
     intermediate = ImageOutput(image=ImageField(image_name="step.png"), width=10, height=10)
-    _finish(queue, item_id, "completed", {"decode": intermediate, "save": image})
+    source = ImageOutput(image=ImageField(image_name="source.png"), width=10, height=10)
+    cached = ImageOutput(image=ImageField(image_name="cached.png"), width=10, height=10)
+    _finish(
+        queue,
+        item_id,
+        "completed",
+        {"source": source, "decode": intermediate, "save": image, "again": cached},
+        inputs=(ImageInvocation(id="source", image=ImageField(image_name="source.png")),),
+    )
     failed_id = _insert_queue_item(queue, user_id=user1.user_id)
     _finish(queue, failed_id, "failed")
 
     assert await tools.wait_for_result(user1, item_id, timeout_s=1) == {
         "item_id": item_id,
         "status": "completed",
-        "images": ["final.png"],
+        "images": ["final.png", "cached.png"],
         "videos": [],
     }
     failed = await tools.wait_for_result(user1, failed_id, timeout_s=1)
@@ -842,25 +898,42 @@ async def test_wait_for_result_returns_a_running_item_at_its_timeout(services: A
     assert (await tools.wait_for_result(user1, item_id, timeout_s=0.05))["status"] == "pending"
 
 
-def _workflow(services: Any, owner: TokenData, is_public: bool = False, node_type: str = "add") -> str:
+def _workflow(
+    services: Any,
+    owner: TokenData,
+    is_public: bool = False,
+    node_type: str = "add",
+    name: str = "Add",
+    form: dict[str, Any] | None = None,
+    extra_nodes: list[dict[str, Any]] | None = None,
+    edges: list[dict[str, Any]] | None = None,
+    exposed: list[tuple[str, str]] | None = None,
+) -> str:
     workflow = WorkflowWithoutID(
-        name="Add",
+        name=name,
         author="",
         description="",
         version="1.0.0",
         contact="",
         tags="",
         notes="",
-        exposedFields=[],
+        exposedFields=[{"nodeId": n, "fieldName": f} for n, f in (exposed or [("add", "b")])],
         meta={"version": "3.0.0", "category": "user"},
         nodes=[
             {
                 "id": "add",
                 "type": "invocation",
-                "data": {"id": "add", "type": node_type, "inputs": {"a": {"value": 1}, "b": {"value": 2}}},
-            }
+                "data": {
+                    "id": "add",
+                    "type": node_type,
+                    "label": "Sum",
+                    "inputs": {"a": {"value": 1}, "b": {"label": "Second", "value": 2}},
+                },
+            },
+            *(extra_nodes or []),
         ],
-        edges=[],
+        edges=edges or [],
+        form=form,
     )
     return services.workflow_records.create(workflow, user_id=owner.user_id, is_public=is_public).workflow_id
 
@@ -876,7 +949,12 @@ async def test_run_workflow_queues_a_readable_workflow_with_its_overrides(
     [item_id] = queued["item_ids"]
     item = services.session_queue.get_queue_item(item_id)
     assert item.user_id == user1.user_id
-    assert [(v.node_path, v.field_name, v.value) for v in item.field_values or []] == [("add", "b", 40)]
+    # Written into the node, so the workflow saved with the output shows it too.
+    assert item.session.graph.nodes["add"].b == 40
+    assert item.workflow is not None
+    [node] = [node for node in item.workflow.nodes if node["id"] == "add"]
+    # The field keeps its name and label, without which the saved workflow does not load.
+    assert node["data"]["inputs"]["b"] == {"label": "Second", "value": 40}
     with pytest.raises(HTTPException) as refused:
         await tools.run_workflow(user2, workflow_id, {})
     assert refused.value.status_code == 403
@@ -884,13 +962,271 @@ async def test_run_workflow_queues_a_readable_workflow_with_its_overrides(
     assert (await tools.run_workflow(user2, shared_id, {}))["item_ids"]
 
 
+def test_workflows_are_listed_and_described_as_the_library_shows_them(
+    services: Any, user1: TokenData, user2: TokenData
+) -> None:
+    form = {
+        "rootElementId": "root",
+        "elements": {
+            "root": {"id": "root", "type": "container", "data": {"children": ["field-b"]}},
+            "field-b": {
+                "id": "field-b",
+                "type": "node-field",
+                "data": {"fieldIdentifier": {"nodeId": "add", "fieldName": "b"}},
+            },
+        },
+    }
+    mine = _workflow(services, user1, name="Mine", form=form)
+    shared = _workflow(services, user2, name="Shared", is_public=True)
+    hidden = _workflow(services, user2, name="Hidden")
+
+    listed = {workflow["name"]: workflow["workflow_id"] for workflow in tools.list_workflows(user1)}
+    assert listed.get("Mine") == mine and listed.get("Shared") == shared and "Hidden" not in listed
+    assert [workflow["name"] for workflow in tools.list_workflows(user1, query="Shar")] == ["Shared"]
+
+    described = tools.get_workflow(user1, mine)
+    # Only the form's field, keyed as run_workflow takes it.
+    assert described["fields"] == [
+        {"override": "add.b", "label": "Second", "node": "Sum", "description": None, "value": 2}
+    ]
+    assert "needs_workflow_editor" not in described
+    # Not listed: a field another node feeds, and one whose node is gone; run_workflow refuses both.
+    source = {"id": "seed", "type": "invocation", "data": {"id": "seed", "type": "integer", "inputs": {"value": {}}}}
+    edge = {"id": "e", "source": "seed", "sourceHandle": "value", "target": "add", "targetHandle": "a"}
+    wired = _workflow(
+        services, user1, extra_nodes=[source], edges=[edge], exposed=[("add", "a"), ("add", "b"), ("gone", "b")]
+    )
+    assert [field["override"] for field in tools.get_workflow(user1, wired)["fields"]] == ["add.b"]
+    with pytest.raises(HTTPException) as refused:
+        tools.get_workflow(user1, hidden)
+    assert refused.value.status_code == 403
+    generator = _workflow(services, user1, node_type="integer_generator")
+    assert tools.get_workflow(user1, generator)["needs_workflow_editor"] == "uses integer_generator"
+
+
+def test_boards_are_managed_with_the_board_routes_access_rules(
+    services: Any, user1: TokenData, user2: TokenData
+) -> None:
+    board = tools.create_board(user1, "Cats")
+    assert board["is_mine"] and board["general_access"] == "restricted"
+    board_id = board["board_id"]
+    assert board_id not in [b["board_id"] for b in tools.list_boards(user2)]
+    with pytest.raises(HTTPException) as refused:
+        tools.update_board(user2, board_id, name="Mine now")
+    assert refused.value.status_code == 403
+
+    # Sharing is the owner's alone; a viewer sees the board but cannot change it.
+    assert tools.update_board(user1, board_id, general_access=GeneralAccess.Viewer)["general_access"] == "viewer"
+    [shared] = tools.list_boards(user2, query="cat")
+    assert shared["board_id"] == board_id and not shared["is_mine"]
+    for changes in ({"name": "Dogs"}, {"general_access": GeneralAccess.Contributor}):
+        with pytest.raises(HTTPException) as refused:
+            tools.update_board(user2, board_id, **changes)
+        assert refused.value.status_code == 403
+    with pytest.raises(HTTPException) as refused:
+        tools.delete_board(user2, board_id)
+    assert refused.value.status_code == 403
+    with pytest.raises(tools.McpToolError, match="Nothing to change"):
+        tools.update_board(user1, board_id)
+
+    renamed = tools.update_board(user1, board_id, name="Tabbies", archived=True)
+    assert (renamed["name"], renamed["archived"]) == ("Tabbies", True)
+    assert board_id not in [b["board_id"] for b in tools.list_boards(user1)]
+    assert board_id in [b["board_id"] for b in tools.list_boards(user1, include_archived=True)]
+    assert tools.delete_board(user1, board_id)["board_id"] == board_id
+    assert board_id not in [b["board_id"] for b in tools.list_boards(user1, include_archived=True)]
+
+
+def test_an_admin_sees_which_boards_only_admin_rights_open(
+    services: Any, client: TestClient, admin_token: str, user1: TokenData
+) -> None:
+    admin = _user(client, admin_token)
+    board_id = tools.create_board(user1, "Cats")["board_id"]
+    [listed] = [board for board in tools.list_boards(admin) if board["board_id"] == board_id]
+    assert listed["admin_override"] is True
+    assert "admin_override" not in tools.list_boards(user1)[0]
+
+
+def test_search_gallery_lists_only_what_the_caller_may_see(services: Any, user1: TokenData, user2: TokenData) -> None:
+    services.urls = SimpleNamespace(
+        get_image_url=lambda name, thumbnail=False: f"/{name}", get_video_url=lambda name, thumbnail=False: f"/{name}"
+    )
+    board_id = tools.create_board(user1, "Private")["board_id"]
+    _save_image(services, "mine.png", user1.user_id)
+    services.board_image_records.add_image_to_board(board_id, "mine.png")
+    _save_image(services, "theirs.png", user2.user_id)
+
+    found = tools.search_gallery(user1)
+    assert found["total"] == 1 and [item["name"] for item in found["items"]] == ["mine.png"]
+    assert [item["name"] for item in tools.search_gallery(user1, board_id=board_id)["items"]] == ["mine.png"]
+    assert tools.search_gallery(user1, search_term="no such prompt")["total"] == 0
+    with pytest.raises(HTTPException) as refused:
+        tools.search_gallery(user2, board_id=board_id)
+    assert refused.value.status_code == 403
+
+
+def test_a_board_moves_between_the_library_and_its_owners_projects(
+    services: Any, user1: TokenData, user2: TokenData
+) -> None:
+    board_id = tools.create_board(user1, "Cats")["board_id"]
+    project_id = services.project_records.create(user1.user_id, "Mine", {}).project_id
+    others = services.project_records.create(user2.user_id, "Theirs", {}).project_id
+    assert [project["project_id"] for project in tools.list_projects(user1)] == [project_id]
+
+    assert tools.update_board(user1, board_id, project_id=project_id)["project_id"] == project_id
+    assert tools.update_board(user1, board_id, project_id=tools.LIBRARY)["project_id"] is None
+    with pytest.raises(HTTPException) as refused:
+        tools.update_board(user1, board_id, project_id=others)
+    assert refused.value.status_code == 404
+    tools.update_board(user1, board_id, general_access=GeneralAccess.Contributor)
+    with pytest.raises(HTTPException) as refused:
+        tools.update_board(user2, board_id, project_id=others)
+    assert refused.value.status_code == 403
+
+
+def _save_video(services: Any, name: str, user_id: str) -> None:
+    services.video_records.save(
+        video_name=name,
+        video_origin=ResourceOrigin.INTERNAL,
+        video_category=ImageCategory.GENERAL,
+        width=10,
+        height=10,
+        duration=1.0,
+        fps=24.0,
+        has_workflow=False,
+        user_id=user_id,
+    )
+
+
+def test_media_is_moved_and_starred_with_the_item_routes_access_rules(
+    services: Any, mock_invoker: Invoker, user1: TokenData, user2: TokenData
+) -> None:
+    services.board_images = BoardImagesService()
+    services.board_images.start(mock_invoker)
+    services.videos = VideoService()
+    services.videos.start(mock_invoker)
+    services.urls = SimpleNamespace(
+        get_image_url=lambda name, thumbnail=False: f"/{name}", get_video_url=lambda name, thumbnail=False: f"/{name}"
+    )
+    board_id = tools.create_board(user1, "Cats")["board_id"]
+    _save_image(services, "mine.png", user1.user_id)
+    _save_image(services, "theirs.png", user2.user_id)
+    _save_video(services, "mine.mp4", user1.user_id)
+    _save_video(services, "theirs.mp4", user2.user_id)
+
+    moved = tools.move_to_board(user1, board_id, ["mine.png", "theirs.png"], ["mine.mp4", "theirs.mp4"])
+    assert moved == {
+        "images": {"done": ["mine.png"], "not_done": ["theirs.png"]},
+        "videos": {"done": ["mine.mp4"], "not_done": ["theirs.mp4"]},
+    }
+    assert services.board_image_records.get_board_for_image("mine.png") == board_id
+    assert services.board_video_records.get_board_for_video("mine.mp4") == board_id
+    assert services.board_image_records.get_board_for_image("theirs.png") is None
+    # Another account cannot move media onto a board it may not add to, even its own.
+    with pytest.raises(HTTPException) as refused:
+        tools.move_to_board(user2, board_id, ["theirs.png"], [])
+    assert refused.value.status_code == 403
+    assert tools.move_to_board(user2, board_id, [], ["theirs.mp4"])["videos"]["done"] == []
+
+    starred = tools.set_starred(user1, True, ["mine.png", "theirs.png"], ["mine.mp4", "theirs.mp4"])
+    assert starred["images"] == {"done": ["mine.png"], "not_done": ["theirs.png"]}
+    assert starred["videos"] == {"done": ["mine.mp4"], "not_done": ["theirs.mp4"]}
+    assert services.image_records.get("mine.png").starred and not services.image_records.get("theirs.png").starred
+    assert tools.set_starred(user1, False, ["mine.png"], [])["images"]["done"] == ["mine.png"]
+
+    removed = tools.move_to_board(user1, "none", ["mine.png"], ["mine.mp4"])
+    assert removed["images"]["done"] == ["mine.png"] and removed["videos"]["done"] == ["mine.mp4"]
+    assert services.board_image_records.get_board_for_image("mine.png") is None
+
+
+def test_delete_media_deletes_only_what_the_caller_may_delete(
+    services: Any, disk_images: DiskImageFileStorage, user1: TokenData, user2: TokenData
+) -> None:
+    for name, owner in (("mine.png", user1), ("theirs.png", user2)):
+        disk_images.save(Image.new("RGB", (4, 4)), name)
+        _save_image(services, name, owner.user_id)
+
+    deleted = tools.delete_media(user1, ["mine.png", "theirs.png", "gone.png"], [])
+    assert deleted == {"images": {"done": ["mine.png"], "not_done": ["theirs.png", "gone.png"]}}
+    assert not services.image_records.exists("mine.png") and services.image_records.exists("theirs.png")
+
+
+@pytest.mark.anyio
+async def test_gallery_tools_refuse_out_of_bounds_arguments(services: Any, user1_token: str) -> None:
+    async with mcp_endpoint.run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            headers = {**MCP_HEADERS, **_auth(user1_token)}
+            calls = {
+                "search_gallery": {"limit": 100000},
+                "create_board": {"name": "x" * 301},
+                "delete_media": {"image_names": ["x"] * 1001},
+                "list_workflows": {"query": "x" * 4001},
+            }
+            results = {
+                name: (
+                    await http.post(
+                        "/mcp", json=_rpc("tools/call", {"name": name, "arguments": arguments}), headers=headers
+                    )
+                ).json()["result"]
+                for name, arguments in calls.items()
+            }
+    assert all(result["isError"] for result in results.values()), results
+
+
 @pytest.mark.anyio
 async def test_run_workflow_refuses_an_override_of_a_missing_field(services: Any, user1: TokenData) -> None:
-    workflow_id = _workflow(services, user1)
-    with pytest.raises(Exception, match="not found"):
-        await tools.run_workflow(user1, workflow_id, {"add.nope": 1})
+    source = {"id": "seed", "type": "invocation", "data": {"id": "seed", "type": "integer", "inputs": {"value": {}}}}
+    edge = {"id": "e", "source": "seed", "sourceHandle": "value", "target": "add", "targetHandle": "a"}
+    workflow_id = _workflow(services, user1, extra_nodes=[source], edges=[edge], exposed=[("add", "a"), ("add", "b")])
+    for path in ("add.nope", "gone.b"):
+        with pytest.raises(tools.McpToolError, match="get_workflow lists them"):
+            await tools.run_workflow(user1, workflow_id, {path: 1})
+    with pytest.raises(tools.McpToolError, match="another node"):
+        await tools.run_workflow(user1, workflow_id, {"add.a": 1})
     with pytest.raises(tools.McpToolError, match="node_id"):
         await tools.run_workflow(user1, workflow_id, {"add": 1})
+    assert services.session_queue.get_queue_status("default", user_id=user1.user_id).total == 0
+
+
+@pytest.mark.anyio
+async def test_run_workflow_takes_a_model_by_name_or_key(services: Any, user1: TokenData) -> None:
+    sd1 = SimpleNamespace(key="sd1-key", hash="blake3:abc", name="SD", base="sd-1", type="main")
+    # Same name, but neither fits the loader's field (main models for SD 1 and 2).
+    vae = SimpleNamespace(key="vae-key", hash="blake3:def", name="SD", base="sd-1", type="vae")
+    sdxl = SimpleNamespace(key="sdxl-key", hash="blake3:123", name="SD", base="sdxl", type="main")
+    installed = {model.key: model for model in (sd1, vae, sdxl)}
+    store = services.model_manager.store
+
+    def get_model(key: str) -> Any:
+        if key not in installed:
+            raise UnknownModelException(key)
+        return installed[key]
+
+    store.get_model.side_effect = get_model
+    store.search_by_attr.side_effect = lambda model_name=None, **_: [
+        model for model in installed.values() if model.name == model_name
+    ]
+    loader = {
+        "id": "loader",
+        "type": "invocation",
+        "data": {"id": "loader", "type": "main_model_loader", "inputs": {"model": {"value": None}}},
+    }
+    workflow_id = _workflow(services, user1, extra_nodes=[loader], exposed=[("loader", "model")])
+    expected = {"key": "sd1-key", "hash": "blake3:abc", "name": "SD", "base": "sd-1", "type": "main"}
+
+    for reference in ("SD", "sd1-key", {"key": "sd1-key"}):
+        [item_id] = (await tools.run_workflow(user1, workflow_id, {"loader.model": reference}))["item_ids"]
+        model = services.session_queue.get_queue_item(item_id).session.graph.nodes["loader"].model
+        assert model.model_dump(exclude={"submodel_type"}) == expected, reference
+    with pytest.raises(tools.McpToolError, match="no installed model"):
+        await tools.run_workflow(user1, workflow_id, {"loader.model": "Nope"})
+    for wrong in ("vae-key", "sdxl-key"):
+        with pytest.raises(tools.McpToolError, match="does not fit"):
+            await tools.run_workflow(user1, workflow_id, {"loader.model": wrong})
+    installed["sd1-copy"] = SimpleNamespace(**{**vars(sd1), "key": "sd1-copy"})
+    with pytest.raises(tools.McpToolError, match="2 models"):
+        await tools.run_workflow(user1, workflow_id, {"loader.model": "SD"})
 
 
 @pytest.fixture

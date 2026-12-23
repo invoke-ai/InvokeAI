@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI serves the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, over streamable HTTP. An MCP client connected there can look up your installed models, set Generate and Video panel parameters, queue generations, wait for them, and look at the results.
+InvokeAI serves the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, over streamable HTTP. An MCP client connected there can look up your installed models, set Generate and Video panel parameters, queue generations and saved workflows, wait for them, look at the results, and organize your gallery: search it, manage boards and their sharing, and move, star or delete images and videos.
 
 ## Connect a client
 
@@ -32,9 +32,22 @@ Use your server's host and port in place of `localhost:9090`. The endpoint refus
 | `set_image_parameters` | Applies parameters to the Generate panel of your open InvokeAI tabs, as `POST /api/v1/recall/{queue_id}` does. |
 | `set_video_parameters` | Applies parameters to the Video panel, as `POST /api/v1/recall/video/{queue_id}` does. |
 | `generate_image`, `generate_video` | Apply parameters, then queue a generation from your most recently focused InvokeAI editor tab, exactly as its Invoke button would, always to the gallery. They generate with whatever the tab could apply and return the `invoke_id`, the queue item ids in queue order, `requested` (the parameters asked for), `effective` (the settings the first queued item runs with, read by the server from the queued graph: the model, the prompts as expanded, the real seed, size, steps and the rest; when a batch's items differ only by seed, `seeds` lists them all in queue order, otherwise `effective_per_item` lists each item's settings, both in the order of the item ids with null for an item deleted before it was read; `computed_at_run_time` names settings whose value is only known once the generation runs, such as an LTX-2 automatic frame count or a seed another node draws, and `effective` leaves them out; if the settings cannot be read, `effective` is null and `effective_error` says why) and `adjusted` (what was dropped or changed, such as a VAE or LoRA that does not fit the model, a size or frame count snapped to what the model takes, or a setting another model does not have). They refuse, generating nothing, only when the main model or a requested image or video cannot be used. `denoise_strength` and `control_layers` are canvas-only and always refused; a generation never changes the canvas. |
-| `run_workflow` | Queues a saved workflow without a browser tab. `field_overrides` maps `<node_id>.<field_name>` to a value. Workflows with batch or generator nodes need the workflow editor. |
+| `list_workflows` | The saved workflows you may run, by name: your own, the bundled ones and those shared with you (an administrator sees all). An optional `query` matches the name and description. |
+| `get_workflow` | A workflow's description, notes and the fields its form exposes, each with its override key (`<node_id>.<field_name>`), label, node and current value. `needs_workflow_editor` is present for a workflow that cannot run here. |
+| `run_workflow` | Queues a saved workflow without a browser tab. `field_overrides` maps a field's override key from `get_workflow` to a value: an image is `{"image_name": "..."}`, a model its name or key. Only fields the workflow's form exposes can be set, and not one that takes its value from another node. The values are written into the workflow, so the workflow saved with each output shows them. Workflows with batch or generator nodes need the workflow editor. |
 | `wait_for_result` | Waits up to `timeout_s` seconds (at most 60; call again to keep waiting) for a queue item and returns its status, error, and output image and video names; `deleted` if the item is removed while it waits. Takes an `item_id`, or the `invoke_id` from `generate_image` or `generate_video`: then it first waits for that request to be queued and lists every item queued for it, waiting on the newest. `not_queued` means your queue holds no item for it yet, or its items were cleared. A tab that lost its connection may still queue it after reconnecting, so check again before generating again. |
 | `get_image` | Returns a gallery image scaled to fit `max_size` pixels (1024 by default), so the assistant can see it. |
+| `search_gallery` | Your images and videos, newest first, matched as the gallery's search box matches them, and filtered by board, starred, kind or creation date. Without `board_id` it searches your own items; a board id narrows it to that board, `all` adds every board shared with you, and `none` means your items on no board. Returns the total and a page of up to 100 items. |
+| `list_boards` | The boards you can open, by name, with each one's owner, general access, archived state and image and video counts. |
+| `list_projects` | Your projects: where a board can be created or moved. |
+| `create_board` | Creates a board you own, in the Library or one of your projects. |
+| `update_board` | Renames, archives or unarchives a board, sets its cover image, sets its general access (`restricted`, `viewer` or `contributor`: the role every other account gets), or moves it into one of your projects or, with `library`, to the Library. Changing general access and moving need the board's owner. |
+| `delete_board` | Deletes a board. Its images and videos stay, on no board, unless `delete_media` is true: then the owner's own items on it are deleted for good, and other users' items stay, on no board. An administrator deleting someone else's board (`list_boards` marks it `admin_override`) deletes everyone's items on it. |
+| `move_to_board` | Moves your images and videos onto a board you can add to, or with `none` off their board. |
+| `set_starred` | Stars or unstars images and videos. |
+| `delete_media` | Deletes images and videos for good. |
+
+The board and media tools follow the same rules as the gallery in the web UI, because they go through the same API routes. The media tools report, for each kind, what was done and which of the given names were not (refused, missing or failed). The server asks the assistant to confirm with you before it deletes anything, and marks `delete_board` and `delete_media` as destructive for clients that ask before such tools.
 
 The parameter tools take their settings inside `parameters`, never at the top level, and every tool refuses arguments it does not take, so a misplaced or misspelled setting fails instead of being ignored. For example, `generate_image` with:
 
@@ -44,7 +57,7 @@ The parameter tools take their settings inside `parameters`, never at the top le
 
 The `invokeai://models` resource lists the installed models with their default settings, and `invokeai://models/{key}` returns one model's whole record.
 
-Every tool acts as the signed-in user: it sees only the images, queue items and workflows that user may see in the web UI.
+Every tool acts as the signed-in user: it sees and changes only the images, videos, boards, queue items and workflows that user may in the web UI.
 
 ## Limitations
 
@@ -58,5 +71,5 @@ Every tool acts as the signed-in user: it sees only the images, queue items and 
 - An edit still being typed in the tab's prompt box can be saved over the requested prompt before the tab queues. The queued prompt then differs from the request, and `adjusted` shows it.
 - A retried queue item keeps its origin, so `wait_for_result` with an `invoke_id` also lists retries of that request's items.
 - A tab that closes abruptly (a crash or lost network) stays the target until the server notices, which can take up to 45 seconds; a request sent to it in that time is `unconfirmed` as above.
-- `run_workflow` checks `field_overrides` values against the field types only when the item runs, and `wait_for_result` lists the outputs of the workflow's own nodes, not those of workflows it calls.
+- `wait_for_result` lists the images and videos the queue item itself saved: not an input image a node only passes through, and not the outputs of workflows it calls.
 - Queued work runs in your queue like any other generation and appears in your gallery.

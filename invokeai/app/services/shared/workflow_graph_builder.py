@@ -172,7 +172,9 @@ def apply_workflow_inputs_to_workflow(workflow: MutableMapping[str, Any], workfl
             raise InvalidWorkflowInputError(
                 f"call_saved_workflow input '{input_name}' targets invalid child workflow inputs on '{node_id}'"
             )
-        inputs[field_name] = {"value": value}
+        # Keep the field instance's name, label and description: a saved workflow without them does not load.
+        existing = inputs.get(field_name)
+        inputs[field_name] = {**existing, "value": value} if _is_mapping(existing) else {"value": value}
 
 
 def apply_workflow_inputs_to_graph(

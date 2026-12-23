@@ -12,6 +12,7 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_image_read_access as _assert_image_read_access
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.model_records.model_records_base import UnknownModelException
 from invokeai.backend.image_util.controlnet_processor import process_controlnet_image
 from invokeai.backend.model_manager.taxonomy import ModelType
 
@@ -134,20 +135,26 @@ class RecallParameter(BaseModel):
 
 def resolve_model_name_to_key(model_name: str, model_type: ModelType = ModelType.Main) -> Optional[str]:
     """
-    Look up a model by name and return its key.
+    Look up a model by key, else by name, and return its key.
 
     Args:
-        model_name: The name of the model to look up
+        model_name: The key or name of the model to look up
         model_type: The type of model to search for (default: Main)
 
     Returns:
         The key of the first matching model, or None if not found.
     """
     logger = ApiDependencies.invoker.services.logger
+    store = ApiDependencies.invoker.services.model_manager.store
     try:
-        models = ApiDependencies.invoker.services.model_manager.store.search_by_attr(
-            model_name=model_name, model_type=model_type
-        )
+        try:
+            by_key = store.get_model(model_name)
+            if by_key.type == model_type:
+                return by_key.key
+        except UnknownModelException:
+            pass
+
+        models = store.search_by_attr(model_name=model_name, model_type=model_type)
 
         if models:
             logger.info(f"Resolved {model_type.value} model name '{model_name}' to key '{models[0].key}'")

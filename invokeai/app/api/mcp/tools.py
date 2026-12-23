@@ -7,6 +7,7 @@ Synchronous functions do blocking database and file work; async callers run them
 import io
 import uuid
 from collections.abc import Callable
+from datetime import date
 from typing import Any, Literal, Optional, Protocol
 
 import anyio
@@ -15,16 +16,35 @@ from PIL import Image
 
 from invokeai.app.api.auth_dependencies import resolve_authorized_user
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers import board_images as board_image_routes
+from invokeai.app.api.routers import boards as board_routes
+from invokeai.app.api.routers import gallery as gallery_routes
+from invokeai.app.api.routers import images as image_routes
+from invokeai.app.api.routers import projects as project_routes
+from invokeai.app.api.routers import videos as video_routes
 from invokeai.app.api.routers._access import assert_image_read_access
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.recall_parameters import RecallParameter, apply_recall_parameters
 from invokeai.app.api.routers.session_queue import get_queue_item_for_mutation
 from invokeai.app.api.routers.video_recall import VideoRecallParameter, apply_video_recall_parameters
 from invokeai.app.api.routers.workflows import get_readable_workflow
+from invokeai.app.invocations.baseinvocation import InvocationRegistry
+from invokeai.app.invocations.call_saved_workflow import CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX
+from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.auth.token_service import TokenData
-from invokeai.app.services.session_queue.session_queue_common import Batch, BatchDatum, SessionQueueItemNotFoundError
-from invokeai.app.services.shared.workflow_graph_builder import build_graph_from_workflow
-from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.app.services.board_access.board_access_common import GeneralAccess
+from invokeai.app.services.board_records.board_records_common import BoardChanges, BoardRecordOrderBy
+from invokeai.app.services.boards.boards_common import BoardDTO
+from invokeai.app.services.gallery.gallery_base import GalleryMediaKind
+from invokeai.app.services.model_records.model_records_base import UnknownModelException
+from invokeai.app.services.session_queue.session_queue_common import Batch, SessionQueueItemNotFoundError
+from invokeai.app.services.shared.pagination import SQLiteDirection
+from invokeai.app.services.shared.workflow_graph_builder import (
+    apply_workflow_inputs_to_workflow,
+    build_graph_from_workflow,
+    get_exposed_workflow_input_names,
+)
+from invokeai.app.services.workflow_records.workflow_records_common import WorkflowRecordOrderBy, WorkflowWithoutID
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
 QUEUE_ID = "default"
@@ -376,13 +396,335 @@ async def generate_video(
     )
 
 
+def list_workflows(user: TokenData, query: Optional[str] = None) -> list[dict[str, Any]]:
+    """The saved workflows the user may read, by name: as the workflow library, their own, the bundled ones and those
+    shared with them (an admin: all)."""
+    services = _services()
+
+    def page(**scope: Any) -> list[Any]:
+        return services.workflow_records.get_many(
+            order_by=WorkflowRecordOrderBy.Name,
+            direction=SQLiteDirection.Ascending,
+            categories=None,
+            query=query,
+            **scope,
+        ).items
+
+    if services.configuration.multiuser and not user.is_admin:
+        records = page(user_id=user.user_id) + page(is_public=True)
+    else:
+        records = page()
+    unique = {record.workflow_id: record for record in records}
+    return [
+        {
+            "workflow_id": record.workflow_id,
+            "name": record.name,
+            "description": record.description,
+            "category": record.category,
+            "tags": record.tags,
+            "is_public": record.is_public,
+        }
+        for record in sorted(unique.values(), key=lambda record: record.name.lower())
+    ]
+
+
+def _workflow_fields(workflow: dict[str, Any]) -> tuple[dict[str, tuple[str, str, Any]], set[tuple[str, str]]]:
+    """The fields the workflow's form exposes that its nodes still have, in form order, by override key
+    (`node_id.field_name`) with the node id, field name and invocation field; and the inputs an edge feeds."""
+    exposed = get_exposed_workflow_input_names(workflow)
+    node_types = {
+        node.get("id"): (node.get("data") or {}).get("type") for node in workflow["nodes"] if isinstance(node, dict)
+    }
+    # Form order first, then the older exposedFields list; `exposed` says which of the two is in force.
+    form = workflow.get("form") or {}
+    elements = form.get("elements") if isinstance(form.get("elements"), dict) else {}
+    identifiers = [
+        element["data"]["fieldIdentifier"]
+        for element in elements.values()
+        if isinstance(element, dict)
+        and element.get("type") == "node-field"
+        and isinstance(element.get("data"), dict)
+        and isinstance(element["data"].get("fieldIdentifier"), dict)
+    ] + list(workflow.get("exposedFields") or [])
+    fields: dict[str, tuple[str, str, Any]] = {}
+    for identifier in identifiers:
+        node_id, field_name = identifier.get("nodeId"), identifier.get("fieldName")
+        key = f"{node_id}.{field_name}"
+        if f"{CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX}{node_id}::{field_name}" not in exposed or key in fields:
+            continue
+        invocation = InvocationRegistry.get_invocation_for_type(node_types.get(node_id) or "")
+        field = invocation.model_fields.get(field_name) if invocation is not None else None
+        if field is not None:
+            fields[key] = (node_id, field_name, field)
+    connected = {(edge.get("target"), edge.get("targetHandle")) for edge in workflow["edges"] if isinstance(edge, dict)}
+    return fields, connected
+
+
+def get_workflow(user: TokenData, workflow_id: str) -> dict[str, Any]:
+    """A readable workflow's description and the fields run_workflow can override, keyed as its overrides."""
+    workflow = get_readable_workflow(workflow_id, user).workflow.model_dump()
+    nodes = {node.get("id"): node.get("data") or {} for node in workflow.get("nodes", []) if isinstance(node, dict)}
+    fields, connected = _workflow_fields(workflow)
+    listed = []
+    for key, (node_id, field_name, _) in fields.items():
+        if (node_id, field_name) in connected:
+            continue
+        node = nodes.get(node_id, {})
+        field = (node.get("inputs") or {}).get(field_name) or {}
+        listed.append(
+            {
+                "override": key,
+                "label": field.get("label") or field_name,
+                "node": node.get("label") or node.get("type"),
+                "description": field.get("description") or None,
+                "value": field.get("value"),
+            }
+        )
+    generators = sorted({node["data"]["type"] for node in workflow.get("nodes", []) if _is_generator_node(node)})
+    return {
+        "workflow_id": workflow_id,
+        "name": workflow.get("name"),
+        "description": workflow.get("description"),
+        "notes": workflow.get("notes") or None,
+        "fields": listed,
+        **({"needs_workflow_editor": f"uses {', '.join(generators)}"} if generators else {}),
+    }
+
+
+def _board(user: TokenData, board: BoardDTO) -> dict[str, Any]:
+    return {
+        "board_id": board.board_id,
+        "name": board.board_name,
+        "owner": board.owner_username,
+        "is_mine": board.user_id == user.user_id,
+        "general_access": board.general_access,
+        "archived": board.archived,
+        "project_id": board.project_id,
+        "image_count": board.image_count,
+        "video_count": board.video_count,
+        "cover_image_name": board.cover_image_name,
+        **({"admin_override": True} if board.admin_override else {}),
+    }
+
+
+# Boards and the gallery go through their REST routes, which make every access decision; the routes' query bounds are
+# not applied to a direct call, so the MCP tool signatures carry them.
+def list_boards(user: TokenData, query: Optional[str] = None, include_archived: bool = False) -> list[dict[str, Any]]:
+    """The boards the user may open (their own and those shared with them; an admin: all), by name."""
+    boards = board_routes.list_boards(
+        current_user=user,
+        order_by=BoardRecordOrderBy.Name,
+        direction=SQLiteDirection.Ascending,
+        all=True,
+        offset=None,
+        limit=None,
+        include_archived=include_archived,
+    )
+    assert isinstance(boards, list)
+    needle = query.casefold() if query else None
+    return [_board(user, board) for board in boards if needle is None or needle in board.board_name.casefold()]
+
+
+def search_gallery(
+    user: TokenData,
+    search_term: Optional[str] = None,
+    board_id: Optional[str] = None,
+    starred: Optional[bool] = None,
+    media_kind: Optional[GalleryMediaKind] = None,
+    created_from: Optional[date] = None,
+    created_to: Optional[date] = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """A page of the gallery items the user may see, newest first."""
+    page = gallery_routes.list_gallery_items(
+        current_user=user,
+        origin=None,
+        categories=None,
+        is_intermediate=False,
+        board_id=board_id,
+        offset=offset,
+        limit=limit,
+        order_dir=SQLiteDirection.Descending,
+        starred_first=False,
+        starred=starred,
+        search_term=search_term,
+        media_kind=media_kind,
+        created_from=created_from,
+        created_to=created_to,
+    )
+    fields = ("kind", "name", "width", "height", "starred", "board_id", "created_at", "duration")
+    return {
+        "total": page.total,
+        "offset": offset,
+        "items": [
+            {field: value for field in fields if (value := getattr(item, field)) is not None} for item in page.items
+        ],
+    }
+
+
+def create_board(user: TokenData, name: str, project_id: Optional[str] = None) -> dict[str, Any]:
+    return _board(user, board_routes.create_board(current_user=user, board_name=name, project_id=project_id))
+
+
+# What update_board's `project_id` takes to move a board out of its project.
+LIBRARY = "library"
+
+
+def list_projects(user: TokenData) -> list[dict[str, Any]]:
+    """The user's projects: where a board can be created or moved."""
+    return [
+        {"project_id": project.project_id, "name": project.name, "inbox_board_id": project.board_id}
+        for project in project_routes.list_projects(current_user=user)
+    ]
+
+
+def update_board(
+    user: TokenData,
+    board_id: str,
+    name: Optional[str] = None,
+    archived: Optional[bool] = None,
+    cover_image_name: Optional[str] = None,
+    general_access: Optional[GeneralAccess] = None,
+    project_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Change a board through the update route, which checks the role each changed field takes. `project_id` moves
+    it into one of the owner's projects, or with LIBRARY to the Library."""
+    fields = {
+        "board_name": name,
+        "archived": archived,
+        "cover_image_name": cover_image_name,
+        "general_access": general_access,
+    }
+    given: dict[str, Any] = {field: value for field, value in fields.items() if value is not None}
+    if project_id is not None:
+        # The change's explicit null is the Library; leaving the field out keeps the board where it is.
+        given["project_id"] = None if project_id == LIBRARY else project_id
+    if not given:
+        raise McpToolError(
+            "Nothing to change: give a new name, archived, cover_image_name, general_access or project_id."
+        )
+    changes = BoardChanges(**given)
+    return _board(user, board_routes.update_board(current_user=user, board_id=board_id, changes=changes))
+
+
+def delete_board(user: TokenData, board_id: str, delete_media: bool = False) -> dict[str, Any]:
+    """Delete a board; its media becomes uncategorized, or with `delete_media` is deleted for good."""
+    result = board_routes.delete_board(current_user=user, board_id=board_id, include_images=delete_media)
+    return result.model_dump()
+
+
+def _outcome(requested: list[str], done: list[str]) -> dict[str, list[str]]:
+    """What a batch route did, and every requested name it did not (refused, missing or failed)."""
+    done_set = set(done)
+    return {"done": list(done), "not_done": [name for name in dict.fromkeys(requested) if name not in done_set]}
+
+
+def move_to_board(user: TokenData, board_id: str, image_names: list[str], video_names: list[str]) -> dict[str, Any]:
+    """Move media onto a board, or with board_id "none" off its board, through the board routes."""
+    result: dict[str, Any] = {}
+    if image_names:
+        if board_id == "none":
+            removed = board_image_routes.remove_images_from_board(current_user=user, image_names=image_names)
+            result["images"] = _outcome(image_names, removed.removed_images)
+        else:
+            added = board_image_routes.add_images_to_board(
+                current_user=user, board_id=board_id, image_names=image_names
+            )
+            result["images"] = _outcome(image_names, added.added_images)
+    if video_names:
+        moved: list[str] = []
+        for video_name in dict.fromkeys(video_names):
+            try:
+                if board_id == "none":
+                    video_routes.remove_video_from_board(current_user=user, video_name=video_name)
+                else:
+                    video_routes.add_video_to_board(
+                        current_user=user, arg=video_routes.VideoBoardArg(board_id=board_id, video_name=video_name)
+                    )
+            except HTTPException:
+                continue  # As the image batch: a refused or missing name is reported, the rest still move.
+            moved.append(video_name)
+        result["videos"] = _outcome(video_names, moved)
+    return result
+
+
+def set_starred(user: TokenData, starred: bool, image_names: list[str], video_names: list[str]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    if image_names:
+        if starred:
+            done = image_routes.star_images_in_list(current_user=user, image_names=image_names).starred_images
+        else:
+            done = image_routes.unstar_images_in_list(current_user=user, image_names=image_names).unstarred_images
+        result["images"] = _outcome(image_names, done)
+    if video_names:
+        batch = video_routes.VideoNamesBatch(video_names=video_names)
+        if starred:
+            done = video_routes.star_videos_in_list(current_user=user, batch=batch).starred_videos
+        else:
+            done = video_routes.unstar_videos_in_list(current_user=user, batch=batch).unstarred_videos
+        result["videos"] = _outcome(video_names, done)
+    return result
+
+
+def delete_media(user: TokenData, image_names: list[str], video_names: list[str]) -> dict[str, Any]:
+    """Delete images and videos for good, through the delete routes (each name the caller may delete)."""
+    result: dict[str, Any] = {}
+    if image_names:
+        deleted = image_routes.delete_images_from_list(current_user=user, image_names=image_names).deleted_images
+        result["images"] = _outcome(image_names, deleted)
+    if video_names:
+        batch = video_routes.VideoNamesBatch(video_names=video_names)
+        result["videos"] = _outcome(
+            video_names, video_routes.delete_videos_from_list(current_user=user, batch=batch).deleted_videos
+        )
+    return result
+
+
 def _is_generator_node(node: Any) -> bool:
     data = node.get("data") if isinstance(node, dict) else None
     return isinstance(data, dict) and isinstance(data.get("type"), str) and data["type"].endswith("_generator")
 
 
+def _model_identifier(path: str, value: Any, field_extra: dict[str, Any]) -> Any:
+    """A model override as the node takes it: a name or key (or a record holding just the key) becomes the
+    installed model's full identifier, of a type and base the field takes."""
+    reference = value.get("key") if isinstance(value, dict) and "hash" not in value else value
+    if not isinstance(reference, str):
+        return value
+
+    def plain(value: Any) -> str:
+        return str(getattr(value, "value", value))  # an enum's value; the field metadata may hold either
+
+    extra_types, extra_bases = field_extra.get("ui_model_type"), field_extra.get("ui_model_base")
+    types = {plain(v) for v in extra_types} if isinstance(extra_types, (list, tuple)) else None
+    bases = {plain(v) for v in extra_bases} if isinstance(extra_bases, (list, tuple)) else None
+
+    def fits(config: Any) -> bool:
+        return (types is None or plain(config.type) in types) and (bases is None or plain(config.base) in bases)
+
+    takes = f" This field takes {'/'.join(sorted(types or ['any']))} models" + (
+        f" for {', '.join(sorted(bases))}." if bases else "."
+    )
+    store = _services().model_manager.store
+    try:
+        by_key = store.get_model(reference)
+    except UnknownModelException:
+        by_key = None
+    if by_key is not None:
+        if not fits(by_key):
+            raise McpToolError(f"Field override '{path}': model '{reference}' does not fit.{takes}")
+        return ModelIdentifierField.from_config(by_key).model_dump()
+    matches = [config for config in store.search_by_attr(model_name=reference) if fits(config)]
+    if len(matches) != 1:
+        found = "no installed model that fits" if not matches else f"{len(matches)} models; give one of their keys"
+        raise McpToolError(f"Field override '{path}': '{reference}' names {found}.{takes} list_models lists them.")
+    return ModelIdentifierField.from_config(matches[0]).model_dump()
+
+
 def build_workflow_batch(user: TokenData, workflow_id: str, field_overrides: dict[str, Any]) -> Batch:
-    """A batch running a saved workflow the user may read; `node_id.field` overrides become batch data."""
+    """A batch running a saved workflow the user may read, with `node_id.field` overrides written into its exposed
+    inputs, so the workflow saved with each output shows them."""
     record = get_readable_workflow(workflow_id, user)
     workflow = record.workflow.model_dump()
     # The editor expands generator nodes into batch data before queueing.
@@ -391,19 +733,29 @@ def build_workflow_batch(user: TokenData, workflow_id: str, field_overrides: dic
         raise McpToolError(
             f"Workflow '{workflow_id}' cannot run outside the workflow editor: it uses {', '.join(generators)}"
         )
-    try:
-        graph = build_graph_from_workflow(workflow, require_workflow_return=False)
-    except ValueError as e:
-        raise McpToolError(f"Workflow '{workflow_id}' cannot run outside the workflow editor: {e}") from e
-    data: list[list[BatchDatum]] = []
+    fields, connected = _workflow_fields(workflow)
+    inputs: dict[str, Any] = {}
     for path, value in field_overrides.items():
         node_id, _, field_name = path.rpartition(".")
         if not node_id or not field_name:
             raise McpToolError(f"Field override '{path}' must be '<node_id>.<field_name>'")
-        data.append([BatchDatum(node_path=node_id, field_name=field_name, items=[value])])
+        if path not in fields:
+            raise McpToolError(
+                f"Field override '{path}' is not a field this workflow exposes; get_workflow lists them."
+            )
+        if (node_id, field_name) in connected:
+            raise McpToolError(f"Field override '{path}' cannot be set: the field takes its value from another node.")
+        field = fields[path][2]
+        if "ModelIdentifierField" in repr(field.annotation):
+            value = _model_identifier(path, value, field.json_schema_extra or {})
+        inputs[f"{CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX}{node_id}::{field_name}"] = value
+    try:
+        apply_workflow_inputs_to_workflow(workflow, inputs)
+        graph = build_graph_from_workflow(workflow, require_workflow_return=False)
+    except ValueError as e:
+        raise McpToolError(f"Workflow '{workflow_id}' cannot be queued: {e}") from e
     return Batch(
         graph=graph,
-        data=data or None,
         origin=MCP_ORIGIN,
         workflow=WorkflowWithoutID(**{k: v for k, v in workflow.items() if k != "id"}),
     )
@@ -419,13 +771,12 @@ async def run_workflow(user: TokenData, workflow_id: str, field_overrides: dict[
     return {"item_ids": result.item_ids, "batch_id": result.batch.batch_id}
 
 
-def _output_names(results: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Non-intermediate images and videos in a session's results, in order, without duplicates."""
+def _output_names(graph: Any, results: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Non-intermediate images and videos in a session's results, in order, without duplicates; not the media its
+    graph names as inputs, which a node may only pass through. (A cached output, saved by an earlier session, stays.)"""
     services = _services()
-    images: dict[str, None] = {}
-    videos: dict[str, None] = {}
 
-    def visit(value: Any) -> None:
+    def collect(value: Any, images: dict[str, None], videos: dict[str, None]) -> None:
         if isinstance(value, dict):
             if isinstance(value.get("image_name"), str):
                 images[value["image_name"]] = None
@@ -433,17 +784,24 @@ def _output_names(results: dict[str, Any]) -> tuple[list[str], list[str]]:
                 videos[value["video_name"]] = None
             else:
                 for child in value.values():
-                    visit(child)
+                    collect(child, images, videos)
         elif isinstance(value, list):
             for child in value:
-                visit(child)
+                collect(child, images, videos)
 
+    images: dict[str, None] = {}
+    videos: dict[str, None] = {}
     for output in results.values():
-        visit(output.model_dump() if hasattr(output, "model_dump") else output)
+        collect(output.model_dump() if hasattr(output, "model_dump") else output, images, videos)
+    input_images: dict[str, None] = {}
+    input_videos: dict[str, None] = {}
+    collect(graph.model_dump(), input_images, input_videos)
 
-    def final(names: dict[str, None], get: Callable[[str], Any]) -> list[str]:
+    def final(names: dict[str, None], inputs: dict[str, None], get: Callable[[str], Any]) -> list[str]:
         kept = []
         for name in names:
+            if name in inputs:
+                continue
             try:
                 if not get(name).is_intermediate:
                     kept.append(name)
@@ -451,7 +809,10 @@ def _output_names(results: dict[str, Any]) -> tuple[list[str], list[str]]:
                 continue  # deleted since
         return kept
 
-    return final(images, services.image_records.get), final(videos, services.video_records.get)
+    return (
+        final(images, input_images, services.image_records.get),
+        final(videos, input_videos, services.video_records.get),
+    )
 
 
 def get_queue_item_result(user: TokenData, item_id: int) -> dict[str, Any]:
@@ -461,7 +822,7 @@ def get_queue_item_result(user: TokenData, item_id: int) -> dict[str, Any]:
     if item.status == "failed":
         result["error"] = {"type": item.error_type, "message": item.error_message}
     if item.status == "completed":
-        result["images"], result["videos"] = _output_names(item.session.results)
+        result["images"], result["videos"] = _output_names(item.session.graph, item.session.results)
     return result
 
 
