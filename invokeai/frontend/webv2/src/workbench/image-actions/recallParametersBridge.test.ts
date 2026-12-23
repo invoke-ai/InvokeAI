@@ -231,10 +231,11 @@ describe('registerInvokeTarget', () => {
   it('registers on each connect, saying whether it has focus, and on focus; unregisters on dispose', () => {
     const sent: unknown[] = [];
     let onStatus: (status: 'connected' | 'connecting' | 'disconnected') => void = () => {};
-    const hub: Pick<SocketHub, 'emit' | 'onConnectionChange'> = {
+    const hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'> = {
       emit: (event, payload) => {
         sent.push([event, payload]);
       },
+      on: () => () => {},
       onConnectionChange: (listener) => {
         onStatus = listener;
         listener('connecting');
@@ -246,7 +247,12 @@ describe('registerInvokeTarget', () => {
     const target = new EventTarget();
     let focused = false;
 
-    const unregister = registerInvokeTarget({ hasFocus: () => focused, hub, target: target as unknown as Window });
+    const unregister = registerInvokeTarget({
+      hasFocus: () => focused,
+      hub,
+      isVisible: () => true,
+      target: target as unknown as Window,
+    });
     expect(sent).toEqual([]);
     onStatus('connected');
     target.dispatchEvent(new Event('focus'));
@@ -267,16 +273,23 @@ describe('registerInvokeTarget', () => {
 
   it('unregisters when the page is hidden and registers again when it is restored from the back/forward cache', () => {
     const sent: unknown[] = [];
-    const hub: Pick<SocketHub, 'emit' | 'onConnectionChange'> = {
+    const hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'> = {
       emit: (event, payload) => {
         sent.push([event, payload]);
       },
+      on: () => () => {},
       onConnectionChange: () => () => {},
     };
     const target = new EventTarget();
     const pageShow = (persisted: boolean) => Object.assign(new Event('pageshow'), { persisted });
 
-    const unregister = registerInvokeTarget({ hasFocus: () => true, hub, target: target as unknown as Window });
+    let visible = false;
+    const unregister = registerInvokeTarget({
+      hasFocus: () => true,
+      hub,
+      isVisible: () => visible,
+      target: target as unknown as Window,
+    });
     target.dispatchEvent(new Event('pagehide'));
     // A first load's pageshow is not a restore; the connect registers that page.
     target.dispatchEvent(pageShow(false));
@@ -285,10 +298,40 @@ describe('registerInvokeTarget', () => {
       ['unregister_invoke_target', {}],
       ['register_invoke_target', { focused: true }],
     ]);
+    // Becoming hidden does not register; becoming visible again (a frozen tab waking) does.
+    target.dispatchEvent(new Event('visibilitychange'));
+    visible = true;
+    target.dispatchEvent(new Event('visibilitychange'));
+    expect(sent.slice(2)).toEqual([['register_invoke_target', { focused: true }]]);
+    sent.splice(2);
 
     unregister();
     target.dispatchEvent(new Event('pagehide'));
     target.dispatchEvent(pageShow(true));
     expect(sent.slice(2)).toEqual([['unregister_invoke_target', {}]]);
+  });
+
+  it('answers the backend ping until disposed', () => {
+    const handlers = new Map<string, (payload: never, ack?: unknown) => void>();
+    const hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'> = {
+      emit: () => {},
+      on: (event, handler) => {
+        handlers.set(event, handler);
+        return () => handlers.delete(event);
+      },
+      onConnectionChange: () => () => {},
+    };
+    const unregister = registerInvokeTarget({
+      hasFocus: () => true,
+      hub,
+      isVisible: () => true,
+      target: new EventTarget() as unknown as Window,
+    });
+    const ack = vi.fn();
+
+    handlers.get('invoke_target_ping')?.({} as never, ack);
+    expect(ack).toHaveBeenCalledWith(true);
+    unregister();
+    expect(handlers.has('invoke_target_ping')).toBe(false);
   });
 });

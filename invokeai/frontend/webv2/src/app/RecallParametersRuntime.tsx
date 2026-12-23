@@ -44,7 +44,13 @@ export const RecallParametersRuntime = () => {
       t,
     });
 
-    const unregister = registerInvokeTarget({ hasFocus: () => document.hasFocus(), hub: socketHub, target: window });
+    const unregister = registerInvokeTarget({
+      hasFocus: () => document.hasFocus(),
+      hub: socketHub,
+      // visibilitychange fires on the document and bubbles to the window.
+      isVisible: () => document.visibilityState === 'visible',
+      target: window,
+    });
 
     return () => {
       unregister();

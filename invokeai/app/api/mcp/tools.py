@@ -68,6 +68,8 @@ class InvokeTargets(Protocol):
 
     def invoke_target_sid(self, user_id: str) -> Optional[str]: ...
 
+    async def confirm_invoke_target(self, user_id: str) -> Optional[str]: ...
+
     def expect_invoke(self, user_id: str, invoke_id: str) -> None: ...
 
     def invoke_outcome(self, user_id: str, invoke_id: str) -> Optional[dict[str, Any]]: ...
@@ -331,7 +333,14 @@ async def _generate(
     apply: Callable[[str], dict[str, Any]],
 ) -> dict[str, Any]:
     requested = parameters.model_dump(mode="json", exclude_none=True)
-    if targets.invoke_target_sid(user.user_id) is None:
+    registered = targets.invoke_target_sid(user.user_id) is not None
+    if registered and await targets.confirm_invoke_target(user.user_id) is None:
+        raise McpToolError(
+            "The InvokeAI editor tab did not answer: it may have been closed, be asleep in the background, or have been "
+            "loaded before the server was updated. Ask the user to open or click into the editor tab, or reload it if "
+            "that does not help; or use run_workflow to queue a saved workflow without one."
+        )
+    if not registered:
         raise McpToolError(
             "No InvokeAI editor tab is open for this account, and generate_image/generate_video queue through one. "
             "Ask the user to open the InvokeAI editor, or use run_workflow to queue a saved workflow without one."

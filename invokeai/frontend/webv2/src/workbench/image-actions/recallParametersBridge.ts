@@ -100,22 +100,37 @@ const attachLazyRecallRuntime = <Module>({
  * again on each connect (a new socket id) and whenever the window gains focus. The backend prefers the latest focused
  * registration, so say whether the window has focus. Unregister on dispose, so a tab without these runtimes is never
  * picked, and when the page is hidden for good or put in the back/forward cache, so a closed tab stops being picked at
- * once rather than when its socket times out; a page restored from that cache registers again.
+ * once rather than when its socket times out; a page restored from that cache registers again. Answer the backend's
+ * `invoke_target_ping`, which it sends before each request: a tab that does not answer (its unregister was lost, it
+ * crashed or sleeps) is dropped, so a tab registers again when it becomes visible, as after waking from a freeze.
  */
 export const registerInvokeTarget = ({
   hasFocus,
   hub,
+  isVisible,
   target,
 }: {
   hasFocus: () => boolean;
-  hub: Pick<SocketHub, 'emit' | 'onConnectionChange'>;
+  isVisible: () => boolean;
+  hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'>;
   target: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }): (() => void) => {
+  // Socket.IO passes the acknowledgement callback after the payload.
+  const detachPing = hub.on('invoke_target_ping', (_payload: never, ack?: unknown) => {
+    if (typeof ack === 'function') {
+      ack(true);
+    }
+  });
   const register = (focused: boolean) => hub.emit('register_invoke_target', { focused });
   const onFocus = () => register(true);
   const unregister = () => hub.emit('unregister_invoke_target', {});
   const onPageShow = (event: Event) => {
     if ((event as PageTransitionEvent).persisted) {
+      register(hasFocus());
+    }
+  };
+  const onVisibilityChange = () => {
+    if (isVisible()) {
       register(hasFocus());
     }
   };
@@ -127,12 +142,15 @@ export const registerInvokeTarget = ({
   target.addEventListener('focus', onFocus);
   target.addEventListener('pagehide', unregister);
   target.addEventListener('pageshow', onPageShow);
+  target.addEventListener('visibilitychange', onVisibilityChange);
 
   return () => {
+    detachPing();
     detachConnection();
     target.removeEventListener('focus', onFocus);
     target.removeEventListener('pagehide', unregister);
     target.removeEventListener('pageshow', onPageShow);
+    target.removeEventListener('visibilitychange', onVisibilityChange);
     unregister();
   };
 };

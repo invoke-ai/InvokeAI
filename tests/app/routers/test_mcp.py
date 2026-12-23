@@ -184,6 +184,7 @@ def _tabs(*registered: tuple[str, str], unregistered: tuple[tuple[str, str], ...
     """A socket server with (sid, user id) sockets connected; `registered` ones offered as focused invoke targets."""
     socketio = SocketIO(FastAPI())
     socketio._sio.emit = AsyncMock()
+    socketio._sio.call = AsyncMock(return_value=None)  # every tab answers the ping
     for sid, user_id in (*unregistered, *registered):
         socketio._socket_users[sid] = {"user_id": user_id, "is_admin": False, "token_epoch": 0}
     for sid, _ in registered:
@@ -860,6 +861,59 @@ async def test_an_invoke_goes_to_the_latest_focused_editor_tab() -> None:
     await socketio._handle_disconnect("new-tab")
     assert socketio.invoke_target_sid("owner") is None
     assert socketio.invoke_target_sid("admin") == "admin-tab"
+
+
+@pytest.mark.anyio
+async def test_a_tab_that_does_not_answer_the_ping_is_dropped_for_the_next(
+    monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData
+) -> None:
+    from socketio.exceptions import TimeoutError as SocketIOTimeoutError
+
+    monkeypatch.setattr(tools, "ENQUEUE_TIMEOUT_S", 0.01)
+    # The closed tab registered last, so it is preferred; its unregister was lost.
+    socketio = _tabs(("live", user1.user_id), ("closed", user1.user_id))
+    pinged: list[str] = []
+
+    async def call(event: str, data: Any, to: str, timeout: float) -> None:
+        pinged.append(to)
+        if to == "closed":
+            raise SocketIOTimeoutError()
+
+    socketio._sio.call = call
+    await tools.generate_image(user1, socketio, RecallParameter())
+    assert pinged == ["closed", "live"]
+    assert "invoke_target" not in socketio._socket_users["closed"]
+    # The request goes to the target chosen when the event is emitted.
+    assert socketio.invoke_target_sid(user1.user_id) == "live"
+
+    # With no tab answering, it refuses before anything is sent, saying a tab is registered but silent.
+    socketio._socket_users["live"].pop("invoke_target")
+    socketio._socket_users["closed"]["invoke_target"] = (True, next(socketio._invoke_target_order))
+    services.events.events.clear()
+    with pytest.raises(tools.McpToolError, match="did not answer"):
+        await tools.generate_image(user1, socketio, RecallParameter())
+    assert services.events.events == []
+
+
+@pytest.mark.anyio
+async def test_the_ping_keeps_a_tab_that_registered_again_and_never_loops_past_the_tabs_it_started_with() -> None:
+    from socketio.exceptions import TimeoutError as SocketIOTimeoutError
+
+    socketio = _tabs(("tab", "owner"))
+    pings = 0
+
+    async def call(event: str, data: Any, to: str, timeout: float) -> None:
+        nonlocal pings
+        pings += 1
+        # The tab registers again (a focus) while the ping is out, then the ping times out.
+        await socketio._handle_register_invoke_target(to, {"focused": True})
+        raise SocketIOTimeoutError()
+
+    socketio._sio.call = call
+    assert await socketio.confirm_invoke_target("owner") is None
+    assert pings == 1
+    # Its newer registration is not the one the ping went unanswered for.
+    assert socketio.invoke_target_sid("owner") == "tab"
 
 
 @pytest.mark.anyio

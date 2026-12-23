@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 from socketio import ASGIApp, AsyncServer
+from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Message, Receive, Scope, Send
 
@@ -231,6 +232,10 @@ class SocketIO:
     _unsub_bulk_download = "unsubscribe_bulk_download"
     _register_invoke_target = "register_invoke_target"
     _unregister_invoke_target = "unregister_invoke_target"
+    _invoke_target_ping = "invoke_target_ping"
+    # Long enough for a background tab, whose event handling the browser does not throttle the way it does timers, on
+    # a long-polling transport; short against the caller's wait for the tab to queue.
+    INVOKE_TARGET_ACK_TIMEOUT_S = 5.0
     _invoke_failed = "invoke_failed"
     _invoke_queued = "invoke_queued"
 
@@ -932,6 +937,29 @@ class SocketIO:
             if info.get("user_id") == user_id and "invoke_target" in info
         ]
         return max(targets)[1] if targets else None
+
+    async def confirm_invoke_target(self, user_id: str) -> str | None:
+        """The user's editor tab a requested generation goes to, once it has answered a ping; registrations that do not
+        answer are dropped, best first. A closed tab's pagehide unregister can be lost (long polling sends it as a
+        request the unloading page cancels), and a crashed or asleep one sends none; either would otherwise stay the
+        target until its socket's ping timeout, longer than the caller waits. Pings at most as many tabs as were registered
+        when it started, so a tab that keeps registering again without answering cannot hold the caller."""
+        registered = sum(
+            1 for info in self._socket_users.values() if info.get("user_id") == user_id and "invoke_target" in info
+        )
+        for _ in range(registered):
+            if (sid := self.invoke_target_sid(user_id)) is None:
+                break
+            registration = self._socket_users[sid]["invoke_target"]
+            try:
+                await self._sio.call(self._invoke_target_ping, {}, to=sid, timeout=self.INVOKE_TARGET_ACK_TIMEOUT_S)
+                return sid
+            except SocketIOTimeoutError:
+                info = self._socket_users.get(sid)
+                # Unless the tab registered again meanwhile: that registration is newer than the ping.
+                if info is not None and info.get("invoke_target") == registration:
+                    info.pop("invoke_target", None)
+        return None
 
     def expect_invoke(self, user_id: str, invoke_id: str) -> None:
         """Start accepting the user's tab's report on this request."""
