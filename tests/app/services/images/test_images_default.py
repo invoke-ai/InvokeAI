@@ -366,6 +366,31 @@ def test_create_rolls_back_record_and_files_when_thumbnail_save_fails(
         image.close()
 
 
+def test_create_removes_the_saved_image_when_reading_it_back_fails_and_a_retry_saves_one(
+    real_image_service: tuple[ImageService, ImageRecordStorage, DiskImageFileStorage],
+) -> None:
+    # #10652: the record and files are written before the DTO is read back, and the caller only learns the save failed.
+    service, records, storage = real_image_service
+    services = service._ImageService__invoker.services  # type: ignore[attr-defined]
+    services.names.create_image_name.side_effect = ["failed.png", "retried.png"]
+    real_get_dto = service.get_dto
+
+    with Image.new("RGB", (32, 32), "red") as image:
+        with patch.object(service, "get_dto", side_effect=OSError("readback failure")):
+            with pytest.raises(OSError, match="readback failure"):
+                service.create(image=image, image_origin=ResourceOrigin.EXTERNAL, image_category=ImageCategory.GENERAL)
+
+        assert not records.exists("failed.png")
+        assert not storage.get_path("failed.png").exists()
+        assert not storage.get_path("failed.png", thumbnail=True).exists()
+
+        dto = service.create(image=image, image_origin=ResourceOrigin.EXTERNAL, image_category=ImageCategory.GENERAL)
+
+    assert dto == real_get_dto("retried.png")
+    assert [record.image_name for record in records.get_many(limit=10).items] == ["retried.png"]
+    assert storage.get_path("retried.png", thumbnail=True).exists()
+
+
 def test_create_accepts_large_16_bit_image(
     real_image_service: tuple[ImageService, ImageRecordStorage, DiskImageFileStorage],
 ) -> None:

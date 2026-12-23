@@ -164,7 +164,15 @@ class ImageService(ImageServiceABC):
                     image_subfolder=image_subfolder,
                 )
                 self._record_file_size(image_name, image_subfolder)
-            image_dto = self.get_dto(image_name)
+            try:
+                image_dto = self.get_dto(image_name)
+            except Exception:
+                # The record and files are written, but the caller only learns that the save
+                # failed. Leaving them would put an image in the gallery that nothing refers to,
+                # and a retry would add a second copy.
+                self.__invoker.services.logger.error(f"Failed to read back saved image {image_name}")
+                self.__clean_up_failed_save(image_name, image_subfolder)
+                raise
 
             self._on_changed(image_dto)
             return image_dto
