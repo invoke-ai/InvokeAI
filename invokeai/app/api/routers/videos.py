@@ -41,6 +41,7 @@ from invokeai.app.api.routers._access import (
     assert_video_read_access as _assert_video_read_access,
 )
 from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_SEARCH_TEXT_LENGTH, MAX_VIDEO_BATCH_SIZE
+from invokeai.app.api.routers.gallery_events import announces_gallery_change
 from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -630,6 +631,7 @@ async def upload_video(
 # every other request and socket event — for the duration of the delete. The batch
 # siblings below are sync for the same reason.
 @videos_router.delete("/i/{video_name}", operation_id="delete_video", response_model=DeleteVideosResult)
+@announces_gallery_change
 def delete_video(
     current_user: CurrentUserOrDefault,
     video_name: str = PathParam(description="The name of the video to delete"),
@@ -660,6 +662,7 @@ def delete_video(
 
 
 @videos_router.post("/delete", operation_id="delete_videos_from_list", response_model=DeleteVideosResult)
+@announces_gallery_change
 def delete_videos_from_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
@@ -674,6 +677,7 @@ def delete_videos_from_list(
 
 
 @videos_router.delete("/uncategorized", operation_id="delete_uncategorized_videos", response_model=DeleteVideosResult)
+@announces_gallery_change
 def delete_uncategorized_videos(
     current_user: CurrentUserOrDefault,
 ) -> DeleteVideosResult:
@@ -1097,6 +1101,7 @@ def copy_videos_to_board(
 
 
 @videos_router.post("/star", operation_id="star_videos_in_list", response_model=StarredVideosResult)
+@announces_gallery_change
 def star_videos_in_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
@@ -1111,6 +1116,7 @@ def star_videos_in_list(
 
 
 @videos_router.post("/unstar", operation_id="unstar_videos_in_list", response_model=UnstarredVideosResult)
+@announces_gallery_change
 def unstar_videos_in_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
@@ -1134,6 +1140,7 @@ class VideoBoardArg(BaseModel):
     operation_id="add_video_to_board",
     response_model=AddVideosToBoardResult,
 )
+@announces_gallery_change
 def add_video_to_board(
     current_user: CurrentUserOrDefault,
     arg: VideoBoardArg = Body(),
@@ -1162,6 +1169,7 @@ def add_video_to_board(
     operation_id="remove_video_from_board",
     response_model=RemoveVideosFromBoardResult,
 )
+@announces_gallery_change
 def remove_video_from_board(
     current_user: CurrentUserOrDefault,
     video_name: str = Body(description="The name of the video to remove from its board", embed=True),

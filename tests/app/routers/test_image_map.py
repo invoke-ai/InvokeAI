@@ -2207,3 +2207,74 @@ def test_an_unknown_media_kind_is_rejected(client: TestClient, path: str) -> Non
     response = client.get(path, params={"q": "cat", "media_kind": "audio"})
 
     assert response.status_code == 422
+
+
+@pytest.fixture
+def mcp_tools(monkeypatch, client: TestClient, mock_invoker: Invoker):
+    """The MCP tools, reading the same services as the routes above."""
+    from invokeai.app.api.mcp import tools
+
+    monkeypatch.setattr(tools, "ApiDependencies", MockApiDependencies(mock_invoker))
+    return tools
+
+
+def _system_user():
+    from invokeai.app.services.auth.token_service import TokenData
+
+    return TokenData(user_id=SYSTEM_USER_ID, email="system@system.invokeai", is_admin=True)
+
+
+@pytest.mark.anyio
+async def test_mcp_content_search_returns_gallery_items_with_scores(
+    mock_invoker: Invoker, image_index_service: FakeImageIndexService, mcp_tools
+) -> None:
+    _seed_embedded_image(mock_invoker, "cat.png")
+    _seed_embedded_video(mock_invoker, "cat.mp4")
+    # A ranked item deleted before it is described is left out.
+    image_index_service.search_results = [
+        (IndexedItem("image", "cat.png"), 0.31),
+        (IndexedItem("image", "gone.png"), 0.2),
+        (IndexedItem("video", "cat.mp4"), 0.12),
+    ]
+
+    found = await mcp_tools.search_gallery_by_content(_system_user(), query="a tabby cat", limit=5)
+
+    assert image_index_service.embedded_texts == ["a tabby cat"]
+    # Both kinds unless one is asked for.
+    assert image_index_service.search_kinds == [("image", "video")]
+    assert [(item["kind"], item["name"], item["score"]) for item in found["items"]] == [
+        ("image", "cat.png", 0.31),
+        ("video", "cat.mp4", 0.12),
+    ]
+    assert found["items"][0]["width"] == 16 and found["items"][1]["duration"] == 2.0
+
+    await mcp_tools.search_gallery_by_content(_system_user(), image_name="cat.png", media_kind="image")
+    assert image_index_service.search_kinds[-1] == ("image",)
+
+
+@pytest.mark.anyio
+async def test_mcp_content_search_is_scoped_to_what_a_user_may_see(
+    multiuser, mock_invoker: Invoker, image_index_service: FakeImageIndexService, mcp_tools
+) -> None:
+    from invokeai.app.services.auth.token_service import TokenData
+
+    user = TokenData(user_id="alice", email="alice@example.com", is_admin=False)
+    await mcp_tools.search_gallery_by_content(user, query="cats", limit=7)
+    assert image_index_service.search_calls[-1] == ("alice", 7)
+    with pytest.raises(HTTPException) as refused:
+        await mcp_tools.search_gallery_by_content(user, query="cats", board_id="someone-elses-board")
+    assert refused.value.status_code in (403, 404)
+
+
+@pytest.mark.anyio
+async def test_mcp_content_search_reports_why_it_cannot_search(
+    image_index_service: FakeImageIndexService, mcp_tools
+) -> None:
+    with pytest.raises(HTTPException, match="exactly one"):
+        await mcp_tools.search_gallery_by_content(_system_user(), query="cats", image_name="a.png")
+    image_index_service.text_unavailable = True
+    with pytest.raises(HTTPException, match="text encoder"):
+        await mcp_tools.search_gallery_by_content(_system_user(), query="cats")
+    image_index_service._model_id = None
+    with pytest.raises(HTTPException, match="not enabled"):
+        await mcp_tools.search_gallery_by_content(_system_user(), query="cats")

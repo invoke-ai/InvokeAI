@@ -40,6 +40,7 @@ from invokeai.app.services.shared.database.dialect import (
     bound_set,
     fixed_limit,
     like_prefix,
+    like_suffix,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, locking, mapped, read, write
 from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
@@ -883,6 +884,17 @@ class SessionQueueQueries(QueryModule):
         origin = _origin(origin_prefix, conn.dialect.name)
         statement = _item_ids(descending, owner_id is not None, limit is not None, origin.globs)
         parameters = {"queue_id": queue_id, "owner_id": owner_id, "limit": limit, **origin.parameters}
+        return list(conn.execute(statement, parameters).scalars().all())
+
+    @read
+    def item_ids_by_origin_suffix(
+        self, conn: Connection, queue_id: str, owner_id: str, origin_suffix: str
+    ) -> list[int]:
+        """The ids of the account's items in the queue whose origin ends with `origin_suffix` (case-insensitively), newest
+        first."""
+        pattern = like_suffix(origin_suffix, conn.dialect.name)
+        statement = _item_ids(descending=True, by_owner=True, limited=False, origin=pattern.globs)
+        parameters = {"queue_id": queue_id, "owner_id": owner_id, **pattern.bind("origin_pattern", pattern.globs)}
         return list(conn.execute(statement, parameters).scalars().all())
 
     @mapped(_lineage)

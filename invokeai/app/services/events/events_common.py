@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Coroutine, Generic, Literal, Op
 
 from fastapi_events.handlers.local import local_handler
 from fastapi_events.registry.payload_schema import registry as payload_schema
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from invokeai.app.services.image_records.image_records_common import ImageCategory
 from invokeai.app.services.intermediates.intermediates_common import IntermediatesOperation
@@ -937,10 +937,19 @@ class RecallParametersUpdatedEvent(QueueEventBase):
 
     user_id: str = Field(description="The ID of the user whose recall parameters were updated")
     parameters: dict[str, Any] = Field(description="The recall parameters that were updated")
+    invoke_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "When set, the receiving client queues a generation after applying the parameters and uses this id as the "
+            "queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only."
+        ),
+    )
 
     @classmethod
-    def build(cls, queue_id: str, user_id: str, parameters: dict[str, Any]) -> "RecallParametersUpdatedEvent":
-        return cls(queue_id=queue_id, user_id=user_id, parameters=parameters)
+    def build(
+        cls, queue_id: str, user_id: str, parameters: dict[str, Any], invoke_id: Optional[str] = None
+    ) -> "RecallParametersUpdatedEvent":
+        return cls(queue_id=queue_id, user_id=user_id, parameters=parameters, invoke_id=invoke_id)
 
 
 VideoRecallAction: TypeAlias = Literal["parameters", "initial_video", "reference_video", "conditioning_video", "image"]
@@ -1002,6 +1011,13 @@ class VideoRecallRequestedEvent(QueueEventBase):
             "of a model that takes references, otherwise to the free frame slot"
         ),
     )
+    invoke_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "When set, the receiving client queues a generation after applying the parameters and uses this id as the "
+            "queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only."
+        ),
+    )
 
     @model_validator(mode="after")
     def _role_iff_conditioning_video(self) -> "VideoRecallRequestedEvent":
@@ -1011,6 +1027,8 @@ class VideoRecallRequestedEvent(QueueEventBase):
             raise ValueError("image is given with, and only with, an image action")
         if self.append and self.action != "image":
             raise ValueError("append is given only with an image action")
+        if self.invoke_id is not None and self.action != "parameters":
+            raise ValueError("invoke_id is given only with a parameters action")
         return self
 
     @classmethod
@@ -1026,6 +1044,7 @@ class VideoRecallRequestedEvent(QueueEventBase):
         conditioning_role: Optional[VideoRecallConditioningRole] = None,
         image: Optional[VideoRecallImage] = None,
         append: bool = False,
+        invoke_id: Optional[str] = None,
     ) -> "VideoRecallRequestedEvent":
         return cls(
             queue_id=queue_id,
@@ -1038,6 +1057,7 @@ class VideoRecallRequestedEvent(QueueEventBase):
             conditioning_role=conditioning_role,
             image=image,
             append=append,
+            invoke_id=invoke_id,
         )
 
 
@@ -1136,6 +1156,35 @@ class ImageUploadedEvent(MediaUploadedEventBase):
             user_id=user_id,
             board_id=board_id,
         )
+
+
+@payload_schema.register
+class GalleryChangedEvent(EventBase):
+    """Event model for gallery_changed
+
+    Tells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,
+    edited or deleted, so open galleries refresh. Sent to those who can see an affected board (see
+    `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see.
+    """
+
+    __event_name__ = "gallery_changed"
+
+    user_id: str = Field(description="The user who made the change")
+    board_ids: list[str] = Field(description="The boards whose contents or settings changed; 'none' for no board")
+
+    # Server-side routing only, never sent: who may see the boards, as decided when the change was made. A board that
+    # was deleted or made private can no longer say who saw it before.
+    _everyone: bool = PrivateAttr(default=False)
+    _audience_user_ids: tuple[str, ...] = PrivateAttr(default=())
+
+    @classmethod
+    def build(
+        cls, user_id: str, board_ids: list[str], everyone: bool, audience_user_ids: tuple[str, ...]
+    ) -> "GalleryChangedEvent":
+        event = cls(user_id=user_id, board_ids=board_ids)
+        event._everyone = everyone
+        event._audience_user_ids = audience_user_ids
+        return event
 
 
 @payload_schema.register

@@ -47051,6 +47051,32 @@
         "title": "FrontendConfig",
         "description": "Presentation settings any signed-in user may read; never include private runtime configuration here."
       },
+      "GalleryChangedEvent": {
+        "description": "Event model for gallery_changed\n\nTells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,\nedited or deleted, so open galleries refresh. Sent to those who can see an affected board (see\n`SocketIO._handle_gallery_changed`); \"none\" stands for items on no board, which only their owners see.",
+        "properties": {
+          "timestamp": {
+            "description": "The timestamp of the event",
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "user_id": {
+            "description": "The user who made the change",
+            "title": "User Id",
+            "type": "string"
+          },
+          "board_ids": {
+            "description": "The boards whose contents or settings changed; 'none' for no board",
+            "items": {
+              "type": "string"
+            },
+            "title": "Board Ids",
+            "type": "array"
+          }
+        },
+        "required": ["timestamp", "user_id", "board_ids"],
+        "title": "GalleryChangedEvent",
+        "type": "object"
+      },
       "GalleryItem": {
         "properties": {
           "kind": {
@@ -115962,9 +115988,22 @@
             "description": "The recall parameters that were updated",
             "title": "Parameters",
             "type": "object"
+          },
+          "invoke_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.",
+            "title": "Invoke Id"
           }
         },
-        "required": ["timestamp", "queue_id", "user_id", "parameters"],
+        "required": ["timestamp", "queue_id", "user_id", "parameters", "invoke_id"],
         "title": "RecallParametersUpdatedEvent",
         "type": "object"
       },
@@ -133741,6 +133780,19 @@
             "description": "For `image`: add the image after the panel's own instead of replacing them -- to the reference images of a model that takes references, otherwise to the free frame slot",
             "title": "Append",
             "type": "boolean"
+          },
+          "invoke_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.",
+            "title": "Invoke Id"
           }
         },
         "required": [
@@ -133754,7 +133806,8 @@
           "video",
           "conditioning_role",
           "image",
-          "append"
+          "append",
+          "invoke_id"
         ],
         "title": "VideoRecallRequestedEvent",
         "type": "object"

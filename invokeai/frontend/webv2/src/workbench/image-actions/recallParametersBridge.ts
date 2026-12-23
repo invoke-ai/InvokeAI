@@ -7,7 +7,7 @@ import { createLogger } from '@platform/logging/logger';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 
-import type { PendingRecallEvent, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
+import type { InvokeFailureReason, PendingRecallEvent, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
 import type { createRecallParametersRuntime } from './recallParametersRuntime';
 import type { ExternalGenerationRevealContext, revealExternalGeneration } from './revealExternalGeneration';
 import type { createVideoRecallRuntime } from './videoRecallRuntime';
@@ -33,7 +33,7 @@ const attachLazyRecallRuntime = <Module>({
   commands: Pick<WorkbenchCommands, 'notifications'>;
   create: (module: Module, replay: PendingRecallEvent[]) => RecallRuntime;
   eventName: string;
-  hub: Pick<SocketHub, 'on'>;
+  hub: Pick<SocketHub, 'emit' | 'on'>;
   load: () => Promise<Module>;
   queries: Pick<WorkbenchQueries, 'getSnapshot'>;
 }): RecallRuntime => {
@@ -41,9 +41,19 @@ const attachLazyRecallRuntime = <Module>({
   let loading: Promise<void> | null = null;
   let runtime: RecallRuntime | null = null;
   const pending: PendingRecallEvent[] = [];
+  // Buffered events that ask for a generation will never run: tell the backend, then drop them all.
+  const failPendingInvokes = (reason: InvokeFailureReason) => {
+    for (const { payload } of pending.splice(0)) {
+      // As `invokeIdOf`, which this boot-graph module may not import.
+      const invokeId = (payload as { invoke_id?: unknown } | null)?.invoke_id;
+      if (typeof invokeId === 'string' && invokeId) {
+        hub.emit('invoke_failed', { invoke_id: invokeId, reason, skipped: [] });
+      }
+    }
+  };
 
   let detachBuffer: (() => void) | null = hub.on(eventName, (payload: unknown) => {
-    pending.push({ payload, projectId: queries.getSnapshot().activeProject.id });
+    pending.push({ payload, projectId: queries.getSnapshot().activeProject.id, receivedAt: performance.now() });
     loading ??= load()
       .then((module) => {
         if (disposed) {
@@ -57,7 +67,7 @@ const attachLazyRecallRuntime = <Module>({
       })
       .catch((error: unknown) => {
         loading = null;
-        pending.length = 0;
+        failPendingInvokes('failed');
 
         if (!disposed) {
           commands.notifications.reportError({
@@ -76,12 +86,72 @@ const attachLazyRecallRuntime = <Module>({
         return;
       }
       disposed = true;
-      pending.length = 0;
+      failPendingInvokes('no_tab');
       detachBuffer?.();
       detachBuffer = null;
       runtime?.dispose();
       runtime = null;
     },
+  };
+};
+
+/**
+ * Offer this tab's socket as the one the backend sends a requested generation to (an MCP `generate_*` call): register
+ * again on each connect (a new socket id) and whenever the window gains focus. The backend prefers the latest focused
+ * registration, so say whether the window has focus. Unregister on dispose, so a tab without these runtimes is never
+ * picked, and when the page is hidden for good or put in the back/forward cache, so a closed tab stops being picked at
+ * once rather than when its socket times out; a page restored from that cache registers again. Answer the backend's
+ * `invoke_target_ping`, which it sends before each request: a tab that does not answer (its unregister was lost, it
+ * crashed or sleeps) is dropped, so a tab registers again when it becomes visible, as after waking from a freeze.
+ */
+export const registerInvokeTarget = ({
+  hasFocus,
+  hub,
+  isVisible,
+  target,
+}: {
+  hasFocus: () => boolean;
+  isVisible: () => boolean;
+  hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'>;
+  target: Pick<Window, 'addEventListener' | 'removeEventListener'>;
+}): (() => void) => {
+  // Socket.IO passes the acknowledgement callback after the payload.
+  const detachPing = hub.on('invoke_target_ping', (_payload: never, ack?: unknown) => {
+    if (typeof ack === 'function') {
+      ack(true);
+    }
+  });
+  const register = (focused: boolean) => hub.emit('register_invoke_target', { focused });
+  const onFocus = () => register(true);
+  const unregister = () => hub.emit('unregister_invoke_target', {});
+  const onPageShow = (event: Event) => {
+    if ((event as PageTransitionEvent).persisted) {
+      register(hasFocus());
+    }
+  };
+  const onVisibilityChange = () => {
+    if (isVisible()) {
+      register(hasFocus());
+    }
+  };
+  const detachConnection = hub.onConnectionChange((status) => {
+    if (status === 'connected') {
+      register(hasFocus());
+    }
+  });
+  target.addEventListener('focus', onFocus);
+  target.addEventListener('pagehide', unregister);
+  target.addEventListener('pageshow', onPageShow);
+  target.addEventListener('visibilitychange', onVisibilityChange);
+
+  return () => {
+    detachPing();
+    detachConnection();
+    target.removeEventListener('focus', onFocus);
+    target.removeEventListener('pagehide', unregister);
+    target.removeEventListener('pageshow', onPageShow);
+    target.removeEventListener('visibilitychange', onVisibilityChange);
+    unregister();
   };
 };
 
@@ -101,7 +171,7 @@ export const attachRecallParametersRuntime = ({
 }: {
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications' | 'widgets' | 'canvas'>;
   getSessionUserId?: () => string | null;
-  hub: Pick<SocketHub, 'on'>;
+  hub: Pick<SocketHub, 'emit' | 'on'>;
   load?: () => Promise<RecallParametersRuntimeModule>;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot'>;
   reveal: RecallRevealContext;
@@ -132,9 +202,9 @@ export const attachVideoRecallRuntime = ({
   reveal,
   t,
 }: {
-  commands: Pick<WorkbenchCommands, 'notifications' | 'widgets'>;
+  commands: Pick<WorkbenchCommands, 'generation' | 'notifications' | 'widgets'>;
   getSessionUserId?: () => string | null;
-  hub: Pick<SocketHub, 'on'>;
+  hub: Pick<SocketHub, 'emit' | 'on'>;
   load?: () => Promise<VideoRecallRuntimeModule>;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot'>;
   reveal: RecallRevealContext;

@@ -419,6 +419,12 @@ def like_prefix(prefix: str, dialect_name: str) -> LikePattern:
     return _like_pattern(prefix, dialect_name, "", "%", glob=_needs_glob(dialect_name, (prefix,)))
 
 
+def like_suffix(suffix: str, dialect_name: str) -> LikePattern:
+    """The `CaseInsensitiveLike` pattern of the values that end with `suffix`, an ASCII text; `%`, `_` and `\\` in it
+    match only themselves. Always a LIKE pattern: on SQLite it folds only the ASCII letters of the values."""
+    return _like_pattern(suffix, dialect_name, "%", "", glob=False)
+
+
 def like_contains(text: str, dialect_name: str) -> LikePattern:
     """The `CaseInsensitiveLike` pattern of the values that contain `text`; `%`, `_` and `\\` in it match only
     themselves."""

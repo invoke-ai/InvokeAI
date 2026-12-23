@@ -1,10 +1,12 @@
 import asyncio
+import itertools
 from collections.abc import Collection
 from typing import Any
 
 from fastapi import FastAPI
 from pydantic import BaseModel
 from socketio import ASGIApp, AsyncServer
+from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Message, Receive, Scope, Send
 
@@ -23,6 +25,7 @@ from invokeai.app.services.events.events_common import (
     DownloadProgressEvent,
     DownloadStartedEvent,
     FastAPIEvent,
+    GalleryChangedEvent,
     ImageIndexEventBase,
     ImageIndexStatusEvent,
     ImageIndexUpdatedEvent,
@@ -213,12 +216,29 @@ class DisconnectTolerantASGIApp:
         await self._app(scope, replaying_receive, send)
 
 
+def _skips(value: Any) -> list[dict[str, str]]:
+    """A tab's list of `{field, reason}` entries, bounded."""
+    return [
+        {"field": str(skip.get("field"))[:100], "reason": str(skip.get("reason"))[:200]}
+        for skip in (value if isinstance(value, list) else [])[:50]
+        if isinstance(skip, dict)
+    ]
+
+
 class SocketIO:
     _sub_queue = "subscribe_queue"
     _unsub_queue = "unsubscribe_queue"
 
     _sub_bulk_download = "subscribe_bulk_download"
     _unsub_bulk_download = "unsubscribe_bulk_download"
+    _register_invoke_target = "register_invoke_target"
+    _unregister_invoke_target = "unregister_invoke_target"
+    _invoke_target_ping = "invoke_target_ping"
+    # Long enough for a background tab, whose event handling the browser does not throttle the way it does timers, on
+    # a long-polling transport; short against the caller's wait for the tab to queue.
+    INVOKE_TARGET_ACK_TIMEOUT_S = 5.0
+    _invoke_failed = "invoke_failed"
+    _invoke_queued = "invoke_queued"
 
     def __init__(self, app: FastAPI):
         self._sio = AsyncServer(async_mode="asgi", cors_allowed_origins="*")
@@ -244,6 +264,14 @@ class SocketIO:
         # socket goes away, so this cannot grow with reconnect churn.
         self._revalidation_failures: dict[str, int] = {}
 
+        # Generations requested through a recall (see `invoke_target_sid`). A registration lives in the socket's
+        # `_socket_users` entry, so it ends with the socket.
+        self._invoke_target_order = itertools.count()
+        # What a tab reported for a requested generation, keyed (user id, invoke id): None until it reports, then
+        # {"item_ids": [...]} or {"reason": ..., "skipped": [...]}. Only requests a caller is still waiting on have a
+        # key, which bounds this to the waits in flight.
+        self._invoke_outcomes: dict[tuple[str, str], dict[str, Any] | None] = {}
+
         # Set up authentication middleware
         self._sio.on("connect", handler=self._handle_connect)
         self._sio.on("disconnect", handler=self._handle_disconnect)
@@ -252,6 +280,10 @@ class SocketIO:
         self._sio.on(self._unsub_queue, handler=self._handle_unsub_queue)
         self._sio.on(self._sub_bulk_download, handler=self._handle_sub_bulk_download)
         self._sio.on(self._unsub_bulk_download, handler=self._handle_unsub_bulk_download)
+        self._sio.on(self._register_invoke_target, handler=self._handle_register_invoke_target)
+        self._sio.on(self._unregister_invoke_target, handler=self._handle_unregister_invoke_target)
+        self._sio.on(self._invoke_failed, handler=self._handle_invoke_failed)
+        self._sio.on(self._invoke_queued, handler=self._handle_invoke_queued)
 
         register_events(QUEUE_EVENTS, self._handle_queue_event)
         register_events(MODEL_EVENTS, self._handle_model_event)
@@ -261,6 +293,7 @@ class SocketIO:
         register_events(IMAGE_INDEX_EVENTS, self._handle_image_index_event)
         register_events(INTERMEDIATES_EVENTS, self._handle_intermediates_event)
         register_events(MEDIA_EVENTS, self._handle_media_event)
+        register_events({GalleryChangedEvent}, self._handle_gallery_changed)
         register_events(USER_EVENTS, self._handle_user_access_changed)
 
     async def _handle_connect(self, sid: str, environ: dict, auth: dict | None) -> bool:
@@ -798,6 +831,11 @@ class SocketIO:
             # alone — see the docstring. On an unreadable record only the admin-room
             # change below is applied.
             if not record_unreadable:
+                if not is_active or info.get("token_epoch", 0) != token_epoch:
+                    # `disconnect` yields before the socket is gone; no generation may be sent to it meanwhile, and it
+                    # may not register again.
+                    info["revoked"] = True
+                    info.pop("invoke_target", None)
                 if not is_active:
                     logger.info(f"Disconnecting socket {sid}: user {event_data.user_id} deactivated or deleted")
                     await self._disconnect_socket(sid)
@@ -887,6 +925,102 @@ class SocketIO:
 
     async def _handle_unsub_bulk_download(self, sid: str, data: Any) -> None:
         await self._sio.leave_room(sid, _bulk_download_room(BulkDownloadSubscriptionEvent(**data).bulk_download_id))
+
+    def invoke_target_sid(self, user_id: str) -> str | None:
+        """The user's editor tab a requested generation goes to, if any.
+
+        Only an editor tab registers. It registers again on every connect and whenever its window gains focus, saying
+        whether it has focus; the most recent focused registration wins, then the most recent unfocused one, so a
+        background tab that reconnects does not take over from the tab the user is working in.
+        """
+        targets = [
+            (info["invoke_target"], sid)
+            for sid, info in self._socket_users.items()
+            if info.get("user_id") == user_id and "invoke_target" in info
+        ]
+        return max(targets)[1] if targets else None
+
+    async def confirm_invoke_target(self, user_id: str) -> str | None:
+        """The user's editor tab a requested generation goes to, once it has answered a ping; registrations that do not
+        answer are dropped, best first. A closed tab's pagehide unregister can be lost (long polling sends it as a
+        request the unloading page cancels), and a crashed or asleep one sends none; either would otherwise stay the
+        target until its socket's ping timeout, longer than the caller waits. Pings at most as many tabs as were registered
+        when it started, so a tab that keeps registering again without answering cannot hold the caller."""
+        registered = sum(
+            1 for info in self._socket_users.values() if info.get("user_id") == user_id and "invoke_target" in info
+        )
+        for _ in range(registered):
+            if (sid := self.invoke_target_sid(user_id)) is None:
+                break
+            registration = self._socket_users[sid]["invoke_target"]
+            try:
+                await self._sio.call(self._invoke_target_ping, {}, to=sid, timeout=self.INVOKE_TARGET_ACK_TIMEOUT_S)
+                return sid
+            except SocketIOTimeoutError:
+                info = self._socket_users.get(sid)
+                # Unless the tab registered again meanwhile: that registration is newer than the ping.
+                if info is not None and info.get("invoke_target") == registration:
+                    info.pop("invoke_target", None)
+        return None
+
+    def expect_invoke(self, user_id: str, invoke_id: str) -> None:
+        """Start accepting the user's tab's report on this request."""
+        self._invoke_outcomes[(user_id, invoke_id)] = None
+
+    def invoke_outcome(self, user_id: str, invoke_id: str) -> dict[str, Any] | None:
+        """What the user's tab reported for the request: `{"item_ids": [...]}` or `{"reason": ..., "skipped": [...]}`."""
+        return self._invoke_outcomes.get((user_id, invoke_id))
+
+    def forget_invoke(self, user_id: str, invoke_id: str) -> None:
+        self._invoke_outcomes.pop((user_id, invoke_id), None)
+
+    def _record_invoke_outcome(self, user_id: Any, invoke_id: Any, outcome: dict[str, Any]) -> None:
+        # Only a request someone waits on, and only its first report: a later one cannot overwrite it.
+        key = (user_id, invoke_id)
+        if isinstance(invoke_id, str) and key in self._invoke_outcomes and self._invoke_outcomes[key] is None:
+            self._invoke_outcomes[key] = outcome
+
+    async def _handle_register_invoke_target(self, sid: str, data: Any = None) -> None:
+        info = self._socket_users.get(sid)
+        if info is not None and not info.get("revoked"):
+            focused = isinstance(data, dict) and data.get("focused") is True
+            info["invoke_target"] = (focused, next(self._invoke_target_order))
+
+    async def _handle_unregister_invoke_target(self, sid: str, data: Any = None) -> None:
+        info = self._socket_users.get(sid)
+        if info is not None:
+            info.pop("invoke_target", None)
+
+    def _reporting_user(self, sid: str, data: Any) -> Any:
+        """The user a socket reports for, unless the socket was revoked or the report is not an object."""
+        info = self._socket_users.get(sid)
+        if info is None or info.get("revoked") or not isinstance(data, dict):
+            return None
+        return info.get("user_id")
+
+    async def _handle_invoke_failed(self, sid: str, data: Any) -> None:
+        """A tab's reason for not queueing a request, recorded for the socket's own user only."""
+        user_id = self._reporting_user(sid, data)
+        if user_id is None or not isinstance(data.get("reason"), str):
+            return
+        self._record_invoke_outcome(
+            user_id, data.get("invoke_id"), {"reason": data["reason"][:200], "skipped": _skips(data.get("skipped"))}
+        )
+
+    async def _handle_invoke_queued(self, sid: str, data: Any) -> None:
+        """What a tab queued for a request: the item ids its enqueue returned, and what it adjusted on the way.
+        Recorded for the socket's own user only.
+
+        Unverified: the waiting call reads the request's items from the queue itself."""
+        user_id = self._reporting_user(sid, data)
+        if user_id is None or not isinstance(data.get("item_ids"), list):
+            return
+        item_ids = [item_id for item_id in data["item_ids"][:1000] if type(item_id) is int]
+        self._record_invoke_outcome(
+            user_id,
+            data.get("invoke_id"),
+            {"item_ids": item_ids, "adjusted": _skips(data.get("adjusted"))},
+        )
 
     def _admin_sids(self) -> list[str]:
         """Sids belonging to admin sockets."""
@@ -1093,6 +1227,19 @@ class SocketIO:
             # them), but the append-mode reference-image recall *pushes* rather
             # than replaces, so a double delivery adds the same reference image
             # twice.
+            # A recall that also queues a generation goes to one of the owner's sockets: every open tab
+            # would otherwise queue its own copy.
+            elif isinstance(event_data, (RecallParametersUpdatedEvent, VideoRecallRequestedEvent)) and (
+                event_data.invoke_id is not None
+            ):
+                sid = self.invoke_target_sid(event_data.user_id)
+                if sid is None:
+                    # The tab went away since the caller looked; fail its wait now rather than at its timeout.
+                    self._record_invoke_outcome(event_data.user_id, event_data.invoke_id, {"reason": "no_tab"})
+                else:
+                    await self._sio.emit(event=event_name, data=event_data.model_dump(mode="json"), to=sid)
+                logger.debug(f"Emitted invoking {event_name} to socket {sid} of user {event_data.user_id}")
+
             elif isinstance(event_data, RecallParametersUpdatedEvent):
                 user_room = f"user:{event_data.user_id}"
                 await self._sio.emit(
@@ -1304,6 +1451,20 @@ class SocketIO:
         if audience is not None:
             rooms.extend(f"user:{user_id}" for user_id in audience.user_ids)
         await self._sio.emit(event=event_name, data=payload, room=list(dict.fromkeys(rooms)))
+
+    async def _handle_gallery_changed(self, event: FastAPIEvent[GalleryChangedEvent]) -> None:
+        """Route a gallery change to those who could see an affected board when it was made: everyone, when one of
+        them is not restricted, or else the boards' owners and members. The user who made it and admins always get
+        it."""
+        event_name, event_data = event
+        payload = event_data.model_dump(mode="json")
+        if not self._is_multiuser_enabled():
+            await self._sio.emit(event=event_name, data=payload, room="admin")
+        elif event_data._everyone:
+            await self._sio.emit(event=event_name, data=payload)
+        else:
+            rooms = [f"user:{event_data.user_id}", "admin", *(f"user:{u}" for u in event_data._audience_user_ids)]
+            await self._sio.emit(event=event_name, data=payload, room=list(dict.fromkeys(rooms)))
 
     async def _handle_bulk_image_download_event(self, event: FastAPIEvent[BulkDownloadEventBase]) -> None:
         event_name, event_data = event

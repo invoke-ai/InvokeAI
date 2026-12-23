@@ -1,0 +1,76 @@
+---
+title: MCP Server
+description: Claude Code जैसे AI assistants को InvokeAI के साथ इमेज और वीडियो बनाने और सुधारने दें।
+sidebar:
+  order: 4
+---
+
+InvokeAI `/api/v1/mcp` पर, streamable HTTP के ज़रिए, [Model Context Protocol](https://modelcontextprotocol.io) उपलब्ध कराता है। वहाँ जुड़ा कोई MCP client आपके इंस्टॉल किए गए models देख सकता है, Generate और Video panel के parameters सेट कर सकता है, generations और सहेजे गए workflows को queue कर सकता है, उनका इंतज़ार कर सकता है, नतीजे देख सकता है, और आपकी gallery को व्यवस्थित कर सकता है: उसमें खोज सकता है, boards और उनकी sharing संभाल सकता है, और इमेज व वीडियो को move, star या delete कर सकता है।
+
+## Client को जोड़ना
+
+यह endpoint बाकी API की तरह ही authenticate करता है: multi-user mode (डिफ़ॉल्ट) में हर request के लिए एक bearer token ज़रूरी है। इसे [login endpoint](/configuration/multi-user-mode/api-guide/#login-endpoint) से sign in करके पाएँ। Single-user mode में किसी token की ज़रूरत नहीं होती।
+
+Token आपका session है: जिसके पास यह है, उसे सिर्फ़ इन tools तक नहीं, बल्कि आपके पूरे अकाउंट तक पहुँच मिलती है। इसे साझा कॉन्फ़िगरेशन फ़ाइलों से दूर रखें। यह एक दिन बाद समाप्त हो जाता है, या `remember_me` के साथ sign in करने पर सात दिन बाद; तब फिर से sign in करें और client को अपडेट करें।
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http invokeai http://localhost:9090/api/v1/mcp --header "Authorization: Bearer <token>"
+```
+
+**दूसरे clients:** कोई भी MCP client जो streamable HTTP servers से जुड़ता है और एक custom header भेज सकता है, काम करता है: उसे URL `http://localhost:9090/api/v1/mcp` और header `Authorization: Bearer <token>` दें। जो clients सिर्फ़ OAuth से sign in कर सकते हैं, वे multi-user mode में नहीं जुड़ सकते।
+
+`localhost:9090` की जगह अपने server का host और port इस्तेमाल करें। यह endpoint web pages द्वारा भेजी गई requests (कोई भी request जिसमें `Origin` header हो) को अस्वीकार करता है, इसलिए browser-आधारित clients इसे सीधे इस्तेमाल नहीं कर सकते।
+
+## Tools
+
+| Tool | यह क्या करता है |
+| --- | --- |
+| `list_models` | इंस्टॉल किए गए models, type और base के अनुसार फ़िल्टर करने योग्य: name, key, base, type, format, description, model की डिफ़ॉल्ट सेटिंग्स और trigger phrases। |
+| `get_image_parameters` | किसी gallery इमेज में दर्ज generation parameters। |
+| `set_image_parameters` | आपके खुले InvokeAI tabs के Generate panel पर parameters लागू करता है, जैसे `POST /api/v1/recall/{queue_id}` करता है। |
+| `set_video_parameters` | Video panel पर parameters लागू करता है, जैसे `POST /api/v1/recall/video/{queue_id}` करता है। |
+| `generate_image`, `generate_video` | Parameters लागू करते हैं, फिर आपके सबसे हाल में focus किए गए InvokeAI editor tab से एक generation queue करते हैं, ठीक वैसे ही जैसे उसका Invoke बटन करता। नतीजे gallery के auto-add board में जाते हैं, जब तक `generate_image` को `destination` न दिया जाए: ऐसा board जिसमें आप media जोड़ सकते हैं, कोई board नहीं के लिए `none`, या `canvas`, जिससे वे आपके Canvas पर staged हो जाते हैं और आप उन्हें किसी layer पर स्वीकार करते हैं (staged images gallery items नहीं हैं, इसलिए `wait_for_result` उनके लिए कोई outputs नहीं दिखाता)। ये tab जो कुछ लागू कर सका उसी से generate करते हैं और लौटाते हैं: `invoke_id`, queue क्रम में queue item ids, `requested` (माँगे गए parameters), `effective` (वे सेटिंग्स जिनके साथ पहला queued item चलता है, जिन्हें server queued graph से पढ़ता है: model, विस्तारित रूप में prompts, असली seed, size, steps और बाकी; जब किसी batch के items सिर्फ़ seed में अलग हों, तो `seeds` उन सभी को queue क्रम में सूचीबद्ध करता है, वरना `effective_per_item` हर item की सेटिंग्स सूचीबद्ध करता है, दोनों item ids के क्रम में, और पढ़े जाने से पहले delete हुए item के लिए null; `computed_at_run_time` उन सेटिंग्स के नाम बताता है जिनका मान generation चलने पर ही पता चलता है, जैसे LTX-2 की automatic frame count या कोई दूसरा node जो seed निकालता है, और `effective` उन्हें छोड़ देता है; अगर सेटिंग्स पढ़ी नहीं जा सकतीं, तो `effective` null होता है और `effective_error` कारण बताता है) और `adjusted` (क्या हटाया या बदला गया, जैसे कोई VAE या LoRA जो model से मेल नहीं खाता, model के स्वीकार्य मान पर snap किया गया size या frame count, या कोई सेटिंग जो दूसरे model में नहीं है)। ये सिर्फ़ तब मना करते हैं, कुछ भी generate किए बिना, जब main model या माँगी गई इमेज या वीडियो इस्तेमाल नहीं किया जा सकता। `denoise_strength` और `control_layers` सिर्फ़ canvas के लिए हैं और हमेशा अस्वीकार होते हैं; कोई generation canvas को कभी नहीं बदलता। |
+| `list_workflows` | वे सहेजे गए workflows जिन्हें आप चला सकते हैं, नाम के साथ: आपके अपने, bundled वाले और आपके साथ साझा किए गए (administrator सभी देखता है)। एक वैकल्पिक `query` नाम और description से मिलान करता है। |
+| `get_workflow` | किसी workflow का description, notes और उसके form में दिखाए गए fields, हर एक अपनी override key (`<node_id>.<field_name>`), label, node और मौजूदा मान के साथ। जो workflow यहाँ नहीं चल सकता, उसके लिए `needs_workflow_editor` मौजूद होता है। |
+| `run_workflow` | बिना browser tab के एक सहेजा गया workflow queue करता है। `field_overrides` किसी field की `get_workflow` वाली override key को एक मान से map करता है: इमेज `{"image_name": "..."}` होती है, model उसका name या key। सिर्फ़ वे fields सेट किए जा सकते हैं जो workflow का form दिखाता है, और वह नहीं जो अपना मान किसी दूसरे node से लेता है। मान workflow में लिखे जाते हैं, इसलिए हर output के साथ सहेजा गया workflow उन्हें दिखाता है। Batch या generator nodes वाले workflows के लिए workflow editor ज़रूरी है। |
+| `wait_for_result` | किसी queue item के लिए `timeout_s` सेकंड तक (अधिकतम 60; इंतज़ार जारी रखने के लिए फिर से call करें) इंतज़ार करता है और उसकी status, error, और output इमेज और वीडियो के नाम लौटाता है; इंतज़ार के दौरान item हटा दिया जाए तो `deleted`। यह एक `item_id` लेता है, या `generate_image` या `generate_video` से मिला `invoke_id`: तब यह पहले उस request के queue होने का इंतज़ार करता है और उसके लिए queue हुए हर item को सूचीबद्ध करता है, सबसे नए पर इंतज़ार करते हुए। `not_queued` का मतलब है कि आपकी queue में अभी इसके लिए कोई item नहीं है, या उसके items साफ़ कर दिए गए। जिस tab का connection टूट गया था, वह फिर से जुड़ने के बाद भी इसे queue कर सकता है, इसलिए फिर से generate करने से पहले दोबारा जाँचें। |
+| `get_image` | एक gallery इमेज को `max_size` pixels (डिफ़ॉल्ट 1024) में फ़िट होने के लिए scale करके लौटाता है, ताकि assistant उसे देख सके। |
+| `search_gallery` | आपकी इमेज और वीडियो, सबसे नए पहले, उसी तरह मिलान किए गए जैसे gallery का search box करता है, और board, starred, kind या बनाने की तारीख़ से फ़िल्टर किए गए। `board_id` के बिना यह आपके अपने items में खोजता है; board id इसे उस board तक सीमित करता है, `all` आपके साथ साझा किया गया हर board जोड़ता है, और `none` का मतलब है आपके वे items जो किसी board पर नहीं हैं। कुल संख्या और अधिकतम 100 items का एक page लौटाता है। यह हर item के साथ दर्ज text, जैसे prompt, से मिलान करता है, न कि तस्वीर में क्या दिखता है उससे। |
+| `search_gallery_by_content` | [image index](/users-guide/image-map/introduction/#activating-the-image-map) की मदद से इमेज और वीडियो को उनमें दिखने वाली चीज़ों से ढूँढता है: `query` (एक विवरण), `image_name` या `video_name` (उसके जैसे दिखने वाले items) में से ठीक एक दें। नतीजे समानता के क्रम में आते हैं, सबसे मिलते-जुलते पहले, हर एक के `score` के साथ, इसलिए नतीजे हमेशा मिलते हैं, उस चीज़ के लिए भी जो आपकी gallery में नहीं है; assistant को scores परखने और items देखने चाहिए। board, kind या बनाने के दिन से फ़िल्टर करता है और `search_gallery` जैसे ही fields लौटाता है। इसके लिए image index चालू होना चाहिए, और `query` के लिए text encoder वाला embedding model। |
+| `list_boards` | वे boards जिन्हें आप खोल सकते हैं, नाम के साथ, हर एक का owner, general access, archived स्थिति और इमेज व वीडियो की संख्या। |
+| `list_projects` | आपके projects: जहाँ कोई board बनाया या ले जाया जा सकता है। |
+| `create_board` | आपके स्वामित्व वाला एक board बनाता है, Library में या आपके किसी project में। |
+| `update_board` | किसी board का नाम बदलता है, उसे archive या unarchive करता है, उसकी cover इमेज सेट करता है, उसका general access सेट करता है (`restricted`, `viewer` या `contributor`: वह role जो हर दूसरे अकाउंट को मिलता है), या उसे आपके किसी project में या, `library` के साथ, Library में ले जाता है। General access बदलने और ले जाने के लिए board का owner होना ज़रूरी है। |
+| `delete_board` | एक board delete करता है। उसकी इमेज और वीडियो बने रहते हैं, किसी board पर नहीं, जब तक `delete_media` true न हो: तब उस पर owner के अपने items हमेशा के लिए delete हो जाते हैं, और दूसरे users के items बने रहते हैं, किसी board पर नहीं। जब कोई administrator किसी और का board delete करता है (`list_boards` उसे `admin_override` से चिह्नित करता है), तो उस पर सभी के items delete हो जाते हैं। |
+| `move_to_board` | आपकी इमेज और वीडियो को ऐसे board पर ले जाता है जिसमें आप जोड़ सकते हैं, या `none` के साथ उनके board से हटा देता है। |
+| `set_starred` | इमेज और वीडियो को star या unstar करता है। |
+| `delete_media` | इमेज और वीडियो को हमेशा के लिए delete करता है। |
+
+Board और media tools web UI की gallery जैसे ही नियमों का पालन करते हैं, क्योंकि वे उन्हीं API routes से होकर जाते हैं। Media tools हर kind के लिए बताते हैं कि क्या किया गया और दिए गए नामों में से कौन से नहीं (अस्वीकार, गायब या विफल)। Server assistant से कहता है कि कुछ भी delete करने से पहले आपसे पुष्टि करे, और उन clients के लिए जो ऐसे tools से पहले पूछते हैं, `delete_board` और `delete_media` को destructive के रूप में चिह्नित करता है।
+
+Parameter tools अपनी सेटिंग्स `parameters` के अंदर लेते हैं, कभी top level पर नहीं, और हर tool उन arguments को अस्वीकार करता है जो वह नहीं लेता, ताकि गलत जगह रखी या गलत लिखी सेटिंग अनदेखी होने के बजाय विफल हो। उदाहरण के लिए, `generate_image` के साथ:
+
+```json
+{ "parameters": { "model": "<model name or key>", "positive_prompt": "a red fox in snow", "steps": 25, "seed": 1234 } }
+```
+
+`invokeai://models` resource इंस्टॉल किए गए models को उनकी डिफ़ॉल्ट सेटिंग्स के साथ सूचीबद्ध करता है, और `invokeai://models/{key}` एक model का पूरा record लौटाता है।
+
+हर tool sign in किए गए user के रूप में काम करता है: वह सिर्फ़ वही इमेज, वीडियो, boards, queue items और workflows देखता और बदलता है जो वह user web UI में कर सकता है।
+
+## सीमाएँ
+
+- `generate_image` और `generate_video` के लिए InvokeAI editor का उसी user के रूप में sign in किए गए browser tab में खुला होना ज़रूरी है। Graph web UI बनाता है, इसलिए request उस editor tab को भेजी जाती है जिस पर आपने सबसे हाल में focus किया था, और वही उसे queue करता है। ऐसे tab के बिना tools विफल होते हैं और `run_workflow` सुझाते हैं।
+- Tab बताता है कि क्या हुआ: उसने कौन से queue items queue किए, या उसने queue क्यों नहीं किया (उदाहरण के लिए, कोई model चुना नहीं गया, या वह अभी दूसरा तैयार कर रहा है), और tool वही लौटाता है। अगर 30 सेकंड के अंदर कुछ भी नहीं बताया या queue किया जाता, तो tool request के `invoke_id` के साथ `unconfirmed` लौटाता है: tab अब भी इसे queue कर सकता है। Assistant को generation दोबारा माँगने से पहले उस `invoke_id` के साथ `wait_for_result` call करना चाहिए, ताकि वह दो बार न चले। Tab किसी ऐसी request को छोड़ देता है जिसे उसने मिलने के 25 सेकंड के अंदर queue करना शुरू नहीं किया। जो request उसने disconnected रहते हुए पहले ही queue कर दी थी, वह फिर से जुड़ने के बाद भी server तक पहुँच सकती है।
+- Tab generation को उस project से queue करता है जो उसमें खुला है। अगर request आते समय आप projects बदलते या बंद करते हैं, तो कुछ भी queue नहीं होता और tool यह बताता है।
+- जब माँगी गई इमेज या वीडियो इस्तेमाल नहीं किया जा सकता, तो tab request का बाकी हिस्सा अपने panel पर लागू करने के बाद generation अस्वीकार करता है।
+- जो tab network की छोटी रुकावट के बाद फिर से focus किए बिना जुड़ता है, वह किसी ऐसे पुराने tab से नीचे रैंक हो सकता है जिस पर हाल में focus किया गया था।
+- Tab ऐसे event को बिना बताए अनदेखा कर देता है जिसे वह पढ़ नहीं सकता या जो किसी दूसरे अकाउंट का है, इसलिए ऐसी request `unconfirmed` पर ख़त्म होती है।
+- `effective` queued graph के metadata से पढ़ा जाता है, इसलिए यह सिर्फ़ वही दिखाता है जो editor वहाँ दर्ज करता है: उदाहरण के लिए, MiniMax H3 वीडियो कोई CFG scale दर्ज नहीं करता और वीडियो कोई scheduler दर्ज नहीं करता।
+- Tab के prompt box में अभी टाइप हो रहा कोई बदलाव tab के queue करने से पहले माँगे गए prompt के ऊपर सहेजा जा सकता है। तब queued prompt request से अलग होता है, और `adjusted` यह दिखाता है।
+- दोबारा चलाया गया (retried) queue item अपना origin बनाए रखता है, इसलिए `invoke_id` के साथ `wait_for_result` उस request के items के retries भी सूचीबद्ध करता है।
+- जो tab अचानक बंद हो जाता है (crash या network का खो जाना), वह तब तक target बना रहता है जब तक server इसे नोटिस नहीं करता, जिसमें 45 सेकंड तक लग सकते हैं; उस समय उसे भेजी गई request ऊपर बताए अनुसार `unconfirmed` होती है।
+- `wait_for_result` वे इमेज और वीडियो सूचीबद्ध करता है जो queue item ने ख़ुद सहेजे: वह input इमेज नहीं जिसे कोई node सिर्फ़ आगे भेजता है, और वे workflows के outputs नहीं जिन्हें वह call करता है।
+- Queued काम किसी भी दूसरे generation की तरह आपकी queue में चलता है और आपकी gallery में दिखता है।

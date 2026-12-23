@@ -18764,6 +18764,31 @@ export type components = {
             show_donation_link: boolean;
         };
         /**
+         * GalleryChangedEvent
+         * @description Event model for gallery_changed
+         *
+         *     Tells clients that media moved between boards, was starred, unstarred or deleted, or that a board was created,
+         *     edited or deleted, so open galleries refresh. Sent to those who can see an affected board (see
+         *     `SocketIO._handle_gallery_changed`); "none" stands for items on no board, which only their owners see.
+         */
+        GalleryChangedEvent: {
+            /**
+             * Timestamp
+             * @description The timestamp of the event
+             */
+            timestamp: number;
+            /**
+             * User Id
+             * @description The user who made the change
+             */
+            user_id: string;
+            /**
+             * Board Ids
+             * @description The boards whose contents or settings changed; 'none' for no board
+             */
+            board_ids: string[];
+        };
+        /**
          * GalleryItem
          * @description A gallery item — either an image or a video, with shared fields and a discriminator.
          *
@@ -50612,6 +50637,12 @@ export type components = {
             parameters: {
                 [key: string]: unknown;
             };
+            /**
+             * Invoke Id
+             * @description When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.
+             * @default null
+             */
+            invoke_id: string | null;
         };
         /**
          * Create Rectangle Mask
@@ -60183,6 +60214,12 @@ export type components = {
              * @default false
              */
             append: boolean;
+            /**
+             * Invoke Id
+             * @description When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.
+             * @default null
+             */
+            invoke_id: string | null;
         };
         /**
          * VideoRecallVideo

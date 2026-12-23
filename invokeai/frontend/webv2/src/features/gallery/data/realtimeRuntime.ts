@@ -32,7 +32,8 @@ export interface GalleryRealtimeRuntime {
 }
 
 /**
- * Refresh uploads, all of the session user's completions, and reconnects at least minIntervalMs apart. Hidden tabs
+ * Refresh uploads, gallery changes (moves, stars, deletes, board edits, sent only to those who can see the boards), all
+ * of the session user's completions, and reconnects at least minIntervalMs apart. Hidden tabs
  * retain one pending pass until visible. The Query invalidation owner serializes slow refetches.
  */
 export const createGalleryRealtimeRuntime = ({
@@ -130,6 +131,7 @@ export const createGalleryRealtimeRuntime = ({
     detachers.push(
       backend.on('image_uploaded', requestInvalidation),
       backend.on('video_uploaded', requestInvalidation),
+      backend.on('gallery_changed', requestInvalidation),
       backend.on('queue_item_status_changed', handleQueueItemStatusChanged),
       backend.onConnectionChange((status) => {
         const isReconnect = previousStatus === 'disconnected' && status === 'connected';

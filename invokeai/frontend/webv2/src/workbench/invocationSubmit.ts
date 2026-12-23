@@ -82,6 +82,10 @@ export interface SubmitResolvedInvocationDeps {
   workflowId?: string;
   owner: AccountScope;
   prepend?: boolean;
+  /** The local queue item id to submit under, for a caller that finds the item by origin; generated otherwise. */
+  queueItemId?: string;
+  /** Gallery results go to this board (`'none'`: Uncategorized) rather than the Gallery's auto-add board. */
+  galleryBoardId?: string;
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications'>;
   prepareCanvasInvocation: (args: PrepareCanvasInvocationArgs) => Promise<void> | void;
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
@@ -181,11 +185,13 @@ export const submitResolvedInvocation = async ({
   commands,
   formatCanvasInvocationFailure,
   formatUpscaleMetadataFailure,
+  galleryBoardId,
   models,
   owner,
   prepareCanvasInvocation,
   prepend,
   project,
+  queueItemId,
   route,
   scopedDefaults,
   workflowId,
@@ -252,11 +258,13 @@ export const submitResolvedInvocation = async ({
         commands,
         formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure,
+        galleryBoardId,
         models,
         owner,
         prepareCanvasInvocation,
         prepend,
         project,
+        queueItemId,
         route,
         scopedDefaults,
         workflowId,
@@ -276,11 +284,13 @@ export const submitResolvedInvocation = async ({
       commands,
       formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
+      galleryBoardId,
       models,
       owner,
       prepareCanvasInvocation,
       prepend,
       project,
+      queueItemId,
       route,
       scopedDefaults,
       workflowId,
@@ -298,11 +308,13 @@ const dispatchResolvedInvocation = async (
     commands,
     formatCanvasInvocationFailure,
     formatUpscaleMetadataFailure,
+    galleryBoardId,
     models,
     owner,
     prepareCanvasInvocation,
     prepend,
     project,
+    queueItemId,
     route,
     scopedDefaults,
   }: SubmitResolvedInvocationDeps,
@@ -362,10 +374,12 @@ const dispatchResolvedInvocation = async (
   commands.generation.submitResolved({
     runtime: captureInvocationRuntimeInputs(route.sourceId),
     backendSupportsCancellation: true,
+    ...(galleryBoardId ? { galleryBoardId } : {}),
     models,
     ...expansion,
     ...(prepend ? { prepend } : {}),
     projectId: project.id,
+    ...(queueItemId ? { queueItemId } : {}),
     route,
     ...(upscaleSourceMetadata ? { upscaleSourceMetadata } : {}),
     ...(workflowGenerators ? { workflowGenerators } : {}),

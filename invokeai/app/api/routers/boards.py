@@ -8,6 +8,7 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_board_changes as _assert_board_changes
 from invokeai.app.api.routers._access import assert_board_read_access as _assert_board_read_access
+from invokeai.app.api.routers.gallery_events import announce_gallery_change, audience_before_change
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.services.board_access.board_access_common import (
     BoardAction,
@@ -70,13 +71,15 @@ def create_board(
 ) -> BoardDTO:
     """Creates a board for the current user, in one of their projects or in the Library"""
     try:
-        return ApiDependencies.invoker.services.boards.create(
+        board = ApiDependencies.invoker.services.boards.create(
             board_name=board_name, user_id=current_user.user_id, project_id=project_id, viewer=_viewer(current_user)
         )
     except BoardRecordProjectNotFoundException:
         raise HTTPException(status_code=404, detail="Project not found")
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to create board")
+    announce_gallery_change(current_user, [board.board_id])
+    return board
 
 
 @boards_router.get("/{board_id}", operation_id="get_board", response_model=BoardDTO)
@@ -141,9 +144,11 @@ def update_board(
     that in one transaction.
     """
     _assert_board_changes(board_id, current_user, _actions_for(changes))
+    # Those who lose sight of the board (it was made private) refresh too.
+    previous = audience_before_change([board_id])
 
     try:
-        return ApiDependencies.invoker.services.boards.update(
+        board = ApiDependencies.invoker.services.boards.update(
             board_id=board_id, changes=changes, viewer=_viewer(current_user)
         )
     except BoardRecordInboxException:
@@ -155,6 +160,8 @@ def update_board(
         raise HTTPException(status_code=404, detail="Project not found")
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to update board")
+    announce_gallery_change(current_user, [board_id], previous)
+    return board
 
 
 @boards_router.delete("/{board_id}", operation_id="delete_board", response_model=DeleteBoardResult)
@@ -171,6 +178,8 @@ def delete_board(
     deleted_images: list[str] = []
     deleted_videos: list[str] = []
     board_deleted = False
+    # Once deleted, the board can no longer say who saw it.
+    previous = audience_before_change([board_id])
 
     try:
         if include_images is True:
@@ -247,6 +256,10 @@ def delete_board(
                 },
             )
         raise HTTPException(status_code=500, detail="Failed to delete board")
+    finally:
+        # Even when deleting its media failed partway: the board is gone, and its kept media is on no board now.
+        if board_deleted:
+            announce_gallery_change(current_user, [board_id, "none"], previous)
 
 
 @boards_router.get(

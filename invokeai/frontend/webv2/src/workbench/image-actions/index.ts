@@ -33,6 +33,7 @@ export {
   placeVideoImage,
   type PlaceableVideo,
 } from './executeVideoRecall';
+export { findRecalledVideoModel } from './videoRecall';
 export { getImageRecallVerb, IMAGE_RECALL_KINDS } from './RecallActionButtons';
 export { getSelectedGalleryImage, getSelectedGalleryImageFromValues } from './selectedImage';
 export { useImageActions, type ImageActions } from './useImageActions';

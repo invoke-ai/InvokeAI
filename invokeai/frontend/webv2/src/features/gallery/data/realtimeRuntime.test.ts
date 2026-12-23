@@ -85,7 +85,7 @@ describe('gallery realtime runtime', () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it('coalesces a burst of upload events into one invalidation and detaches on dispose', () => {
+  it('coalesces a burst of upload and gallery change events into one invalidation and detaches on dispose', () => {
     const runtime = createRuntime();
 
     runtime.start();
@@ -93,8 +93,9 @@ describe('gallery realtime runtime', () => {
     handlers.get('image_uploaded')?.({ image_name: 'a.png' } as never);
     handlers.get('image_uploaded')?.({ image_name: 'b.png' } as never);
     handlers.get('video_uploaded')?.({ video_name: 'c.mp4' } as never);
+    handlers.get('gallery_changed')?.({ board_ids: ['none'] } as never);
 
-    expect(backend.on).toHaveBeenCalledTimes(3);
+    expect(backend.on).toHaveBeenCalledTimes(4);
     expect(backend.onConnectionChange).toHaveBeenCalledTimes(1);
     expect(invalidate).not.toHaveBeenCalled();
 

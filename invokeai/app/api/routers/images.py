@@ -37,6 +37,7 @@ from invokeai.app.api.routers._limits import (
     MAX_IMAGE_BATCH_SIZE,
     MAX_SEARCH_TEXT_LENGTH,
 )
+from invokeai.app.api.routers.gallery_events import announces_gallery_change
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -257,6 +258,7 @@ def create_image_upload_entry(
 
 
 @images_router.delete("/i/{image_name}", operation_id="delete_image", response_model=DeleteImagesResult)
+@announces_gallery_change
 def delete_image(
     current_user: CurrentUserOrDefault,
     image_name: str = Path(description="The name of the image to delete"),
@@ -626,6 +628,7 @@ def list_image_dtos(
 
 
 @images_router.post("/delete", operation_id="delete_images_from_list", response_model=DeleteImagesResult)
+@announces_gallery_change
 def delete_images_from_list(
     current_user: CurrentUserOrDefault,
     image_names: list[ImageName] = Body(
@@ -677,6 +680,7 @@ def get_gone_images(
 
 
 @images_router.delete("/uncategorized", operation_id="delete_uncategorized_images", response_model=DeleteImagesResult)
+@announces_gallery_change
 def delete_uncategorized_images(
     current_user: CurrentUserOrDefault,
 ) -> DeleteImagesResult:
@@ -770,6 +774,7 @@ class ImagesUpdatedFromListResult(BaseModel):
 
 
 @images_router.post("/star", operation_id="star_images_in_list", response_model=StarredImagesResult)
+@announces_gallery_change
 def star_images_in_list(
     current_user: CurrentUserOrDefault,
     image_names: list[ImageName] = Body(
@@ -796,6 +801,7 @@ def star_images_in_list(
 
 
 @images_router.post("/unstar", operation_id="unstar_images_in_list", response_model=UnstarredImagesResult)
+@announces_gallery_change
 def unstar_images_in_list(
     current_user: CurrentUserOrDefault,
     image_names: list[ImageName] = Body(

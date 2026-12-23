@@ -59,6 +59,8 @@ import {
  * true` rides along as a pseudo-parameter.
  */
 export interface RecallParametersUpdatedEvent {
+  /** Queue a generation after applying, under this local queue item id. */
+  invoke_id?: string | null;
   parameters: Record<string, unknown>;
   queue_id: string;
   user_id: string;
@@ -110,6 +112,7 @@ const GUIDANCE_BASES = new Set(['flux', 'flux2', 'qwen-image', 'z-image']);
 /** Applied without reading architecture policy; every other handled key is snapped, coerced or defaulted by it. */
 const POLICY_FREE_KEYS = new Set([
   'append',
+  'invoke_destination',
   'guidance',
   'loras',
   'negative_prompt',
@@ -126,6 +129,8 @@ export const isRecallParametersAvailable = (parameters: Record<string, unknown>)
 
 const HANDLED_KEYS = new Set([
   'append',
+  // Where a requested generation's results go; read by the recall runtime, not applied to the panel.
+  'invoke_destination',
   'control_layers',
   'denoise_strength',
   'cfg_rescale_multiplier',

@@ -446,6 +446,10 @@ type WorkbenchReducerAction =
       models?: readonly ModelConfig[];
       /** The project the submission was prepared from; a switch in between never redirects it. */
       projectId: string;
+      /** The local queue item id to create; generated when absent. */
+      queueItemId?: string;
+      /** Gallery results go to this board (`'none'`: Uncategorized) rather than the Gallery's auto-add board. */
+      galleryBoardId?: string;
       workflowId?: string;
       upscaleSourceMetadata?: UpscaleSourceMetadata;
     } & Partial<ExpandedPositivePrompts>)
@@ -4081,10 +4085,11 @@ const enqueueCompiledSnapshot = (
   backendSupportsCancellation: boolean,
   canvasSnapshot?: CanvasStateContractV3,
   prepend = false,
-  keepInvocationRoute = false
+  keepInvocationRoute = false,
+  queueItemId = createId('queue-item'),
+  galleryBoardIdOverride?: string
 ): Project => {
   const submittedAt = now();
-  const queueItemId = createId('queue-item');
   const { generate, graph } = compiled;
   const widgetStates = Object.fromEntries(
     Object.entries(applyQueueGenerateSnapshotToWidgetStates(compiled.widgetStates, generate)).map(
@@ -4154,10 +4159,11 @@ const enqueueCompiledSnapshot = (
   const galleryBoardId =
     route.sourceId === 'workflow'
       ? null
-      : getGalleryAutoAddBoardId(
+      : (galleryBoardIdOverride ??
+        getGalleryAutoAddBoardId(
           applyWidgetDefaults(widgetStates.gallery?.values ?? {}, 'gallery', defaults),
           (boardId: string) => runtime.boardDestinationIds.includes(boardId)
-        );
+        ));
   const generatePresentationSettings = normalizeGenerateSettings(widgetStates.generate?.values);
   const videoPresentationDimensions =
     route.sourceId === 'video' && videoSettings?.model ? getVideoDimensions(videoSettings.model, videoSettings) : null;
@@ -4356,7 +4362,9 @@ const submitInvocationSnapshot = (
   workflowGenerators?: WorkflowGeneratorResolutions,
   workflowDocument?: ProjectGraphState,
   prepend = false,
-  upscaleSourceMetadata?: UpscaleSourceMetadata
+  upscaleSourceMetadata?: UpscaleSourceMetadata,
+  queueItemId?: string,
+  galleryBoardIdOverride?: string
 ): Project => {
   if (!isInvocationRouteValid(route)) {
     return project;
@@ -4385,7 +4393,10 @@ const submitInvocationSnapshot = (
     { ...compiledSnapshot, ...expansion },
     backendSupportsCancellation,
     undefined,
-    prepend
+    prepend,
+    false,
+    queueItemId,
+    galleryBoardIdOverride
   );
 };
 
@@ -5633,7 +5644,9 @@ const reduceWorkbenchAction = (
             action.workflowGenerators,
             workflow?.document,
             action.prepend === true,
-            action.upscaleSourceMetadata
+            action.upscaleSourceMetadata,
+            action.queueItemId,
+            action.galleryBoardId
           )
         ),
         action.projectId
