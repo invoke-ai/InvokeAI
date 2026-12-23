@@ -74,6 +74,7 @@ const runStroke = (opts: { withMask: boolean }) => {
     opacity: 1,
     size: 20,
     pressureOpacity: false,
+    streamline: 0.5,
     thinning: 0,
     tool: 'brush',
   });
@@ -125,6 +126,7 @@ describe('strokeSession: bbox-clipped painting', () => {
       opacity: 1,
       size: 20,
       pressureOpacity: false,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -185,6 +187,7 @@ describe('strokeSession: content-sized cache growth', () => {
       opacity: 1,
       size: 20,
       pressureOpacity: false,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -296,6 +299,7 @@ describe('strokeSession: cache version bump (live adjusted-surface invalidation)
       opacity: 1,
       size: 20,
       pressureOpacity: false,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -340,6 +344,7 @@ describe('incremental "before" snapshot', () => {
       opacity: 1,
       size,
       pressureOpacity: false,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -404,6 +409,7 @@ describe('strokeSession: pressure-dependent opacity', () => {
       opacity: 1,
       pressureOpacity,
       size: 20,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -462,6 +468,7 @@ describe('layer transforms', () => {
       opacity: 1,
       pressureOpacity: false,
       size: 8,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -511,6 +518,7 @@ describe('tap collapse', () => {
       opacity: 1,
       pressureOpacity: false,
       size: 50,
+      streamline: 0.5,
       thinning: 0.5,
       tool: 'brush',
     });
@@ -568,6 +576,7 @@ describe('frame-coalesced rendering', () => {
       opacity: 1,
       pressureOpacity: false,
       size: 20,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });
@@ -632,6 +641,7 @@ describe('strokeSession: incremental decimation', () => {
       opacity: 1,
       pressureOpacity: false,
       size: 8,
+      streamline: 0.5,
       thinning: 0,
       tool: 'brush',
     });

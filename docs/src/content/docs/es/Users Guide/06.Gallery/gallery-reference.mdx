@@ -1,7 +1,7 @@
 ---
 title: Referencia de la galería
 description: Detalles de la galería, como el menú de tableros, archivar, descargar y eliminar tableros, el menú del contenido, los ajustes de la galería y los atajos de teclado.
-lastUpdated: 2026-10-15
+lastUpdated: 2026-12-20
 sidebar:
   order: 2
 ---
@@ -42,7 +42,7 @@ Los tableros archivados no se incluyen en la [búsqueda semántica](/users-guide
 
 ### Descargar un tablero
 
-**Download Board** empaqueta las imágenes del tablero, tanto de su pestaña Media como de Uploads, en un archivo `.zip`. Aparece un aviso mientras se prepara el archivo, y el navegador guarda el archivo cuando está listo. Los videos no se incluyen, y la opción del menú indica cuántos quedarán fuera, por ejemplo **Download Board (1 video omitted)**. Para guardar un video, descárgalo por separado desde su menú.
+**Download Board** empaqueta las imágenes del tablero, tanto de su pestaña Media como de Uploads, en un archivo `.zip`. Para un tablero con 200 o más imágenes y subidas en total, un diálogo **Download board?** pide confirmación primero, ya que preparar un archivo grande puede llevar un rato. Aparece un aviso mientras se prepara el archivo, y el navegador guarda el archivo cuando está listo. Si una recarga de la página o una sesión caducada interrumpe la espera, el archivo se guarda cuando vuelves a abrir la página o inicias sesión de nuevo. No se recupera si su transferencia al navegador ya había empezado, o si el servidor se reinició entretanto. Los videos no se incluyen, y la opción del menú indica cuántos quedarán fuera, por ejemplo **Download Board (1 video omitted)**. Para guardar un video, descárgalo por separado desde su menú.
 
 ### Eliminar un tablero
 
@@ -61,7 +61,7 @@ En una instalación multiusuario, solo el propietario de un tablero o un adminis
 
 ## El menú del contenido
 
-Haz clic con el botón derecho en un elemento, o en varios elementos seleccionados, para abrir su menú.
+Haz clic con el botón derecho en un elemento, o en varios elementos seleccionados, para abrir su menú. Hacer clic derecho en un elemento que no está seleccionado deja la selección como está: el menú actúa solo sobre ese elemento, que muestra un anillo mientras el menú está abierto.
 
 <Image src={imageMenu} alt="El menú contextual de una imagen: iconos de acciones rápidas arriba y después Load workflow; en Continue working, Edit on Canvas, Upscale, Send to Video, Add to Canvas as… y New project from image; en Use image as, Use as reference image, Use as control y Use as prompt template; después Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board y Delete image." width={420} />
 
@@ -80,7 +80,7 @@ El menú de un video tiene las acciones equivalentes para video, incluidas **Ext
 
 En la pestaña **Details** de Preview, **Use positive prompt** y **Use negative prompt** restauran en Generate el prompt registrado correspondiente, conservando el texto del otro prompt. **Use prompt** en el menú de la imagen restaura ambos. Restaurar los prompts registrados borra la plantilla de prompt activa, porque su texto ya está incluido en el registro.
 
-Cada imagen generada por InvokeAI también guarda sus metadatos de generación dentro del archivo, de modo que el prompt y los ajustes viajan con ella cuando la descargas.
+Cada imagen generada por InvokeAI también guarda sus metadatos de generación dentro del archivo, de modo que el prompt y los ajustes viajan con ella cuando la descargas. Los modelos que nombra, incluidos los modelos de componentes, los de las imágenes de referencia y los que un escalado **Model only** copia de su imagen de origen, se registran por nombre, clave, hash, base y tipo, sin rutas de archivos locales; las imágenes guardadas antes conservan los metadatos con los que se guardaron.
 
 ## Ajustes de la galería
 

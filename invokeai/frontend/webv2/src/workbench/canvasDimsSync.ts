@@ -5,7 +5,7 @@
 
 import type { AspectRatioId, CanvasScaleMethod, GenerateModelConfig, PidMode } from '@features/generation/contracts';
 import type { CanvasDocumentContractV3 } from '@workbench/canvas-engine/api';
-import type { WorkbenchState } from '@workbench/projectContracts';
+import type { Project, WorkbenchState } from '@workbench/projectContracts';
 
 import {
   clampDimension,
@@ -18,6 +18,7 @@ import { subscribeArchitectureCapabilities } from '@features/models/architecture
 
 import type { WorkbenchCommands } from './workbenchStore';
 
+import { sharesGenerateFrameLock } from './autoRoutePolicy';
 import { resizeBboxAroundCentre, resolveModelGrid } from './widgets/canvas/bboxGrid';
 import {
   CANVAS_SCALING_KEYS,
@@ -28,6 +29,24 @@ import {
 import { getProjectWidgetValues } from './widgetState';
 
 type Bbox = CanvasDocumentContractV3['bbox'];
+
+/** Generate's own aspect lock while the Frame tool shares it; null when the tool's lock is its own. */
+export const readCanvasFrameLock = (
+  project: Project,
+  autoSwitch: boolean
+): { aspectLocked: boolean; aspectRatio: number } | null => {
+  if (!sharesGenerateFrameLock(project.invocation, autoSwitch)) {
+    return null;
+  }
+  const values = getProjectWidgetValues(project, 'generate');
+  const width = typeof values.width === 'number' ? values.width : 0;
+  const height = typeof values.height === 'number' ? values.height : 0;
+  const stored = typeof values.aspectRatioValue === 'number' ? values.aspectRatioValue : Number.NaN;
+  return {
+    aspectLocked: values.aspectRatioIsLocked === true,
+    aspectRatio: Number.isFinite(stored) && stored > 0 ? stored : height > 0 ? width / height : 1,
+  };
+};
 
 export interface CanvasDimsSnapshot {
   bboxWidth: number;
@@ -191,7 +210,6 @@ export const createCanvasDimsSync = (
   let prev: CanvasDimsSnapshot | null = null;
   let lastProjectId: string | null = null;
   let renderPrev: {
-    isExplicitlyLocked: boolean;
     method: CanvasScaleMethod;
     projectId: string;
     ratio: number | null;
@@ -255,10 +273,15 @@ export const createCanvasDimsSync = (
       prev,
     });
     const projectId = project.id;
+    // Generate's Size section shows a preset label as locked, but only the person's own lock holds the frame.
+    const labelOnly = !aspect.aspectRatioIsLocked && aspect.aspectRatioId !== 'Free';
 
     switch (result.kind) {
       case 'none': {
         prev = createSnapshot(bbox, { height, width }, grid, max);
+        if (labelOnly) {
+          store.commands.generation.patchSettings(aspectForFrame(aspect, bbox.width, bbox.height), projectId, 'system');
+        }
         return;
       }
       case 'patch-dims': {
@@ -273,7 +296,7 @@ export const createCanvasDimsSync = (
         if (!commitFrame(projectId, bbox, nextBbox)) {
           store.commands.canvas.apply(projectId, { bbox: nextBbox, type: 'setCanvasBbox' }, 'system');
         }
-        if (width !== nextBbox.width || height !== nextBbox.height) {
+        if (labelOnly || width !== nextBbox.width || height !== nextBbox.height) {
           store.commands.generation.patchSettings(
             {
               ...aspectForFrame(aspect, nextBbox.width, nextBbox.height),
@@ -309,18 +332,14 @@ export const createCanvasDimsSync = (
 
     const scaling = readCanvasScaling(getProjectWidgetValues(project, 'canvas'));
     const ratio = readLockedAspectRatio(generateValues);
-    const isExplicitlyLocked = generateValues.aspectRatioIsLocked === true;
     const previous = renderPrev?.projectId === project.id ? renderPrev : null;
-    renderPrev = { isExplicitlyLocked, method: scaling.method, projectId: project.id, ratio };
+    renderPrev = { method: scaling.method, projectId: project.id, ratio };
 
     if (
       !previous ||
       ratio === null ||
       scaling.method !== 'manual' ||
-      // Locking a ratio the frame only labelled is a new lock, even though the ratio itself is unchanged.
-      (previous.ratio === ratio &&
-        previous.method === 'manual' &&
-        (previous.isExplicitlyLocked || !isExplicitlyLocked)) ||
+      (previous.ratio === ratio && previous.method === 'manual') ||
       (scaling.width === null && scaling.height === null)
     ) {
       return;

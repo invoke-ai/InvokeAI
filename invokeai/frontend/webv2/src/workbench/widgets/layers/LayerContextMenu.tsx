@@ -20,6 +20,7 @@ import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { galleryTransfers } from '@features/gallery';
 import { canCopyImage } from '@platform/browser/clipboard';
 import { IconButton, MenuActionItem, MenuContent, MenuIconItem, RenameDialog, Tooltip } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   advanceMaskFillColors,
@@ -44,7 +45,11 @@ import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { useLayerPanelState } from '@workbench/layerPanelState';
 import { useNotify } from '@workbench/useNotify';
-import { reportTransformRefusal, showCanvasRefusalNotice } from '@workbench/widgets/canvas/canvasToolCommands';
+import {
+  reportSelectLayerPixels,
+  reportTransformRefusal,
+  showCanvasRefusalNotice,
+} from '@workbench/widgets/canvas/canvasToolCommands';
 import {
   useCanvasDocumentEditingLocked,
   useCanvasEngineRead,
@@ -73,7 +78,7 @@ import { useTranslation } from 'react-i18next';
 
 export type LayerContextMenuEngine = Pick<
   CanvasEngineHandle,
-  'document' | 'exports' | 'interaction' | 'layers' | 'projectId' | 'tools'
+  'document' | 'exports' | 'interaction' | 'layers' | 'projectId' | 'selection' | 'tools'
 >;
 
 import type {
@@ -137,7 +142,7 @@ import {
   needsBakedControlPixels,
 } from './layerOps';
 import { LayerSaveToBoardSubmenu } from './LayerSaveToBoardSubmenu';
-import { revealLayerSection, useRevealLayerProperties } from './revealLayerProperties';
+import { useRevealLayerProperties } from './revealLayerProperties';
 import { RunLayerWorkflowDialog, useLayerWorkflowAvailability } from './RunLayerWorkflowDialog';
 import { useSelectedModelBase } from './useSelectedModelBase';
 
@@ -565,7 +570,7 @@ const LayerMenu = ({
     setRunWorkflowGeneration((generation) => generation + 1);
     onDialogExitComplete?.();
   }, [onDialogExitComplete]);
-  // Operations present their controls in the Properties pane, so starting one must bring that pane into view.
+  // A running operation leads the Layer pane, so starting one must bring that pane into view.
   const revealProperties = useRevealLayerProperties();
   const startSelectObject = useCallback(
     (layerId: string) => {
@@ -716,13 +721,24 @@ const LayerMenu = ({
     }
   }, [engine, layer.id, makeStatusError]);
 
+  const handleSelectPixels = useCallback(async () => {
+    if (!engine) {
+      throw makeStatusError('not-ready');
+    }
+    reportSelectLayerPixels(
+      await engine.selection.selectLayerPixels(layer.id, 'replace'),
+      layer,
+      { error: notify.error, notice: showCanvasRefusalNotice },
+      t
+    );
+  }, [engine, layer, makeStatusError, notify, t]);
+
   const { focusRegion } = useWorkbenchFocus();
   const handleOpenProperties = useCallback(() => {
     // A selected child row (reference image, mask modifier, adjustment) would keep its own editor in the pane.
     clearLayerChildSelection();
     revealProperties(layer.id);
     focusRegion('right', 'layers');
-    revealLayerSection();
   }, [focusRegion, layer.id, revealProperties]);
 
   const handleBooleanRaster = useCallback(
@@ -758,7 +774,7 @@ const LayerMenu = ({
     }
     if (!needsBakedControlPixels(layer)) {
       const id = createLayerId();
-      addCopy(copyRasterToControl(layer, id, base), getActionLabel('use-as-control-layer'));
+      addCopy(copyRasterToControl(layer, id, base), getActionLabel('copy-to-control'));
       revealProperties(id);
       return;
     }
@@ -963,6 +979,7 @@ const LayerMenu = ({
       removeFromGroup: handleRemoveFromGroup,
       reorder: (kind, actionId) => reorder(kind, getActionLabel(actionId)),
       saveToBoard: handleSaveToBoard,
+      selectPixels: handleSelectPixels,
       setColorLabel: handleSetColorLabel,
       toggleLock: handleToggleLock,
       toggleQuickSwitchBookmark: handleToggleQuickSwitchBookmark,
@@ -995,6 +1012,7 @@ const LayerMenu = ({
       handleRasterize,
       handleRemoveFromGroup,
       handleSaveToBoard,
+      handleSelectPixels,
       handleSetColorLabel,
       handleToggleLock,
       handleToggleQuickSwitchBookmark,
@@ -1152,10 +1170,7 @@ export const CanvasLayerContextMenu = ({
   const anchorX = renderTarget?.x ?? 0;
   const anchorY = renderTarget?.y ?? 0;
   const positioning = useMemo<MenuPositioning>(
-    () => ({
-      getAnchorRect: () => ({ height: 1, width: 1, x: anchorX, y: anchorY }),
-      placement: 'bottom-start',
-    }),
+    () => pointMenuPositioning(() => ({ x: anchorX, y: anchorY })),
     [anchorX, anchorY]
   );
   const handleOpenChange = useCallback(

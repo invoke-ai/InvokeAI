@@ -10,7 +10,7 @@ import type { Rect, SelectionOp } from '@workbench/canvas-engine/types';
 import { NO_HELD_ASSET_REFS } from '@workbench/canvas-engine/history/history';
 import { isEmpty } from '@workbench/canvas-engine/math/rect';
 
-import type { SelectionCommit, SelectionSnapshot, SelectionState } from './selectionState';
+import type { ApplyMaskOutcome, SelectionCommit, SelectionSnapshot, SelectionState } from './selectionState';
 
 const COMMIT_LABELS: Record<SelectionOp, string> = {
   add: 'Add to selection',
@@ -61,22 +61,23 @@ export const withSelectionHistory = (
 ): SelectionState => {
   // Consecutive steps share their boundary capture; charge a plane once.
   let lastAfter: SelectionSnapshot | null = null;
-  const record = (label: string, mutate: () => void): void => {
+  /** The refusal when the change did not stand, or null when it was recorded or changed nothing. */
+  const record = (label: string, mutate: () => void): 'busy' | 'over-budget' | null => {
     if (history.isReplaying()) {
-      return;
+      return 'busy';
     }
     const before = selection.snapshot();
     mutate();
     const after = selection.snapshot();
     if (sameSnapshot(before, after)) {
-      return;
+      return null;
     }
     const beforeBytes = before === lastAfter ? 0 : (before.alpha?.byteLength ?? 0);
     // The result's size is known only once computed; restoring the snapshot is exact.
     const admission = history.admit(beforeBytes + (after.alpha?.byteLength ?? 0));
     if (!admission) {
       selection.restore(before);
-      return;
+      return 'over-budget';
     }
     lastAfter = after;
     admission.publish({
@@ -86,10 +87,18 @@ export const withSelectionHistory = (
       redo: () => selection.restore(after),
       undo: () => selection.restore(before),
     });
+    return null;
   };
 
   return {
     ...selection,
+    applyMask: (mask, op) => {
+      let outcome: ApplyMaskOutcome = 'empty';
+      const refusal = record(COMMIT_LABELS[op], () => {
+        outcome = selection.applyMask(mask, op);
+      });
+      return refusal ?? outcome;
+    },
     clear: () => record('Deselect', () => selection.clear()),
     commit: (commit) => record(commitLabel(commit), () => selection.commit(commit)),
     invert: (domain) => record('Invert selection', () => selection.invert(domain)),

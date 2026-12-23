@@ -223,6 +223,8 @@ const exportBakedLayerBlob = vi.fn(() =>
 const refusalChecks = vi.fn();
 const committedEdits: PreparedDocumentEdit[] = [];
 const revealRequests = vi.fn();
+const selectLayerPixels = vi.fn(() => Promise.resolve({ status: 'selected' as const }));
+const hasExportableLayerContent = vi.fn((_layerId: string) => false);
 
 const operationHarness = (() => {
   const listeners = new Set<() => void>();
@@ -258,7 +260,7 @@ const engine = withOperations({
       };
     },
   },
-  exports: { exportBakedLayerBlob: exportBakedLayerBlob, hasExportableLayerContent: () => false },
+  exports: { exportBakedLayerBlob: exportBakedLayerBlob, hasExportableLayerContent },
   interaction: { get: () => false, ...adjustmentStatus.interaction },
   layers: {
     commitPrepared: (_label: string, edit: PreparedDocumentEdit) => {
@@ -270,6 +272,7 @@ const engine = withOperations({
   },
   previews: { drawLayerThumbnail: () => false, requestLayerThumbnail: thumbnailRequests },
   projectId: PROJECT_ID,
+  selection: { selectLayerPixels },
 } as unknown as LayersTreeEngine);
 const setOperation = (layerId: string | null) =>
   operationHarness.set(
@@ -581,6 +584,32 @@ describe('LayersTree selection, surfaces and structure', () => {
     expect(treeitem('Third')).toHaveAttribute('aria-current', 'true');
     await act(() => treeitem('First').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })));
     expect(output('selected-layers')).toBe('first,second,third');
+  });
+
+  it('loads pixels from a Ctrl+clicked thumbnail with content, otherwise toggling the row as before', async () => {
+    await renderTree(trio());
+    await act(() => userEvent.click(treeitem('First')));
+    const thumbnail = treeitem('Third').querySelector('[data-testid="thumbnail"]')!;
+    const click = (init: MouseEventInit) =>
+      act(() => thumbnail.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true, ...init })));
+
+    await click({});
+    expect(selectLayerPixels).not.toHaveBeenCalled();
+    expect(output('selected-layers')).toBe('first,third');
+    await click({});
+    expect(output('selected-layers')).toBe('first');
+    hasExportableLayerContent.mockImplementation((layerId) => layerId === 'third');
+    await click({});
+    await click({ shiftKey: true });
+    await click({ altKey: true });
+
+    expect(selectLayerPixels.mock.calls).toEqual([
+      ['third', 'replace'],
+      ['third', 'add'],
+      ['third', 'subtract'],
+    ]);
+    expect(output('selected-layers')).toBe('first');
+    hasExportableLayerContent.mockImplementation(() => false);
   });
 
   it('deletes the focused row with Delete and the selection with Backspace, keeping focus in the tree', async () => {

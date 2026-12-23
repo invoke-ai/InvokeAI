@@ -6,7 +6,7 @@ import type {
 import type { SamPreviewState } from '@workbench/canvas-engine/controllers/previewStateController';
 import type { LayerCacheEntry } from '@workbench/canvas-engine/render/layerCache';
 import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
-import type { Mat2d } from '@workbench/canvas-engine/types';
+import type { FrameDamage, Mat2d } from '@workbench/canvas-engine/types';
 
 import { PreviewStateController } from '@workbench/canvas-engine/controllers/previewStateController';
 import { groupContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
@@ -17,7 +17,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 
-import { createCompositeFrame, type CreateCompositeFrameDeps, isInStagingHiddenStack } from './compositeFrame';
+import {
+  createCompositeFrame,
+  type CreateCompositeFrameDeps,
+  isInStagingHiddenStack,
+  SMOOTHING_SETTLE_MS,
+} from './compositeFrame';
 
 const VIEW = [1, 0, 0, 1, 0, 0] as unknown as Mat2d;
 
@@ -99,6 +104,7 @@ const makeHarness = (): Harness => {
       previews,
       raster: { beginFrame, enforceBudget: enforce },
       rasterizeLayer,
+      requestFullRepaint: vi.fn(),
       stores,
       transformOverrides: overrides,
       viewport: {
@@ -286,6 +292,64 @@ describe('compositor options', () => {
     harness.overrides.set('a', { x: 1, y: 1 });
     draw();
     expect(lastCompositeOptions().transformOverrides).toBe(harness.overrides);
+  });
+});
+
+describe('the screen smoothing filter', () => {
+  let zoom: number;
+  const stroke = { kind: 'regions', regions: [{ layerId: 'a', rect: { height: 2, width: 2, x: 0, y: 0 } }] } as const;
+  const screen = { ...surface(), ctx: { ...surface().ctx, imageSmoothingQuality: 'low' } } as RasterSurface;
+  const drawn = () => [
+    lastCompositeOptions().imageSmoothingQuality,
+    (lastCompositeOptions().damage as FrameDamage).kind,
+  ];
+  const slowFrame = () => composite.mockImplementationOnce(() => vi.advanceTimersByTime(12));
+  const zoomedOutFrame = () => {
+    zoom = 0.2;
+    harness.deps = { ...harness.deps, viewport: { ...harness.deps.viewport, getZoom: () => zoom } };
+    const frame = createCompositeFrame(harness.deps);
+    return (damage?: FrameDamage) => frame.draw(screen, documentOf([layer('a')]), VIEW, null, null, damage);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    return () => vi.useRealTimers();
+  });
+
+  it('falls back after a slow mipmapped frame, repaints whole on each filter change and refines once settled', () => {
+    const draw = zoomedOutFrame();
+    slowFrame();
+    draw(stroke);
+    expect(drawn()).toEqual(['medium', 'full']);
+    draw(stroke);
+    expect(drawn()).toEqual([undefined, 'full']);
+    draw(stroke);
+    expect(drawn()).toEqual([undefined, 'regions']);
+
+    vi.advanceTimersByTime(SMOOTHING_SETTLE_MS);
+    expect(harness.deps.requestFullRepaint).toHaveBeenCalledTimes(1);
+    draw();
+    expect(drawn()).toEqual(['medium', 'full']);
+    vi.advanceTimersByTime(SMOOTHING_SETTLE_MS);
+    expect(harness.deps.requestFullRepaint).toHaveBeenCalledTimes(1);
+
+    zoom = 1;
+    draw();
+    expect(lastCompositeOptions().imageSmoothingQuality).toBeUndefined();
+  });
+
+  it('keeps the settled filter through a frame that repaints nothing visible', () => {
+    const draw = zoomedOutFrame();
+    slowFrame();
+    draw();
+    draw();
+    vi.advanceTimersByTime(SMOOTHING_SETTLE_MS);
+    slowFrame();
+    draw();
+    draw({ kind: 'none' });
+    expect(drawn()).toEqual(['medium', 'none']);
+    vi.advanceTimersByTime(SMOOTHING_SETTLE_MS);
+    expect(harness.deps.requestFullRepaint).toHaveBeenCalledTimes(1);
   });
 });
 

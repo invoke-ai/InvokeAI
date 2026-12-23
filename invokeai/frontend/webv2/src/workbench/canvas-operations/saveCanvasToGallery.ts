@@ -13,7 +13,7 @@ import type { ScopedDefaults } from '@workbench/settings/contracts';
 
 import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
 import { canAddToCachedGalleryBoard, ensureGalleryBoardDestinations } from '@features/gallery/queries';
-import { toMetadataLora, toModelIdentifier } from '@features/generation/graph';
+import { toMetadataLora, toMetadataReferenceImage, toModelIdentifier } from '@features/generation/graph';
 import {
   getEffectivePrompts,
   getGenerationUiPolicy,
@@ -120,7 +120,7 @@ const buildCanvasSaveMetadata = (project: Project, rect: Rect): Record<string, u
       ...toMetadataLora(lora, generateValues.model),
       isEnabled: lora.isEnabled,
     })),
-    ref_images: structuredClone(generateValues.referenceImages),
+    ref_images: structuredClone(generateValues.referenceImages.map(toMetadataReferenceImage)),
     vae: generateValues.vae ? toModelIdentifier(generateValues.vae) : null,
     ...(isSupportedGenerateModel(generateValues.model) ? { model: toModelIdentifier(generateValues.model) } : {}),
     ...(generateValues.negativePromptEnabled ? { negative_prompt: effectivePrompts.negativePrompt } : {}),

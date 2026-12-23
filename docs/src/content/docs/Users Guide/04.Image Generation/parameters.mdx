@@ -1,7 +1,7 @@
 ---
 title: Parameter Selection Guide
 description: How to choose steps, CFG or guidance, schedulers, seeds, size and denoising strength for the model you are using, with a historical study of sampler convergence.
-lastUpdated: 2026-10-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 5
 ---
@@ -12,7 +12,7 @@ The right settings depend far more on the model than on any general rule. This g
 
 ## Start from the model's defaults
 
-Each model has recommended settings, which are shown as marks on the sliders and which you can edit in the Model Manager. When you change models, InvokeAI keeps your current settings if they are compatible, so after switching models open **Reset settings** (the ↺ button in the Generate panel's title bar) and choose **Apply model defaults** to take the values the new model sets in its default settings, or **Reset everything to defaults** to start over from the model's and its family's defaults. Each model family's page under [Local Models](/users-guide/models/model-families/#model-families) lists its typical values.
+Each model has recommended settings, which are shown as marks on the sliders and which you can edit in the Model Manager. When you change models, InvokeAI keeps your current settings if they are compatible, so after switching models open **Reset settings** (the ↺ button in the Generate panel's title bar) and choose **Apply model defaults** to take the values the new model sets in its default settings, or **Reset everything to defaults** to start over from the model's and its family's defaults. To have every switch apply the new model's defaults, except the size, instead, turn on **Apply model defaults when switching models** in the Generate widget's settings (the cog in its header). Each model family's page under [Local Models](/users-guide/models/model-families/#model-families) lists its typical values.
 
 ## Steps
 

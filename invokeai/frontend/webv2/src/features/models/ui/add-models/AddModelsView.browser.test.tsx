@@ -324,6 +324,21 @@ describe('AddModelsView models folder scan', () => {
     expect(getModelsUiSnapshotForTests().scan).toBeNull();
   });
 
+  it('rescans the models folder while another folder’s results are showing', async () => {
+    const modelsDir = '/opt/invokeai/models';
+    setModelsSnapshotForTests({ models: [], modelsDir, status: 'loaded' });
+    const found = [{ is_installed: false, path: `${modelsDir}/main/a.safetensors` }];
+    vi.mocked(scanFolderForModels).mockResolvedValueOnce(found);
+    updateModelsUi({ scan: { path: '/home/user/downloads', results: [] } });
+    await mount();
+
+    await act(() => userEvent.click(scanModelsFolder()!));
+
+    expect(scanFolderForModels).toHaveBeenCalledWith(modelsDir, expect.any(AbortSignal));
+    await vi.waitFor(() => expect(getModelsUiSnapshotForTests().scan).toEqual({ path: modelsDir, results: found }));
+    expect(scanModelsFolder()).not.toBeDisabled();
+  });
+
   it('reports a failed scan with the server’s reason, not its raw response, and leaves the action ready to retry', async () => {
     setModelsSnapshotForTests({ models: [], modelsDir: '/opt/invokeai/models', status: 'loaded' });
     vi.mocked(scanFolderForModels).mockRejectedValueOnce(

@@ -58,6 +58,8 @@ export interface CompositeOptions {
   checkerboardTile?: RasterSurface | null;
   /** Defaults true for non-viewport callers. */
   imageSmoothing?: boolean;
+  /** Screen frames only; absent keeps the browser's default filter. */
+  imageSmoothingQuality?: ImageSmoothingQuality;
   /** Clips and culls to the screen union of its regions; absent repaints the whole target. */
   damage?: FrameDamage;
   /** Missing scale or rotation keep committed values, for position-only move previews. */
@@ -515,6 +517,9 @@ export const compositeDocument = (
       stencil.clip();
       stencil.globalCompositeOperation = 'source-over';
       stencil.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
+      if (opts.imageSmoothingQuality) {
+        stencil.imageSmoothingQuality = opts.imageSmoothingQuality;
+      }
       setTransformFromMat(stencil, { ...matrix, e: matrix.e - area.x, f: matrix.f - area.y });
       stencil.drawImage(surface.canvas, rect.x, rect.y);
 
@@ -561,6 +566,9 @@ export const compositeDocument = (
   ctx.save();
   // Nested layer restores preserve it.
   ctx.imageSmoothingEnabled = opts.imageSmoothing ?? true;
+  if (opts.imageSmoothingQuality) {
+    ctx.imageSmoothingQuality = opts.imageSmoothingQuality;
+  }
 
   // Unchanged pixels outside the repaint region keep the previous frame.
   identityTransform(ctx);

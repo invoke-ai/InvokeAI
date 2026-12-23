@@ -35,6 +35,8 @@ import type {
   PasteImageResult,
   PsdExportResult,
   RasterizeLayerResult,
+  SelectLayerPixelsOp,
+  SelectLayerPixelsResult,
   StructuralCommitOptions,
   StructuralCommitResult,
 } from '@workbench/canvas-engine/capabilities';
@@ -378,6 +380,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     checkerboard: stores.checkerboard,
     checkerColors: stores.checkerColors,
     clipToBbox: stores.clipToBbox,
+    colorPickerOptions: stores.colorPickerOptions,
     colorPair: stores.colorPair,
     controlLayerView: stores.controlLayerView,
     documentEditingLocked: stores.documentEditingLocked,
@@ -974,6 +977,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     selectionImage: {
       concurrency: mutationContext,
       decodeImage: (image, options) => rasterController.decodeImage(image, options),
+      // Coverage is alpha, which adjustments leave alone; raw pixels skip their cost and refusals.
+      exportBaked: (layerId) =>
+        exportBakedLayerPixelsForStructural(layerId, { applyAdjustments: false, includeDisabled: true }),
       getDocument: () => mirror.getDocument(),
       isGuardCurrent: (guard) => isLayerExportGuardCurrent(guard),
     },
@@ -1582,6 +1588,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         void getOrStartLayerRasterization(layer, doc);
       }
     },
+    requestFullRepaint: () => scheduler.invalidate({ all: true }),
     stores,
     transformOverrides,
     viewport,
@@ -1599,9 +1606,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       }
       const point = viewport.screenToDocument(screenPoint);
       colorLoupeSampler ??= createColorSampler(backend);
-      const size = colorLoupePixels(viewport.getZoom());
-      const area = colorLoupeSampler.sampleArea(doc, layerCache, point, size, colorSampleProviders);
-      return area ? { checker: getCheckerboardTile(), color: area.center, pixels: area.pixels, point } : null;
+      const { sampleSize } = stores.colorPickerOptions.get();
+      const size = colorLoupePixels(viewport.getZoom(), sampleSize);
+      const area = colorLoupeSampler.sampleArea(doc, layerCache, point, size, colorSampleProviders, sampleSize);
+      return area
+        ? { checker: getCheckerboardTile(), color: area.color, pixels: area.pixels, point, sampleSize }
+        : null;
     },
     getOverlayCursor: () => overlayCursor,
     getStagedRegions: () => renderController.previews.getStagedRegions(),
@@ -2024,7 +2034,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     getToolContext: () => toolContext,
     handleEscape: handleEscapePriority,
     hasFocus: () => typeof document === 'undefined' || document.hasFocus(),
-    hasTool: (id) => tools.has(id),
+    getTool: (id) => tools.get(id),
     isReplaying: () => history.isReplaying(),
     maybeCommitModalSession: () => commitOpenTextSession(),
     onGestureChange,
@@ -2585,6 +2595,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     floatingSelection.commit();
     editingController.selectionPixels.run('erase');
   };
+  const selectLayerPixels = (layerId: string, op: SelectLayerPixelsOp): Promise<SelectLayerPixelsResult> => {
+    floatingSelection.commit();
+    return editingController.selectionImage.fromLayer(layerId, op);
+  };
   const admitSelectionErase = (): boolean => editingController.selectionPixels.admitErase();
 
   /** Copy reuses the float's nonmutating masked-copy path so clipboard and lift select identical pixels. */
@@ -2674,6 +2688,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => rasterExportController.dispose());
     cleanup.run(cancelAllLayerRasterizations);
     cleanup.run(detach);
+    cleanup.run(() => compositeFrame.dispose());
     cleanup.run(() => stores.textEditSession.set(null));
     cleanup.run(() => antsAnimator.stop());
     cleanup.run(() => colorSamples.dispose());
@@ -3008,11 +3023,13 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     pasteImage,
     replaceSelectionFromImage,
     selectAll,
+    selectLayerPixels,
   };
   const toolsCapability: CanvasEngineToolCapability = {
     ...interactionController.tools,
     setTool,
     canTargetLayerFromContextMenu,
+    claimContextMenu: () => pipeline.claimContextMenu(),
     handleEscapePriority,
     onEditRefused,
     onStrokeCommitted,

@@ -137,6 +137,11 @@ export const useGalleryGridSelection = ({
 
     return loadedItems.some((item) => toGalleryItemKey(item) === primaryTargetItemKey) ? contextMenuTarget : null;
   }, [contextMenuTarget, loadedItems]);
+  /** Built once per open menu: tiles look their key up on every grid render. */
+  const contextMenuItemKeys = useMemo(
+    () => (activeContextMenuTarget ? new Set(activeContextMenuTarget.itemRefs.map(toGalleryItemKey)) : null),
+    [activeContextMenuTarget]
+  );
 
   /** Selects from the anchor (the primary selection unless a keyboard range names its own) through `item`. */
   const selectItemRange = useCallback(
@@ -362,6 +367,7 @@ export const useGalleryGridSelection = ({
   return {
     actionSelectionRefs,
     activeContextMenuTarget,
+    contextMenuItemKeys,
     handleCloseContextMenu,
     handleThumbnailClick,
     handleThumbnailContextMenu,

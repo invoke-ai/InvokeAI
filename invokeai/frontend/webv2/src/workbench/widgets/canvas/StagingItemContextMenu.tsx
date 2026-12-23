@@ -2,7 +2,14 @@ import type { CanvasCandidateSlot } from '@workbench/canvasStagingView';
 
 import { Menu, Portal } from '@chakra-ui/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { createMenuPartLoader, MenuActionItem, MenuContent, MenuPartPlaceholder, useMenuPart } from '@platform/ui/Menu';
+import {
+  createMenuPartLoader,
+  MenuActionItem,
+  MenuContent,
+  MenuPartPlaceholder,
+  pointMenuPositioning,
+  useMenuPart,
+} from '@platform/ui/Menu';
 import { CheckIcon, SaveIcon, XIcon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -39,13 +46,8 @@ export const StagingItemContextMenu = ({
   const recall = useMenuPart(stagingItemRecall);
   // Mounted only while open, so mounting is the open: whoever opens the menu, its verbs load.
   useMountEffect(stagingItemRecall.load);
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => ({ height: 1, width: 1, x: target.x, y: target.y }),
-      placement: 'top-start' as const,
-    }),
-    [target.x, target.y]
-  );
+  const { x, y } = target;
+  const positioning = useMemo(() => pointMenuPositioning(() => ({ x, y }), 'top-start'), [x, y]);
   const onOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

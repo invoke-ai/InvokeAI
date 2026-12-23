@@ -25,14 +25,14 @@ const documentOf = (): CanvasDocumentContractV3 =>
     width: 768,
   }) as unknown as CanvasDocumentContractV3;
 
-const createEngine = (viewportSize = { height: 600, width: 800 }) => {
+const createEngine = (viewportSize = { height: 600, width: 800 }, zoom = 1) => {
   const zoomAtPoint = vi.fn();
   const engine = {
     document: { replaceDocument: vi.fn(() => true) },
     layers: { commitStructural: vi.fn(() => ({ status: 'committed' as const })) },
     viewport: {
       fitToView: vi.fn(),
-      getViewport: vi.fn(() => ({ getViewportSize: () => viewportSize, zoomAtPoint })),
+      getViewport: vi.fn(() => ({ getViewportSize: () => viewportSize, getZoom: () => zoom, zoomAtPoint })),
     },
   };
   return { engine, zoomAtPoint };
@@ -161,6 +161,25 @@ describe('executeCanvasHeaderCommand', () => {
     executeCanvasHeaderCommand(commandId, contextOf({ engine }));
     expect(zoomAtPoint).toHaveBeenCalledExactlyOnceWith(scale, { x: 400, y: 300 });
     expect(engine.layers.commitStructural).not.toHaveBeenCalled();
+  });
+
+  it('zoomIn and zoomOut step to the neighbouring zoom-menu level about the viewport centre', () => {
+    // 1/3 reads as the menu's 33%, so zooming in leaves that level instead of landing on 0.33.
+    const zoomedOut = createEngine({ height: 600, width: 800 }, 1 / 3);
+    executeCanvasHeaderCommand('canvas.zoomIn', contextOf({ engine: zoomedOut.engine }));
+    expect(zoomedOut.zoomAtPoint).toHaveBeenCalledExactlyOnceWith(0.5, { x: 400, y: 300 });
+
+    const zoomedIn = createEngine({ height: 600, width: 800 }, 8);
+    executeCanvasHeaderCommand('canvas.zoomOut', contextOf({ engine: zoomedIn.engine }));
+    expect(zoomedIn.zoomAtPoint).toHaveBeenCalledExactlyOnceWith(5, { x: 400, y: 300 });
+  });
+
+  it('zoom steps are inert past the last menu level, and fitToView fits the view', () => {
+    const { engine, zoomAtPoint } = createEngine(undefined, 5);
+    executeCanvasHeaderCommand('canvas.zoomIn', contextOf({ engine }));
+    expect(zoomAtPoint).not.toHaveBeenCalled();
+    executeCanvasHeaderCommand('canvas.fitToView', contextOf({ engine }));
+    expect(engine.viewport.fitToView).toHaveBeenCalledOnce();
   });
 
   it('ignores an unknown command id', () => {

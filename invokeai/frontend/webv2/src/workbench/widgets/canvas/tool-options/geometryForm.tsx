@@ -11,11 +11,12 @@ import { getLockedAspectRatioSettings } from '@features/generation/settings';
 import { Button } from '@platform/ui/Button';
 import { Select } from '@platform/ui/Select';
 import { Tooltip } from '@platform/ui/Tooltip';
+import { sharesGenerateFrameLock } from '@workbench/autoRoutePolicy';
 import { bboxMinSize, lookupDocumentLeaf } from '@workbench/canvas-engine/api';
 import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
+import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { getBboxSizeForRatio, resizeBboxAroundCentre } from '@workbench/widgets/canvas/bboxGrid';
 import {
-  useCanvasActiveTool,
   useCanvasDocumentEditingLocked,
   useCanvasHasFloatingSelection,
   usePendingTransformLayerId,
@@ -28,8 +29,9 @@ import {
   useNumberCommit,
 } from '@workbench/widgets/canvas/tool-presentation/FormControls';
 import { PropertyControlRow, PropertySwitchRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
 import { fitLayerTransformToBbox } from '@workbench/widgets/layers/layerOps';
-import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
+import { useActiveProjectId, useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -38,12 +40,12 @@ import { useBboxEditor } from './useBboxEditor';
 
 /** Share geometry rows across frame, selected layer, and transform session to preserve X/Y DOM identity. */
 const GeometryPositionSettings = ({ engine }: ToolFormProps) => {
-  const activeTool = useCanvasActiveTool(engine);
-  const isFrame = activeTool === 'bbox';
+  const pickedTool = usePickedTool(engine);
+  const isFrame = pickedTool === 'bbox';
   // The move tool keeps its own undo verbiage; everything else is a transform edit.
   const layerEditor = useLayerTransformEditor(
     engine,
-    activeTool === 'move' ? 'widgets.canvas.toolOptions.movePosition' : undefined
+    pickedTool === 'move' ? 'widgets.canvas.toolOptions.movePosition' : undefined
   );
   const bboxEditor = useBboxEditor(engine);
   const { setPosition } = layerEditor;
@@ -58,7 +60,7 @@ const GeometryPositionSettings = ({ engine }: ToolFormProps) => {
   return (
     <PositionFields
       disabled={!isFrame && (layerEditor.transform === null || !layerEditor.editable)}
-      showLabel={activeTool === 'transform'}
+      showLabel={pickedTool === 'transform'}
       referencePoint={isFrame ? undefined : layerEditor.referencePoint}
       x={isFrame ? String(bboxEditor.bbox.x) : layerPositionText(layerEditor, 'x')}
       y={isFrame ? String(bboxEditor.bbox.y) : layerPositionText(layerEditor, 'y')}
@@ -212,9 +214,13 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
 /** Frame size, aspect preset and lock; the lock is Generate's own while the canvas drives Generate. */
 const FrameSizeSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
-  const { generation } = useWorkbenchCommands();
+  const { canvas, generation } = useWorkbenchCommands();
   const aspectRatioPresets = useAspectRatioPresets();
-  const isLinked = useActiveProjectSelector((project) => project.invocation.sourceId === 'canvas');
+  const projectId = useActiveProjectId();
+  const invocation = useActiveProjectSelector((project) => project.invocation);
+  const autoSwitch = useWorkbenchPreferenceSelector((preferences) => preferences.autoSwitchInvocationRoute);
+  const isLinked = sharesGenerateFrameLock(invocation, autoSwitch);
+  const drivesGenerate = invocation.sourceId === 'canvas';
   const { bbox, commitBbox, grid, options, setHeight, setWidth } = useBboxEditor(engine);
   const onWidth = useNumberCommit(setWidth);
   const onHeight = useNumberCommit(setHeight);
@@ -228,6 +234,10 @@ const FrameSizeSettings = ({ engine }: ToolFormProps) => {
     (aspectRatio: number | null): number | null => {
       const locked = aspectRatio === null ? null : getLockedAspectRatioSettings(aspectRatio);
       if (isLinked) {
+        if (!drivesGenerate) {
+          // The lock is a frame edit: it hands Generate to the canvas as a drag does, so size and lock reconcile first.
+          canvas.commitEdit(projectId, { kind: 'mutation', mutation: { bbox, type: 'setCanvasBbox' } });
+        }
         // Generate's fields; the feed brings the lock back to the Frame tool.
         generation.patchSettings(
           locked ?? { aspectRatioId: 'Free', aspectRatioIsLocked: false, aspectRatioValue: bboxRatio }
@@ -239,7 +249,7 @@ const FrameSizeSettings = ({ engine }: ToolFormProps) => {
       });
       return locked?.aspectRatioValue ?? null;
     },
-    [bboxRatio, engine, generation, isLinked]
+    [bbox, bboxRatio, canvas, drivesGenerate, engine, generation, isLinked, projectId]
   );
 
   // The size a ratio sets keeps the frame's pixel count on its grid, as choosing it in Generate does, without
@@ -299,7 +309,7 @@ const FrameSizeSettings = ({ engine }: ToolFormProps) => {
           <AspectRatioLockButton isLocked={options.aspectLocked} onToggle={onLockToggle} />
         </Flex>
       </PropertyControlRow>
-      {isLinked ? (
+      {drivesGenerate ? (
         <Text color="fg.muted" fontSize="xs" gridColumn="1 / -1">
           {t('widgets.canvas.toolOptions.frameLinked')}
         </Text>

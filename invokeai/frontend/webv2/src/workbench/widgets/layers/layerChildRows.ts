@@ -13,7 +13,7 @@ import { layerChildRowKey } from '@workbench/layerPanelState';
 
 export { layerChildRowKey };
 
-/** Modifier rows projected from layer config; edits use Properties' patch-config seam. */
+/** Modifier rows projected from layer config; edits use the Layer pane's patch-config seam. */
 
 export type LayerChildRowKind =
   | 'reference-image'

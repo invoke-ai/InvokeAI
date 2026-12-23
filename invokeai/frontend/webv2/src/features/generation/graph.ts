@@ -21,6 +21,7 @@ export {
   hasDistinctWanLowNoiseWeight,
   toGraphContract,
   toMetadataLora,
+  toMetadataReferenceImage,
   toModelIdentifier,
 } from './core/graphBuilder';
 export { detectCanvasMode } from './core/canvas/canvasMode';

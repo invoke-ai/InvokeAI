@@ -1,7 +1,7 @@
 ---
 title: Galerie-Referenz
 description: Details zur Galerie – das Board-Menü, Archivieren, Herunterladen und Löschen von Boards, das Medienmenü, die Galerie-Einstellungen und Tastenkürzel.
-lastUpdated: 2026-10-15
+lastUpdated: 2026-12-20
 sidebar:
   order: 2
 ---
@@ -42,7 +42,7 @@ Archivierte Boards werden nicht in die [semantische Suche](/users-guide/gallery/
 
 ### Ein Board herunterladen
 
-**Download Board** verpackt die Bilder des Boards, sowohl aus dem Tab Media als auch aus dem Tab Uploads, in eine `.zip`-Datei. Während das Archiv vorbereitet wird, erscheint ein Hinweis, und der Browser speichert die Datei, sobald sie fertig ist. Videos werden nicht einbezogen, und der Menüeintrag gibt an, wie viele ausgelassen werden, zum Beispiel **Download Board (1 video omitted)**. Um ein Video zu speichern, laden Sie es einzeln über sein Menü herunter.
+**Download Board** verpackt die Bilder des Boards, sowohl aus dem Tab Media als auch aus dem Tab Uploads, in eine `.zip`-Datei. Bei einem Board mit zusammen 200 oder mehr Bildern und Uploads fragt zuerst ein Dialog **Download board?** nach, da die Vorbereitung eines großen Archivs eine Weile dauern kann. Während das Archiv vorbereitet wird, erscheint ein Hinweis, und der Browser speichert die Datei, sobald sie fertig ist. Unterbricht ein Neuladen der Seite oder eine abgelaufene Sitzung das Warten, wird das Archiv gespeichert, nachdem Sie die Seite wieder geöffnet oder sich erneut angemeldet haben. Es wird nicht wiederhergestellt, wenn seine Übertragung an den Browser bereits begonnen hatte oder der Server zwischenzeitlich neu gestartet wurde. Videos werden nicht einbezogen, und der Menüeintrag gibt an, wie viele ausgelassen werden, zum Beispiel **Download Board (1 video omitted)**. Um ein Video zu speichern, laden Sie es einzeln über sein Menü herunter.
 
 ### Ein Board löschen
 
@@ -61,7 +61,7 @@ Bei einer Mehrbenutzer-Installation können nur der Eigentümer eines Boards ode
 
 ## Das Medienmenü
 
-Klicken Sie mit der rechten Maustaste auf ein Element oder mehrere ausgewählte Elemente, um sein Menü zu öffnen.
+Klicken Sie mit der rechten Maustaste auf ein Element oder mehrere ausgewählte Elemente, um sein Menü zu öffnen. Ein Rechtsklick auf ein nicht ausgewähltes Element lässt die Auswahl unverändert: Das Menü wirkt nur auf dieses Element, das einen Ring zeigt, solange das Menü geöffnet ist.
 
 <Image src={imageMenu} alt="Das Kontextmenü für ein Bild: oben Schnellaktions-Symbole, dann Load workflow; unter Continue working Edit on Canvas, Upscale, Send to Video, Add to Canvas as… und New project from image; unter Use image as Use as reference image, Use as control und Use as prompt template; dann Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board und Delete image." width={420} />
 
@@ -80,7 +80,7 @@ Das Menü eines Videos enthält die entsprechenden Aktionen für Videos, darunte
 
 Im Tab **Details** der Vorschau stellen **Use positive prompt** und **Use negative prompt** den jeweils aufgezeichneten Prompt in Generate wieder her und behalten den anderen Prompt-Text bei. **Use prompt** im Bildmenü stellt beide wieder her. Das Wiederherstellen aufgezeichneter Prompts entfernt die aktive Prompt-Vorlage, da ihr Text bereits in der Aufzeichnung enthalten ist.
 
-Jedes von InvokeAI generierte Bild speichert außerdem seine Generierungsmetadaten in der Datei, sodass Prompt und Einstellungen beim Herunterladen mitkommen.
+Jedes von InvokeAI generierte Bild speichert außerdem seine Generierungsmetadaten in der Datei, sodass Prompt und Einstellungen beim Herunterladen mitkommen. Die darin genannten Modelle, einschließlich Komponentenmodellen, Modellen für Referenzbilder und derer, die ein **Model only**-Upscale aus seinem Quellbild übernimmt, werden mit Name, Schlüssel, Hash, Basis und Typ erfasst, ohne lokale Dateipfade; früher gespeicherte Bilder behalten die Metadaten, mit denen sie gespeichert wurden.
 
 ## Galerie-Einstellungen
 

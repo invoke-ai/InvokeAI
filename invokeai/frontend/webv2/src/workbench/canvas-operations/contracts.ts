@@ -13,7 +13,7 @@ import type {
 import type { CanvasEditGate } from '@workbench/canvas-engine/editGate';
 import type { ExportBakedLayerBlobResult, ExportLayerPixelsResult } from '@workbench/canvas-engine/engine';
 import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
-import type { Rect } from '@workbench/canvas-engine/types';
+import type { Rect, ToolId } from '@workbench/canvas-engine/types';
 import type {
   ComposeForGenerationOptions,
   ComposeForGenerationResult,
@@ -69,6 +69,9 @@ export interface CanvasOperationCapability {
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ imageName: string }>;
   getOperationState(): CanvasOperationState;
   subscribeOperation(listener: () => void): () => void;
+  /** The tool last chosen for real; temporary holds and eyedropper samples leave it unchanged. */
+  getPickedTool(): ToolId;
+  subscribePickedTool(listener: () => void): () => void;
   getFilterSessionState(): FilterOperationSessionState | null;
   subscribeFilterSession(listener: () => void): () => void;
   getSamSessionState(): SamSessionSnapshot | null;
@@ -93,7 +96,7 @@ export interface CanvasOperationCapability {
   ): Promise<SaveSelectObjectSessionResult>;
   resetSelectObjectSession(): CanvasOperationMutationResult;
   cancelSelectObjectSession(): void;
-  /** Applies a Properties panel edit to a control layer, then detects its map in the background when needed. */
+  /** Applies a Layer pane edit to a control layer, then detects its map in the background when needed. */
   applyControlLayerIntent(layerId: string, intent: ControlLayerIntent): ControlLayerIntentResult;
   /** Runs detection again for a layer whose map is stale (after a failure, or undo back to a stale state). */
   retryControlDetection(layerId: string): RetryControlDetectionResult;

@@ -12,7 +12,7 @@ import { EmptyState } from '@platform/ui/EmptyState';
 import { List } from '@platform/ui/list/List';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { listRowsFromItems } from '@platform/ui/list/listRows';
-import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
+import { MenuActionItem, MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { formatRelativeTime } from '@workbench/launchpad/formatRelativeTime';
 import { createEditorNotificationActionContext } from '@workbench/shell/notifications/editorNotificationActions';
@@ -220,10 +220,7 @@ const NotificationMenu = ({
       key={shown ? shown.notificationId : 'none'}
       lazyMount
       open={target !== null}
-      positioning={{
-        getAnchorRect: () => (shown ? { height: 1, width: 1, x: shown.x, y: shown.y } : null),
-        placement: 'bottom-start',
-      }}
+      positioning={pointMenuPositioning(() => shown)}
       unmountOnExit
       onExitComplete={release}
       onOpenChange={(event) => {

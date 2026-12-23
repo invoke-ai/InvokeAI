@@ -1,7 +1,7 @@
 ---
 title: Guía del panel Layers
-description: Una guía detallada del panel Layers del Canvas — el selector de color, la gestión de capas, el historial, el menú de capa y los ajustes de cada tipo de capa en el panel Properties.
-lastUpdated: 2026-11-02
+description: Una guía detallada del panel Layers del Canvas — el selector de color, la gestión de capas, el historial, el menú de capa y los ajustes de cada tipo de capa en el panel Layer.
+lastUpdated: 2026-12-20
 ---
 
 import { Image } from 'astro:assets';
@@ -13,11 +13,11 @@ El panel **Layers** está a la derecha del Canvas en el diseño **Edit**. Tiene 
 
 1. **Color**: el selector de color y las muestras que usan las herramientas de pintura.
 2. **Layers** e **History**: las capas del lienzo, o su historial de deshacer.
-3. **Properties**, **Transform** y **Overview**: los ajustes de la herramienta activa y de la capa seleccionada.
+3. **Layer**, **Tool**, **Transform** y **Overview**: los ajustes de la capa seleccionada y de la herramienta activa.
 
-Arrastra los divisores entre las partes para redimensionarlas, y usa el chevrón a la derecha de las pestañas Color y Properties para contraerlas. Los tamaños se guardan con el proyecto.
+Arrastra los divisores entre las partes para redimensionarlas, y usa el chevrón a la derecha de las pestañas Color y Layer para contraerlas. Los tamaños se guardan con el proyecto.
 
-<Image src={layersPanel} alt="El panel Layers: la rueda de color arriba; la lista de capas con Inpaint Masks, Regional Guidance, Control Layers y Raster Layers, las filas de máscara, guía regional y control terminadas en un punto, un ojo y un candado y las filas ráster en un ojo y un candado, con los ojos y los candados cada uno en una columna; un ajuste Exposure como fila secundaria bajo la capa ráster City, unido a ella por una línea de conexión, con su ojo en la misma columna; y el panel Properties mostrando los ajustes de la capa de control de profundidad seleccionada." width={420} />
+<Image src={layersPanel} alt="El panel Layers: la rueda de color arriba; la lista de capas con Inpaint Masks, Regional Guidance, Control Layers y Raster Layers, las filas de máscara, guía regional y control terminadas en un punto, un ojo y un candado y las filas ráster en un ojo y un candado, con los ojos y los candados cada uno en una columna; un ajuste Exposure como fila secundaria bajo la capa ráster City, unido a ella por una línea de conexión, con su ojo en la misma columna; y el panel Layer mostrando los ajustes de la capa de control de profundidad seleccionada." width={420} />
 
 Para una introducción a los tipos de capa, consulta [Crear imágenes con el Canvas](/users-guide/canvas/introduction/#canvas-concepts).
 
@@ -27,7 +27,7 @@ La pestaña **Color** edita los dos colores de pintura: el **Foreground color**,
 
 * La rueda de color, o un selector de cuadro mediante **Switch to box picker**, y el valor hexadecimal, que siempre se muestra. El botón de formato que hay a su lado recorre solo hex, RGB, HSB y HSL, y añade un campo para cada canal.
 * **Swap foreground and background colors** (**X**) y **Reset colors to black and white** (**D**).
-* **Pick a color from the canvas**: el cuentagotas. También puedes mantener pulsada **Alt** en el lienzo con la herramienta Brush, Eraser, Gradient, Text o Pan. Una lupa muestra el color de la imagen bajo el puntero y sus valores RGB, ignorando las superposiciones de Inpaint Mask y Regional Guidance. Usa **Fill color** en las Properties de la máscara para acceder a su propio color. Consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#tools).
+* **Pick a color from the canvas**: el cuentagotas. También puedes mantener pulsada **Alt** en el lienzo con la herramienta Brush, Eraser, Gradient, Text o Pan. Una lupa muestra el color de la imagen bajo el puntero y sus valores RGB, ignorando las superposiciones de Inpaint Mask y Regional Guidance. Usa **Fill color** en los ajustes de la máscara, en el panel Layer, para acceder a su propio color. Consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#tools).
 * Cuando hay seleccionada una máscara de inpainting o una capa de guía regional, un tercer indicador, **Mask tint**, edita el color de su superposición.
 
 Al tomar un color con **Alt** en el lienzo, se escribe en lo que estás editando: el tinte de la máscara mientras **Mask tint** está elegido, el relleno (indicador de primer plano) o el trazo (indicador de fondo) de la capa de forma seleccionada, el color de la capa de texto seleccionada y, en los demás casos, el color de primer plano o de fondo activo. Tomar un color nunca activa un relleno o un trazo que la forma no tiene: en una forma así, establece en su lugar el color de primer plano o de fondo activo. Tomar un color que modifica una capa es un paso que se puede deshacer. El botón del cuentagotas establece el tinte de la máscara mientras **Mask tint** está elegido y, en los demás casos, el color de primer plano o de fondo activo.
@@ -52,7 +52,7 @@ Cada fila muestra, de izquierda a derecha:
 * En las capas ráster, un botón de ojo (**Show or hide layer**). Una capa ráster oculta no está en el lienzo y no participa en la generación.
 * Un botón de candado (**Toggle lock**), que impide la edición. Pintar, mover o transformar una capa bloqueada se rechaza con un aviso que lo indica.
 
-Las filas pueden tener filas secundarias, que se muestran con un chevrón: ajustes y regiones de regeneración en las capas ráster, ruido y límites de eliminación de ruido en las máscaras de inpainting, e imágenes de referencia en las capas de guía regional. Una fila secundaria muestra su icono (o la imagen de referencia), su nombre, su valor cuando lo tiene y su propio botón de ojo (**Enable/disable**), que la desactiva sin eliminarla. Mientras su capa no participa en la generación, el ojo de una fila secundaria se atenúa y la fila secundaria no tiene efecto. Selecciona una fila secundaria para editarla en Properties. Unas líneas finas van desde cada capa o grupo expandido hasta sus filas secundarias y las capas que contiene, para que veas qué pertenece a qué.
+Las filas pueden tener filas secundarias, que se muestran con un chevrón: ajustes y regiones de regeneración en las capas ráster, ruido y límites de eliminación de ruido en las máscaras de inpainting, e imágenes de referencia en las capas de guía regional. Una fila secundaria muestra su icono (o la imagen de referencia), su nombre, su valor cuando lo tiene y su propio botón de ojo (**Enable/disable**), que la desactiva sin eliminarla. Mientras su capa no participa en la generación, el ojo de una fila secundaria se atenúa y la fila secundaria no tiene efecto. Selecciona una fila secundaria para editarla en el panel Layer. Unas líneas finas van desde cada capa o grupo expandido hasta sus filas secundarias y las capas que contiene, para que veas qué pertenece a qué.
 
 Los botones de ojo de las capas y de las filas secundarias se alinean en una columna en el borde derecho de la lista, con los botones de candado en una columna a su lado y los puntos de las filas de máscara, guía regional y control en una columna anterior, por mucho que una capa esté anidada en grupos.
 
@@ -61,7 +61,7 @@ Arrastra un ajuste para reordenarlo, o suéltalo en otra capa ráster o grupo, o
 ### Trabajar con capas
 
 * **Añade** una capa con el botón **+** junto a las pestañas Layers e History, o haciendo clic derecho en un espacio vacío de la lista. La capa nueva se coloca encima de la seleccionada y queda seleccionada.
-* **Selecciona** una capa haciendo clic en ella. **Ctrl**-clic añade o quita capas de la selección, y **Shift**-clic selecciona un rango.
+* **Selecciona** una capa haciendo clic en ella. **Ctrl**-clic añade o quita capas de la selección, y **Shift**-clic selecciona un rango. **Ctrl**-clic en la miniatura de una capa (**Cmd**-clic en macOS) selecciona en su lugar sus píxeles en el lienzo, como hace **Select pixels** en su menú; añade **Shift** para sumarlos a la selección, o **Alt** para restarlos.
 * **Cambia el nombre** de una capa haciendo doble clic en su nombre o pulsando **F2**. **Enter** guarda y **Escape** cancela.
 * **Reordena** las capas arrastrándolas, o con **Alt+↑** y **Alt+↓**. Las capas solo se pueden mover dentro de su propia pila.
 * **Blend mode** y **Opacity**, en la fila sobre la lista, se aplican a la capa seleccionada. Hay 16 modos de fusión, desde Normal y Multiply hasta Color y Luminosity.
@@ -88,10 +88,10 @@ Haz clic derecho en una capa, o selecciónala y pulsa **Shift+F10**, para abrir 
 Los iconos de la parte superior sirven para **Arrange** la capa (moverla al frente, hacia delante, hacia atrás o al fondo), **Duplicate layer** y **Group layers**. Debajo:
 
 * **En todas las capas:**
-  * **Layer properties** abre la pestaña **Properties** y la desplaza hasta la sección **Layer** de la capa.
+  * **Layer properties** abre la pestaña **Layer** con los ajustes de la capa.
   * **Rename layer** y **Fit to frame** (escala la capa para que quepa dentro del marco de generación).
   * **Merge down**: combina la capa con la de debajo. Los ajustes de cada capa se integran en los píxeles combinados; deshacer restaura ambas capas con sus ajustes.
-  * **Copy to**: incluye **Copy layer to clipboard** y copias a otros tipos de capa.
+  * **Copy to**: incluye **Copy layer to clipboard** y copias a otros tipos de capa. En una capa ráster, **Copy to control layer** copia sus píxeles a una capa de control nueva, cuyos ajustes piden entonces su **Type**.
   * **Crop layer to frame**: conserva solo la parte de la capa que está dentro del marco de generación. Se niega, indicando el motivo, con una capa bloqueada o dentro de un grupo bloqueado, con una capa que queda totalmente fuera del marco (recortarla la dejaría vacía) y con una capa cuya imagen no se pudo leer, por ejemplo porque se eliminó de la galería. Una capa de control recortada conserva su **Type**, pero su mapa recortado pasa a ser su imagen: ya no se conserva el original del que se detectó, y **Detection** cambia a **None**.
   * **Save layer to board**: guarda la capa en la galería como subida, en Uncategorized o en un tablero que elijas en su submenú.
   * **Hide layer** (en las máscaras de inpainting, las capas de guía regional y las capas de control, **Exclude from generation**, como el punto de la fila; con ambos tipos seleccionados, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** y **Color label**. Una capa marcada es a la que cambia **Q** en el lienzo; pulsa **Q** de nuevo para volver. El marcador no se guarda en el proyecto: dura mientras el proyecto está abierto en tu navegador y se restablece al recargar.
@@ -103,30 +103,25 @@ Los iconos de la parte superior sirven para **Arrange** la capa (moverla al fren
   * **Add adjustment**: Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze o Noise. Los ajustes no son destructivos y aparecen como filas secundarias. Texture, Clarity y Dehaze cambian el detalle y el contraste; Noise añade grano de película.
   * **Add regenerate region**: regenera donde la capa tiene contenido, como una máscara de inpainting dinámica: todo lo que hay en la capa marca la zona que se regenera, y la sigue a medida que continúas editándola. El menú lo resume bajo el elemento como "Inpaint where this layer has content."
   * **Filter**, **Select object** y **Run workflow**: procesan la capa; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
-  * **Use as control layer**: copia los píxeles de la capa a una capa de control nueva, cuyas Properties piden entonces su **Type**.
   * **Boolean operations**: combinan la capa con la de debajo: intersecar, recortar, cortar fuera o excluir.
-  * **Convert to**: la convierte en capa de control, máscara de inpainting o capa de guía regional. Las capas de texto, forma y degradado también se pueden rasterizar en píxeles simples. Las capas de control no tienen ajustes, así que convertir una capa con ajustes en capa de control, o usarla como tal, los integra en sus píxeles junto con el escalado y la rotación de la capa; deshacer restaura la capa ráster con sus ajustes.
-* **Capas de control:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer** y **Hide on canvas**, como el ojo de la fila. El mapa de una capa de control procede de su fila **Detection** en Properties, así que no tiene **Filter**.
+  * **Convert to**: la convierte en capa de control, máscara de inpainting o capa de guía regional. Las capas de texto, forma y degradado también se pueden rasterizar en píxeles simples. Las capas de control no tienen ajustes, así que convertir una capa con ajustes en capa de control, o copiarla a una, los integra en sus píxeles junto con el escalado y la rotación de la capa; deshacer restaura la capa ráster con sus ajustes.
+* **Capas de control:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer** y **Hide on canvas**, como el ojo de la fila. El mapa de una capa de control procede de su fila **Detection** en el panel Layer, así que no tiene **Filter**.
 * **Máscaras de inpainting:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (copia la parte enmascarada de la imagen a una capa nueva) y **Hide on canvas**.
 * **Guía regional:** **Transform**, **Enable auto-negative**, **Add reference image** y **Hide on canvas**.
 
+Las capas ráster (incluidas las de texto, forma y degradado), las capas de control, las máscaras de inpainting y la guía regional también tienen **Select pixels**, que convierte el contenido de la capa en la selección del lienzo, allí donde está la capa en el lienzo. Los píxeles parcialmente transparentes quedan parcialmente seleccionados. Funciona también en capas bloqueadas y ocultas, y deshacer una vez restaura la selección anterior. En una capa sin nada, la selección se queda como está. Por ejemplo, para borrar la imagen que hay bajo una máscara de inpainting, elige **Select pixels** en la máscara, selecciona la capa de imagen y borra: con **Erase** en las **Actions** de la herramienta Marquee o Lasso, o con el Eraser, cuyos trazos se quedan dentro de la selección.
+
 Cuando hay varias capas seleccionadas, el menú también ofrece **Merge selected layers**. Cuando solo hay máscaras de inpainting seleccionadas, ofrece en su lugar **Merge masks**: las máscaras se combinan en una nueva máscara de inpainting, con el nombre de la superior seguido de "merged". Cubre todo lo que cubría cualquiera de las máscaras, con intensidad completa sea cual sea la opacidad de cada máscara, y toma el color y el estilo de relleno de la máscara superior. La nueva máscara se coloca donde estaba la superior, aunque las máscaras estén en grupos distintos, y las sustituye. Merge masks necesita dos o más máscaras de inpainting activadas, desbloqueadas y con contenido, cuyos ajustes de ruido y de límite de eliminación de ruido coincidan, ya que la nueva máscara aplica un único ajuste a toda su zona. Cuando el elemento no está disponible, al resaltarlo se muestra el motivo. Un solo deshacer recupera las máscaras originales.
 
-## Propiedades
+## Paneles Layer y Tool
 
-Un encabezado en la parte superior de la pestaña **Properties** indica lo que está editando: **Layer:** o **Group:** seguido del nombre de la capa o grupo seleccionado, **Operation:** seguido del nombre de la operación mientras se ejecuta una operación Filter o Select Object, o *No layer selected*. Permanece visible al desplazarte, para que siempre sepas a qué capa pertenecen los ajustes de debajo.
+La pestaña **Layer** contiene los ajustes de la capa seleccionada, o de la fila secundaria seleccionada; la cabecera de su sección indica la capa. La pestaña **Tool** contiene las opciones de la herramienta activa del lienzo; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#tool-options).
 
-Debajo del encabezado, la pestaña muestra hasta tres secciones, en este orden:
+Una pestaña que no tiene nada que mostrar no está disponible: **Layer** mientras no hay ninguna capa seleccionada, **Transform** mientras no hay ninguna capa seleccionada ni una transformación en curso, y **Tool** mientras la herramienta activa no tiene opciones, como Pan. Entonces el panel muestra otra pestaña, y vuelve a la tuya en cuanto esta vuelve a tener algo que mostrar.
 
-1. Los ajustes de la operación en curso, mientras se ejecuta una operación **Filter** o **Select Object**. Iniciar cualquiera de ellas desde el menú de una capa abre el panel Layers en esta pestaña. La cabecera de la sección muestra lo que hace la operación mientras trabaja, y al pasar el cursor por el nombre de la operación se muestra la capa sobre la que se ejecuta. Sus botones van después de sus ajustes, y debajo aparece cualquier error.
-2. **Tool**: las opciones de la herramienta activa del lienzo; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#tool-options).
-3. **Layer**: los ajustes de la capa seleccionada.
+Al elegir una herramienta que tiene opciones, la pestaña Tool pasa al frente, salvo si eliges Transform mientras se muestra la pestaña Transform. Las herramientas que solo mantienes pulsadas, como **Space** para desplazar la vista o **Alt** para tomar un color, no la cambian. Seleccionar una capa nunca cambia la pestaña, y todas las formas de abrir los ajustes de una capa, como **Layer properties** en su menú o añadir una capa, abren la pestaña Layer.
 
-:::tip[Desplázate hacia abajo para ver los ajustes de la capa]
-La sección **Layer** va después de las opciones de la herramienta, así que en la mayoría de las pantallas empieza por debajo de la parte visible del panel. Haz clic derecho en la capa y elige **Layer properties** para saltar a ella, desplaza hacia abajo el panel Properties o arrastra hacia arriba el divisor que hay encima del panel para hacerlo más alto.
-:::
-
-La sección Layer se atenúa mientras se ejecuta Filter o Select Object.
+Mientras se ejecuta una operación **Filter** o **Select Object**, sus ajustes aparecen primero tanto en la pestaña Layer como en la pestaña Tool, y el resto de la pestaña se atenúa hasta que termina. Iniciar cualquiera de ellas desde el menú de una capa abre la pestaña Layer. La cabecera de la sección muestra lo que hace la operación mientras trabaja, y al pasar el cursor por el nombre de la operación se muestra la capa sobre la que se ejecuta. Sus botones van después de sus ajustes, y debajo aparece cualquier error.
 
 ### Capa ráster
 
@@ -169,7 +164,7 @@ Sus ajustes:
 Lo que debes saber sobre Texture, Clarity y Dehaze:
 
 * **Se calculan en segundo plano.** Cada uno analiza toda la capa, así que el lienzo lo calcula en segundo plano y sigue respondiendo. Mientras tanto, el lienzo muestra el resultado anterior, o la capa sin ellos después de que pintes en ella. Aparece un pequeño indicador giratorio en la fila de la capa cuando el trabajo tarda más de un momento.
-* **Límite de tamaño.** No pueden ejecutarse sobre contenido de más de 4096 × 4096 px (16.8 megapíxeles, medidos sobre la zona que abarca el contenido visible de la capa, en los píxeles propios de la capa antes de cualquier escalado; en un grupo, a la resolución del documento). En ese caso aparece un icono de advertencia en la fila de la capa o del grupo, el lienzo los omite, y cualquier cosa que use los píxeles de la capa con ellos (generar, exportar, combinar, rasterizar, filtrar, convertir en capa de control o usarla como tal, recortar al marco (una capa, o todas las capas cuando esta sobresale del marco), guardar en PSD, pintar sobre una capa de imagen) se rechaza con un mensaje que indica la capa o el grupo. Desactívalos o quítalos, o recorta el contenido. La misma advertencia aparece cuando no hay suficiente memoria para el lienzo o el cálculo falla; pasa el cursor sobre ella para ver qué hacer, o selecciona el ajuste para leerla en Properties.
+* **Límite de tamaño.** No pueden ejecutarse sobre contenido de más de 4096 × 4096 px (16.8 megapíxeles, medidos sobre la zona que abarca el contenido visible de la capa, en los píxeles propios de la capa antes de cualquier escalado; en un grupo, a la resolución del documento). En ese caso aparece un icono de advertencia en la fila de la capa o del grupo, el lienzo los omite, y cualquier cosa que use los píxeles de la capa con ellos (generar, exportar, combinar, rasterizar, filtrar, convertir en capa de control o copiarla a una, recortar al marco (una capa, o todas las capas cuando esta sobresale del marco), guardar en PSD, pintar sobre una capa de imagen) se rechaza con un mensaje que indica la capa o el grupo. Desactívalos o quítalos, o recorta el contenido. La misma advertencia aparece cuando no hay suficiente memoria para el lienzo o el cálculo falla; pasa el cursor sobre ella para ver qué hacer, o selecciona el ajuste para leerla en el panel Layer.
 * **Lo que ves es lo que obtienes.** Generar, exportar, combinar, rasterizar y guardar en PSD usan el mismo resultado que el lienzo, y lo calculan primero si el lienzo todavía está trabajando en él. Una excepción: PSD no tiene ajustes de grupo, así que Texture, Clarity y Dehaze de un grupo se aplican por separado a cada una de sus capas, y el PSD puede verse distinto del lienzo.
 * **Mientras arrastras una selección**, los píxeles arrastrados se muestran sin ellos; una vez colocados, la capa se vuelve a calcular con ellos.
 * **Las miniaturas** de las capas que el lienzo todavía no ha mostrado pueden no incluirlos.
@@ -200,7 +195,7 @@ Una capa de control creada en una versión anterior de Invoke conserva su modelo
 
 ### Máscara de inpainting
 
-Un Canvas nuevo empieza con una máscara de inpainting de color coral (`#e07575`). La primera máscara que añades en la sesión empieza en verde (`#83d683`). Las máscaras añadidas recorren un ciclo de diez colores. El ciclo omite los colores que ya usa ese tipo de máscara en el Canvas actual mientras queden colores sin usar. Regional Guidance usa la misma paleta en un ciclo aparte, que también empieza en verde. Puedes cambiar el color de relleno de cualquier capa en Properties.
+Un Canvas nuevo empieza con una máscara de inpainting de color coral (`#e07575`). La primera máscara que añades en la sesión empieza en verde (`#83d683`). Las máscaras añadidas recorren un ciclo de diez colores. El ciclo omite los colores que ya usa ese tipo de máscara en el Canvas actual mientras queden colores sin usar. Regional Guidance usa la misma paleta en un ciclo aparte, que también empieza en verde. Puedes cambiar el color de relleno de cualquier capa en el panel Layer.
 
 * **Fill color** y **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal o Vertical): cómo se dibuja la máscara en pantalla. Las líneas mantienen su separación al hacer zoom en el lienzo.
 * **Invert mask**: intercambia las zonas enmascaradas y no enmascaradas.

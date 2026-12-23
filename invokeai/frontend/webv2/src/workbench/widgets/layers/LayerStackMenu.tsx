@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { MenuContent } from '@platform/ui';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { useCallback, useMemo } from 'react';
 
 import type { LayerSurfaceAnchor } from './layerRowCommands';
@@ -23,10 +24,7 @@ interface LayerStackMenuProps {
 /** The stack header's actions as a menu, so the keyboard reaches them from the header tree item. */
 export const LayerStackMenu = ({ anchor, document, editingLocked, engine, stack, onClose }: LayerStackMenuProps) => {
   const actions = useLayerStackActions(stack, document, engine, editingLocked);
-  const positioning = useMemo<MenuPositioning>(
-    () => ({ getAnchorRect: () => anchor, placement: 'bottom-start' }),
-    [anchor]
-  );
+  const positioning = useMemo<MenuPositioning>(() => pointMenuPositioning(() => anchor), [anchor]);
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

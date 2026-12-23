@@ -375,7 +375,6 @@
           "key": "qwen3",
           "name": "Qwen3 Encoder",
           "type": "qwen3_encoder",
-          "variant": "qwen3_06b",
           "hash": "blake3:qwen3"
         },
         "vae": {
@@ -389,7 +388,6 @@
         "ref_images": [],
         "anima_inpaint_adapter": {
           "base": "anima",
-          "cond_in_channels": 4,
           "key": "anima-inpaint",
           "name": "Anima LLLite Inpainting",
           "type": "controlnet",
@@ -869,7 +867,6 @@
           "key": "qwen3",
           "name": "Qwen3 Encoder",
           "type": "qwen3_encoder",
-          "variant": "qwen3_06b",
           "hash": "blake3:qwen3"
         },
         "vae": {
@@ -1505,7 +1502,6 @@
           "key": "qwen3",
           "name": "Qwen3 Encoder",
           "type": "qwen3_encoder",
-          "variant": "qwen3_06b",
           "hash": "blake3:qwen3"
         },
         "vae": {
@@ -1519,7 +1515,6 @@
         "ref_images": [],
         "anima_inpaint_adapter": {
           "base": "anima",
-          "cond_in_channels": 4,
           "key": "anima-inpaint",
           "name": "Anima LLLite Inpainting",
           "type": "controlnet",

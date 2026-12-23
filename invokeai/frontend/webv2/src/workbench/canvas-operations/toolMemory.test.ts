@@ -1,11 +1,13 @@
 import {
   DEFAULT_BRUSH_OPTIONS,
+  DEFAULT_COLOR_PICKER_OPTIONS,
   DEFAULT_ERASER_OPTIONS,
   DEFAULT_SHAPE_OPTIONS,
   DEFAULT_TEXT_OPTIONS,
   MAX_BRUSH_SIZE,
 } from '@workbench/canvas-engine/api';
 import { createEngineStores } from '@workbench/canvas-engine/engineStores';
+import { normalizeWorkbenchPreferences } from '@workbench/settings/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -26,6 +28,7 @@ describe('normalizeCanvasToolMemory', () => {
     for (const raw of [undefined, null, 'brush', [], {}]) {
       expect(normalizeCanvasToolMemory(raw)).toEqual({
         brush: DEFAULT_BRUSH,
+        colorPicker: { sampleSize: 1 },
         eraser: DEFAULT_ERASER_OPTIONS,
         shape: DEFAULT_SHAPE_OPTIONS,
         text: DEFAULT_TEXT_OPTIONS,
@@ -35,7 +38,8 @@ describe('normalizeCanvasToolMemory', () => {
 
   it('keeps valid fields, clamps ranges and replaces the rest field by field', () => {
     const memory = normalizeCanvasToolMemory({
-      brush: { hardness: 0.25, opacity: 7, pressureAffectsWidth: false, size: 99_999 },
+      brush: { hardness: 0.25, opacity: 7, pressureAffectsWidth: false, size: 99_999, smoothing: 0 },
+      colorPicker: { sampleSize: 4 },
       eraser: { size: 'large' },
       shape: { kind: 'hexagon', strokeEnabled: true, strokeWidth: 12, target: 'new' },
       text: {
@@ -53,7 +57,9 @@ describe('normalizeCanvasToolMemory', () => {
       opacity: 1,
       pressureAffectsWidth: false,
       size: MAX_BRUSH_SIZE,
+      smoothing: 0,
     });
+    expect(memory.colorPicker.sampleSize).toBe(1);
     expect(memory.eraser).toEqual(DEFAULT_ERASER_OPTIONS);
     expect(memory.shape).toEqual({ ...DEFAULT_SHAPE_OPTIONS, strokeEnabled: true, strokeWidth: 12, target: 'new' });
     expect(memory.text).toEqual({
@@ -70,10 +76,15 @@ describe('normalizeCanvasToolMemory', () => {
 describe('bindCanvasToolMemory', () => {
   const stored: CanvasToolMemory = {
     brush: { ...DEFAULT_BRUSH, size: 12 },
+    colorPicker: { ...DEFAULT_COLOR_PICKER_OPTIONS, sampleSize: 5 },
     eraser: { ...DEFAULT_ERASER_OPTIONS, hardness: 0.5 },
     shape: { ...DEFAULT_SHAPE_OPTIONS, kind: 'star' },
     text: { ...DEFAULT_TEXT_OPTIONS, fontSize: 20 },
   };
+
+  it('survives the account preferences normalizing the record it is saved in', () => {
+    expect(normalizeWorkbenchPreferences({ canvasToolMemory: stored }).canvasToolMemory).toEqual(stored);
+  });
 
   it('starts a new engine with the stored options, keeping the brush color the color pair gave it', () => {
     const stores = createEngineStores();
@@ -82,6 +93,7 @@ describe('bindCanvasToolMemory', () => {
 
     expect(stores.brushOptions.get()).toEqual({ ...stored.brush, color: '#ff0000' });
     expect(stores.eraserOptions.get()).toEqual(stored.eraser);
+    expect(stores.colorPickerOptions.get().sampleSize).toBe(5);
     expect(stores.shapeOptions.get().kind).toBe('star');
     expect(stores.textOptions.get().fontSize).toBe(20);
   });

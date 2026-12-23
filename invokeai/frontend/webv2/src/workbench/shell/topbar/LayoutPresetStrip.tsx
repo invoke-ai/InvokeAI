@@ -28,7 +28,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { IconButton } from '@platform/ui/Button';
-import { MenuContent, MenuHeadingGroup } from '@platform/ui/Menu';
+import { MenuContent, MenuHeadingGroup, pointMenuPositioning } from '@platform/ui/Menu';
 import { HIDDEN_SCROLLBAR_CSS } from '@platform/ui/scrollStripEdges';
 import { Tabs } from '@platform/ui/Tabs';
 import { Tooltip, TooltipGroup } from '@platform/ui/Tooltip';
@@ -453,7 +453,7 @@ const PresetTab = ({
       if (trigger) {
         event.preventDefault();
         event.stopPropagation();
-        onOpenMenu({ anchor: trigger.getBoundingClientRect(), preset });
+        onOpenMenu({ anchor: { kind: 'rect', rect: trigger.getBoundingClientRect() }, preset });
       }
     },
     [onOpenMenu, preset]
@@ -475,10 +475,7 @@ const PresetTab = ({
   const handleContextMenu = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
-      onOpenMenu({
-        anchor: new DOMRect(event.clientX, event.clientY, 1, 1),
-        preset,
-      });
+      onOpenMenu({ anchor: { kind: 'pointer', x: event.clientX, y: event.clientY }, preset });
     },
     [onOpenMenu, preset]
   );
@@ -500,7 +497,7 @@ const PresetTab = ({
       }
 
       event.preventDefault();
-      onOpenMenu({ anchor: event.currentTarget.getBoundingClientRect(), preset });
+      onOpenMenu({ anchor: { kind: 'rect', rect: event.currentTarget.getBoundingClientRect() }, preset });
     },
     [isActive, isDragging, listeners, onOpenMenu, preset]
   );
@@ -645,7 +642,7 @@ const UnsavedDot = () => (
 );
 
 interface PresetMenuTarget {
-  anchor: DOMRect;
+  anchor: { kind: 'pointer'; x: number; y: number } | { kind: 'rect'; rect: DOMRect };
   preset: LayoutPreset;
   /** Remounts the menu per open so a repeated anchor still gets a fresh machine. */
   ticket: number;
@@ -702,13 +699,16 @@ const PresetMenu = ({
   // Anchored to a measured rect rather than a trigger element: the chevron lives inside the tab button and cannot be a
   // `Menu.Trigger` of its own without nesting buttons, and a right-click anchors at the pointer.
   const { anchor } = target;
-  const positioning = useMemo(
-    () => ({
-      getAnchorRect: () => ({ height: anchor.height, width: anchor.width, x: anchor.x, y: anchor.y }),
+  const positioning = useMemo(() => {
+    if (anchor.kind === 'pointer') {
+      return pointMenuPositioning(() => anchor);
+    }
+    const { rect } = anchor;
+    return {
+      getAnchorRect: () => ({ height: rect.height, width: rect.width, x: rect.x, y: rect.y }),
       placement: 'bottom-end' as const,
-    }),
-    [anchor]
-  );
+    };
+  }, [anchor]);
 
   return (
     <Menu.Root open positioning={positioning} onOpenChange={handleOpenChange}>

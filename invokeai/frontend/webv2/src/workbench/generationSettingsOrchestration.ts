@@ -1,5 +1,6 @@
 import type {
   GenerateModelConfig,
+  GenerateSettings,
   GenerationModelCatalogItem,
   PromptHistoryItem,
 } from '@features/generation/contracts';
@@ -20,10 +21,16 @@ export type ProjectGenerateModelSwitch =
   /** Nothing was written: the switch removes or resets something, so the model card asks first. */
   | { result: GenerateModelSelectionResult; status: 'needsConfirmation' }
   /** Written; `revertPatch` restores the earlier choices, or is null when there were none to restore. */
-  | { result: GenerateModelSelectionResult; revertPatch: Record<string, unknown> | null; status: 'switched' };
+  | {
+      defaultsMessage: string;
+      result: GenerateModelSelectionResult;
+      revertPatch: Record<string, unknown> | null;
+      status: 'switched';
+    };
 
 /** The palette's model switch, with the model picker's rule: a switch that loses nothing applies at once. */
 export const selectProjectGenerateModel = ({
+  applyDefaults,
   currentValues,
   generation,
   isCanvasFrame,
@@ -31,6 +38,8 @@ export const selectProjectGenerateModel = ({
   models,
   projectId,
 }: {
+  /** With "Apply model defaults when switching models" on: the model's defaults over the switched settings. */
+  applyDefaults?: (settings: GenerateSettings) => { message: string; settings: GenerateSettings };
   currentValues: unknown;
   generation: Pick<WorkbenchGenerationCommands, 'setSettings'>;
   isCanvasFrame: boolean;
@@ -50,11 +59,17 @@ export const selectProjectGenerateModel = ({
     return { result, status: 'needsConfirmation' };
   }
 
-  const next = { ...result.settings, model };
+  const defaults = applyDefaults?.(result.settings);
+  const next = { ...(defaults?.settings ?? result.settings), model };
 
   generation.setSettings(next, projectId);
 
-  return { result, revertPatch: before ? getGenerateValuesRevertPatch(before, next) : null, status: 'switched' };
+  return {
+    defaultsMessage: defaults?.message ?? '',
+    result,
+    revertPatch: before ? getGenerateValuesRevertPatch(before, next) : null,
+    status: 'switched',
+  };
 };
 
 export const recallProjectPromptHistoryItem = ({

@@ -1,4 +1,4 @@
-import type { LayerStackKind } from '@workbench/canvas-engine/api';
+import type { LayerStackKind, SelectLayerPixelsOp } from '@workbench/canvas-engine/api';
 import type { LayerSelectionModifiers } from '@workbench/layerPanelState';
 import type { KeyboardEvent } from 'react';
 
@@ -15,6 +15,8 @@ export interface LayerSurfaceAnchor {
 /** One stable command handle per tree; rows rerender for their own state while the tree owns commits. */
 export interface LayerRowCommands {
   select(id: string, modifiers: LayerSelectionModifiers): void;
+  /** False when Select pixels does not apply, so the click keeps its row meaning. */
+  selectPixels(id: string, op: SelectLayerPixelsOp): boolean;
   focus(id: string): void;
   toggleExpanded(id: string): void;
   setEnabled(id: string, isEnabled: boolean): void;

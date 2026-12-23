@@ -12,8 +12,10 @@ export { useDynamicPrompts, type DynamicPromptsExpansion } from './ui/useDynamic
 export { createGenerateFormValuesSelector } from './ui/generateFormViewModel';
 export {
   clearGenerateModelSwitchConfirmation,
+  loadModelSwitchDefaults,
   notifyGenerateModelSwitched,
   requestGenerateModelSwitchConfirmation,
+  startModelSwitchPick,
 } from './ui/modelSelectionNotice';
 export { adjustFocusedPromptAttention } from './ui/promptFields/promptAttentionHotkeys';
 export { focusPositivePrompt, revealPositivePrompt } from './ui/promptFields/promptFocus';

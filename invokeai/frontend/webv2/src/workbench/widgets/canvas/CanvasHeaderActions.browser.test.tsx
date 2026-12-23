@@ -266,6 +266,19 @@ describe('CanvasHeaderActions clear canvas', () => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 
+  it('promises a restore point for a blank canvas whose frame the clear resets, and keeps one', async () => {
+    const { store } = await renderActions();
+    const bbox = { height: 512, width: 768, x: 64, y: 0 };
+    store.commands.canvas.apply(store.getState().activeProjectId, { bbox, type: 'setCanvasBbox' });
+
+    await clearButton().click();
+    await expect.element(confirmDialog().getByText(/History keeps a restore point/)).toBeVisible();
+    await confirmDialog().getByRole('button', { exact: true, name: 'Clear canvas' }).click();
+
+    await expect.poll(() => store.getState().projects[0]!.canvas.snapshots).toHaveLength(1);
+    expect(store.getState().projects[0]!.canvas.snapshots[0]!.document.bbox).toEqual(bbox);
+  });
+
   it('names the staged results and the generation still running, and stops it while that is ticked', async () => {
     const { store } = await renderActions({ layers: [paintedLayer], running: true });
 

@@ -1580,7 +1580,7 @@
     "missingModelKey": "Missing model: {{key}}",
     "defaultSettings": "Default Settings",
     "defaultVae": "Default VAE",
-    "defaultSettingsHelp": "Applied automatically when this model is selected. Off = use the app default.",
+    "defaultSettingsHelp": "Default components and the VAE fill in when this model is selected, unless one that fits is already picked. The other settings apply with Apply model defaults in Generate, or, except the size, when you switch to this model with \"Apply model defaults when switching models\" on. Off = use the app default.",
     "defaultSettingsSaved": "Default settings saved",
     "deleteBody": "Delete \"{{name}}\"? The database record is removed, and the model files are deleted if they live inside the Invoke models directory.",
     "deleteFailed": "Delete failed",
@@ -2701,6 +2701,10 @@
         "label": "Invisible watermark",
         "description": "Stamp an invisible watermark into every result. Applies to every Generate and Canvas generation in this project."
       },
+      "applyModelDefaultsOnSwitch": {
+        "label": "Apply model defaults when switching models",
+        "description": "When you pick another model in Generate, also apply its default settings except the size, as Apply model defaults does. Undo in the notice puts your values back."
+      },
       "confirmImageDeletion": {
         "label": "Confirm image deletion",
         "description": "Ask before permanently deleting a single image or video you can see. Deleting several items, an item off screen, or media the project still uses always asks."
@@ -3127,7 +3131,8 @@
       "generate": "Generate",
       "imageMap": "Image Map",
       "layers": "Layers",
-      "properties": "Properties",
+      "layer": "Layer",
+      "tool": "Tool",
       "transform": "Transform",
       "notifications": "Notifications",
       "preview": "Preview",
@@ -3494,6 +3499,10 @@
       "sectionChanged": "Changed from defaults",
       "sectionMenu": {
         "copySummary": "Copy summary",
+        "disableAll": "Disable all",
+        "disableAllUnavailable": "Nothing to disable.",
+        "enableAll": "Enable all",
+        "enableAllUnavailable": "Nothing to enable.",
         "expandAll": "Expand all",
         "foldAll": "Fold all",
         "foldOthers": "Fold others",
@@ -3813,6 +3822,8 @@
       },
       "switchChanges": {
         "adjusted": "Adjusted to fit: {{labels}}.",
+        "defaults": "Applied its defaults: {{changes}}.",
+        "defaultsFailed": "Its defaults could not be applied; reload the page, then use Apply model defaults.",
         "removed": "Removed: {{labels}}.",
         "reset": "Reset to default: {{labels}}.",
         "size": "Size set to {{width}}×{{height}}.",
@@ -3820,6 +3831,7 @@
       },
       "switchModelLines": {
         "adjusted": "Adjusts {{labels}} to fit the model.",
+        "defaults": "Applies the model's default settings, except the size.",
         "removed": "Removes {{labels}}.",
         "reset": "Resets {{labels}} to the default.",
         "turnedOff": "Turns off {{labels}}, kept for when you switch back."
@@ -4630,6 +4642,8 @@
         "zoomTo200": "Zoom to 200%",
         "zoomTo400": "Zoom to 400%",
         "zoomTo800": "Zoom to 800%",
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
         "selectColorPickerTool": "Select color picker",
         "resizeFrame": "Resize frame"
       },
@@ -4864,6 +4878,7 @@
         "brushColor": "Brush color",
         "brushSize": "Brush size",
         "hardness": "Hardness",
+        "smoothing": "Smoothing",
         "strokePreview": "Stroke preview",
         "deselect": "Deselect",
         "eraseSelection": "Erase",
@@ -4896,6 +4911,10 @@
         "relativePercent": "Percent of the current value",
         "relativeMultiply": "Multiplies the current value",
         "relativeDivide": "Divides the current value",
+        "sampleSize": "Sample size",
+        "sampleSizePoint": "Point",
+        "sampleSize3": "3×3",
+        "sampleSize5": "5×5",
         "selectAll": "Select all",
         "selectionActions": "Actions",
         "selectionAdd": "Add",
@@ -4970,7 +4989,7 @@
       },
       "controlHint": {
         "title": "Add an image",
-        "body": "Drag one onto Add as control layer, or pick one in Properties",
+        "body": "Drag one onto Add as control layer, or pick one in the Layer pane",
         "uploading": "Uploading…"
       },
       "fileDrop": {
@@ -5073,10 +5092,12 @@
         "copySelection": "Copy workflow selection",
         "deleteSelection": "Delete workflow selection",
         "duplicateSelection": "Duplicate workflow selection",
+        "fitView": "Fit workflow to view",
         "pasteSelection": "Paste workflow selection",
         "pasteSelectionWithEdges": "Paste workflow selection with connections",
         "redo": "Redo workflow edit",
         "selectAll": "Select all workflow nodes",
+        "toggleMinimap": "Toggle workflow minimap",
         "undo": "Undo workflow edit"
       },
       "connectorNode": "Connector node",
@@ -5265,6 +5286,7 @@
         "busy": "The canvas is busy. Try again when the current action finishes.",
         "copyFailed": "The layer could not be copied.",
         "copyLayerToClipboard": "Copy layer to clipboard",
+        "copyToControlLayer": "Copy to control layer",
         "copyToInpaintMask": "Copy to inpaint mask",
         "copyToRasterLayer": "Copy to raster layer",
         "copyToRegionalGuidance": "Copy to regional guidance",
@@ -5322,6 +5344,12 @@
         "savedToBoard": "Layer saved to {{board}}.",
         "select": "Select {{name}}",
         "selectObject": "Select object",
+        "selectPixels": "Select pixels",
+        "selectPixelsEmpty": "Nothing to select in “{{name}}”",
+        "selectPixelsDescription": "On the thumbnail. Shift adds, Alt subtracts.",
+        "selectPixelsEmptyMessage": "This layer has no pixels to select.",
+        "selectPixelsNoSelection": "Nothing to subtract “{{name}}” from",
+        "selectPixelsNoSelectionMessage": "Make a selection first, then subtract this layer from it.",
         "toggleAutoNegative": "Toggle auto-negative",
         "toggleHidden": "Show or hide on canvas",
         "toggleLock": "Toggle lock",
@@ -5377,7 +5405,6 @@
         "removeFromGroupLocked": "Unlock the layer and the groups that contain it first.",
         "transformIneligible": "Transform works on enabled layers with content.",
         "transformUnavailable": "Can’t transform “{{name}}”",
-        "useAsControlLayer": "Use as control layer",
         "hideSelected": "Hide selected",
         "showSelected": "Show selected",
         "hideOnCanvas": "Hide on canvas",
@@ -5515,7 +5542,7 @@
           "capabilities_unavailable": "Waiting for model capabilities to load.",
           "choose_model": "Several installed models fit this control type; choose one.",
           "control_lora_limit": "Only one Control LoRA can be used at a time.",
-          "detection_pending": "Detection is running or out of date; wait for it, or run it again from the layer's Properties.",
+          "detection_pending": "Detection is running or out of date; wait for it, or run it again from the Layer pane.",
           "duplicate_lllite_model": "Another control layer already uses this ControlNet-LLLite model; each can be applied once per generation.",
           "flux2_control_limit": "Only one FLUX.2 [dev] ControlNet can be used at a time.",
           "flux2_klein_control": "FLUX.2 [dev] ControlNet is not compatible with FLUX.2 Klein models.",
@@ -6393,6 +6420,9 @@
       "deleteItemsConfirmTitle_other": "Delete {{count}} items?",
       "deleteSelection": "Delete selection",
       "downloadBoard": "Download board",
+      "downloadBoardConfirm": "Download",
+      "downloadBoardConfirmDescription": "\"{{name}}\" has {{media}}. Preparing a ZIP this large can take a while.",
+      "downloadBoardConfirmTitle": "Download board?",
       "downloadBoardWithOmission_one": "Download board ({{count}} video omitted)",
       "downloadBoardWithOmission_other": "Download board ({{count}} videos omitted)",
       "downloadReady": "Download ready",
@@ -7743,7 +7773,8 @@
         "scroll": "Scroll",
         "point": "Click point",
         "handleDrag": "Drag handle",
-        "middleOrRightDrag": "Middle or right drag"
+        "middleOrRightDrag": "Middle or right drag",
+        "rightDrag": "Right drag"
       },
       "actions": {
         "pan": "Pan",
@@ -7785,6 +7816,7 @@
         "invoke": "Invoke",
         "cancelGeneration": "Cancel generation",
         "straightLine": "Straight line from the last stroke",
+        "adjustBrush": "Size (drag left or right) and hardness (drag up or down)",
         "moveFrame": "Move frame",
         "resizeFrame": "Resize frame",
         "constrainFrame": "Keep proportions / straight move",

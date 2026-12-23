@@ -37,7 +37,7 @@ import {
   buildInvocationNode,
   createProjectGraph,
   projectGraphReducer,
-  serializeWorkflowJson,
+  stringifyWorkflowJson,
 } from '@features/workflow/utility';
 import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
 import { settleAnimations } from '@platform/browser/settleAnimations.testing';
@@ -774,13 +774,13 @@ const LIBRARY_PREFERENCES = {
   workflowLibraryThumbnailFit: 'cover',
 } as const;
 const preferences = createMutablePort<WorkflowPreferences>(LIBRARY_PREFERENCES as unknown as WorkflowPreferences);
-const setLibraryPreferences = vi.fn((patch: Partial<WorkflowPreferences>) =>
+const setPreferences = vi.fn((patch: Partial<WorkflowPreferences>) =>
   preferences.setSnapshot({ ...preferences.port.getSnapshot(), ...patch })
 );
 const UI_ADAPTER = {
   commands: COMMANDS,
   preferences: preferences.port,
-  setLibraryPreferences,
+  setPreferences,
   getProjectGraph: () => project.port.getSnapshot().projectGraph,
   notifications: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
   openAddModels: vi.fn(),
@@ -942,7 +942,7 @@ describe('WorkflowLibraryDialog', () => {
     }
     project.setSnapshot(projectSnapshot(PROJECT_WORKFLOWS));
     preferences.setSnapshot(LIBRARY_PREFERENCES as unknown as WorkflowPreferences);
-    setLibraryPreferences.mockClear();
+    setPreferences.mockClear();
     accountLifecycle.invalidate();
     setWorkflowLibraryTab('user');
   });
@@ -1055,7 +1055,7 @@ describe('WorkflowLibraryDialog', () => {
     ]);
     await act(() => userEvent.click(items.find((item) => item.textContent === 'Name')!));
 
-    expect(setLibraryPreferences).toHaveBeenCalledWith({
+    expect(setPreferences).toHaveBeenCalledWith({
       workflowLibrarySort: 'name',
       workflowLibrarySortDirection: 'asc',
     });
@@ -1067,7 +1067,7 @@ describe('WorkflowLibraryDialog', () => {
 
     await chooseSortItem('Oldest first');
 
-    expect(setLibraryPreferences).toHaveBeenCalledWith({ workflowLibrarySortDirection: 'asc' });
+    expect(setPreferences).toHaveBeenCalledWith({ workflowLibrarySortDirection: 'asc' });
     expect(browse.setWorkflowLibraryBrowseFilter).toHaveBeenCalledWith({ direction: 'asc' });
   });
 
@@ -1961,7 +1961,7 @@ describe('WorkflowLibraryDialog', () => {
       await selectMenuItem(exportItem('download-workflow-json'));
 
       expect(downloads.downloadText).toHaveBeenCalledWith(
-        JSON.stringify(serializeWorkflowJson(GRAPH_DOCUMENT), null, 2),
+        stringifyWorkflowJson(GRAPH_DOCUMENT),
         'Graph Fixture.json',
         'application/json'
       );
@@ -2251,7 +2251,7 @@ describe('WorkflowLibraryDialog', () => {
       expect(item('Grid')?.getAttribute('aria-checked')).toBe('true');
       await act(() => userEvent.click(item('List')!));
 
-      expect(setLibraryPreferences).toHaveBeenCalledWith({ workflowLibraryLayout: 'list' });
+      expect(setPreferences).toHaveBeenCalledWith({ workflowLibraryLayout: 'list' });
       await vi.waitFor(() => expect(row('wf-portrait')).not.toBeNull());
       expect(cards()).toHaveLength(0);
       expect(row('wf-landscape')?.textContent).toContain('Landscape Pass');

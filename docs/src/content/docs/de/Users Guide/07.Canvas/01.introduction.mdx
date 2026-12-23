@@ -1,7 +1,7 @@
 ---
 title: Bilder mit dem Canvas gestalten
 description: Eine Einführung in den Canvas – Layer und Masken, Generierungen an den Canvas senden, Inpainting, Outpainting, regionale Prompts, Control Layers, Zeichnen und Galeriebilder hinzufügen.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-20
 ---
 
 import { Image } from 'astro:assets';
@@ -18,7 +18,7 @@ Auf dem **Canvas** bauen Sie ein Bild in Layern auf und verfeinern es. Sie könn
 
 Der Canvas befindet sich im **Edit**-Layout (**Alt+2**): Der Canvas ist in der Mitte, das **Generate**-Panel links liefert Modell, Prompt und Einstellungen, und das **Layers**-Panel rechts listet die Layer des Canvas und ihre Einstellungen auf.
 
-<Image src={editLayout} alt="Das Edit-Layout: links das Generate-Panel, in der Mitte der Canvas mit einer leuchtenden Qualle über einer Stadt in der Abenddämmerung, deren Inpaint-Masken und Regional-Guidance-Bereiche sichtbar sind, und rechts das Layers-Panel mit Farbwähler, Layer-Liste und Properties." />
+<Image src={editLayout} alt="Das Edit-Layout: links das Generate-Panel, in der Mitte der Canvas mit einer leuchtenden Qualle über einer Stadt in der Abenddämmerung, deren Inpaint-Masken und Regional-Guidance-Bereiche sichtbar sind, und rechts das Layers-Panel mit Farbwähler, Layer-Liste und dem Bereich Layer." />
 
 Diese Seite stellt die wichtigsten Ideen und Aufgaben vor. Der [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/) und der [Leitfaden zum Layers-Panel](/users-guide/canvas/layers-panel/) beschreiben jedes Werkzeug, Menü und jede Einstellung.
 
@@ -41,9 +41,9 @@ Das Layers-Panel gruppiert Layer nach Typ in den Stapeln **Inpaint Masks**, **Re
 
 Jede Raster-Layer-Zeile hat rechts eine Augen-Schaltfläche: Ein ausgeblendeter Raster-Layer ist nicht auf dem Canvas und nimmt nicht an der Generierung teil. Zeilen von Masken, Regional Guidance und Control Layers haben außerdem einen Punkt vor dem Auge. Der Punkt bestimmt, ob der Layer an der Generierung teilnimmt, und das Auge blendet den Layer nur aus, während er die Generierung weiterhin beeinflusst. **Shift+H** macht das für alle gleichzeitig, sodass Sie das Bild darunter sehen können.
 
-### Einstellungen befinden sich im Bereich Properties
+### Einstellungen befinden sich im Bereich Layer
 
-Die Einstellungen jedes Layers, etwa ein regionaler Prompt oder das Modell eines Control Layers, befinden sich im Tab **Properties** unten im Layers-Panel. Wählen Sie den Layer aus und klicken Sie auf **Properties**: Die Überschrift oben im Tab bestätigt, welchen Layer Sie bearbeiten, zum Beispiel *Layer: Regional Guidance 1*. Die Einstellungen stehen in seinem Abschnitt **Layer**. Der Abschnitt Layer folgt auf die Einstellungen des aktiven Werkzeugs, daher **müssen Sie im Bereich Properties möglicherweise nach unten scrollen, um ihn zu sehen**. Ein Rechtsklick auf den Layer und die Auswahl von **Layer properties** öffnet den Tab und scrollt für Sie zu diesem Abschnitt. Wenn Sie den Trenner über dem Bereich Properties nach oben ziehen oder den Farbwähler einklappen, erhält er mehr Platz.
+Die Einstellungen jedes Layers, etwa ein regionaler Prompt oder das Modell eines Control Layers, befinden sich im Tab **Layer** unten im Layers-Panel. Wählen Sie den Layer aus und klicken Sie auf **Layer**: Die Abschnittsüberschrift nennt den Layer, den Sie bearbeiten, zum Beispiel *Layer: Regional Guidance 1*. Die Optionen des aktiven Werkzeugs stehen im Tab **Tool** daneben, der nach vorne kommt, wenn Sie ein Werkzeug mit Optionen wählen. Jeder Tab ist nicht verfügbar, solange er nichts anzuzeigen hat. Ein Rechtsklick auf den Layer und die Auswahl von **Layer properties** öffnet für Sie den Tab Layer. Wenn Sie den Trenner über den Tabs nach oben ziehen oder den Farbwähler einklappen, erhalten sie mehr Platz.
 
 ### Der Generierungsrahmen
 
@@ -88,7 +88,7 @@ Inpainting generiert einen Teil eines Bildes neu und lässt den Rest unberührt:
 
 <Image src={inpaintResult} alt="Inpainting eines Sushi-Tellers: links eine Inpaint-Maske über einem Stück; rechts das Ergebnis im Staging-Bereich, in dem dieses Stück zu Lachskaviar-Sushi geworden ist, bereit für Accept to Layer." />
 
-**Denoising strength** steuert, wie stark sich der maskierte Bereich verändern darf: Niedrigere Werte behalten seine Farben und Formen bei, höhere ersetzen ihn. Zwei optionale Modifikatoren, die Sie über das Kontextmenü der Maske hinzufügen, bieten feinere Kontrolle: **Add noise** fügt vor dem Generieren Rauschen in die Maske ein, und **Add denoise limit** begrenzt, wie stark neu gemalt werden darf. Die Schaltfläche **Invert mask** der Maske in ihren Properties vertauscht maskierte und nicht maskierte Bereiche.
+**Denoising strength** steuert, wie stark sich der maskierte Bereich verändern darf: Niedrigere Werte behalten seine Farben und Formen bei, höhere ersetzen ihn. Zwei optionale Modifikatoren, die Sie über das Kontextmenü der Maske hinzufügen, bieten feinere Kontrolle: **Add noise** fügt vor dem Generieren Rauschen in die Maske ein, und **Add denoise limit** begrenzt, wie stark neu gemalt werden darf. Die Schaltfläche **Invert mask** der Maske in ihren Einstellungen vertauscht maskierte und nicht maskierte Bereiche.
 
 ## Outpainting
 
@@ -100,7 +100,7 @@ Outpainting erweitert ein Bild über seine Ränder hinaus.
 
 1. **Wählen Sie das Werkzeug Generation frame** (drücken Sie **C**).
 
-2. **Erweitern Sie den Rahmen** über den Rand des Bildes hinaus, indem Sie an seinen Griffen ziehen, oder geben Sie im Abschnitt **Frame** des Bereichs Properties eine neue Breite und Höhe ein. Ein Teil des Rahmens deckt jetzt leeren Canvas ab.
+2. **Erweitern Sie den Rahmen** über den Rand des Bildes hinaus, indem Sie an seinen Griffen ziehen, oder geben Sie bei aktivem Werkzeug Generation frame im Abschnitt **Frame** des Bereichs Tool eine neue Breite und Höhe ein. Ein Teil des Rahmens deckt jetzt leeren Canvas ab.
 
 3. **Klicken Sie auf Invoke.** Der leere Bereich wird zuerst mit der **Infill method** aus dem Abschnitt **Compositing** des Generate-Panels gefüllt und dann so generiert, dass er in das vorhandene Bild übergeht.
 
@@ -112,7 +112,7 @@ Beziehen Sie einen Teil des vorhandenen Bildes in den Rahmen ein, da das Modell 
 
 Regional Guidance gibt einem Bereich des Bildes einen eigenen Prompt. Behalten Sie zum Beispiel den Haupt-Prompt für die Landschaft bei und fügen Sie nur am Himmel Vögel hinzu.
 
-<Image src={regional} alt="Ein Regional-Guidance-Layer, grün über dem Himmel dargestellt, mit dem Prompt „a flock of birds soaring over the peaks“ im Abschnitt Layer des Bereichs Properties." />
+<Image src={regional} alt="Ein Regional-Guidance-Layer, grün über dem Himmel dargestellt, mit dem Prompt „a flock of birds soaring over the peaks“ im Bereich Layer." />
 
 <Steps>
 
@@ -120,28 +120,28 @@ Regional Guidance gibt einem Bereich des Bildes einen eigenen Prompt. Behalten S
 
 2. **Malen Sie die Region** mit dem **Brush** oder zeichnen Sie sie mit dem Werkzeug **Shape**. Sie erscheint als getönte Überlagerung.
 
-3. **Geben Sie den Prompt der Region ein.** Klicken Sie mit der rechten Maustaste auf den Layer und wählen Sie **Layer properties**: Der Tab **Properties** öffnet sich bei seinem Abschnitt **Layer**. Geben Sie Text in **Positive prompt** ein. Um außerdem etwas aus der Region fernzuhalten, klicken Sie auf **+ Negative prompt…** und geben Sie Text in **Negative prompt** ein. Jeder Prompt wird gespeichert, wenn Sie aus seinem Feld wegklicken.
+3. **Geben Sie den Prompt der Region ein.** Klicken Sie mit der rechten Maustaste auf den Layer und wählen Sie **Layer properties**: Der Tab **Layer** öffnet sich mit seinen Einstellungen. Geben Sie Text in **Positive prompt** ein. Um außerdem etwas aus der Region fernzuhalten, klicken Sie auf **+ Negative prompt…** und geben Sie Text in **Negative prompt** ein. Jeder Prompt wird gespeichert, wenn Sie aus seinem Feld wegklicken.
 
 4. **Klicken Sie auf Invoke.** Der Haupt-Prompt beschreibt weiterhin das ganze Bild; der regionale Prompt gilt innerhalb der Region.
 
 </Steps>
 
-Um eine Region statt mit Worten oder zusätzlich dazu mit einem Bild zu steuern, wählen Sie **Add reference image** im Kontextmenü des Regional-Guidance-Layers oder fügen Sie über das Menü **+** einen Layer **Regional reference image** hinzu. Die Referenz erscheint als Zeile unter dem Layer; wählen Sie diese Zeile aus, um in Properties ihr Bild, ihr Modell und ihr Gewicht festzulegen.
+Um eine Region statt mit Worten oder zusätzlich dazu mit einem Bild zu steuern, wählen Sie **Add reference image** im Kontextmenü des Regional-Guidance-Layers oder fügen Sie über das Menü **+** einen Layer **Regional reference image** hinzu. Die Referenz erscheint als Zeile unter dem Layer; wählen Sie diese Zeile aus, um im Bereich Layer ihr Bild, ihr Modell und ihr Gewicht festzulegen.
 
-Regional Guidance funktioniert mit SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image und Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image und Ideogram 4 platzieren jede Region als Box in einem JSON-Prompt, statt ihren Prompt zu maskieren. MOSS-Image bietet einen **Region type** (standardmäßig Object, Character oder Text); siehe [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) und [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Regionale negative Prompts und Auto-Negative sind für SD 1.5, SDXL, Krea-2, Z-Image und Anima verfügbar. Bei Krea-2, Z-Image und Anima wirken sie nur bei einer CFG Scale über 1. Regionale Referenzbilder sind für SD 1.5, SDXL (IP-Adapter) und FLUX.1 (FLUX Redux) verfügbar. Bei anderen Modellen werden regionale Layer übersprungen, und die Properties des Layers weisen darauf hin. Für ein Referenzbild, das für das ganze Bild gilt, verwenden Sie stattdessen **Add reference image** im Generate-Panel.
+Regional Guidance funktioniert mit SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image und Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image und Ideogram 4 platzieren jede Region als Box in einem JSON-Prompt, statt ihren Prompt zu maskieren. MOSS-Image bietet einen **Region type** (standardmäßig Object, Character oder Text); siehe [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) und [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Regionale negative Prompts und Auto-Negative sind für SD 1.5, SDXL, Krea-2, Z-Image und Anima verfügbar. Bei Krea-2, Z-Image und Anima wirken sie nur bei einer CFG Scale über 1. Regionale Referenzbilder sind für SD 1.5, SDXL (IP-Adapter) und FLUX.1 (FLUX Redux) verfügbar. Bei anderen Modellen werden regionale Layer übersprungen, und die Einstellungen des Layers weisen darauf hin. Für ein Referenzbild, das für das ganze Bild gilt, verwenden Sie stattdessen **Add reference image** im Generate-Panel.
 
 ## Control Layers
 
 Ein Control Layer formt die Komposition mit einem Leitbild: den Kanten einer Skizze, der Tiefe einer Szene oder der Pose einer Person. Ein Control-Modell lässt das generierte Bild ihm folgen. Sie wählen, was der Layer steuert, und InvokeAI erkennt aus Ihrem Bild die passende Karte und wählt das Modell.
 
-<Image src={controlLayer} alt="Die Einstellungen eines Control Layers im Abschnitt Layer von Properties." width={420} />
+<Image src={controlLayer} alt="Die Einstellungen eines Control Layers im Bereich Layer." width={420} />
 
 <Steps>
 
 1. **Fügen Sie einen Control Layer mit einem Bild hinzu.** Tun Sie eines der Folgenden:
-   * Wählen Sie **+ → Control layer** und dann **Upload** für ein Bild, verwenden Sie **Frame** (das, was innerhalb des Generierungsrahmens sichtbar ist), oder zeichnen Sie das Leitbild mit **Draw** selbst. Diese Schaltflächen befinden sich in den Properties des Layers, in seiner Zeile **Image**.
+   * Wählen Sie **+ → Control layer** und dann **Upload** für ein Bild, verwenden Sie **Frame** (das, was innerhalb des Generierungsrahmens sichtbar ist), oder zeichnen Sie das Leitbild mit **Draw** selbst. Diese Schaltflächen befinden sich in den Einstellungen des Layers, in seiner Zeile **Image**.
    * Klicken Sie mit der rechten Maustaste auf ein Bild in der Galerie und wählen Sie **Use as Control**. Es füllt den ausgewählten Control Layer, wenn dieser noch kein Bild hat, und fügt andernfalls einen neuen Control Layer hinzu.
-   * Klicken Sie mit der rechten Maustaste auf einen Raster-Layer und wählen Sie **Use as control layer**, wodurch seine Pixel in einen neuen Control Layer kopiert werden.
+   * Klicken Sie mit der rechten Maustaste auf einen Raster-Layer und wählen Sie **Copy to → Copy to control layer**, wodurch seine Pixel in einen neuen Control Layer kopiert werden.
    * Ziehen Sie ein Bild aus der Galerie auf den Canvas und legen Sie es auf **Add as control layer** ab. Wie bei **Use as Control** füllt es den ausgewählten Control Layer, wenn dieser noch leer ist.
    * Ziehen Sie eine Bilddatei von Ihrem Computer auf den Canvas und legen Sie sie auf **Add as control layer** ab. Sie wird zuerst in die Galerie hochgeladen und füllt dann den ausgewählten Control Layer, wenn dieser noch leer ist, so wie ein Galeriebild.
 
@@ -167,7 +167,7 @@ Sie können direkt auf dem Canvas malen, zum Beispiel um eine Komposition für B
 
 1. **Wählen Sie einen Raster-Layer** im Layers-Panel aus oder fügen Sie einen mit **+ → Raster layer** hinzu. Beginnen Sie zu malen, ohne dass ein geeigneter Layer ausgewählt ist, wird für Sie ein neuer Raster-Layer erstellt.
 2. **Wählen Sie eine Farbe** im Farbwähler oben im Layers-Panel. Seine beiden Farbfelder sind die Vordergrundfarbe, die der Pinsel verwendet, und die Hintergrundfarbe. **X** vertauscht sie, und **D** setzt sie auf Schwarz und Weiß zurück. Halten Sie **Alt** gedrückt, um eine Farbe vom Canvas aufzunehmen.
-3. **Wählen Sie den Brush** (**B**) und malen Sie. Seine **Size**, **Opacity** und **Hardness** befinden sich im Bereich Properties; **[** und **]** ändern die Größe. Der **Eraser** (**E**) radiert.
+3. **Wählen Sie den Brush** (**B**) und malen Sie. Seine **Size**, **Opacity**, **Hardness** und **Smoothing** befinden sich im Bereich Tool; **[** und **]** ändern die Größe. Der **Eraser** (**E**) radiert.
 
 Die Werkzeugleiste enthält außerdem Form-, Verlaufs- und Textwerkzeuge, die im [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/) beschrieben sind.
 

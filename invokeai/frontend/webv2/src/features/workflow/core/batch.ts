@@ -357,19 +357,20 @@ export const parseWorkflowGeneratorValue = (fieldTypeName: string, raw: unknown)
   return value as unknown as WorkflowGeneratorValue;
 };
 
-const sortKeys = (value: unknown): unknown =>
+/** A copy with object keys sorted at every depth; arrays keep their order. */
+export const sortJsonKeys = (value: unknown): unknown =>
   Array.isArray(value)
-    ? value.map(sortKeys)
+    ? value.map(sortJsonKeys)
     : typeof value === 'object' && value !== null
       ? Object.fromEntries(
           Object.keys(value as Record<string, unknown>)
             .sort()
-            .map((key) => [key, sortKeys((value as Record<string, unknown>)[key])])
+            .map((key) => [key, sortJsonKeys((value as Record<string, unknown>)[key])])
         )
       : value;
 
 /** A stable fingerprint of a generator value, so an async result can be matched to the value it came from. */
-export const getWorkflowGeneratorKey = (value: WorkflowGeneratorValue): string => JSON.stringify(sortKeys(value));
+export const getWorkflowGeneratorKey = (value: WorkflowGeneratorValue): string => JSON.stringify(sortJsonKeys(value));
 
 export const isWorkflowGeneratorVariant = (type: string): type is WorkflowGeneratorVariant =>
   Object.hasOwn(VARIANT_PROPERTIES, type);

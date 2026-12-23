@@ -1,4 +1,4 @@
-/** Pure Properties-panel rows; texts are locale keys under `widgets.layers.control.` for the view. */
+/** Pure control layer rows for the Layer pane; texts are locale keys under `widgets.layers.control.` for the view. */
 
 import type { ControlAdapterKind } from '@features/generation/graph';
 import type { CanvasControlLayerContract, ControlType } from '@workbench/canvas-engine/api';

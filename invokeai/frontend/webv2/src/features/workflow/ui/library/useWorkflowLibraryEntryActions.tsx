@@ -13,7 +13,7 @@ import {
   updateLibraryWorkflow,
 } from '@features/workflow/queries';
 import { useWorkflowGraphPreview, useWorkflowNotifications } from '@features/workflow/ui/WorkflowUiContext';
-import { parseWorkflowJson } from '@features/workflow/utility';
+import { formatWorkflowFileJson, parseWorkflowJson } from '@features/workflow/utility';
 import { downloadText } from '@platform/browser/downloadBlob';
 import {
   assertAccountScopeCurrent,
@@ -249,7 +249,7 @@ export const useWorkflowLibraryEntryActions = ({
       });
 
       assertAccountScopeCurrent(owner);
-      downloadText(JSON.stringify(raw, null, 2), `${toFileSlug(item.name)}.json`, 'application/json');
+      downloadText(formatWorkflowFileJson(raw), `${toFileSlug(item.name)}.json`, 'application/json');
     } catch (error) {
       if (isAccountScopeCurrent(owner)) {
         notify.error(t('workflowLibrary.loadFailed'), getApiErrorMessage(error, t('common.unknownError')));

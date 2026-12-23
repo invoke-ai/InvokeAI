@@ -47,6 +47,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
       (snapshot) => selector(snapshot.activeProject),
       shallowEqual
     ),
+  useActiveProjectSettingsSelector: () => false,
   useOptionalWorkbenchCommands: () => store.commands,
   useWorkbenchCommands: () => store.commands,
   useWorkbenchInternalStore: () => store,

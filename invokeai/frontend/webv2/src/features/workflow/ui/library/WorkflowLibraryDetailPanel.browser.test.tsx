@@ -779,6 +779,31 @@ describe('WorkflowLibraryDetailPanel', () => {
     expect(NOTIFICATIONS.success).toHaveBeenCalledWith('Saved a copy under Yours');
   });
 
+  it('downloads the library copy with its keys in sorted order', async () => {
+    await renderPanel(IMAGE_TO_VIDEO);
+
+    await clickMenuItem('download-json');
+
+    const [text, fileName] = downloadText.mock.calls[0] ?? [];
+
+    expect(fileName).toBe('image-to-video.json');
+    expect(Object.keys(JSON.parse(text ?? '{}') as object)).toEqual([
+      'author',
+      'contact',
+      'description',
+      'edges',
+      'exposedFields',
+      'form',
+      'id',
+      'meta',
+      'name',
+      'nodes',
+      'notes',
+      'tags',
+      'version',
+    ]);
+  });
+
   it('forks the cached workflow into a fresh project, carrying its library source and revision', async () => {
     await renderPanel(IMAGE_TO_VIDEO);
 

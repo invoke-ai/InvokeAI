@@ -68,12 +68,14 @@ describe('getEffectiveProjectSettings', () => {
     const defaults = { useCpuNoise: false, useNsfwChecker: true };
 
     expect(getEffectiveProjectSettings(settings, defaults)).toEqual({
+      applyModelDefaultsOnSwitch: false,
       useCpuNoise: false,
       useNsfwChecker: false,
       useWatermark: false,
       viewerAutoSwitch: 'latest',
     });
     expect(getEffectiveProjectSettings(settings, undefined)).toEqual({
+      applyModelDefaultsOnSwitch: false,
       useCpuNoise: true,
       useNsfwChecker: false,
       useWatermark: false,

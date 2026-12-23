@@ -258,6 +258,31 @@ describe('model-only upscale graph', () => {
     });
   });
 
+  it('copies the models an older source recorded as full configs by identifier, without their local paths', () => {
+    const files = { file_size: 1, path: '/models/x', source: '/models/x' };
+    const t5 = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
+    const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' };
+    const reference = { config: { image: { image_name: 'ref.png' }, type: 'ip_adapter', weight: 0.5 }, id: 'ref' };
+    const metadata = compileModelOnlyUpscaleGraph({
+      destination: 'gallery',
+      image,
+      scale: 2,
+      sourceMetadata: {
+        positive_prompt: 'a lighthouse',
+        ref_images: [{ ...reference, config: { ...reference.config, model: { ...adapter, ...files } } }],
+        t5_encoder: { ...t5, ...files },
+      },
+      upscaleModel: upscaler(4),
+    }).backendGraph.nodes.upscale_output?.metadata;
+
+    expect(metadata).toMatchObject({
+      positive_prompt: 'a lighthouse',
+      ref_images: [{ ...reference, config: { ...reference.config, model: adapter } }],
+      t5_encoder: t5,
+    });
+    expect(JSON.stringify(metadata)).not.toContain('/models/x');
+  });
+
   it('records only the upscale for a source with no metadata, and no scale when the model never recorded one', () => {
     const metadata = (scale: number | null) =>
       compileModelOnlyUpscaleGraph({

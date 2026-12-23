@@ -3,6 +3,7 @@ import type { GenerateSettings, MainModelConfig } from '@features/generation/cor
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -10,6 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import { GenerateGuidanceSection } from './GenerateGuidanceSection';
 
@@ -59,7 +61,7 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const render = async (overrides: Partial<GenerateSettings>) => {
+const render = async (overrides: Partial<GenerateSettings>, onConceptCommit = vi.fn()) => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -76,7 +78,7 @@ const render = async (overrides: Partial<GenerateSettings>) => {
             projectId="project"
             selectedModel={krea2Model}
             onCommitImmediate={vi.fn()}
-            onConceptCommit={vi.fn()}
+            onConceptCommit={onConceptCommit}
             onReferenceCommit={vi.fn()}
           />
         </I18nextProvider>
@@ -105,5 +107,47 @@ describe('GenerateGuidanceSection edit LoRA note', () => {
     await act(() => draft.setSnapshot({ ...draft.getSnapshot(), loras: [poseLora(true)] }));
 
     expect(note()).toBeUndefined();
+  });
+});
+
+describe('GenerateGuidanceSection bulk switch', () => {
+  seedArchitectureCapabilities();
+
+  const otherReference = { ...editReference, id: 'style' };
+  const foreignLora = (isEnabled: boolean) => ({
+    isEnabled,
+    model: { base: 'sdxl', key: 'sdxl-lora', name: 'SDXL LoRA', type: 'lora' as const },
+    weight: 1,
+  });
+
+  it.each([
+    ['Disable all', true, false],
+    ['Enable all', false, true],
+  ])('%s switches every reference and loadable concept in one change', async (name, from, to) => {
+    const onConceptCommit = vi.fn<(update: (settings: GenerateSettings) => GenerateSettings) => void>();
+    const draft = await render(
+      {
+        loras: [poseLora(from), foreignLora(from)],
+        referenceImages: [
+          { ...editReference, isEnabled: from },
+          { ...otherReference, isEnabled: !from },
+        ],
+      },
+      onConceptCommit
+    );
+
+    await act(() => {
+      host
+        ?.querySelector('[data-part="trigger"]')
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => document.activeElement?.getAttribute('role')).toBe('menu');
+    await act(() => userEvent.click(page.getByRole('menuitem', { name })));
+
+    expect(onConceptCommit).toHaveBeenCalledOnce();
+    const next = onConceptCommit.mock.calls[0]![0](draft.getSnapshot());
+    expect(next.referenceImages.map((referenceImage) => referenceImage.isEnabled)).toEqual([to, to]);
+    // The SDXL concept cannot load on Krea-2, so its disabled switch leaves it as it was.
+    expect(next.loras.map((lora) => lora.isEnabled)).toEqual([to, from]);
   });
 });

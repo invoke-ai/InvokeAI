@@ -1,7 +1,7 @@
 ---
 title: Workflow editor संदर्भ
 description: Workflow editor का विवरण — nodes जोड़ना और कनेक्ट करना, connectors, कौन से नतीजे Gallery तक पहुँचते हैं, workflows और library मैनेज करना, आम node patterns, community nodes और keyboard shortcuts।
-lastUpdated: 2026-09-30
+lastUpdated: 2026-12-20
 sidebar:
   order: 2
 ---
@@ -91,7 +91,7 @@ Workflow के **Details** में `portrait, SDXL, upscaling` जैसे �
 InvokeAI 6 में, library से खोले गए workflow को एडिट करने पर हर बदलाव सीधे library में वापस सहेज दिया जाता था। Workflows अब अपने project के होते हैं और वहीं autosave होते हैं; library केवल तब बदलती है जब आप **Save to library…** या **Update library template** चुनते हैं।
 :::
 
-किसी workflow को साझा करने के लिए, **⋯** मेनू से **Export** → **Export JSON** का उपयोग करें, या उसके बगल में **Copy JSON** का; दूसरे लोग इसे **Import from JSON…** से लोड कर सकते हैं। अगर किसी फ़ाइल के हिस्से लोड नहीं हो सकते, जैसे किसी अज्ञात प्रकार के nodes, तो एक सूचना छोड़ी गई हर चीज़ सूचीबद्ध करती है। किसी workflow से बनी इमेज अपने metadata में भी workflow रखती है: इमेज पर राइट-क्लिक करें और **Load Workflow** चुनें। Editor toolbar में **Download workflow as PNG**, या **⋯** मेनू में **Export** → **Download as PNG**, दस्तावेज़ीकरण या साझा करने के लिए पूरे graph की एक तस्वीर सहेजता है, स्क्रीन resolution के दोगुने तक। बड़ा graph कम resolution पर सहेजा जाता है, और जब वह स्क्रीन resolution से नीचे जाता है तो एक सूचना दिखती है; तस्वीर के रूप में पढ़ने लायक बने रहने के लिए बहुत बड़ा graph export नहीं होता, इसलिए इसके बजाय उसका JSON साझा करें। तस्वीर तैयार होने के दौरान workflow editor बंद करने से export रद्द हो जाता है।
+किसी workflow को साझा करने के लिए, **⋯** मेनू से **Export** → **Export JSON** का उपयोग करें, या उसके बगल में **Copy JSON** का; दूसरे लोग इसे **Import from JSON…** से लोड कर सकते हैं। Export, डाउनलोड और कॉपी किया गया workflow JSON हर object की keys को वर्णानुक्रम में रखता है और nodes व connections को उनके क्रम में बनाए रखता है, ताकि किसी workflow के दो versions diff में साफ़ तुलना हो सकें। अगर किसी फ़ाइल के हिस्से लोड नहीं हो सकते, जैसे किसी अज्ञात प्रकार के nodes, तो एक सूचना छोड़ी गई हर चीज़ सूचीबद्ध करती है। किसी workflow से बनी इमेज अपने metadata में भी workflow रखती है: इमेज पर राइट-क्लिक करें और **Load Workflow** चुनें। Editor toolbar में **Download workflow as PNG**, या **⋯** मेनू में **Export** → **Download as PNG**, दस्तावेज़ीकरण या साझा करने के लिए पूरे graph की एक तस्वीर सहेजता है, स्क्रीन resolution के दोगुने तक। बड़ा graph कम resolution पर सहेजा जाता है, और जब वह स्क्रीन resolution से नीचे जाता है तो एक सूचना दिखती है; तस्वीर के रूप में पढ़ने लायक बने रहने के लिए बहुत बड़ा graph export नहीं होता, इसलिए इसके बजाय उसका JSON साझा करें। तस्वीर तैयार होने के दौरान workflow editor बंद करने से export रद्द हो जाता है।
 
 ## आम node patterns
 
@@ -123,6 +123,8 @@ Workflow graph editor या बाएँ Workflow पैनल में focus 
 | **Ctrl+A** | सभी nodes चुनें |
 | **Delete** / **Backspace** | चुने गए nodes डिलीट करें |
 | **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo |
+| **Ctrl+0** | पूरे workflow को view में फ़िट करें, जैसा **Fit view** करता है |
+| **M** | Minimap दिखाएँ या छिपाएँ |
 | **Shift**-drag | Nodes को box से चुनें |
 | Middle- या right-drag | Box select, lasso या eraser टूल सक्रिय होने पर view को pan करें (pan टूल के साथ, खाली जगह को खींचें) |
 | खींचते समय **Ctrl** दबाए रखें | Grid पर snap करें |

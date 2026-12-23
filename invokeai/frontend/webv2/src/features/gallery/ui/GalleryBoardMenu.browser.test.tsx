@@ -49,6 +49,9 @@ vi.mock('react-i18next', () => ({
         'widgets.gallery.deleteInUse.summaryOne': 'Still in use:',
         'widgets.gallery.deleteInUse.surface.canvasRaster': 'Canvas raster layers',
         'widgets.gallery.downloadBoard': 'Download board',
+        'widgets.gallery.downloadBoardConfirm': 'Download',
+        'widgets.gallery.downloadBoardConfirmDescription': `"${String(values?.name)}" has ${String(values?.media)}.`,
+        'widgets.gallery.downloadBoardConfirmTitle': 'Download board?',
         'widgets.gallery.downloadBoardWithOmission': `Download board (${String(values?.count)} video omitted)`,
         'widgets.gallery.imageCount': `${String(values?.count)} images`,
         'widgets.gallery.mediaCountsThree': `${String(values?.first)}, ${String(values?.second)} and ${String(
@@ -381,6 +384,38 @@ it('keeps counting every item for an administrator overriding, who deletes them 
   expect(dialog.textContent).toContain('Also permanently delete its 2 items');
   expect(dialog.textContent).not.toContain('your');
   expect(dialogButton('Delete board and 2 items')).toBeDefined();
+});
+
+const clickDownload = () =>
+  act(() => userEvent.click(document.querySelector<HTMLElement>('[role="menuitem"][data-value="download-board"]')!));
+
+it('downloads a board of fewer than 200 images straight away', async () => {
+  const downloadBoard = vi.mocked(context.actions.downloadBoard).mockClear();
+  await renderMenuFor({ ...board, assetCount: 99, imageCount: 100 } as GalleryBoard);
+
+  await clickDownload();
+
+  expect(downloadBoard).toHaveBeenCalledExactlyOnceWith('board-1');
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
+it('asks before downloading a board of 200 images or more, and Cancel downloads nothing', async () => {
+  const downloadBoard = vi.mocked(context.actions.downloadBoard).mockClear();
+  await renderMenuFor({ ...board, assetCount: 100, imageCount: 100 } as GalleryBoard);
+
+  await clickDownload();
+  const dialog = await vi.waitFor(() => document.querySelector<HTMLElement>('[role="alertdialog"]')!);
+  expect(dialog.textContent).toContain('"Board 1" has 100 images and 100 uploads.');
+  expect(downloadBoard).not.toHaveBeenCalled();
+
+  await act(() => userEvent.click(dialogButton('Cancel')!));
+  await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
+  expect(downloadBoard).not.toHaveBeenCalled();
+
+  await clickDownload();
+  await vi.waitFor(() => expect(dialogButton('Download')).toBeDefined());
+  await act(() => userEvent.click(dialogButton('Download')!));
+  expect(downloadBoard).toHaveBeenCalledExactlyOnceWith('board-1');
 });
 
 it('makes the board the auto-add destination', async () => {

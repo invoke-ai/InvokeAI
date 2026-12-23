@@ -26,7 +26,7 @@ import { useSelectedMainModel } from './useSelectedMainModel';
 const selectCapabilitiesStatus = (snapshot: ArchitectureCapabilitiesSnapshot) => snapshot.status;
 const selectControlModelMemory = (preferences: WorkbenchPreferences) => preferences.controlModelMemory;
 
-/** Spinner while detecting, else a warning judged as Properties does; group-gated layers are not validated. */
+/** Spinner while detecting, else a warning judged as the Layer pane does; group-gated layers are not validated. */
 export const ControlLayerStatusIcon = ({
   layer,
   contributing = layer.isEnabled,

@@ -79,7 +79,7 @@ describe('color sampling with real browser rasterization', () => {
     const providers = { showOverlayStacks: { control: true, inpaint_mask: false, regional_guidance: false } };
     expect(sampler.sample(doc, caches, { x: 0.5, y: 0.5 }, providers)).toEqual(EXPECTED_COLOR);
     expect(sampler.sample(doc, caches, { x: 1.5, y: 0.5 }, providers)).toEqual({ a: 255, b: 255, g: 0, r: 0 });
-    expect(sampler.sampleArea(doc, caches, { x: 0.5, y: 0.5 }, 3, providers)?.center).toEqual(EXPECTED_COLOR);
+    expect(sampler.sampleArea(doc, caches, { x: 0.5, y: 0.5 }, 3, providers)?.color).toEqual(EXPECTED_COLOR);
   });
 
   it('samples the square around a pixel with the pick at its center and empty canvas transparent', () => {
@@ -96,12 +96,33 @@ describe('color sampling with real browser rasterization', () => {
 
     const area = sampler.sampleArea(doc, caches, { x: 3.5, y: 0.5 }, 5)!;
 
-    expect(area.center).toEqual(sampler.sample(doc, caches, { x: 3.5, y: 0.5 }));
-    expect(area.center).toEqual(EXPECTED_COLOR);
+    expect(area.color).toEqual(sampler.sample(doc, caches, { x: 3.5, y: 0.5 }));
+    expect(area.color).toEqual(EXPECTED_COLOR);
     const pixel = (x: number, y: number) => [...area.pixels.ctx.getImageData(x, y, 1, 1).data];
     // The area spans document x 1..5 and y -2..2: red up to x 3, blue from x 4, nothing above the layer.
     expect(pixel(2, 2)).toEqual(EXPECTED_PIXEL);
     expect(pixel(3, 2)).toEqual([18, 52, 239, 255]);
     expect(pixel(2, 0)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('averages the square by alpha, so empty pixels inside it or past the layer edge add no black', () => {
+    const backend = createDomRasterBackend();
+    const caches = createLayerCacheStore(backend);
+    const entry = caches.getOrCreate('far-layer', 4, 4);
+    entry.surface.ctx.fillStyle = '#ff0000';
+    entry.surface.ctx.fillRect(0, 0, 2, 4);
+    entry.surface.ctx.fillStyle = '#0000ff';
+    entry.surface.ctx.fillRect(2, 0, 2, 4);
+    entry.surface.ctx.clearRect(1, 1, 1, 1);
+    caches.publishPixels('far-layer');
+    const doc = documentWith(layer(0));
+    const sampler = createColorSampler(backend);
+
+    const averaged = { a: 227, b: 96, g: 0, r: 159 };
+    expect(sampler.sample(doc, caches, { x: 1.5, y: 1.5 }, undefined, 3)).toEqual(averaged);
+    expect(sampler.sampleArea(doc, caches, { x: 1.5, y: 1.5 }, 7, undefined, 3)?.color).toEqual(averaged);
+    expect(sampler.sample(doc, caches, { x: 1.5, y: 1.5 })).toBeNull();
+    // At the document corner only three red pixels exist.
+    expect(sampler.sample(doc, caches, { x: 0.5, y: 0.5 }, undefined, 3)).toEqual({ a: 85, b: 0, g: 0, r: 255 });
   });
 });

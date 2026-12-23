@@ -796,7 +796,12 @@ describe('compileVideoGraph — LTX-2', () => {
     const metadata = nodeOfType(backendGraph, 'core_metadata');
 
     expect(metadata.generation_mode).toBe('ltx2_t2v');
-    expect(metadata.ltx2_component_source).toEqual(LTX2_COMPONENTS);
+    expect(metadata.ltx2_component_source).toEqual({
+      base: 'ltx-2',
+      key: 'ltx2-components',
+      name: 'LTX-2.5 Components',
+      type: 'main',
+    });
     expect(metadata.ltx2_text_encoder_model).toEqual(LTX2_ENCODER);
     expect(metadata.ltx2_audio_cfg_scale).toBe(7);
     expect(metadata.ltx2_stg_scale).toBe(1);

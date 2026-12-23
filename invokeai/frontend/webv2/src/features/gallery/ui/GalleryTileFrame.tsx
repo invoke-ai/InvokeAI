@@ -8,17 +8,31 @@ import { formatGalleryVideoDuration } from '@features/gallery/core/items';
 import { PlayIcon } from 'lucide-react';
 import { useMemo } from 'react';
 
+/** The box drawn around the media's own rect, inside the square cell. */
+export const GALLERY_TILE_MEDIA_SELECTOR = '[data-gallery-tile-media]';
+
 /**
  * Hover tints the whole square cell; the media box keeps the border, selection and focus ring. Overlays stay on the
  * cell's corners, on solid badge fills that read over the tint as well as over the image.
  */
 const TILE_CSS: SystemStyleObject = {
   _hover: { bg: 'bg.hover' },
+  '&[data-menu-open]': { bg: 'bg.hover' },
   '&:hover .gallery-thumb-overlay, &:focus-within .gallery-thumb-overlay': { opacity: 1 },
+  // The tile an open context menu acts on: a neutral ring with a keyline, apart from the accent selection and focus.
+  [`&[data-menu-open] ${GALLERY_TILE_MEDIA_SELECTOR}`]: {
+    borderColor: 'fg',
+    _after: {
+      borderRadius: 'sm',
+      boxShadow: 'inset 0 0 0 1px {colors.bg}',
+      content: '""',
+      inset: 0,
+      pointerEvents: 'none',
+      position: 'absolute',
+      zIndex: 1,
+    },
+  },
 };
-
-/** The box drawn around the media's own rect, inside the square cell. */
-export const GALLERY_TILE_MEDIA_SELECTOR = '[data-gallery-tile-media]';
 
 /** Panoramas and strips stop here and cover-crop, so a dense cell never shrinks them to a sliver. */
 const MAX_MEDIA_RATIO = 3;

@@ -35,6 +35,12 @@ export interface SelectionSnapshot {
   readonly selected: boolean;
 }
 
+/**
+ * `empty`: the surface has no coverage; `no-selection`: nothing to subtract from. Neither changes the selection.
+ * `busy` and `over-budget` come from the history wrapper, which refuses or rolls the change back.
+ */
+export type ApplyMaskOutcome = 'applied' | 'empty' | 'no-selection' | 'busy' | 'over-budget';
+
 export interface SelectionState {
   /** Whether a selection currently exists (drives clip/fill/ants gating). */
   hasSelection(): boolean;
@@ -50,6 +56,8 @@ export interface SelectionState {
   commit(commit: SelectionCommit): void;
   /** Replaces the selection with an alpha-bearing surface placed in document space. */
   replaceMask(mask: PlacedSurface): void;
+  /** Replaces, adds or subtracts an alpha-bearing document-space surface, keeping its partial coverage. */
+  applyMask(mask: PlacedSurface, op: Exclude<SelectionOp, 'intersect'>): ApplyMaskOutcome;
   /** Selects the whole `domain` rectangle (the engine passes `content ∪ bbox`). */
   selectAll(domain: Rect): void;
   /** Complements within a bounded domain; empty selection selects it. Engine domain is content union bbox. */
@@ -79,6 +87,15 @@ const createImageData = (data: Uint8ClampedArray<ArrayBuffer>, width: number, he
   typeof ImageData === 'undefined'
     ? ({ colorSpace: 'srgb', data, height, width } as ImageData)
     : new ImageData(data, width, height);
+
+const hasAnyAlpha = (data: Uint8ClampedArray): boolean => {
+  for (let index = 3; index < data.length; index += 4) {
+    if (data[index] !== 0) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const alphaOf = (pixels: ImageData): Uint8ClampedArray<ArrayBuffer> => {
   const alpha = new Uint8ClampedArray(pixels.width * pixels.height);
@@ -223,24 +240,20 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     }
 
     const source = next.surface.ctx.getImageData(0, 0, next.surface.width, next.surface.height);
-    let hasAlpha = false;
-    for (let index = 3; index < source.data.length; index += 4) {
-      if (source.data[index] !== 0) {
-        hasAlpha = true;
-        break;
-      }
-    }
-    if (!hasAlpha) {
+    if (!hasAnyAlpha(source.data)) {
       publishEmptyReplacement();
       return;
     }
+    publishReplacement(rect, next.surface, source);
+  };
 
+  const publishReplacement = (rect: Rect, surface: RasterSurface, source: ImageData): void => {
     // Prepare every fallible replacement artifact before publishing any state. If allocation, the blit, or Path2D
     // construction fails, the exact prior selection remains authoritative and the engine may safely report failure.
     const nextMask = backend.createSurface(rect.width, rect.height);
-    nextMask.ctx.drawImage(next.surface.canvas, 0, 0);
+    nextMask.ctx.drawImage(surface.canvas, 0, 0);
     // Trace the mask's true edge for the ants; a mask whose alpha never reaches the solid threshold still selected
-    // something (hasAlpha above), so fall back to tracing any non-zero coverage rather than showing no outline.
+    // something (it has alpha), so fall back to tracing any non-zero coverage rather than showing no outline.
     const outline = traceMaskOutlinePath(source, rect) || traceMaskOutlinePath(source, rect, 1) || rectPathData(rect);
     const nextPath = createPath2D(outline);
 
@@ -250,6 +263,44 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
     selectionBounds = rect;
     selected = true;
     changed();
+  };
+
+  const applyMask = (next: PlacedSurface, op: Exclude<SelectionOp, 'intersect'>): ApplyMaskOutcome => {
+    const rect = roundOut(next.rect);
+    if (isEmpty(rect) || next.surface.width <= 0 || next.surface.height <= 0) {
+      return 'empty';
+    }
+    const current = selected ? selectionBounds : null;
+    if (op === 'subtract' && !current) {
+      return 'no-selection';
+    }
+    const source = next.surface.ctx.getImageData(0, 0, next.surface.width, next.surface.height);
+    if (!hasAnyAlpha(source.data)) {
+      return 'empty';
+    }
+    if (op === 'replace' || !current) {
+      publishReplacement(rect, next.surface, source);
+      return 'applied';
+    }
+    const surface = ensureMask(op === 'add' ? rect : current);
+    const ctx = surface.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = compositeForOp(op);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(next.surface.canvas, rect.x - maskRect!.x, rect.y - maskRect!.y);
+    ctx.restore();
+    if (op === 'add') {
+      selectionBounds = union(current, rect);
+    }
+    const outline = traceCurrentOutline();
+    if (!outline) {
+      clear();
+      return 'applied';
+    }
+    commits = [{ bounds: selectionBounds ?? current, op: 'replace', path: createPath2D(outline) }];
+    changed();
+    return 'applied';
   };
 
   const commit = (next: SelectionCommit): void => {
@@ -426,6 +477,7 @@ export const createSelectionState = (deps: SelectionStateDeps): SelectionState =
   return {
     antsPaths: () => commits.map((entry) => entry.path),
     bounds: () => selectionBounds,
+    applyMask,
     clear,
     commit,
     containsPoint,

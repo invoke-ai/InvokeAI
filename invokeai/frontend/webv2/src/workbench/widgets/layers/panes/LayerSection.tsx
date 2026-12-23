@@ -30,6 +30,7 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { GroupSelectedNotice } from './GroupSelectedNotice';
+import { OperationGatedPane } from './OperationGatedPane';
 import { PropertiesSection } from './PropertiesSection';
 
 type LayerSectionEngine = Pick<
@@ -43,7 +44,13 @@ const selectSelectedNode = (project: {
   canvas: { document: Pick<CanvasDocumentContractV3, 'stacks' | 'selectedLayerId'> };
 }): CanvasNodeContract | null => getDocumentNode(project.canvas.document, project.canvas.document.selectedLayerId);
 
-export const LayerSection = ({ disabled }: { disabled: boolean }) => {
+const renderLayerSection = (_engine: unknown, operationRunning: boolean) => (
+  <LayerSection disabled={operationRunning} />
+);
+
+export const LayerPane = () => <OperationGatedPane>{renderLayerSection}</OperationGatedPane>;
+
+const LayerSection = ({ disabled }: { disabled: boolean }) => {
   const { t } = useTranslation();
   const engine = useCanvasEngine();
   const node = useActiveProjectSelector(selectSelectedNode);
@@ -53,14 +60,17 @@ export const LayerSection = ({ disabled }: { disabled: boolean }) => {
   const childSelection = useLayerChildSelection();
   const child = resolveChildEditor(node, childSelection?.projectId === projectId ? childSelection : null, t);
 
+  if (!node) {
+    return null;
+  }
+
   return (
     <PropertiesSection
       disabled={disabled}
-      sectionId="layer"
-      subtitle={child ? child.subtitle : (node?.name ?? t('widgets.transform.noSelection'))}
+      subtitle={child ? child.subtitle : node.name}
       title={t('widgets.properties.sections.layer')}
     >
-      {child && node ? (
+      {child ? (
         <ChildEditor key={`${node.id}:${child.itemId}`} child={child} engine={engine} node={node} />
       ) : layer ? (
         <LayerTypeSettings documentRevision={documentRevision} engine={engine} layer={layer} />

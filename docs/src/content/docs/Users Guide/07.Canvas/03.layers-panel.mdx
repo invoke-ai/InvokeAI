@@ -1,7 +1,7 @@
 ---
 title: Layers panel guide
-description: A detailed guide to the Canvas Layers panel — the color picker, managing layers, history, the layer menu, and every layer type's settings in the Properties pane.
-lastUpdated: 2026-11-02
+description: A detailed guide to the Canvas Layers panel — the color picker, managing layers, history, the layer menu, and every layer type's settings in the Layer pane.
+lastUpdated: 2026-12-20
 ---
 
 import { Image } from 'astro:assets';
@@ -13,11 +13,11 @@ The **Layers** panel sits to the right of the Canvas in the **Edit** layout. It 
 
 1. **Color** — the color picker and swatches used by the painting tools.
 2. **Layers** and **History** — the canvas's layers, or its undo history.
-3. **Properties**, **Transform** and **Overview** — the settings of the active tool and of the selected layer.
+3. **Layer**, **Tool**, **Transform** and **Overview** — the settings of the selected layer and of the active tool.
 
-Drag the dividers between the parts to resize them, and use the chevron at the right of the Color and Properties tabs to collapse them. The sizes are saved with the project.
+Drag the dividers between the parts to resize them, and use the chevron at the right of the Color and Layer tabs to collapse them. The sizes are saved with the project.
 
-<Image src={layersPanel} alt="The Layers panel: the color wheel at the top; the layer list with Inpaint Masks, Regional Guidance, Control Layers and Raster Layers, the mask, regional guidance and control rows ending in a dot, an eye and a lock and the raster rows in an eye and a lock, the eyes and locks each in one column; an Exposure adjustment as a child row under the City raster layer, joined to it by a connector line, its eye in the same column; and the Properties pane showing the selected depth control layer's settings." width={420} />
+<Image src={layersPanel} alt="The Layers panel: the color wheel at the top; the layer list with Inpaint Masks, Regional Guidance, Control Layers and Raster Layers, the mask, regional guidance and control rows ending in a dot, an eye and a lock and the raster rows in an eye and a lock, the eyes and locks each in one column; an Exposure adjustment as a child row under the City raster layer, joined to it by a connector line, its eye in the same column; and the Layer pane showing the selected depth control layer's settings." width={420} />
 
 For an introduction to the layer types, see [Crafting images with the Canvas](/users-guide/canvas/introduction/#canvas-concepts).
 
@@ -27,7 +27,7 @@ The **Color** tab edits the two painting colors: the **Foreground color**, which
 
 * The color wheel, or a box picker via **Switch to box picker**, and the hex value, always shown. The format button next to it cycles through hex only, RGB, HSB and HSL, adding a field for each channel.
 * **Swap foreground and background colors** (**X**) and **Reset colors to black and white** (**D**).
-* **Pick a color from the canvas** — the eyedropper. You can also hold **Alt** on the canvas with the Brush, Eraser, Gradient, Text or Pan tool. A magnifying loupe shows the image color under the pointer and its RGB values, ignoring Inpaint Mask and Regional Guidance overlays. Use **Fill color** in the mask’s Properties to access its own color. See the [Canvas guide](/users-guide/canvas/canvas-guide/#tools).
+* **Pick a color from the canvas** — the eyedropper. You can also hold **Alt** on the canvas with the Brush, Eraser, Gradient, Text or Pan tool. A magnifying loupe shows the image color under the pointer and its RGB values, ignoring Inpaint Mask and Regional Guidance overlays. Use **Fill color** in the mask’s settings in the Layer pane to access its own color. See the [Canvas guide](/users-guide/canvas/canvas-guide/#tools).
 * When an inpaint mask or regional guidance layer is selected, a third chip, **Mask tint**, edits the color of its overlay.
 
 Picking with **Alt** on the canvas writes to what you are editing: the mask tint while **Mask tint** is chosen, the selected shape layer's fill (foreground chip) or stroke (background chip), the selected text layer's color, and otherwise the active foreground or background color. A pick never turns on a fill or stroke the shape does not have: on such a shape it sets the active foreground or background color instead. A pick that changes a layer is one undoable step. The eyedropper button sets the mask tint while **Mask tint** is chosen, and otherwise the active foreground or background color.
@@ -52,7 +52,7 @@ Each row shows, from left to right:
 * On raster layers, one eye button (**Show or hide layer**). A hidden raster layer is off the canvas and takes no part in generation.
 * A lock button (**Toggle lock**), which prevents editing. Painting, moving or transforming a locked layer is refused with a notice that says so.
 
-Rows can have child rows, shown with a chevron: adjustments and regenerate regions on raster layers, noise and denoise limits on inpaint masks, and reference images on regional guidance layers. A child row shows its icon (or the reference image), its name, its value where it has one, and its own eye button (**Enable/disable**), which turns it off without removing it. While its layer takes no part in generation, a child row's eye is dimmed and the child has no effect. Select a child row to edit it in Properties. Thin lines run from each expanded layer or group down to its child rows and the layers inside it, so you can see what belongs where.
+Rows can have child rows, shown with a chevron: adjustments and regenerate regions on raster layers, noise and denoise limits on inpaint masks, and reference images on regional guidance layers. A child row shows its icon (or the reference image), its name, its value where it has one, and its own eye button (**Enable/disable**), which turns it off without removing it. While its layer takes no part in generation, a child row's eye is dimmed and the child has no effect. Select a child row to edit it in the Layer pane. Thin lines run from each expanded layer or group down to its child rows and the layers inside it, so you can see what belongs where.
 
 The eye buttons of layers and child rows line up in one column at the right edge of the list, with the lock buttons in a column beside them and the dots of mask, regional guidance and control rows in a column before them, however deeply a layer is nested in groups.
 
@@ -61,7 +61,7 @@ Drag an adjustment to reorder it, or drop it on another raster layer or group, o
 ### Working with layers
 
 * **Add** a layer with the **+** button next to the Layers and History tabs, or by right-clicking empty space in the list. The new layer is placed above the selected one and selected.
-* **Select** a layer by clicking it. **Ctrl**-click adds or removes layers from the selection, and **Shift**-click selects a range.
+* **Select** a layer by clicking it. **Ctrl**-click adds or removes layers from the selection, and **Shift**-click selects a range. **Ctrl**-clicking a layer's thumbnail (**Cmd**-click on macOS) selects its pixels on the canvas instead, as **Select pixels** in its menu does; add **Shift** to add them to the selection, or **Alt** to subtract them.
 * **Rename** a layer by double-clicking its name or pressing **F2**. **Enter** saves and **Escape** cancels.
 * **Reorder** layers by dragging them, or with **Alt+↑** and **Alt+↓**. Layers can only move within their own stack.
 * **Blend mode** and **Opacity**, in the row above the list, apply to the selected layer. There are 16 blend modes, from Normal and Multiply to Color and Luminosity.
@@ -88,10 +88,10 @@ Right-click a layer, or select it and press **Shift+F10**, for its menu. Right-c
 The icons at the top **Arrange** the layer (move it to the front, forward, backward or to the back), **Duplicate layer** and **Group layers**. Below them:
 
 * **For every layer:**
-  * **Layer properties** opens the **Properties** tab and scrolls it to the layer's **Layer** section.
+  * **Layer properties** opens the **Layer** tab on the layer's settings.
   * **Rename layer** and **Fit to frame** (scale the layer to fit inside the generation frame).
   * **Merge down** — combines the layer with the one below. Each layer's adjustments are baked into the merged pixels; undo restores both layers with their adjustments.
-  * **Copy to** — including **Copy layer to clipboard**, and copies to other layer types.
+  * **Copy to** — including **Copy layer to clipboard**, and copies to other layer types. On a raster layer, **Copy to control layer** copies its pixels to a new control layer, whose settings then ask for its **Type**.
   * **Crop layer to frame** — keeps only the part of the layer inside the generation frame. It refuses, saying why, a layer that is locked or inside a locked group, a layer that lies entirely outside the frame (cropping would leave it empty), and a layer whose image could not be read, for example because it was deleted from the Gallery. A cropped control layer keeps its **Type**, but its cropped map becomes its image: the original it was detected from is no longer kept, and **Detection** changes to **None**.
   * **Save layer to board** — saves the layer to the Gallery as an upload, in Uncategorized or a board you pick from its submenu.
   * **Hide layer** (on inpaint masks, regional guidance and control layers, **Exclude from generation**, as the row's dot; with both kinds selected, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** and **Color label**. A bookmarked layer is where **Q** switches on the canvas; press **Q** again to return. The bookmark is not saved in the project: it lasts while the project is open in your browser and resets on reload.
@@ -103,30 +103,25 @@ The icons at the top **Arrange** the layer (move it to the front, forward, backw
   * **Add adjustment** — Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze or Noise. Adjustments are non-destructive and appear as child rows. Texture, Clarity and Dehaze change detail and contrast; Noise adds film grain.
   * **Add regenerate region** — regenerates where the layer has content, as a live inpaint mask: everything on the layer marks the area to regenerate, and it follows the layer as you keep editing it. The menu sums this up under the item as "Inpaint where this layer has content."
   * **Filter**, **Select object** and **Run workflow** — process the layer; see the [Canvas guide](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
-  * **Use as control layer** — copies the layer's pixels to a new control layer, whose Properties then ask for its **Type**.
   * **Boolean operations** — combine the layer with the one below: intersect, cut out, cut away or exclude.
-  * **Convert to** — make it a control layer, inpaint mask or regional guidance layer. Text, shape and gradient layers can also be rasterized into plain pixels. Control layers have no adjustments, so converting a layer with adjustments to a control layer, or using it as one, bakes them, with the layer's scaling and rotation, into its pixels; undo restores the raster layer with its adjustments.
-* **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, and **Hide on canvas**, as the row's eye. A control layer's map comes from its **Detection** row in Properties, so it has no **Filter**.
+  * **Convert to** — make it a control layer, inpaint mask or regional guidance layer. Text, shape and gradient layers can also be rasterized into plain pixels. Control layers have no adjustments, so converting a layer with adjustments to a control layer, or copying it to one, bakes them, with the layer's scaling and rotation, into its pixels; undo restores the raster layer with its adjustments.
+* **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, and **Hide on canvas**, as the row's eye. A control layer's map comes from its **Detection** row in the Layer pane, so it has no **Filter**.
 * **Inpaint masks:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (copy the masked part of the image to a new layer), and **Hide on canvas**.
 * **Regional guidance:** **Transform**, **Enable auto-negative**, **Add reference image**, and **Hide on canvas**.
 
+Raster layers (text, shape and gradient layers included), control layers, inpaint masks and regional guidance also have **Select pixels**, which turns the layer's content into the canvas selection, where the layer sits on the canvas. Partly transparent pixels are partly selected. It works on locked and hidden layers too, and one undo restores the previous selection. On a layer with nothing on it, the selection stays as it is. For example, to clear the image under an inpaint mask, choose **Select pixels** on the mask, select the image layer, and erase: with **Erase** in the Marquee or Lasso tool's **Actions**, or with the Eraser, whose strokes stay inside the selection.
+
 When several layers are selected, the menu also offers **Merge selected layers**. When only inpaint masks are selected, it offers **Merge masks** instead: the masks are combined into one new inpaint mask, named after the topmost one with "merged" added. It covers everywhere any of the masks did, at full strength whatever each mask's opacity, and takes the topmost mask's fill color and style. The new mask is placed where the topmost one was, even when the masks are in different groups, and replaces them. Merge masks needs two or more enabled, unlocked inpaint masks with content, whose noise and denoise limit settings match, since the new mask applies one setting to all of its area. When the item is unavailable, highlighting it shows why. One undo brings the original masks back.
 
-## Properties
+## Layer and Tool panes
 
-A heading at the top of the **Properties** tab names what it is editing: **Layer:** or **Group:** followed by the selected layer's or group's name, **Operation:** followed by the operation's name while a Filter or Select Object operation runs, or *No layer selected*. It stays in view as you scroll, so you can always tell which layer the settings below belong to.
+The **Layer** tab holds the settings of the selected layer, or of the selected child row; its section header names the layer. The **Tool** tab holds the options of the active canvas tool; see the [Canvas guide](/users-guide/canvas/canvas-guide/#tool-options).
 
-Below the heading, the tab shows up to three sections, in this order:
+A tab with nothing to show is unavailable: **Layer** while no layer is selected, **Transform** while no layer is selected and no transform is in progress, and **Tool** while the active tool has no options, such as Pan. The panel then shows another tab and returns to yours once it has something to show again.
 
-1. The running operation's settings — while a **Filter** or **Select Object** operation is running. Starting either from a layer's menu opens the Layers panel on this tab. The section's header shows what the operation is doing while it works, and hovering the operation's name shows the layer it runs on. Its buttons follow its settings, and an error appears below them.
-2. **Tool** — the options of the active canvas tool; see the [Canvas guide](/users-guide/canvas/canvas-guide/#tool-options).
-3. **Layer** — the settings of the selected layer.
+Choosing a tool that has options brings the Tool tab forward, unless you choose Transform while the Transform tab is showing. Tools you only hold, such as **Space** to pan or **Alt** to pick a color, do not. Selecting a layer never changes the tab, and every way of opening a layer's settings, such as **Layer properties** in its menu or adding a layer, opens the Layer tab.
 
-:::tip[Scroll down for the layer's settings]
-The **Layer** section comes after the tool options, so on most screens it starts below the visible part of the pane. Right-click the layer and choose **Layer properties** to jump to it, scroll the Properties pane down, or drag the divider above the pane upward to make it taller.
-:::
-
-The Layer section is dimmed while Filter or Select Object is running.
+While a **Filter** or **Select Object** operation runs, its settings come first on both the Layer and Tool tabs, and the rest of the tab is dimmed until it ends. Starting either from a layer's menu opens the Layer tab. The section's header shows what the operation is doing while it works, and hovering the operation's name shows the layer it runs on. Its buttons follow its settings, and an error appears below them.
 
 ### Raster layer
 
@@ -169,7 +164,7 @@ Their settings:
 Things to know about Texture, Clarity and Dehaze:
 
 * **They are computed in the background.** Each one looks at the whole layer, so the canvas computes it in the background and stays responsive. Meanwhile, the canvas shows the previous result, or the layer without them after you paint on it. A small spinner appears on the layer's row when the work takes more than a moment.
-* **Size limit.** They cannot run on content larger than 4096 × 4096 px (16.8 megapixels, measured over the area the layer's visible content spans, in the layer's own pixels before any scaling; for a group, at document resolution). A warning icon then appears on the layer's or group's row, the canvas leaves them out, and anything that uses the layer's pixels with them — generating, exporting, merging, rasterizing, filtering, converting to or using as a control layer, cropping to the frame (one layer, or all layers when this one reaches past the frame), saving to PSD, painting on an image layer — is refused with a message naming the layer or group. Disable or remove them, or crop the content. The same warning appears when there is not enough canvas memory or the computation fails; hover over it for what to do, or select the adjustment to read it in Properties.
+* **Size limit.** They cannot run on content larger than 4096 × 4096 px (16.8 megapixels, measured over the area the layer's visible content spans, in the layer's own pixels before any scaling; for a group, at document resolution). A warning icon then appears on the layer's or group's row, the canvas leaves them out, and anything that uses the layer's pixels with them — generating, exporting, merging, rasterizing, filtering, converting or copying to a control layer, cropping to the frame (one layer, or all layers when this one reaches past the frame), saving to PSD, painting on an image layer — is refused with a message naming the layer or group. Disable or remove them, or crop the content. The same warning appears when there is not enough canvas memory or the computation fails; hover over it for what to do, or select the adjustment to read it in the Layer pane.
 * **What you see is what you get.** Generating, exporting, merging, rasterizing and saving to PSD use the same result as the canvas, computing it first if the canvas is still working on it. One exception: PSD has no group adjustments, so a group's Texture, Clarity and Dehaze are applied to each of its layers separately, and the PSD can look different from the canvas.
 * **While you drag a selection**, the dragged pixels show without them; once placed, the layer is computed again with them.
 * **Thumbnails** of layers the canvas has not shown yet can leave them out.
@@ -200,7 +195,7 @@ A control layer made in an earlier version of Invoke keeps its model and works w
 
 ### Inpaint mask
 
-A new Canvas starts with a coral inpaint mask (`#e07575`). The first mask you add in the session starts at green (`#83d683`). Added masks cycle through ten colors. The cycle skips colors already used by that mask type on the current Canvas while unused colors remain. Regional Guidance uses the same palette in a separate cycle, also starting at green. You can change any layer’s fill color in Properties.
+A new Canvas starts with a coral inpaint mask (`#e07575`). The first mask you add in the session starts at green (`#83d683`). Added masks cycle through ten colors. The cycle skips colors already used by that mask type on the current Canvas while unused colors remain. Regional Guidance uses the same palette in a separate cycle, also starting at green. You can change any layer’s fill color in the Layer pane.
 
 * **Fill color** and **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal or Vertical) — how the mask is drawn on screen. The lines keep their spacing as you zoom the canvas.
 * **Invert mask** — swap the masked and unmasked areas.

@@ -309,9 +309,12 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         return;
       }
       event.preventDefault();
+      if (engine?.tools.claimContextMenu()) {
+        return;
+      }
       openSurfaceContextMenu(event.currentTarget, event.clientX, event.clientY, event.button <= 0);
     },
-    [openSurfaceContextMenu]
+    [engine, openSurfaceContextMenu]
   );
   const handleSurfaceMenuKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
