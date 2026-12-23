@@ -280,7 +280,6 @@ def test_preflight_refuses_a_template_with_an_unfinished_model_install(
     preflight(manifest, gpu)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups; on Windows the job object holds the tree")
 def test_a_process_whose_create_time_moves_by_a_whole_second_is_the_same_process(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -298,6 +297,7 @@ def test_a_process_whose_create_time_moves_by_a_whole_second_is_the_same_process
     assert not runner.same_process(None, identity)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups; on Windows the job object holds the tree")
 def test_stop_kills_a_descendant_whose_parent_died(tmp_path: Path) -> None:
     # The launcher's child starts a grandchild and exits: the grandchild is in no tree any more, but in the group
     # the launcher leads, as with a server launched by spawn_in_job.
