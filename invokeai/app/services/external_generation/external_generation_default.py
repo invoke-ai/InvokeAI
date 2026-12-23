@@ -27,6 +27,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
     ExternalProviderStatus,
+    check_input_image_count,
 )
 from invokeai.app.services.external_generation.external_options import resolve_provider_options
 from invokeai.app.services.external_generation.image_utils import mask_to_provider_format
@@ -34,6 +35,7 @@ from invokeai.backend.model_manager.configs.external_api import ExternalImageSiz
 
 if TYPE_CHECKING:
     from invokeai.app.services.external_generation.external_catalog import ExternalCatalog, ExternalCatalogModel
+    from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 
 
 _MAX_PROVIDER_SEED = 2**31 - 1
@@ -70,6 +72,10 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
 
     def reload(self, catalog: ExternalCatalog, providers: dict[str, ExternalProvider]) -> None:
         self._definitions = _Definitions(catalog, providers)
+
+    def check_input_images(self, model: ExternalApiModelConfig, count: int) -> None:
+        # A stored record may predate the limit, so the catalog's capabilities decide.
+        check_input_image_count(self._definitions.catalog.apply_to_config(model), count)
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         definitions = self._definitions
@@ -157,6 +163,7 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
             raise ExternalProviderCapabilityError(f"Reference images are not supported by {request.model.name}")
 
         input_image_count = len(request.reference_images) + (1 if request.init_image is not None else 0)
+        check_input_image_count(request.model, input_image_count)
         if capabilities.max_reference_images is not None and input_image_count > capabilities.max_reference_images:
             raise ExternalProviderCapabilityError(
                 f"{request.model.name} supports at most {capabilities.max_reference_images} input images "
@@ -181,6 +188,18 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
                 raise ExternalProviderCapabilityError(
                     f"{request.model.name} supports a maximum size of {capabilities.max_image_size.width}x{capabilities.max_image_size.height}"
                 )
+
+        if capabilities.min_image_pixels is not None and request.width * request.height < capabilities.min_image_pixels:
+            raise ExternalProviderCapabilityError(
+                f"{request.model.name} requires an image area of at least {capabilities.min_image_pixels:,} pixels"
+            )
+
+        if capabilities.max_aspect_ratio is not None and (
+            max(request.width, request.height) > capabilities.max_aspect_ratio * min(request.width, request.height)
+        ):
+            raise ExternalProviderCapabilityError(
+                f"{request.model.name} supports an aspect ratio of at most {capabilities.max_aspect_ratio:g}:1"
+            )
 
         if capabilities.allowed_aspect_ratios:
             aspect_ratio = _format_aspect_ratio(request.width, request.height)

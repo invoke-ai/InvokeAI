@@ -297,6 +297,10 @@ export interface ExternalCatalogFile {
   update_source?: 'bundled' | 'online' | null;
   /** The revision that applying `update_source` would install; null when there is no such action. */
   update_revision?: number | null;
+  /** The revision a restore would install; null when no restore is possible. */
+  restore_revision?: number | null;
+  /** The revision the file is recorded at; a restore of a lower `restore_revision` replaces it with an older one. */
+  installed_revision?: number | null;
   /** With `needs_newer_invoke`: the Invoke version the online file asks for. */
   required_version?: string | null;
   errors: { location: string; message: string }[];
@@ -318,6 +322,10 @@ export interface ExternalCatalogUpdateResult {
   name: string;
   outcome: 'updated' | 'added' | 'skipped' | 'failed';
   message: string;
+  /** The revision written. */
+  revision?: number | null;
+  /** Set when a restore installed an older revision: the revision it replaced. */
+  replaced_revision?: number | null;
 }
 
 export interface ExternalCatalogUpdate {
@@ -330,12 +338,19 @@ const EXTERNAL_CATALOG_BASE = '/api/v1/app/external_models/catalog';
 export const getExternalCatalogStatus = (signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
   requestJson<ExternalCatalogStatus>(EXTERNAL_CATALOG_BASE, { signal });
 
-/** Writes the shipped version of an official file over the folder's copy; the backend reloads the catalog. */
-export const restoreExternalCatalogFile = (fileName: string, signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
-  requestJson<ExternalCatalogStatus>(`${EXTERNAL_CATALOG_BASE}/files/${encodeURIComponent(fileName)}/restore`, {
-    method: 'POST',
-    signal,
-  });
+/**
+ * Writes the newest usable version of an official file over the folder's copy; the backend reloads the catalog. Only
+ * with `allowOlder` (the admin confirmed it) may that be the shipped file at a lower revision than the installed one.
+ */
+export const restoreExternalCatalogFile = (
+  fileName: string,
+  allowOlder = false,
+  signal?: AbortSignal
+): Promise<ExternalCatalogUpdate> =>
+  requestJson<ExternalCatalogUpdate>(
+    `${EXTERNAL_CATALOG_BASE}/files/${encodeURIComponent(fileName)}/restore${allowOlder ? '?allow_older=true' : ''}`,
+    { method: 'POST', signal }
+  );
 
 /** Reads the online catalog's index (the only network access); a network failure still answers 200 with `online_error`. */
 export const checkExternalCatalog = (signal?: AbortSignal): Promise<ExternalCatalogStatus> =>

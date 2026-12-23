@@ -641,8 +641,9 @@ export const GenerateRenderSection = ({
   const externalSteps = getExternalSamplingControl(selectedModel, 'steps');
   const externalGuidance = getExternalSamplingControl(selectedModel, 'guidance');
   const hasStrength = !isExternal || getExternalSamplingControl(selectedModel, 'strength') !== null;
-  const stepsVisible = !isExternal || externalSteps !== null;
-  const guidanceVisible = !isExternal || externalGuidance !== null;
+  // MiniMax-H3-Image runs a fixed schedule: no steps or guidance to set.
+  const stepsVisible = !uiPolicy.samplingFixed && (!isExternal || externalSteps !== null);
+  const guidanceVisible = !uiPolicy.samplingFixed && (!isExternal || externalGuidance !== null);
   const isIdeogram4 = familyBase === 'ideogram-4';
   const sampling = isIdeogram4
     ? getEffectiveIdeogram4Sampling(settings)
@@ -688,14 +689,15 @@ export const GenerateRenderSection = ({
           })
     : null;
 
-  // The model-governed values this section shows, as the header's reset-all restores them.
-  const modelDefaultsPatch: Partial<GenerateSettings> | null = modelDefaults
-    ? {
-        ...(guidanceVisible ? { cfgScale: modelDefaults.cfgScale } : {}),
-        ...(stepsVisible ? { steps: modelDefaults.steps } : {}),
-        ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
-      }
-    : null;
+  // The model-governed values this section shows, as the header's reset-all restores them; null when it shows none.
+  const modelDefaultsPatch: Partial<GenerateSettings> | null =
+    modelDefaults && !uiPolicy.samplingFixed
+      ? {
+          ...(guidanceVisible ? { cfgScale: modelDefaults.cfgScale } : {}),
+          ...(stepsVisible ? { steps: modelDefaults.steps } : {}),
+          ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
+        }
+      : null;
   const isAtModelDefaults =
     modelDefaultsPatch !== null &&
     Object.entries(modelDefaultsPatch).every(([key, value]) => settings[key as keyof typeof settings] === value);

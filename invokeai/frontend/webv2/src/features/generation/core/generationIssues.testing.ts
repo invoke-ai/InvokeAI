@@ -77,7 +77,20 @@ export const collectGenerationIssueScenarios = ({ namedReferences = false } = {}
     ...external,
     capabilities: { max_reference_images: 1, modes: ['txt2img'], supports_reference_images: true },
   };
+  const minimax: GenerateModelConfig = {
+    ...external,
+    capabilities: {
+      max_aspect_ratio: 3,
+      max_image_size: { height: 4096, width: 4096 },
+      min_image_pixels: 655_360,
+      modes: ['txt2img', 'img2img'],
+    },
+    key: 'limited-image',
+    name: 'Limited Image',
+    provider_id: 'limited',
+  };
   const issues = [
+    ...getGenerationValidationIssues(minimax, settingsFor(minimax, { height: 128, width: 512 })),
     ...getGenerationValidationIssues(sdxl, settingsFor(sdxl, { height: 1001, width: 40 })),
     ...getGenerationValidationIssues(sdxl, settingsFor(sdxl, { height: 40, width: 1001 })),
     ...getGenerationValidationIssues(external, settingsFor(external, { height: 1536, width: 4096 })),

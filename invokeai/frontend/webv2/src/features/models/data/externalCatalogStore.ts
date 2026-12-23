@@ -6,7 +6,7 @@ import {
 } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
 import { createTrailingSingleFlight } from '@platform/state/singleFlight';
-import { ApiError } from '@platform/transport/http';
+import { ApiError, getApiErrorCode } from '@platform/transport/http';
 
 import {
   checkExternalCatalog as checkCatalog,
@@ -89,18 +89,45 @@ const applyStatus = async (status: ExternalCatalogStatus, owner: AccountScope): 
   await Promise.allSettled([refreshExternalProviders(), refreshModels(owner), refreshStarters()]);
 };
 
+/** The revisions of a restore the server refused because only an older shipped file is usable; null for any other error. */
+export const getOlderRevisionRefusal = (error: unknown): { available: number; installed: number } | null => {
+  if (!(error instanceof ApiError) || error.status !== 409 || getApiErrorCode(error) !== 'older_revision_only') {
+    return null;
+  }
+
+  try {
+    const { detail } = JSON.parse(error.message) as {
+      detail: { available_revision?: unknown; installed_revision?: unknown };
+    };
+
+    return typeof detail.available_revision === 'number' && typeof detail.installed_revision === 'number'
+      ? { available: detail.available_revision, installed: detail.installed_revision }
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * Restore an official file. A file the online catalog added is no shipped file (the route answers 404), so it comes
- * back through the update route instead, overwriting the admin's edits as a restore does.
+ * Restore an official file; `allowOlder` is the admin's confirmed consent to the shipped file at a lower revision than
+ * the installed one. A file the online catalog added is no shipped file (the route answers 404), so it comes back
+ * through the update route instead, overwriting the admin's edits as a restore does. Whatever fails, the listing is
+ * read again: it was stale.
  */
-export const restoreExternalCatalogFile = async (fileName: string): Promise<ExternalCatalogUpdateResult[]> => {
+export const restoreExternalCatalogFile = async (
+  fileName: string,
+  allowOlder = false
+): Promise<ExternalCatalogUpdateResult[]> => {
   const owner = captureAccountScope();
 
   try {
-    await applyStatus(await restoreFile(fileName, owner.signal), owner);
-    return [];
+    const update = await restoreFile(fileName, allowOlder, owner.signal);
+
+    await applyStatus(update.status, owner);
+    return update.results;
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) {
+      await refreshExternalCatalog();
       throw error;
     }
   }
@@ -133,10 +160,16 @@ export const updateExternalCatalogFiles = async (
   return update.results;
 };
 
+/** Whatever the answer, the listing is read again: a refusal (another operation, a file still listed) means it is stale. */
 export const removeExternalCatalogFile = async (fileName: string): Promise<void> => {
   const owner = captureAccountScope();
 
-  await applyStatus(await removeFile(fileName, owner.signal), owner);
+  try {
+    await applyStatus(await removeFile(fileName, owner.signal), owner);
+  } catch (error) {
+    await refreshExternalCatalog();
+    throw error;
+  }
 };
 
 export const useExternalCatalogSelector = store.useSelector;

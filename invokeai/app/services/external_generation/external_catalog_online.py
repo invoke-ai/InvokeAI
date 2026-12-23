@@ -14,6 +14,11 @@ An official file is only replaced by a higher revision, and never one the admin 
 an edited or broken file also re-applies it at the same revision (restore). A file Invoke does not ship is added only
 when the admin names it, and is then tracked as official (`online` in the manifest).
 
+Within one catalog no update, startup sync or restore installs a revision lower than the one recorded, and a lower
+online revision (one the catalog withdrew) is never installed at all. Only a restore that names the file in
+`allow_older` may write the file this Invoke ships when that is lower than the recorded revision; the result says which
+revision replaced which, and the manifest records the revision written, so a later higher one is offered as usual.
+
 Revisions are only comparable within one catalog. The manifest records which catalog URL an online file came from (none
 for a shipped file); when that is not the configured URL (a fork was tried, the URL was changed), the recorded revision
 does not count: the newest source that applies is offered whatever its revision, unless the file already holds its bytes.
@@ -29,7 +34,7 @@ import json
 import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from logging import Logger
 from pathlib import Path
@@ -247,6 +252,12 @@ class CatalogFileRow:
     update_source: UpdateSource | None
     # The revision that applying `update_source` would install; None when there is no such action.
     update_revision: int | None = None
+    # The revision a restore of this file would install, whatever the recorded one: None when no route can restore it
+    # (no usable source, the index it needs is missing, only a withdrawn online revision, or its own file is not broken).
+    restore_revision: int | None = None
+    # The revision the file is recorded at, within the configured catalog; a restore that installs a lower
+    # `restore_revision` replaces it with an older one.
+    installed_revision: int | None = None
 
 
 def online_applicability(
@@ -318,6 +329,22 @@ def _offered_source(
     return source
 
 
+def _restore_source(
+    state: CatalogFileState,
+    entry: OnlineFile | None,
+    recorded: int,
+    catalog_url: str,
+    index_known: bool,
+    invoke_version: str,
+) -> UpdateSource | None:
+    """The source a restore (an overwrite, or a file that is gone) would use: the newest at any revision. An online
+    revision below the recorded one was withdrawn and is never installed; the shipped file stands in for it."""
+    source = _offered_source(state, entry, 0, catalog_url, index_known, invoke_version)
+    if source == "online" and entry is not None and entry.revision < recorded:
+        return "bundled" if state.bundled_revision is not None else None
+    return source
+
+
 def file_rows(
     states: Collection[CatalogFileState],
     index: OnlineIndex | None,
@@ -358,6 +385,18 @@ def file_rows(
         else:
             status = "current"
         required = entry.min_invoke_version if blocked and entry is not None else None
+        restore_revision = None
+        # An untouched file whose own bytes load, only its entry in the index is unreadable, has nothing to restore.
+        # An edited one can be restored (that discards the edits).
+        index_entry_only = status == "broken" and state.name not in files_with_errors and state.kind == "official"
+        if status not in ("removed_online",) and not index_entry_only:
+            restorable = _restore_source(state, entry, recorded, catalog_url, index is not None, invoke_version)
+            if restorable is not None:
+                restore_revision = _source_revision(state, entry, restorable)
+                # A shipped file below the recorded revision is only installed knowing the online one (which may be
+                # higher), so a restore needs the index for it.
+                if restorable == "bundled" and restore_revision < recorded and index is None:
+                    restore_revision = None
         rows.append(
             CatalogFileRow(
                 state.name,
@@ -369,6 +408,8 @@ def file_rows(
                 source is not None,
                 source,
                 _source_revision(state, entry, source) if source is not None else None,
+                restore_revision,
+                recorded,
             )
         )
     if index is not None:
@@ -474,6 +515,25 @@ class UpdateResult:
     name: str
     outcome: Literal["updated", "added", "skipped", "failed"]
     message: str
+    # The revision written, with `updated` and `added`.
+    revision: int | None = None
+    # With a refusal because only the shipped file is usable and it is older than the installed revision.
+    installed_revision: int | None = None
+    available_revision: int | None = None
+    # With a restore that wrote an older revision (`allow_older`): the revision it replaced.
+    replaced_revision: int | None = None
+
+
+class OlderRevisionOnly(Exception):
+    """A restore found only the file this Invoke ships, and it is older than the installed revision. Repeating it with
+    `allow_older` installs that one. `reason` says why nothing newer could be used."""
+
+    def __init__(self, name: str, installed_revision: int, available_revision: int, reason: str) -> None:
+        self.name = name
+        self.installed_revision = installed_revision
+        self.available_revision = available_revision
+        self.reason = reason
+        super().__init__(reason)
 
 
 _NOT_LISTED = "not in the online catalog"
@@ -487,6 +547,8 @@ class _Plan:
     message: str = ""
     # The file cannot be settled without the online index.
     needs_index: bool = False
+    # A refusal because the newest usable source is older than the file was: (installed, available).
+    older_only: tuple[int, int] | None = None
 
 
 def _plan(
@@ -497,6 +559,7 @@ def _plan(
     invoke_version: str,
     catalog_url: str,
     index_known: bool = True,
+    allow_older: bool = False,
 ) -> _Plan:
     if state is not None and state.kind == "user":
         return _Plan(None, "skipped", "your own file is never replaced")
@@ -513,7 +576,10 @@ def _plan(
     # An explicit overwrite, and a file the admin deleted, are restores: they apply the newest source whatever the
     # revision the file is at (but see the refusal below).
     base = 0 if overwrite or state.kind == "official_removed" else recorded
-    source = _offered_source(state, entry, base, catalog_url, index_known, invoke_version)
+    if base == 0:
+        source = _restore_source(state, entry, recorded, catalog_url, index_known, invoke_version)
+    else:
+        source = _offered_source(state, entry, base, catalog_url, index_known, invoke_version)
     if source is None:
         if online_applicability(entry, base, invoke_version) == "blocked":
             return _Plan(None, "skipped", "needs a newer Invoke")
@@ -522,15 +588,19 @@ def _plan(
         return _Plan(None, "skipped", "already up to date")
     if state.kind == "official_modified" and not overwrite:
         return _Plan(None, "skipped", "edited locally; overwrite it to replace your changes")
-    if _source_revision(state, entry, source) < recorded:
-        # A restore must not quietly install an older revision than the one the file was at.
+    available = _source_revision(state, entry, source)
+    if available < recorded:
+        # Never a quiet downgrade: only a restore that names the file in `allow_older` installs an older revision.
         if not index_known:
             return _Plan(None, "failed", "check the online catalog first", needs_index=True)
+        if allow_older:
+            return _Plan(source)
         return _Plan(
             None,
             "failed",
-            f"no available version is as new as the installed revision {recorded}; check the online catalog for a "
-            "newer one",
+            f"only revision {available}, shipped with Invoke, is usable, and it is older than the installed revision {recorded}. "
+            "Check the online catalog for a newer one, or restore the older revision explicitly",
+            older_only=(recorded, available),
         )
     return _Plan(source)
 
@@ -568,6 +638,7 @@ def apply_catalog_updates(
     invoke_version: str = __version__,
     has_credentials: Callable[[str], bool] | None = None,
     shipped_fallback: bool = False,
+    allow_older: str | None = None,
 ) -> list[UpdateResult]:
     """Apply updates to the folder, each file from its newest source (the shipped file or the last check's index).
 
@@ -581,6 +652,10 @@ def apply_catalog_updates(
 
     With `shipped_fallback` (a restore), a file whose online source cannot be used (unreachable, a stale index, refused
     by validation) is restored from the shipped file instead, when that is not older than the revision the file was at.
+
+    `allow_older` names the one file an explicit, confirmed restore may bring back at a lower revision than the one
+    recorded, from the file this Invoke ships (never from the online catalog); the result says so. Without it a file is
+    never given a lower revision: the refusal carries `installed_revision` and `available_revision`.
     """
     cache = read_online_cache(folder, base_url)
     index = cache.index if cache is not None else None
@@ -612,6 +687,7 @@ def apply_catalog_updates(
             invoke_version,
             base_url,
             index is not None,
+            name == allow_older,
         )
         for name in names
     }
@@ -635,26 +711,34 @@ def apply_catalog_updates(
     results: list[UpdateResult] = []
     for name in names:
         plan, state = plans[name], states.get(name)
+        recorded = (
+            0 if state is None or _from_other_catalog(state, base_url, index is not None) else state.recorded_revision
+        )
         if plan.source is None:
-            results.append(UpdateResult(name, plan.outcome, plan.message))
+            installed, available = plan.older_only or (None, None)
+            results.append(
+                UpdateResult(
+                    name, plan.outcome, plan.message, installed_revision=installed, available_revision=available
+                )
+            )
             continue
         try:
-            # The shipped file stands in for an online one that fails, unless it is older than the file was.
-            fallback = (
-                shipped_fallback
-                and plan.source == "online"
-                and state is not None
-                and state.bundled_revision is not None
-                and state.bundled_revision
-                >= (0 if _from_other_catalog(state, base_url, index is not None) else state.recorded_revision)
-            )
+            # The shipped file stands in for an online one that fails; when it is older than the file was, that needs
+            # the opt-in.
+            fallback = shipped_fallback and plan.source == "online" and state is not None
             result = _apply_file(
                 name, state, plan.source, entry_of(name), folder, bundled_dir, base_url, official, live_catalog,
-                logger, invoke_version, has_credentials, fallback,
+                logger, invoke_version, has_credentials, fallback, recorded, name == allow_older,
             )  # fmt: skip
         except Exception as exc:  # one file must never stop the others
             logger.warning("External models catalog: not applying %s: %s: %s", name, type(exc).__name__, exc)
             result = UpdateResult(name, "failed", f"unexpected {type(exc).__name__}")
+        if result.outcome in ("updated", "added") and result.revision is not None and result.revision < recorded:
+            result = replace(
+                result,
+                message=f"{result.message}; older than revision {recorded}, which was installed",
+                replaced_revision=recorded,
+            )
         results.append(result)
     return results
 
@@ -673,6 +757,8 @@ def _apply_file(
     invoke_version: str,
     has_credentials: Callable[[str], bool] | None,
     shipped_fallback: bool = False,
+    recorded: int = 0,
+    allow_older: bool = False,
 ) -> UpdateResult:
     added = state is None or state.kind == "official_removed"
     outcome: Literal["updated", "added"] = "added" if added else "updated"
@@ -698,8 +784,18 @@ def _apply_file(
                 raise
             # A restore does not need the network: the shipped file is installed as before the online catalog existed.
             logger.warning("External models catalog: restoring %s from the shipped file: %s", name, exc)
+            shipped = (state.bundled_revision if state is not None else None) or 0
+            if shipped < recorded and not allow_older:
+                return UpdateResult(
+                    name,
+                    "failed",
+                    f"the online version could not be used ({exc}); only revision {shipped}, shipped with Invoke, "
+                    f"is left, and it is older than the installed revision {recorded}",
+                    installed_revision=recorded,
+                    available_revision=shipped,
+                )
             result = _install_shipped(name, state, folder, bundled_dir, logger, outcome)
-            return UpdateResult(name, result.outcome, f"{result.message} (the online version could not be used: {exc})")
+            return replace(result, message=f"{result.message} (the online version could not be used: {exc})")
         try:
             install_official_file(
                 folder,
@@ -714,7 +810,7 @@ def _apply_file(
         except ManifestNotWritten as exc:
             note = f"; written, but the manifest could not be updated ({exc.strerror}): it is recorded when the folder is next synced"
         official[name] = provider_id
-        return UpdateResult(name, outcome, f"revision {entry.revision}{note}")
+        return UpdateResult(name, outcome, f"revision {entry.revision}{note}", entry.revision)
     except (CatalogFetchError, OnlineFileInvalid) as exc:
         logger.warning("External models catalog: not applying %s: %s", name, exc)
         return UpdateResult(name, "failed", str(exc))
@@ -755,7 +851,7 @@ def _install_shipped(
         )
     except ManifestNotWritten as exc:
         note = f"; written, but the manifest could not be updated ({exc.strerror}): it is recorded when the folder is next synced"
-    return UpdateResult(name, outcome, f"revision {revision}, shipped with Invoke{note}")
+    return UpdateResult(name, outcome, f"revision {revision}, shipped with Invoke{note}", revision)
 
 
 def restore_catalog_file(
@@ -767,17 +863,34 @@ def restore_catalog_file(
     name: str,
     invoke_version: str = __version__,
     has_credentials: Callable[[str], bool] | None = None,
+    allow_older: bool = False,
 ) -> UpdateResult:
-    """Bring back a shipped file the admin deleted, or overwrite one the admin edited, from the newest source at hand
-    and never with an older revision than the file was at. It is the update of that one file with an explicit
-    overwrite, so it follows the same rules, except that the shipped file stands in for an online version that cannot
-    be used (offline, a stale index, refused by validation) when it is not older than the file was.
+    """Bring back a shipped file the admin deleted, or overwrite one the admin edited or that cannot be loaded, from the
+    newest source at hand. It is the update of that one file with an explicit overwrite, so it follows the same rules,
+    except that the shipped file stands in for an online version that cannot be used (offline, a stale index, refused
+    by validation) when it is not older than the file was.
 
-    Raises `KeyError` when Invoke ships no file of that name, and what `apply_catalog_updates` raises (`NoOnlineIndex`:
-    the only available version is older than the file was; check the online catalog first)."""
+    Without `allow_older` it never installs an older revision than the file was at. With it, when only the file this
+    Invoke ships is usable and it is older, that one is installed, and the result names both revisions.
+
+    Raises `KeyError` when Invoke ships no file of that name, `OlderRevisionOnly` when only an older revision is usable
+    and `allow_older` is not set, and what `apply_catalog_updates` raises (`NoOnlineIndex`: the available version is
+    older than the file was and there is no online index to compare it with; check the online catalog first)."""
     if name not in bundled_files(bundled_dir):
         raise KeyError(name)
     [result] = apply_catalog_updates(
-        folder, bundled_dir, base_url, logger, live_catalog, [name], [name], invoke_version, has_credentials, True
+        folder,
+        bundled_dir,
+        base_url,
+        logger,
+        live_catalog,
+        [name],
+        [name],
+        invoke_version,
+        has_credentials,
+        True,
+        name if allow_older else None,
     )
+    if result.installed_revision is not None and result.available_revision is not None:
+        raise OlderRevisionOnly(name, result.installed_revision, result.available_revision, result.message)
     return result

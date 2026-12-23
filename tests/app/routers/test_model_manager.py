@@ -1841,6 +1841,20 @@ def test_overlaid_external_fields_are_never_written_to_the_record_store(mm2_mode
     document = json.loads(_stored_json(overlaid))
     assert "options" not in document
     assert "max_total_images" not in document["capabilities"]
+    minimax = CATALOG.apply_to_config(
+        ExternalApiModelConfig(
+            key="external_minimax",
+            name="MiniMax",
+            provider_id="minimax",
+            provider_model_id="MiniMax-H3-Image",
+            capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+        )
+    )
+    assert (minimax.capabilities.max_input_images, minimax.capabilities.min_image_pixels) == (16, 655_360)
+    assert minimax.capabilities.max_aspect_ratio == 3
+    assert not {"max_input_images", "min_image_pixels", "max_aspect_ratio"} & set(
+        json.loads(_stored_json(minimax))["capabilities"]
+    )
     assert stored.capabilities.max_total_images is None
     assert updated.capabilities.max_total_images is None
 

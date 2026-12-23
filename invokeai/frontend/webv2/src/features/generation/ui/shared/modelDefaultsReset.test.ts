@@ -65,6 +65,27 @@ const userSettings = (overrides: Partial<GenerateSettings> = {}): GenerateSettin
 
 const after = (settings: GenerateSettings, patch: Partial<GenerateSettings>) => ({ ...settings, ...patch });
 
+describe('a family with a fixed schedule', () => {
+  const model: MainModelConfig = {
+    base: 'minimax-h3-image',
+    default_settings: { cfg_scale: 1, steps: 6 },
+    key: 'h3-image',
+    name: 'MiniMax-H3-Image',
+    type: 'main',
+  };
+
+  it('tells and applies no steps or CFG default, which its form does not show', () => {
+    const settings = userSettings();
+    const plan = getApplyModelDefaultsPlan(settings, model, []);
+
+    expect(plan.patch).toEqual({});
+    expect(plan.defined).toEqual([]);
+    expect(plan.unset).not.toContain('steps');
+    expect(plan.unset).not.toContain('cfgScale');
+    expect(getChangedSettings(settings, after(settings, { cfgScale: 1, steps: 6 }), model)).toEqual([]);
+  });
+});
+
 describe('getApplyModelDefaultsPlan', () => {
   it('changes only what the model sets: steps and CFG, leaving the size and everything else alone', () => {
     const model = sdxl({ cfg_scale: 1, steps: 8 });

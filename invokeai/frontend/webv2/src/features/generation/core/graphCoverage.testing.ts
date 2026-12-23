@@ -55,6 +55,11 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     { label: 'diffusers', overrides: { format: 'diffusers' } },
     { label: 'standalone-components', overrides: { branch: 'conditional', format: 'checkpoint' } },
   ],
+  // FLUX.1 loads from a single file or a quantized transformer; Generate refuses a plain Diffusers folder.
+  flux: [
+    { label: 'checkpoint', overrides: { format: 'checkpoint' } },
+    { label: 'standalone-components', overrides: { format: 'gguf_quantized' } },
+  ],
   flux2: [
     { label: 'dev-diffusers', overrides: { format: 'diffusers', variant: 'dev' } },
     { label: 'dev-standalone', overrides: { format: 'gguf_quantized', variant: 'dev' } },
@@ -69,6 +74,12 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     ...DEFAULT_SHAPES,
     { ggufEncoder: true, label: 'standalone-gguf-encoder', overrides: { format: 'gguf_quantized' } },
   ],
+  // The encoder comes from the model's own folder, from the Qwen3-VL slot, or (single file) beside a component source.
+  'minimax-h3-image': [
+    { label: 'diffusers-bundled-encoder', overrides: { format: 'diffusers', submodels: { text_encoder: {} } } },
+    { label: 'diffusers-standalone-encoder', overrides: { format: 'diffusers' } },
+    { label: 'single-file', overrides: { format: 'checkpoint' } },
+  ],
   flux3: [
     { label: 'klein-diffusers', overrides: { format: 'diffusers', variant: 'flux3_klein' } },
     { label: 'klein-standalone', overrides: { format: 'gguf_quantized', variant: 'flux3_klein' } },
@@ -79,7 +90,8 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
 const shapesForBase = (base: SupportedGenerateBase): readonly ModelShape[] => SHAPE_OVERRIDES[base] ?? DEFAULT_SHAPES;
 
 /** Search component candidates through policy rather than copy compatibility rules. */
-const CANDIDATE_BASES = ['any', ...SUPPORTED_GENERATE_BASES] as const;
+// `minimax-h3`: MiniMax-H3-Image's encoder is installed under the video base.
+const CANDIDATE_BASES = ['any', 'minimax-h3', ...SUPPORTED_GENERATE_BASES] as const;
 const CANDIDATE_VARIANTS = [
   undefined,
   'qwen3_06b',
@@ -253,6 +265,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'qwen_image_2_1_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'minimax-h3-image') {
+    return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   return undefined;
 };
 
@@ -415,10 +431,10 @@ export const recallTunedSettingsFor = (base: SupportedGenerateBase, shape: Model
   const filled: GenerateSettings =
     base === 'z-image' && fullyFilled.pidMode === 'fit' ? { ...fullyFilled, pidMode: 'native' } : fullyFilled;
   const defaults = getDefaultGenerateSettings(model);
-  const { grid } = getGenerationDimensions(model, filled.pidMode);
+  const { grid, max } = getGenerationDimensions(model, filled.pidMode);
   const settings = withRecallTuning(model, filled, {
-    height: clampDimension(defaults.height * 0.75, grid),
-    width: clampDimension(defaults.width + grid, grid),
+    height: clampDimension(defaults.height * 0.75, grid, max),
+    width: clampDimension(defaults.width + grid, grid, max),
   });
 
   return {
@@ -517,13 +533,13 @@ export const flux3UpsamplerRecallCase = () => {
 
 export const fluxReduxRecallCase = () => {
   const { model, settings } = recallTunedSettingsFor('flux', {
-    label: 'diffusers-with-redux',
-    overrides: { format: 'diffusers' },
+    label: 'checkpoint-with-redux',
+    overrides: { format: 'checkpoint' },
   });
   const redux: ComponentModelConfig = { base: 'flux', key: 'flux-redux', name: 'FLUX Redux', type: 'flux_redux' };
 
   return {
-    label: 'flux / diffusers-with-redux',
+    label: 'flux / checkpoint-with-redux',
     model,
     settings: {
       ...settings,

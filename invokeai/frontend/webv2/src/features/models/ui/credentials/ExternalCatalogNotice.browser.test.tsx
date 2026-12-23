@@ -13,9 +13,12 @@ const api = vi.hoisted(() => ({
   checkExternalCatalog: vi.fn(),
   getExternalCatalogStatus: vi.fn(),
   getExternalProviderConfigs: vi.fn(() => Promise.resolve([])),
+  getModelsDir: vi.fn(() => Promise.resolve('/models')),
   getStarterModels: vi.fn(() => Promise.resolve({ starter_bundles: {}, starter_models: [] })),
   listMissingModels: vi.fn(() => Promise.resolve([])),
+  listModelKeysByDateAdded: vi.fn(() => Promise.resolve([])),
   listModels: vi.fn(() => Promise.resolve([])),
+  removeExternalCatalogFile: vi.fn(),
   restoreExternalCatalogFile: vi.fn(),
   updateExternalCatalog: vi.fn(),
 }));
@@ -24,10 +27,22 @@ vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ModelsApi>()),
   ...api,
 }));
+const notify = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
+
+vi.mock('@features/models/ui/useModelsNotify', () => ({ useNotify: () => notify }));
+// A translated text shows its key, every value it was given (`key[a=1;b=2]`) and then the file (`:name.json`), so a
+// test sees which text was chosen and with which revisions.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     i18n: { resolvedLanguage: 'en' },
-    t: (key: string, values?: { file?: string }) => (values?.file ? `${key}:${values.file}` : key),
+    t: (key: string, values: Record<string, unknown> = {}) => {
+      const { file, ...rest } = values;
+      const given = Object.entries(rest)
+        .map(([name, value]) => `${name}=${String(value)}`)
+        .join(';');
+
+      return `${key}${given ? `[${given}]` : ''}${file ? `:${String(file)}` : ''}`;
+    },
   }),
 }));
 
@@ -68,6 +83,7 @@ describe('ExternalCatalogNotice', () => {
     document.body.append(host);
     root = createRoot(host);
     Object.values(api).forEach((mock) => mock.mockClear());
+    Object.values(notify).forEach((mock) => mock.mockClear());
     setExternalCatalogSnapshotForTests({
       files: null,
       folderError: null,
@@ -144,21 +160,25 @@ describe('ExternalCatalogNotice', () => {
 
   it('overwrites an edited file only after confirmation, and restores a deleted one at once', async () => {
     const edited = file('gemini.json', { kind: 'official_modified', status: 'modified_update_available' });
-    const removed = file('atlascloud.json', { kind: 'official_removed', status: 'removed' });
+    const removed = file('atlascloud.json', { kind: 'official_removed', restore_revision: 1, status: 'removed' });
 
     api.updateExternalCatalog.mockResolvedValue({
       results: [{ message: '', name: 'gemini.json', outcome: 'updated' }],
       status: status([removed, file('gemini.json')]),
     });
-    api.restoreExternalCatalogFile.mockResolvedValue(status([file('atlascloud.json'), edited]));
+    api.restoreExternalCatalogFile.mockResolvedValue({
+      results: [{ message: 'revision 1', name: 'atlascloud.json', outcome: 'added', revision: 1 }],
+      status: status([file('atlascloud.json'), edited]),
+    });
     await render([removed, edited]);
     await vi.waitFor(() => expect(buttonFor('atlascloud.json')).not.toBeNull());
 
     await act(() => buttonFor('atlascloud.json').click());
     await vi.waitFor(() =>
-      expect(api.restoreExternalCatalogFile).toHaveBeenCalledWith('atlascloud.json', expect.anything())
+      expect(api.restoreExternalCatalogFile).toHaveBeenCalledWith('atlascloud.json', false, expect.anything())
     );
     await vi.waitFor(() => expect(buttonFor('gemini.json')?.disabled).toBe(false));
+    expect(notify.success).toHaveBeenCalledWith('models.externalCatalog.updateDone[count=1]');
 
     await act(() => buttonFor('gemini.json').click());
     expect(api.updateExternalCatalog).not.toHaveBeenCalled();
@@ -177,6 +197,183 @@ describe('ExternalCatalogNotice', () => {
         expect.anything()
       )
     );
+  });
+
+  const confirmButton = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === label && button.closest('[role$="dialog"]')
+    );
+  const confirmRestore = async () => {
+    await vi.waitFor(() => expect(confirmButton('models.externalCatalog.actions.restore')).toBeDefined());
+    await act(() => confirmButton('models.externalCatalog.actions.restore')!.click());
+  };
+  // What the open dialog tells a screen reader on opening: its accessible description.
+  const dialogDescription = () => {
+    const id = document.querySelector('[role="alertdialog"]')?.getAttribute('aria-describedby');
+
+    return id ? document.getElementById(id)?.textContent : undefined;
+  };
+  const restored = (name: string, extra: Record<string, unknown> = {}) => ({
+    results: [{ message: 'revision 1', name, outcome: 'added', revision: 1, ...extra }],
+    status: status([file(name)]),
+  });
+
+  it('calls the restore route for a broken file, so the server decides where the file comes from', async () => {
+    const broken = file('alpha.json', {
+      errors: [{ location: '', message: 'bad' }],
+      local_revision: 2,
+      restore_revision: 2,
+      status: 'broken',
+    });
+
+    api.restoreExternalCatalogFile.mockResolvedValue(restored('alpha.json'));
+    await render([broken]);
+    await vi.waitFor(() => expect(buttonFor('alpha.json')).not.toBeNull());
+
+    await act(() => buttonFor('alpha.json').click());
+    await confirmRestore();
+
+    await vi.waitFor(() =>
+      expect(api.restoreExternalCatalogFile).toHaveBeenCalledWith('alpha.json', false, expect.anything())
+    );
+    expect(api.updateExternalCatalog).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(notify.success).toHaveBeenCalledWith('models.externalCatalog.updateDone[count=1]'));
+  });
+
+  it('asks with both revisions before an older one replaces the installed one, allows it only then, and says so', async () => {
+    const removed = file('alpha.json', {
+      installed_revision: 2,
+      kind: 'official_removed',
+      restore_revision: 1,
+      status: 'removed',
+    });
+
+    api.restoreExternalCatalogFile.mockResolvedValue(restored('alpha.json', { replaced_revision: 2 }));
+    await render([removed]);
+    await vi.waitFor(() => expect(buttonFor('alpha.json')).not.toBeNull());
+
+    await act(() => buttonFor('alpha.json').click());
+    await vi.waitFor(() => expect(dialogDescription()).toBeDefined());
+    expect(dialogDescription()).toBe('models.externalCatalog.confirm.restoreBodyOlder[installed=2;older=1]:alpha.json');
+    expect(api.restoreExternalCatalogFile).not.toHaveBeenCalled();
+
+    await confirmRestore();
+    await vi.waitFor(() =>
+      expect(api.restoreExternalCatalogFile).toHaveBeenCalledWith('alpha.json', true, expect.anything())
+    );
+    await vi.waitFor(() =>
+      expect(notify.info).toHaveBeenCalledWith('models.externalCatalog.restoredOlder[replaced=2;revision=1]:alpha.json')
+    );
+    expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  it('tells an edited file that its edits are lost, and an unedited one not', async () => {
+    await render([
+      file('alpha.json', {
+        installed_revision: 2,
+        kind: 'official_modified',
+        restore_revision: 1,
+        status: 'needs_newer_invoke',
+      }),
+    ]);
+    await vi.waitFor(() => expect(buttonFor('alpha.json')).not.toBeNull());
+
+    await act(() => buttonFor('alpha.json').click());
+
+    await vi.waitFor(() => expect(dialogDescription()).toBeDefined());
+    expect(dialogDescription()).toBe(
+      'models.externalCatalog.confirm.restoreBodyOlderEdited[installed=2;older=1]:alpha.json'
+    );
+  });
+
+  it('offers no Restore for an unedited file whose update needs a newer Invoke', async () => {
+    await render([
+      file('alpha.json', {
+        installed_revision: 2,
+        required_version: '9.0.0',
+        restore_revision: 1,
+        status: 'needs_newer_invoke',
+      }),
+    ]);
+    await vi.waitFor(() => expect(host.textContent).toContain('alpha.json'));
+
+    expect(buttonFor('alpha.json')).toBeNull();
+  });
+
+  it('asks after the server refuses a restore that would go back, shows the listing again, and retries with consent', async () => {
+    const { ApiError } = await import('@platform/transport/http');
+    const refusal = JSON.stringify({
+      detail: { available_revision: 1, code: 'older_revision_only', installed_revision: 2, message: 'only 1' },
+    });
+
+    // The listing did not know: it offers revision 3, which then turns out unusable.
+    const removed = file('alpha.json', {
+      installed_revision: 2,
+      kind: 'official_removed',
+      restore_revision: 3,
+      status: 'removed',
+    });
+
+    api.restoreExternalCatalogFile
+      .mockRejectedValueOnce(new ApiError(refusal, 409))
+      .mockResolvedValueOnce(restored('alpha.json', { replaced_revision: 2 }));
+    await render([removed]);
+    await vi.waitFor(() => expect(buttonFor('alpha.json')).not.toBeNull());
+    api.getExternalCatalogStatus.mockClear();
+
+    await act(() => buttonFor('alpha.json').click());
+
+    await vi.waitFor(() => expect(dialogDescription()).toBeDefined());
+    expect(dialogDescription()).toBe('models.externalCatalog.confirm.restoreBodyOlder[installed=2;older=1]:alpha.json');
+    expect(api.getExternalCatalogStatus).toHaveBeenCalledTimes(1);
+    expect(notify.error).not.toHaveBeenCalled();
+
+    await confirmRestore();
+    await vi.waitFor(() =>
+      expect(api.restoreExternalCatalogFile).toHaveBeenLastCalledWith('alpha.json', true, expect.anything())
+    );
+  });
+
+  it('keeps the question open when the confirmed restore of an edited file is refused as going back', async () => {
+    const { ApiError } = await import('@platform/transport/http');
+    const refusal = JSON.stringify({
+      detail: { available_revision: 1, code: 'older_revision_only', installed_revision: 2, message: 'only 1' },
+    });
+
+    api.restoreExternalCatalogFile.mockRejectedValueOnce(new ApiError(refusal, 409));
+    await render([file('alpha.json', { kind: 'official_modified', restore_revision: 3, status: 'modified' })]);
+    await vi.waitFor(() => expect(buttonFor('alpha.json')).not.toBeNull());
+
+    await act(() => buttonFor('alpha.json').click());
+    await confirmRestore();
+
+    await vi.waitFor(() =>
+      expect(dialogDescription()).toBe(
+        'models.externalCatalog.confirm.restoreBodyOlderEdited[installed=2;older=1]:alpha.json'
+      )
+    );
+  });
+
+  it('shows the error and the changed listing after a Remove the server refused', async () => {
+    const { ApiError } = await import('@platform/transport/http');
+
+    api.removeExternalCatalogFile.mockRejectedValue(new ApiError('{"detail":"another operation is running"}', 409));
+    await render([file('gone.json', { status: 'removed_online' })]);
+    await vi.waitFor(() => expect(buttonFor('gone.json')).not.toBeNull());
+    api.getExternalCatalogStatus.mockResolvedValue(status([file('other.json')]));
+
+    await act(() => buttonFor('gone.json').click());
+    await vi.waitFor(() => expect(confirmButton('models.externalCatalog.actions.remove')).toBeDefined());
+    await act(() => confirmButton('models.externalCatalog.actions.remove')!.click());
+
+    await vi.waitFor(() =>
+      expect(notify.error).toHaveBeenCalledWith(
+        'models.externalCatalog.fileActionFailed.remove:gone.json',
+        'another operation is running'
+      )
+    );
+    await vi.waitFor(() => expect(host.textContent).toContain('other.json'));
+    expect(host.textContent).not.toContain('gone.json');
   });
 
   it('reports a note after a successful check as a note, and a newer failed attempt as a failure', async () => {

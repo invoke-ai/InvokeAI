@@ -1,1 +1,781 @@
-{}
+{
+  "commandPalette": {
+    "footer": {
+      "back": "Terug"
+    },
+    "groups": {
+      "generation": "Genereren",
+      "models": "Modellen",
+      "queue": "Wachtrij",
+      "settings": "Instellingen",
+      "workflows": "Werkstromen"
+    },
+    "providers": {
+      "models": "Modellen",
+      "uncategorized": "Zonder categorie",
+      "workflow": "Werkstroom",
+      "workflows": "Werkstromen"
+    },
+    "queueStatuses": {
+      "canceled": "Geannuleerd",
+      "completed": "Voltooid",
+      "failed": "Mislukt",
+      "in_progress": "Bezig",
+      "pending": "Wachtend"
+    },
+    "settings": {
+      "current": "Huidig",
+      "on": "Aan",
+      "sections": {
+        "developer": "Ontwikkelaar",
+        "hotkeys": "Sneltoetsen",
+        "queue": "Wachtrij",
+        "workflow": "Werkstroom"
+      },
+      "values": {
+        "language": "Taal"
+      }
+    }
+  },
+  "common": {
+    "active": "actief",
+    "add": "Voeg toe",
+    "auto": "Autom.",
+    "cancel": "Annuleer",
+    "canceled": "Geannuleerd",
+    "clear": "Wis",
+    "clearSearch": "Maak zoekopdracht leeg",
+    "learnMore": "Meer informatie",
+    "searchOptions": "Zoek",
+    "copy": "Kopieer",
+    "created": "Gemaakt",
+    "delete": "Verwijder",
+    "edit": "Bewerk",
+    "error": "Fout",
+    "failed": "Mislukt",
+    "graph": "Grafiek",
+    "item": "Onderdeel",
+    "managerQueue": {
+      "name": "Naam",
+      "status": "Status"
+    },
+    "name": "Naam",
+    "none": "geen",
+    "reset": "Herstel",
+    "save": "Bewaar",
+    "seed": "Seedwaarde",
+    "settings": "Instellingen",
+    "somethingWentWrong": "Er ging iets mis",
+    "status": {
+      "canceled": "Geannuleerd",
+      "completed": "Voltooid",
+      "failed": "Mislukt",
+      "pending": "Wachtend"
+    },
+    "unknownError": "Onbekende fout",
+    "loading": "Bezig met laden",
+    "seedMode": {
+      "random": "Willekeurig"
+    },
+    "on": "Aan",
+    "videoPlayer": {
+      "pause": "Onderbreek"
+    }
+  },
+  "app": {
+    "name": "Start"
+  },
+  "errorScreen": {
+    "title": "Er ging iets mis"
+  },
+  "notifications": {
+    "kind": {
+      "error": "Fout",
+      "info": "Info"
+    }
+  },
+  "topbar": {
+    "invoke": {
+      "addToQueue": "Voeg toe aan wachtrij",
+      "invoke": "Start",
+      "unableToQueue": "Fout bij plaatsen in wachtrij"
+    },
+    "iterations": {
+      "label": "Iteraties"
+    },
+    "presets": {
+      "builtInLabels": {
+        "automate": "Werkstroom",
+        "edit": "Bewerk"
+      }
+    },
+    "routing": {
+      "source": "Bron"
+    }
+  },
+  "projects": {
+    "sort": {
+      "name": "Naam"
+    }
+  },
+  "fonts": {
+    "uploadFailed": "Upload mislukt",
+    "details": "Details"
+  },
+  "graphPreview": {
+    "cfgScale": "CFG-schaal",
+    "editInEditor": "Bewerk in Werkstroom-editor",
+    "model": "Model",
+    "scheduler": "Planner",
+    "seed": "Seedwaarde",
+    "seedRandomValue": "Willekeurig",
+    "steps": "Stappen"
+  },
+  "hotkeys": {
+    "categories": {
+      "queue": "Wachtrij",
+      "workflows": "Werkstromen"
+    },
+    "disable": "Schakel uit",
+    "title": "Sneltoetsen"
+  },
+  "hints": {
+    "cfgRescale": {
+      "heading": "Vermenigvuldiger voor CFG-herschaling"
+    },
+    "cfgScale": {
+      "heading": "CFG-schaal"
+    },
+    "clipSkip": {
+      "heading": "Overslaan CLIP"
+    },
+    "concepts": {
+      "heading": "Gewicht LoRA"
+    },
+    "denoisingStrength": {
+      "heading": "Ontruisingssterkte"
+    },
+    "height": {
+      "heading": "Hoogte"
+    },
+    "model": {
+      "heading": "Model"
+    },
+    "negativePrompt": {
+      "heading": "Negatieve prompt"
+    },
+    "positivePrompt": {
+      "heading": "Positieve prompt"
+    },
+    "scheduler": {
+      "heading": "Planner"
+    },
+    "seed": {
+      "heading": "Seedwaarde"
+    },
+    "stepRange": {
+      "heading": "Percentage begin- / eindstap"
+    },
+    "steps": {
+      "heading": "Stappen"
+    },
+    "tileControlNet": {
+      "heading": "ControlNet"
+    },
+    "tileSize": {
+      "heading": "Grootte tegel"
+    },
+    "upscaleScale": {
+      "heading": "Schaal"
+    },
+    "vae": {
+      "heading": "VAE"
+    },
+    "vaePrecision": {
+      "heading": "Nauwkeurigheid VAE"
+    },
+    "width": {
+      "heading": "Breedte"
+    },
+    "refinerModel": {
+      "heading": "Verfijningsmodel"
+    },
+    "refinerSteps": {
+      "heading": "Aantal stappen verfijner"
+    },
+    "refinerStart": {
+      "heading": "Startwaarde verfijning"
+    }
+  },
+  "models": {
+    "allModels": "Alle modellen",
+    "convert": "Omzetten",
+    "convertToDiffusers": "Omzetten naar Diffusers",
+    "starterModelsList": "Beginnermodellen",
+    "defaultFields": {
+      "cfgScale": "CFG-schaal",
+      "height": "Hoogte",
+      "scheduler": "Planner",
+      "steps": "Stappen",
+      "vae": "VAE",
+      "vaePrecision": "Nauwkeurigheid VAE",
+      "weight": "Gewicht",
+      "width": "Breedte"
+    },
+    "defaultVae": "Standaard-VAE",
+    "deleteModel": "Verwijder model",
+    "description": "Beschrijving",
+    "format": "structuur",
+    "installed": "Geïnstalleerd",
+    "modelDeleted": "Model verwijderd",
+    "modelImageUpdated": "Modelafbeelding bijgewerkt",
+    "modelManager": "Modelbeheer",
+    "modelType": "Soort model",
+    "modelUpdated": "Model bijgewerkt",
+    "noneInstalled": "Geen modellen geïnstalleerd",
+    "path": "Pad",
+    "predictionType": "Soort voorspelling",
+    "externalModes": {
+      "txt2img": "Tekst naar afbeelding",
+      "img2img": "Afbeelding naar afbeelding",
+      "inpaint": "inpainten"
+    },
+    "repoVariant": "Repovariant",
+    "scopeConcepts": "Concepten",
+    "scopeModels": "Modellen",
+    "selectModel": "Kies een model",
+    "sort": {
+      "format": "structuur",
+      "name": "Naam",
+      "path": "Pad",
+      "type": "Soort"
+    },
+    "source": "Bron",
+    "title": "Modellen",
+    "triggerPhrases": "Triggerzinnen",
+    "type": "Soort",
+    "variant": "Variant"
+  },
+  "nodes": {
+    "resetToDefault": "Herstel naar standaardwaarden",
+    "batch": "Reeks",
+    "input": "Invoer",
+    "installed": "Geïnstalleerd",
+    "nodePack": "Knooppuntpakket",
+    "executionCompleted": "Voltooid",
+    "executionFailed": "Mislukt",
+    "recordListLoading": "Bezig met laden...",
+    "updateNode": "Werk knooppunt bij",
+    "generatorLoading": "Bezig met laden...",
+    "generatorSeed": "Seedwaarde",
+    "generatorMaxPrompts": "Max. prompts",
+    "generatorInput": "Invoer",
+    "generatorSelectBoard": "Kies een bord",
+    "sort": {
+      "name": "Naam",
+      "path": "Pad"
+    }
+  },
+  "launchpad": {
+    "connection": {
+      "disconnected": "Niet verbonden"
+    },
+    "help": {
+      "community": "Gemeenschap",
+      "discord": "Discord"
+    },
+    "home": {
+      "resumeAction": "Hervat"
+    },
+    "openProjects": {
+      "current": "Huidig"
+    },
+    "sections": {
+      "models": "Modellen"
+    }
+  },
+  "settings": {
+    "title": "Instellingen",
+    "language": "Taal",
+    "tabs": {
+      "about": "Over",
+      "developer": "Ontwikkelaar",
+      "hotkeys": "Sneltoetsen",
+      "queue": "Wachtrij",
+      "workflow": "Werkstroom"
+    },
+    "about": {
+      "discord": "Discord"
+    },
+    "imageStorage": {
+      "jobStates": {
+        "committed": "Voltooid",
+        "error": "Mislukt"
+      }
+    },
+    "catalog": {
+      "enableInformationalPopovers": {
+        "label": "Schakel informatieve hulpballonnen in"
+      },
+      "useCpuNoise": {
+        "label": "Gebruik CPU-ruis"
+      },
+      "antialiasProgressImages": {
+        "label": "Voer anti-aliasing uit op voortgangsafbeeldingen"
+      },
+      "workflowShowMinimap": {
+        "label": "Minimap tonen"
+      },
+      "language": {
+        "label": "Taal"
+      },
+      "options": {
+        "info": "Info",
+        "error": "Fout"
+      },
+      "sections": {
+        "workflow": "Werkstroom",
+        "queue": "Wachtrij",
+        "developer": "Ontwikkelaar",
+        "about": "Over"
+      }
+    }
+  },
+  "shell": {
+    "widgets": {
+      "add": "Voeg toe"
+    },
+    "queueRecovery": {
+      "next": "Volgende"
+    }
+  },
+  "widgets": {
+    "properties": {
+      "groups": {
+        "settings": "Instellingen",
+        "input": "Invoer"
+      },
+      "rows": {
+        "weight": "Gewicht",
+        "aspect": "Beeldverhouding",
+        "mode": "Modus"
+      }
+    },
+    "labels": {
+      "queue": "Wachtrij",
+      "workflow": "Werkstroom"
+    },
+    "generate": {
+      "activeStepsShort": "Stappen",
+      "addPromptTrigger": "Voeg prompttrigger toe",
+      "advanced": "Uitgebreid",
+      "aspectRatio": "Beeldverhouding",
+      "clipSkip": "Overslaan CLIP",
+      "compatibleEmbeddings": "Compatibele embeddings",
+      "compositing": "Samenstellen",
+      "compositingOptions": {
+        "infillMethod": "Infill-methode",
+        "maskBlur": "Vervaging van masker"
+      },
+      "conceptMenu": {
+        "disable": "Schakel uit",
+        "enable": "Schakel in"
+      },
+      "concepts": "Concepten",
+      "cropZoomIn": "Inzoomen",
+      "cropZoomOut": "Uitzoomen",
+      "denoisingStrength": "Sterkte ontruisen",
+      "dynamicPrompts": {
+        "title": "Dynamische prompts",
+        "showPrompts": "Toon dynamische prompts",
+        "maxPrompts": "Max. prompts",
+        "promptsPreview": "Voorvertoning prompts",
+        "wildcardName": "Naam",
+        "mode": "Modus"
+      },
+      "height": "Hoogte",
+      "ideogram4Steps": "Stappen",
+      "krea2RebalancePresetSaveAction": "Bewaar",
+      "dypePresetManual": "Handmatig",
+      "lockAspectRatio": "Zet beeldverhouding vast",
+      "mode": "Modus",
+      "modeEdit": "Bewerk",
+      "model": "Model",
+      "negativePrompt": "Negatieve prompt",
+      "negativePromptAdd": "Negatieve prompt",
+      "positivePrompt": "Positieve prompt",
+      "savePresetAction": "Bewaar",
+      "systemPrompts": {
+        "name": "Naam"
+      },
+      "promptTemplates": {
+        "clear": "Wis",
+        "name": "Naam"
+      },
+      "scheduler": "Planner",
+      "selectModel": "Kies een model",
+      "steps": "Stappen",
+      "strength": "Sterkte",
+      "upload": "Upload",
+      "usePrompt": "Hergebruik invoertekst",
+      "useSize": "Gebruik grootte",
+      "vae": "VAE",
+      "vaePrecision": "Nauwkeurigheid VAE",
+      "weight": "Gewicht",
+      "width": "Breedte",
+      "providerOptions": {
+        "openaiQualityOptions": {
+          "auto": "Autom."
+        },
+        "openaiBackgroundOptions": {
+          "auto": "Autom."
+        }
+      },
+      "refiner": "Verfijning",
+      "refinerModel": "Verfijningsmodel",
+      "refinerNone": "geen",
+      "refinerSteps": "Aantal stappen verfijner",
+      "refinerStart": "Startwaarde verfijning",
+      "refinerPositiveAestheticScore": "Positieve esthetische score",
+      "refinerNegativeAestheticScore": "Negatieve esthetische score",
+      "issueFixes": {
+        "clear": "Wis"
+      },
+      "switchSubjects": {
+        "clipSkip": "Overslaan CLIP",
+        "vae": "VAE",
+        "vaePrecision": "Nauwkeurigheid VAE"
+      }
+    },
+    "upscale": {
+      "concepts": "Concepten",
+      "advanced": "Uitgebreid",
+      "cfgScale": "CFG-schaal",
+      "clipSkip": "Overslaan CLIP",
+      "generation": "Genereren",
+      "inputSize": "Invoer",
+      "negativePrompt": "Negatieve prompt",
+      "negativePromptAdd": "Negatieve prompt",
+      "positivePrompt": "Positieve prompt",
+      "scale": "Schaal",
+      "mode": "Modus",
+      "scheduler": "Planner",
+      "seed": "Seedwaarde",
+      "steps": "Stappen",
+      "tileSize": "Grootte tegel",
+      "vae": "VAE",
+      "vaePrecision": "Nauwkeurigheid VAE"
+    },
+    "preview": {
+      "details": "Details",
+      "fields": {
+        "cfgScale": "CFG-schaal",
+        "clipSkip": "Overslaan CLIP",
+        "model": "Model",
+        "negativePrompt": "Negatieve prompt",
+        "scheduler": "Planner",
+        "seed": "Seedwaarde",
+        "steps": "Stappen"
+      },
+      "graph": "Grafiek",
+      "metadata": "Metagegevens",
+      "workflow": "Werkstroom",
+      "imageActions": "Afbeeldingshandeling",
+      "metadataLabels": {
+        "app_version": "Gemaakt door",
+        "generation_mode": "Genereermodus",
+        "cfg_rescale_multiplier": "Vermenigvuldiger voor CFG-herschaling",
+        "strength": "Sterkte ontruisen",
+        "refiner_steps": "Aantal stappen verfijner",
+        "refiner_start": "Startwaarde verfijning",
+        "image_size": "Afbeeldingsgrootte",
+        "aspect_ratio": "Beeldverhouding",
+        "vae": "VAE",
+        "refiner_model": "Verfijningsmodel"
+      }
+    },
+    "queue": {
+      "batch": "Reeks",
+      "cancelBatch": "Annuleer reeks",
+      "cache": {
+        "clear": "Wis",
+        "disable": "Schakel uit",
+        "enable": "Schakel in",
+        "loading": "Bezig met laden...",
+        "models": "Modellen"
+      },
+      "cancelCurrentItem": "Annuleer huidig onderdeel",
+      "detailViews": {
+        "error": "Fout",
+        "graph": "Grafiek",
+        "item": "Onderdeel",
+        "workflow": "Werkstroom"
+      },
+      "invocationCache": {
+        "clearDone": "Aanroepcache gewist",
+        "disableDone": "Aanroepcache uitgeschakeld",
+        "enableDone": "Aanroepcache ingeschakeld"
+      },
+      "pauseProcessor": "Onderbreek verwerker",
+      "processorPaused": "Verwerker onderbroken",
+      "processorResumed": "Verwerker hervat",
+      "queueCleared": "Wachtrij gewist",
+      "resumeProcessor": "Hervat verwerker"
+    },
+    "autosaveStatus": {
+      "error": "Mislukt"
+    },
+    "canvas": {
+      "settings": {
+        "snapToGrid": "Lijn uit op raster"
+      },
+      "staging": {
+        "autoSwitchProgress": "Bezig"
+      },
+      "toolOptions": {
+        "gradientLinear": "Lineair",
+        "selectionAdd": "Voeg toe",
+        "textWeight": "Gewicht"
+      },
+      "tools": {
+        "move": "Verplaats"
+      }
+    },
+    "workflow": {
+      "about": "Over",
+      "addNode": "Voeg knooppunt toe",
+      "addNodeDialog": {
+        "currentImageTitle": "Huidige afbeelding",
+        "loading": "Bezig met laden van knooppunten...",
+        "notesTitle": "Opmerkingen",
+        "search": "Zoek naar knooppunten",
+        "searchPlaceholder": "Zoek naar knooppunten"
+      },
+      "author": "Auteur",
+      "contact": "Contactpersoon",
+      "description": "Beschrijving",
+      "details": "Details",
+      "formBuilder": {
+        "control": "Besturing",
+        "controlNumberInput": "Invoer",
+        "controlTextInput": "Invoer"
+      },
+      "inspectorTabs": {
+        "data": "Gegevens",
+        "details": "Details",
+        "outputs": "Uitvoeren",
+        "template": "Sjabloon"
+      },
+      "newWorkflow": "Nieuwe werkstroom",
+      "nodeTemplate": "Sjabloon knooppunt",
+      "notes": "Opmerkingen",
+      "runStatus": {
+        "completed": "Voltooid",
+        "failed": "Mislukt"
+      },
+      "status": "Status",
+      "tags": "Labels",
+      "toolbar": {
+        "fitView": "Aanpassen aan beeld",
+        "nodeOpacity": "Dekking knooppunt",
+        "zoomIn": "Inzoomen",
+        "zoomOut": "Uitzoomen"
+      },
+      "type": "Soort",
+      "version": "Versie"
+    },
+    "layers": {
+      "control": {
+        "cancel": "Annuleer",
+        "filterParams": {
+          "scale": "Schaal",
+          "tile_size": "Grootte tegel"
+        },
+        "kinds": {
+          "controlnet": "ControlNet",
+          "t2i_adapter": "T2I-adapter"
+        },
+        "model": "Model",
+        "weight": "Gewicht",
+        "modelAction": {
+          "reset": "Herstel"
+        },
+        "priorityModes": {
+          "more_control": "Besturing"
+        },
+        "rows": {
+          "image": "Afbeelding",
+          "type": "Soort",
+          "steps": "Stappen"
+        },
+        "source": {
+          "upload": "Upload"
+        }
+      },
+      "rasterFilter": {
+        "cancel": "Annuleer",
+        "copy": "Kopieer"
+      },
+      "selectObject": {
+        "model": "Model",
+        "saveAs": "Bewaar als"
+      },
+      "runWorkflow": {
+        "cancel": "Annuleer"
+      },
+      "adjustments": {
+        "channels": {
+          "r": "Rood",
+          "g": "Groen",
+          "b": "Blauw"
+        }
+      },
+      "maskFill": {
+        "color": "Vulkleur"
+      },
+      "labels": {
+        "none": "geen",
+        "red": "Rood",
+        "green": "Groen",
+        "blue": "Blauw"
+      },
+      "regionalGuidance": {
+        "model": "Model",
+        "negativePrompt": "Negatieve prompt",
+        "negativePromptAdd": "Negatieve prompt",
+        "positivePrompt": "Positieve prompt",
+        "selectModel": "Kies een model",
+        "weight": "Gewicht"
+      },
+      "types": {
+        "control": "Besturing",
+        "image": "Afbeelding",
+        "inpaint_mask": "inpainten"
+      },
+      "vector": {
+        "fillColor": "Vulkleur",
+        "edit": "Bewerk",
+        "cancel": "Annuleer",
+        "reset": "Herstel",
+        "delete": "Verwijder"
+      },
+      "colorPane": {
+        "channels": {
+          "blue": "Blauw",
+          "green": "Groen",
+          "red": "Rood"
+        }
+      },
+      "modifiers": {
+        "disable": "Schakel uit",
+        "enable": "Schakel in"
+      }
+    },
+    "gallery": {
+      "deleteBoard": "Verwijder bord",
+      "deleteConfirmLabel": "Verwijder",
+      "downloadSelection": "Download selectie",
+      "imageSize": "Afbeeldingsgrootte",
+      "itemActions": {
+        "loadWorkflow": {
+          "label": "Laad werkstroom"
+        },
+        "recall": {
+          "fields": {
+            "loras": "Concepten",
+            "seed": "Seedwaarde",
+            "steps": "Stappen"
+          },
+          "verbs": {
+            "dimensions": "Gebruik grootte",
+            "prompts": "Hergebruik invoertekst",
+            "remix": "Meng afbeelding opnieuw",
+            "seed": "Hergebruik seed"
+          }
+        }
+      },
+      "picker": {
+        "upload": "Upload"
+      },
+      "missingFile": {
+        "remove": "Verwijder afbeelding"
+      },
+      "settings": "Instellingen galerij",
+      "thumbnailFitAspect": "Beeldverhouding",
+      "uncategorized": "Zonder categorie",
+      "inProgress": "Bezig",
+      "itemMenu": {
+        "deleteImage": "Verwijder afbeelding",
+        "openInNewTab": "Open in nieuw tabblad"
+      }
+    },
+    "serverStatus": {
+      "connected": "Verbonden met server"
+    },
+    "video": {
+      "aspectRatio": "Beeldverhouding",
+      "mainModel": "Model",
+      "seed": "Seedwaarde",
+      "steps": "Stappen",
+      "uploadImageReference": "Upload afbeelding",
+      "clearStaleMedia": "Wis",
+      "concepts": "Concepten"
+    },
+    "diagnostics": {
+      "details": "Details"
+    }
+  },
+  "workflowLibrary": {
+    "activeWorkflow": "actief",
+    "clearTags": "Wis",
+    "delete": "Verwijder",
+    "preview": {
+      "downloadJson": "Download JSON van werkstroom",
+      "graph": "Grafiek",
+      "kindTemplate": "Sjabloon",
+      "unknownNodeMarker": "Onbekend soort knooppunt",
+      "valueOn": "Aan",
+      "zoomIn": "Inzoomen",
+      "zoomOut": "Uitzoomen"
+    },
+    "newWorkflow": "Nieuwe werkstroom",
+    "copyChoice": {
+      "copy": "Kopieer"
+    },
+    "requirementInstalled": "Geïnstalleerd",
+    "saveToLibraryConfirm": "Bewaar",
+    "tags": "Labels",
+    "title": "Werkstromen",
+    "sortName": "Naam",
+    "factCreated": "Gemaakt",
+    "factUpdated": "Bijgewerkt",
+    "projectCopiesNone": "geen",
+    "sortDirectionGroup": "Richting"
+  },
+  "settingsDialog": {
+    "clearSearch": "Maak zoekopdracht leeg",
+    "fields": {
+      "clusterStrengthAuto": "Autom."
+    }
+  },
+  "intermediates": {
+    "dialog": {
+      "confirm": "Verwijder"
+    },
+    "operation": {
+      "failed": "Mislukt"
+    },
+    "list": {
+      "delete": "Verwijder"
+    }
+  },
+  "workbench": {
+    "shortcuts": {
+      "actions": {
+        "nextImage": "Volgende afbeelding",
+        "addNode": "Voeg knooppunt toe",
+        "invoke": "Start"
+      }
+    }
+  }
+}

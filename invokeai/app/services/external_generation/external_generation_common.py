@@ -6,11 +6,22 @@ from typing import Any
 from PIL.Image import Image as PILImageType
 from pydantic import BaseModel
 
+from invokeai.app.services.external_generation.errors import ExternalProviderCapabilityError
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalGenerationMode,
     ExternalModelOption,
 )
+
+
+def check_input_image_count(model: ExternalApiModelConfig, count: int) -> None:
+    """Refuse a request whose init image plus references exceed the model's `max_input_images`. Needs only the count,
+    so the generic node can call it before it loads any image."""
+    limit = model.capabilities.max_input_images
+    if limit is not None and count > limit:
+        raise ExternalProviderCapabilityError(
+            f"{model.name} supports at most {limit} inputs, including the init image, got {count}"
+        )
 
 
 @dataclass(frozen=True)

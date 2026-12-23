@@ -4,6 +4,7 @@ import type { ExternalCatalogFile, ExternalCatalogUpdateResult } from '@features
 import { Badge, Flex, HStack, Stack, Text } from '@chakra-ui/react';
 import {
   checkExternalCatalogOnline,
+  getOlderRevisionRefusal,
   refreshExternalCatalog,
   removeExternalCatalogFile,
   restoreExternalCatalogFile,
@@ -13,6 +14,7 @@ import {
 import {
   getExternalCatalogActions,
   isConfirmedExternalCatalogAction,
+  isOlderExternalCatalogRestore,
   type ExternalCatalogAction,
 } from '@features/models/ui/credentials/externalCatalogActions';
 import { getExternalCatalogRevisionLabel } from '@features/models/ui/credentials/externalCatalogRevision';
@@ -23,7 +25,7 @@ import { getApiErrorMessage } from '@platform/transport/http';
 import { Button } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Panel } from '@platform/ui/Panel';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const STATUS_PALETTE: Record<ExternalCatalogFile['status'], string> = {
@@ -39,12 +41,25 @@ const STATUS_PALETTE: Record<ExternalCatalogFile['status'], string> = {
   update_available: 'green',
 };
 
-const confirmBodyKey = (pending: { action: ExternalCatalogAction; file: ExternalCatalogFile } | null): string => {
+/** What the admin is asked to confirm; `revisions` come from the server's refusal of a restore that would go back. */
+interface PendingAction {
+  action: ExternalCatalogAction;
+  file: ExternalCatalogFile;
+  revisions?: { available: number; installed: number };
+}
+
+const isOlderRestore = (pending: PendingAction): boolean =>
+  pending.action === 'restore' && (pending.revisions !== undefined || isOlderExternalCatalogRestore(pending.file));
+
+const confirmBodyKey = (pending: PendingAction | null): string => {
   if (pending?.action === 'overwrite') {
     return pending.file.update_source === 'bundled' ? 'overwriteBodyBundled' : 'overwriteBodyOnline';
   }
   if (pending?.action === 'remove' && pending.file.kind === 'official_modified') {
     return 'removeBodyEdited';
+  }
+  if (pending && isOlderRestore(pending)) {
+    return pending.file.kind === 'official_modified' ? 'restoreBodyOlderEdited' : 'restoreBodyOlder';
   }
   return `${pending?.action ?? 'overwrite'}Body`;
 };
@@ -72,7 +87,8 @@ export const ExternalCatalogNotice = () => {
     (checkedAt === null || Date.parse(attemptedAt) > Date.parse(checkedAt));
   const { isBusy, run } = useScopedAction();
   const [running, setRunning] = useState<'check' | 'update-all' | null>(null);
-  const [pending, setPending] = useState<{ action: ExternalCatalogAction; file: ExternalCatalogFile } | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const confirming = useRef<PendingAction | null>(null);
 
   useMountEffect(() => {
     void refreshExternalCatalog();
@@ -85,8 +101,20 @@ export const ExternalCatalogNotice = () => {
   const hasUpdates = files.some((file) => file.status === 'update_available');
 
   const reportResults = (results: ExternalCatalogUpdateResult[]) => {
-    const changed = results.filter((result) => result.outcome === 'updated' || result.outcome === 'added');
+    const written = results.filter((result) => result.outcome === 'updated' || result.outcome === 'added');
+    const changed = written.filter((result) => typeof result.replaced_revision !== 'number');
 
+    written
+      .filter((result) => typeof result.replaced_revision === 'number')
+      .forEach((result) =>
+        notify.info(
+          t('models.externalCatalog.restoredOlder', {
+            file: result.name,
+            replaced: result.replaced_revision,
+            revision: result.revision,
+          })
+        )
+      );
     results.forEach((result) => {
       if (result.outcome === 'failed') {
         notify.error(t('models.externalCatalog.updateFailed', { file: result.name }), result.message);
@@ -116,7 +144,7 @@ export const ExternalCatalogNotice = () => {
     setRunning(null);
   };
 
-  const apply = (file: ExternalCatalogFile, action: ExternalCatalogAction) =>
+  const apply = (file: ExternalCatalogFile, action: ExternalCatalogAction, allowOlder = false) =>
     perform(t(`models.externalCatalog.fileActionFailed.${action}`, { file: file.name }), async () => {
       switch (action) {
         case 'update':
@@ -127,12 +155,19 @@ export const ExternalCatalogNotice = () => {
           reportResults(await updateExternalCatalogFiles([file.name], [file.name]));
           break;
         case 'restore':
-          // Only a deleted shipped file has the restore route; edited or broken files re-apply through update.
-          reportResults(
-            file.status === 'removed'
-              ? await restoreExternalCatalogFile(file.name)
-              : await updateExternalCatalogFiles([file.name], [file.name])
-          );
+          // The restore route falls back to the shipped file where the online one cannot be used. When that is older
+          // than the installed revision and the admin has not confirmed it, the server refuses and says which revisions
+          // are involved: the same dialog asks, and its confirmation retries with the opt-in.
+          try {
+            reportResults(await restoreExternalCatalogFile(file.name, allowOlder));
+          } catch (error) {
+            const revisions = getOlderRevisionRefusal(error);
+
+            if (revisions === null || allowOlder) {
+              throw error;
+            }
+            setPending({ action, file, revisions });
+          }
           break;
         case 'remove':
           await removeExternalCatalogFile(file.name);
@@ -214,16 +249,28 @@ export const ExternalCatalogNotice = () => {
         ))}
       </Stack>
       <ConfirmDialog
-        body={t(`models.externalCatalog.confirm.${confirmBodyKey(pending)}`, { file: pending?.file.name ?? '' })}
+        body={t(`models.externalCatalog.confirm.${confirmBodyKey(pending)}`, {
+          file: pending?.file.name ?? '',
+          installed: pending?.revisions?.installed ?? pending?.file.installed_revision ?? '',
+          older: pending?.revisions?.available ?? pending?.file.restore_revision ?? '',
+        })}
         confirmLabel={t(`models.externalCatalog.actions.${pending?.action ?? 'overwrite'}`)}
         isOpen={pending !== null}
         title={t(`models.externalCatalog.confirm.${pending?.action ?? 'overwrite'}Title`, {
           file: pending?.file.name ?? '',
         })}
-        onClose={() => setPending(null)}
+        onClose={() => {
+          // The dialog closes after its confirmation ran. When that confirmation was refused with a question of its own
+          // (a restore that turns out to go back), the new question stays open.
+          const confirmed = confirming.current;
+
+          confirming.current = null;
+          setPending((current) => (confirmed !== null && current !== confirmed ? current : null));
+        }}
         onConfirm={async () => {
           if (pending !== null) {
-            await apply(pending.file, pending.action);
+            confirming.current = pending;
+            await apply(pending.file, pending.action, isOlderRestore(pending));
           }
         }}
       />

@@ -25,6 +25,7 @@ export type ModelBase =
   | 'krea-2'
   | 'anima'
   | 'moss-image'
+  | 'minimax-h3-image'
   /** Wan 2.2. A video architecture, used here for image generation at `num_frames=1`. */
   | 'wan'
   /** MiniMax H3. A video architecture that generates video with synchronized audio. */
@@ -164,6 +165,12 @@ export interface ExternalModelCapabilities {
   max_reference_images?: number | null;
   /** Init, reference and output images of one request together. */
   max_total_images?: number | null;
+  /** Init and reference images of one request together. */
+  max_input_images?: number | null;
+  /** Smallest output area, width times height. */
+  min_image_pixels?: number | null;
+  /** Largest output aspect ratio, long side over short side. */
+  max_aspect_ratio?: number | null;
   allowed_aspect_ratios?: string[] | null;
   aspect_ratio_sizes?: Record<string, ExternalImageSize> | null;
   resolution_presets?: unknown[] | null;

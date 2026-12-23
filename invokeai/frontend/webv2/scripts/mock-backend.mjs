@@ -314,7 +314,7 @@ const matchingIntermediates = (rows, { isAdmin, ownerFilter, projectId, search }
     .filter(
       (row) =>
         !needle ||
-        [row.project_name, ...(isAdmin ? [row.user_display_name, row.user_email] : [])].some((value) =>
+        [row.project_name, ...(isAdmin ? [row.user_username, row.user_email] : [])].some((value) =>
           (value ?? '').toLowerCase().includes(needle)
         )
     );
@@ -323,13 +323,13 @@ const MOCK_USER_TOKEN = 'mock-user-token';
 
 const mockNonAdminUser = () => ({
   created_at: '2026-01-01T00:00:00Z',
-  display_name: 'Fixture User',
   email: 'fixture-user@example.com',
   is_active: true,
   is_admin: false,
   last_login_at: null,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: MOCK_USER_ID,
+  username: 'Fixture User',
 });
 
 const clone = (value) => structuredClone(value);
@@ -414,6 +414,7 @@ const EXTERNAL_PROVIDERS = [
     'Image generation with Google Gemini (Nano Banana).',
     'https://generativelanguage.googleapis.com',
   ],
+  ['minimax', 'MiniMax', 'Image generation with MiniMax H3-Image.', 'https://api.minimax.io'],
   ['openai', 'OpenAI', 'Image generation with OpenAI GPT Image.', 'https://api.openai.com'],
   [
     'seedream',
@@ -515,6 +516,17 @@ const createExternalCatalogFiles = () => [
     status: 'current',
   },
   {
+    // Deleted at revision 3; this Invoke ships revision 1: restoring it goes back and asks first.
+    bundledRevision: 1,
+    errors: [],
+    installedRevision: 3,
+    kind: 'official_removed',
+    local_revision: null,
+    name: 'older-shipped.json',
+    online: null,
+    status: 'removed',
+  },
+  {
     errors: [],
     kind: 'official_removed',
     local_revision: null,
@@ -584,6 +596,9 @@ const createExternalCatalogFiles = () => [
   },
 ];
 
+/** The revision a file is recorded at: what it was installed at, else the one it holds, else the shipped one. */
+const mockInstalledRevision = (file) => file.installedRevision ?? file.local_revision ?? file.bundledRevision ?? 1;
+
 const externalCatalogStatus = (state) => {
   const catalog = state.externalCatalog;
   const files = catalog.files
@@ -593,10 +608,16 @@ const externalCatalogStatus = (state) => {
       const status = found?.status ?? file.status;
       const updateAvailable = status === 'update_available' || status === 'modified_update_available';
 
+      const restorable = file.kind !== 'user' && file.kind !== 'online' && status !== 'removed_online';
+
       return {
         errors: file.errors,
+        installed_revision: restorable ? mockInstalledRevision(file) : null,
         kind: file.kind,
         local_revision: file.local_revision,
+        restore_revision: restorable
+          ? (file.bundledRevision ?? file.online?.revision ?? mockInstalledRevision(file))
+          : null,
         name: file.name,
         online_revision: found?.revision ?? null,
         update_revision:
@@ -1730,6 +1751,10 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (isMultiuserCaller(faults) && path.startsWith('/api/v1/auth/')) {
         const sessionUser = { ...mockNonAdminUser(), is_admin: isAdminCaller(faults) };
         if (method === 'POST' && path === '/api/v1/auth/login') {
+          const { identifier } = await readJsonBody(request);
+          if (typeof identifier !== 'string' || identifier.trim() === '') {
+            return json(422, { detail: [{ loc: ['body', 'identifier'], msg: 'identifier is required' }] });
+          }
           return json(200, { expires_in: 86_400, token: MOCK_USER_TOKEN, user: sessionUser });
         }
         if (method === 'GET' && path === '/api/v1/auth/me') {
@@ -2070,12 +2095,37 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (!file || file.kind === 'user' || file.shipped === false) {
           return json(404, { detail: `Invoke ships no external models file '${fileName}'` });
         }
-        Object.assign(file, { kind: 'official', status: 'current' });
-        file.local_revision ??= 1;
+        const written = file.bundledRevision ?? file.online?.revision ?? mockInstalledRevision(file);
+        const installed = mockInstalledRevision(file);
+        const older = written < installed;
+
+        if (older && url.searchParams.get('allow_older') !== 'true') {
+          return json(409, {
+            detail: {
+              available_revision: written,
+              code: 'older_revision_only',
+              installed_revision: installed,
+              message: `Could not restore '${fileName}': only revision ${written}, shipped with Invoke, is usable, and it is older than the installed revision ${installed}`,
+            },
+          });
+        }
+        Object.assign(file, { kind: 'official', status: 'current', installedRevision: undefined });
+        file.local_revision = written;
         if (file.online?.status === 'modified_update_available') {
           file.online.status = 'update_available';
         }
-        return json(200, externalCatalogStatus(state));
+        return json(200, {
+          results: [
+            {
+              message: `revision ${written}${older ? `; older than revision ${installed}, which was installed` : ''}`,
+              name: fileName,
+              outcome: 'added',
+              replaced_revision: older ? installed : null,
+              revision: written,
+            },
+          ],
+          status: externalCatalogStatus(state),
+        });
       }
 
       if (path === '/api/v1/projects/' || path === '/api/v1/projects') {
@@ -2505,7 +2555,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               started_at: null,
               status: 'pending',
               updated_at: now,
-              user_display_name: 'Fixture User',
+              user_username: 'Fixture User',
               user_email: 'fixture@example.test',
               user_id: MOCK_USER_ID,
             });
@@ -2570,7 +2620,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
                     'destination',
                     'batch_id',
                     'user_id',
-                    'user_display_name',
+                    'user_username',
                     'user_email',
                     'field_values',
                     'parent_item_id',
@@ -2980,7 +3030,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               .map((row) => ({
                 kind: 'project',
                 user_id: row.user_id,
-                user_display_name: row.user_display_name,
+                user_username: row.user_username,
                 user_email: row.user_email,
                 owner_id: row.project_id ?? 'unassigned',
                 name: row.project_name,

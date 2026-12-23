@@ -1,5 +1,6 @@
 """Tests that ModelLoadService routes to the per-device cache for the calling thread (multi-GPU)."""
 
+import logging
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -218,14 +219,60 @@ def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
         execution_device="cpu",
         storage_device="cpu",
         shared_cpu_weights=None,
-        logger=MagicMock(),
+        logger=logging.getLogger(__name__),
     )
-    cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
     cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: headroom_bytes)
     return cache, ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_raw_checkpoint_charges_host_storage_once_without_requesting_device_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, nested: bool
+) -> None:
+    path = tmp_path / "weights.pt"
+    weight = torch.ones(16, 16)
+    bias = torch.zeros(16)
+    if nested:
+        # A slice retains the whole underlying storage. The alias and back-reference add no bytes.
+        raw = {"state_dict": {"weight": weight[:2]}, "other": [(weight[1:3], bias)], "epoch": 1}
+        raw["metadata"] = raw
+    else:
+        raw = {"weight": weight, "bias": bias}
+    torch.save(raw, path)
+
+    cache, service = _integrated_path_load(monkeypatch, path.stat().st_size)
+    try:
+        loaded = service.load_model_from_path(path)
+        assert loaded.weight_bytes == (16 * 16 + 16) * 4
+        assert loaded.compute_device == torch.device("cpu")
+        assert loaded.prepare_full_residency(0)
+        with caplog.at_level(logging.DEBUG, logger=__name__), loaded:
+            assert loaded.resident_weight_bytes == 0
+        assert "(cpu_only)" not in caplog.text
+        del loaded
+        assert cache.clear_unlocked().bytes_freed == (16 * 16 + 16) * 4
+    finally:
+        cache.shutdown()
+
+
+def test_path_load_keeps_execution_device_for_movable_dict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class MovableWeights(dict[str, torch.Tensor]):
+        def to(self, device: torch.device) -> "MovableWeights":
+            self["weight"] = self["weight"].to(device)
+            return self
+
+    path = tmp_path / "weights.pt"
+    path.write_bytes(b"weights")
+    cache, service = _integrated_path_load(monkeypatch, 1024)
+    try:
+        loaded = service.load_model_from_path(path, loader=lambda _: MovableWeights(weight=torch.ones(1)))
+        with loaded.model_in_ram():
+            assert loaded.compute_device == torch.device("cuda:0")
+    finally:
+        cache.shutdown()
 
 
 @pytest.mark.parametrize(("headroom_bytes", "admitted"), [(1024, True), (1023, False)])

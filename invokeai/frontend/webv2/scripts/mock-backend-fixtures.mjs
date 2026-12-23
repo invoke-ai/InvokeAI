@@ -392,7 +392,7 @@ const createQueueItems = (count) =>
       started_at: status === 'pending' || status === 'waiting' ? null : createdAt,
       status,
       updated_at: createdAt,
-      user_display_name: 'Fixture User',
+      user_username: 'Fixture User',
       user_email: 'fixture@example.test',
       user_id: 'fixture-user',
     };
@@ -1408,7 +1408,7 @@ export const createLargeWorkflowLibraryFixture = () =>
 const createIntermediates = () => [
   {
     user_id: 'fixture-user',
-    user_display_name: 'Fixture User',
+    user_username: 'Fixture User',
     user_email: 'fixture@example.com',
     project_id: 'fixture-project-001',
     project_name: 'Fixture Project 001',
@@ -1421,7 +1421,7 @@ const createIntermediates = () => [
   },
   {
     user_id: 'fixture-user',
-    user_display_name: 'Fixture User',
+    user_username: 'Fixture User',
     user_email: 'fixture@example.com',
     project_id: 'fixture-project-002',
     project_name: 'Fixture Project 002',
@@ -1434,7 +1434,7 @@ const createIntermediates = () => [
   },
   {
     user_id: 'fixture-user',
-    user_display_name: 'Fixture User',
+    user_username: 'Fixture User',
     user_email: 'fixture@example.com',
     project_id: null,
     project_name: null,

@@ -17,6 +17,7 @@ Los modelos externos aparecen en el selector de modelos junto a los modelos inst
 - [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.5, 5.0 Pro, 5.0 Flash, 5.0, 4.5, 4.0
 - [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 3.0 / 2.0 (and Pro), Wan 2.6 / 2.7 Image, Wan 2.6 T2I
 - Atlas Cloud — FLUX, Qwen Image, Nano Banana 2 and other image and edit models
+- [MiniMax](/users-guide/models/external-models/minimax/) � MiniMax H3-Image
 
 ## Configurar las claves de API
 
@@ -93,9 +94,9 @@ Cada archivo de la lista tiene un estado:
 | Actualización disponible | Un archivo oficial sin cambios tiene una revisión más nueva. | **Actualizar** |
 | Modificado | Ha editado un archivo oficial; no hay nada más nuevo. | **Restaurar** para volver a la versión oficial más reciente, de esta versión de Invoke o del catálogo en línea |
 | Modificado, actualización disponible | Lo ha editado y existe una revisión más nueva. | **Sobrescribir con la actualización** sustituye sus cambios |
-| Requiere un Invoke más reciente | El archivo en línea usa un formato o funciones de un Invoke más reciente; la lista indica la versión. | ninguna; actualice Invoke |
+| Requiere un Invoke más reciente | El archivo en línea usa un formato o funciones de un Invoke más reciente; la lista indica la versión. | ninguna; actualice Invoke. Un archivo sin tocar sigue funcionando con su revisión. En un archivo oficial que haya editado, **Restaurar** instala la versión incluida en este Invoke, que puede ser una revisión anterior (véase abajo) |
 | Nuevo | El catálogo tiene un archivo que usted no tiene, por ejemplo un proveedor nuevo. | **Añadir** |
-| Eliminado | Ha borrado un archivo oficial. | **Restaurar** |
+| Eliminado | Un archivo oficial no está en la carpeta: lo ha borrado o Invoke no pudo escribirlo. | **Restaurar** |
 | Ya no está en línea | Un archivo que vino del catálogo y que este ya no lista. | **Quitar** |
 | Defectuoso | El archivo tiene errores de carga. | **Sobrescribir con la actualización** o **Restaurar**; ambas lo sustituyen por la versión incluida o en línea más reciente, incluso con la misma revisión |
 | Archivo propio | Uno de sus propios archivos. | ninguna; Invoke nunca lo cambia |
@@ -110,7 +111,12 @@ Reglas que el catálogo en línea no puede cambiar:
 
 - Un archivo conserva el proveedor que define. Un archivo llamado `gemini.json` que de pronto define otro proveedor se rechaza.
 - Un archivo nuevo no puede usar el ID de un proveedor que Invoke incluye, uno añadido antes o uno que defina un archivo propio suyo.
-- Un archivo cuya revisión no es superior a la suya solo se aplica si usted lo restaura o lo sobrescribe.
+- Un archivo cuya revisión no es superior a la suya solo se aplica si usted lo restaura o lo sobrescribe. Sobrescribir vuelve a aplicar una revisión; nunca instala una inferior.
+- Las revisiones solo se comparan dentro de un mismo catálogo. Invoke anota de qué catálogo procede un archivo. Mientras ese catálogo sea el configurado, el archivo sigue al inicio una revisión incluida más alta. Si el catálogo configurado lista exactamente los bytes de un archivo (un espejo, una URL cambiada), el archivo cuenta como procedente de él. Si cambia `external_models_catalog_url` (por ejemplo, para probar un fork), Invoke no cambia esos archivos por sí mismo al iniciar. Hasta que haya comprobado el nuevo catálogo no se ofrece nada para ellos (ni siquiera una revisión incluida más alta), y **Actualizar todo** los deja en paz. Tras una comprobación, la versión más reciente del nuevo catálogo o de esta versión de Invoke se ofrece como actualización, aunque su revisión sea más baja. Un archivo que haya editado sigue necesitando **Sobrescribir con la actualización**. Un archivo borrado puede restaurarse en cualquier momento desde el archivo incluido.
+- Un catálogo debe corregir hacia delante: dentro de un catálogo, una revisión retirada nunca se sigue hacia abajo. Publique una corrección como una revisión más alta.
+- Dentro de un mismo catálogo, ni el inicio de Invoke ni **Actualizar todo**, **Actualizar**, **Sobrescribir con la actualización** o **Restaurar** instalan, sin preguntar, una revisión inferior a la de su archivo, y una revisión en línea que el catálogo haya bajado por debajo de la suya no se instala nunca. Una revisión anotada de otro catálogo no cuenta (véase arriba).
+- **Restaurar** usa la versión más reciente disponible. Si la versión en línea no se puede usar (sin red, el catálogo cambió desde la última comprobación o el archivo se rechaza), se restaura el archivo incluido. Solo cuando ese archivo incluido tiene una revisión inferior a la instalada (por ejemplo, actualizó en línea a la revisión 2, la revisión 3 que lista el catálogo necesita un Invoke más reciente o no se puede descargar, y solo queda la revisión 1 que incluye este Invoke), **Restaurar** pregunta antes: el cuadro de diálogo nombra ambas revisiones y, en un archivo editado, avisa de que sus cambios se pierden. Tras confirmar, la revisión incluida sustituye a la instalada y el resultado nombra ambas revisiones. Invoke anota la revisión escrita, de modo que una revisión posterior más alta, incluida o en línea, se ofrece y se aplica como de costumbre.
+- Un archivo solo se escribe si sigue como usted lo vio por última vez: una edición que guarde mientras se ejecuta una actualización, o un archivo que aparece con el nombre de uno nuevo (en cualquier combinación de mayúsculas y minúsculas), se deja como está y se informa de ello.
 
 Invoke lee el catálogo de `external_models_catalog_url` (por defecto `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). Debe ser una URL `https://`, o `http://` para `localhost`. Las solicitudes no llevan claves ni credenciales, y se rechaza una redirección a otro host.
 
