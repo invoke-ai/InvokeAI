@@ -135,3 +135,13 @@ def _shrunk_extents(key: str, shape: list[int], dtype: str) -> list[int]:
     if len(shape) == 2 and nvfp4_part:
         return [min(extent, limit) for extent, limit in zip(shape, _NVFP4_TILE[dtype], strict=True)]
     return token_extents(shape)
+
+
+def write_sd1_checkpoint_header(path: Path) -> Path:
+    """Write a header-only safetensors file that diffusers' single-file detection classes as an SD 1.x checkpoint.
+
+    For loader tests that fake `from_single_file`: the loader still reads the header to pick the bundled config.
+    """
+    return write_header_only_safetensors(
+        path, {"model.diffusion_model.input_blocks.0.0.weight": ([320, 4, 3, 3], "F16")}
+    )

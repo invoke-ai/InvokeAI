@@ -15,6 +15,7 @@ from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import S
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR
+from tests.backend.model_manager.load.state_dicts.utils import write_sd1_checkpoint_header
 from tests.backend.model_manager.load.test_fp8_shared_weight_variants import _loader as device_loader
 
 
@@ -339,8 +340,7 @@ def test_a_pipeline_none_still_loads_the_whole_pipeline(monkeypatch, tmp_path):
 
     pipeline = SimpleNamespace(unet=_TinyTransformer(), text_encoder=_TinyTransformer())
     monkeypatch.setattr(StableDiffusionPipeline, "from_single_file", lambda *_a, **_kw: pipeline)
-    path = tmp_path / "pipeline.safetensors"
-    path.touch()
+    path = write_sd1_checkpoint_header(tmp_path / "pipeline.safetensors")
     config = Main_Checkpoint_SD1_Config.model_construct(
         key="pipeline",
         name="pipeline",

@@ -1,5 +1,6 @@
 """Class for ControlNet model loading in InvokeAI."""
 
+from pathlib import Path
 from typing import Optional
 
 from diffusers import ControlNetModel
@@ -15,6 +16,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
+from invokeai.backend.stable_diffusion.bundled_diffusers_configs import bundled_diffusers_config
 
 
 @ModelLoaderRegistry.register(
@@ -44,10 +46,15 @@ class ControlNetLoader(GenericDiffusersLoader):
         submodel_type: Optional[SubModelType] = None,
     ) -> AnyModel:
         if isinstance(config, ControlNet_Checkpoint_Config_Base):
-            result = ControlNetModel.from_single_file(
-                config.path,
-                torch_dtype=self._torch_dtype,
-            )
+            with bundled_diffusers_config(Path(config.path)) as staged_config:
+                if staged_config is not None:
+                    result = ControlNetModel.from_single_file(
+                        config.path, torch_dtype=self._torch_dtype, config=str(staged_config), local_files_only=True
+                    )
+                else:
+                    # Unlike the pipeline loader, diffusers' model-level loader never falls back to a download once
+                    # `local_files_only` is set, so an unbundled type keeps diffusers' default lookup.
+                    result = ControlNetModel.from_single_file(config.path, torch_dtype=self._torch_dtype)
             result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
             return result
         else:
