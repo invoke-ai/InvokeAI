@@ -35,6 +35,7 @@ const EXTERNAL_PROVIDER_PRESENTATION: Record<string, ProviderPresentation> = {
   alibabacloud: { icon: AlibabaCloudIcon, placeholder: 'sk-…' },
   atlascloud: { icon: CloudIcon },
   gemini: { icon: GoogleGeminiIcon, placeholder: 'AIza…' },
+  minimax: { icon: CloudIcon },
   openai: { icon: BotIcon, placeholder: 'sk-…' },
   seedream: { icon: ByteDanceIcon, placeholderKey: 'models.bytePlusApiKeyPlaceholder' },
 };
