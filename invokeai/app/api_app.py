@@ -940,7 +940,7 @@ app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
 
 # A plain route rather than a mount: the trusted-route snapshot keeps its endpoint object, which the lifespan runs.
 mcp_endpoint = McpEndpoint(create_mcp_server(socket_io))
-app.add_route("/mcp", mcp_endpoint, include_in_schema=False)
+app.add_route("/api/v1/mcp", mcp_endpoint, include_in_schema=False)
 
 app.openapi = get_openapi_func(app)
 

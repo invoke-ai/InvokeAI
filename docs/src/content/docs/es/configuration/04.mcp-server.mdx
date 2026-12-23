@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI sirve el [Model Context Protocol](https://modelcontextprotocol.io) en `/mcp`, mediante HTTP transmisible (streamable HTTP). Un cliente MCP conectado allí puede consultar tus modelos instalados, establecer los parámetros de los paneles Generate y Video, poner en cola generaciones y workflows guardados, esperarlas, ver los resultados y organizar tu galería: buscar en ella, gestionar los tableros y su uso compartido, y mover, destacar o eliminar imágenes y videos.
+InvokeAI sirve el [Model Context Protocol](https://modelcontextprotocol.io) en `/api/v1/mcp`, mediante HTTP transmisible (streamable HTTP). Un cliente MCP conectado allí puede consultar tus modelos instalados, establecer los parámetros de los paneles Generate y Video, poner en cola generaciones y workflows guardados, esperarlas, ver los resultados y organizar tu galería: buscar en ella, gestionar los tableros y su uso compartido, y mover, destacar o eliminar imágenes y videos.
 
 ## Conectar un cliente
 
@@ -16,10 +16,10 @@ El token es tu sesión: quien lo tenga tiene acceso completo a tu cuenta, no sol
 **Claude Code:**
 
 ```bash
-claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http invokeai http://localhost:9090/api/v1/mcp --header "Authorization: Bearer <token>"
 ```
 
-**Otros clientes:** funciona cualquier cliente MCP que se conecte a servidores HTTP transmisibles y pueda enviar un encabezado personalizado: indícale la URL `http://localhost:9090/mcp` y el encabezado `Authorization: Bearer <token>`. Los clientes que solo pueden iniciar sesión con OAuth no pueden conectarse en el modo multiusuario.
+**Otros clientes:** funciona cualquier cliente MCP que se conecte a servidores HTTP transmisibles y pueda enviar un encabezado personalizado: indícale la URL `http://localhost:9090/api/v1/mcp` y el encabezado `Authorization: Bearer <token>`. Los clientes que solo pueden iniciar sesión con OAuth no pueden conectarse en el modo multiusuario.
 
 Usa el host y el puerto de tu servidor en lugar de `localhost:9090`. El endpoint rechaza las solicitudes enviadas por páginas web (cualquier solicitud con un encabezado `Origin`), así que los clientes basados en el navegador no pueden usarlo directamente.
 

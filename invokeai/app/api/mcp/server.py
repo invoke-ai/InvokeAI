@@ -404,7 +404,7 @@ def _forbid_unknown_arguments(mcp: FastMCP) -> None:
 
 
 class McpEndpoint:
-    """ASGI endpoint at `/mcp`. Authenticates each request as the REST API does, then hands it to the MCP server."""
+    """ASGI endpoint at `/api/v1/mcp`. Authenticates each request as the REST API does, then hands it to the MCP server."""
 
     def __init__(self, server: FastMCP) -> None:
         self._server = server

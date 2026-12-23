@@ -109,15 +109,15 @@ MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": 
 
 def test_an_unauthenticated_request_is_refused_before_any_tool(client: TestClient, services: Any) -> None:
     call = _rpc("tools/call", {"name": "list_models", "arguments": {}})
-    assert client.post("/mcp", json=call, headers=MCP_HEADERS).status_code == 401
+    assert client.post("/api/v1/mcp", json=call, headers=MCP_HEADERS).status_code == 401
     bad_token = {**MCP_HEADERS, "Authorization": "Bearer not-a-token"}
-    assert client.post("/mcp", json=call, headers=bad_token).status_code == 401
+    assert client.post("/api/v1/mcp", json=call, headers=bad_token).status_code == 401
     services.model_manager.store.search_by_attr.assert_not_called()
 
 
 def test_a_browser_request_is_refused(client: TestClient, services: Any, user1_token: str) -> None:
     headers = {**MCP_HEADERS, **_auth(user1_token), "Origin": "http://evil.example"}
-    response = client.post("/mcp", json=_rpc("tools/list", {}), headers=headers)
+    response = client.post("/api/v1/mcp", json=_rpc("tools/list", {}), headers=headers)
     assert response.status_code == 403
 
 
@@ -133,10 +133,10 @@ async def test_a_tool_called_over_http_acts_as_the_token_user(
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
             headers = {**MCP_HEADERS, **_auth(user1_token)}
             listed = await http.post(
-                "/mcp", json=_rpc("tools/call", {"name": "list_models", "arguments": {}}), headers=headers
+                "/api/v1/mcp", json=_rpc("tools/call", {"name": "list_models", "arguments": {}}), headers=headers
             )
             recalled = await http.post(
-                "/mcp",
+                "/api/v1/mcp",
                 json=_rpc(
                     "tools/call",
                     {"name": "set_image_parameters", "arguments": {"parameters": {"positive_prompt": "a fox"}}},
@@ -163,11 +163,11 @@ async def test_a_tool_refuses_arguments_it_does_not_take(services: Any, user1_to
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
             headers = {**MCP_HEADERS, **_auth(user1_token)}
-            listed = (await http.post("/mcp", json=_rpc("tools/list", {}), headers=headers)).json()["result"]
+            listed = (await http.post("/api/v1/mcp", json=_rpc("tools/list", {}), headers=headers)).json()["result"]
             results = {
                 name: (
                     await http.post(
-                        "/mcp", json=_rpc("tools/call", {"name": name, "arguments": arguments}), headers=headers
+                        "/api/v1/mcp", json=_rpc("tools/call", {"name": name, "arguments": arguments}), headers=headers
                     )
                 ).json()["result"]
                 for name, (arguments, _) in flattened.items()
@@ -1356,7 +1356,7 @@ async def test_gallery_tools_refuse_out_of_bounds_arguments(services: Any, user1
             results = {
                 name: (
                     await http.post(
-                        "/mcp", json=_rpc("tools/call", {"name": name, "arguments": arguments}), headers=headers
+                        "/api/v1/mcp", json=_rpc("tools/call", {"name": name, "arguments": arguments}), headers=headers
                     )
                 ).json()["result"]
                 for name, arguments in calls.items()

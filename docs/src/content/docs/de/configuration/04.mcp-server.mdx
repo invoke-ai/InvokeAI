@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI stellt das [Model Context Protocol](https://modelcontextprotocol.io) unter `/mcp` über Streamable HTTP bereit. Ein dort verbundener MCP-Client kann Ihre installierten Modelle nachschlagen, Parameter in den Panels Generate und Video setzen, Generierungen und gespeicherte Workflows in die Warteschlange stellen, auf sie warten, die Ergebnisse ansehen und Ihre Galerie organisieren: sie durchsuchen, Boards und deren Freigabe verwalten sowie Bilder und Videos verschieben, mit einem Stern markieren oder löschen.
+InvokeAI stellt das [Model Context Protocol](https://modelcontextprotocol.io) unter `/api/v1/mcp` über Streamable HTTP bereit. Ein dort verbundener MCP-Client kann Ihre installierten Modelle nachschlagen, Parameter in den Panels Generate und Video setzen, Generierungen und gespeicherte Workflows in die Warteschlange stellen, auf sie warten, die Ergebnisse ansehen und Ihre Galerie organisieren: sie durchsuchen, Boards und deren Freigabe verwalten sowie Bilder und Videos verschieben, mit einem Stern markieren oder löschen.
 
 ## Einen Client verbinden
 
@@ -16,10 +16,10 @@ Das Token ist Ihre Sitzung: Wer es besitzt, hat vollen Zugriff auf Ihr Konto, ni
 **Claude Code:**
 
 ```bash
-claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http invokeai http://localhost:9090/api/v1/mcp --header "Authorization: Bearer <token>"
 ```
 
-**Andere Clients:** Jeder MCP-Client, der sich mit Streamable-HTTP-Servern verbindet und einen eigenen Header senden kann, funktioniert: Geben Sie ihm die URL `http://localhost:9090/mcp` und den Header `Authorization: Bearer <token>`. Clients, die sich nur per OAuth anmelden können, können sich im Mehrbenutzermodus nicht verbinden.
+**Andere Clients:** Jeder MCP-Client, der sich mit Streamable-HTTP-Servern verbindet und einen eigenen Header senden kann, funktioniert: Geben Sie ihm die URL `http://localhost:9090/api/v1/mcp` und den Header `Authorization: Bearer <token>`. Clients, die sich nur per OAuth anmelden können, können sich im Mehrbenutzermodus nicht verbinden.
 
 Verwenden Sie statt `localhost:9090` Host und Port Ihres Servers. Der Endpunkt lehnt Anfragen ab, die von Webseiten gesendet werden (jede Anfrage mit einem `Origin`-Header), daher können browserbasierte Clients ihn nicht direkt verwenden.
 

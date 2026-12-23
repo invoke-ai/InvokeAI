@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI serves the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, over streamable HTTP. An MCP client connected there can look up your installed models, set Generate and Video panel parameters, queue generations and saved workflows, wait for them, look at the results, and organize your gallery: search it, manage boards and their sharing, and move, star or delete images and videos.
+InvokeAI serves the [Model Context Protocol](https://modelcontextprotocol.io) at `/api/v1/mcp`, over streamable HTTP. An MCP client connected there can look up your installed models, set Generate and Video panel parameters, queue generations and saved workflows, wait for them, look at the results, and organize your gallery: search it, manage boards and their sharing, and move, star or delete images and videos.
 
 ## Connect a client
 
@@ -16,10 +16,10 @@ The token is your session: whoever holds it has full access to your account, not
 **Claude Code:**
 
 ```bash
-claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http invokeai http://localhost:9090/api/v1/mcp --header "Authorization: Bearer <token>"
 ```
 
-**Other clients:** any MCP client that connects to streamable HTTP servers and can send a custom header works: give it the URL `http://localhost:9090/mcp` and the header `Authorization: Bearer <token>`. Clients that can only sign in with OAuth cannot connect in multi-user mode.
+**Other clients:** any MCP client that connects to streamable HTTP servers and can send a custom header works: give it the URL `http://localhost:9090/api/v1/mcp` and the header `Authorization: Bearer <token>`. Clients that can only sign in with OAuth cannot connect in multi-user mode.
 
 Use your server's host and port in place of `localhost:9090`. The endpoint refuses requests sent by web pages (any request with an `Origin` header), so browser-based clients cannot use it directly.
 

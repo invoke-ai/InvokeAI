@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-InvokeAI `/mcp` पर, streamable HTTP के ज़रिए, [Model Context Protocol](https://modelcontextprotocol.io) उपलब्ध कराता है। वहाँ जुड़ा कोई MCP client आपके इंस्टॉल किए गए models देख सकता है, Generate और Video panel के parameters सेट कर सकता है, generations और सहेजे गए workflows को queue कर सकता है, उनका इंतज़ार कर सकता है, नतीजे देख सकता है, और आपकी gallery को व्यवस्थित कर सकता है: उसमें खोज सकता है, boards और उनकी sharing संभाल सकता है, और इमेज व वीडियो को move, star या delete कर सकता है।
+InvokeAI `/api/v1/mcp` पर, streamable HTTP के ज़रिए, [Model Context Protocol](https://modelcontextprotocol.io) उपलब्ध कराता है। वहाँ जुड़ा कोई MCP client आपके इंस्टॉल किए गए models देख सकता है, Generate और Video panel के parameters सेट कर सकता है, generations और सहेजे गए workflows को queue कर सकता है, उनका इंतज़ार कर सकता है, नतीजे देख सकता है, और आपकी gallery को व्यवस्थित कर सकता है: उसमें खोज सकता है, boards और उनकी sharing संभाल सकता है, और इमेज व वीडियो को move, star या delete कर सकता है।
 
 ## Client को जोड़ना
 
@@ -16,10 +16,10 @@ Token आपका session है: जिसके पास यह है, उ�
 **Claude Code:**
 
 ```bash
-claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http invokeai http://localhost:9090/api/v1/mcp --header "Authorization: Bearer <token>"
 ```
 
-**दूसरे clients:** कोई भी MCP client जो streamable HTTP servers से जुड़ता है और एक custom header भेज सकता है, काम करता है: उसे URL `http://localhost:9090/mcp` और header `Authorization: Bearer <token>` दें। जो clients सिर्फ़ OAuth से sign in कर सकते हैं, वे multi-user mode में नहीं जुड़ सकते।
+**दूसरे clients:** कोई भी MCP client जो streamable HTTP servers से जुड़ता है और एक custom header भेज सकता है, काम करता है: उसे URL `http://localhost:9090/api/v1/mcp` और header `Authorization: Bearer <token>` दें। जो clients सिर्फ़ OAuth से sign in कर सकते हैं, वे multi-user mode में नहीं जुड़ सकते।
 
 `localhost:9090` की जगह अपने server का host और port इस्तेमाल करें। यह endpoint web pages द्वारा भेजी गई requests (कोई भी request जिसमें `Origin` header हो) को अस्वीकार करता है, इसलिए browser-आधारित clients इसे सीधे इस्तेमाल नहीं कर सकते।
 
