@@ -27,7 +27,7 @@ from invokeai.app.api.routers._access import assert_board_write_access, assert_i
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.recall_parameters import RecallParameter, apply_recall_parameters
 from invokeai.app.api.routers.session_queue import get_queue_item_for_mutation
-from invokeai.app.api.routers.video_recall import VideoRecallParameter, apply_video_recall_parameters
+from invokeai.app.api.routers.video_recall import MODEL_SLOTS, VideoRecallParameter, apply_video_recall_parameters
 from invokeai.app.api.routers.workflows import get_readable_workflow
 from invokeai.app.invocations.baseinvocation import InvocationRegistry
 from invokeai.app.invocations.call_saved_workflow import CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX
@@ -182,8 +182,11 @@ INVOKE_FAILURES = {
 }
 
 
-# The model-valued recall keys, by kind: what the request names a model by in each.
-_MODEL_KEYS = {"image": {"model": "model", "vae": "vae_model"}, "video": {"model": "model", "vae": "vae"}}
+# The model-valued metadata keys, by kind, and what a request names each by. A video record uses the request's names.
+_MODEL_KEYS = {
+    "image": {"model": "model", "vae": "vae_model", "refiner_model": "refiner_model"},
+    "video": {slot: slot for slot in MODEL_SLOTS},
+}
 # Reading every item of a large batch would cost seconds; their seeds past these are left out.
 MAX_EFFECTIVE_ITEMS = 50
 

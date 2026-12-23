@@ -80,7 +80,9 @@ queue a generation from it, always to the gallery (never the canvas), so the res
 need an open editor tab; run_workflow queues a saved workflow without one. Find a workflow with list_workflows, \
 then read its fields with get_workflow: each field's override is the key run_workflow's field_overrides takes.
 - Settings you leave out keep the panel's current values, such as an earlier negative prompt or LoRA. effective shows \
-them, adjusted does not. Send "" to clear a prompt, or strict to reset the rest of the image settings.
+them, adjusted does not. Send "" to clear a prompt, or strict to reset the rest of the image settings. \
+For video, strict clears the LoRAs, frames, references and source clips you leave out: pass it to generate_video unless \
+the user wants those already in their Video panel, which would otherwise shape the result.
 - They generate with whatever the tab could apply and return requested (what you asked for), effective (the \
 settings the first queued item runs with, read from its graph: the expanded prompt, the real seed; seeds lists each \
 item's seed when a batch differs only by seed; computed_at_run_time names settings a node computes as it runs) \
@@ -193,7 +195,10 @@ def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
         """Apply parameters (as set_video_parameters) and queue a video generation from the user's InvokeAI tab.
 
         Uses the most recently focused editor tab. Refuses only when the model or a requested image or video cannot be
-        used. Returns like generate_image."""
+        used. Returns like generate_image.
+
+        Pass strict unless the user wants the LoRAs, frames, references and source clips already in their Video panel:
+        without it, any you leave out are used, and show only in effective, once the job is queued."""
         return await tools.generate_video(_user(ctx), targets, parameters or VideoRecallParameter(), mode, strict)
 
     @mcp.tool()

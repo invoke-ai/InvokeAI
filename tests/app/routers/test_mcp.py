@@ -514,6 +514,57 @@ async def test_generate_video_reads_frames_media_and_loras_from_the_queued_graph
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "base, slots",
+    [
+        ("ltx-2", ["ltx2_component_source", "ltx2_text_encoder_model"]),
+        (
+            "minimax-h3",
+            [
+                "minimax_h3_component_source",
+                "minimax_h3_hybrid_base_model",
+                "minimax_h3_text_encoder_model",
+                "minimax_h3_transformer_model",
+            ],
+        ),
+        ("wan", ["vae", "wan_component_source", "wan_t5_encoder_model", "wan_transformer_low_noise"]),
+    ],
+)
+async def test_generate_video_reports_a_component_model_only_when_another_one_ran(
+    monkeypatch: pytest.MonkeyPatch, services: Any, user1: TokenData, base: str, slots: list[str]
+) -> None:
+    # Resolving names to installed models is the recall route's; here the tab ran what each case records.
+    monkeypatch.setattr(
+        tools, "apply_video_recall_parameters", lambda *_: SimpleNamespace(model_dump=lambda **_: {"skipped": []})
+    )
+    monkeypatch.setattr(tools, "ENQUEUE_TIMEOUT_S", 0.01)
+    invoke_id = "mcp-00000000-0000-0000-0000-000000000000"
+    monkeypatch.setattr(tools.uuid, "uuid4", lambda: invoke_id.removeprefix("mcp-"))
+    tabs = _tabs(("tab", user1.user_id))
+    metadata = {"model": _model("Main", base), **{slot: _model(slot.upper(), base) for slot in slots}}
+    await _enqueue_generation(services, user1.user_id, invoke_id, metadata, "a fox", [1])
+
+    for named_by in ("name", "key"):
+        parameters = VideoRecallParameter(**{slot: metadata[slot][named_by] for slot in slots})
+        result = await tools.generate_video(user1, tabs, parameters)
+        assert {slot: result["effective"][slot] for slot in slots} == {slot: slot.upper() for slot in slots}
+        assert result["adjusted"] == []
+
+    result = await tools.generate_video(user1, tabs, VideoRecallParameter(**dict.fromkeys(slots, "Other")))
+    assert result["adjusted"] == [
+        {"field": slot, "reason": f"requested 'Other', used '{slot.upper()}'"}
+        for slot in VideoRecallParameter.model_fields
+        if slot in slots
+    ]
+
+
+def test_a_recorded_refiner_model_is_named_in_effective() -> None:
+    effective = tools._effective("image", {"refiner_model": _model("Refiner", "sdxl-refiner")}, {"refiner_model"})
+    assert effective["refiner_model"] == "Refiner"
+    assert tools._differences({"refiner_model": "refiner-key"}, effective) == []
+
+
+@pytest.mark.anyio
 async def test_effective_leaves_out_values_computed_at_run_time_and_items_deleted_meanwhile(
     services: Any, user1: TokenData
 ) -> None:
