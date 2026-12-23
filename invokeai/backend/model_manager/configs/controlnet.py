@@ -287,6 +287,14 @@ class ControlNet_Checkpoint_ZImage_Config(Checkpoint_Config_Base, Config_Base):
         state_dict = mod.load_state_dict()
         if not _has_z_image_control_keys(state_dict):
             raise NotAMatchError("state dict does not look like a Z-Image Control model")
+        from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
+
+        try:
+            ZImageFunControl.check_layout(state_dict)
+        except (ValueError, RuntimeError) as e:
+            # Recognised and refused with the loader's own reason, instead of installing a model every generation
+            # that uses it would fail to load. `RuntimeError` is torch's shape mismatch.
+            raise InvalidMatchError(str(e)) from None
 
 
 # `control_img_in` takes 132 packed channels into Qwen-Image's 3072-wide stream. The Qwen-Image-2.1 Fun branch
