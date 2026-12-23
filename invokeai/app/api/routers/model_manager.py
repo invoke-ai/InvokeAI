@@ -12,6 +12,7 @@ from collections.abc import Generator
 from copy import deepcopy
 from enum import Enum
 from tempfile import mkdtemp
+from time import monotonic
 from typing import Any, List, Optional, Type
 
 import huggingface_hub
@@ -61,6 +62,7 @@ from invokeai.backend.model_manager.load.fp8_capability import Fp8StorageSupport
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
 from invokeai.backend.model_manager.metadata.metadata_base import (
+    HF_METADATA_REQUEST_TIMEOUT_SECONDS,
     ModelMetadataWithFiles,
     ModelRevisionUnavailableError,
     UnknownMetadataException,
@@ -1530,6 +1532,59 @@ def get_is_installed(
                             return True
 
     return False
+
+
+class StarterInstallPreviewRequest(BaseModel):
+    sources: list[str] = Field(min_length=1, description="Sources selected from the server's starter catalog.")
+
+
+class StarterInstallEstimate(BaseModel):
+    source: str
+    known_bytes: int = Field(ge=0, description="Download bytes from files with a reported size.")
+    has_unknown_files: bool
+
+
+class StarterInstallPreview(BaseModel):
+    downloads: list[StarterInstallEstimate]
+    available_bytes: int | None = Field(description="Free bytes on the server's model volume, if available.")
+
+
+@model_manager_router.post("/starter_models/install_preview", operation_id="preview_starter_model_installs")
+def preview_starter_model_installs(
+    request: StarterInstallPreviewRequest, current_admin: AdminUserOrDefault
+) -> StarterInstallPreview:
+    """Estimate new downloads for catalog sources without starting an install or reserving storage."""
+    catalog: dict[str, StarterModelWithoutDependencies] = {
+        entry.source: entry for model in STARTER_MODELS for entry in [model, *(model.dependencies or [])]
+    }
+    sources = dict.fromkeys(request.sources)
+    if not sources.keys() <= catalog.keys():
+        raise HTTPException(status_code=422, detail="Select model sources from the starter catalog.")
+
+    services = ApiDependencies.invoker.services
+    installer = services.model_manager.install
+    active = installer.active_sources_for_preview()
+    if active is None:
+        raise HTTPException(status_code=503, detail="The model installer is not ready to estimate downloads.")
+    installed = services.model_manager.store.search_by_attr()
+    downloads = []
+    # A slow catalog host should not make a workflow wait for one full timeout per dependency.
+    deadline = monotonic() + HF_METADATA_REQUEST_TIMEOUT_SECONDS
+    for source in sources:
+        if source in active or get_is_installed(catalog[source], installed):
+            continue
+        known_bytes, has_unknown_files = (
+            installer.estimate_download_size(source) if monotonic() < deadline else (0, True)
+        )
+        downloads.append(
+            StarterInstallEstimate(source=source, known_bytes=known_bytes, has_unknown_files=has_unknown_files)
+        )
+
+    try:
+        available = shutil.disk_usage(services.configuration.models_path).free
+    except OSError:
+        available = None
+    return StarterInstallPreview(downloads=downloads, available_bytes=available)
 
 
 @model_manager_router.get("/starter_models", operation_id="get_starter_models", response_model=StarterModelResponse)

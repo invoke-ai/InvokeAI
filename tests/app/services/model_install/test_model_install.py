@@ -2319,6 +2319,7 @@ def test_import_waits_for_startup_restore(
         assert not installer._restore_completed_event.is_set()
         installer.start()
         assert restore_started.wait(timeout=5)
+        assert installer.active_sources_for_preview() is None
         with pytest.raises(TimeoutError):
             installer.wait_for_installs(timeout=0.1)
 
@@ -2334,6 +2335,7 @@ def test_import_waits_for_startup_restore(
         jobs = installer.get_job_by_source(source)
         assert len(jobs) == 1
         assert imported_jobs == jobs
+        assert installer.active_sources_for_preview() == {str(source)}
     finally:
         release_restore.set()
         installer.stop()
@@ -9201,3 +9203,46 @@ def test_a_source_directory_that_can_be_listed_but_not_searched_fails_the_call_b
 
     assert raised.value.errno == errno.EACCES
     assert adapter.gets == 0
+
+
+def test_preview_download_size_uses_selected_files_and_marks_missing_metadata(
+    mm2_installer: ModelInstallService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = [
+        RemoteModelFile(url=Url("https://example.com/a"), path=Path("a"), size=125),
+        RemoteModelFile(url=Url("https://example.com/b"), path=Path("b"), size=None),
+    ]
+    listing = MagicMock(return_value=(files, None))
+    monkeypatch.setattr(mm2_installer, "_remote_files_from_source", listing)
+    assert mm2_installer.estimate_download_size("external://example/model") == (0, False)
+    assert mm2_installer.estimate_download_size("org/model::component") == (125, True)
+    assert listing.call_args.args[0].subfolder == Path("component")
+    listing.side_effect = ModelMetadataUnavailableError("offline")
+    assert mm2_installer.estimate_download_size("org/model") == (0, True)
+    assert not mm2_installer.list_jobs()
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "expected"),
+    [
+        (302, {"X-Linked-Size": "1200", "Content-Length": "32"}, (1200, False)),
+        (302, {"Content-Length": "32"}, (0, True)),
+        (200, {"Content-Length": "150"}, (150, False)),
+        (403, {"Content-Length": "150"}, (0, True)),
+    ],
+)
+def test_preview_hf_file_size_ignores_redirect_and_error_body_lengths(
+    mm2_installer: ModelInstallService,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    headers: dict,
+    expected: tuple[int, bool],
+) -> None:
+    response = Response()
+    response.status_code = status
+    response.headers.update(headers)
+    monkeypatch.setattr(mm2_installer, "_head_hf_file", lambda *args: response)
+    assert (
+        mm2_installer.estimate_download_size("https://huggingface.co/org/model/resolve/main/model.safetensors")
+        == expected
+    )
