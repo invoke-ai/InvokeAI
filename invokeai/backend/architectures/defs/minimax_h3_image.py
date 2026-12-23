@@ -2,7 +2,7 @@
 
 from invokeai.backend.architectures.facets.conditioning import ConditioningFacet
 from invokeai.backend.architectures.facets.default_settings import DefaultSettingsFacet
-from invokeai.backend.architectures.facets.features import FeaturesFacet, NegativePrompt
+from invokeai.backend.architectures.facets.features import FeaturesFacet, InstructionEditFacet, NegativePrompt
 from invokeai.backend.architectures.facets.latent_space import MINIMAX_H3_24, LatentSpaceFacet
 from invokeai.backend.architectures.facets.modality import ModalityFacet
 from invokeai.backend.architectures.registry import register
@@ -19,7 +19,7 @@ register(
     # The reference pipeline's defaults. Guidance is distilled in and the 6-step sigma grid is fixed, so there is no
     # scheduler to choose and cfg_scale 1.0 only records "no guidance".
     DefaultSettingsFacet({None: MainModelDefaultSettings(steps=6, cfg_scale=1.0, width=2048, height=2048)}),
-    ModalityFacet(frozenset({"txt2img", "img2img", "inpaint", "outpaint"}), metadata_slug="minimax_h3_image"),
+    ModalityFacet(frozenset({"txt2img", "img2img", "inpaint", "outpaint", "edit"}), metadata_slug="minimax_h3_image"),
     # No negative prompt and no guidance slider: the denoise node has no CFG, no guidance input and no scheduler input.
     FeaturesFacet(
         negative_prompt=NegativePrompt(visible=False, usage="never"),
@@ -30,5 +30,7 @@ register(
         scheduler_set=None,
         max_reference_images=16,
         reference_images_require_vision_tower=False,
+        # The reference pipeline's edit: the source is reference #1 ("Picture 1"), denoising starts from noise.
+        instruction_edit=InstructionEditFacet(requires_variant=None, img2img_start=False),
     ),
 )

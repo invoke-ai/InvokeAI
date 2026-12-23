@@ -100,6 +100,7 @@ def test_instruction_edit_is_served_for_the_edit_bases_and_null_elsewhere(client
     expected = {
         "flux2": {"requires_variant": None, "img2img_start": False},
         "flux3": {"requires_variant": None, "img2img_start": False},
+        "minimax-h3-image": {"requires_variant": None, "img2img_start": False},
         "qwen-image": {"requires_variant": "edit", "img2img_start": False},
         "qwen-image-2-1": {"requires_variant": None, "img2img_start": False},
     }

@@ -419,6 +419,7 @@ GENERATION_MODES = Literal[
     "minimax_h3_image_img2img",
     "minimax_h3_image_inpaint",
     "minimax_h3_image_outpaint",
+    "minimax_h3_image_edit",
 ]
 
 

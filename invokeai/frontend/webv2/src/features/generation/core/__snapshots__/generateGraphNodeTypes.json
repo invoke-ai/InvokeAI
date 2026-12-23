@@ -489,12 +489,21 @@
         "single-file": [
           "componentSourceModel",
           "qwen3VLEncoderModel"
+        ],
+        "edit-diffusers-bundled-encoder": [],
+        "edit-diffusers-standalone-encoder": [
+          "qwen3VLEncoderModel"
+        ],
+        "edit-single-file": [
+          "componentSourceModel",
+          "qwen3VLEncoderModel"
         ]
       },
       "nodeTypes": [
         "collect",
         "core_metadata",
         "img_nsfw",
+        "img_resize",
         "img_watermark",
         "integer",
         "lora_selector",
@@ -851,6 +860,7 @@
           "flux3_txt2img",
           "ideogram4_txt2img",
           "krea2_txt2img",
+          "minimax_h3_image_edit",
           "minimax_h3_image_txt2img",
           "moss_image_txt2img",
           "qwen_image_2_1_edit",
@@ -1940,6 +1950,30 @@
       "outputs": [
         "image"
       ]
+    },
+    "img_resize": {
+      "inputs": [
+        "image",
+        "metadata"
+      ],
+      "literalInputs": {
+        "height": [
+          1024
+        ],
+        "is_intermediate": [
+          false
+        ],
+        "resample_mode": [
+          "lanczos"
+        ],
+        "use_cache": [
+          false
+        ],
+        "width": [
+          1024
+        ]
+      },
+      "outputs": []
     },
     "img_watermark": {
       "inputs": [

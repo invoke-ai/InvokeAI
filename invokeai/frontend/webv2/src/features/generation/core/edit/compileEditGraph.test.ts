@@ -178,7 +178,7 @@ const DIFFUSERS: ModelShape = { label: 'diffusers', overrides: { format: 'diffus
 type GraphNode = BackendGraphContract['nodes'][string];
 
 const compileBase = (
-  base: 'flux3' | 'qwen-image-2-1',
+  base: 'flux3' | 'minimax-h3-image' | 'qwen-image-2-1',
   shape: ModelShape,
   referenceImages: ImageWithDims[] = [],
   patch: Record<string, unknown> = {}
@@ -284,6 +284,59 @@ describe('compileEditGraph for Qwen-Image 2.1', () => {
         source: { height: 512, image_name: 'source.png', width: 512 },
       })
     ).toThrow(/multiple of 32/);
+  });
+});
+
+describe('compileEditGraph for MiniMax-H3-Image', () => {
+  const SINGLE_FILE: ModelShape = { label: 'single-file', overrides: { format: 'checkpoint' } };
+  const refs = [reference('b.png'), reference('a.png')];
+  const refImages = (graph: BackendGraphContract) =>
+    (graph.nodes.pos_cond?.reference_images as { image_name: string }[] | undefined)?.map((ref) => ref.image_name);
+
+  it('shows the encoder the source first, then the references, and gives the denoise the VAE that encodes them', () => {
+    const graph = compileBase('minimax-h3-image', DIFFUSERS, refs);
+
+    expect(refImages(graph)).toEqual(['source.png', 'b.png', 'a.png']);
+    expect(edgeInto(graph, 'denoise_latents', 'vae')?.source.node_id).toBe('model_loader');
+    // The 1024 x 1024 result is below the model's minimum area, so the denoise runs on 2048 x 2048.
+    expect(graph.nodes.denoise_latents).toMatchObject({ height: 2048, type: 'minimax_h3_image_denoise', width: 2048 });
+  });
+
+  it('records the mode, six steps and no CFG or scheduler on the denoise record the decode carries', () => {
+    const graph = compileBase('minimax-h3-image', DIFFUSERS, refs);
+
+    expect(coreMetadata(graph)).toMatchObject({
+      edit_source_image_name: 'source.png',
+      generation_mode: 'minimax_h3_image_edit',
+      steps: 6,
+    });
+    expect(coreMetadata(graph).cfg_scale).toBeUndefined();
+    expect(coreMetadata(graph).scheduler).toBeUndefined();
+    expect(edgeInto(graph, 'denoise_latents', 'metadata')?.source.node_id).toBe(coreMetadata(graph).id);
+    expect(edgeInto(graph, 'canvas_output', 'metadata')?.source.node_id).toBe('denoise_latents');
+    expect(edgeInto(graph, 'canvas_output', 'image')?.source.node_id).toBe('minimax_h3_image_l2i');
+    expect(graph.nodes.canvas_output).toMatchObject({ height: 1024, is_intermediate: false, type: 'img_resize' });
+    expect(refMetadata(graph)).toEqual([
+      { name: 'source.png', type: 'minimax_h3_image_reference_image' },
+      { name: 'b.png', type: 'minimax_h3_image_reference_image' },
+      { name: 'a.png', type: 'minimax_h3_image_reference_image' },
+    ]);
+  });
+
+  it('takes the source and fifteen references and refuses a seventeenth image', () => {
+    const fifteen = Array.from({ length: 15 }, (_, index) => reference(`${index}.png`));
+
+    expect(refImages(compileBase('minimax-h3-image', DIFFUSERS, fifteen))).toHaveLength(16);
+    expect(() => compileBase('minimax-h3-image', DIFFUSERS, [...fifteen, reference('x.png')])).toThrow(
+      /at most 16 reference images/
+    );
+  });
+
+  it('loads a single-file model with its component source, and refuses one without', () => {
+    expect(compileBase('minimax-h3-image', SINGLE_FILE).nodes.model_loader?.component_source).toBeTruthy();
+    expect(() => compileBase('minimax-h3-image', SINGLE_FILE, [], { componentSourceModel: null })).toThrow(
+      /component source/
+    );
   });
 });
 
@@ -568,6 +621,79 @@ describe('compileEditGraph with a painted area', () => {
       });
     }
   );
+
+  describe('MiniMax-H3-Image, which denoises below 2048 x 2048 pixels on a larger canvas', () => {
+    const compileH3 = (size: { width: number; height: number }, source: ImageWithDims, mask: ImageWithDims | null) => {
+      const { model, settings } = satisfiedSettingsFor('minimax-h3-image', DIFFUSERS);
+
+      return compileEditGraph({
+        mask,
+        model,
+        projectSettings: PROJECT,
+        referenceImages: [],
+        settings,
+        size,
+        source,
+      }).backendGraph;
+    };
+    const small = { height: 1024, width: 1024 };
+
+    it('pins the start latents and the mask at the canvas and pastes back at the result size', () => {
+      const graph = compileH3(small, { ...SOURCE, height: 1024, width: 1024 }, { ...MASK, height: 1024, width: 1024 });
+
+      expect(graph.nodes.denoise_latents).toMatchObject({ height: 2048, width: 2048 });
+      expect(graph.nodes.edit_resize_source).toMatchObject({ height: 2048, width: 2048 });
+      expect(graph.nodes.edit_resize_mask).toMatchObject({ height: 2048, width: 2048 });
+      expect(from(graph, 'edit_i2l', 'image')?.node_id).toBe('edit_resize_source');
+      expect(graph.nodes.edit_i2l?.type).toBe('minimax_h3_image_i2l');
+      expect(from(graph, 'denoise_latents', 'latents')?.node_id).toBe('edit_i2l');
+      expect(from(graph, 'create_gradient_mask', 'mask')?.node_id).toBe('edit_resize_mask');
+      expect(from(graph, 'denoise_latents', 'denoise_mask')?.node_id).toBe('create_gradient_mask');
+      // The decode is resized to the result, the faded mask too, and the base is the source as it is.
+      expect(graph.nodes.minimax_h3_image_l2i).toMatchObject({ is_intermediate: true });
+      expect(graph.nodes.canvas_l2i).toMatchObject({ height: 1024, type: 'img_resize', width: 1024 });
+      expect(graph.nodes.canvas_resize_output_mask_to_bbox).toMatchObject({ height: 1024, width: 1024 });
+      expect(graph.nodes.canvas_output).toMatchObject({
+        is_intermediate: false,
+        layer_base: { image_name: 'source.png' },
+        type: 'invokeai_img_blend',
+      });
+      expect(from(graph, 'canvas_output', 'layer_upper')?.node_id).toBe('canvas_l2i');
+      expect(from(graph, 'canvas_output', 'mask')?.node_id).toBe('canvas_resize_output_mask_to_bbox');
+      expect(from(graph, 'canvas_output', 'metadata')?.node_id).toBe('denoise_latents');
+      expect(coreMetadata(graph)).toMatchObject({ height: 1024, width: 1024 });
+    });
+
+    it('resizes the source to the result size for the paste-back when it has another size', () => {
+      const graph = compileH3(small, SOURCE, MASK);
+
+      expect(graph.nodes.edit_resize_base).toMatchObject({ height: 1024, width: 1024 });
+      expect(from(graph, 'canvas_output', 'layer_base')?.node_id).toBe('edit_resize_base');
+    });
+
+    it('resizes the decode back to the size asked for, without a mask', () => {
+      const graph = compileH3(small, SOURCE, null);
+
+      expect(graph.nodes.denoise_latents).toMatchObject({ height: 2048, width: 2048 });
+      expect(graph.nodes.canvas_output).toMatchObject({ height: 1024, is_intermediate: false, type: 'img_resize' });
+      expect(from(graph, 'canvas_output', 'image')?.node_id).toBe('minimax_h3_image_l2i');
+      expect(from(graph, 'canvas_output', 'metadata')?.node_id).toBe('denoise_latents');
+      expect(coreMetadata(graph)).toMatchObject({ height: 1024, width: 1024 });
+    });
+
+    it('denoises a size of 2048 x 2048 pixels or more as it is, with no resize', () => {
+      const wide = { height: 2048, width: 3072 };
+      const graph = compileH3(wide, SOURCE, null);
+      const masked = compileH3(wide, { ...SOURCE, height: 2048, width: 3072 }, { ...MASK, height: 2048, width: 3072 });
+
+      expect(graph.nodes.denoise_latents).toMatchObject({ height: 2048, width: 3072 });
+      expect(graph.nodes.canvas_output).toMatchObject({ type: 'minimax_h3_image_l2i' });
+      expect(Object.values(graph.nodes).some((node) => node.type === 'img_resize')).toBe(false);
+      expect(masked.nodes.canvas_resize_output_mask_to_bbox).toBeUndefined();
+      expect(masked.nodes.edit_resize_source).toBeUndefined();
+      expect(masked.nodes.canvas_l2i).toMatchObject({ type: 'minimax_h3_image_l2i' });
+    });
+  });
 
   it('uses the source and the mask as they are when the result has the source size', () => {
     const graph = compileMasked(FAMILIES[0], { height: 512, width: 512 });

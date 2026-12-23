@@ -42,7 +42,7 @@ const GENERATION_UI = {
 let container: HTMLDivElement;
 let root: Root;
 
-const renderWith = (base: 'flux2' | 'qwen-image', overrides: Record<string, unknown>) => {
+const renderWith = (base: 'flux2' | 'minimax-h3-image' | 'qwen-image', overrides: Record<string, unknown>) => {
   const { model, settings } = satisfiedSettingsFor(base, { label: 'm', overrides } as never);
   const values = normalizeInstructValues({ instruction: '', model, settings });
   const patchValues = vi.fn();
@@ -143,5 +143,22 @@ describe('Edit settings Advanced section', () => {
 
     expect(container.textContent).not.toContain('widgets.generate.timestepShift');
     expect(container.textContent).not.toContain('widgets.generate.encoderQuantization');
+  });
+});
+
+describe('Edit settings Render section', () => {
+  it('hides the steps, guidance and scheduler of MiniMax-H3-Image, whose sampling is fixed, and keeps the seed', () => {
+    renderWith('minimax-h3-image', { format: 'diffusers' });
+
+    expect(container.textContent).not.toContain('widgets.generate.steps');
+    expect(container.textContent).not.toContain('widgets.generate.scheduler');
+    expect(container.textContent).not.toContain('CFG');
+    expect(container.textContent).toContain('common.seed');
+  });
+
+  it('shows the steps for a model that samples with them', () => {
+    renderWith('flux2', { format: 'diffusers', variant: 'dev' });
+
+    expect(container.textContent).toContain('widgets.generate.steps');
   });
 });

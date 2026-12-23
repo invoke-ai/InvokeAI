@@ -43,6 +43,13 @@ export const EDIT_FAMILY_INFO: Record<EditBase, EditFamilyInfo> = {
     refType: 'flux2_reference_image',
     referenceTag: (imageNumber) => `<ref_image_${imageNumber - 1}>`,
   },
+  // The reference pipeline names the images `<Picture 1>`, `<Picture 2>`, ... in the order they are passed; the encoder
+  // prepends the same "Picture i: " label to each.
+  'minimax-h3-image': {
+    mode: 'minimax_h3_image_edit',
+    refType: 'minimax_h3_image_reference_image',
+    referenceTag: (imageNumber) => `<Picture ${imageNumber}>`,
+  },
   // Only the edit variant (`requires_variant`); Generate records the same reference type for its own Qwen-Edit graph.
   'qwen-image': { mode: 'qwen_image_edit', refType: 'qwen_image_reference_image' },
   'qwen-image-2-1': { mode: 'qwen_image_2_1_edit', refType: 'qwen_image_2_1_reference_image' },

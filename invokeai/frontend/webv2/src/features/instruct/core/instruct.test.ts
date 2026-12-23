@@ -44,7 +44,7 @@ const GGUF_SHAPE = { ggufEncoder: true, label: 'gguf', overrides: { format: 'ggu
 
 const image = (name: string) => ({ height: 100, image_name: name, width: 100 });
 
-const modelOf = (base: 'flux2' | 'flux3' | 'qwen-image-2-1') =>
+const modelOf = (base: 'flux2' | 'flux3' | 'minimax-h3-image' | 'qwen-image-2-1') =>
   satisfiedSettingsFor(base, {
     label: 'm',
     overrides: base === 'flux2' ? { format: 'diffusers', variant: 'dev' } : { format: 'diffusers' },
@@ -93,6 +93,39 @@ describe('output size', () => {
 
     expect(manual(1008, 1008)).toEqual({ height: 1024, width: 1024 });
     expect(manual(1, 100000)).toEqual({ height: limits.max, width: limits.min });
+  });
+});
+
+describe('output size of MiniMax-H3-Image', () => {
+  const h3 = modelOf('minimax-h3-image');
+  const resolve = (manual: { height: number; width: number } | null, parent = { height: 1, width: 1 }) =>
+    resolveEditOutputSize({ manual, model: h3, parent: { ...parent, isSource: false }, source: parent });
+
+  it('keeps a manual size below the minimum area exactly as typed, whatever the other side is', () => {
+    expect(resolve({ height: 2048, width: 1024 })).toEqual({ height: 2048, width: 1024 });
+    expect(resolve({ height: 1024, width: 1536 })).toEqual({ height: 1024, width: 1536 });
+    // A chain continues from the size it produced.
+    expect(resolve(null, { height: 1024, width: 1536 })).toEqual({ height: 1024, width: 1536 });
+  });
+
+  it('runs a small size on the larger canvas of the model and resizes the result back to it', () => {
+    const { model, settings } = satisfiedSettingsFor('minimax-h3-image', {
+      label: 'm',
+      overrides: { format: 'diffusers' },
+    });
+    const size = resolve({ height: 1024, width: 1536 });
+    const { backendGraph } = compileEditGraph({
+      model,
+      projectSettings: { useCpuNoise: true, useNsfwChecker: false, useWatermark: false },
+      referenceImages: [],
+      settings,
+      size,
+      source: { height: 1024, image_name: 'source.png', width: 1536 },
+    });
+
+    // 1.57 MP of the 4.19 MP minimum: sides scaled by 1.63 and rounded to the grid of 32.
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ height: 1664, width: 2496 });
+    expect(backendGraph.nodes.canvas_output).toMatchObject({ height: 1024, type: 'img_resize', width: 1536 });
   });
 });
 
@@ -367,7 +400,7 @@ describe('what Send allows is what compiles', () => {
 
   /** The reasons before Send for these values, and the message compile refuses with (both worded as Edit). */
   const both = (
-    base: 'flux3' | 'qwen-image-2-1',
+    base: 'flux3' | 'minimax-h3-image' | 'qwen-image-2-1',
     overrides: Record<string, unknown>,
     patch: Record<string, unknown>,
     size = { height: 1024, width: 1024 }
@@ -408,6 +441,18 @@ describe('what Send allows is what compiles', () => {
     expect(refusal).toMatch(/Vision Tower/);
     expect(reasons).toContain(refusal);
     expect(both(base, { format: 'gguf_quantized' }, {}).reasons).toEqual([]);
+  });
+
+  it('refuses MiniMax-H3-Image without its encoder or, as a single file, its component source, in the same words', () => {
+    const base = 'minimax-h3-image';
+    const noEncoder = both(base, { format: 'diffusers' }, { qwen3VLEncoderModel: null });
+    const noSource = both(base, { format: 'checkpoint' }, { componentSourceModel: null });
+
+    expect(noEncoder.refusal).toMatch(/^Edit needs a Qwen3-VL Encoder/);
+    expect(noEncoder.reasons).toContain(noEncoder.refusal);
+    expect(noSource.refusal).toMatch(/^Edit needs a component source for single-file/);
+    expect(noSource.reasons).toContain(noSource.refusal);
+    expect(both(base, { format: 'checkpoint' }, {}).reasons).toEqual([]);
   });
 
   it('refuses a sixth image for Qwen-Image-Edit, in the same words: the source and four references', () => {
@@ -467,7 +512,16 @@ describe('edit bases', () => {
     'qwen-image': { label: 'edit', overrides: { format: 'diffusers', variant: 'edit' } },
   } as const;
   const modelFor = (
-    base: 'flux2' | 'flux3' | 'krea-2' | 'qwen-image' | 'qwen-image-2-1' | 'sdxl' | 'flux' | 'z-image'
+    base:
+      | 'flux2'
+      | 'flux3'
+      | 'krea-2'
+      | 'minimax-h3-image'
+      | 'qwen-image'
+      | 'qwen-image-2-1'
+      | 'sdxl'
+      | 'flux'
+      | 'z-image'
   ) =>
     satisfiedSettingsFor(
       base,
@@ -476,7 +530,17 @@ describe('edit bases', () => {
 
   it('are exactly the models the picker accepts', () => {
     const accepted = (
-      ['flux2', 'flux3', 'krea-2', 'qwen-image', 'qwen-image-2-1', 'sdxl', 'flux', 'z-image'] as const
+      [
+        'flux2',
+        'flux3',
+        'krea-2',
+        'minimax-h3-image',
+        'qwen-image',
+        'qwen-image-2-1',
+        'sdxl',
+        'flux',
+        'z-image',
+      ] as const
     ).filter((base) => isInstructEditModel(modelFor(base)));
 
     expect([...accepted].sort()).toEqual([...EDIT_BASES].sort());
@@ -508,6 +572,14 @@ describe('edit bases', () => {
     ]);
     expect(getInstructReferenceTag(modelFor('flux2'), 1)).toBeUndefined();
     expect(getInstructReferenceTag(null, 1)).toBeUndefined();
+  });
+
+  it('name MiniMax-H3-Image images <Picture N> from one', () => {
+    expect([1, 2, 16].map((number) => getInstructReferenceTag(modelFor('minimax-h3-image'), number))).toEqual([
+      '<Picture 1>',
+      '<Picture 2>',
+      '<Picture 16>',
+    ]);
   });
 });
 

@@ -300,39 +300,43 @@ const RenderSection = () => {
   return (
     <GenerationSettingsSection label={t('widgets.instruct.render')} sectionId={SectionIds.render} defaultOpen>
       <Stack gap="2.5">
-        <ScrubberField
-          defaultValue={defaults?.steps}
-          inputMax={Number.MAX_SAFE_INTEGER}
-          label={t('widgets.generate.steps')}
-          marks={defaults ? [defaults.steps] : undefined}
-          max={STEPS_SLIDER_MAX}
-          min={1}
-          step={1}
-          value={settings.steps}
-          onChange={(steps) => Number.isFinite(steps) && patchSettings({ steps })}
-        />
-        <ScrubberField
-          defaultValue={defaults?.cfgScale}
-          error={getGuidanceBoundReason(model, settings.cfgScale)}
-          inputMax={getGuidanceInputMax(policy.guidanceMax)}
-          label={policy.guidanceLabel}
-          marks={defaults ? [defaults.cfgScale] : undefined}
-          max={getGuidanceSliderMax(policy.guidanceMin, policy.guidanceMax)}
-          min={policy.guidanceMin}
-          step={0.5}
-          value={settings.cfgScale}
-          onChange={(cfgScale) => Number.isFinite(cfgScale) && patchSettings({ cfgScale })}
-        />
-        {policy.schedulerVisible ? (
-          <Field label={t('widgets.generate.scheduler')} labelPlacement="inside">
-            <Combobox
-              aria-label={t('widgets.generate.scheduler')}
-              options={getSchedulerOptions(model, settings.scheduler)}
-              value={settings.scheduler}
-              onValueChange={(scheduler) => patchSettings({ scheduler })}
+        {policy.samplingFixed ? null : (
+          <>
+            <ScrubberField
+              defaultValue={defaults?.steps}
+              inputMax={Number.MAX_SAFE_INTEGER}
+              label={t('widgets.generate.steps')}
+              marks={defaults ? [defaults.steps] : undefined}
+              max={STEPS_SLIDER_MAX}
+              min={1}
+              step={1}
+              value={settings.steps}
+              onChange={(steps) => Number.isFinite(steps) && patchSettings({ steps })}
             />
-          </Field>
-        ) : null}
+            <ScrubberField
+              defaultValue={defaults?.cfgScale}
+              error={getGuidanceBoundReason(model, settings.cfgScale)}
+              inputMax={getGuidanceInputMax(policy.guidanceMax)}
+              label={policy.guidanceLabel}
+              marks={defaults ? [defaults.cfgScale] : undefined}
+              max={getGuidanceSliderMax(policy.guidanceMin, policy.guidanceMax)}
+              min={policy.guidanceMin}
+              step={0.5}
+              value={settings.cfgScale}
+              onChange={(cfgScale) => Number.isFinite(cfgScale) && patchSettings({ cfgScale })}
+            />
+            {policy.schedulerVisible ? (
+              <Field label={t('widgets.generate.scheduler')} labelPlacement="inside">
+                <Combobox
+                  aria-label={t('widgets.generate.scheduler')}
+                  options={getSchedulerOptions(model, settings.scheduler)}
+                  value={settings.scheduler}
+                  onValueChange={(scheduler) => patchSettings({ scheduler })}
+                />
+              </Field>
+            ) : null}
+          </>
+        )}
         <SeedField
           batchCount={variants}
           label={t('common.seed')}

@@ -324,7 +324,7 @@ const IMAGE_RECALL_CONTRACT = {
 
   edit_source_image_name: {
     consumed:
-      'With an Edit `generation_mode` (`flux2_edit`, `flux3_edit`, `qwen_image_edit`, `qwen_image_2_1_edit`) it sends Recall All and Remix to Edit (the source is the continue point; ' +
+      'With an Edit `generation_mode` (`flux2_edit`, `flux3_edit`, `qwen_image_edit`, `qwen_image_2_1_edit`, `minimax_h3_image_edit`) it sends Recall All and Remix to Edit (the source is the continue point; ' +
       '`ref_images` minus the source are the extra references). Recall into Generate reproduces the run from ' +
       '`ref_images`, which lists the source first. For `qwen_image_edit` this is approximate: the Qwen-Edit graph of Generate uses the older ' +
       'single-reference layout, so it does not reproduce the Edit run.',
@@ -593,6 +593,7 @@ const canvasCase = (testCase: CanvasRecordCase, baseline: GenerateWidgetValues):
 const EDIT_REFERENCE_TYPES = {
   flux2: 'flux2_reference_image',
   flux3: 'flux2_reference_image',
+  'minimax-h3-image': 'minimax_h3_image_reference_image',
   'qwen-image': 'qwen_image_reference_image',
   'qwen-image-2-1': 'qwen_image_2_1_reference_image',
 } as const satisfies Record<EditBase, string>;

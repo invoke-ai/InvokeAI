@@ -2559,6 +2559,10 @@ describe('getInstructionEditSupport', () => {
       img2imgStart: false,
       maxReferenceImages: 4,
     });
+    expect(getInstructionEditSupport(createModel('minimax-h3-image'))).toEqual({
+      img2imgStart: false,
+      maxReferenceImages: 16,
+    });
   });
 
   it('offers only the bases Edit has a family for, whatever the backend declares', () => {

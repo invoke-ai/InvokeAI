@@ -6,13 +6,19 @@ import type {
 import type { FamilyLatentSpace, FamilyPipelineInput, GraphOutput } from '@features/generation/core/familyGraph';
 import type { CompiledGenerateGraph, ImageWithDims, MainModelConfig } from '@features/generation/core/types';
 
-import { type EditBase, getInstructionEditSupport } from '@features/generation/core/baseGenerationPolicies';
+import {
+  type EditBase,
+  getGenerationDimensions,
+  getInstructionEditSupport,
+} from '@features/generation/core/baseGenerationPolicies';
 import {
   addFluxKontextImages,
   addFlux3ReferenceImages,
   addQwenImage21ReferenceImages,
   buildFlux2Pipeline,
   buildFlux3Pipeline,
+  buildMiniMaxH3ImagePipeline,
+  MINIMAX_H3_IMAGE_RECORD,
   buildQwenImage21Pipeline,
   buildQwenImagePipeline,
 } from '@features/generation/core/graph';
@@ -24,6 +30,7 @@ import {
   toGraphContract,
 } from '@features/generation/core/graphBuilder';
 import { addGradientDenoiseMask, addMaskPasteBack } from '@features/generation/core/maskCompositing';
+import { getMiniMaxH3ImageCanvasSize } from '@features/generation/core/minimaxH3ImageCanvas';
 
 import { type EditBox, toEditBoxRows } from './editBoxes';
 import {
@@ -77,6 +84,8 @@ interface EditFamilyGraph {
   /** The denoise a mask pins and the latent space the source is encoded into for it. */
   denoise: BackendInvocationContract;
   latents: FamilyLatentSpace;
+  /** The size the denoise runs at where it is not the result's: the decode is resized to the result's size. */
+  denoiseSize?: { width: number; height: number };
   /** `output`, or an upstream node that passes the record on to it (Qwen-Image 2.1's denoise adds its own keys). */
   metadataNode: BackendInvocationContract;
   /** The family's keys of the metadata record. */
@@ -148,6 +157,34 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
           scheduler: 'euler',
         },
         metadataNode: output,
+        output,
+      };
+    },
+  },
+  'minimax-h3-image': {
+    build: (input) => {
+      // As in Generate: a size below the model's minimum area is denoised on a larger canvas at its aspect and the
+      // decode is resized back, so the result keeps the size the user sees.
+      const { grid, max } = getGenerationDimensions(input.model);
+      const denoiseSize = getMiniMaxH3ImageCanvasSize(input.size, grid, max);
+      const pipeline = buildMiniMaxH3ImagePipeline(
+        { ...toPipelineInput(input), denoiseSize },
+        {
+          // The source is Picture 1.
+          referenceImages: input.images.map((image) => ({ image_name: image.image_name })),
+          resultSize: input.size,
+        }
+      );
+      const { denoise, graph, latents, output } = pipeline;
+
+      return {
+        denoise,
+        denoiseSize,
+        graph,
+        latents,
+        metadata: MINIMAX_H3_IMAGE_RECORD,
+        // The denoise records its own mode, steps and LoRAs on top of this record, so metadata passes through it.
+        metadataNode: denoise,
         output,
       };
     },
@@ -235,26 +272,38 @@ const atSize = (
       };
 
 /**
- * Limits the step to the mask: the source, at the result's size, is encoded as the denoise's start latents, the mask
- * pins them outside the painted area while the denoise still starts from noise inside it, and the decode is pasted back
- * over the source with a faded edge, so the kept area stays the source's pixels.
+ * Limits the step to the mask: the source, at the denoise's size, is encoded as its start latents, the mask pins them
+ * outside the painted area while the denoise still starts from noise inside it, and the decode is pasted back over the
+ * source with a faded edge, so the kept area stays the source's pixels. Where the denoise runs on a larger canvas than
+ * the result, the paste-back works at the result's size.
  */
 const addEditMask = (
   graph: BackendGraphContract,
   { denoise, latents }: Pick<EditFamilyGraph, 'denoise' | 'latents'>,
-  { mask, size, source }: { mask: ImageWithDims; size: { width: number; height: number }; source: ImageWithDims }
+  {
+    denoiseSize,
+    mask,
+    size,
+    source,
+  }: {
+    denoiseSize: { width: number; height: number };
+    mask: ImageWithDims;
+    size: { width: number; height: number };
+    source: ImageWithDims;
+  }
 ): void => {
-  const sourceAtSize = atSize(graph, 'edit_resize_source', source, size);
-  const maskAtSize = atSize(graph, 'edit_resize_mask', mask, size);
+  const sourceAtDenoise = atSize(graph, 'edit_resize_source', source, denoiseSize);
+  const maskAtDenoise = atSize(graph, 'edit_resize_mask', mask, denoiseSize);
+  const isCanvas = denoiseSize.width !== size.width || denoiseSize.height !== size.height;
   const encode = addNode(graph, {
     id: 'edit_i2l',
-    ...('node' in sourceAtSize ? {} : { image: sourceAtSize }),
+    ...('node' in sourceAtDenoise ? {} : { image: sourceAtDenoise }),
     type: latents.encodeType,
     ...(latents.fp32 === undefined ? {} : { fp32: latents.fp32 }),
   });
 
-  if ('node' in sourceAtSize) {
-    addEdge(graph, sourceAtSize.node, sourceAtSize.field, encode, 'image');
+  if ('node' in sourceAtDenoise) {
+    addEdge(graph, sourceAtDenoise.node, sourceAtDenoise.field, encode, 'image');
   }
   addEdge(graph, latents.vae.node, latents.vae.field, encode, 'vae');
   addEdge(graph, encode, 'latents', denoise, 'latents');
@@ -262,17 +311,19 @@ const addEditMask = (
   const gradientMask = addGradientDenoiseMask(graph, {
     coherence: EDIT_MASK_COMPOSITING,
     denoise,
-    image: sourceAtSize,
+    image: sourceAtDenoise,
     latents,
-    mask: maskAtSize,
+    mask: maskAtDenoise,
   });
 
   addMaskPasteBack(graph, {
-    base: sourceAtSize,
+    base: isCanvas ? atSize(graph, 'edit_resize_base', source, size) : sourceAtDenoise,
     fadeSizePx: EDIT_MASK_COMPOSITING.maskBlur,
     isIntermediate: false,
     mask: { field: 'expanded_mask_area', node: gradientMask },
     outputOnlyMaskedRegions: false,
+    // The faded mask is made at the denoise's size; the decode is already the result's.
+    ...(isCanvas ? { resizeMaskTo: size } : {}),
   });
 };
 
@@ -313,7 +364,7 @@ export const compileEditGraph = ({
   }
 
   const runtimeProjectSettings = { ...projectSettings, randDevice };
-  const { denoise, graph, latents, metadata, metadataNode, negativePrompt, output } = family.build({
+  const { denoise, denoiseSize, graph, latents, metadata, metadataNode, negativePrompt, output } = family.build({
     images,
     masked: mask !== null,
     model,
@@ -348,7 +399,7 @@ export const compileEditGraph = ({
 
   // After the record reaches the decode, so the composite that takes over the output takes the record with it.
   if (mask) {
-    addEditMask(graph, { denoise, latents }, { mask, size, source });
+    addEditMask(graph, { denoise, latents }, { denoiseSize: denoiseSize ?? size, mask, size, source });
   }
 
   addOutputPostprocessors(graph, runtimeProjectSettings, false);

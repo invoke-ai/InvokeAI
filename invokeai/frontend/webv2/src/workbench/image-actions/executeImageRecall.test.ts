@@ -1793,13 +1793,21 @@ describe.each([
     scheduler: 'euler',
     shape: { label: 'diffusers', overrides: { format: 'diffusers' } },
   },
+  // The record states six steps and no CFG or scheduler, so recall settles on the model's own steps and CFG and its
+  // default scheduler.
+  {
+    base: 'minimax-h3-image' as const,
+    fixedSampling: { cfgScale: 1, steps: 6 },
+    scheduler: 'euler_a',
+    shape: { label: 'diffusers', overrides: { format: 'diffusers' } },
+  },
   {
     base: 'qwen-image-2-1' as const,
     label: 'gguf encoder and vision tower',
     scheduler: 'euler',
     shape: { ggufEncoder: true as const, label: 'gguf', overrides: { format: 'gguf_quantized' } },
   },
-])('an Edit record round-trips into Edit ($base $label)', ({ base: edited, scheduler, shape }) => {
+])('an Edit record round-trips into Edit ($base $label)', ({ base: edited, fixedSampling, scheduler, shape }) => {
   const base = recallTunedSettingsFor(edited, shape);
   // A GGUF encoder runs only beside its Vision Tower, which the tuned fixture leaves out.
   const components =
@@ -1822,7 +1830,10 @@ describe.each([
     edited === 'qwen-image' ? {} : { qwenImageEncoderQuantization: 'none' as const, qwenImageShift: null };
   // A Diffusers main loads its own encoder and VAE, so a source left in the panel never reaches the record or recall.
   const unloadedSource = base.model.format === 'diffusers' ? { componentSourceModel: null } : {};
-  const tuned = { ...base, settings: { ...base.settings, ...components, ...qwenOnly, ...unloadedSource, scheduler } };
+  const tuned = {
+    ...base,
+    settings: { ...base.settings, ...components, ...qwenOnly, ...unloadedSource, ...fixedSampling, scheduler },
+  };
   const extra = { height: 256, image_name: 'extra.png', width: 256 };
   const source = { height: 256, image_name: 'source.png', width: 256 };
   const projectSettings = { useCpuNoise: true, useNsfwChecker: false, useWatermark: false };

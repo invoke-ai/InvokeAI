@@ -2006,21 +2006,22 @@ export const addQwenImage21ReferenceImages = (
   addEdge(graph, latentsCollect, 'collection', nodes.denoise, 'reference_latents');
 };
 
-const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
-  settings,
-  model,
-  outputIsIntermediate,
-  projectSettings,
-  options
-) => {
-  const { grid, max } = getGenerationDimensions(model);
-  const requested = { height: settings.height, width: settings.width };
-  // A request below the model's minimum area is denoised on a larger canvas and resized back after the decode.
-  const canvas = options?.sizeIsFinal ? requested : getMiniMaxH3ImageCanvasSize(requested, grid, max);
+interface MiniMaxH3ImagePipelineExtras {
+  /** The references the encoder reads through its vision tower and the denoise VAE-encodes, in order. */
+  referenceImages?: readonly { image_name: string }[];
+  /** The size of the result where it is not the denoise size: the decode is resized to it. */
+  resultSize?: { width: number; height: number };
+}
+
+/** Loader, LoRAs, encoder, denoise and decode of MiniMax-H3-Image; the record and its recall entries are the caller's. */
+export const buildMiniMaxH3ImagePipeline = (input: FamilyPipelineInput, extras: MiniMaxH3ImagePipelineExtras = {}) => {
+  const { model, settings } = input;
+  const canvas = input.denoiseSize;
+  const requested = extras.resultSize ?? canvas;
   const needsResize = canvas.width !== requested.width || canvas.height !== requested.height;
   const componentSource = getCompatibleComponentSource(settings, model);
   const encoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isMiniMaxH3ImageEncoder);
-  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'minimax_h3_image_reference_image');
+  const referenceImages = extras.referenceImages ?? [];
 
   const graph: BackendGraphContract = { edges: [], id: createId('minimax_h3_image_graph'), nodes: {} };
   // Positive-only: the model is distilled to one pass, so there is no negative prompt and no guidance.
@@ -2042,9 +2043,7 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
   const posCond = addNode(graph, {
     id: 'pos_cond',
     // The encoder reads the references through its vision tower; the denoise encodes them with the VAE itself.
-    ...(referenceImages.length > 0
-      ? { reference_images: referenceImages.map(({ config }) => toImageField(config.image!)) }
-      : {}),
+    ...(referenceImages.length > 0 ? { reference_images: [...referenceImages] } : {}),
     type: 'minimax_h3_image_text_encoder',
   });
   const denoise = addNode(graph, {
@@ -2054,16 +2053,16 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
     width: canvas.width,
   });
   const decode = addNode(graph, {
-    id: needsResize ? 'minimax_h3_image_l2i' : 'canvas_output',
-    is_intermediate: needsResize || outputIsIntermediate,
+    id: needsResize ? 'minimax_h3_image_l2i' : input.output.id,
+    is_intermediate: needsResize || input.output.isIntermediate,
     type: 'minimax_h3_image_l2i',
     use_cache: false,
   });
   const output = needsResize
     ? addNode(graph, {
         height: requested.height,
-        id: 'canvas_output',
-        is_intermediate: outputIsIntermediate,
+        id: input.output.id,
+        is_intermediate: input.output.isIntermediate,
         resample_mode: 'lanczos',
         type: 'img_resize',
         use_cache: false,
@@ -2084,14 +2083,6 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
   if (needsResize) {
     addEdge(graph, decode, 'image', output, 'image');
   }
-  // The denoise records its own mode, steps and LoRAs on top of this record, so the metadata passes through it.
-  addMetadata(graph, denoise, settings, model, 'minimax_h3_image_txt2img', projectSettings, {
-    cfg_scale: undefined,
-    scheduler: undefined,
-    steps: MINIMAX_H3_IMAGE_STEPS,
-  });
-  addEdge(graph, denoise, 'metadata', output, 'metadata');
-  addReferenceImageMetadata(graph, settings);
 
   return {
     conditioning: null,
@@ -2100,7 +2091,41 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
     graph,
     latents: { encodeType: MINIMAX_H3_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    output,
   };
+};
+
+/** The record the denoise completes with its own mode, steps and LoRAs; the same keys whatever the mode. */
+export const MINIMAX_H3_IMAGE_RECORD = { cfg_scale: undefined, scheduler: undefined, steps: MINIMAX_H3_IMAGE_STEPS };
+
+const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
+  settings,
+  model,
+  outputIsIntermediate,
+  projectSettings,
+  options
+) => {
+  const { grid, max } = getGenerationDimensions(model);
+  const requested = { height: settings.height, width: settings.width };
+  // A request below the model's minimum area is denoised on a larger canvas and resized back after the decode.
+  const canvas = options?.sizeIsFinal ? requested : getMiniMaxH3ImageCanvasSize(requested, grid, max);
+  const pipeline = buildMiniMaxH3ImagePipeline(
+    toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, canvas),
+    {
+      referenceImages: getEnabledReferenceImages(settings.referenceImages, 'minimax_h3_image_reference_image').map(
+        ({ config }) => toImageField(config.image!)
+      ),
+      resultSize: requested,
+    }
+  );
+  const { denoise, graph, output } = pipeline;
+
+  // The denoise records its own mode, steps and LoRAs on top of this record, so the metadata passes through it.
+  addMetadata(graph, denoise, settings, model, 'minimax_h3_image_txt2img', projectSettings, MINIMAX_H3_IMAGE_RECORD);
+  addEdge(graph, denoise, 'metadata', output, 'metadata');
+  addReferenceImageMetadata(graph, settings);
+
+  return pipeline;
 };
 
 interface MossImagePipelineExtras extends PipelineExtras {
