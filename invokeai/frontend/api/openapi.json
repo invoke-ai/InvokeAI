@@ -43471,6 +43471,16 @@
             "orig_required": true,
             "title": "Qwen3-VL Encoder"
           },
+          "is_compiled_caption": {
+            "default": false,
+            "description": "True when the input prompt is already a compiled or upsampled caption (e.g. from flux3_prompt_upsampler), so recall preserves the original user prompt.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Is Compiled Caption",
+            "type": "boolean"
+          },
           "type": {
             "const": "flux3_text_encoder",
             "default": "flux3_text_encoder",
@@ -95777,11 +95787,13 @@
               "source_video_start_frame",
               "source_video_end_frame",
               "ideogram4_steps",
+              "krea2_seed_variance_randomize_percent",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
-              "moss_image_uncond_skip_layers"
+              "moss_image_uncond_skip_layers",
+              "z_image_seed_variance_randomize_percent"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -95912,11 +95924,13 @@
               "source_video_start_frame",
               "source_video_end_frame",
               "ideogram4_steps",
+              "krea2_seed_variance_randomize_percent",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
-              "moss_image_uncond_skip_layers"
+              "moss_image_uncond_skip_layers",
+              "z_image_seed_variance_randomize_percent"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -98218,7 +98232,7 @@
             "description": "The prompt text",
             "title": "Prompt"
           },
-          "minimax_h3_text_encoder_model": {
+          "qwen3_vl_encoder": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ModelIdentifierField"
@@ -98228,7 +98242,7 @@
               }
             ],
             "default": null,
-            "description": "Standalone MiniMax H3 text encoder model"
+            "description": "Standalone Qwen3-VL text encoder model"
           },
           "minimax_h3_image_component_source": {
             "anyOf": [

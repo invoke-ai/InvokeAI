@@ -709,3 +709,39 @@ def test_custom_component_source_preserves_lora_bearing_wrapper_in_metadata_item
     assert isinstance(saved, dict)
     assert saved["text_encoder"]["key"] == "enc-key"
     assert saved["loras"] == [{"lora": lora_id.model_dump(), "weight": 0.9}]
+
+
+def test_seed_variance_randomize_percent_accepts_integer_and_float_extractors() -> None:
+    from invokeai.app.invocations.metadata_constants import CORE_FLOAT_LABELS, CORE_INTEGER_LABELS
+    from invokeai.app.invocations.metadata_linked import MetadataToFloatInvocation, MetadataToIntegerInvocation
+
+    ctx = SimpleNamespace()
+    for key in ("krea2_seed_variance_randomize_percent", "z_image_seed_variance_randomize_percent"):
+        assert key in CORE_INTEGER_LABELS
+        assert key in CORE_FLOAT_LABELS
+        assert key in get_args(CORE_LABELS_INTEGER)
+        assert key in get_args(CORE_LABELS_FLOAT)
+
+        int_md = MetadataField.model_validate({key: 25})
+        assert (
+            MetadataToIntegerInvocation(id=f"int-{key}", label=key, default_value=0, metadata=int_md).invoke(ctx).value
+            == 25
+        )
+        assert (
+            MetadataToFloatInvocation(id=f"flt-int-{key}", label=key, default_value=0.0, metadata=int_md)
+            .invoke(ctx)
+            .value
+            == 25.0
+        )
+
+        flt_md = MetadataField.model_validate({key: 12.5})
+        assert (
+            MetadataToFloatInvocation(id=f"flt-{key}", label=key, default_value=0.0, metadata=flt_md).invoke(ctx).value
+            == 12.5
+        )
+        assert (
+            MetadataToIntegerInvocation(id=f"int-flt-{key}", label=key, default_value=0, metadata=flt_md)
+            .invoke(ctx)
+            .value
+            == 12
+        )

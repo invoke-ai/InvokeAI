@@ -710,36 +710,46 @@ def _ref_image_dedup_key(entry: Any) -> Optional[tuple[Any, Any, Any]]:
     return (cfg_type, image_name, model_key)
 
 
+def _extract_model_identifier(field: Any) -> Optional[ModelIdentifierField]:
+    """Safely extract ModelIdentifierField from an encoder wrapper or submodel field,
+    ignoring test mocks (MagicMock), strings, and non-model objects."""
+    if field is None:
+        return None
+    val = getattr(field, "text_encoder", field)
+    if isinstance(val, ModelIdentifierField):
+        return val
+    if isinstance(val, dict) and "key" in val:
+        try:
+            return ModelIdentifierField.model_validate(val)
+        except Exception:
+            return None
+    return None
+
+
 def extract_encoder_model(
     field: Any,
     *,
     expected_types: Optional[frozenset[ModelType]] = None,
 ) -> Optional[ModelIdentifierField]:
-    """Safely extract ModelIdentifierField from an encoder wrapper or submodel field,
+    """Safely extract a standalone encoder ModelIdentifierField from an encoder wrapper or submodel field,
     ignoring test mocks (MagicMock), strings, and non-model objects.
 
-    When ``expected_types`` is provided, only models whose ``type`` is in ``expected_types`` are returned."""
-    if field is None:
-        return None
-    val = getattr(field, "text_encoder", field)
-    model: Optional[ModelIdentifierField] = None
-    if isinstance(val, ModelIdentifierField):
-        model = val
-    elif isinstance(val, dict) and "key" in val:
-        try:
-            model = ModelIdentifierField.model_validate(val)
-        except Exception:
-            return None
+    When ``expected_types`` is omitted, ``ModelType.Main`` is rejected so bundled checkpoints are never
+    written into standalone encoder slots. Pass ``expected_types`` explicitly to restrict or allow types."""
+    model = _extract_model_identifier(field)
     if model is None:
         return None
-    if expected_types is not None and model.type not in expected_types:
+    if expected_types is None:
+        if model.type == ModelType.Main:
+            return None
+    elif model.type not in expected_types:
         return None
     return model
 
 
 def extract_component_source(field: Any) -> Optional[ModelIdentifierField]:
     """Safely extract a component source ModelIdentifierField from a direct field or wrapper."""
-    return extract_encoder_model(field)
+    return _extract_model_identifier(field)
 
 
 def extract_standalone_encoder_and_source(
@@ -753,7 +763,7 @@ def extract_standalone_encoder_and_source(
     encoder pairs with a ``Main`` Diffusers source on ``connectors``, ``tokenizer``, or ``processor``
     (LTX-2, MiniMax H3, MiniMax-H3-Image), both ``(standalone_encoder, source)`` are returned.
     ``build_denoise_metadata()`` drops ``*_component_source`` when it matches the denoise main model."""
-    model = extract_encoder_model(field)
+    model = _extract_model_identifier(field)
     if model is None:
         return None, None
     if model.type == ModelType.Main:
@@ -761,7 +771,7 @@ def extract_standalone_encoder_and_source(
     standalone = None if (expected_encoder_types is not None and model.type not in expected_encoder_types) else model
     source: Optional[ModelIdentifierField] = None
     for attr in ("connectors", "tokenizer", "processor"):
-        candidate = extract_encoder_model(getattr(field, attr, None))
+        candidate = _extract_model_identifier(getattr(field, attr, None))
         if candidate is not None and candidate.type == ModelType.Main:
             source = candidate
             break
@@ -946,13 +956,16 @@ def extract_conditioning_metadata(
         if color_palette is not None and "ideogram4_color_palette" not in updates:
             updates["ideogram4_color_palette"] = color_palette
 
-        ideogram4_caption = _get(item, "ideogram4_caption")
-        if ideogram4_caption is not None and "ideogram4_caption" not in updates:
-            updates["ideogram4_caption"] = ideogram4_caption
-
         quantization = _get(item, "quantization")
         if quantization is not None and "qwen_image_quantization" not in updates:
             updates["qwen_image_quantization"] = quantization
+
+    # Compiled caption / layout prompts belong strictly to positive conditioning; extracting them from
+    # negative conditioning would make build_denoise_metadata() preserve a stale positive_prompt.
+    for item in pos_list:
+        ideogram4_caption = _get(item, "ideogram4_caption")
+        if ideogram4_caption is not None and "ideogram4_caption" not in updates:
+            updates["ideogram4_caption"] = ideogram4_caption
 
         flux3_caption = _get(item, "flux3_caption")
         if flux3_caption is not None and "flux3_caption" not in updates:

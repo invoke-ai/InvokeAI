@@ -2371,6 +2371,7 @@ describe('Diffusers main that supplied its own VAE', () => {
     ['qwen-image-2-1', {}, ['qwen3VLEncoderModel', 'vae']],
     ['ernie-image', {}, ['mistralEncoderModel', 'vae']],
     ['ideogram-4', {}, ['ideogram4UnconditionalModel', 'qwen3VLEncoderModel', 'vae']],
+    ['minimax-h3-image', { submodels: { text_encoder: {} } }, ['qwen3VLEncoderModel']],
   ] as const;
 
   it.each(BUNDLED_CASES)(
@@ -2462,6 +2463,55 @@ describe('Diffusers main that supplied its own VAE', () => {
     expect(coreMetadata(original.backendGraph)).not.toHaveProperty('vae');
     expect(result?.values.vae).toBeNull();
     expect(coreMetadata(recalled.backendGraph)).not.toHaveProperty('vae');
+  });
+});
+
+describe('MiniMax-H3-Image recall', () => {
+  it('restores a standalone Qwen3-VL encoder alongside a distinct component source', () => {
+    const singleFile: MainModelConfig = {
+      base: 'minimax-h3-image',
+      format: 'checkpoint',
+      key: 'h3-image-single-file',
+      name: 'MiniMax-H3-Image INT8',
+      type: 'main',
+    };
+    const componentSource: MainModelConfig = {
+      base: 'minimax-h3-image',
+      format: 'diffusers',
+      key: 'h3-image-components',
+      name: 'MiniMax-H3-Image Components',
+      submodels: {},
+      type: 'main',
+    };
+    const h3Encoder: ComponentModelConfig = {
+      base: 'minimax-h3',
+      key: 'h3-encoder',
+      name: 'MiniMax H3 Text Encoder',
+      type: 'qwen3_vl_encoder',
+    };
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ model: sdxlModel, modelKey: sdxlModel.key }),
+      image,
+      kind: 'all',
+      metadata: {
+        generation_mode: 'minimax_h3_image_txt2img',
+        height: 2048,
+        minimax_h3_image_component_source: { key: componentSource.key },
+        model: { key: singleFile.key },
+        positive_prompt: 'a recalled prompt',
+        qwen3_vl_encoder: { key: h3Encoder.key },
+        width: 2048,
+      },
+      models: [singleFile, componentSource, h3Encoder],
+      supportedModels: [singleFile, componentSource],
+      vaeModels: [],
+    });
+
+    expect(result?.values.model).toBe(singleFile);
+    expect(result?.values.componentSourceModel).toBe(componentSource);
+    expect(result?.values.qwen3VLEncoderModel).toBe(h3Encoder);
+    expect(result?.cleared).toEqual([]);
   });
 });
 

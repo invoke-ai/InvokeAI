@@ -17042,6 +17042,12 @@ export type components = {
              */
             qwen3_vl_encoder?: components["schemas"]["Qwen3VLEncoderField"] | null;
             /**
+             * Is Compiled Caption
+             * @description True when the input prompt is already a compiled or upsampled caption (e.g. from flux3_prompt_upsampler), so recall preserves the original user prompt.
+             * @default false
+             */
+            is_compiled_caption?: boolean;
+            /**
              * type
              * @default flux3_text_encoder
              * @constant
@@ -41166,7 +41172,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "width" | "height" | "seed" | "steps" | "clip_skip" | "cfg_scale_start_step" | "cfg_scale_end_step" | "refiner_steps" | "pid_steps" | "tile_width" | "tile_height" | "tile_overlap" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "ideogram4_steps" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_context_frames" | "minimax_h3_hybrid_start_block" | "moss_image_uncond_skip_layers";
+            label?: "* CUSTOM LABEL *" | "width" | "height" | "seed" | "steps" | "clip_skip" | "cfg_scale_start_step" | "cfg_scale_end_step" | "refiner_steps" | "pid_steps" | "tile_width" | "tile_height" | "tile_overlap" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "ideogram4_steps" | "krea2_seed_variance_randomize_percent" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_context_frames" | "minimax_h3_hybrid_start_block" | "moss_image_uncond_skip_layers" | "z_image_seed_variance_randomize_percent";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -41219,7 +41225,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "width" | "height" | "seed" | "steps" | "clip_skip" | "cfg_scale_start_step" | "cfg_scale_end_step" | "refiner_steps" | "pid_steps" | "tile_width" | "tile_height" | "tile_overlap" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "ideogram4_steps" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_context_frames" | "minimax_h3_hybrid_start_block" | "moss_image_uncond_skip_layers";
+            label?: "* CUSTOM LABEL *" | "width" | "height" | "seed" | "steps" | "clip_skip" | "cfg_scale_start_step" | "cfg_scale_end_step" | "refiner_steps" | "pid_steps" | "tile_width" | "tile_height" | "tile_overlap" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "ideogram4_steps" | "krea2_seed_variance_randomize_percent" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_context_frames" | "minimax_h3_hybrid_start_block" | "moss_image_uncond_skip_layers" | "z_image_seed_variance_randomize_percent";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -42385,10 +42391,10 @@ export type components = {
              */
             prompt?: string | null;
             /**
-             * @description Standalone MiniMax H3 text encoder model
+             * @description Standalone Qwen3-VL text encoder model
              * @default null
              */
-            minimax_h3_text_encoder_model?: components["schemas"]["ModelIdentifierField"] | null;
+            qwen3_vl_encoder?: components["schemas"]["ModelIdentifierField"] | null;
             /**
              * @description MiniMax-H3-Image component source model
              * @default null

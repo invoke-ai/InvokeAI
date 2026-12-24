@@ -692,8 +692,8 @@ class MiniMaxH3ImageConditioningField(BaseModel):
 
     conditioning_name: str = Field(description="The name of conditioning tensor")
     prompt: Optional[str] = Field(default=None, description="The prompt text")
-    minimax_h3_text_encoder_model: Optional[ModelIdentifierField] = Field(
-        default=None, description="Standalone MiniMax H3 text encoder model"
+    qwen3_vl_encoder: Optional[ModelIdentifierField] = Field(
+        default=None, description="Standalone Qwen3-VL text encoder model"
     )
     minimax_h3_image_component_source: Optional[ModelIdentifierField] = Field(
         default=None, description="MiniMax-H3-Image component source model"

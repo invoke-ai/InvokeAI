@@ -160,7 +160,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("krea2_rebalance_weights", T.STRING),
     ("krea2_reference_kv_cache", T.BOOLEAN),
     ("krea2_seed_variance_enabled", T.BOOLEAN),
-    ("krea2_seed_variance_randomize_percent", T.FLOAT),
+    ("krea2_seed_variance_randomize_percent", (T.INTEGER, T.FLOAT)),
     ("krea2_seed_variance_strength", T.FLOAT),
     ("krea2_style_strength", T.FLOAT),
     # LTX-Video
@@ -201,7 +201,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("wan_transformer_low_noise", T.MODEL),
     # Z-Image
     ("z_image_seed_variance_enabled", T.BOOLEAN),
-    ("z_image_seed_variance_randomize_percent", T.FLOAT),
+    ("z_image_seed_variance_randomize_percent", (T.INTEGER, T.FLOAT)),
     ("z_image_seed_variance_strength", T.FLOAT),
     ("z_image_shift", (T.STRING, T.FLOAT)),
 )

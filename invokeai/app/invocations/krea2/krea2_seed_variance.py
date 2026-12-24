@@ -60,6 +60,8 @@ class Krea2SeedVarianceInvocation(BaseInvocation):
 
         # No-op when the effect is disabled, so the node can stay wired in the graph without altering output.
         if self.strength == 0.0 or self.randomize_percent == 0.0:
+            if getattr(self.conditioning, "seed_variance_enabled", False):
+                return Krea2ConditioningOutput(conditioning=self.conditioning.model_copy())
             return Krea2ConditioningOutput(
                 conditioning=self.conditioning.model_copy(
                     update={

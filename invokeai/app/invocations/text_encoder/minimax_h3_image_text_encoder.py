@@ -103,7 +103,7 @@ class MiniMaxH3ImageTextEncoderInvocation(BaseInvocation):
             conditioning=MiniMaxH3ImageConditioningField(
                 conditioning_name=conditioning_name,
                 prompt=self.prompt,
-                minimax_h3_text_encoder_model=encoder_model,
+                qwen3_vl_encoder=encoder_model,
                 minimax_h3_image_component_source=component_source,
             )
         )

@@ -45,6 +45,11 @@ class Flux3TextEncoderInvocation(BaseInvocation):
         description=FieldDescriptions.qwen3_vl_encoder,
         input=Input.Connection,
     )
+    is_compiled_caption: bool = InputField(
+        default=False,
+        description="True when the input prompt is already a compiled or upsampled caption "
+        "(e.g. from flux3_prompt_upsampler), so recall preserves the original user prompt.",
+    )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> Flux3ConditioningOutput:
@@ -71,7 +76,7 @@ class Flux3TextEncoderInvocation(BaseInvocation):
             conditionings=[Flux3ConditioningInfo(prompt_embeds=prompt_embeds.detach().to("cpu"))]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        flux3_caption = self.prompt if _detect_box_table(self.prompt) is not None else None
+        flux3_caption = self.prompt if self.is_compiled_caption or _detect_box_table(self.prompt) is not None else None
         return Flux3ConditioningOutput(
             conditioning=Flux3ConditioningField(
                 conditioning_name=conditioning_name,

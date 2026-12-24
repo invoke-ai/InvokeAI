@@ -69,6 +69,8 @@ class ZImageSeedVarianceEnhancerInvocation(BaseInvocation):
 
         # Early return if strength is zero (no modification needed)
         if self.strength == 0:
+            if getattr(self.conditioning, "seed_variance_enabled", False):
+                return ZImageConditioningOutput(conditioning=self.conditioning.model_copy())
             return ZImageConditioningOutput(
                 conditioning=self.conditioning.model_copy(
                     update={

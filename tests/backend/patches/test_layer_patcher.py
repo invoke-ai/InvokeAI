@@ -1406,3 +1406,65 @@ def test_restore_follows_the_current_parameter_when_the_model_left_the_device_du
 
     assert all(torch.equal(canonical[k], canonical_before[k]) for k in canonical)
     assert torch.equal(model.linear_layer_1.weight.cpu(), original.cpu())
+
+
+@pytest.mark.parametrize(
+    ("force_direct", "force_sidecar"),
+    [(True, False), (False, True)],
+    ids=["direct", "sidecar"],
+)
+@torch.no_grad()
+def test_on_patch_applied_reports_only_patches_that_modified_the_model(force_direct: bool, force_sidecar: bool):
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    lora = LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=2.0, bias=None)
+    nonmatching_prefix = ModelPatchRaw({"other-linear_layer_1": lora})
+    matching = ModelPatchRaw({"target-linear_layer_1": lora})
+    missing_submodule = ModelPatchRaw({"target-does_not_exist": lora})
+    recorded: list[int] = []
+
+    with LayerPatcher.apply_smart_model_patches(
+        model=model,
+        patches=[
+            (nonmatching_prefix, 0.5),
+            (matching, 0.0),
+            (matching, 0.5),
+            (missing_submodule, 0.5),
+        ],
+        prefix="target-",
+        dtype=torch.float32,
+        force_direct_patching=force_direct,
+        force_sidecar_patching=force_sidecar,
+        on_patch_applied=recorded.append,
+    ):
+        assert recorded == [2]
+
+    assert recorded == [2]
+
+
+@torch.no_grad()
+def test_on_patch_applied_skips_direct_patch_when_all_params_mismatch_shape():
+    class ShapeMismatchPatch(BaseLayerPatch):
+        def get_parameters(self, orig_parameters: dict[str, torch.Tensor], weight: float) -> dict[str, torch.Tensor]:
+            return {"weight": torch.ones(8, 8)}
+
+        def to(self, device=None, dtype=None):
+            return self
+
+        def calc_size(self) -> int:
+            return 0
+
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    recorded: list[int] = []
+
+    with LayerPatcher.apply_smart_model_patches(
+        model=model,
+        patches=[(ModelPatchRaw({"linear_layer_1": ShapeMismatchPatch()}), 1.0)],
+        prefix="",
+        dtype=torch.float32,
+        force_direct_patching=True,
+        on_patch_applied=recorded.append,
+    ):
+        assert recorded == []
+
+    assert recorded == []

@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 import torch
 from transformers import CLIPTextModel, CLIPTokenizer
 
@@ -1681,15 +1682,19 @@ def test_text_encoders_tolerate_mock_lora_strings() -> None:
     out = flux_node.invoke(context)
     assert out.conditioning.loras is None
 
-    # 4. extract_encoder_model tolerates mocks and strings
+    # 4. extract_encoder_model tolerates mocks/strings and rejects ModelType.Main by default
+    standalone_id = _make_model_id(key="t5-enc", model_type=ModelType.T5Encoder)
     assert extract_encoder_model(None) is None
     assert extract_encoder_model("string-not-model") is None
     assert extract_encoder_model(MagicMock()) is None
     assert extract_encoder_model(SimpleNamespace(text_encoder=MagicMock())) is None
-    assert extract_encoder_model(valid_id) == valid_id
-    assert extract_encoder_model(SimpleNamespace(text_encoder=valid_id)) == valid_id
+    assert extract_encoder_model(valid_id) is None  # ModelType.Main rejected by default
+    assert extract_encoder_model(SimpleNamespace(text_encoder=valid_id)) is None
+    assert extract_encoder_model(valid_id, expected_types=frozenset({ModelType.Main})) == valid_id
+    assert extract_encoder_model(standalone_id) == standalone_id
+    assert extract_encoder_model(SimpleNamespace(text_encoder=standalone_id)) == standalone_id
     assert extract_encoder_model({"key": "invalid-incomplete-dict"}) is None
-    dict_model = extract_encoder_model(_make_model_id(key="test-key").model_dump())
+    dict_model = extract_encoder_model(_make_model_id(key="test-key", model_type=ModelType.T5Encoder).model_dump())
     assert dict_model is not None
     assert dict_model.key == "test-key"
 
@@ -1851,8 +1856,11 @@ def test_qwen_image_encoder_lora_applied_and_deduplicated(monkeypatch) -> None:
 
     @contextmanager
     def _consume_patches(model, patches, *args, **kwargs):
-        # Exhaust the real _lora_iterator generator so applied_loras records what was actually patched.
-        list(patches)
+        # Exhaust the real _lora_iterator generator and notify on_patch_applied like LayerPatcher does.
+        on_patch_applied = kwargs.get("on_patch_applied")
+        for idx, _patch_spec in enumerate(patches):
+            if on_patch_applied is not None:
+                on_patch_applied(idx)
         yield
 
     monkeypatch.setattr(
@@ -2243,7 +2251,7 @@ def test_standalone_encoder_vs_component_source_routing(monkeypatch) -> None:
             "minimax_h3_image",
             BaseModelType.MiniMaxH3,
             ModelType.Qwen3VLEncoder,
-            "minimax_h3_text_encoder_model",
+            "qwen3_vl_encoder",
             "minimax_h3_image_component_source",
             lambda mid: MiniMaxH3ImageTextEncoderInvocation(
                 prompt="h3img",
@@ -2665,7 +2673,7 @@ def test_minimax_h3_image_and_gguf_vision_tower_metadata(monkeypatch) -> None:
             .root
         )
         assert md["positive_prompt"] == "minimax h3 image prompt"
-        assert md.get("minimax_h3_text_encoder_model") == expected_enc
+        assert md.get("qwen3_vl_encoder") == expected_enc
         assert md.get("minimax_h3_image_component_source") == expected_src
 
     # 2. Krea-2 GGUF encoder + separate vision_tower
@@ -2789,3 +2797,117 @@ def test_sd3_records_only_applied_clip_loras(monkeypatch) -> None:
         ("lora-clip-l", 0.6),
         ("lora-clip-g", 0.4),
     ]
+
+
+def test_extract_encoder_model_rejects_main_and_routes_to_component_source(monkeypatch) -> None:
+    """Bundled ModelType.Main checkpoints must not populate standalone encoder slots."""
+    from invokeai.app.invocations.metadata import build_denoise_metadata, extract_standalone_encoder_and_source
+
+    main_id = _make_model_id(key="qwen21-main", base=BaseModelType.QwenImage21, model_type=ModelType.Main)
+    tok_id = _make_model_id(key="tok", base=BaseModelType.QwenImage21, model_type=ModelType.Main)
+    wrapper = Qwen3VLEncoderField(tokenizer=tok_id, text_encoder=main_id)
+
+    assert extract_encoder_model(main_id) is None
+    assert extract_encoder_model(wrapper) is None
+    assert extract_standalone_encoder_and_source(wrapper) == (None, main_id)
+
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.sequence_length", lambda *a, **k: 4
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.peak_dequant_transient_bytes",
+        lambda *a, **k: 0,
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.working_memory_bytes", lambda *a, **k: 0
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.qwen_image_2_1_text_encoder.encode_prompt",
+        lambda *a, **k: SimpleNamespace(embeds=torch.zeros(1, 4, 8), image_pad_mask=None, reference_grids=[]),
+    )
+    cond = (
+        QwenImage21TextEncoderInvocation(prompt="bundled qwen21", qwen3_vl_encoder=wrapper)
+        .invoke(_mock_context())
+        .conditioning
+    )
+    assert cond.qwen3_vl_encoder is None
+    md = build_denoise_metadata(None, {}, positive_conditioning=cond).root
+    assert "qwen3_vl_encoder" not in md
+
+
+@pytest.mark.parametrize(
+    ("attr", "metadata_key", "caption_value"),
+    [
+        ("flux3_caption", "flux3_caption", "negative flux3 layout"),
+        ("layout_prompt", "moss_image_layout_prompt", "negative moss layout"),
+        ("ideogram4_caption", "ideogram4_caption", "negative ideogram caption"),
+    ],
+)
+def test_negative_layout_caption_does_not_leak_or_preserve_stale_positive_prompt(
+    attr: str, metadata_key: str, caption_value: str
+) -> None:
+    """Compiled caption/layout fields come strictly from pos_list so negative conditioning cannot keep stale prompts."""
+    from invokeai.app.invocations.metadata import build_denoise_metadata, extract_conditioning_metadata
+
+    existing = MetadataField.model_validate({"positive_prompt": "stale upstream prompt"})
+    pos = SimpleNamespace(prompt="fresh positive prompt")
+    neg = SimpleNamespace(prompt="negative prompt", **{attr: caption_value})
+
+    updates = extract_conditioning_metadata(positive_conditioning=pos, negative_conditioning=neg)
+    assert metadata_key not in updates
+
+    md = build_denoise_metadata(existing, {}, positive_conditioning=pos, negative_conditioning=neg).root
+    assert metadata_key not in md
+    assert md["positive_prompt"] == "fresh positive prompt"
+
+
+def test_bypassed_second_seed_variance_modifier_preserves_upstream_active_state() -> None:
+    """A zero-strength downstream seed variance modifier must keep upstream active metadata intact."""
+    ctx = _mock_context()
+
+    # Krea-2
+    krea_initial = ctx.conditioning.save(
+        ConditioningFieldData(
+            conditionings=[
+                Krea2ConditioningInfo(
+                    prompt_embeds=torch.randn(1, 8, _NUM_TEXT_LAYERS, 16),
+                    prompt_embeds_mask=torch.ones(1, 8, dtype=torch.bool),
+                )
+            ]
+        )
+    )
+    krea_base = Krea2ConditioningField(conditioning_name=krea_initial, prompt="owl")
+    krea_active = (
+        Krea2SeedVarianceInvocation(conditioning=krea_base, variance_seed=7, strength=0.5, randomize_percent=12.5)
+        .invoke(ctx)
+        .conditioning
+    )
+    krea_bypassed = (
+        Krea2SeedVarianceInvocation(conditioning=krea_active, variance_seed=9, strength=0.0, randomize_percent=0.0)
+        .invoke(ctx)
+        .conditioning
+    )
+    assert krea_bypassed.conditioning_name == krea_active.conditioning_name
+    assert krea_bypassed.seed_variance_enabled is True
+    assert krea_bypassed.seed_variance_strength == 0.5
+    assert krea_bypassed.seed_variance_randomize_percent == 12.5
+
+    # Z-Image
+    z_initial = ctx.conditioning.save(
+        ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=torch.randn(1, 8, 64))])
+    )
+    z_base = ZImageConditioningField(conditioning_name=z_initial, prompt="cavern")
+    z_active = (
+        ZImageSeedVarianceEnhancerInvocation(conditioning=z_base, seed=7, strength=0.5, randomize_percent=12.5)
+        .invoke(ctx)
+        .conditioning
+    )
+    z_bypassed = (
+        ZImageSeedVarianceEnhancerInvocation(conditioning=z_active, seed=9, strength=0.0, randomize_percent=50.0)
+        .invoke(ctx)
+        .conditioning
+    )
+    assert z_bypassed.conditioning_name == z_active.conditioning_name
+    assert z_bypassed.seed_variance_enabled is True
+    assert z_bypassed.seed_variance_strength == 0.5
+    assert z_bypassed.seed_variance_randomize_percent == 12.5

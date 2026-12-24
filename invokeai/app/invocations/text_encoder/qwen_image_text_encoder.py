@@ -46,6 +46,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
 from invokeai.backend.util.devices import TorchDevice
 
 _APPLIED_LORAS: ContextVar[list[Any] | None] = ContextVar("_qwen_image_applied_loras", default=None)
+_CANDIDATE_LORAS: ContextVar[list[Any] | None] = ContextVar("_qwen_image_candidate_loras", default=None)
 
 # Prompt templates and drop indices for the two Qwen Image model modes.
 # These are taken directly from the diffusers pipelines.
@@ -462,15 +463,15 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
 
     def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
         """Iterate over the LoRA models to apply to the Qwen2.5-VL text encoder."""
-        applied_loras = _APPLIED_LORAS.get()
+        candidates = _CANDIDATE_LORAS.get()
         for lora in self.qwen_vl_encoder.loras:
             lora_info = context.models.load(lora.lora)
             if not isinstance(lora_info.model, ModelPatchRaw):
                 raise TypeError(
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
                 )
-            if applied_loras is not None:
-                applied_loras.append(lora)
+            if candidates is not None:
+                candidates.append(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())
 
     def _apply_lora_patches(
@@ -486,18 +487,31 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
     ) -> None:
         """Patch the encoder with the connected LoRAs until `stack` closes. The caller says whether the layers are
         quantized (`force_sidecar_patching`): the patcher does not detect that itself."""
-        stack.enter_context(
-            LayerPatcher.apply_smart_model_patches(
-                model=text_encoder,
-                patches=self._lora_iterator(context),
-                prefix=QWEN_IMAGE_LORA_QWEN_VL_PREFIX,
-                dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
-                cached_weights=cached_weights,
-                force_sidecar_patching=force_sidecar_patching,
-                admission_device=device,
-                exclusive_model_load_lock=exclusive_model_load_lock,
-            )
+        applied_loras = _APPLIED_LORAS.get()
+        candidates: list[Any] | None = [] if applied_loras is not None else None
+        on_patch_applied = (
+            (lambda idx: applied_loras.append(candidates[idx]))
+            if applied_loras is not None and candidates is not None
+            else None
         )
+        candidate_token = _CANDIDATE_LORAS.set(candidates) if candidates is not None else None
+        try:
+            stack.enter_context(
+                LayerPatcher.apply_smart_model_patches(
+                    model=text_encoder,
+                    patches=self._lora_iterator(context),
+                    prefix=QWEN_IMAGE_LORA_QWEN_VL_PREFIX,
+                    dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
+                    cached_weights=cached_weights,
+                    force_sidecar_patching=force_sidecar_patching,
+                    admission_device=device,
+                    exclusive_model_load_lock=exclusive_model_load_lock,
+                    on_patch_applied=on_patch_applied,
+                )
+            )
+        finally:
+            if candidate_token is not None:
+                _CANDIDATE_LORAS.reset(candidate_token)
 
     def _load_quantized_encoder(self, context: InvocationContext) -> _LoadedEncoder:
         """Load the text encoder with BitsAndBytes quantization, bypassing the model cache.
