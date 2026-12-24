@@ -2163,7 +2163,7 @@ requires-dist = [
     { name = "gguf" },
     { name = "gprof2dot", marker = "extra == 'dev'" },
     { name = "httpx", marker = "extra == 'test'" },
-    { name = "huggingface-hub" },
+    { name = "huggingface-hub", specifier = ">=1.32,<2" },
     { name = "humanize", marker = "extra == 'test'", specifier = "==4.12.1" },
     { name = "imageio", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'", specifier = ">=2.37" },
     { name = "imageio", extras = ["ffmpeg"], marker = "platform_machine != 'ARM64' or sys_platform != 'win32'", specifier = ">=2.37" },

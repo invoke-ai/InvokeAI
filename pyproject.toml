@@ -97,7 +97,9 @@ dependencies = [
   # `_iter_route_contexts` in tests/app/routers/test_model_manager_authorization.py). Keep the minor-version bound:
   # both of those were silent breakages that only surfaced because something happened to assert on them.
   "fastapi>=0.141.1,<0.142",
-  "huggingface-hub",
+  # Below 2: hub 2.x sends its requests through httpx2 and no longer installs httpx, which our Hugging Face metadata
+  # code imports and whose errors it catches. Neither transformers nor diffusers caps it.
+  "huggingface-hub>=1.32,<2",
   "networkx",
   "pydantic-settings",
   "pydantic",
