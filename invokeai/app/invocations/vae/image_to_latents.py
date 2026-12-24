@@ -26,6 +26,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
+from invokeai.backend.util import vae_strips
 from invokeai.backend.util.vae_working_memory import (
     SD_VAE_TILE_OVERLAP_FACTOR,
     estimate_vae_working_memory_sd15_sdxl,
@@ -168,8 +169,7 @@ class ImageToLatentsInvocation(BaseInvocation):
     @staticmethod
     def _encode_to_tensor(vae: AutoencoderKL, image_tensor: torch.FloatTensor) -> torch.FloatTensor:
         assert isinstance(vae, torch.nn.Module)
-        image_tensor_dist = vae.encode(image_tensor).latent_dist
-        latents: torch.Tensor = image_tensor_dist.mode().to(dtype=vae.dtype)
+        latents: torch.Tensor = vae_strips.encode(vae, image_tensor).mode().to(dtype=vae.dtype)
         return latents
 
     @_encode_to_tensor.register

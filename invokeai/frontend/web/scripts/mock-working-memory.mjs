@@ -641,11 +641,14 @@ export const createWorkingMemoryMock = (models, { clock = Date.now, currentModel
   const summary = (model, scenario) => {
     advance(model.key);
 
+    const lines = scenario === 'storeUnusable' ? [] : linesOf(model.key, MODEL_SCENARIOS[model.key]);
+
     return {
       current_env_id: ENV_ID,
+      decode_lines: [...new Set(lines.filter((line) => line.env_id === ENV_ID).map((line) => line.line))],
       device_class_id: DEVICE_CLASS.id,
       excluded_windows: 0,
-      lines: scenario === 'storeUnusable' ? [] : linesOf(model.key, MODEL_SCENARIOS[model.key]),
+      lines,
       ...measurement(scenario),
       model_key: model.key,
       problem: scenario === 'storeUnusable' ? unavailableReason(scenario) : null,

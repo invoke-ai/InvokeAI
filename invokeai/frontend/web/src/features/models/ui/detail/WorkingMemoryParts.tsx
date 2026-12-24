@@ -9,7 +9,13 @@ import type {
 
 import { Badge, chakra, HStack, Icon, Popover, Portal, Stack, Table, Text } from '@chakra-ui/react';
 import { getModelBaseLabel } from '@features/models/core/baseIdentity';
-import { describeFact, lineDisplayState, orderContributors, splitLine } from '@features/models/core/workingMemory';
+import {
+  describeFact,
+  isHistoricalLine,
+  lineDisplayState,
+  orderContributors,
+  splitLine,
+} from '@features/models/core/workingMemory';
 import { formatBytes, formatCount } from '@platform/i18n/languages';
 import { IconButton } from '@platform/ui/Button';
 import { PopoverContent } from '@platform/ui/Popover';
@@ -129,7 +135,15 @@ const useFactLabel = () => {
 };
 
 /** The state help of a line: why it applies or not, naming the facts that changed or differ. */
-const LineStateHelp = ({ line }: { line: WorkingMemoryLine }) => {
+const LineStateHelp = ({
+  currentEnvId,
+  decodeLines,
+  line,
+}: {
+  currentEnvId: string | null;
+  decodeLines: readonly string[];
+  line: WorkingMemoryLine;
+}) => {
   const { t } = useTranslation();
   const factLabel = useFactLabel();
   const facts = line.changed_facts.map(factLabel).join(', ');
@@ -144,7 +158,13 @@ const LineStateHelp = ({ line }: { line: WorkingMemoryLine }) => {
           : line.state === 'unusable'
             ? facts
               ? t('models.workingMemory.helpUnusable', { facts })
-              : t('models.workingMemory.helpUnusableNoFacts')
+              : line.env_id === currentEnvId
+                ? t(
+                    isHistoricalLine(line, decodeLines)
+                      ? 'models.workingMemory.helpUnusableDtype'
+                      : 'models.workingMemory.helpUnusableEstimator'
+                  )
+                : t('models.workingMemory.helpUnusableNoFacts')
             : (line.problem ?? t('models.workingMemory.helpInsufficient'));
 
   return (
@@ -233,7 +253,17 @@ const useNotCountedLabel = () => {
  * One estimator line: its state, the models whose measurements it pools (named when another model is among them, this
  * model first), the range the user line was fitted on, and every measured size.
  */
-export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; modelKey: string }) => {
+export const LineMeasurements = ({
+  currentEnvId,
+  decodeLines,
+  line,
+  modelKey,
+}: {
+  currentEnvId: string | null;
+  decodeLines: readonly string[];
+  line: WorkingMemoryLine;
+  modelKey: string;
+}) => {
   const { t } = useTranslation();
   const lineLabel = useLineLabel()(line.line);
   const notCountedLabel = useNotCountedLabel();
@@ -250,7 +280,7 @@ export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; 
         </Text>
         <LineStateBadge state={lineDisplayState(line)} />
       </HStack>
-      <LineStateHelp line={line} />
+      <LineStateHelp currentEnvId={currentEnvId} decodeLines={decodeLines} line={line} />
       {isShared ? (
         <Text color="fg.muted" fontSize="xs" overflowWrap="anywhere">
           {t('models.workingMemory.measuredBy', { models: contributors })}

@@ -696,13 +696,16 @@ class WorkingMemoryCalibrationModelLine(BaseModel):
     state: CalibrationLineState = Field(
         description="in_use: the user line applies; stale: it applies, but the soft facts of the newest finished run "
         "that contributed a window differ from the current ones; unusable: hard facts "
-        "differ from the current environment (or no GPU of this class generates here), so shipped values apply; "
+        "differ from the current environment, no GPU of this class generates here, or the model's decode no longer "
+        "prices on this estimator version, so shipped values apply; "
         "insufficient: the windows of finished, complete attempts cannot fit a line (yet); `problem` says why"
     )
     changed_facts: list[str] = Field(
         description="The soft facts that changed (stale) or the hard facts that differ (unusable)"
     )
-    problem: Optional[str] = Field(description="Why no line could be fitted, when it could not")
+    problem: Optional[str] = Field(
+        description="Why no line could be fitted, or why an unusable one whose facts all match is not used"
+    )
     measured_range: Optional[WorkingMemoryCalibrationPixelRange] = Field(
         description="The sizes the user line was fitted on, over every model's windows of the line from finished runs"
     )
@@ -754,6 +757,11 @@ class WorkingMemoryCalibrationModelSummary(BaseModel):
         "window measured it"
     )
     runs: list[WorkingMemoryCalibrationModelRun]
+    decode_lines: list[str] = Field(
+        description="The `line` names (<operation>_<dtype>, such as decode_fp32) the model's untiled decode prices "
+        "with in the current environment. Empty without a current environment, or for a model whose decode no GPU "
+        "calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here",
+    )
 
 
 # endregion

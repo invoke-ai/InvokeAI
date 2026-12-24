@@ -1,5 +1,5 @@
-"""Measure the working memory of tiled VAE decodes and encodes, as shipped-data points for `vae.flux`, `vae.flux2` and
-`vae.sd`.
+"""Measure the working memory of tiled VAE decodes and encodes, as shipped-data points for `vae.flux`, `vae.flux2`,
+`vae.strips` and `vae.sd`.
 
 What a point measures
 ---------------------
@@ -33,20 +33,25 @@ the node's.
 
 - `vae.flux`, decode: `z_image_l2i` (`invocations/vae/z_image_latents_to_image.py`), the larger of the two decodes this
   estimator prices: the latents moved to the device in the VAE's dtype, `TorchDevice.empty_cache()`, the scaling and
-  shift, `vae.decode` under `scoped_vae_tiling`, then the clamp, the `127.5 * (x + 1)` and the `byte()` that make the
-  image, and its copy to the host. `flux_vae_decode` does the post-processing after its window.
-- `vae.flux`, encode: `flux_vae_encode`: the image moved to the device in the VAE's dtype, `vae.encode` under
-  `scoped_vae_tiling`, a sample of the latent distribution with the node's seeded generator, the shift and the scaling.
-  The image is made into a tensor on the host before the window (`image_resized_to_grid_as_tensor`), as the node does.
-- `vae.flux2`, decode: `flux2_vae_decode`: the latents moved to the device, `vae.decode` under `scoped_vae_tiling`.
-  The node's post-processing runs after its window.
-- `vae.flux2`, encode: `flux2_vae_encode`: the image moved to the device, `vae.encode` under `scoped_vae_tiling`, the
-  distribution's mode.
+  shift, `decode_latents` (`invokeai/backend/util/vae_strips.py`), then the clamp, the `127.5 * (x + 1)` and the
+  `byte()` that make the image, and its copy to the host. `flux_vae_decode` does the post-processing after its window.
+- `vae.flux`, encode: `flux_vae_encode`: the image moved to the device in the VAE's dtype, `encode_image`, a sample of
+  the latent distribution with the node's seeded generator, the shift and the scaling. The image is made into a tensor
+  on the host before the window (`image_resized_to_grid_as_tensor`), as the node does.
+- `vae.flux2`, decode: `flux2_vae_decode`: the latents moved to the device, `decode_latents`. The node's
+  post-processing runs after its window.
+- `vae.flux2`, encode: `flux2_vae_encode`: the image moved to the device, `encode_image`, the distribution's mode.
 - `vae.sd`, decode: `l2i`: the latents moved to the device and cast to `sd_vae_run_dtype`, the tiling switched on or
-  off, `patch_vae_tiling_params` for a tile field above 0, `TorchDevice.empty_cache()`, the scaling, `vae.decode`, the
-  denormalization and clamp, the copy to the host and the PIL image.
+  off, `patch_vae_tiling_params` for a tile field above 0, `TorchDevice.empty_cache()`, the scaling,
+  `vae_strips.decode`, the denormalization and clamp, the copy to the host and the PIL image.
 - `vae.sd`, encode: `i2l`: the tiling switch and patch, the image moved to the device in the VAE's dtype,
-  `ImageToLatentsInvocation._encode_to_tensor` (the node's own: encode and sample), the scaling.
+  `ImageToLatentsInvocation._encode_to_tensor` (the node's own: encode, the distribution's mode), the scaling.
+- `vae.strips`, decode and encode: the same nodes and functions, given no tile, so the VAE runs over row strips: the
+  untiled pass a CUDA or ROCm GPU runs. The families `flux2_strips`, `flux_strips` and `sd_strips` measure it: untiled
+  only, one point per `--sizes` side; not part of the default `--families`.
+
+An untiled reference of the first three families is the whole pass the tiled lines sit on (`_is_whole_pass`). The nodes
+run a single pass over strips on a GPU, so the reference calls the VAE itself and is priced on its family's estimator.
 
 The VAE is built in the dtype `sd_vae_run_dtype` gives, so the SD nodes' casts of the VAE (to that dtype, and an fp32
 encode's decoder parts back) would change nothing and are left out: a point measures the operation, not an in-place cast
@@ -130,7 +135,8 @@ RX 9060 XT (ROCm on Windows): the server's default expandable segments, then the
 
 `--families`, `--tiles` and `--sizes` narrow a run. `--dry-run` prints the planned points without touching a device,
 each priced as a CPU prices it: with the shipped values a CPU borrows, and an SD decode in fp32, which is what a CPU
-runs (the dtype column says which line priced it).
+runs (the dtype column says which line priced it). The points of the strips' families are priced on the strips' lines,
+which only a GPU runs.
 """
 
 import argparse
@@ -141,7 +147,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 # None of these imports torch: a measuring process has to configure the allocator before torch is imported.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -157,18 +163,25 @@ if TYPE_CHECKING:
 GIB = 2**30
 MIB = 2**20
 
-Family = Literal["flux", "flux2", "sd"]
+Family = Literal["flux", "flux2", "sd", "flux_strips", "flux2_strips", "sd_strips"]
 Operation = Literal["decode", "encode"]
 FAMILIES: tuple[Family, ...] = get_args(Family)
+STRIPS_FAMILIES: tuple[Family, ...] = ("flux_strips", "flux2_strips", "sd_strips")
+"""The untiled passes over row strips, all priced on `vae.strips`."""
+DEFAULT_FAMILIES: tuple[Family, ...] = ("flux", "flux2", "sd")
+"""The families a run measures without `--families`: the tiled ones."""
 OPERATIONS: tuple[Operation, ...] = get_args(Operation)
 
 DTYPES: Mapping[Family, tuple[str, ...]] = {
     "flux": ("bfloat16",),
     "flux2": ("bfloat16",),
     "sd": ("float16", "float32"),
+    "flux_strips": ("bfloat16",),
+    "flux2_strips": ("bfloat16", "float32"),
+    "sd_strips": ("float16", "float32"),
 }
 """The dtypes each family runs in on a GPU: the FLUX.1 and FLUX.2 loaders' bf16, and SD's `sd_vae_run_dtype`, fp16
-unless the node asks for fp32."""
+unless the node asks for fp32. FLUX.2 over strips also measures fp32, which a configured `float32` runs."""
 
 FLUX2_BLOCK_OUT_CHANNELS = (128, 256, 512, 512)
 """The stock FLUX.2 VAE's encoder and decoder widths, as `model_loaders/flux.py` reads them from the checkpoint."""
@@ -202,6 +215,12 @@ _NODES: Mapping[tuple[Family, Operation], str] = {
     ("flux2", "encode"): "flux2_vae_encode",
     ("sd", "decode"): "l2i",
     ("sd", "encode"): "i2l",
+    ("flux_strips", "decode"): "z_image_l2i",
+    ("flux_strips", "encode"): "flux_vae_encode",
+    ("flux2_strips", "decode"): "flux2_vae_decode",
+    ("flux2_strips", "encode"): "flux2_vae_encode",
+    ("sd_strips", "decode"): "l2i",
+    ("sd_strips", "encode"): "i2l",
 }
 
 
@@ -243,9 +262,17 @@ def applied_tile(family: Family, tile: int) -> int:
 
 def plan(*, families: Sequence[Family], sizes: Sequence[int], tiles: Sequence[int]) -> list[Point]:
     """The operations a run measures, in order: per family, dtype and operation, the untiled reference at each tile's
-    side, then each tile at the sides above the tile it runs."""
+    side, then each tile at the sides above the tile it runs. A strips family measures one untiled point per size."""
     points: list[Point] = []
     for family in families:
+        if family in STRIPS_FAMILIES:
+            points += [
+                Point(family, operation, dtype, side, None)
+                for dtype in DTYPES[family]
+                for operation in OPERATIONS
+                for side in sizes
+            ]
+            continue
         references = sorted({applied_tile(family, tile) for tile in tiles})
         for dtype in DTYPES[family]:
             for operation in OPERATIONS:
@@ -265,21 +292,34 @@ def provenance(point: Point, facts: Mapping[str, Any], date: str) -> str:
         "flux": "FLUX.1 AutoencoderKL with its loader's geometry",
         "flux2": f"FLUX.2 AutoencoderKLFlux2 with block widths {FLUX2_BLOCK_OUT_CHANNELS}",
         "sd": "SDXL AutoencoderKL from the released config",
-    }[point.family]
+    }[_vae_family(point.family)]
+    if point.family in STRIPS_FAMILIES:
+        vae += ", over row strips"
     tiling = (
         "untiled"
         if point.tile is None
         else f"tile field {point.tile}, a {applied_tile(point.family, point.tile)}px tile"
     )
+    node = _NODES[(point.family, point.operation)]
+    run = (
+        f"the whole pass its tiled lines sit on, in the window of `{node}`, which runs row strips on a GPU instead"
+        if _is_whole_pass(point)
+        else f"run as `{node}` runs it inside its model_on_device window"
+    )
     return (
         f"scripts/calibrate_vae_tiling_working_memory.py ({date}): {fresh_points.runtime_provenance(facts)}. "
-        f"Random-init {vae}, {point.operation} {tiling}, run as `{_NODES[(point.family, point.operation)]}` runs it "
-        "inside its model_on_device window; memory does not depend on weight values. A fresh process with the "
-        "server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+        f"Random-init {vae}, {point.operation} {tiling}, {run}; memory does not depend on weight values. A fresh "
+        "process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, "
+        "allocator retry or spill."
     )
 
 
 # Everything below imports torch. In a measuring process it runs only after `fresh_points.apply_server_runtime`.
+
+
+def _vae_family(family: Family) -> Literal["flux", "flux2", "sd"]:
+    """Whose VAE and nodes a family measures: a strips family measures those of the family it is named after."""
+    return cast(Literal["flux", "flux2", "sd"], family.removesuffix("_strips"))
 
 
 def build_vae(family: Family) -> "torch.nn.Module":
@@ -291,11 +331,13 @@ def build_vae(family: Family) -> "torch.nn.Module":
     from invokeai.backend.flux.util import get_flux_vae_diffusers_config
 
     with torch.device("meta"):
-        if family == "flux":
-            return AutoencoderKL(**get_flux_vae_diffusers_config())
-        if family == "flux2":
-            return AutoencoderKLFlux2(block_out_channels=FLUX2_BLOCK_OUT_CHANNELS)
-        return AutoencoderKL(**SDXL_VAE_CONFIG)
+        match _vae_family(family):
+            case "flux":
+                return AutoencoderKL(**get_flux_vae_diffusers_config())
+            case "flux2":
+                return AutoencoderKLFlux2(block_out_channels=FLUX2_BLOCK_OUT_CHANNELS)
+            case "sd":
+                return AutoencoderKL(**SDXL_VAE_CONFIG)
 
 
 def _materialize(module: "torch.nn.Module", device: "torch.device", dtype: "torch.dtype") -> "torch.nn.Module":
@@ -333,20 +375,53 @@ def estimate(
     point: Point, vae: "torch.nn.Module", tensor: "torch.Tensor", device: "torch.device"
 ) -> "WorkingMemoryEstimate":
     """The node's own estimate for the point: its estimator with the arguments it passes, the host tensor, the VAE and
-    the tile field (None untiled)."""
-    from invokeai.backend.util.vae_working_memory import (
-        estimate_vae_working_memory_flux,
-        estimate_vae_working_memory_flux2,
-        estimate_vae_working_memory_sd15_sdxl,
-    )
+    the tile field (None untiled). An untiled reference is priced on its family's own estimator (`_is_whole_pass`)."""
+    from invokeai.backend.util import vae_working_memory as wm
 
-    if point.family == "flux":
-        return estimate_vae_working_memory_flux(point.operation, tensor, vae, tile_size=point.tile, device=device)
-    if point.family == "flux2":
-        return estimate_vae_working_memory_flux2(point.operation, tensor, vae, tile_size=point.tile, device=device)
-    return estimate_vae_working_memory_sd15_sdxl(
-        point.operation, tensor, vae, tile_size=point.tile, fp32=point.dtype == "float32", device=device
-    )
+    match _vae_family(point.family):
+        case "flux":
+            spec = wm.VAE_FLUX_SPEC
+            priced = wm.estimate_vae_working_memory_flux(
+                point.operation, tensor, vae, tile_size=point.tile, device=device
+            )
+        case "flux2":
+            spec = wm.VAE_FLUX2_SPEC
+            priced = wm.estimate_vae_working_memory_flux2(
+                point.operation, tensor, vae, tile_size=point.tile, device=device
+            )
+        case "sd":
+            spec = wm.VAE_SD_SPEC
+            priced = wm.estimate_vae_working_memory_sd15_sdxl(
+                point.operation, tensor, vae, tile_size=point.tile, fp32=point.dtype == "float32", device=device
+            )
+    return spec.estimate(priced.features, device) if _is_whole_pass(point) else priced
+
+
+def _is_whole_pass(point: Point) -> bool:
+    """Whether the point is a family's untiled reference: diffusers' whole pass, which no node runs on a GPU."""
+    return point.tile is None and point.family not in STRIPS_FAMILIES
+
+
+def _run_decode(point: Point, vae: Any, latents: "torch.Tensor") -> "torch.Tensor":
+    """The pass the FLUX nodes decode with, or the whole pass for an untiled reference."""
+    from invokeai.backend.util.vae_strips import decode_latents
+    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
+
+    if _is_whole_pass(point):
+        with scoped_vae_tiling(vae, None):
+            return vae.decode(latents, return_dict=False)[0]
+    return decode_latents(vae, latents, point.tile)
+
+
+def _run_encode(point: Point, vae: Any, image: "torch.Tensor") -> Any:
+    """The distribution the FLUX nodes encode to, or the whole pass's for an untiled reference."""
+    from invokeai.backend.util.vae_strips import encode_image
+    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
+
+    if _is_whole_pass(point):
+        with scoped_vae_tiling(vae, None):
+            return vae.encode(image, return_dict=False)[0]
+    return encode_image(vae, image, point.tile)
 
 
 def _flux_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
@@ -356,7 +431,6 @@ def _flux_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch
     from PIL import Image
 
     from invokeai.backend.util.devices import TorchDevice
-    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
     def run() -> object:
         vae_dtype = next(iter(vae.parameters())).dtype
@@ -367,8 +441,7 @@ def _flux_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch
         if shift_factor is not None:
             z = z + shift_factor
         with torch.inference_mode():
-            with scoped_vae_tiling(vae, point.tile):
-                img = vae.decode(z, return_dict=False)[0]
+            img = _run_decode(point, vae, z)
         img = img.clamp(-1, 1)
         img = rearrange(img[0], "c h w -> h w c")
         return Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
@@ -380,15 +453,12 @@ def _flux_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.d
     """`flux_vae_encode` inside its window. Its generator is made before the window, as the node makes it."""
     import torch
 
-    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
-
     generator = torch.Generator(device=device).manual_seed(0)
 
     def run() -> object:
         vae_dtype = next(iter(vae.parameters())).dtype
         x = image.to(device=device, dtype=vae_dtype)
-        with scoped_vae_tiling(vae, point.tile):
-            latents = vae.encode(x).latent_dist.sample(generator)
+        latents = _run_encode(point, vae, x).sample(generator)
         shift_factor = getattr(vae.config, "shift_factor", None)
         if shift_factor is not None:
             latents = latents - shift_factor
@@ -399,25 +469,18 @@ def _flux_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.d
 
 def _flux2_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
     """`flux2_vae_decode` inside its window; it post-processes after it."""
-    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
     def run() -> object:
-        z = latents.to(device=device, dtype=next(iter(vae.parameters())).dtype)
-        with scoped_vae_tiling(vae, point.tile):
-            return vae.decode(z, return_dict=False)[0]
+        return _run_decode(point, vae, latents.to(device=device, dtype=next(iter(vae.parameters())).dtype))
 
     return run
 
 
 def _flux2_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
     """`flux2_vae_encode` inside its window."""
-    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
     def run() -> object:
-        x = image.to(device=device, dtype=next(iter(vae.parameters())).dtype)
-        with scoped_vae_tiling(vae, point.tile):
-            latent_dist = vae.encode(x, return_dict=False)[0]
-        return latent_dist.mode()
+        return _run_encode(point, vae, image.to(device=device, dtype=next(iter(vae.parameters())).dtype)).mode()
 
     return run
 
@@ -441,6 +504,7 @@ def _sd_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.d
     import torch
     from diffusers.image_processor import VaeImageProcessor
 
+    from invokeai.backend.util import vae_strips
     from invokeai.backend.util.devices import TorchDevice
     from invokeai.backend.util.vae_working_memory import sd_vae_run_dtype
 
@@ -451,7 +515,8 @@ def _sd_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.d
         TorchDevice.empty_cache()
         with torch.inference_mode(), tiling_context:
             z = z / vae.config.scaling_factor
-            image = vae.decode(z, return_dict=False)[0]
+            whole = _is_whole_pass(point)
+            image = vae.decode(z, return_dict=False)[0] if whole else vae_strips.decode(vae, z)
             image = (image / 2 + 0.5).clamp(0, 1)
             np_image = image.cpu().permute(0, 2, 3, 1).float().numpy()
             return VaeImageProcessor.numpy_to_pil(np_image)[0]
@@ -460,7 +525,7 @@ def _sd_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.d
 
 
 def _sd_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
-    """`i2l` inside its window (`ImageToLatentsInvocation.vae_encode`), the node's sampling included."""
+    """`i2l` inside its window (`ImageToLatentsInvocation.vae_encode`)."""
     import torch
 
     from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
@@ -469,13 +534,16 @@ def _sd_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.dev
         tiling_context = _sd_tiling(point, vae)
         x = image.to(device=device, dtype=vae.dtype)
         with torch.inference_mode(), tiling_context:
-            latents = ImageToLatentsInvocation._encode_to_tensor(vae, x)
+            if _is_whole_pass(point):
+                latents = vae.encode(x, return_dict=False)[0].mode()
+            else:
+                latents = ImageToLatentsInvocation._encode_to_tensor(vae, x)
         return vae.config.scaling_factor * latents
 
     return run
 
 
-_OPERATIONS: Mapping[tuple[Family, Operation], Callable[..., Callable[[], object]]] = {
+_OPERATIONS: Mapping[tuple[Literal["flux", "flux2", "sd"], Operation], Callable[..., Callable[[], object]]] = {
     ("flux", "decode"): _flux_decode,
     ("flux", "encode"): _flux_encode,
     ("flux2", "decode"): _flux2_decode,
@@ -488,7 +556,7 @@ _OPERATIONS: Mapping[tuple[Family, Operation], Callable[..., Callable[[], object
 def operation(point: Point, vae: Any, tensor: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
     """The work the point's node does inside its `model_on_device` window, on the host `tensor` it enters it with, as a
     call a fresh window can measure (see the module docstring for what each node does there)."""
-    return _OPERATIONS[(point.family, point.operation)](point, vae, tensor, device)
+    return _OPERATIONS[(_vae_family(point.family), point.operation)](point, vae, tensor, device)
 
 
 def _measure(point: Point, force: bool) -> dict[str, Any]:
@@ -541,14 +609,14 @@ def _measure(point: Point, force: bool) -> dict[str, Any]:
     )
 
 
-_COLUMNS = f"{'family':>6} {'op':>6} {'dtype':>8} {'side':>5} {'tile':>5} {'runs':>5}"
+_COLUMNS = f"{'family':>12} {'op':>6} {'dtype':>8} {'side':>5} {'tile':>5} {'runs':>5}"
 
 
 def _grid(point: Mapping[str, Any]) -> str:
     tile = point["tile"]
     runs = "" if tile is None else applied_tile(point["family"], tile)
     return (
-        f"{point['family']:>6} {point['operation']:>6} {point['dtype']:>8} {point['side']:>5} "
+        f"{point['family']:>12} {point['operation']:>6} {point['dtype']:>8} {point['side']:>5} "
         f"{'-' if tile is None else tile:>5} {runs:>5}"
     )
 
@@ -619,6 +687,8 @@ def _print_plan(points: Sequence[Point]) -> None:
     """The planned points, each priced as a CPU prices it (see the module docstring), plus the weights."""
     import torch
 
+    from invokeai.backend.util.vae_working_memory import VAE_STRIPS_SPEC
+
     cpu = torch.device("cpu")
     print(f"{_COLUMNS} {'priced':>6} {'estimate GiB':>12} {'weights GiB':>11} {'total GiB':>9}")
     vaes: dict[tuple[Family, str], Any] = {}
@@ -633,6 +703,10 @@ def _print_plan(points: Sequence[Point]) -> None:
         else:
             shape = (1, 3, point.side, point.side)
         wm = estimate(point, vae, torch.empty(shape, device="meta"), cpu)
+        if point.family in STRIPS_FAMILIES:
+            # The strips run on a GPU only (`runs_in_strips`), so the CPU's estimate is the whole pass's; the same
+            # features on the strips' lines are what a GPU reserves, up to its attention kernel's score matrix.
+            wm = VAE_STRIPS_SPEC.estimate(wm.features, cpu)
         weights = sum(param.numel() for param in vae.parameters()) * vae.dtype.itemsize
         print(
             f"{_grid(dataclasses.asdict(point))} {wm.features['dtype']:>6} {wm.reservation_bytes / GIB:>12.2f} "
@@ -675,10 +749,14 @@ def _families(text: str) -> list[Family]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, help="The JSON-lines file the lines are appended to. Required to measure.")
-    parser.add_argument("--families", type=_families, default=",".join(FAMILIES), help="Default: flux,flux2,sd.")
     parser.add_argument(
-        "--sizes", type=_sizes, default="1024,1536,2048,3072,4096,6144,8192", help="Tiled image sides, px."
+        "--families",
+        type=_families,
+        default=",".join(DEFAULT_FAMILIES),
+        help="Default: flux,flux2,sd. flux_strips, flux2_strips and sd_strips measure the untiled pass over strips, "
+        "one point per size.",
     )
+    parser.add_argument("--sizes", type=_sizes, default="1024,1536,2048,3072,4096,6144,8192", help="Image sides, px.")
     parser.add_argument("--tiles", type=_tiles, default="512,1024,0", help="Tile fields; 0 is the node default.")
     parser.add_argument(
         "--alloc-conf",

@@ -349,7 +349,7 @@ def test_plan_and_summary_for_admins(client: TestClient, admin_token: str, calib
     plan = client.get("/api/v2/models/i/model-key/working_memory/plan", headers=_auth(admin_token))
     assert plan.status_code == 200, plan.text
     body = plan.json()
-    assert body["supported"] and body["device_class"]["id"] == GPU_CLASS.id and body["estimators"] == ["vae.sd"]
+    assert body["supported"] and body["device_class"]["id"] == GPU_CLASS.id and body["estimators"] == ["vae.strips"]
     assert {case["line"] for case in body["cases"]} == {"decode_fp16", "decode_fp32"}
     assert client.get("/api/v2/models/i/missing/working_memory/plan", headers=_auth(admin_token)).status_code == 404
 

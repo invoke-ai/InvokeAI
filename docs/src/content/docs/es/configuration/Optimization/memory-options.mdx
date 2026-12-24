@@ -85,7 +85,9 @@ aproximadamente una cuarta parte, con una pequeña pérdida de calidad; la pági
 </MemoryOption>
 <MemoryOption id="tiled-decode" title="Imágenes grandes: decodificación por mosaicos">
 En una GPU de 16GB o menos, Invoke decodifica por mosaicos FLUX, MOSS-Image, Z-Image, Qwen-Image, Krea-2, Anima y Wan
-por sí solo cuando no cabrían. Las decodificaciones de SD 1.5 y SDXL nunca se hacen por mosaicos automáticamente: para imágenes grandes de SD 1.5 o SDXL, configura
+por sí solo cuando no cabrían. Las decodificaciones de SD 1.5 y SDXL nunca se hacen por mosaicos automáticamente. En las GPU de NVIDIA y AMD,
+una de ellas sin mosaicos ocupa unos 7 GiB a 2048x2048 y unos 16 GiB a 3072x3072, o la mitad con **VAE Precision** en fp16: si la
+tuya no cabe, configura
 `force_tiled_decode: true` o activa **Tiled** en el nodo.
 [Decodificación y codificación VAE por mosaicos](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode).
 </MemoryOption>

@@ -156,6 +156,23 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "vae.sd-miopen,expandable,windows-decode-fp16-12288x12288-tile512-scores-RX9060XT-demand_peak": 1.33,
         "vae.sd-miopen,expandable,windows-decode-fp16-6144x6144-tile512-scores-RX9060XT-demand_peak": 1.32,
         "vae.sd-miopen,expandable,windows-decode-fp16-8192x8192-tile512-scores-RX9060XT-demand_peak": 1.33,
+        # A diffusers VAE over row strips on MIOpen: its attention and the driver's first run beside them.
+        "vae.strips-miopen,expandable,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.55,
+        "vae.strips-miopen,expandable,windows-encode-fp16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.58,
+        "vae.strips-miopen,native,windows-decode-fp16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.33,
+        "vae.strips-miopen,native,windows-decode-fp16-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.36,
+        "vae.strips-miopen,native,windows-decode-fp32-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.47,
+        "vae.strips-miopen,native,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.84,
+        "vae.strips-miopen,native,windows-encode-bf16-1024x1024-scores-AMDRadeonRX9060XT-demand_peak": 1.39,
+        "vae.strips-miopen,native,windows-encode-bf16-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.48,
+        "vae.strips-miopen,native,windows-encode-bf16-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.47,
+        "vae.strips-miopen,native,windows-encode-bf16-4096x4096-scores-AMDRadeonRX9060XT-demand_peak": 1.39,
+        "vae.strips-miopen,native,windows-encode-fp16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.83,
+        "vae.strips-miopen,native,windows-encode-fp16-1024x1024-scores-AMDRadeonRX9060XT-demand_peak": 1.31,
+        "vae.strips-miopen,native,windows-encode-fp16-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.44,
+        "vae.strips-miopen,native,windows-encode-fp32-1536x1536-scores-AMDRadeonRX9060XT-demand_peak": 1.90,
+        "vae.strips-miopen,native,windows-encode-fp32-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.99,
+        "vae.strips-miopen,native,windows-encode-fp32-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.98,
         # The FLUX.2 denoise's short caption.
         "denoise.flux2-cudnn,native-denoise-bf16-h3072-8100+77tok-RTX4090-demand_peak": 1.42,
         "denoise.flux2-miopen,native,windows-denoise-bf16-h3072-8100+77tok-RX9060XT-demand_peak": 1.40,
@@ -197,7 +214,7 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
 )
 """In-fit points, by `point_id`, whose envelope sits more than 1.3x above them, with the ratio they are held to: their
 own, rounded up to two decimals, so a refit that moves one shows in the data test. Grouped by cause; with the default
-`device_working_mem_gb` the cache reserves 3 GiB anyway for the 46 of them that estimate less.
+`device_working_mem_gb` the cache reserves 3 GiB anyway for the 61 of them that estimate less.
 
 - Untiled demand, concave under MIOpen's native allocator on Windows: first-run driver spikes at small sizes and a
   second run reserving up to 1.6x the first at large ones, so a line that covers every point cannot stay within 1.3x
@@ -251,6 +268,17 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   decides FLUX.1's decodes at a 512 px tile from 12288 to 24576 px at 1.32-1.34x and SD fp16's at 6144-12288 px at
   1.32-1.33x, where the counted floor alone lies 1.25-1.27x above them. Under `cudaMallocAsync` FLUX.1's encodes at
   16384 and 20480 px, its six latent-wide tensors on top, at 1.32x.
+- The strips' points are the FLUX.2 and the SDXL VAE over row strips (`invokeai/backend/util/vae_strips.py`) on the RX
+  9060 XT. The strips' tensors grow evenly with the image, and MIOpen's workspaces add up to 0.3 GiB that do not grow
+  with it. Two things that were small beside a whole pass are not beside strips. At 768 and 1024 px a bf16 encode peaks
+  in the mid block's attention, whose score matrix is computed in chunks there: it allocated 742 and 823 MiB against 373
+  and 602 MiB under cuDNN, whose attention is fused, and an fp16 encode as much. And with the native allocator the
+  driver held 0.1 to 1.2 GiB above the allocator's reserve in a process's first run at most sizes up to 2048 px: the
+  bf16 encode took 1.55 GiB at 768 px but 1.38 at 1024 px, 2.59 at 1536 px and 2.60 at 2048 px, the fp32 encode 2.09 GiB
+  at 1024 px and 2.49 at 1536 px. A second run from 768 to 1536 px measured the same bytes. The fp16 decode left that
+  allocator with 1.57 GiB reserved for 0.91 allocated at 1024 px, but 9.05 for 7.03 at 3072 px. The line has to cover
+  the sizes that take the most, which holds the others at 1.30-1.98x; with expandable segments, Windows' default, only
+  the bf16 and fp16 encodes at 512 px, at 1.55 and 1.58x.
 - The FLUX.2 denoise points are the Klein 4B width at 1440px with a 77-token caption, 8177 tokens, on both cards: the
   native allocator served them from 1676 MiB (RTX 4090) and 1879 MiB (RX 9060 XT), while the 512-token caption at
   8612 tokens took 2382 and 2577 MiB. The line has to cover the latter. Under `cudaMallocAsync` and expandable

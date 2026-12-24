@@ -55,6 +55,8 @@ import { useTranslation } from 'react-i18next';
 import { WorkingMemoryCalibrateDialog } from './WorkingMemoryCalibrateDialog';
 import { LineMeasurements, LineStateBadge, SharedModelsList, useCaseLabel } from './WorkingMemoryParts';
 
+const NO_DECODE_LINES: readonly string[] = [];
+
 const INDICATOR_OPEN_STYLES = { transform: 'rotate(90deg)' } as const;
 const EMPTY_LIVE_REGION = { position: 'absolute' } as const;
 /** How long a Calibrate that found this model's own attempt running waits for Stop to render, in frames. */
@@ -495,7 +497,9 @@ const WorkingMemoryBody = ({
         <Stack gap="4">
           {lines.map((line) => (
             <LineMeasurements
-              key={`${line.estimator}\u0000${line.line}\u0000${line.env_id}`}
+              currentEnvId={summary?.current_env_id ?? null}
+              decodeLines={summary?.decode_lines ?? NO_DECODE_LINES}
+              key={`${line.estimator}\u0000${line.version}\u0000${line.line}\u0000${line.env_id}`}
               line={line}
               modelKey={modelKey}
             />

@@ -17,7 +17,8 @@ from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
 from invokeai.backend.util.oom import is_oom_error
-from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
+from invokeai.backend.util.vae_strips import encode_image
+from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux, vae_compute_dtype
 
 
@@ -62,8 +63,8 @@ class FluxVaeEncodeInvocation(BaseInvocation):
 
         Not all of them do, and the difference matters: the Kontext reference path encodes the
         user's image at whatever resolution it has, with no resize anywhere. It does not come
-        through here -- it calls `vae.encode` directly in `flux/extensions/kontext_extension.py` --
-        and it carries its own OOM fallback for that reason.
+        through here -- `flux/extensions/kontext_extension.py` encodes it itself -- and it carries
+        its own OOM fallback for that reason.
         """
         # TODO(ryand): Expose seed parameter at the invocation level.
         # TODO(ryand): Write a util function for generating random tensors that is consistent across devices / dtypes.
@@ -96,8 +97,7 @@ class FluxVaeEncodeInvocation(BaseInvocation):
             # The VAE's own device, as in the decode nodes: a cpu_only VAE (or another worker's GPU)
             # is not the session device, and encoding there would fail or run on the wrong card (#9373).
             image_tensor = image_tensor.to(device=vae_info.compute_device, dtype=vae_dtype)
-            with scoped_vae_tiling(vae, effective_tile_size):
-                latents = vae.encode(image_tensor).latent_dist.sample(generator)
+            latents = encode_image(vae, image_tensor, effective_tile_size).sample(generator)
             # `AutoencoderKL` leaves the scaling to the caller; `shift_factor` is None on a
             # plain SD-style config, where absent means no shift.
             shift_factor = getattr(vae.config, "shift_factor", None)
@@ -125,9 +125,9 @@ class FluxVaeEncodeInvocation(BaseInvocation):
             if use_tiling or not is_oom_error(e):
                 raise
             # Same fallback the decode node has, and the same reason: an encode that does not fit
-            # should become a slower encode, not a failed generation. The FLUX autoencoder's
-            # mid-block attention is one head over the whole latent grid, so an untiled encode grows
-            # quadratically -- at 3072px it asks for 18.8 GiB where a tiled one asks for 0.8 GiB.
+            # should become a slower encode, not a failed generation. An untiled encode grows with the
+            # image: at 3072px it asks for 4.8 GiB in strips and 18.8 GiB as a whole pass, where a tiled
+            # one asks for 0.8 GiB.
             context.util.signal_progress("VAE encode ran out of memory, retrying tiled")
             context.logger.warning(
                 "VAE encode ran out of memory; retrying with tiling. The tiled result is not identical to an "

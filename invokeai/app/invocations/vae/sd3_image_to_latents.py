@@ -16,6 +16,7 @@ from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
+from invokeai.backend.util.vae_strips import encode_image
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_sd3, vae_compute_dtype
 
 
@@ -41,13 +42,10 @@ class SD3ImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoard):
         with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
             assert isinstance(vae, AutoencoderKL)
 
-            vae.disable_tiling()
-
             vae_dtype = vae_compute_dtype(vae)
             image_tensor = image_tensor.to(device=vae_info.compute_device, dtype=vae_dtype)
             with torch.inference_mode():
-                image_tensor_dist = vae.encode(image_tensor).latent_dist
-                latents: torch.Tensor = image_tensor_dist.mode().to(dtype=vae_dtype)
+                latents: torch.Tensor = encode_image(vae, image_tensor).mode().to(dtype=vae_dtype)
 
             latents = vae.config.scaling_factor * latents
 

@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import hashlib
+import inspect
 import json
 import os
 import threading
@@ -13,12 +14,15 @@ from dataclasses import dataclass
 from functools import partial
 from itertools import chain
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Optional
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Optional, get_args
 
+import diffusers
 import torch
 
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.fields import WithBoard
+from invokeai.app.invocations.model import is_self_contained_sdnq_flux1_pipeline, is_self_contained_sdnq_pipeline
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.session_queue.session_queue_common import (
@@ -88,9 +92,12 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     user_fit_of,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
+    DECODE_LINES,
     VaeDtypes,
     build_plan,
     decode_lines_of,
+    decoder_key,
+    generation_decodes_on_cpu,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import (
     CalibrationStore,
@@ -98,7 +105,13 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 )
 from invokeai.app.util.misc import uuid_string
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.load.load_default import resolve_submodel_path
+from invokeai.backend.model_manager.load.model_loaders.flux import FLUX2_VAE_STOCK_WIDTHS, flux2_vae_widths
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType
+from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_strips import StripsVae, layers_run_in_strips
 from invokeai.backend.util.vae_working_memory import dtype_name, estimate_untiled_vae_decode
 from invokeai.backend.working_memory import fingerprint, user_fit
 from invokeai.backend.working_memory.counters import Backend, backend_for, driver_method, method_verified, read_counters
@@ -111,6 +124,153 @@ from invokeai.backend.working_memory.user_fit import UserFit
 if TYPE_CHECKING:
     from invokeai.app.services.invocation_services import InvocationServices
     from invokeai.app.services.invoker import Invoker
+
+
+def _read_json(path: Path) -> Any:
+    """The parsed file, or None where it is missing, unreadable or not JSON."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+_STRIPS_CLASSES: Final = frozenset(cls.__name__ for cls in get_args(StripsVae))
+"""The autoencoder classes `vae_strips` runs, by name."""
+
+_STRIPS_BASES: Final = frozenset(
+    base for base, lines in DECODE_LINES.items() if lines.strips_estimator and not lines.own_decoder_in_diffusers
+)
+"""The bases whose VAEs the loaders build and the decode nodes run in strips where they can. Not Ideogram 4, whose
+Diffusers pipelines decode with a vendored autoencoder and whose single files take a standalone FLUX.2 VAE."""
+
+_SDNQ_PIPELINE_BASES: Final = frozenset({BaseModelType.Flux, BaseModelType.Flux2, BaseModelType.ZImage})
+"""The bases that have self-contained SDNQ pipelines with a VAE of their own."""
+
+
+def _is_loadable_class(name: str) -> bool:
+    """Whether the generic Diffusers loader resolves `name` to a `diffusers` class (`_hf_definition_to_type`)."""
+    try:
+        cls = getattr(diffusers, name)
+    except Exception:
+        return False
+    return inspect.isclass(cls) and callable(getattr(cls, "from_pretrained", None))
+
+
+def _checkpoint_vae_config(path: Path) -> dict[str, Any]:
+    """The widths a FLUX.2 VAE checkpoint's loader builds, as the `config.json` entries `layers_run_in_strips` reads:
+    the stock widths where the file's header cannot be read, lacks the tensors that give them, or gives a width no
+    tensor has (`1e999`, which JSON reads as infinity)."""
+    try:
+        header = read_safetensors_header(path)
+        shapes = {key: entry["shape"] for key, entry in header.items()}
+        encoder, decoder = flux2_vae_widths(shapes)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        encoder = decoder = FLUX2_VAE_STOCK_WIDTHS
+    return {"block_out_channels": encoder, "decoder_block_out_channels": decoder}
+
+
+def _built_vae(model: AnyModelConfig, models_path: Path) -> Optional[tuple[Path, str]]:
+    """The folder the loader reads the VAE of `model` from and the name of the class it builds there. None where the
+    loader builds a VAE of fixed layers (a checkpoint or a single file, `_vae_runs_whole_pass` for FLUX.2's), is no
+    loader of one (an SDNQ pipeline of another base), or fails on the files, which no decode runs on. The loaders'
+    rules, in one place:
+
+    | Model | Loader | Folder | Class |
+    | --- | --- | --- | --- |
+    | FLUX.2 VAE, Diffusers | `Flux2VAEDiffusersLoader` | the model's | `AutoencoderKLFlux2` |
+    | FLUX.1 VAE, Diffusers | `VAELoader` | the model's | `AutoencoderKL` |
+    | SD, SD3 VAE, SDNQ folder | `VAELoader._load_sdnq_vae` | the model's | `AutoencoderKL` |
+    | SD, SD3 VAE, Diffusers | `VAELoader` -> `GenericDiffusersLoader` | the model's | `config.json` `_class_name` |
+    | VAE, checkpoint | `VAELoader`, `FluxVAELoader` | none: stock layers (diffusers' LDM config, FLUX.1's, SD3's) | |
+    | FLUX.2 VAE, checkpoint | `Flux2VAELoader` | none: the widths its tensors give (`_checkpoint_vae_config`) | |
+    | SD, SD3, FLUX.2 pipeline, Diffusers | `StableDiffusionDiffusersModel`, `Flux2DiffusersModel` | `<path>/vae` |
+    `model_index.json` `vae` entry |
+    | FLUX.1 pipeline, Diffusers | `FluxDiffusersModel` | none: its VAE never decodes (a standalone one does) | |
+    | Z-Image pipeline, Diffusers | `ZImageDiffusersModel` | `resolve_submodel_path` | `model_index.json` `vae` entry |
+    | FLUX.1, FLUX.2, Z-Image pipeline, self-contained SDNQ | `FluxSDNQDiffusersModel`, `Flux2SDNQCheckpointModel`,
+    `ZImageSDNQCheckpointModel` | `resolve_submodel_path` | `AutoencoderKL`; FLUX.2's `AutoencoderKLFlux2` where
+    `config.json` names it |
+    | any other main model (checkpoints, GGUF, SDNQ single files) | | none: no VAE of its own, or stock layers | |
+    """
+    file_format = getattr(model, "format", None)
+    if model.type == ModelType.VAE and file_format == ModelFormat.Diffusers:
+        folder = models_path / model.path
+        if model.base == BaseModelType.Flux2:
+            return folder, "AutoencoderKLFlux2"
+        config = _read_json(folder / "config.json")
+        vae_class = config.get("_class_name") if isinstance(config, dict) else None
+        if not isinstance(vae_class, str):
+            vae_class = None
+        # VAELoader asks for SDNQ weights and the FLUX.1 config before the class `config.json` names. Where the SDNQ
+        # marker file is no JSON object the check raises in the loader too: it fails on the folder.
+        try:
+            is_sdnq = vae_class not in _STRIPS_CLASSES and is_sdnq_folder(folder)
+        except (AttributeError, ValueError):
+            return None
+        if is_sdnq or model.base == BaseModelType.Flux:
+            return folder, "AutoencoderKL"
+        return (folder, vae_class) if vae_class is not None else None
+    if model.type != ModelType.Main:
+        return None
+    if file_format == ModelFormat.Diffusers:
+        if model.base == BaseModelType.Flux:
+            return None  # A FLUX.1 pipeline's own VAE never decodes: Generate fills in a standalone one.
+        folder = models_path / model.path
+        index = _read_json(folder / "model_index.json")
+        entry = index.get("vae") if isinstance(index, dict) else None
+        if not (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[1], str)):
+            return None
+        return (_recorded_vae_folder(model, folder) if model.base == BaseModelType.ZImage else folder / "vae"), entry[1]
+    self_contained = (
+        is_self_contained_sdnq_flux1_pipeline(model)
+        if model.base == BaseModelType.Flux
+        else is_self_contained_sdnq_pipeline(model)
+    )
+    if model.base in _SDNQ_PIPELINE_BASES and self_contained:
+        vae_dir = _recorded_vae_folder(model, models_path / model.path)
+        if model.base == BaseModelType.Flux2:
+            config = _read_json(vae_dir / "config.json")
+            if isinstance(config, dict) and config.get("_class_name") == "AutoencoderKLFlux2":
+                return vae_dir, "AutoencoderKLFlux2"
+        return vae_dir, "AutoencoderKL"
+    return None
+
+
+def _recorded_vae_folder(model: AnyModelConfig, folder: Path) -> Path:
+    """The folder `resolve_submodel_path` names for the VAE of the pipeline in `folder`: identification's record."""
+    located = SimpleNamespace(path=str(folder), submodels=getattr(model, "submodels", None))
+    return resolve_submodel_path(located, SubModelType.VAE, folder / "vae")  # type: ignore[arg-type]
+
+
+def _vae_runs_whole_pass(model: AnyModelConfig, models_path: Path) -> bool:
+    """Whether the VAE the loaders build for `model` (a Diffusers VAE folder, or a Diffusers or self-contained SDNQ
+    pipeline's own, or a FLUX.2 VAE checkpoint; `_built_vae` lists which) runs the whole pass instead of strips: a
+    class the strips do not run (`AutoencoderTiny`), or layers or widths they do not run (`layers_run_in_strips`). A
+    file the loader cannot use counts as the stock VAE, where the loader fails anyway, and as the loader's own fallback
+    where it has one. Never raises."""
+    if getattr(model, "base", None) not in _STRIPS_BASES:
+        return False
+    if (
+        model.type == ModelType.VAE
+        and getattr(model, "format", None) == ModelFormat.Checkpoint
+        and model.base == BaseModelType.Flux2
+    ):
+        return not layers_run_in_strips(_checkpoint_vae_config(models_path / model.path), diffusers.AutoencoderKLFlux2)
+    built = _built_vae(model, models_path)
+    if built is None:
+        return False
+    vae_dir, vae_class = built
+    if vae_class not in _STRIPS_CLASSES:
+        return _is_loadable_class(vae_class)
+    config = _read_json(vae_dir / "config.json")
+    if not isinstance(config, dict):
+        return False
+    try:
+        return not layers_run_in_strips(config, getattr(diffusers, vae_class))
+    except TypeError:
+        # A layer list that is not a list of names: the loader fails on it.
+        return False
+
 
 MEMORY_SETTINGS: Final = (
     "pytorch_cuda_alloc_conf",
@@ -1812,9 +1972,10 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
 
         specs = import_estimator_modules()
         capacity, floor = self._decode_capacity(device, specs) if device is not None else (None, 0)
+        available = self._available_models()
         return build_plan(
             target,
-            self._available_models(),
+            available,
             device_class=self._device_class(device) if device is not None else None,
             unavailable=unavailable,
             platform=platform_for(device) if device is not None else None,
@@ -1825,6 +1986,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             capacity_bytes=capacity,
             working_memory_floor_bytes=floor,
             force_tiled_decode=self._services.configuration.force_tiled_decode,
+            whole_pass=self._whole_pass_vaes(available),
         )
 
     def _available_models(self) -> list[AnyModelConfig]:
@@ -1836,6 +1998,13 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             for model in self._services.model_manager.store.all_models()
             if not self._is_model_missing(model, models_path)
         ]
+
+    def _whole_pass_vaes(self, models: Iterable[AnyModelConfig]) -> frozenset[str]:
+        """The keys of the VAEs and pipelines of a base with a strips estimator whose VAE does not run in strips, read
+        as the loaders build them (`_vae_runs_whole_pass`). Every target needs them: the decoders of every base share
+        the lines of the strips and, through the entries that lend their values, of the whole pass."""
+        models_path = self._services.configuration.models_path
+        return frozenset(model.key for model in models if _vae_runs_whole_pass(model, models_path))
 
     def _vae_dtypes_on(self, device: Optional[torch.device]) -> VaeDtypes:
         """What the VAE loaders choose on `device`, by default the one models load onto."""
@@ -1918,6 +2087,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             lines=[],
             excluded_windows=0,
             runs=[],
+            decode_lines=[],
         )
         if read is None or read.file is None:
             return summary
@@ -1939,20 +2109,28 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             except ValueError:
                 return None
 
+        available = self._available_models()
+        covered = getattr(target, "base", None) in DECODE_LINES
+        # Only the VAE that decodes the target decides its lines: no other model's files are read.
+        decoder = decoder_key(target, available) if covered else None
+        priced_on = decode_lines_of(
+            target,
+            self._services.configuration.precision,
+            self._vae_dtypes_on(self._present_device(class_id)),
+            available,
+            present[1] if present is not None else None,
+            self._whole_pass_vaes(model for model in available if model.key == decoder),
+        )
         lines, excluded = model_lines(
             file,
             model_key,
             present[0] if present is not None else None,
             platform_of,
             import_estimator_modules(),
-            priced_on=decode_lines_of(
-                target,
-                self._services.configuration.precision,
-                self._vae_dtypes_on(self._present_device(class_id)),
-                self._available_models(),
-            ),
+            priced_on=priced_on,
             name_of=name_of,
             held_back=held_back,
+            decodes_on_cpu=covered and generation_decodes_on_cpu(target, available),
         )
         points_per_run: dict[str, int] = {}
         valid_points_per_run: dict[str, int] = {}
@@ -1981,7 +2159,14 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                     held_back=held_back.get(run.run_id),
                 )
             )
-        return summary.model_copy(update={"lines": lines, "excluded_windows": excluded, "runs": model_runs})
+        return summary.model_copy(
+            update={
+                "lines": lines,
+                "excluded_windows": excluded,
+                "runs": model_runs,
+                "decode_lines": sorted({suffix for _, suffix in priced_on}) if present is not None else [],
+            }
+        )
 
     # endregion
 

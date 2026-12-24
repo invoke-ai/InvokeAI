@@ -329,7 +329,7 @@ an.
 
 - **Was ausgeführt wird**: einige kurze Text-zu-Bild-Generierungen des Modells in drei Größen, bis zur größten, die Ihre GPU
   in einem Stück dekodieren kann, wenn das VAE vollständig in den Speicher geladen ist, der bei der Planung der Kalibrierung auf ihr frei ist, in jeder VAE-Präzision,
-  in der das Modell dekodieren kann. Vor jeder gemessenen Operation verschiebt Invoke die anderen Modelle von der GPU, sodass das
+  in der das Modell dekodieren kann. Modelle, die in [Streifen](#tiled-vae-decode-and-encode) dekodieren, enden bei 2048 px. Vor jeder gemessenen Operation verschiebt Invoke die anderen Modelle von der GPU, sodass das
   gemessene Modell vollständig geladen ist. Jede Größe läuft einmal zum Aufwärmen und zwei weitere Male. Die Generierungen laufen über die normale
   Warteschlange, warten also hinter anstehender Arbeit und erscheinen dort wie jede andere Generierung. Ihre Bilder sind Intermediates:
   Sie erscheinen nie in der Galerie oder auf einem Board, und Clear Intermediates entfernt sie, sobald die Kalibrierung
@@ -347,9 +347,20 @@ an.
   die eingebauten Werte enthalten. Messungen, die ein fragmentierter GPU-Speicherpool aufgebläht hat oder die entstanden, während das VAE nur teilweise
   auf der GPU lag, werden ausgelassen, und der Model Manager zeigt diese Größen als nicht gezählt an. Größere Dekodierungen verwenden den jeweils größeren Wert aus
   Messung und eingebauter Schätzung. Eine gekachelte Dekodierung verwendet die Messungen für jede Kachel, wo diese
-  mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Andere Modelle, die auf dieselbe Weise dekodieren (zum Beispiel SD1.5- und SDXL-Modelle,
+  mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Ein
+  Modell, dessen ungekachelte Dekodierung in [Streifen](#tiled-vae-decode-and-encode) läuft (auf NVIDIA- und
+  AMD-GPUs jedes kalibrierte Modell außer CogView4, es sei denn, sein VAE ist ein Tiny-Autoencoder (TAESD) oder seine Konfiguration nennt andere Layer oder breitere Blöcke als der Standard-VAE, dann läuft stattdessen der ganze Durchlauf), wird
+  in Streifen gemessen, und Streifenmessungen ändern seine gekachelten Dekodierungen nicht: Diese werden mit den
+  Messungen des ganzen Durchlaufs bewertet, sodass eine ältere Kalibrierung aus der Zeit vor den Streifen oder eine, die
+  ein anderes Modell mit derselben Zeile gemessen hat, den Speicher pro Kachel weiterhin erhöhen kann. Ohne eine Messung des ganzen Durchlaufs gelten für Kacheln die
+  eingebauten Werte. Andere
+  Modelle, die auf dieselbe Weise dekodieren (zum Beispiel SD1.5- und SDXL-Modelle,
   wenn Sie ein SDXL-Modell kalibrieren), verwenden die Messungen ebenfalls. Da die Schätzung entscheidet, wann eine große Dekodierung
   von vornherein in Kacheln aufgeteilt wird, kann eine Kalibrierung ändern, welche großen Bilder gekachelt dekodiert werden.
+  Ändert eine Einstellung den Dtype der Dekodierung eines VAE (zum Beispiel `precision: float32`), bleiben Messungen in
+  der alten Präzision im Model Manager als „Not used“ mit Begründung aufgelistet. Sie bestimmen den Status des Modells
+  nicht mehr, sobald die Präzision gemessen ist, in der es jetzt läuft; bis dahin zeigt das Modell das Badge „Not used“
+  und eine Schaltfläche „Recalibrate“.
 - **Wo sie gilt**: nur auf dieser Art von GPU (identische Karten teilen sie sich) und nur, solange die Software, die den
   Speicher beeinflusst, gleich bleibt: das Betriebssystem, die Versionen von PyTorch und der GPU-Laufzeit, die speicherbezogenen Umgebungsvariablen
   und die Speichereinstellungen von Invoke. Nach einer solchen Änderung kehrt Invoke zu den eingebauten Werten zurück, bis Sie
@@ -386,10 +397,12 @@ Invoke zieht den Speicher für Berechnungen und die Reserve ab, bevor es entsche
 ## Gekachelte VAE-Dekodierung und -Kodierung
 
 Ohne Kacheln wächst der Speicher, den ein VAE benötigt, mit dem Quadrat der Bildgröße: Bei FLUX.1 erreicht eine ungekachelte 3072²-Kodierung
-auf einer RTX 4090 eine Spitze von etwa 18,8GiB, eine gekachelte 0,8GiB, und gekachelter Speicher wächst weit langsamer. Er wächst dennoch: Während die Kacheln zusammengesetzt werden, werden die
+auf einer RTX 4090 eine Spitze von etwa 4,8GiB, eine gekachelte 0,8GiB, und gekachelter Speicher wächst weit langsamer. Er wächst dennoch: Während die Kacheln zusammengesetzt werden, werden die
 dekodierten Kacheln und zwei Kopien des Bildes gleichzeitig gehalten, etwa 23 Byte pro Pixel in bf16, und die Latents des Nodes und die
 Nachbearbeitung kommen hinzu. Eine FLUX.1-Dekodierung mit 24576x24576 bei 512-px-Kacheln wurde auf einer RX 9060 XT mit 13,4 GiB und auf einer RTX 4090 mit 16,5 GiB
 gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren Bildern etwas Geschwindigkeit, und ein gekacheltes Ergebnis ist nicht pixelidentisch mit einem ungekachelten.
+
+Auf NVIDIA- und AMD-GPUs laufen die VAEs von SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 und Z-Image bei ausgeschalteten Kacheln in Streifen: Das Ergebnis entspricht einem Durchlauf über das ganze Bild, und bei 2048x2048 braucht eine Dekodierung weniger als 4 GiB statt 16,6 GiB (gemessen auf einer RTX 4090 in halber Präzision). In fp32, der voreingestellten **VAE Precision** von SD 1.5 und SDXL, braucht sie etwa 7 GiB. FLUX.3, ERNIE-Image, MOSS-Image und Ideogram 4 mit einem eigenständigen VAE nutzen den FLUX.2-VAE. Wo automatisch gekachelt wird (siehe die Tabelle unten), beginnt das dann erst bei sehr großen Bildern. Auf der CPU, auf Apple-GPUs und auf Intel-GPUs sowie bei Bildern mit nahtlosem Kacheln (Seamless Tiling) läuft der VAE weiterhin als Ganzes. Als Ganzes läuft auch ein VAE, der kein Standard-Autoencoder ist: ein Tiny-Autoencoder (TAESD) oder einer, dessen Konfiguration andere Layer nennt, als der Standard-VAE hat (eine andere Aktivierung oder Attention-Blöcke in den Up- oder Down-Blöcken) oder breitere Blöcke hat als der Standard-VAE mit (128, 256, 512, 512) Kanälen.
 
 | Modell | Automatisch (`auto_tiled_decode`) | Immer (`force_tiled_decode`) | Pro Node (Feld **Tiled**) | Nach Out-of-Memory gekachelt wiederholt |
 | --- | --- | --- | --- | --- |
@@ -405,10 +418,10 @@ gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren
 | SD 3, LTX-2 | – | – | – | – |
 
 - **Automatisches** Kacheln beginnt nur, wenn eine ungekachelte Dekodierung den größten Teil des Speichers beanspruchen würde, den die GPU resident hält; es
-  greift also nur bei Bildern, die zu groß für die Karte sind: bei Z-Image auf einer 16GB-GPU ab etwa 1850x1850 bei NVIDIA und ab
-  etwa 1500x1500 bei AMD, dessen Faltungsbibliothek mehr Speicher benötigt. Anima kachelt etwas früher, weil seine ungekachelte
-  Dekodierung das Anima-Modell auf 8GB-Karten aus dem VRAM verdrängt. Wan-Videos werden auf 8GB-Karten ab 832x480 und auf
-  16GB-Karten ab 720p gekachelt.
+  greift also nur bei Bildern, die zu groß für die Karte sind: bei FLUX.1, FLUX.2 und Z-Image auf einer 16GB-GPU ab etwa 3950x3950 bei NVIDIA
+  und ab etwa 4100x4100 bei AMD unter Windows. Anima kachelt deutlich früher, auf einer 16GB-GPU ab etwa
+  1440x1440, weil seine ungekachelte Dekodierung das Anima-Modell auf 8GB-Karten aus dem VRAM verdrängt. Wan-Videos
+  werden auf 8GB-Karten ab 832x480 und auf 16GB-Karten ab 720p gekachelt.
 - **Krea-2** dekodiert mit dem Node **Latents to Image** von Qwen-Image und folgt daher den Einstellungen und dem Feld dieses Nodes.
 - **MOSS-Image** kodiert und dekodiert mit den FLUX.2-Nodes **Latents to Image** und **Image to Latents** und
   folgt daher bei Dekodierungen und Kodierungen der FLUX.2-Zeile.

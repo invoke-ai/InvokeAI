@@ -329,7 +329,7 @@ Calibration मापता है कि किसी model का VAE decode �
 
 - **यह क्या चलाता है**: तीन sizes पर model की कुछ छोटी text-to-image जनरेशन, उस सबसे बड़े size तक जिसे आपका GPU
   calibration की योजना बनाते समय उस पर खाली memory में पूरी तरह लोड हुए VAE के साथ एक ही टुकड़े में decode कर सकता है, हर उस VAE
-  precision में जिसमें model decode कर सकता है। हर मापे जाने वाले operation से पहले, Invoke दूसरे models को GPU से हटा देता है, ताकि
+  precision में जिसमें model decode कर सकता है। [Strips](#tiled-vae-decode-and-encode) में decode करने वाले models 2048 px पर रुक जाते हैं। हर मापे जाने वाले operation से पहले, Invoke दूसरे models को GPU से हटा देता है, ताकि
   मापा जाने वाला model पूरी तरह लोड हो। हर size warm up के लिए एक बार और फिर दो बार और चलता है। जनरेशन सामान्य
   queue से होकर जाती हैं, इसलिए वे queued काम के पीछे इंतज़ार करती हैं और वहाँ किसी दूसरी जनरेशन की तरह दिखती हैं। उनकी इमेज intermediates हैं:
   वे कभी gallery में या किसी board पर नहीं दिखतीं, और calibration पूरा होने के बाद Clear Intermediates उन्हें
@@ -347,9 +347,14 @@ Calibration मापता है कि किसी model का VAE decode �
   built-in values में होता है। जिन मापों को fragmented GPU memory pool ने बढ़ा दिया, या जो तब लिए गए जब VAE सिर्फ़ आंशिक रूप से
   GPU पर था, उन्हें छोड़ दिया जाता है, और Model Manager उन sizes को गिने न गए के रूप में दिखाता है। बड़े decodes मापे गए और
   built-in estimate में से जो बड़ा हो, वह इस्तेमाल करते हैं। Tiled decode हर tile के लिए माप इस्तेमाल करता है जहाँ उन्हें
-  built-in values से ज़्यादा चाहिए, और tiling जो जोड़ता है उसके लिए built-in values रखता है। एक ही तरीके से decode करने वाले दूसरे models (उदाहरण के लिए, SDXL model calibrate करने पर SD1.5 और SDXL
+  built-in values से ज़्यादा चाहिए, और tiling जो जोड़ता है उसके लिए built-in values रखता है। जिस model का untiled decode
+  [strips](#tiled-vae-decode-and-encode) में चलता है (NVIDIA और AMD GPUs पर CogView4 को छोड़कर calibrate होने वाला हर model, सिवाय इसके कि उसका VAE tiny autoencoder (TAESD) हो या उसका config दूसरी layers का नाम ले या standard VAE से चौड़े blocks का नाम ले या standard VAE से चौड़े blocks का नाम ले, तब पूरा pass चलता है) उसे strips में मापा जाता है,
+  और strips के माप उसके tiled decodes को नहीं बदलते: वे whole-pass मापों पर आँके जाते हैं, इसलिए strips से पहले की कोई पुरानी calibration, या वह जो उसी line को
+  साझा करने वाले किसी दूसरे model ने मापी, अब भी हर tile के लिए आरक्षित memory बढ़ा सकती है। whole-pass का कोई माप न हो, तो tiles built-in values इस्तेमाल करते हैं। एक ही तरीके से decode करने वाले दूसरे models (उदाहरण के लिए, SDXL model calibrate करने पर SD1.5 और SDXL
   models) भी माप इस्तेमाल करते हैं। क्योंकि estimate तय करता है कि किसी बड़े decode को पहले से tiles में कब
   बाँटा जाए, calibration यह बदल सकता है कि कौन-सी बड़ी इमेज tiles में decode होती हैं।
+  जब कोई setting किसी VAE के decode का dtype बदलती है (उदाहरण के लिए `precision: float32`), तो पुरानी precision के माप Model Manager में कारण के साथ "Not used" के रूप में सूचीबद्ध रहते हैं।
+  जैसे ही वह precision मापी जाती है जिसमें decode अब चलता है, वे model की स्थिति तय करना बंद कर देते हैं; तब तक model "Not used" badge और एक "Recalibrate" बटन दिखाता है।
 - **यह कहाँ लागू होता है**: सिर्फ़ इस प्रकार के GPU पर (एक जैसे cards इसे साझा करते हैं), और सिर्फ़ तब तक जब तक memory को प्रभावित करने वाला
   software वही रहता है: operating system, PyTorch और GPU runtime versions, memory से जुड़े environment
   variables और Invoke की memory सेटिंग्स। ऐसे बदलाव के बाद Invoke built-in values पर लौट आता है जब तक आप
@@ -386,10 +391,12 @@ GPU पर कितने model weights रखे जा सकते हैं
 ## Tiled VAE decode और encode
 
 Tiling के बिना, VAE को जितनी memory चाहिए वह इमेज size के square के साथ बढ़ती है: FLUX.1 के लिए, untiled 3072² encode
-RTX 4090 पर लगभग 18.8GiB के शिखर पर पहुँचता है, tiled वाला 0.8GiB पर, और tiled memory कहीं ज़्यादा धीरे बढ़ती है। फिर भी यह बढ़ती है: जब tiles जोड़े जाते हैं, तब
+RTX 4090 पर लगभग 4.8GiB के शिखर पर पहुँचता है, tiled वाला 0.8GiB पर, और tiled memory कहीं ज़्यादा धीरे बढ़ती है। फिर भी यह बढ़ती है: जब tiles जोड़े जाते हैं, तब
 decoded tiles और इमेज की दो copies एक साथ रखी जाती हैं, bf16 में लगभग 23 bytes प्रति pixel, और node के latents और
 post-processing इसके ऊपर आते हैं। 512 px tile पर 24576x24576 FLUX.1 decode ने RX 9060 XT पर 13.4 GiB और RTX 4090 पर 16.5 GiB
 मापा, और Invoke कम से कम उतना reserve करता है। छोटी इमेज पर tiling में कुछ speed जाती है, और tiled result, untiled result के pixel-identical नहीं होता।
+
+NVIDIA और AMD GPU पर, tiling बंद होने पर SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 और Z-Image के VAE strips में चलते हैं: नतीजा पूरी इमेज पर चले pass जैसा ही रहता है, और 2048x2048 पर एक decode को 16.6 GiB की जगह 4 GiB से कम चाहिए (RTX 4090 पर half precision में मापा गया)। fp32 में, जो SD 1.5 और SDXL की default **VAE Precision** है, उसे लगभग 7 GiB चाहिए। FLUX.3, ERNIE-Image, MOSS-Image और standalone VAE वाला Ideogram 4 FLUX.2 VAE इस्तेमाल करते हैं। जहाँ tiling automatic है (नीचे की table देखें), वहाँ वह तब सिर्फ़ बहुत बड़ी इमेज पर शुरू होती है। CPU, Apple GPU और Intel GPU पर, और seamless tiling वाली इमेज के लिए, VAE अब भी पूरा चलता है। वह VAE भी पूरा चलता है जो standard autoencoder नहीं है: tiny autoencoder (TAESD), या ऐसा जिसका config standard VAE से अलग layers (दूसरा activation, या up/down blocks में attention blocks) का नाम लेता है, या जिसके blocks standard VAE के (128, 256, 512, 512) channels से चौड़े हैं।
 
 | Model | Automatic (`auto_tiled_decode`) | हमेशा (`force_tiled_decode`) | हर node में (**Tiled** field) | Out of memory के बाद tiled के साथ दोबारा कोशिश |
 | --- | --- | --- | --- | --- |
@@ -405,10 +412,10 @@ post-processing इसके ऊपर आते हैं। 512 px tile पर
 | SD 3, LTX-2 | – | – | – | – |
 
 - **Automatic** tiling सिर्फ़ तब शुरू होती है जब untiled decode उस memory का ज़्यादातर हिस्सा ले लेता जो GPU resident रखता है, इसलिए यह
-  सिर्फ़ card के लिए बहुत बड़ी इमेज के लिए लागू होती है: 16GB GPU पर Z-Image के लिए, NVIDIA पर लगभग 1850x1850 से और
-  AMD पर लगभग 1500x1500 से, जिसकी convolution library को ज़्यादा memory चाहिए। Anima थोड़ा पहले tile करता है, क्योंकि इसका untiled
-  decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480 से और
-  16GB cards पर 720p से tile होते हैं।
+  सिर्फ़ card के लिए बहुत बड़ी इमेज के लिए लागू होती है: 16GB GPU पर FLUX.1, FLUX.2 और Z-Image के लिए, NVIDIA पर लगभग 3950x3950 से और
+  Windows के साथ AMD पर लगभग 4100x4100 से। Anima काफ़ी पहले tile करता है, 16GB GPU पर लगभग 1440x1440 से,
+  क्योंकि इसका untiled decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480
+  से और 16GB cards पर 720p से tile होते हैं।
 - **Krea-2** Qwen-Image **Latents to Image** node से decode करता है, इसलिए यह उस node की सेटिंग्स और field का पालन करता है।
 - **MOSS-Image** FLUX.2 **Latents to Image** और **Image to Latents** nodes से encode और decode करता है, इसलिए यह
   decodes और encodes के लिए FLUX.2 row का पालन करता है।
