@@ -100,7 +100,7 @@ def tiny_state_dict(config: dict = TINY_CONFIG, seed: int = 0) -> dict[str, torc
 
 
 def write_gguf(
-    path: Path, config: dict = TINY_CONFIG, *, architecture: str = GGUF_ARCHITECTURE
+    path: Path, config: dict = TINY_CONFIG, *, architecture: str = GGUF_ARCHITECTURE, quantize_float32: bool = True
 ) -> dict[str, torch.Tensor]:
     """Write a GGUF the way the release is packed; return what each tensor holds once read back, in float32."""
     quantized = quantizable_weights(config)
@@ -109,7 +109,7 @@ def write_gguf(
     stored: dict[str, torch.Tensor] = {}
     for name, tensor in tiny_state_dict(config).items():
         data = tensor.numpy()
-        if name in quantized or name == QUANTIZED_FLOAT32_WEIGHT:
+        if name in quantized or (quantize_float32 and name == QUANTIZED_FLOAT32_WEIGHT):
             raw = quantize(data, gguf.GGMLQuantizationType.Q8_0)
             writer.add_tensor(name, raw, raw_shape=raw.shape, raw_dtype=gguf.GGMLQuantizationType.Q8_0)
             held = dequantize(raw, gguf.GGMLQuantizationType.Q8_0)

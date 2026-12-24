@@ -137,11 +137,16 @@ class KandinskyImageSR_Checkpoint_Config(Checkpoint_Config_Base, KandinskyImageS
             raise InvalidMatchError(f"{mod.path.name}: a marked layer lacks its {missing_sidecars[0]!r}")
         for key, tensor in state_dict.items():
             if key in sidecars:
+                if key.endswith(_WEIGHT_SCALE_SUFFIX) and not tensor.is_floating_point():
+                    raise InvalidMatchError(f"{mod.path.name}: the scale {key!r} is {tensor.dtype}, not floating point")
                 continue
             marked = isinstance(key, str) and key.endswith(".weight") and key[: -len(".weight")] in layers
             if marked and tensor.dtype is not torch.int8:
                 raise InvalidMatchError(f"{mod.path.name}: {key!r} has a quantization marker but is {tensor.dtype}")
-            if not marked and not tensor.is_floating_point() and tensor.dtype is not torch.int8:
+            # An unmarked int8 `.weight` is explained below, with its markers read; any other int8 tensor (a table, a
+            # bias) has no scale the loader could apply, and would load as raw codes.
+            unmarked_int8_weight = tensor.dtype is torch.int8 and isinstance(key, str) and key.endswith(".weight")
+            if not marked and not tensor.is_floating_point() and not unmarked_int8_weight:
                 raise InvalidMatchError(f"{mod.path.name}: {key!r} is stored as {tensor.dtype}")
         # What the loader decodes: int8_tensorwise, rotated or not. Markers are read from the file, a seek each.
         _raise_for_undecodable_int8_weights(

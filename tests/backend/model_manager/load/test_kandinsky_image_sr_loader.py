@@ -14,11 +14,13 @@ from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
     KandinskyImageSR_Checkpoint_Config,
     KandinskyImageSR_Diffusers_Config,
+    KandinskyImageSR_GGUF_Config,
 )
 from invokeai.backend.model_manager.load.model_loaders import kandinsky_image_sr as loader_module
 from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import (
     KandinskyImageSRCheckpointLoader,
     KandinskyImageSRDiffusersLoader,
+    KandinskyImageSRGGUFLoader,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -252,3 +254,59 @@ def test_a_folder_that_lost_its_config_after_install_is_refused_with_the_loaders
     (folder / "transformer" / "config.json").unlink()
     with pytest.raises(ValueError, match="no longer matches what was installed.*Reinstall or re-download"):
         loader._load_model(config, SubModelType.Transformer)
+
+
+def test_an_int8_table_outside_the_modules_is_refused_on_a_cold_load_not_cast_unscaled(tmp_path: Path) -> None:
+    """`time_embed_table` is a top-level buffer, absent from `named_modules()`; its codes would load as raw values."""
+    tensors = int8_state_dict()
+    tensors["time_embed_table"] = torch.randint(-127, 128, tensors["time_embed_table"].shape, dtype=torch.int8)
+    path = tmp_path / "int8_table.safetensors"
+    write_int8(path, tensors)
+    with pytest.raises(ValueError, match="time_embed_table"):
+        load_transformer(path)
+
+
+def _gguf_loader_asking(requests: list, path: Path):
+    def record(cache_bytes: int, **kwargs) -> None:
+        requests.append((cache_bytes, kwargs.get("host_bytes_needed")))
+        raise MemoryError("no room")
+
+    loader = object.__new__(KandinskyImageSRGGUFLoader)
+    loader._logger = MagicMock()
+    loader._ram_cache = admission_cache(make_room=record)
+    return loader, KandinskyImageSR_GGUF_Config.model_construct(path=str(path), name="tiny")
+
+
+def test_a_refused_admission_stops_a_gguf_load_before_a_quantized_float32_weight_is_decoded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only the Q8_0 weight is decoded into a new allocation, so only it is asked for: its float32 result plus the
+    decode kernels' temporaries, six times that result."""
+    path = tmp_path / "tiny.gguf"
+    stored = write_gguf(path)
+    requests: list = []
+    decode = MagicMock()
+    monkeypatch.setattr(GGMLTensor, "get_dequantized_tensor", decode)
+    loader, config = _gguf_loader_asking(requests, path)
+
+    with pytest.raises(MemoryError, match="no room"):
+        loader._load_model(config, SubModelType.Transformer)
+
+    decode.assert_not_called()
+    result = stored[QUANTIZED_FLOAT32_WEIGHT].nelement() * 4
+    assert requests == [(0, result + 6 * result)]
+
+
+def test_the_released_gguf_layout_asks_for_no_decode_room(tmp_path: Path) -> None:
+    """The release keeps its float32 tensors as F32, which decode to float32 as views: nothing is allocated, so
+    nothing is asked for before the unpack's own admission."""
+    path = tmp_path / "release.gguf"
+    write_gguf(path, quantize_float32=False)
+    requests: list = []
+    loader, config = _gguf_loader_asking(requests, path)
+
+    with pytest.raises(MemoryError, match="no room"):
+        loader._load_model(config, SubModelType.Transformer)
+
+    # The one request is `unpack_ggml_at_load`'s, with a cache reservation; none is the decode's `(0, ...)`.
+    assert requests and all(cache_bytes != 0 for cache_bytes, _ in requests)

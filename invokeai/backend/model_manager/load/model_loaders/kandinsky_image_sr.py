@@ -13,6 +13,7 @@ only under bf16 autocast, so no other dtype would run.
 from pathlib import Path
 from typing import Optional
 
+import gguf
 import torch
 from diffusers import AutoencoderKL
 
@@ -35,8 +36,8 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
-from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
+from invokeai.backend.quantization.gguf.loaders import UNQUANTIZED_GGML_TYPES, gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
     dequantize_convrot_host_bytes,
     dequantize_convrot_weight,
@@ -112,11 +113,24 @@ class KandinskyImageSRGGUFLoader(_KandinskyImageSRLoader):
         model_config = transformer_config_from_metadata(ModelOnDisk(model_path).metadata())
         sd = gguf_sd_loader(model_path, compute_dtype=torch.bfloat16)
         model = build_empty_transformer(model_config, sd.keys())
-        # Decoded to float32 before the unpack below, which would round them through bf16.
-        for key in [key for key in sd if keeps_float32(key)]:
+        # Decoded to float32 before the unpack below, which would round them through bf16. F32 comes back as a view;
+        # anything else allocates its result, a quantized type with the kernels' temporaries beside it. The room is
+        # asked before that allocation.
+        to_decode = [key for key in sd if keeps_float32(key) and isinstance(sd[key], GGMLTensor)]
+        results = transient = 0
+        for key in to_decode:
             value = sd[key]
-            if isinstance(value, GGMLTensor):
-                sd[key] = value.get_dequantized_tensor(torch.float32)
+            qtype = value._ggml_quantization_type
+            if qtype is gguf.GGMLQuantizationType.F32:
+                continue
+            output = value.tensor_shape.numel() * 4
+            results += output
+            if qtype not in UNQUANTIZED_GGML_TYPES:
+                transient = max(transient, HOST_DEQUANT_PEAK_COPIES * output)
+        if results:
+            self._ram_cache.memory_manager.admit_construction(0, host_bytes_needed=results + transient)
+        for key in to_decode:
+            sd[key] = sd[key].get_dequantized_tensor(torch.float32)
         unpack_ggml_at_load(
             sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
         )
@@ -146,7 +160,9 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         sd = load_safetensors_checkpoint(model_path)
         model = build_empty_transformer(model_config, sd.keys())
         markers = extract_int8_convrot_markers(sd)
-        reject_unmarked_int8_weights(sd, markers, _ARCHITECTURE, model)
+        # No `model`: the state dict loads strictly, so every int8 key is consumed, including top-level buffers that
+        # `named_modules()` does not list.
+        reject_unmarked_int8_weights(sd, markers, _ARCHITECTURE)
         # `install_int8_convrot_layers` casts every dense tensor to bf16; these keep their float32. That includes a
         # marked layer of those modules (the published build leaves them dense, a repack may not): decoded to float32
         # here, since the install would widen it to bf16.

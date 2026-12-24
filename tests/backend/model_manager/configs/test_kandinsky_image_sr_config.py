@@ -475,3 +475,31 @@ def test_a_one_dimensional_marked_tensor_is_identified_as_the_loader_dequantizes
     write_int8(path, tensors)
     with pytest.raises(InvalidMatchError, match="not 2-D"):
         KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
+
+
+def test_an_int8_table_outside_the_marked_weights_is_refused_at_install(tmp_path: Path) -> None:
+    """A table has no scale or marker for the loader to apply, so its codes would load as raw values."""
+    tensors = int8_state_dict()
+    tensors["time_embed_table"] = torch.randint(-127, 128, tensors["time_embed_table"].shape, dtype=torch.int8)
+    path = tmp_path / "int8_table.safetensors"
+    write_int8(path, tensors)
+
+    with pytest.raises(InvalidMatchError, match="time_embed_table.*int8"):
+        KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
+    result = identify(path, allow_unknown=True)
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+@pytest.mark.parametrize("dtype", [torch.int32, torch.int8])
+def test_a_non_floating_weight_scale_is_refused_at_install(tmp_path: Path, dtype: torch.dtype) -> None:
+    """The loader would cast an integer scale silently, or an int8 one would fail later with a marker message."""
+    tensors = int8_state_dict()
+    scale = "visual_transformer_blocks.0.self_attention.to_query.weight_scale"
+    tensors[scale] = torch.ones_like(tensors[scale], dtype=dtype)
+    path = tmp_path / "integer_scale.safetensors"
+    write_int8(path, tensors)
+
+    with pytest.raises(InvalidMatchError, match=f"{scale}.*not floating point"):
+        KandinskyImageSR_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES))
+    result = identify(path, allow_unknown=True)
+    assert result.config is None and len(result.invalid_matches) == 1
