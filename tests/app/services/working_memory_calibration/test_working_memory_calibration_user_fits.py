@@ -2770,3 +2770,61 @@ def test_a_flux2_model_never_calibrated_sees_the_strips_line_another_flux2_model
 
     assert (line.estimator, line.line, line.state, line.own_windows) == ("vae.strips", "decode_bf16", "in_use", 0)
     assert _measured_by(line) == [("flux2-b", "FLUX2-B", 3)]
+
+
+def test_a_decode_on_a_cpu_only_vae_prices_with_no_line_a_gpu_calibration_measured(
+    tmp_path: Path, started, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A VAE decodes on its compute device. On the GPU the strips line a FLUX.2 model measured is also the line of a
+    Diffusers Ideogram 4 pipeline whose default VAE that is. Once the VAE is set to run on the CPU (`cpu_only`), the
+    pipeline sees no line, and the FLUX.2 model, which decodes with its only VAE, no longer prices with its own."""
+    _install_flux2(monkeypatch, "flux2-b")
+    vae = SimpleNamespace(
+        key="vae",
+        name="VAE",
+        hash=None,
+        base=BaseModelType.Flux2,
+        type=ModelType.VAE,
+        format=ModelFormat.Diffusers,
+        path="vae",
+        cpu_only=False,
+    )
+    monkeypatch.setitem(MODELS, "vae", vae)
+    monkeypatch.setitem(
+        MODELS,
+        "ideogram",
+        SimpleNamespace(
+            key="ideogram",
+            name="IDEOGRAM",
+            hash=None,
+            base=BaseModelType.Ideogram4,
+            type=ModelType.Main,
+            format=ModelFormat.Diffusers,
+            path="ideogram",
+            default_settings=SimpleNamespace(vae="vae", components=None),
+        ),
+    )
+    mock_invoker.services.model_manager.store.all_models.return_value = list(MODELS.values())
+    service = started(tmp_path)
+    run_id = _create(service, "flux2-b")
+    service.record_windows(
+        run_id,
+        [
+            _flux2_window(run_id, VAE_STRIPS_SPEC, side, 900 * side**2 + 240 * MIB, "flux2-b:vae")
+            for side in (1024, 1408, 2048)
+        ],
+    )
+
+    on_gpu = {key: service.get_model_summary(key) for key in ("ideogram", "flux2-b")}
+    vae.cpu_only = True
+    on_cpu = {key: service.get_model_summary(key) for key in ("ideogram", "flux2-b")}
+
+    def state(summary) -> tuple[list[tuple[str, str, str, int, str | None]], list[str]]:
+        lines = [(line.estimator, line.line, line.state, line.own_windows, line.problem) for line in summary.lines]
+        return lines, summary.decode_lines
+
+    assert state(on_gpu["ideogram"]) == ([("vae.strips", "decode_bf16", "in_use", 0, None)], ["decode_bf16"])
+    assert state(on_gpu["flux2-b"]) == ([("vae.strips", "decode_bf16", "in_use", 3, None)], ["decode_bf16"])
+    assert state(on_cpu["ideogram"]) == ([], [])
+    cpu = "This model decodes with a VAE that runs on the CPU (cpu_only): no GPU line prices its decode."
+    assert state(on_cpu["flux2-b"]) == ([("vae.strips", "decode_bf16", "unusable", 3, cpu)], [])

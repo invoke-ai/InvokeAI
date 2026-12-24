@@ -15419,7 +15419,7 @@ export type components = {
             end_step_percent?: number;
             /**
              * Tiled
-             * @description Encode the control images in tiles. The denoise encodes them at generation size, where an untiled FLUX.2 VAE encode takes 1 to 3 GB on NVIDIA and AMD GPUs, and more on other devices.
+             * @description Encode the control images in tiles. The denoise encodes them at generation size: untiled, a 2048x2048 FLUX.2 VAE encode takes 2.2 to 2.6 GiB in bf16 and 4.1 to 4.3 GiB in fp32 on NVIDIA and AMD GPUs, and more on other devices.
              * @default false
              */
             tiled?: boolean;

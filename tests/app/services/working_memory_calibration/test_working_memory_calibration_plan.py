@@ -385,6 +385,100 @@ def test_a_diffusers_ideogram_pipeline_decodes_in_the_dtype_of_the_vae_that_deco
     assert dtypes(models[1]) == [("vae.flux2", "decode_bf16")]
 
 
+@pytest.mark.parametrize(
+    ("model", "vae_base", "target", "on_the_gpu"),
+    [
+        (
+            _ideogram_pipeline("model", "vae"),
+            BaseModelType.Flux2,
+            _model("klein", BaseModelType.Flux2, format="diffusers"),
+            "vae.strips",
+        ),
+        # Generate fills the slot of an Ideogram 4 GGUF with the first VAE it accepts.
+        (
+            _model("model", BaseModelType.Ideogram4, format="gguf_quantized"),
+            BaseModelType.Flux2,
+            _model("klein", BaseModelType.Flux2, format="diffusers"),
+            "vae.strips",
+        ),
+        # An SDXL model takes no case's VAE pick, so its default VAE decodes.
+        (
+            _model(
+                "model", BaseModelType.StableDiffusionXL, default_settings=SimpleNamespace(vae="vae", components=None)
+            ),
+            BaseModelType.StableDiffusionXL,
+            _model("sdxl", BaseModelType.StableDiffusionXL),
+            "vae.sd",
+        ),
+    ],
+    ids=["ideogram-pipeline-default-vae", "ideogram-gguf", "sdxl-default-vae"],
+)
+def test_a_model_whose_vae_runs_on_the_cpu_prices_with_no_gpu_line_and_shares_none(
+    model, vae_base, target, on_the_gpu: str
+) -> None:
+    """The decode nodes run a VAE on its compute device, so a `cpu_only` VAE decodes on the CPU for every model it
+    decodes: that decode is the whole pass, prices with no GPU line, and a GPU calibration moves none of it. On the GPU
+    the same VAE shares the target's line."""
+
+    def decode(cpu_only: bool) -> tuple[str, bool, bool]:
+        models = [model, _model("vae", vae_base, ModelType.VAE, cpu_only=cpu_only)]
+        estimator = decode_estimator(model, CUDNN, models, frozenset())
+        priced = bool(decode_lines_of(model, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()))
+        shared = model.key in {shared.key for shared in _plan(target, models).shared_with}
+        return estimator, priced, shared
+
+    assert decode(cpu_only=False) == (on_the_gpu, True, True)
+    assert decode(cpu_only=True) == (DECODE_LINES[model.base].estimator, False, False)
+
+
+@pytest.mark.parametrize(
+    ("main", "vae_base", "encoders", "estimator"),
+    [
+        (
+            _model("main", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B),
+            BaseModelType.Flux2,
+            [QWEN3_4B],
+            "vae.strips",
+        ),
+        (_model("main", BaseModelType.Flux, format="checkpoint"), BaseModelType.Flux, FLUX1_ENCODERS, "vae.flux"),
+        (_model("main", BaseModelType.ZImage, format="gguf_quantized"), BaseModelType.Flux, [QWEN3_4B], "vae.flux"),
+        (
+            _model("main", BaseModelType.StableDiffusion3, format="gguf_quantized"),
+            BaseModelType.StableDiffusion3,
+            SD3_ENCODERS,
+            "vae.sd3",
+        ),
+    ],
+    ids=["flux2", "flux1", "z-image", "sd3"],
+)
+@pytest.mark.parametrize("default", ["a-cpu-vae", None], ids=["cpu-default-vae", "cpu-fill"])
+def test_a_model_whose_generations_decode_on_a_cpu_vae_is_calibrated_through_a_gpu_vae_whose_line_it_does_not_use(
+    main, vae_base, encoders, estimator: str, default: str | None
+) -> None:
+    """A case picks a GPU VAE in place of the CPU one that Generate decodes the model with, its default VAE or the first
+    one it fills in: the plan measures the picked VAE's line and lists the VAE as sharing it. The model's own
+    generations decode on the CPU: they price with no GPU line, and no other model's plan lists the model as sharing
+    one."""
+    main = SimpleNamespace(**{**vars(main), "default_settings": SimpleNamespace(vae=default, components=None)})
+    # A model of the same base that decodes with the GPU VAE.
+    other = SimpleNamespace(**{**vars(main), "key": "other", "default_settings": SimpleNamespace(vae="b-gpu-vae")})
+    # The CPU VAE comes first, so Generate fills it in where the model has no default VAE.
+    vaes = [
+        _model("a-cpu-vae", vae_base, ModelType.VAE, cpu_only=True),
+        _model("b-gpu-vae", vae_base, ModelType.VAE),
+    ]
+    models = [main, *vaes, *encoders]
+
+    plan = _plan(main, models[1:])
+    sharing_with_other = {model.key for model in _plan(other, models).shared_with}
+
+    assert (plan.supported, plan.estimators) == (True, [estimator])
+    assert {tuple(case.components.items()) for case in plan.cases} == {(("vae", "b-gpu-vae"),)}
+    assert "b-gpu-vae" in {model.key for model in plan.shared_with}
+    assert decode_lines_of(main, "auto", GPU_VAE_DTYPES, models, CUDNN, frozenset()) == []
+    assert "b-gpu-vae" in sharing_with_other and "main" not in sharing_with_other
+
+
 def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str) -> int:
     return vae_working_memory.estimate_untiled_vae_decode(estimator, height, width, dtype, GPU).reservation_bytes
 
@@ -1193,9 +1287,15 @@ def _flux2_vae_layouts(models_dir: Path) -> list[SimpleNamespace]:
         save_file(tensors, str(models_dir / f"{name}.safetensors"))
     # Files the loader fails on count as the stock VAE; none of these may raise.
     (models_dir / "ckpt-not-safetensors.safetensors").write_bytes(b"not a safetensors file")
+    # JSON reads `1e999` as infinity, which no width converts to.
+    header = (
+        b'{"encoder.conv_in.weight": {"dtype": "F32", "shape": [1e999, 1], "data_offsets": [0, 4]}, '
+        b'"encoder.conv_norm_out.weight": {"dtype": "F32", "shape": [512], "data_offsets": [0, 4]}}'
+    )
+    (models_dir / "ckpt-infinite-width.safetensors").write_bytes(len(header).to_bytes(8, "little") + header + bytes(4))
     models = [
         _model(name, BaseModelType.Flux2, ModelType.VAE, format=ModelFormat.Checkpoint, path=f"{name}.safetensors")
-        for name in (*checkpoints, "ckpt-not-safetensors")
+        for name in (*checkpoints, "ckpt-not-safetensors", "ckpt-infinite-width")
     ]
     _write_json(models_dir, "vae-broken/config.json", "{")
     _write_json(models_dir, "vae-not-an-object/config.json", "[1]")
@@ -1368,7 +1468,8 @@ def test_the_planned_estimator_is_the_one_the_node_prices_the_vae_built_from_the
 
 def test_the_vae_that_decodes_a_model_is_the_one_every_reader_of_the_plan_names() -> None:
     """One rule picks it (`decoder_key`): a calibration case's pick, else the default VAE, else a pipeline's own, else
-    the first VAE Generate fills in. Plan, summary lines and sharing all follow it."""
+    the first VAE Generate fills in. Plan, summary lines and sharing all follow it. A case picks a VAE only in place of
+    a CPU one, which still decodes the model's generations: they price with no GPU line."""
     gguf = _model("klein-gguf", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Klein4B)
     cpu_stock = _model("a-cpu-stock", BaseModelType.Flux2, ModelType.VAE, cpu_only=True)
     first = _model("a-first", BaseModelType.Flux2, ModelType.VAE)
@@ -1386,7 +1487,13 @@ def test_the_vae_that_decodes_a_model_is_the_one_every_reader_of_the_plan_names(
     assert estimator(gguf, [first, _model("c-stock", BaseModelType.Flux2, ModelType.VAE)]) == ("vae.flux2", {()})
     assert estimator(gguf, [_model("a-stock", BaseModelType.Flux2, ModelType.VAE), first]) == ("vae.strips", {()})
     # Where the fill could land on a CPU VAE, a case picks the first GPU one: here the whole-pass `b-gelu`.
-    assert estimator(gguf, [cpu_stock, gelu]) == ("vae.flux2", {(("vae", "b-gelu"),)})
+    models = [gguf, cpu_stock, gelu, QWEN3_4B, QWEN3_8B]
+    picked = _plan(gguf, models[1:], whole_pass=whole)
+    assert (picked.estimators, {tuple(case.components.items()) for case in picked.cases}) == (
+        ["vae.flux2"],
+        {(("vae", "b-gelu"),)},
+    )
+    assert decode_lines_of(gguf, "auto", GPU_VAE_DTYPES, models, CUDNN, whole) == []
     # The default VAE decodes before any fill.
     with_default = _model(
         "klein-default",
