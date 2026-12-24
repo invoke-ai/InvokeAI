@@ -214,6 +214,7 @@ def test_pipeline_passes_generation_params():
     assert "streamer" in generate_kwargs
 
 
+@pytest.mark.timeout(60)
 def test_seeded_multinomial_is_repeatable_despite_concurrent_global_rng_use():
     """Unrelated RNG use must not alter sampling for a controlled seed."""
     probabilities = torch.ones(100)
@@ -224,16 +225,26 @@ def test_seeded_multinomial_is_repeatable_despite_concurrent_global_rng_use():
 
     assert torch.equal(torch.random.get_rng_state(), global_rng_state)
 
+    worker_errors: list[BaseException] = []
+
     def _interfere() -> None:
-        torch.multinomial(probabilities, num_samples=10, replacement=True)
+        try:
+            torch.multinomial(probabilities, num_samples=10, replacement=True)
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the main thread below
+            worker_errors.append(exc)
 
     with _SeededMultinomialMode(seed=42):
         thread = threading.Thread(target=_interfere)
         thread.start()
         # Joining inside the seeded context guarantees the unrelated global RNG
         # use completes before the controlled sample, without a wall-clock
-        # deadline that can expire on a loaded CI runner.
+        # deadline that can expire on a loaded CI runner. The generous
+        # pytest-timeout marker above bounds a genuine stall.
         thread.join()
+        # A failed worker must fail the test: without this, join() returns
+        # normally and the assertion below could pass with no interference.
+        if worker_errors:
+            raise worker_errors[0]
         actual = torch.multinomial(probabilities, num_samples=10, replacement=True)
 
     assert torch.equal(actual, expected)
