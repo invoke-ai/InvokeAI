@@ -212,22 +212,25 @@ describe('sound before picture', () => {
     expect(clipById(pictured, 'm').start).toBe(0);
   });
 
-  it('keeps a snapped sound clip at least one frame long, with fades inside it', () => {
-    const short = makeClip('s', { source: { ...makeClip('s', {}, 'audio').source, out: 10_000 } }, 'audio');
+  it('drops a sound sliver under half a frame when the first picture snaps, and keeps fades inside the length', () => {
+    const sound = expectDocument(splitClip(makeDocument({ clips: [makeClip('m', {}, 'audio')] }), 'm', 10_000));
     const faded = makeClip(
       'f',
       {
         fadeIn: 5.5 * FRAME_24,
         fadeOut: 4.5 * FRAME_24,
-        source: { ...short.source, out: 10 * FRAME_24 },
-        start: SECOND,
+        source: { ...makeClip('f', {}, 'audio').source, out: 10 * FRAME_24 },
+        start: 3 * SECOND,
       },
       'audio'
     );
     const pictured = expectDocument(
-      addClip(makeDocument({ clips: [short, faded] }), makeClip('v', { start: 4 * SECOND }), MEDIA_24)
+      addClip({ ...sound, clips: [...sound.clips, faded] }, makeClip('v', { start: 4 * SECOND }), MEDIA_24)
     );
-    expect(clipById(pictured, 's').source.out).toBe(FRAME_24);
+    expect(pictured.clips.filter((clip) => clip.source.stream === 'audio').map((clip) => clip.start)).toEqual([
+      0,
+      3 * SECOND,
+    ]);
     const { fadeIn = 0, fadeOut = 0, source } = clipById(pictured, 'f');
     expect(fadeIn + fadeOut).toBeLessThanOrEqual(source.out - source.in);
   });
