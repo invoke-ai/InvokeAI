@@ -48,6 +48,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     qwen3vl_token_embedding,
     read_qwen3vl_lm_head_tensors,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     cast_state_dict,
@@ -389,7 +390,7 @@ def qwen3_5_vl_from_state_dict(
 
     The keys are transformers' own, so nothing is renamed; the architecture is the vendored config of the
     checkpoint's width. The multi-token-prediction head (`mtp.*`) the int8 build ships is dropped: generation never
-    runs it. Marked Linears stay int8 and dequantize per forward. The embedding, which is not a Linear, and the LM
+    runs it. Marked Linears stay int8 (``Int8ConvrotLinear``, decoded per forward unless ``int8_compute`` covers them). The embedding, which is not a Linear, and the LM
     head (see `_DEQUANTIZED_ON_LOAD`) are widened to `dtype` on load, after `reserve` has been asked for room.
 
     Args:
@@ -441,7 +442,14 @@ def qwen3_5_vl_from_state_dict(
     )
     if installed.int8_marked:
         logger.info(
-            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
-            "checkpoint, dequantized per forward); the embedding and the LM head are widened on load."
+            packed_storage_line(
+                what,
+                "int8",
+                kept=len(installed.int8_layers),
+                marked=installed.int8_marked,
+                dtype=dtype,
+                details=("int8_tensorwise checkpoint", "the embedding and the LM head are widened on load"),
+                decoded_reason="protected module paths",
+            )
         )
     return model

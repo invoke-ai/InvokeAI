@@ -109,6 +109,7 @@ from invokeai.backend.model_manager.util.model_util import (
     convert_bundle_to_flux_transformer_checkpoint,
 )
 from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, record_bnb_import_failure
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     full_precision_hints_respected,
@@ -1056,11 +1057,18 @@ class FluxCheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 11.5 GiB file stays
-            # 11.5 GiB resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 11.5 GiB file stays 11.5 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"FLUX: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-                "per forward)"
+                packed_storage_line(
+                    "FLUX",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=torch.bfloat16,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 
@@ -1449,11 +1457,18 @@ class Flux2CheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.8 GiB file stays 8.8 GiB
-            # resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 8.8 GiB file stays 8.8 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"FLUX.2: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-                "per forward)"
+                packed_storage_line(
+                    "FLUX.2",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=torch.bfloat16,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 

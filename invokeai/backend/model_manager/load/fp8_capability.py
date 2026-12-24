@@ -28,9 +28,13 @@ and is deliberately the last thing `_should_use_fp8` asks, so the probe never ru
 install thread. It is an environment fact rather than a fact about the model, and folding it in would
 put a device probe behind an HTTP handler.
 
-**Not here: `fp8_compute`.** Keeping a checkpoint's weights packed for `_scaled_mm` is a second axis,
-and nothing offers it as a control -- `should_keep_fp8_weights` reads the device. A served field
-nobody reads is a contract nobody checks, so it is left until something asks.
+**Not here: the compute switches.** Weight Storage is chosen per model and decides what a loader installs.
+`fp8_compute`, `int8_compute` and `nvfp4_compute` are global and default off. They let layers that are already
+packed run natively where the device and layer qualify, and never convert dense weights. Loaders with the Weight
+Storage selector keep published scaled FP8 by the model's storage choice whatever `fp8_compute` says; loaders
+without it still let `fp8_compute` (through `should_keep_fp8_weights`) decide whether published FP8 stays packed.
+`fp8_compute_full_precision_hints` (default on) affects FP8 only. A served field nobody reads is a contract nobody
+checks, so none of this is offered through the storage verdict.
 """
 
 from collections.abc import Mapping

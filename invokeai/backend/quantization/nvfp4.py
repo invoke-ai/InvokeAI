@@ -218,7 +218,7 @@ def _decode_transient_bytes(n: int, k: int, dtype: torch.dtype) -> int:
 
 
 class NVFP4Linear(DequantizingLinear):
-    """A linear layer storing Comfy nvfp4 weights, dequantized per forward.
+    """A linear layer storing Comfy nvfp4 weights, dequantized per forward unless ``nvfp4_compute`` runs it natively.
 
     Built from the checkpoint's tensors and registered as persistent buffers under their names, so
     ``load_state_dict`` assigns them as stored. The block scales keep their tiled layout but are held as their

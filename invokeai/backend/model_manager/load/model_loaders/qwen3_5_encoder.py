@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_util import (
     TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata, safetensors_backend
 from invokeai.backend.quantization.int8_convrot import int8_precision_hints
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
@@ -75,8 +76,8 @@ def load_qwen3_5_text_encoder(
     """Build a `Qwen35Encoder` from the language-model tensors of a safetensors file or of a model's shards.
 
     Nothing else is read, so a multimodal export's vision tower, an LM head and a multi-token-prediction
-    head never reach RAM. A ComfyUI `int8_tensorwise` build keeps its marked Linears int8, dequantizing
-    per forward; the embedding, which is not a Linear, is widened on load.
+    head never reach RAM. A ComfyUI `int8_tensorwise` build keeps its marked Linears int8, decoding
+    per forward unless `int8_compute` covers them; the embedding, which is not a Linear, is widened on load.
 
     Args:
         loader: The calling loader; the load reserves room in its RAM cache.
@@ -163,8 +164,15 @@ def load_qwen3_5_text_encoder(
     )
     if installed.int8_marked:
         loader._logger.info(
-            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
-            "checkpoint, dequantized per forward); the embedding is widened on load."
+            packed_storage_line(
+                what,
+                "int8",
+                kept=len(installed.int8_layers),
+                marked=installed.int8_marked,
+                dtype=model_dtype,
+                details=("int8_tensorwise checkpoint", "the embedding is widened on load"),
+                decoded_reason="protected module paths",
+            )
         )
     if installed.fp8_kept:
         loader._logger.info(

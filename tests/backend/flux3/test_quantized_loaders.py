@@ -38,7 +38,7 @@ from tests.backend.flux3.flux3_fixture import (
     tiny_flux3_model,
     to_native,
 )
-from tests.fixtures.loader_seams import Seam, SeamRun, prepare
+from tests.fixtures.loader_seams import Seam, SeamRun, logged_info, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_codes, nvfp4_tensors
 from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, tensors_reading_the_file
 
@@ -496,3 +496,23 @@ def test_a_kept_torchao_load_does_not_copy_the_fp8_codes(monkeypatch: pytest.Mon
 
     layer = _TORCHAO_QUANTIZED[0]
     assert model.get_submodule(layer).weight.data_ptr() == build.state_dict[f"{layer}._weight_qdata"].data_ptr()
+
+
+@pytest.mark.parametrize("scheme", ["nvfp4_comfy", "int8_convrot"])
+def test_the_storage_log_states_what_was_installed_and_claims_nothing_about_compute(
+    monkeypatch: pytest.MonkeyPatch, scheme: str
+) -> None:
+    """Whether a packed layer decodes or runs natively depends on global switches, the device and a first-use check
+    the loader cannot know; its line says only what stayed packed and what was decoded."""
+    fmt, packed, blocks, detail = (
+        ("nvfp4", NVFP4Linear, _BLOCKS["nvfp4"], "")
+        if scheme == "nvfp4_comfy"
+        else ("int8", Int8ConvrotLinear, _BLOCKS["int8_convrot"], " (int8_tensorwise)")
+    )
+    marked = len(blocks) * len(_LINEARS)  # the fixture marks every linear of the blocks it quantizes, and no other
+
+    run, model = _load(monkeypatch, _build(scheme))
+
+    assert sum(isinstance(module, packed) for module in model.modules()) == marked
+    (line,) = [line for line in logged_info(run.loader._logger) if "FLUX.3" in line]
+    assert line == f"FLUX.3: kept {marked} of {marked} marked {fmt} layer(s) packed{detail}; decoded 0 to float32."

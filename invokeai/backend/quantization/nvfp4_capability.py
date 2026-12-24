@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import torch
 
+from invokeai.backend.quantization import nvfp4_health
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
@@ -70,7 +71,10 @@ def _execution_mode(device: torch.device) -> str:
 
 
 def _capability_key(x: torch.Tensor) -> _CapabilityKey:
-    device, dtype = x.device, x.dtype
+    return _capability_key_for(x.device, x.dtype)
+
+
+def _capability_key_for(device: torch.device, dtype: torch.dtype) -> _CapabilityKey:
     mode = "ineligible"
     identity = capability = driver = None
     if device.type == "cuda" and dtype is torch.bfloat16 and safe_nvfp4_execution_context():
@@ -118,6 +122,33 @@ def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
         )
     except (TypeError, ValueError):
         return "the installed scaled_mm does not accept the two-level recipe", logging.WARNING
+    return None
+
+
+def static_refusal_reason(device: torch.device) -> str | None:
+    """Why native NVFP4 cannot run on ``device`` (for the bfloat16 activations it requires), or None where the
+    static checks pass.
+
+    Read-only for reporting at load time: it never launches the qualification probe, never writes the capability
+    cache and never logs. It reads a cached probe refusal and a retired device, so None promises only that the
+    first-use validation may still decide. The verdict stores are keyed by indexed devices, so an index-less CUDA
+    device is normalized first, but only once the build and device type gates passed: an unqualified build never
+    initializes CUDA here.
+    """
+    from invokeai.backend.util.devices import TorchDevice
+
+    if (reason := _build_gate_reason()) is not None:
+        return reason
+    if device.type != "cuda" or torch.version.hip is not None:
+        return "it runs on NVIDIA GPUs only"
+    device = TorchDevice.normalize(device)
+    key = _capability_key_for(device, torch.bfloat16)
+    if (reason := _unavailable_reason(key)) is not None:
+        return reason[0]
+    if _capability.get(key) is False:
+        return "its qualification probe already failed on this device"
+    if nvfp4_health.matmul_health.is_retired(device):
+        return "native NVFP4 was disabled on this device after a failure"
     return None
 
 

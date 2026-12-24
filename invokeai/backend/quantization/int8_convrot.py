@@ -80,7 +80,6 @@ from invokeai.backend.quantization.int8_matmul import (
     KERNEL_ROTATION_GROUP_SIZE,
     can_use_int8_matmul,
     int8_linear,
-    is_int8_compute_enabled,
 )
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
@@ -512,7 +511,7 @@ def quantize_dense_to_int8convrot(
 
 
 class Int8ConvrotLinear(DequantizingLinear):
-    """A linear layer storing Comfy int8_tensorwise(+convrot) weights, dequantized per forward.
+    """A linear layer storing Comfy int8_tensorwise(+convrot) weights, dequantized per forward unless int8 compute runs it.
 
     The int8 weight and fp32 scale are registered as PERSISTENT buffers named ``weight`` and
     ``weight_scale`` — exactly the converted checkpoint's key names — so ``load_state_dict``
@@ -1454,11 +1453,7 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
 
     Pass only what :func:`split_int8_convrot_layers` returned: every layer refused below is one that
     split would have dequantized instead.
-
-    With ``int8_compute`` on, logs how many of the layers its kernels do not cover, so a model that
-    gains little from the setting says why.
     """
-    installed: list[Int8ConvrotLinear] = []
     for path, marker in quantized.items():
         fmt = marker.get("format")
         weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
@@ -1499,16 +1494,7 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
                 group_size=layout.group_size,
                 full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
-            installed.append(layer)
         setattr(parent, attribute, layer)
-    uncovered = [layer for layer in installed if not layer.int8_matmul_eligible]
-    if uncovered and is_int8_compute_enabled():
-        marked = sum(layer.full_precision_matmul for layer in uncovered)
-        logger.info(
-            f"int8_compute: {len(uncovered)} of {len(installed)} int8 layer(s) keep dequantizing per forward "
-            f"({marked} marked full_precision_matrix_mult, {len(uncovered) - marked} not rotated in groups of "
-            f"{KERNEL_ROTATION_GROUP_SIZE})."
-        )
 
 
 def cast_unquantized(

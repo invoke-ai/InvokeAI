@@ -247,7 +247,8 @@ class MiniMaxH3CheckpointModel(ModelLoader):
     load float32 whatever the file stores, decoded if it quantizes them, as on the diffusers-folder
     path. The text projection and the full model's output AdaLN are decoded if quantized. Every other
     quantized linear keeps its int8 weight + per-channel scale resident
-    (`Int8ConvrotLinear` dequantizes and derotates per forward call), and everything else, the block
+    (`Int8ConvrotLinear` dequantizes and derotates per forward call unless `int8_compute` covers the layer), and
+    everything else, the block
     stack included, loads at the dtype stored in the file.
     """
 

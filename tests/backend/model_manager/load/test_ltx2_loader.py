@@ -46,7 +46,7 @@ from tests.backend.model_manager.load.ltx2_transformer_fixture import (
     tiny_transformer,
     tiny_transformer_checkpoint,
 )
-from tests.fixtures.loader_seams import Seam, admission_cache, prepare
+from tests.fixtures.loader_seams import Seam, admission_cache, logged_info, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 
 COMPUTE_DTYPE = torch.bfloat16
@@ -212,6 +212,14 @@ def test_nvfp4_storage_packs_only_eligible_bf16_transformer_blocks(
     assert run.casting_calls == 0
     assert run.reservation_kwargs[-1]["source_tensors_mapped"] is False
     assert run.reserved[0] == sum(t.nbytes for t in model.state_dict().values())
+    # Every packed layer was converted from a dense weight, and the line counts them (not zero, as when the count
+    # is taken after the install has emptied the payloads).
+    packed = sum(isinstance(module, NVFP4Linear) for module in model.modules())
+    (line,) = [line for line in logged_info(run.loader._logger) if "marked nvfp4" in line]
+    assert (
+        f"kept {packed} of {packed} marked nvfp4 layer(s) packed ({packed} converted from dense weights); "
+        f"decoded 0 to {str(dtype).removeprefix('torch.')}." in line
+    )
     if folder:
         for layer in (block.audio_attn1.to_q, block.audio_ff.net[2], block.audio_to_video_attn.to_v):
             assert isinstance(layer, NVFP4Linear)

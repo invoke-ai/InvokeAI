@@ -46,6 +46,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
 from invokeai.backend.util.devices import TorchDevice
 
@@ -140,7 +141,7 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
     """Loader for MiniMax-H3-Image single-file transformers (Comfy-Org's AdaLN-pruned bf16 / int8-convrot files).
 
     The file holds ONLY the transformer. Quantized linears keep their int8 weights and per-channel scales resident
-    (``Int8ConvrotLinear`` dequantizes and derotates per forward call).
+    (``Int8ConvrotLinear`` dequantizes and derotates per forward call unless ``int8_compute`` covers the layer).
     """
 
     def _load_model(
@@ -229,7 +230,14 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
         )
         if installed.int8_marked:
             self._logger.info(
-                f"MiniMax-H3-Image: kept {len(installed.int8_layers)} layer(s) in int8 (dequantized per forward)"
+                packed_storage_line(
+                    "MiniMax-H3-Image",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    decoded_reason="layers the model cannot keep packed",
+                )
             )
 
         # Match the modulation dtype to the LOADED block stack, read off a norm weight: a linear may be an

@@ -281,6 +281,21 @@ class TestTheFailurePolicy:
         assert validations == [1, 0, 0, 1, 1, 0], "once per row bucket and bias"
         assert torch.equal(fallbacks[with_bias].rows[0], x[-int8_matmul._FIRST_CALL_ROWS :])
 
+    def test_the_runtime_info_appears_once_across_layers_and_forwards(self, fake_kernels, caplog):
+        caplog.set_level(logging.INFO, logger=int8_matmul.__name__)
+        torch.manual_seed(5)
+        layers = [_layer() for _ in range(3)]
+        x = torch.randn(7, 512)
+
+        for layer in layers:
+            for _ in range(3):
+                layer(x)
+
+        assert len(fake_kernels.calls) == 9, "every call ran on the kernels"
+        assert [r.getMessage() for r in caplog.records if r.levelno == logging.INFO] == [
+            "int8 compute: rotated int8_tensorwise layers on cpu run on the int8 tensor cores."
+        ]
+
     def test_running_out_of_memory_propagates_without_retiring(self, fake_kernels):
         """By the memory bound, the dequantized fallback would not fit either."""
         fake_kernels.error = torch.OutOfMemoryError("CUDA out of memory. Tried to allocate 1.50 GiB")
@@ -413,9 +428,10 @@ class TestTheModelCacheWrapper:
         torch.testing.assert_close(patched, plain + 0.5 * F.linear(F.linear(x, down), up))
 
 
-def test_layers_the_kernels_do_not_cover_are_counted_at_load(caplog, int8_compute):
+def test_installing_layers_the_kernels_do_not_cover_logs_nothing_about_compute(caplog, int8_compute):
     """Comfy's quantized-layer config carries `full_precision_matrix_mult` for every format: a marked int8 layer keeps
-    dequantizing, and so does an unrotated one; a model that gains little from the setting says why."""
+    dequantizing, and so does an unrotated one. The install only records that per layer; the load log reports the
+    coverage once, for the whole model (`packed_compute_summary`)."""
     torch.manual_seed(0)
     model = torch.nn.Sequential(*(torch.nn.Linear(512, 64) for _ in range(3)))
     sd = {}
@@ -432,8 +448,7 @@ def test_layers_the_kernels_do_not_cover_are_counted_at_load(caplog, int8_comput
     swap_in_int8_linears(model, sd, markers)
 
     assert [layer.int8_matmul_eligible for layer in model] == [True, False, False]
-    messages = [r.message for r in caplog.records if "int8_compute" in r.message]
-    assert len(messages) == 1 and "2 of 3" in messages[0] and "1 marked full_precision_matrix_mult" in messages[0]
+    assert not caplog.records
 
 
 def _cuda_unavailable_reason() -> str | None:

@@ -1,6 +1,7 @@
 """Tiny real-checkpoint coverage for published-source Dense storage and NVFP4 conversion."""
 
 import json
+import logging
 import traceback
 import weakref
 from types import SimpleNamespace
@@ -485,6 +486,33 @@ def test_dense_nvfp4_is_built_once_at_the_supported_loader_boundary(family, monk
 
 
 @pytest.mark.parametrize("family", list(_CASES))
+def test_default_storage_line_counts_the_packed_layer_it_kept_and_the_protected_one_it_decoded(
+    family, monkeypatch, tmp_path, caplog
+):
+    """Two layers are marked nvfp4 and the model protects one: kept and marked differ, and the reason is named."""
+    caplog.set_level(logging.INFO)
+    path = tmp_path / f"{family}-default-protected.safetensors"
+    settings = MainModelDefaultSettings(weight_storage="default")
+    loader_cls, config, _keys, packed_path, _source, _packed = _fixture(
+        family, path, settings, mixed=True, protected_nvfp4=True
+    )
+    _patch_model(monkeypatch, family)
+    loader, _store, _budget = _loader(loader_cls, tmp_path)
+    try:
+        model = _load(loader, config)
+
+        assert isinstance(model.get_submodule(_CASES[family][3][packed_path + ".weight"]), NVFP4Linear)
+        label, reason = (
+            ("Krea-2", "protected module paths")
+            if family == "krea"
+            else ("Z-Image", "precision-sensitive or not a Linear")
+        )
+        assert f"{label}: kept 1 of 2 marked nvfp4 layer(s) packed; decoded 1 to float32 ({reason})." in caplog.text
+    finally:
+        loader._ram_cache.shutdown()
+
+
+@pytest.mark.parametrize("family", list(_CASES))
 @pytest.mark.parametrize("reverse_source_order", [False, True])
 def test_mixed_checkpoint_keeps_its_packed_layer_and_does_not_encode_dense_neighbors(
     family, reverse_source_order, monkeypatch, tmp_path
@@ -553,8 +581,9 @@ def test_dense_decodes_mixed_nvfp4_and_int8_regardless_of_source_order(
 @pytest.mark.parametrize("source_scheme", ["fp8", "int8", "nvfp4"])
 @pytest.mark.parametrize("reverse_source_order", [False, True])
 def test_dense_storage_decodes_supported_published_weights_once_at_load(
-    family, source_scheme, reverse_source_order, monkeypatch, tmp_path
+    family, source_scheme, reverse_source_order, monkeypatch, tmp_path, caplog
 ):
+    caplog.set_level(logging.INFO)
     path = tmp_path / f"{family}-{source_scheme}-dense.safetensors"
     settings = MainModelDefaultSettings(weight_storage="dense", cpu_only=True)
     loader_cls, config, keys, _packed_path, expected, _ = _fixture(family, path, settings, source_scheme=source_scheme)
@@ -587,6 +616,17 @@ def test_dense_storage_decodes_supported_published_weights_once_at_load(
             if isinstance(module, torch.nn.Linear)
         )
         assert loader._decision(config, SubModelType.Transformer).weight_storage == "dense"
+        # The one packed source layer was decoded, and the storage line says so, with the reason.
+        label = "Krea-2" if family == "krea" else "Z-Image"
+        expected_line = {
+            "int8": f"{label}: kept 0 of 1 marked int8{'/int4' if family == 'krea' else ''} layer(s) packed "
+            "(int8_tensorwise checkpoint); decoded 1 to float32 (Dense storage).",
+            "nvfp4": f"{label}: kept 0 of 1 marked nvfp4 layer(s) packed; decoded 1 to float32 (Dense storage).",
+        }.get(source_scheme)
+        if expected_line is None:
+            assert "marked" not in caplog.text
+        else:
+            assert expected_line in caplog.text
     finally:
         loader._ram_cache.shutdown()
 
@@ -890,7 +930,7 @@ def test_int8_storage_generates_rotated_int8_weights_from_dense_source(family, m
             reference = torch.nn.functional.linear(input, decoded, module.bias)
             torch.testing.assert_close(actual, reference, atol=0.02, rtol=0.02)
 
-        assert "generated 3 dense layer(s) as rotated int8_tensorwise" in caplog.text
+        assert "kept 3 of 3 marked int8" in caplog.text and "3 converted from dense weights" in caplog.text
         assert not any(
             module.weight.dtype in {torch.float8_e4m3fn, torch.float8_e5m2}
             for module in model.modules()

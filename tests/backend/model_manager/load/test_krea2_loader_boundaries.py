@@ -103,8 +103,7 @@ def test_single_file_loader_constructs_and_materializes_model(monkeypatch, tmp_p
     ram_cache.make_room.assert_called_once()
 
 
-@pytest.mark.parametrize("int8_compute_enabled", [False, True])
-def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_path, int8_compute_enabled) -> None:
+def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_path) -> None:
     """The decode has to be *wired in*, not merely available.
 
     Every other test of this feature exercises the helpers directly, so deleting the call from
@@ -166,7 +165,6 @@ def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_
         "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_bfloat16_safe_dtype",
         lambda _device: torch.float32,
     )
-    monkeypatch.setattr(krea2_module, "is_int8_compute_enabled", lambda: int8_compute_enabled)
 
     model = loader._load_from_singlefile(config)
 
@@ -190,17 +188,12 @@ def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_
     assert isinstance(model.proj, Int8ConvrotLinear)
     assert model.proj.weight.dtype is torch.int8
     logs = [call.args[0] for call in loader._logger.info.call_args_list]
-    compute_message = (
-        "int8_compute enabled; eligible retained int8 layers can use native kernels"
-        if int8_compute_enabled
-        else "int8_compute disabled; retained int8 layers dequantize per forward"
-    )
-    assert any(
-        "Krea-2: kept 1 of 1 layer(s) quantized (int8_tensorwise checkpoint; 0 int4, 1 int8; " in line
-        and compute_message in line
-        and "decoded 0 to torch.float32" in line
-        for line in logs
-    )
+    # The storage line states what was installed and says nothing about compute.
+    assert (
+        "Krea-2: kept 1 of 1 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 1 int8); "
+        "decoded 0 to float32."
+    ) in logs
+    assert not any("per forward" in line or "int8_compute" in line for line in logs)
 
     # And it still computes the un-rotated weight, which the fp8 path alone would never produce.
     dequantized = model.proj._dequantized_weight(torch.device("cpu"), torch.float32).flatten()

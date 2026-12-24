@@ -75,8 +75,7 @@ def _driver(monkeypatch, tmp_path, state_dict: dict, model_class=None, seam: Sea
     return prepare(seam, monkeypatch, state_dict=state_dict, geometry=geometry), config
 
 
-@pytest.mark.parametrize("int8_compute_enabled", [False, True])
-def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_path, int8_compute_enabled) -> None:
+def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_path) -> None:
     torch.manual_seed(0)
     original = torch.randn(4, CONVROT_GROUP_SIZE)
     quantized, scale, _restored = quantize_convrot(original)
@@ -86,7 +85,6 @@ def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_
         "layers.0.proj.comfy_quant": comfy_quant_marker(MARKER),
     }
     run, config = _driver(monkeypatch, tmp_path, state_dict)
-    monkeypatch.setattr(z_image, "is_int8_compute_enabled", lambda: int8_compute_enabled)
 
     model = run.load(config)
 
@@ -94,17 +92,11 @@ def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_
     assert isinstance(model.layers[0].proj, Int8ConvrotLinear)
     assert model.layers[0].proj.weight.dtype is torch.int8
     logs = logged_info(run.loader._logger)
-    compute_message = (
-        "int8_compute enabled; eligible retained int8 layers can use native kernels"
-        if int8_compute_enabled
-        else "int8_compute disabled; retained int8 layers dequantize per forward"
+    # The storage line states what was installed and says nothing about compute.
+    assert (
+        "Z-Image: kept 1 of 1 marked int8 layer(s) packed (int8_tensorwise checkpoint); decoded 0 to float32." in logs
     )
-    assert any(
-        "Z-Image: kept 1 of 1 layer(s) in int8 (int8_tensorwise checkpoint; " in line
-        and compute_message in line
-        and "decoded 0 to torch.float32" in line
-        for line in logs
-    )
+    assert not any("per forward" in line or "int8_compute" in line for line in logs)
 
     dequantized = model.layers[0].proj._dequantized_weight(torch.device("cpu"), torch.float32).flatten()
     assert torch.corrcoef(torch.stack([dequantized, original.flatten()]))[0, 1] > 0.999

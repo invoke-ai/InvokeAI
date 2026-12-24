@@ -48,6 +48,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     qwen3vl_visual_tower_nbytes,
     read_qwen3vl_visual_tower_tensors,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     INPUT_SCALE_SUFFIXES,
@@ -75,7 +76,6 @@ from invokeai.backend.quantization.int8_convrot import (
     split_int8_convrot_layers,
     swap_in_int8_linears,
 )
-from invokeai.backend.quantization.int8_matmul import is_int8_compute_enabled
 from invokeai.backend.quantization.nvfp4 import (
     WEIGHT_SCALE_2_SUFFIX,
     NVFP4Payload,
@@ -661,9 +661,8 @@ class Krea2CheckpointModel(ModelLoader):
     full precision.
 
     The int8 build stays int8-resident: `swap_in_int8_linears` installs `Int8ConvrotLinear`, which
-    holds the stored codes and dequantizes per forward, so a 12.0 GiB checkpoint stays 12.0 GiB.
-    When `int8_compute` is enabled, eligible int8 layers use native matmul kernels and unsupported
-    calls dequantize per forward. Without it, retained int8 layers dequantize per forward. The packed
+    holds the stored codes, so a 12.0 GiB checkpoint stays 12.0 GiB. A layer decodes per forward unless the
+    global `int8_compute` switch is on and the device and layer qualify for the native kernels. The packed
     int4 builds (`convrot_w4a4`,
     `int4_tensorwise`), usually mixed with int8 layers, stay packed the same way as
     `Int4ConvrotLinear`; some name their layers only in the safetensors header. ComfyUI's 'nvfp4'
@@ -789,30 +788,32 @@ class Krea2CheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            decoded = installed.int8_marked - len(installed.int8_layers)
-            source_description = (
-                f"generated {generated_int8} dense layer(s) as rotated int8_tensorwise"
-                if generated_int8
-                else "int8_tensorwise checkpoint"
-            )
-            compute_description = (
-                "int8_compute enabled; eligible retained int8 layers can use native kernels, with unsupported calls "
-                "dequantizing per forward"
-                if is_int8_compute_enabled()
-                else "int8_compute disabled; retained int8 layers dequantize per forward"
-            )
             self._logger.info(
-                f"Krea-2: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) quantized "
-                f"({source_description}; {_int4_int8_split(installed.int8_layers)}; {compute_description}); "
-                f"decoded {decoded} to {model_dtype} "
-                f"({'Dense storage' if decision.weight_storage == 'dense' else 'protected module paths'})."
+                packed_storage_line(
+                    "Krea-2",
+                    "int8/int4",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=(
+                        "rotated int8_tensorwise" if generated_int8 else "int8_tensorwise checkpoint",
+                        _int4_int8_split(installed.int8_layers) if installed.int8_layers else "",
+                    ),
+                    converted=generated_int8,
+                    decoded_reason="Dense storage" if decision.weight_storage == "dense" else "protected module paths",
+                )
             )
         if installed.nvfp4_marked:
-            decoded = installed.nvfp4_marked - installed.nvfp4_packed
             self._logger.info(
-                f"Krea-2: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed; "
-                f"decoded {decoded} to {model_dtype} "
-                f"({'Dense storage' if decision.weight_storage == 'dense' else 'protected module paths'})."
+                packed_storage_line(
+                    "Krea-2",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                    converted=len(dense_payloads),
+                    decoded_reason="Dense storage" if decision.weight_storage == "dense" else "protected module paths",
+                )
             )
 
         if installed.fp8_kept and not installed.fp8_layers:
@@ -820,7 +821,7 @@ class Krea2CheckpointModel(ModelLoader):
             # and the only other fp8 log line (the scaled one below) never fires for this checkpoint.
             self._logger.info(
                 f"Krea-2: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
-                "they will run on the fp8 tensor cores with unit scaling."
+                "they can run on the fp8 tensor cores with unit scaling."
             )
 
         fp8_layers = installed.fp8_layers
@@ -953,8 +954,15 @@ class Krea2GGUFCheckpointModel(ModelLoader):
             )
             swap_in_int8_linears(model, sd, quantized)
             self._logger.info(
-                f"Krea-2: kept {len(quantized)} of {len(int8_markers)} layer(s) quantized "
-                f"(ComfyUI-GGUF Q8_CR/Q4_CR, {_int4_int8_split(quantized)}; dequantized per forward)"
+                packed_storage_line(
+                    "Krea-2",
+                    "int8/int4",
+                    kept=len(quantized),
+                    marked=len(int8_markers),
+                    dtype=compute_dtype,
+                    details=("ComfyUI-GGUF Q8_CR/Q4_CR", _int4_int8_split(quantized) if quantized else ""),
+                    decoded_reason="protected module paths",
+                )
             )
 
         load_state_dict_ignoring_extras(model, sd, source="Krea-2 GGUF checkpoint", assign=True, allow_missing=True)
@@ -1172,7 +1180,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
     The checkpoint bundles the language model + visual tower; the tower is dropped on the way in, with the
     LM head (see ``drop_qwen3vl_unloaded_keys``). ComfyUI 'scaled fp8' weights are kept for the fp8 matmul or fp8
     storage where the device has either, and folded into the compute dtype otherwise. ``int8_tensorwise``
-    layers stay int8 and Comfy's ``nvfp4`` layers stay packed, both dequantized per forward.
+    layers stay int8 and Comfy's ``nvfp4`` layers stay packed; the global compute switches decide whether they run natively.
     """
 
     CONFIG_CLASS = Qwen3VLEncoder_Checkpoint_Config
@@ -1289,17 +1297,27 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             skip_patterns=_model_declared_skip_patterns(model),
         )
         if installed.int8_marked:
-            decoded = installed.int8_marked - len(installed.int8_layers)
             self._logger.info(
-                f"Qwen3-VL encoder: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                f"(int8_tensorwise checkpoint; retained layers dequantize per forward); decoded {decoded} to {model_dtype} "
-                "on protected module paths."
+                packed_storage_line(
+                    "Qwen3-VL encoder",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
         if installed.nvfp4_marked:
-            decoded = installed.nvfp4_marked - installed.nvfp4_packed
             self._logger.info(
-                f"Qwen3-VL encoder '{config.name}': kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 "
-                f"layer(s) packed; decoded {decoded} to {model_dtype} on protected module paths."
+                packed_storage_line(
+                    f"Qwen3-VL encoder '{config.name}'",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                    decoded_reason="protected module paths",
+                )
             )
 
         if installed.fp8_layers:

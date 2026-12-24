@@ -16,6 +16,7 @@ import invokeai.backend.quantization.nvfp4 as nvfp4_module
 import invokeai.backend.quantization.nvfp4_capability as caps
 import invokeai.backend.quantization.nvfp4_health as health
 import invokeai.backend.quantization.nvfp4_matmul as nvfp4_matmul
+import invokeai.backend.util.cast_to_device as cast_to_device_module
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_dequantizing_linear import (
     CustomNVFP4Linear,
 )
@@ -1328,3 +1329,145 @@ def test_nonfinite_tail_rejected_before_first_chunk(native_reachable, monkeypatc
     with pytest.raises(ValueError, match="finite"):
         layer(x)
     assert not health.matmul_health.is_retired(x.device)
+
+
+# ---------------------------------------------------------------------------------------
+# Runtime reporting: what ran, what was streamed and what the log said, across layers and forwards.
+
+
+class TestRuntimeCountsAndLogs:
+    """Three layers, three forwards each. Counts come from the existing seams: the kernel double behind
+    `_scaled_mm`, the real copy inside `cast_to_device`, the decode, and `matmul_health.fallback_counts()`."""
+
+    LAYERS, FORWARDS = 3, 3
+    TINY = 1e-36  # the dynamic activation scale times the weight's global scale underflows in FP32
+
+    @pytest.fixture
+    def run(self, native_reachable, monkeypatch, caplog):
+        """Run every layer through every forward and report the counts.
+
+        ``resident`` says which layers' packed weights already sit on the input's device. A CPU-only host cannot
+        have a weight on another device, so for the others the transfer decision (`device_matches` inside the real
+        `cast_to_device`) is made to say "elsewhere", and the real copy is counted. ``tiny`` lists forwards whose
+        input makes the scale product unsafe.
+        """
+        caplog.set_level(logging.INFO)
+
+        def go(
+            *,
+            failure: str | None = None,
+            resident: tuple[bool, ...] = (True, True, True),
+            tiny: tuple[int, ...] = (),
+        ):
+            torch.manual_seed(7)
+            layers = [_packed_layer()[0] for _ in range(self.LAYERS)]
+            inputs = [torch.randn(3, COLS) * (self.TINY if i in tiny else 1.0) for i in range(self.FORWARDS)]
+            decoded = [[_dequantized(layer, x) for x in inputs] for layer in layers]
+            offloaded = {layer.weight.data_ptr() for layer, home in zip(layers, resident, strict=True) if not home}
+            weights = {layer.weight.data_ptr() for layer in layers}
+            counts = {"launches": 0, "weight_copies": 0, "decodes": 0}
+
+            def kernel(*args):
+                counts["launches"] += 1
+                if failure is not None:
+                    raise RuntimeError(failure)
+                return _cpu_scaled_mm(*args)
+
+            real_copy = cast_to_device_module.copy_weight_to_device
+
+            def copy(tensor, device, *args, **kwargs):
+                counts["weight_copies"] += tensor.data_ptr() in weights
+                return real_copy(tensor, device, *args, **kwargs)
+
+            real_cast = nvfp4_matmul.cast_to_device
+
+            def cast(tensor, device, *args, **kwargs):
+                if tensor.data_ptr() not in offloaded:
+                    return real_cast(tensor, device, *args, **kwargs)
+                with monkeypatch.context() as elsewhere:
+                    elsewhere.setattr(cast_to_device_module, "device_matches", lambda *_: False)
+                    return real_cast(tensor, device, *args, **kwargs)
+
+            real_decode = NVFP4Linear._dequantized_weight
+
+            def decode(self, device, dtype):
+                counts["decodes"] += 1
+                return real_decode(self, device, dtype)
+
+            monkeypatch.setattr(nvfp4_matmul, "_scaled_mm", kernel)
+            monkeypatch.setattr(nvfp4_matmul, "cast_to_device", cast)
+            monkeypatch.setattr(cast_to_device_module, "copy_weight_to_device", copy)
+            monkeypatch.setattr(NVFP4Linear, "_dequantized_weight", decode)
+            outputs = [[layer(x) for x in inputs] for layer in layers]
+            records = [r for r in caplog.records if r.name in (health.__name__, nvfp4_matmul.__name__)]
+            return SimpleNamespace(
+                counts=counts,
+                outputs=outputs,
+                decoded=decoded,
+                info=[r for r in records if r.levelno == logging.INFO],
+                warnings=[r for r in records if r.levelno == logging.WARNING],
+                fallbacks=health.matmul_health.fallback_counts(),
+                device=inputs[0].device,
+            )
+
+        return go
+
+    @staticmethod
+    def _all_decoded(result) -> bool:
+        return all(
+            torch.equal(out, ref)
+            for outs, refs in zip(result.outputs, result.decoded, strict=True)
+            for out, ref in zip(outs, refs, strict=True)
+        )
+
+    def test_compute_off_decodes_every_call_and_logs_nothing(self, run):
+        nvfp4_matmul.set_nvfp4_compute_enabled(False)
+
+        result = run()
+
+        assert result.counts == {"launches": 0, "weight_copies": 0, "decodes": self.LAYERS * self.FORWARDS}
+        assert self._all_decoded(result)
+        assert not result.info and not result.warnings
+        assert result.fallbacks == {"disabled": self.LAYERS * self.FORWARDS}
+
+    def test_native_on_launches_every_call_copies_only_offloaded_weights_and_logs_one_info(self, run):
+        result = run(resident=(True, False, False))
+
+        assert result.counts["launches"] == self.LAYERS * self.FORWARDS
+        assert result.counts["decodes"] == 0
+        # A resident weight is not copied; an offloaded one is moved once per launch.
+        assert result.counts["weight_copies"] == 2 * self.FORWARDS
+        assert [r.getMessage() for r in result.info] == [f"Native NVFP4 scaled_mm is active on {result.device}."]
+        assert not result.warnings
+        assert result.fallbacks == {}
+
+    def test_resident_weights_are_never_copied(self, run):
+        result = run()
+
+        assert result.counts["launches"] == self.LAYERS * self.FORWARDS
+        assert result.counts["weight_copies"] == 0
+
+    def test_a_retiring_failure_decodes_every_result_and_warns_once(self, run):
+        result = run(failure="CUDA error: CUBLAS_STATUS_ARCH_MISMATCH when calling cublasLtMatmul")
+
+        # Only the first call reaches the kernel; the device is retired from then on.
+        assert result.counts["launches"] == 1
+        assert result.counts["decodes"] == self.LAYERS * self.FORWARDS
+        assert self._all_decoded(result)
+        assert not result.info
+        assert len(result.warnings) == 1
+        assert f"disabled on {result.device} until restart" in result.warnings[0].getMessage()
+        assert result.fallbacks == {"backend_failure": 1, "retired": self.LAYERS * self.FORWARDS - 1}
+
+    def test_a_recoverable_input_failure_decodes_that_forward_warns_once_and_tries_native_again(self, run):
+        result = run(tiny=(1,))
+
+        # The unsafe input never reaches the kernel and is decoded in every layer; the other forwards run native.
+        assert result.counts["launches"] == self.LAYERS * (self.FORWARDS - 1)
+        assert result.counts["decodes"] == self.LAYERS
+        for outs, refs in zip(result.outputs, result.decoded, strict=True):
+            assert torch.equal(outs[1], refs[1])
+        assert len(result.warnings) == 1
+        assert f"nvfp4_compute failed on {result.device}" in result.warnings[0].getMessage()
+        assert [r.getMessage() for r in result.info] == [f"Native NVFP4 scaled_mm is active on {result.device}."]
+        assert result.fallbacks == {"input_range": self.LAYERS}

@@ -38,6 +38,7 @@ from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     SubModelType,
 )
+from invokeai.backend.quantization.compute_report import packed_compute_summary
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, safetensors_backend, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
@@ -633,6 +634,7 @@ class ModelLoader(ModelLoaderBase):
             with selection as adoption:
                 adopted_model = self._try_adopt_shared_weights(cache_key, adoption) if adoption is not None else None
                 if adopted_model is not None:
+                    self._log_packed_compute(adopted_model, load_name, execution_device)
                     admission_claim = self._ram_cache.put(
                         cache_key,
                         model=adopted_model,
@@ -660,6 +662,7 @@ class ModelLoader(ModelLoaderBase):
                 except BaseException as exc:
                     _clear_exception_tracebacks(exc)
                     raise
+                self._log_packed_compute(loaded_model, load_name, execution_device)
                 if log_mem:
                     ram_peak = MemorySnapshot.capture().process_ram
                     self._logger.info(
@@ -707,6 +710,17 @@ class ModelLoader(ModelLoaderBase):
                 shared_store.set_shell(cache_key, shell_to_register)
 
             return cache_record, first_use_claim
+
+    def _log_packed_compute(self, model: AnyModel, load_name: str, execution_device: Optional[torch.device]) -> None:
+        """State what the packed layers of a freshly built or adopted model may do on this device.
+
+        Reporting never makes a load decision: not every loader asks for one, and a decision can probe devices. The
+        device is the one the load already resolved. The activation dtype is not guessed (see
+        `packed_compute_summary`), and a model without packed layers costs one module walk and logs nothing.
+        """
+        if isinstance(model, torch.nn.Module):
+            for sentence in packed_compute_summary(model, execution_device or self._torch_device):
+                self._logger.info(f"{load_name}: {sentence}")
 
     def _get_load_size_estimates(
         self,
@@ -868,7 +882,7 @@ class ModelLoader(ModelLoaderBase):
                 "fp8_compute selects execution independently"
             )
         if self._uses_fp8_compute(self._torch_device):
-            return "fp8_compute, on the fp8 tensor cores"
+            return "fp8_compute, so eligible layers can run on the fp8 tensor cores"
         return "FP8 Storage, dequantized per forward"
 
     def _apply_fp8_layerwise_casting(

@@ -45,6 +45,7 @@ from invokeai.backend.model_manager.util.llamacpp_keys import (
     convert_llamacpp_decoder_keys,
     is_llamacpp_decoder_state_dict,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     QKV_SPLIT_SIDECHANNEL_SUFFIXES,
@@ -60,7 +61,6 @@ from invokeai.backend.quantization.fp8_scaled import (
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_tensor
 from invokeai.backend.quantization.gguf.row_ops import chunk_rows as chunk_ggml_rows
-from invokeai.backend.quantization.int8_matmul import is_int8_compute_enabled
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
     split_nvfp4_rows,
@@ -741,34 +741,32 @@ class ZImageCheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            decoded = installed.int8_marked - len(installed.int8_layers)
-            source_description = (
-                f"generated {generated_int8} dense layer(s) as rotated int8_tensorwise"
-                if generated_int8
-                else "int8_tensorwise checkpoint"
-            )
-            compute_description = (
-                "int8_compute enabled; eligible retained int8 layers can use native kernels, with unsupported calls "
-                "dequantizing per forward"
-                if is_int8_compute_enabled()
-                else "int8_compute disabled; retained int8 layers dequantize per forward"
-            )
             # What did not stay int8 was widened to the compute dtype, which explains a resident size twice what
             # the file suggests.
             self._logger.info(
-                f"Z-Image: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                f"({source_description}; {compute_description}); decoded {decoded} to {model_dtype} "
-                f"({'Dense storage' if decision.weight_storage == 'dense' else 'protected module paths'})."
+                packed_storage_line(
+                    "Z-Image",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("rotated int8_tensorwise" if generated_int8 else "int8_tensorwise checkpoint",),
+                    converted=generated_int8,
+                    decoded_reason="Dense storage" if decision.weight_storage == "dense" else "protected module paths",
+                )
             )
         if installed.nvfp4_marked:
-            decoded = installed.nvfp4_marked - installed.nvfp4_packed
             self._logger.info(
-                f"Z-Image: kept {installed.nvfp4_packed} nvfp4 layer(s) packed"
-                + (
-                    f" and decoded {decoded} to {model_dtype} "
-                    f"({'Dense storage' if decision.weight_storage == 'dense' else 'precision-sensitive or not a Linear'})."
-                    if decoded
-                    else "."
+                packed_storage_line(
+                    "Z-Image",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                    converted=len(dense_payloads),
+                    decoded_reason=(
+                        "Dense storage" if decision.weight_storage == "dense" else "precision-sensitive or not a Linear"
+                    ),
                 )
             )
 
@@ -795,7 +793,7 @@ class ZImageCheckpointModel(ModelLoader):
         elif installed.fp8_kept:
             self._logger.info(
                 f"Z-Image: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
-                "they will run on the fp8 tensor cores with unit scaling."
+                "they can run on the fp8 tensor cores with unit scaling."
             )
 
         # FP8 *storage* on top. When nothing was kept quantized above, every param is uniform
@@ -1159,7 +1157,8 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
 
     ComfyUI 'scaled fp8' Linear layers stay float8 with the file's own scale where the device can hold float8, and are
     dequantized per forward, never multiplied in fp8. Elsewhere, and for a CPU-only encoder, they are folded into the
-    compute dtype. Embeddings are always folded; nvfp4 and int8 convrot layers stay packed.
+    compute dtype. Embeddings are always folded; nvfp4 and int8 convrot layers stay packed, and the global compute
+    switches decide whether they run natively.
     """
 
     _safetensors_readers = {SubModelType.TextEncoder: "auto"}
@@ -1406,16 +1405,26 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
             skip_patterns=_model_declared_skip_patterns(model),
         )
         if installed.int8_marked:
-            decoded = installed.int8_marked - len(installed.int8_layers)
             logger.info(
-                f"Kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                f"(retained layers dequantize per forward); decoded {decoded} to {model_dtype} on protected module paths."
+                packed_storage_line(
+                    "Qwen3 encoder",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    decoded_reason="protected module paths",
+                )
             )
         if installed.nvfp4_marked:
-            decoded = installed.nvfp4_marked - installed.nvfp4_packed
             logger.info(
-                f"Kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed; "
-                f"decoded {decoded} to {model_dtype} on protected module paths."
+                packed_storage_line(
+                    "Qwen3 encoder",
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=model_dtype,
+                    decoded_reason="protected module paths",
+                )
             )
 
         # Storage only, as for T5: the fp8 matmul quantizes the activations too, and one encoder pass per prompt gains

@@ -1127,12 +1127,14 @@ _fp8_mm_supported: dict[int, bool] = {}
 _fp8_mm_inconclusive: set[int] = set()
 
 # fp8 compute quantizes the *activations* as well, so it changes numerics: an existing install would
-# start producing different images at the same seed. It is therefore opt-in (`fp8_compute` in
-# invokeai.yaml) for one release before becoming the default.
+# start producing different images at the same seed. It is therefore a global, default-off setting
+# (`fp8_compute` in invokeai.yaml).
 #
-# The same flag also decides whether scaled fp8 checkpoints stay quantized at load. Keeping them
-# quantized without the fp8 matmul would halve VRAM but make generation *slower* (the dequantize
-# round trip costs more than it saves), so the two must be switched together.
+# It does not select Weight Storage. Loaders with the Weight Storage selector retain published scaled fp8 by the
+# model's storage choice (Default keeps it, Dense decodes it), whatever this flag says, and the flag only decides
+# whether those retained layers may run on the fp8 matmul. Loaders without the selector still tie retention to
+# the flag through `should_keep_fp8_weights`: kept quantized without the fp8 matmul, a layer would halve VRAM but
+# generate *slower* (the dequantize round trip costs more than it saves).
 _fp8_matmul_override: bool | None = None
 
 

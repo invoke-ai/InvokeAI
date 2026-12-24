@@ -5,7 +5,8 @@ Three records make a generation (see ``configs/main.py`` for the split), the tra
 - ``Main`` / ``Checkpoint`` -- the 22B transformer as one official-layout single file: bf16, an
   Invoke-generated scaled-FP8 copy, or Comfy ``int8_tensorwise``(+convrot) / ``nvfp4`` with the layers
   named by a marker or in the header.
-  Quantized linears stay packed and dequantize per forward (``Int8ConvrotLinear`` / ``NVFP4Linear``);
+  Quantized linears stay packed (``Int8ConvrotLinear`` / ``NVFP4Linear``), decoding per forward unless the global
+  ``int8_compute`` / ``nvfp4_compute`` switch is on and the device and layer qualify;
   BF16 2.5 files can encode eligible block Linears as scaled FP8, int8-convrot or NVFP4 at load. Legacy
   FP8 Storage remains a layerwise cast for dense files.
 - ``Main`` / ``GGUFQuantized`` -- the same transformer from a community GGUF build. Its Linears stay
@@ -76,6 +77,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     FP8_WEIGHT_DTYPES,
@@ -681,6 +683,8 @@ class _LTX2ComponentLoading:
             )
             reject_incomplete_load(model, what=f"{what} single file")
 
+        # Counted before the install: it empties the checkpoint's side channels in place, and with them this dict.
+        converted_nvfp4 = len(dense_read.nvfp4_payloads) if dense_read is not None else 0
         installed = checkpoint.install(
             model,
             decision.dtype,
@@ -693,13 +697,30 @@ class _LTX2ComponentLoading:
             generated_fp8=dense_read.generated_fp8 if dense_read is not None else frozenset(),
         )
         if installed.int8_marked:
+            from_dense = dense_read is not None and dense_storage == "int8"
             self._logger.info(
-                f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                packed_storage_line(
+                    what,
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=decision.dtype,
+                    details=("int8_tensorwise",) if from_dense else ("int8_tensorwise checkpoint",),
+                    converted=installed.int8_marked if from_dense else 0,
+                    decoded_reason="protected module paths",
+                )
             )
         if installed.nvfp4_marked:
             self._logger.info(
-                f"{what}: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed."
+                packed_storage_line(
+                    what,
+                    "nvfp4",
+                    kept=installed.nvfp4_packed,
+                    marked=installed.nvfp4_marked,
+                    dtype=decision.dtype,
+                    converted=converted_nvfp4,
+                    decoded_reason="protected module paths",
+                )
             )
 
         if not installed.int8_layers and not installed.nvfp4_marked:
