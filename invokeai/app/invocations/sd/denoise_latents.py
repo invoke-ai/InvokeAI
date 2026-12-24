@@ -13,6 +13,7 @@ from diffusers.models.unets.unet_2d_condition import UNet2DConditionModel
 from diffusers.schedulers.scheduling_dpmsolver_multistep import DPMSolverMultistepScheduler
 from diffusers.schedulers.scheduling_dpmsolver_sde import DPMSolverSDEScheduler
 from diffusers.schedulers.scheduling_dpmsolver_singlestep import DPMSolverSinglestepScheduler
+from diffusers.schedulers.scheduling_pndm import PNDMScheduler
 from diffusers.schedulers.scheduling_tcd import TCDScheduler
 from diffusers.schedulers.scheduling_utils import SchedulerMixin as Scheduler
 from PIL import Image
@@ -856,6 +857,19 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
 
         init_timestep = timesteps[t_start_idx : t_start_idx + 1]
         timesteps = timesteps[t_start_idx : t_start_idx + t_end_idx]
+        start_step_index = min(t_start_idx, full_timestep_count)
+
+        # PNDM without Runge-Kutta steps spends its first two calls on one step, which it counts itself rather than
+        # reading from the timestep, so its full list repeats the second timestep. A partial run starts past that
+        # repeat: put it back, or every later call runs one step ahead of the latents.
+        if isinstance(scheduler, PNDMScheduler) and scheduler.config.get("skip_prk_steps", False) and t_start_idx > 0:
+            sliced_count = len(timesteps)
+            if t_start_idx == 1 and len(timesteps) > 1:
+                timesteps = timesteps[1:]  # This run starts on the second copy of the full list's repeat.
+            if len(timesteps) > 1:
+                timesteps = torch.cat([timesteps[:2], timesteps[1:]])
+            # Keep the run at the same position relative to the end of the full list.
+            start_step_index += sliced_count - len(timesteps)
 
         scheduler_step_kwargs: Dict[str, Any] = {}
         scheduler_step_signature = inspect.signature(scheduler.step)
@@ -882,7 +896,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             init_timestep=init_timestep,
             scheduler_step_kwargs=scheduler_step_kwargs,
             full_timestep_count=full_timestep_count,
-            start_step_index=min(t_start_idx, full_timestep_count),
+            start_step_index=start_step_index,
         )
 
     def prep_inpaint_mask(
