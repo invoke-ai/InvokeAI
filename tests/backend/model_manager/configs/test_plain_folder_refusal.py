@@ -7,6 +7,7 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+from invokeai.backend.model_manager.configs.identification_utils import FolderOfModelFilesError
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
 
 
@@ -22,10 +23,14 @@ def test_folder_of_checkpoints_is_refused_with_the_folder_reason(tmp_path: Path)
 
     assert result.config is None
     assert len(result.invalid_matches) == 1
-    assert "Install the files in it one by one" in str(result.invalid_matches[0])
+    assert isinstance(result.invalid_matches[0], FolderOfModelFilesError)
+    # The reason states the fact; what to do about it is the caller's to add.
+    assert str(result.invalid_matches[0]) == "it is a folder of model files, not one model Invoke recognizes."
 
 
-@pytest.mark.parametrize("marker", ["config.json", "learned_embeds.bin"])
+@pytest.mark.parametrize(
+    "marker", ["config.json", "learned_embeds.bin", "pytorch_lora_weights.safetensors", "learned_embeds.safetensors"]
+)
 def test_folder_with_an_unrecognized_marker_file_still_falls_back_to_unknown(tmp_path: Path, marker: str) -> None:
     folder = _checkpoint_folder(tmp_path / "unsupported")
     (folder / marker).write_bytes(b"{}")

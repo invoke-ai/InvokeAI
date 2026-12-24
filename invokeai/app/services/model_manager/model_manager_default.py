@@ -24,6 +24,7 @@ from invokeai.app.services.model_records.model_records_base import (
 )
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
+from invokeai.backend.model_manager.configs.identification_utils import FolderOfModelFilesError
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.load.model_cache.memory_manager import GB, MemoryManager
 from invokeai.backend.model_manager.load.model_cache.memory_policy import (
@@ -106,6 +107,19 @@ class ModelManagerService(ModelManagerServiceBase):
         if result.config is None:
             # A model that was recognised and refused as unusable names its reason; the stored record stays as it is.
             if invalid := result.invalid_matches:
+                if isinstance(invalid[0], FolderOfModelFilesError):
+                    # Same condition as ModelInstallService.delete(): inside the models folder it removes the folder.
+                    if (models_path / config.path).is_relative_to(models_path):
+                        advice = (
+                            " Deleting this model deletes the folder and every file in it. To install the files, "
+                            "first move the folder out of the models folder, then delete this model and scan the folder."
+                        )
+                    else:
+                        advice = (
+                            " To install the files, delete this model, which leaves the folder in place, "
+                            "and scan the folder."
+                        )
+                    raise InvalidModelException(f"Unable to identify model format: {invalid[0]}{advice}")
                 raise InvalidModelException(f"Unable to identify model format: {invalid[0]}")
             raise InvalidModelException("Unable to identify model format")
 

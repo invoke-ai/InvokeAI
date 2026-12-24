@@ -26,8 +26,10 @@ from typing import Callable, Optional
 
 from invokeai.backend.util.logging import InvokeAILogger
 
-# A folder holding any of these files is one model, whatever else is in it. Identification refuses every other
-# folder that matched no config class, so the two agree on what a model folder is.
+# A folder holding any of these files is one model, whatever else is in it. Identification also spares folders
+# holding the `.safetensors` twins of the LoRA and embedding files below (see `_SAFETENSORS_FOLDER_MARKERS` in
+# the config factory), which search keeps treating as single files; it refuses every other folder that matched
+# no config class.
 MODEL_FOLDER_MARKER_FILES = frozenset(
     {
         "config.json",

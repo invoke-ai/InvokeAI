@@ -24,6 +24,7 @@ export const InstallOptions = ({
   onSetInplace?: (inplace: boolean) => void;
 }) => {
   const { t } = useTranslation();
+  const showInplace = inplace !== undefined && onSetInplace !== undefined;
   const inplaceLocked = inplaceLockedIn !== null;
   // A tooltip describes its trigger, the label; the focusable FP8 input needs the same text to be announced.
   const fp8StorageDescriptionId = useId();
@@ -31,7 +32,7 @@ export const InstallOptions = ({
 
   return (
     <HStack columnGap="3" flexWrap="wrap" minW="0" rowGap="1">
-      {inplace === undefined || onSetInplace === undefined ? null : (
+      {showInplace ? (
         <Checkbox.Root
           checked={inplace || inplaceLocked}
           colorPalette="accent"
@@ -43,7 +44,7 @@ export const InstallOptions = ({
           <Checkbox.Control />
           <Checkbox.Label fontSize="xs">{t('models.installInPlace')}</Checkbox.Label>
         </Checkbox.Root>
-      )}
+      ) : null}
       <Tooltip content={t('models.installFp8StorageTooltip')}>
         <Checkbox.Root
           checked={fp8Storage}
@@ -57,7 +58,7 @@ export const InstallOptions = ({
         </Checkbox.Root>
       </Tooltip>
       <VisuallyHidden id={fp8StorageDescriptionId}>{t('models.installFp8StorageTooltip')}</VisuallyHidden>
-      {inplaceLocked && inplace !== undefined ? (
+      {showInplace && inplaceLocked ? (
         <Text
           color="fg.muted"
           flexBasis="100%"

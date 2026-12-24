@@ -48,7 +48,11 @@ from invokeai.backend.model_manager.configs.gemma4_encoder import (
     Gemma4Encoder_Gemma4Encoder_LTX2_Config,
     Gemma4Encoder_GGUF_LTX2_Config,
 )
-from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.configs.identification_utils import (
+    FolderOfModelFilesError,
+    InvalidMatchError,
+    NotAMatchError,
+)
 from invokeai.backend.model_manager.configs.ip_adapter import (
     IPAdapter_Checkpoint_Anima_Config,
     IPAdapter_Checkpoint_FLUX_Config,
@@ -273,6 +277,10 @@ _BUNDLED_COMPONENT_KEY_PREFIXES = ("cond_stage_model.", "conditioner.", "first_s
 
 # Where a diffusers folder keeps its denoiser. A single-component folder (a ControlNet) keeps it at the root.
 _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
+
+# The `.safetensors` twins of the LoRA/embedding markers in MODEL_FOLDER_MARKER_FILES. Not in that set: ModelSearch
+# treats these as single files. Identification still spares a folder that holds one.
+_SAFETENSORS_FOLDER_MARKERS = frozenset({"pytorch_lora_weights.safetensors", "learned_embeds.safetensors"})
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
@@ -860,17 +868,16 @@ class ModelConfigFactory:
         return None
 
     @staticmethod
-    def _plain_folder_refusal(mod: ModelOnDisk) -> InvalidMatchError | None:
+    def _plain_folder_refusal(mod: ModelOnDisk) -> FolderOfModelFilesError | None:
         """The refusal for a folder that matched no config class and is not a model folder, or None.
 
         Installing it as one Unknown model would move or register the whole folder for no usable model.
         """
-        if not mod.path.is_dir() or any((mod.path / name).is_file() for name in MODEL_FOLDER_MARKER_FILES):
+        if not mod.path.is_dir() or any(
+            (mod.path / name).is_file() for name in (*MODEL_FOLDER_MARKER_FILES, *_SAFETENSORS_FOLDER_MARKERS)
+        ):
             return None
-        return InvalidMatchError(
-            "it is a folder of model files, not one model Invoke recognizes. Install the files in it one by one, "
-            "for example by scanning the folder."
-        )
+        return FolderOfModelFilesError("it is a folder of model files, not one model Invoke recognizes.")
 
     @staticmethod
     def from_dict(fields: dict[str, Any]) -> AnyModelConfig:

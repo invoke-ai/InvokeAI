@@ -37,6 +37,7 @@ describe('classifySource', () => {
     ['C:/models/checkpoints', 'folder'],
     ['/models/no-extension', 'folder'],
     ['/models/gguf/model.GGUF', 'file'],
+    ['/models/ae.sft', 'file'],
     ['U:\\models\\checkpoints\\Illustrious v1.0', 'folder'],
     ['\\\\nas\\models\\Pony.V6', 'folder'],
     ['\\\\nas\\models\\sdxl.safetensors', 'file'],

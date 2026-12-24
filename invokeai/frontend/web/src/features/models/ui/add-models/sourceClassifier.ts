@@ -3,9 +3,10 @@ const HF_REPO_PATTERN = /^[\w.-]+\/[\w.-]+(:[\w./-]*)*$/;
 /**
  * Extensions that mark a path as a model file. Anything else is a folder or a repo id: both commonly end in dotted
  * names ("Illustrious v1.0", "stabilityai/stable-diffusion-2.1"). Mirrors the backend's SINGLE_FILE_MODEL_SUFFIXES
- * (backend/model_manager/configs/factory.py) plus pkl, which the backend refuses with a clear message.
+ * (backend/model_manager/configs/factory.py) plus pkl and sft, which the backend refuses with a clear message
+ * instead of a generic scan failure.
  */
-const MODEL_FILE_EXTENSION_PATTERN = /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx|pkl)$/i;
+const MODEL_FILE_EXTENSION_PATTERN = /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx|pkl|sft)$/i;
 const RELATIVE_PATH_PATTERN = /^\.{1,2}[\\/]/;
 
 /** isInstallable narrows to a source with a label key; searches never share installable source shapes. */
