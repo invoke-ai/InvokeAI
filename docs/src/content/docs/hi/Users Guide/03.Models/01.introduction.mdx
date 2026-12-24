@@ -1,7 +1,7 @@
 ---
 title: मीडिया जनरेशन models को मैनेज करना
 description: Model Manager में इमेज और वीडियो models इंस्टॉल करें, उनकी API keys जोड़ें, उन्हें एडिट करें और उनका रखरखाव करें।
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -29,11 +29,11 @@ Invoke, models के साथ जनरेट करता है: लोक�
     इमेज को बड़ा करते हैं। Model Manager इन्हें **Image-to-Image** models के रूप में सूचीबद्ध करता है।
   </Card>
   <Card title="सहायक models" icon="setting">
-    **VAEs** और text encoders, जो आमतौर पर उन्हें चाहने वाले main model के साथ इंस्टॉल होते हैं। **LLaVA OneVision** इमेज का वर्णन करता है, और **Text LLMs** छोटे prompts को विस्तार देते हैं।
+    **VAEs** और text encoders, जो आमतौर पर उन्हें चाहने वाले main model के साथ इंस्टॉल होते हैं। **LLaVA OneVision** इमेज का वर्णन करता है, और **Text LLMs** छोटे prompts को विस्तार देते हैं। **BiRefNet** models इमेज का background हटाते हैं; Model Manager इन्हें **Background Removal** models के रूप में सूचीबद्ध करता है।
   </Card>
 </CardGrid>
 
-Segmentation models (Segment Anything) यहाँ इंस्टॉल नहीं किए जाते: जब कोई टूल पहली बार उनका उपयोग करता है, तब वे डाउनलोड होते हैं।
+**SAM 3** (text prompt से segmentation) किसी भी दूसरे मॉडल की तरह यहीं इंस्टॉल होता है। Workflow editor का **Segment Anything 3** node इसका उपयोग करता है। Segment Anything 1 और 2 और Grounding DINO यहाँ इंस्टॉल नहीं किए जाते: जब कोई टूल पहली बार उनका उपयोग करता है, तब वे डाउनलोड होते हैं। SAM 3 gated है: उसके Hugging Face पेज पर access माँगें, Meta की मंज़ूरी का इंतज़ार करें, फिर Model Manager में **API Keys** के तहत अपना HuggingFace token जोड़ें।
 
 ## लोकल या external
 
@@ -207,7 +207,7 @@ Invoke किसी model को उसकी फ़ाइलों से प�
 
 - **Standalone 16-channel VAEs।** FLUX.1 और SD3 एक ही VAE network को अलग सेटिंग्स के साथ उपयोग करते हैं। Diffusers `vae/` फ़ोल्डर को उसकी `config.json` से पहचाना जाता है, इसलिए FLUX.1-dev का फ़ोल्डर FLUX.1 के रूप में और SD3.5 का SD3 के रूप में दर्ज होता है। `sd3_vae.safetensors` जैसी एक single फ़ाइल को उसके नाम, फ़ोल्डर या डाउनलोड source से पहचाना जाता है; अगर इनमें से कोई भी किसी model परिवार का नाम नहीं बताता, तो वह FLUX.1 के रूप में दर्ज होती है। अगर कोई VAE गलत base के तहत आ जाए, तो **Edit** से **Base** बदलें। इस पहचान के आने से पहले इंस्टॉल किए गए `vae/` फ़ोल्डर को **Re-identify model** से ठीक किया जा सकता है।
 - **FLUX.2 Klein 9B बनाम Klein 9B Base।** दोनों की संरचना एक जैसी है, इसलिए फ़ाइल या repo का नाम तय करता है, और उनके डिफ़ॉल्ट step counts अलग हैं (4 बनाम 28)। जिन नामों में "distilled" लिखा है, उन्हें Klein 9B माना जाता है, भले ही उनमें "base" भी हो। अगर आपने यह ठीक होने से पहले `Winnougan/Klein9b-Distilled-Base-INT8-Convrot` को repo ID से इंस्टॉल किया था, तो वह Klein 9B Base के रूप में दर्ज हुआ था; उसे हटाकर फिर से इंस्टॉल करें।
-- **Roles।** कुछ model फ़ाइलें एक से ज़्यादा model type के रूप में काम करती हैं: पूरा Qwen3.5 9B vision-language model एक Text LLM है और MOSS-Image का Qwen3.5 9B encoder भी, और पूरा Qwen3 language-model फ़ोल्डर एक Text LLM है और Qwen3 encoder भी। Invoke हर model को एक type के तहत दर्ज करता है, जो Model Manager, workflows और API में उसकी पहचान है, और उन दूसरे types को दर्ज करता है जिनके रूप में वही फ़ाइलें काम करती हैं। Model Manager उस model को उन सभी types के तहत सूचीबद्ध करता है, उसके विवरण में **Also usable as** दिखता है, और उन types के pickers उसे पेश करते हैं। Roles इंस्टॉल या Re-identify के समय फ़ाइलों से आते हैं; कॉन्फ़िगर करने के लिए कुछ नहीं है।
+- **Roles।** कुछ model फ़ाइलें एक से ज़्यादा model type के रूप में काम करती हैं: पूरा Qwen3.5 9B vision-language model एक Text LLM है और MOSS-Image का Qwen3.5 9B encoder भी, पूरा Qwen3 language-model फ़ोल्डर एक Text LLM है और Qwen3 encoder भी, और पूरे chat model वाला single-file Qwen3-VL encoder (हर 4B, और अपने LM head वाला 8B) एक text-only Text LLM भी है। Invoke हर model को एक type के तहत दर्ज करता है, जो Model Manager, workflows और API में उसकी पहचान है, और उन दूसरे types को दर्ज करता है जिनके रूप में वही फ़ाइलें काम करती हैं। Model Manager उस model को उन सभी types के तहत सूचीबद्ध करता है, उसके विवरण में **Also usable as** दिखता है, और उन types के pickers उसे पेश करते हैं। Roles इंस्टॉल या Re-identify के समय फ़ाइलों से आते हैं; कॉन्फ़िगर करने के लिए कुछ नहीं है।
 
 </details>
 

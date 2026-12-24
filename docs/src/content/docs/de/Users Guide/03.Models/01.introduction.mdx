@@ -1,7 +1,7 @@
 ---
 title: Modelle für die Mediengenerierung verwalten
 description: Installieren, bearbeiten und pflegen Sie Bild- und Videomodelle im Model Manager und fügen Sie API-Schlüssel dafür hinzu.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -29,11 +29,11 @@ Invoke generiert mit Modellen: lokalen Modellen, die auf Ihrer eigenen Hardware 
     Vergrößern Bilder. Der Model Manager führt sie als **Image-to-Image**-Modelle auf.
   </Card>
   <Card title="Hilfsmodelle" icon="setting">
-    **VAEs** und Text-Encoder, meist zusammen mit dem Hauptmodell installiert, das sie benötigt. **LLaVA OneVision** beschreibt Bilder, und **Text LLMs** erweitern kurze Prompts.
+    **VAEs** und Text-Encoder, meist zusammen mit dem Hauptmodell installiert, das sie benötigt. **LLaVA OneVision** beschreibt Bilder, und **Text LLMs** erweitern kurze Prompts. **BiRefNet**-Modelle entfernen den Hintergrund eines Bildes; der Model Manager führt sie als **Background Removal**-Modelle auf.
   </Card>
 </CardGrid>
 
-Segmentierungsmodelle (Segment Anything) werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet.
+**SAM 3** (Segmentierung per Textprompt) wird hier wie jedes andere Modell installiert. Der Node **Segment Anything 3** im Workflow-Editor verwendet es. Segment Anything 1 und 2 sowie Grounding DINO werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet. SAM 3 ist zugangsbeschränkt: Beantragen Sie den Zugang auf der Hugging-Face-Seite des Modells, warten Sie die Freigabe durch Meta ab und fügen Sie dann im Model Manager unter **API Keys** Ihr HuggingFace-Token hinzu.
 
 ## Lokal oder extern
 
@@ -207,7 +207,7 @@ Invoke identifiziert ein Modell anhand seiner Dateien und greift nur dort auf se
 
 - **Eigenständige 16-Kanal-VAEs.** FLUX.1 und SD3 verwenden dasselbe VAE-Netzwerk mit unterschiedlichen Einstellungen. Ein Diffusers-Ordner `vae/` wird anhand seiner `config.json` identifiziert, sodass der Ordner von FLUX.1-dev als FLUX.1 und der von SD3.5 als SD3 eingeordnet wird. Eine einzelne Datei wie `sd3_vae.safetensors` wird anhand ihres Namens, Ordners oder ihrer Download-Quelle identifiziert; nennt keines davon eine Modellfamilie, wird sie als FLUX.1 eingeordnet. Landet ein VAE unter der falschen Basis, ändern Sie **Base** mit **Edit**. Ein `vae/`-Ordner, der installiert wurde, bevor es diese Erkennung gab, lässt sich mit **Re-identify model** korrigieren.
 - **FLUX.2 Klein 9B oder Klein 9B Base.** Die beiden sind strukturell identisch, daher entscheidet der Datei- oder Repo-Name, und sie bringen unterschiedliche Standardwerte für die Schrittzahl mit (4 gegenüber 28). Namen, die „distilled“ enthalten, werden als Klein 9B gelesen, auch wenn sie zusätzlich „base“ enthalten. Wenn Sie `Winnougan/Klein9b-Distilled-Base-INT8-Convrot` per Repo-ID installiert haben, bevor dies behoben wurde, wurde es als Klein 9B Base eingeordnet; entfernen Sie es und installieren Sie es neu.
-- **Rollen.** Manche Modelldateien dienen als mehr als ein Modelltyp: Ein vollständiges Qwen3.5-9B-Vision-Language-Modell ist ein Text LLM und zugleich der Qwen3.5-9B-Encoder von MOSS-Image, und ein vollständiger Qwen3-Sprachmodell-Ordner ist ein Text LLM und zugleich ein Qwen3-Encoder. Invoke ordnet jedes Modell unter einem Typ ein, der seine Identität im Model Manager, in Workflows und in der API ist, und hält die anderen Typen fest, als die dieselben Dateien dienen. Der Model Manager führt das Modell unter jedem dieser Typen auf, seine Details zeigen **Also usable as**, und die Auswahlen für diese Typen bieten es an. Rollen ergeben sich bei der Installation oder bei Re-identify aus den Dateien; es gibt nichts zu konfigurieren.
+- **Rollen.** Manche Modelldateien dienen als mehr als ein Modelltyp: Ein vollständiges Qwen3.5-9B-Vision-Language-Modell ist ein Text LLM und zugleich der Qwen3.5-9B-Encoder von MOSS-Image, ein vollständiger Qwen3-Sprachmodell-Ordner ist ein Text LLM und zugleich ein Qwen3-Encoder, und ein Einzeldatei-Encoder für Qwen3-VL, der das ganze Chat-Modell enthält (jedes 4B und ein 8B mit seinem LM-Head), ist zugleich ein reines Text-LLM. Invoke ordnet jedes Modell unter einem Typ ein, der seine Identität im Model Manager, in Workflows und in der API ist, und hält die anderen Typen fest, als die dieselben Dateien dienen. Der Model Manager führt das Modell unter jedem dieser Typen auf, seine Details zeigen **Also usable as**, und die Auswahlen für diese Typen bieten es an. Rollen ergeben sich bei der Installation oder bei Re-identify aus den Dateien; es gibt nichts zu konfigurieren.
 
 </details>
 

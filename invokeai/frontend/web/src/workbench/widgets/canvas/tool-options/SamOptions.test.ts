@@ -6,6 +6,7 @@ import {
   getSamActionEligibility,
   getSamActionHandlers,
   getSamBusyTranslationKey,
+  getSam3ModelLabel,
   getSamErrorTranslationKey,
   keepSamImageIntermediate,
   toggleSamSetting,
@@ -54,6 +55,16 @@ describe('getSamActionEligibility', () => {
     expect(getSamActionEligibility(snapshot({ input: { prompt: '  object  ', type: 'prompt' } }))).toMatchObject({
       canProcess: true,
     });
+    expect(getSamActionEligibility(snapshot({ input: { model: null, type: 'automatic' } }))).toMatchObject({
+      canProcess: false,
+    });
+    expect(
+      getSamActionEligibility(
+        snapshot({
+          input: { model: { base: 'any', hash: 'h', key: 'k', name: 'n', type: 'birefnet' }, type: 'automatic' },
+        })
+      )
+    ).toMatchObject({ canProcess: true });
   });
 
   it('permits Apply and Save only for a current ready preview', () => {
@@ -200,5 +211,16 @@ describe('toggleSamSetting', () => {
     toggleSamSetting({ updateSelectObjectSession: () => 'stale' }, 'autoProcess', false);
 
     expect(patchWorkbenchPreferences).not.toHaveBeenCalled();
+  });
+});
+
+describe('getSam3ModelLabel', () => {
+  it.each(['sam3', 'SAM 3', 'Sam_3', 'sam-3', 'SAM.3'])('shows "%s" as plain SAM 3', (name) => {
+    expect(getSam3ModelLabel(name, 'SAM 3')).toBe('SAM 3');
+  });
+
+  it('keeps the record name of a differently named install', () => {
+    expect(getSam3ModelLabel('sam3-fp8', 'SAM 3')).toBe('SAM 3 · sam3-fp8');
+    expect(getSam3ModelLabel('My segmenter', 'SAM 3')).toBe('SAM 3 · My segmenter');
   });
 });

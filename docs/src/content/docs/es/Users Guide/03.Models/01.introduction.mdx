@@ -1,7 +1,7 @@
 ---
 title: Gestionar modelos de generación de contenido
 description: Instala modelos de imagen y video, añade sus claves de API, edítalos y mantenlos en el Model Manager.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -29,11 +29,11 @@ Invoke genera con modelos: modelos locales que se ejecutan en tu propio hardware
     Amplían imágenes. El Model Manager los muestra como modelos **Image-to-Image**.
   </Card>
   <Card title="Modelos de soporte" icon="setting">
-    **VAEs** y codificadores de texto, que normalmente se instalan junto con el modelo principal que los necesita. **LLaVA OneVision** describe imágenes, y los **Text LLMs** amplían prompts cortos.
+    **VAEs** y codificadores de texto, que normalmente se instalan junto con el modelo principal que los necesita. **LLaVA OneVision** describe imágenes, y los **Text LLMs** amplían prompts cortos. Los modelos **BiRefNet** eliminan el fondo de una imagen; el Model Manager los muestra como modelos **Background Removal**.
   </Card>
 </CardGrid>
 
-Los modelos de segmentación (Segment Anything) no se instalan aquí: se descargan la primera vez que una herramienta los usa.
+**SAM 3** (segmentación mediante prompts de texto) se instala aquí como cualquier otro modelo. Lo usa el nodo **Segment Anything 3** del editor de workflows. Segment Anything 1 y 2 y Grounding DINO no se instalan aquí: se descargan la primera vez que una herramienta los usa. SAM 3 tiene acceso restringido: solicita acceso en su página de Hugging Face, espera la aprobación de Meta y añade después tu token de HuggingFace en **API Keys**, en el Model Manager.
 
 ## Local o externo
 
@@ -207,7 +207,7 @@ Invoke identifica un modelo por sus archivos, y solo recurre a su nombre cuando 
 
 - **VAEs independientes de 16 canales.** FLUX.1 y SD3 usan la misma red VAE con ajustes distintos. Una carpeta `vae/` de diffusers se identifica por su `config.json`, así que la carpeta de FLUX.1-dev se clasifica como FLUX.1 y la de SD3.5 como SD3. Un archivo único como `sd3_vae.safetensors` se identifica por su nombre, su carpeta o su origen de descarga; si ninguno de ellos nombra una familia de modelos, se clasifica como FLUX.1. Si un VAE acaba en la base equivocada, cambia **Base** con **Edit**. Una carpeta `vae/` instalada antes de que existiera esta detección se puede corregir con **Re-identify model**.
 - **FLUX.2 Klein 9B frente a Klein 9B Base.** Los dos tienen una estructura idéntica, así que decide el nombre del archivo o del repositorio, y vienen con números de pasos predeterminados distintos (4 frente a 28). Los nombres que dicen "distilled" se interpretan como Klein 9B aunque también contengan "base". Si instalaste `Winnougan/Klein9b-Distilled-Base-INT8-Convrot` por ID de repositorio antes de que se corrigiera esto, se clasificó como Klein 9B Base; elimínalo y vuelve a instalarlo.
-- **Roles.** Algunos archivos de modelo sirven como más de un tipo de modelo: un modelo de visión y lenguaje Qwen3.5 9B completo es un Text LLM y también el codificador Qwen3.5 9B de MOSS-Image, y una carpeta completa de un modelo de lenguaje Qwen3 es un Text LLM y también un codificador Qwen3. Invoke clasifica cada modelo bajo un tipo, que es su identidad en el Model Manager, los workflows y la API, y registra los demás tipos para los que sirven esos mismos archivos. El Model Manager muestra el modelo bajo cada uno de esos tipos, sus detalles muestran **Also usable as**, y los selectores de esos tipos lo ofrecen. Los roles proceden de los archivos al instalar o al usar Re-identify; no hay nada que configurar.
+- **Roles.** Algunos archivos de modelo sirven como más de un tipo de modelo: un modelo de visión y lenguaje Qwen3.5 9B completo es un Text LLM y también el codificador Qwen3.5 9B de MOSS-Image, una carpeta completa de un modelo de lenguaje Qwen3 es un Text LLM y también un codificador Qwen3, y un codificador Qwen3-VL de archivo único que contiene el modelo de chat completo (todos los 4B, y un 8B con su LM head) es también un Text LLM de solo texto. Invoke clasifica cada modelo bajo un tipo, que es su identidad en el Model Manager, los workflows y la API, y registra los demás tipos para los que sirven esos mismos archivos. El Model Manager muestra el modelo bajo cada uno de esos tipos, sus detalles muestran **Also usable as**, y los selectores de esos tipos lo ofrecen. Los roles proceden de los archivos al instalar o al usar Re-identify; no hay nada que configurar.
 
 </details>
 
