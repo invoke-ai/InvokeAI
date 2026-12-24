@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -59,10 +60,12 @@ from invokeai.app.services.videos.videos_common import (
     RemoveVideosFromBoardResult,
     StarredVideosResult,
     UnstarredVideosResult,
+    VideoAudioPeaksDTO,
     VideoDTO,
     VideoUrlsDTO,
 )
 from invokeai.app.util.mp4_metadata import read_ftyp_major_brand
+from invokeai.app.util.video_audio_peaks import PEAKS_PER_SECOND, AudioPeaksBusyError
 from invokeai.app.util.video_ingest import VideoIngestError, ingest_media_to_mp4, probe_media_streams
 from invokeai.app.util.video_thumbnails import (
     VideoDecodeTimeoutError,
@@ -949,6 +952,32 @@ def get_video_thumbnail(
         media_type="image/webp",
         headers={"Cache-Control": _get_video_cache_control()},
     )
+
+
+@videos_router.get(
+    "/i/{video_name}/peaks",
+    operation_id="get_video_audio_peaks",
+    response_model=VideoAudioPeaksDTO,
+    responses={404: {"description": "Video not found"}, 503: {"description": "Every sound decoder is busy"}},
+)
+def get_video_audio_peaks(
+    response: Response,
+    current_user: CurrentUserOrDefault,
+    video_name: str = PathParam(description="The name of the video whose audio peaks to get"),
+) -> VideoAudioPeaksDTO:
+    """Returns an authorized video's audio peak table for drawing its waveform; computed on first request."""
+    _assert_video_read_access(video_name, current_user)
+    try:
+        peaks = ApiDependencies.invoker.services.videos.get_audio_peaks(video_name)
+    except (VideoRecordNotFoundException, VideoFileNotFoundException, ValueError):
+        raise HTTPException(status_code=404)
+    except AudioPeaksBusyError:
+        raise HTTPException(status_code=503, detail="Busy reading sound; try again")
+    except Exception as error:
+        ApiDependencies.invoker.services.logger.error(f"Could not read the sound of video {video_name}: {error}")
+        raise HTTPException(status_code=500, detail="Could not read the video's sound")
+    response.headers["Cache-Control"] = _get_video_cache_control()
+    return VideoAudioPeaksDTO(peaks_per_second=PEAKS_PER_SECOND, peaks=base64.b64encode(peaks).decode("ascii"))
 
 
 @videos_router.get("/i/{video_name}/urls", operation_id="get_video_urls", response_model=VideoUrlsDTO)
