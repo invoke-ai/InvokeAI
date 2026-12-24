@@ -954,6 +954,23 @@ describe('timeline', () => {
     expect(store.getSnapshot().playhead).toBe(0);
   });
 
+  it('nudges a clip by a frame in a sequence holding only sound', async () => {
+    const start = store.getSnapshot().document;
+    const audioTrack = start.tracks.find((track) => track.kind === 'audio')!;
+    const result = placeVideo(start, { ...FOX, audio: 'only' }, { start: 0, trackId: audioTrack.id });
+    if (!result.ok) {
+      throw new Error(JSON.stringify(result.error));
+    }
+    store.load(result.document);
+    await render();
+    expect(doc().format).toBeNull();
+
+    host!.querySelector<HTMLElement>('[data-clip-id]')!.focus();
+    await userEvent.keyboard('{ArrowRight}');
+
+    expect(clipsOf('audio')[0]!.start).toBe(SECOND / 24);
+  });
+
   it('leaves the selected clip alone when its keys are pressed with focus outside the timeline', async () => {
     withFox();
     await render();

@@ -344,16 +344,18 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     }
   }
 
+  // Sweep by start, keeping only the earlier items that still run past it; a valid track keeps that set tiny.
   for (const items of spans.values()) {
-    const sorted = [...items].sort((a, b) => a.start - b.start);
-    sorted.forEach((item, index) => {
-      for (const earlier of sorted.slice(0, index)) {
-        const allowed = blended.has(`${earlier.id}|${item.id}`) || blended.has(`${item.id}|${earlier.id}`);
-        if (item.start < earlier.end && !allowed) {
+    let running: typeof items = [];
+    for (const item of [...items].sort((a, b) => a.start - b.start)) {
+      running = running.filter((earlier) => earlier.end > item.start);
+      for (const earlier of running) {
+        if (!blended.has(`${earlier.id}|${item.id}`) && !blended.has(`${item.id}|${earlier.id}`)) {
           issues.push(`${item.id} overlaps ${earlier.id}`);
         }
       }
-    });
+      running.push(item);
+    }
   }
 
   return issues;
