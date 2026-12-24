@@ -1,0 +1,1 @@
+"""InvokeAI frontend package."""

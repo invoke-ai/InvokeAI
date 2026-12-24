@@ -36,7 +36,7 @@ from invokeai.backend.model_manager.configs.external_api import ExternalApiModel
 
 FIXTURE_PATH = (
     Path(__file__).parents[3]
-    / "invokeai/frontend/webv2/src/features/generation/core/__snapshots__/externalCanvasGraphs.json"
+    / "invokeai/frontend/web/src/features/generation/core/__snapshots__/externalCanvasGraphs.json"
 )
 GRAPHS: dict[str, Any] = {
     name: graph for name, graph in json.loads(FIXTURE_PATH.read_text(encoding="utf-8")).items() if name != "_comment"

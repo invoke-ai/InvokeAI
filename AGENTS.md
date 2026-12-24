@@ -11,16 +11,15 @@ Before editing, read every `AGENTS.md` along each target path. Scoped rules add 
 
 | Area | Guidance and source of truth |
 | --- | --- |
-| Active frontend | [webv2/AGENTS.md](invokeai/frontend/webv2/AGENTS.md), its `ARCHITECTURE.md`, executable architecture policy |
+| Frontend | [web/AGENTS.md](invokeai/frontend/web/AGENTS.md), its `ARCHITECTURE.md`, executable architecture policy |
 | API, services, invocations | [app/AGENTS.md](invokeai/app/AGENTS.md) |
 | Inference, model management | [backend/AGENTS.md](invokeai/backend/AGENTS.md) |
 | Python tests | [tests/AGENTS.md](tests/AGENTS.md), plus guidance for the code under test |
-| Legacy frontend | [webv1/AGENTS.md](invokeai/frontend/webv1/AGENTS.md) |
 | Shared generated API contracts | [api/AGENTS.md](invokeai/frontend/api/AGENTS.md) |
 | CI, contribution tooling | [.github/AGENTS.md](.github/AGENTS.md) |
 | Documentation | `docs/README.md`, `docs/package.json`. Keep product docs current. |
 
-Frontend work targets **webv2**, served by default. `--webv2` is a compatibility alias; `--web-legacy` selects legacy web. UI investigations: verify build and launch target first. `frontend/api` owns generated OpenAPI/type artifacts.
+UI investigations: verify build and launch target first. `frontend/api` owns generated OpenAPI/type artifacts.
 
 Read first:
 
@@ -51,7 +50,7 @@ Read first:
 
 Main agent may edit directly only when the whole task qualifies for self-review; otherwise delegate implementation. Harness without subagents: edit locally.
 
-Main agent owns machine-wide resources: dependency installs, generated API contracts, full suites and release gates, GPU/generation work, fixed-port servers, shared browser sessions. One webv2 performance gate per machine: it measures timing and binds fixed ports. Implementers run focused checks only, use spare ports, clean up temporary output, and never stash, reset, or check out in shared worktrees.
+Main agent owns machine-wide resources: dependency installs, generated API contracts, full suites and release gates, GPU/generation work, fixed-port servers, shared browser sessions. One frontend performance gate per machine: it measures timing and binds fixed ports. Implementers run focused checks only, use spare ports, clean up temporary output, and never stash, reset, or check out in shared worktrees.
 
 ## Review and readiness
 
@@ -70,13 +69,13 @@ Milestone = one coherent, commit-ready unit. Run relevant checks and self-review
 
 ## Commands and environments
 
-- **pnpm 10** only, never npm/yarn. Package-owned lockfiles. Run pnpm from the package directory: Corepack picks pnpm's version from the current directory, so `pnpm -C <package>` from the root can get the wrong one. Node version from `.nvmrc`. Read package scripts; do not assume the root Makefile covers webv2.
+- **pnpm 10** only, never npm/yarn. Package-owned lockfiles. Run pnpm from the package directory: Corepack picks pnpm's version from the current directory, so `pnpm -C <package>` from the root can get the wrong one. Node version from `.nvmrc`. Read package scripts; do not assume the root Makefile covers the frontend.
 - Keep the existing Python/accelerator environment and `uv.lock`. Fresh test setup: `uv sync --locked --extra test`. Do not routinely replace accelerator backends.
 - Once test dependencies exist, install hooks per checkout: `uv run --no-sync pre-commit install`. Committed config does not install hooks.
 - Root Python checks: `uv tool run ruff@0.11.2 check <paths>`, `uv tool run ruff@0.11.2 format --check <paths>`. 120 columns, absolute imports, configured vendored-code exclusions.
 - Focused tests: `uv run --no-sync pytest <test-paths>`. Never start a suite during a generation.
 - Pick checks by behavior. Run required milestone gates before review. Rerun unchanged checks only with a reason.
-- Family E2E runs (`scripts/family_e2e`) after changes to what a model computes or how it loads: model-manager loading, probing, configs; quantization; attention; model cache, working memory; invocations that run models; webv2 graph builders. None for docs-, test- or UI-only changes. Offer a run of the affected families, never start one unasked. Offer only where a manifest is set up; otherwise name the missing run under open limits in the final report. Procedure: `docs/src/content/docs/development/Guides/family-e2e.mdx`.
+- Family E2E runs (`scripts/family_e2e`) after changes to what a model computes or how it loads: model-manager loading, probing, configs; quantization; attention; model cache, working memory; invocations that run models; frontend graph builders. None for docs-, test- or UI-only changes. Offer a run of the affected families, never start one unasked. Offer only where a manifest is set up; otherwise name the missing run under open limits in the final report. Procedure: `docs/src/content/docs/development/Guides/family-e2e.mdx`.
 
 ## Scratch files and repository hygiene
 

@@ -20,8 +20,8 @@ frontend. Supported parameters include:
 
 When parameters are updated via the API, the backend stores them in client
 state persistence for the target queue and broadcasts a `recall_parameters_updated`
-WebSocket event. Any frontend client subscribed to that queue applies the
-new values immediately — no manual reload required.
+WebSocket event. The calling user's open editors apply the new values
+without a manual reload.
 
 Typical use cases:
 
@@ -42,14 +42,11 @@ Typical use cases:
    internal model keys used by the frontend, and image filenames are
    validated against `{INVOKEAI_ROOT}/outputs/images`.
 4. **Broadcast** — a `recall_parameters_updated` event is emitted, once, to
-   the calling user's room and the administrators' room. webv2 ignores events
-   addressed to another user; the legacy frontend applies them, so an
-   administrator using it also receives other users' recalls.
+   the calling user's room and the administrators' room. The frontend ignores events
+   addressed to another user.
 5. **Frontend update** — the calling user's connected clients
-   apply the update to their generation settings, so UI fields, LoRAs,
-   reference images and (in the legacy frontend) control layers populate
-   immediately. See [Frontend behavior](#frontend-behavior) for what each
-   frontend applies.
+   apply the update to their generation settings, so UI fields, LoRAs and
+   reference images populate immediately. See [Frontend behavior](#frontend-behavior).
 
 ## Endpoint
 
@@ -82,12 +79,12 @@ All parameters are optional — only send the fields you want to update.
 #### Query parameters
 
 The POST endpoint accepts two optional boolean query parameters that control
-how reference images are merged into the frontend state:
+how the editor updates the project.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `strict` | `false` | When `true`, parameters **not** included in the request body are reset to their defaults (cleared on the frontend). When `false`, only the parameters you send are updated and everything else is left as-is. |
-| `append` | `false` | When `true`, recalled reference images (`ip_adapters` and `reference_images`) are **appended** to the frontend's existing reference-image list instead of replacing it. When `false` (or omitted), the recalled reference images **replace** the existing list. |
+| `append` | `false` | When `true`, the editor appends recalled reference images and control layers to their respective lists. By default, each supplied list replaces the existing one. |
 
 `strict` and `append` are mutually exclusive — `strict` clears omitted
 parameters while `append` preserves and extends the existing list, so the two
@@ -229,10 +226,9 @@ remaining parameters are still applied.
 
 ### Control Layers
 
-- Fully supported with optional images from `outputs/images`.
+- The editor applies control layers to the Canvas.
 - Configuration includes model, weights, step percentages, control mode,
   and an image reference.
-- Image availability is logged in the frontend console.
 
 ### IP Adapters / FLUX Redux
 
@@ -482,7 +478,7 @@ clients automatically:
 
 1. Apply standard parameters (prompts, steps, dimensions, etc.).
 2. Load and add LoRAs to the LoRA list.
-3. Apply control-layer configurations (legacy frontend only).
+3. Apply control layers and denoising strength to the Canvas.
 4. Merge the recalled reference images — IP Adapter / FLUX Redux entries and
    model-free reference images both feed the same reference-image list, using
    the config flavor that matches the currently-selected main model. By
@@ -492,22 +488,19 @@ clients automatically:
 
 ## Frontend behavior
 
-### webv2 (default UI)
-
-The update lands in the **Generate** panel of the project that was active when
-the event arrived, and shows a notification summarizing how many fields were
-applied. If that project is still on screen, the Generate widget is brought to the
+The editor applies the update to the project that was active when the event
+arrived. A notification summarizes how many fields were applied. If that project is still on screen, the **Generate** widget is brought to the
 front the same way the [Video Recall API](/development/guides/video-recall-api/#frontend-behavior)
 brings the Video widget forward: its tab is selected, a floating window is raised
 (and unrolled if shaded),
-and nothing moves while the user is typing. Parameters the Generate panel has no home for, and entries that could
+and nothing moves while the user is typing. Unsupported parameters, and entries that could
 not be resolved, are left out and named in a second notification so the caller
 can tell what did not land. The editor must be open: events that arrive while
 the user is on the Launchpad are dropped even though the request returns 200.
 In multi-user mode only the requesting user's own sessions apply the update;
 administrators' sessions ignore other users' recalls.
 
-| Parameter                                                                                              | webv2 behavior                                                                                                                          |
+| Parameter                                                                                              | Behavior                                                                                                                          |
 | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `positive_prompt`, `negative_prompt`, `seed`, `steps`, `cfg_scale`, `cfg_rescale_multiplier`, `scheduler`, `width`, `height`, `clip_skip`, `seamless_x`, `seamless_y` | Applied. A recalled `seed` also turns off seed randomization; `clip_skip` applies only to model families that expose it (SD 1.x / 2.x). |
 | `model`                                                                                                | Switches the Generate model. Changing model applies that model's defaults (steps, CFG, CFG rescale, scheduler, size, VAE precision) and runs the same compatibility pass as the model selector (incompatible LoRAs, VAE and component selections are cleared; reference images are retargeted) before the explicit values in the same request are applied. |
@@ -515,9 +508,9 @@ administrators' sessions ignore other users' recalls.
 | `guidance`                                                                                             | Applied as the CFG/guidance value for FLUX, FLUX.2, Qwen Image and Z-Image models when `cfg_scale` is not also given; reported as not applied otherwise. |
 | `loras`                                                                                                | Replaces the LoRA list. Entries that are not installed or not compatible with the effective model are dropped and reported.              |
 | `ip_adapters`, `reference_images`                                                                      | Feed the reference image list, retargeted to the effective model's reference-image type. Files no longer in the gallery are dropped and reported; if none of the recalled images exist the project keeps its current list. `append=true` adds behind the existing entries without re-checking them; the model's reference-image limit is enforced (newest entries are dropped first). |
-| `control_layers`                                                                                       | **Not applied.** Control layers live on the Canvas in webv2, not in the Generate panel.                                                  |
+| `control_layers`                                                                                       | Replaces the Canvas control layers, or adds to them with `append=true`. An empty replacement list clears them. Other Canvas layers stay in place. |
 | `refiner_model`, `refiner_steps`, `refiner_cfg_scale`, `refiner_denoise_start`, `refiner_positive_aesthetic_score`, `refiner_negative_aesthetic_score` | Applied for an effective SDXL main model. The refiner must be an installed `sdxl-refiner` main model, matched by key or name. Steps must be a whole number ≥1, CFG ≥1, denoising start 0–1, and aesthetic scores 1–10. |
-| `denoise_strength`                                                                                    | **Not applied.** The Generate panel has no image-to-image strength setting.                                                              |
+| `denoise_strength`                                                                                    | Sets the Canvas denoising strength. |
 
 A refiner identifier that reaches the frontend but is missing, invalid or
 incompatible is reported; after any main-model compatibility transition, the
@@ -541,12 +534,6 @@ Events are applied in arrival order; an `append` request that overlaps a
 still-loading replace sees the replaced list. The handler is loaded on the
 first event of a session; if that load fails, the event is dropped, an error is
 recorded in the notification center, and the next event retries the load.
-
-### Legacy web
-
-The legacy frontend applies prompts, steps, CFG, size, seed, model, LoRAs,
-control layers and reference images to its Redux store. It ignores `null`
-scalar values, so `strict` mode only clears the list-typed parameters there.
 
 ## Error Handling
 
@@ -575,18 +562,8 @@ INFO: Resolved 1 reference image(s)
 
 ### Frontend
 
-webv2 reports each applied update, and any parameters it could not apply, in
+The frontend reports each applied update, and any parameters it could not apply, in
 the notification center; failures are recorded as errors there as well.
-
-In the legacy frontend, set `localStorage.ROARR_FILTER = 'debug'` in the
-browser to see all debug messages under the `events` namespace.
-
-```
-INFO: Applied 5 recall parameters to store
-INFO: Applied 2 reference image(s) (IP adapters + model-free), replacing existing list
-DEBUG: Built IP adapter ref image state: ip-adapter-xyz... (weight: 0.7)
-DEBUG: IP adapter image: outputs/images/depth_map.png (1024x768)
-```
 
 ## Implementation Details
 
@@ -630,16 +607,14 @@ If you see "Could not find model":
 - **Model availability** — models referenced in the payload must be installed.
 - **Image availability** — images must exist in `outputs/images`; remote
   URLs are not supported.
-- **Canvas auto-layer creation** — control layers and IP adapters with
-  images populate the recall state, but creating a canvas layer from
-  them still happens through the UI.
+- **IP adapters** — recalled adapter images populate the reference-image list.
+  Create a Canvas layer from a reference image through the UI.
 
 ## Future enhancements
 
 Potential improvements not yet implemented:
 
-1. Auto-create canvas layers from control-layer images in the payload.
-2. Auto-create reference-image layers from IP Adapter images in the payload.
-3. Support remote image URLs in addition to local `outputs/images` filenames.
-4. Image upload capability (accept base64 or file upload directly via the API).
-5. Batch operations that target multiple `queue_id`s in a single request.
+1. Auto-create reference-image layers from IP Adapter images in the payload.
+2. Support remote image URLs in addition to local `outputs/images` filenames.
+3. Image upload capability (accept base64 or file upload directly via the API).
+4. Batch operations that target multiple `queue_id`s in a single request.
