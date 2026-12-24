@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Callable, Optional
 
 from PIL.Image import Image as PILImageType
@@ -60,6 +61,7 @@ class ImageServiceABC(ABC):
         user_id: Optional[str] = None,
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> ImageDTO:
         """Creates an image, storing its metadata and optional per-image resolved-input Graph JSON."""
         pass
@@ -131,6 +133,16 @@ class ImageServiceABC(ABC):
     @abstractmethod
     def get_path(self, image_name: str, thumbnail: bool = False) -> str:
         """Gets an image's path."""
+        pass
+
+    @abstractmethod
+    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+        """Gets the path of an image or thumbnail to serve.
+
+        Raises `ImageRecordNotFoundException` when there is no record and `ImageFileNotFoundException` when the
+        record exists but its original file does not (the thumbnail alone cannot stand in for it), and
+        `ImageStorageUnavailableException` when the storage folder itself is missing.
+        """
         pass
 
     @abstractmethod

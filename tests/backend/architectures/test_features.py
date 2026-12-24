@@ -25,6 +25,7 @@ DENOISE_NODE = {
     BaseModelType.QwenImage21: "qwen_image_2_1_denoise",
     BaseModelType.Wan: "wan_denoise",
     BaseModelType.MiniMaxH3: "minimax_h3_denoise",
+    BaseModelType.MiniMaxH3Image: "minimax_h3_image_denoise",
     BaseModelType.MossImage: "moss_image_denoise",
 }
 
@@ -38,8 +39,8 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
     """The declared grid and the node's `multiple_of` are the same number, or the UI offers
     dimensions the graph will reject.
 
-    Two independent sources today: the node's field constraint, and webv2's own `dimensions.grid`.
-    They agree for all thirteen bases webv2 knows; this pins the declaration to the node, which is
+    Two independent sources today: the node's field constraint, and the frontend's own `dimensions.grid`.
+    They agree for all thirteen bases the frontend knows; this pins the declaration to the node, which is
     the one that actually enforces it.
     """
     widths = {
@@ -77,7 +78,7 @@ def test_the_sd_family_grid_is_the_vae_compression() -> None:
     ],
 )
 def test_control_kinds_match_the_frontend_policy(kind: ControlKind, expected: set[str]) -> None:
-    """Lifted from webv2's `isControlKindSupportedForBase`, which is four nested conditionals."""
+    """Lifted from the frontend's `isControlKindSupportedForBase`, which is four nested conditionals."""
     declared = {
         b.value for b in generative_bases() if (f := get(b, FeaturesFacet)) is not None and kind in f.control_kinds
     }
@@ -103,6 +104,7 @@ def test_reference_images_and_the_conditions_on_them() -> None:
         "anima",
         "qwen-image-2-1",
         "wan",
+        "minimax-h3-image",
     }
 
     needs_tower = {
@@ -123,13 +125,18 @@ def test_reference_images_and_the_conditions_on_them() -> None:
     anima = get(BaseModelType.Anima, FeaturesFacet)
     assert anima is not None and anima.max_reference_images == 4
 
+    # MiniMax-H3-Image reads up to sixteen references through its own text encoder's vision tower, which is part of
+    # every install, so no variant or encoder check applies.
+    h3_image = get(BaseModelType.MiniMaxH3Image, FeaturesFacet)
+    assert h3_image is not None and h3_image.max_reference_images == 16
+
     # One reference frame: `wan_denoise.ref_image` is a single field.
     wan = get(BaseModelType.Wan, FeaturesFacet)
     assert wan is not None and wan.max_reference_images == 1
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:
-    """Both are served, and webv2 builds its regional graph from them: `supports_regional_guidance`
+    """Both are served, and the frontend builds its regional graph from them: `supports_regional_guidance`
     decides whether a region reaches the graph at all, `regional_negative` whether its negative
     prompt and auto-negative do. A wrong declaration here is a region silently applied globally.
 
@@ -168,7 +175,7 @@ def test_the_negative_prompt_policy_follows_the_guidance_model() -> None:
         assert facet is not None
         by_usage.setdefault(facet.negative_prompt.usage, set()).add(base.value)
 
-    assert by_usage["never"] == {"flux", "flux2", "ideogram-4", "minimax-h3"}
+    assert by_usage["never"] == {"flux", "flux2", "ideogram-4", "minimax-h3", "minimax-h3-image"}
     assert by_usage["cfg-gated"] == {
         "anima",
         "flux3",
@@ -198,7 +205,7 @@ def test_the_flux_family_labels_its_slider_guidance() -> None:
 
 
 def test_clip_skip_is_an_sd_1_and_2_feature_only() -> None:
-    """SDXL has no `clipSkipMax` in webv2 at all, and legacy's 24 for it was never reachable."""
+    """The frontend offers no clip skip setting for SDXL."""
     with_clip_skip = {
         b.value: (f := get(b, FeaturesFacet)) and f.clip_skip_max
         for b in generative_bases()
@@ -258,3 +265,55 @@ def test_scheduler_applies_to_graph_matches_the_node() -> None:
                 f"facet declares scheduler_applies_to_graph = {features.scheduler_applies_to_graph}"
             )
     assert disagreements == []
+
+
+def test_max_dimension_fits_the_grids_and_the_declared_defaults() -> None:
+    """The largest offered side is on every grid the architecture uses and holds its own default sizes."""
+    from invokeai.backend.architectures.facets.default_settings import DefaultSettingsFacet
+
+    violations = []
+    for base in generative_bases():
+        features = get(base, FeaturesFacet)
+        defaults = get(base, DefaultSettingsFacet)
+        assert features is not None, base.value
+        for grid in (features.dimension_grid, *features.dimension_grid_by_variant.values()):
+            if features.max_dimension % grid:
+                violations.append(f"{base.value}: max_dimension {features.max_dimension} is off the grid {grid}")
+        if defaults is None:
+            continue
+        for settings in defaults.by_variant.values():
+            for side in (settings.width, settings.height):
+                if side is not None and side > features.max_dimension:
+                    violations.append(f"{base.value}: default side {side} exceeds max_dimension")
+    assert violations == []
+
+
+def test_max_dimension_matches_the_bound_on_the_denoise_node() -> None:
+    """A node with an `le` on width/height is the authority, and the facet repeats it; a node without one
+    accepts anything, so the facet must stay at the 4096 default until the node is bounded too."""
+    nodes = {
+        cls.get_type(): cls.model_json_schema()["properties"] for cls in InvocationRegistry.get_invocation_classes()
+    }
+    mismatched = []
+    for base, node_type in sorted(DENOISE_NODE.items(), key=lambda item: item[0].value):
+        features = get(base, FeaturesFacet)
+        if features is None or node_type not in nodes:
+            continue
+        for field_name in ("width", "height"):
+            bound = nodes[node_type].get(field_name, {}).get("maximum")
+            expected = 4096 if bound is None else bound
+            if features.max_dimension != expected:
+                mismatched.append(
+                    f"{base.value}: {node_type}.{field_name} bound is {bound}, facet max_dimension is {features.max_dimension}"
+                )
+    assert mismatched == []
+
+
+def test_a_max_dimension_off_the_grid_is_rejected() -> None:
+    from invokeai.backend.architectures.facets.features import NegativePrompt
+
+    negative = NegativePrompt(visible=True, usage="always")
+    with pytest.raises(ValueError, match="not a multiple"):
+        FeaturesFacet(negative_prompt=negative, dimension_grid=16, max_dimension=4100)
+    with pytest.raises(ValueError, match="positive"):
+        FeaturesFacet(negative_prompt=negative, dimension_grid=16, max_dimension=0)

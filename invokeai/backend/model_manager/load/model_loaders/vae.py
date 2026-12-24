@@ -8,13 +8,17 @@ import accelerate
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 
+import invokeai.configs as model_configs
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.vae import (
     VAE_Checkpoint_Anima_Config,
     VAE_Checkpoint_Config_Base,
     VAE_Checkpoint_QwenImage21_Config,
     VAE_Checkpoint_QwenImage_Config,
+    VAE_Checkpoint_SD1_Config,
+    VAE_Checkpoint_SD2_Config,
     VAE_Checkpoint_SD3_Config,
+    VAE_Checkpoint_SDXL_Config,
     VAE_Checkpoint_Wan_Config,
     VAE_Diffusers_FLUX_Config,
     VAE_Diffusers_QwenImage21_Config,
@@ -37,6 +41,7 @@ from invokeai.backend.quantization.sdnq.loaders import (
     sdnq_sd_loader,
 )
 from invokeai.backend.sd3.vae import get_sd3_vae_diffusers_config
+from invokeai.backend.util.ram import state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
 
 
@@ -303,6 +308,16 @@ class VAELoader(GenericDiffusersLoader):
             return self._load_qwen_image21_vae(config)
         elif isinstance(config, VAE_Checkpoint_SD3_Config):
             return self._load_sd3_vae(config)
+        elif isinstance(config, (VAE_Checkpoint_SD1_Config, VAE_Checkpoint_SD2_Config, VAE_Checkpoint_SDXL_Config)):
+            # A standalone four-channel VAE has no pipeline keys. Use the same SD 1.5 defaults
+            # diffusers infers for all three families, without fetching a config from the Hub.
+            original_config = Path(model_configs.__path__[0]) / "stable-diffusion" / "v1-inference.yaml"
+            return AutoencoderKL.from_single_file(
+                config.path,
+                original_config=str(original_config),
+                local_files_only=True,
+                torch_dtype=self._torch_dtype,
+            )
         elif isinstance(config, VAE_Checkpoint_Config_Base):
             return AutoencoderKL.from_single_file(
                 config.path,
@@ -358,8 +373,9 @@ class VAELoader(GenericDiffusersLoader):
         reject_quantized_side_channel(sd, f"Qwen-Image-2.1 VAE checkpoint {name}")
         if is_comfy_vae_layout(sd):
             sd = convert_comfy_vae_to_diffusers(sd)
+        reserved_bytes, additional_bytes = state_dict_cast_bytes(sd, dtype, in_place=False)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
         sd = {k: v.to(dtype) if v.is_floating_point() else v for k, v in sd.items()}
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
 
         with accelerate.init_empty_weights():
             model = AutoencoderKLQwenImage21()
@@ -437,13 +453,7 @@ class VAELoader(GenericDiffusersLoader):
         reject_quantized_side_channel(sd, f"Wan VAE checkpoint {Path(config.path).name}")
         if _WAN_LAYOUT_MARKER in sd:
             sd = _convert_original_wan_vae_to_diffusers(sd)
-
-        for k in list(sd.keys()):
-            if sd[k].is_floating_point():
-                sd[k] = sd[k].to(dtype)
-
-        new_sd_size = sum(t.nelement() * t.element_size() for t in sd.values())
-        self._ram_cache.make_room(new_sd_size)
+        self._admit_and_cast_vae_state_dict_in_place(sd, dtype, config.path)
 
         init_kwargs = _wan_vae_init_kwargs_for(config.latent_channels)
         with accelerate.init_empty_weights():
@@ -507,11 +517,7 @@ class VAELoader(GenericDiffusersLoader):
         reject_quantized_side_channel(sd, f"Wan VAE checkpoint {Path(path).name}")
         if _WAN_LAYOUT_MARKER in sd:
             sd = _convert_original_wan_vae_to_diffusers(sd)
-        for k in list(sd.keys()):
-            if sd[k].is_floating_point():
-                sd[k] = sd[k].to(dtype)
-
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
+        self._admit_and_cast_vae_state_dict_in_place(sd, dtype, path)
 
         with accelerate.init_empty_weights():
             model = AutoencoderKLWan(z_dim=16)
@@ -527,6 +533,17 @@ class VAELoader(GenericDiffusersLoader):
 
         model.eval()
         return model
+
+    def _admit_and_cast_vae_state_dict_in_place(
+        self, sd: dict[str, torch.Tensor], dtype: torch.dtype, path: str | Path
+    ) -> None:
+        reserved_bytes, additional_bytes = state_dict_cast_bytes(
+            sd, dtype, in_place=True, source_tensors_mapped=Path(path).suffix == ".safetensors"
+        )
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
+        for key, tensor in sd.items():
+            if tensor.is_floating_point():
+                sd[key] = tensor.to(dtype)
 
     def _load_qwen_image_vae(self, config: VAE_Checkpoint_QwenImage_Config) -> AnyModel:
         """Load a Qwen Image VAE from a single-file checkpoint.
@@ -562,12 +579,7 @@ class VAELoader(GenericDiffusersLoader):
 
         # The same autoencoder as the Wan-family layout above, so the same precision policy.
         dtype = _wan_family_dtype(self._torch_dtype)
-        for k in list(sd.keys()):
-            if sd[k].is_floating_point():
-                sd[k] = sd[k].to(dtype)
-
-        new_sd_size = sum(t.nelement() * t.element_size() for t in sd.values())
-        self._ram_cache.make_room(new_sd_size)
+        self._admit_and_cast_vae_state_dict_in_place(sd, dtype, config.path)
 
         with accelerate.init_empty_weights():
             model = AutoencoderKLQwenImage()

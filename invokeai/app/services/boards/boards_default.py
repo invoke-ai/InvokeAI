@@ -158,7 +158,7 @@ class BoardService(BoardServiceABC):
             if owner is not None:
                 # An email only for admins and the owner themselves.
                 sees_email = viewer.is_admin or owner.user_id == viewer.user_id
-                owner_username = owner.display_name or (owner.email if sees_email else "Unknown user")
+                owner_username = owner.username or (owner.email if sees_email else None) or "Unknown user"
             sees_project = viewer.is_admin or role is BoardRole.Owner
             described.append(
                 dto.model_copy(
