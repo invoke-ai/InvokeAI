@@ -513,6 +513,8 @@ _BATCH_ITEM_IDS = select(_Q.item_id).where(_IN_BATCH).order_by(_Q.item_id)
 _ACTIVE_WORK = (
     select(literal(1)).where(_Q.status.in_([literal("pending"), literal("in_progress")])).limit(fixed_limit(1))
 )
+# Whether any queue has an item to claim; dequeue's `next_to_run` reads every queue too.
+_ANY_PENDING = select(literal(1)).where(_PENDING).limit(fixed_limit(1))
 
 
 # The unfinished items found by their status, the origin then tested on their rows: the read costs the queue's live
@@ -1094,6 +1096,11 @@ class SessionQueueQueries(QueryModule):
     def has_active_work(self, conn: Connection) -> bool:
         """Whether any queue has an item pending or in progress."""
         return conn.execute(_ACTIVE_WORK).first() is not None
+
+    @read
+    def has_pending(self, conn: Connection) -> bool:
+        """Whether any queue has a pending item."""
+        return conn.execute(_ANY_PENDING).first() is not None
 
     @write
     def cancel_waiting_work(self, conn: Connection, scope: Scope) -> dict[str, list[int]]:
