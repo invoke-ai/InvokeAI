@@ -97,9 +97,16 @@ class DenoiseContext:
     # Shape: [batch, channels, latent_height, latent_width]
     latents: Optional[torch.Tensor] = None
 
-    # Current denoising step index.
+    # Position of the current UNet evaluation in `inputs.timesteps`.
     # None until `PRE_STEP` callback.
     step_index: Optional[int] = None
+
+    # Sampler step that the current evaluation belongs to, and the number of sampler steps in this run. They differ from
+    # `step_index` and `len(inputs.timesteps)` for schedulers that evaluate the UNet more than once per step. Use them
+    # for everything the user specifies per step.
+    # None until `PRE_STEP` callback.
+    sampler_step_index: Optional[int] = None
+    sampler_step_count: Optional[int] = None
 
     # Current denoising step timestep.
     # None until `PRE_STEP` callback.

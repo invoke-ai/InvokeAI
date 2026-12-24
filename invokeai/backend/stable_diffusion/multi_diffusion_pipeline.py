@@ -13,6 +13,7 @@ from invokeai.backend.stable_diffusion.diffusers_pipeline import (
     StableDiffusionGeneratorPipeline,
 )
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import TextConditioningData
+from invokeai.backend.stable_diffusion.schedulers.schedulers import get_sampler_step_indices
 from invokeai.backend.tiles.utils import Tile
 
 
@@ -89,6 +90,7 @@ class MultiDiffusionPipeline(StableDiffusionGeneratorPipeline):
             )
         )
 
+        sampler_step_indices = get_sampler_step_indices(self.scheduler, timesteps)
         for i, t in enumerate(self.progress_bar(timesteps)):
             batched_t = t.expand(batch_size)
 
@@ -114,8 +116,8 @@ class MultiDiffusionPipeline(StableDiffusionGeneratorPipeline):
                     t=batched_t,
                     latents=region_latents,
                     conditioning_data=region_conditioning.text_conditioning_data,
-                    step_index=i,
-                    total_step_count=len(timesteps),
+                    step_index=sampler_step_indices[i],
+                    total_step_count=sampler_step_indices[-1] + 1,
                     scheduler_step_kwargs=scheduler_step_kwargs,
                     mask_guidance=None,
                     mask=None,

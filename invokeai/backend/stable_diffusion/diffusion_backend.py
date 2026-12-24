@@ -10,6 +10,7 @@ from invokeai.backend.stable_diffusion.denoise_context import DenoiseContext, UN
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningMode
 from invokeai.backend.stable_diffusion.extension_callback_type import ExtensionCallbackType
 from invokeai.backend.stable_diffusion.extensions_manager import ExtensionsManager
+from invokeai.backend.stable_diffusion.schedulers.schedulers import get_sampler_step_indices
 from invokeai.backend.util.devices import TorchDevice
 
 
@@ -45,9 +46,14 @@ class StableDiffusionBackend:
         # ext: preview[pre_denoise_loop, priority=low]
         ext_manager.run_callback(ExtensionCallbackType.PRE_DENOISE_LOOP, ctx)
 
+        sampler_step_indices = get_sampler_step_indices(ctx.scheduler, ctx.inputs.timesteps)
+        ctx.sampler_step_count = sampler_step_indices[-1] + 1
+
         for ctx.step_index, ctx.timestep in enumerate(  # noqa: B020
             tqdm(ctx.inputs.timesteps, desc=f"Denoising{TorchDevice.get_session_device_label()}")
         ):
+            ctx.sampler_step_index = sampler_step_indices[ctx.step_index]
+
             # ext: inpaint (apply mask to latents on non-inpaint models)
             ext_manager.run_callback(ExtensionCallbackType.PRE_STEP, ctx)
 
@@ -101,7 +107,7 @@ class StableDiffusionBackend:
     def combine_noise_preds(ctx: DenoiseContext) -> torch.Tensor:
         guidance_scale = ctx.inputs.conditioning_data.guidance_scale
         if isinstance(guidance_scale, list):
-            guidance_scale = guidance_scale[ctx.step_index]
+            guidance_scale = guidance_scale[ctx.sampler_step_index]
 
         # Note: Although this `torch.lerp(...)` line is logically equivalent to the current CFG line, it seems to result
         # in slightly different outputs. It is suspected that this is caused by small precision differences.
