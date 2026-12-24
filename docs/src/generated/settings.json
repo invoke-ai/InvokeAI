@@ -650,7 +650,7 @@
     {
       "category": "CACHE",
       "default": false,
-      "description": "Whether to request native NVFP4 matmuls for eligible NVFP4 layers already installed by the loader. Defaults to false. Only BF16 inference on the default CUDA stream with one visible GPU qualifies, on Linux aarch64 with NVIDIA GB10 or Windows ARM64 with NVIDIA RTX Spark N1X, each with its tested PyTorch build and driver. Other devices, unsupported layers and layers marked `full_precision_matrix_mult` use decoded BF16/FP16 weights. Quantized arithmetic can change images at a fixed seed. Activation scaling spans the logical batch. First use runs a device check and validates the first result for each new shape, and optional Triton compilation can add to that, which can pause generation. Does not select weight storage or convert dense weights.",
+      "description": "Whether to request native NVFP4 matmuls for eligible NVFP4 layers already installed by the loader. Defaults to false. Only BF16 inference on the default CUDA stream with one visible GPU qualifies, on Linux aarch64 with NVIDIA GB10 or Windows ARM64 with NVIDIA RTX Spark N1X, each with its tested PyTorch build and driver. The setting falls back automatically to decoded BF16/FP16 execution on other devices, for unsupported layers and for layers marked `full_precision_matrix_mult`. Quantized arithmetic can change images at a fixed seed. Activation scaling spans the logical batch. First use runs a device check and validates the first result for each new shape, and optional Triton compilation can add to that, which can pause generation. Does not select weight storage or convert dense weights.",
       "env_var": "INVOKEAI_NVFP4_COMPUTE",
       "literal_values": [],
       "name": "nvfp4_compute",
