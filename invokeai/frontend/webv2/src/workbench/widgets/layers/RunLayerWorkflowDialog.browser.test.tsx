@@ -27,6 +27,7 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   useActiveProjectSelector: (selector: (project: { id: string }) => unknown) => selector({ id: 'project' }),
   useOptionalWorkbenchCommands: () => ({ notifications: { add: vi.fn() } }),
   useWorkbenchCommands: () => ({ notifications: { add: vi.fn() } }),
+  useWorkbenchQueries: () => ({ getProject: vi.fn() }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,12 +36,12 @@ const input: WorkflowImageBinding = { fieldName: 'image', label: 'Input', nodeId
 const inputs = [input];
 const availability = {
   canRunWorkflow: true,
-  document: { id: 'workflow' },
+  document: { id: 'workflow', name: 'Blur' },
   getRunnableInputs: () => inputs,
   hasWorkflowBindings: true,
-  inputs,
   outputs: [{ fieldName: 'image', label: 'Output', nodeId: 'output' }],
-} as unknown as DialogProps['availability'];
+} as unknown as DialogProps['catalog']['active'];
+const catalog = { active: availability, choices: [availability], canRunWorkflow: true, hasWorkflowBindings: true };
 const engine = {
   exports: {
     exportBakedLayerBlob: () => Promise.resolve({ blob: new Blob(['pixels']), guard: {}, rect: {}, status: 'ok' }),
@@ -59,7 +60,7 @@ it('keeps a started run alive until the dialog unmounts', async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <ChakraProvider value={system}>
-          <RunLayerWorkflowDialog availability={availability} engine={engine} isOpen layerId="layer" onClose={noop} />
+          <RunLayerWorkflowDialog catalog={catalog} engine={engine} isOpen layerId="layer" onClose={noop} />
         </ChakraProvider>
       </QueryClientProvider>
     )

@@ -61,6 +61,8 @@ const createDeps = () => {
       return Promise.resolve(image);
     }),
     isGuardCurrent: vi.fn(() => true),
+    getTemplatesSnapshot: () => templatesSnapshot,
+    getWorkflowDocument: () => document,
     makeDurable: vi.fn(() => {
       order.push('make-durable');
       return Promise.resolve();
@@ -99,6 +101,30 @@ const createOptions = (
 });
 
 describe('runLayerWorkflow', () => {
+  it.each(['edited', 'removed', 'new templates'] as const)(
+    'does not build or submit when the workflow becomes stale during upload (%s)',
+    async (change) => {
+      const { deps } = createDeps();
+      let currentDocument: ProjectGraphState | undefined = document;
+      let currentTemplates = templatesSnapshot;
+      deps.getWorkflowDocument = () => currentDocument;
+      deps.getTemplatesSnapshot = () => currentTemplates;
+      vi.mocked(deps.uploadIntermediate).mockImplementation(() => {
+        if (change === 'new templates') {
+          currentTemplates = { ...templatesSnapshot };
+        } else {
+          currentDocument = change === 'removed' ? undefined : { ...document, name: 'Edited workflow' };
+        }
+        return Promise.resolve({ imageName: 'layer-input.png' });
+      });
+
+      await expect(runLayerWorkflow(createOptions('gallery', deps))).resolves.toEqual({ status: 'workflow-changed' });
+      expect(deps.uploadIntermediate).toHaveBeenCalledOnce();
+      expect(deps.buildGraph).not.toHaveBeenCalled();
+      expect(deps.runGraph).not.toHaveBeenCalled();
+    }
+  );
+
   it('runs the captured output to Gallery and refreshes the captured project', async () => {
     const { deps, order } = createDeps();
 
@@ -154,6 +180,8 @@ describe('runLayerWorkflow', () => {
       templates: { noise: { inputs: { seed: seedInput }, type: 'noise' } },
     } as unknown as InvocationTemplatesSnapshot;
 
+    deps.getWorkflowDocument = () => seeded;
+    deps.getTemplatesSnapshot = () => seededTemplates;
     await runLayerWorkflow({ ...createOptions('gallery', deps), document: seeded, templatesSnapshot: seededTemplates });
 
     expect(deps.buildGraph).toHaveBeenCalledWith(
