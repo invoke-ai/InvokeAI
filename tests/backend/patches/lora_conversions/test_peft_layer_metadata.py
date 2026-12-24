@@ -25,8 +25,6 @@ from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
                 "diffusion_model.all_x_embedder.2-1",
                 "lora_transformer-all_x_embedder.2-1",
                 (3840, 64),
-                ValueError,
-                r"do not make exactly one complete layer.*'diffusion_model\.all_x_embedder\.2-1\.lora_A\.weight'",
             ),
             id="z-image",
         ),
@@ -36,8 +34,6 @@ from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
                 "transformer_blocks.0.attn.to_q",
                 "lora_transformer-transformer_blocks.0.attn.to_q",
                 (18, 20),
-                KeyError,
-                r"lora_B\.weight",
             ),
             id="qwen-image",
         ),
@@ -47,8 +43,6 @@ from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
                 "diffusion_model.blocks.0.self_attn.q_proj",
                 "lora_transformer-blocks.0.self_attn.q_proj",
                 (18, 20),
-                KeyError,
-                r"lora_B\.weight",
             ),
             id="anima",
         ),
@@ -71,7 +65,7 @@ def converter_and_paths(request):
     ],
 )
 def test_lora_patch_applies_layer_alpha(converter_and_paths, weight_keys, file_alpha, fallback, expected_alpha):
-    convert, source, target, (rows, cols), _, _ = converter_and_paths
+    convert, source, target, (rows, cols) = converter_and_paths
     down_key, up_key = weight_keys
     state_dict = {
         f"{source}.{down_key}.weight": torch.ones(16, cols, dtype=torch.float64),
@@ -89,9 +83,16 @@ def test_lora_patch_applies_layer_alpha(converter_and_paths, weight_keys, file_a
     torch.testing.assert_close(actual, torch.full_like(original, expected_alpha / 2), rtol=0, atol=0)
 
 
-def test_incomplete_peft_pair_still_raises(converter_and_paths):
-    convert, source, _, (_, cols), error, message = converter_and_paths
-    with pytest.raises(error, match=message):
+# Z-Image leaves a half pair out with a warning instead (test_z_image_lora_constants.py).
+@pytest.mark.parametrize(
+    ("convert", "source", "cols"),
+    [
+        pytest.param(lora_model_from_qwen_image_state_dict, "transformer_blocks.0.attn.to_q", 20, id="qwen-image"),
+        pytest.param(lora_model_from_anima_state_dict, "diffusion_model.blocks.0.self_attn.q_proj", 20, id="anima"),
+    ],
+)
+def test_incomplete_peft_pair_still_raises(convert, source, cols):
+    with pytest.raises(KeyError, match=r"lora_B\.weight"):
         convert({f"{source}.lora_A.weight": torch.ones(16, cols)})
 
 

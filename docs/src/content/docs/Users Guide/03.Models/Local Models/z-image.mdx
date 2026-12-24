@@ -158,10 +158,13 @@ Every key of a file must name a Linear layer of Z-Image's diffusers transformer 
 complete low-rank pair with an optional `alpha` and an optional DoRA magnitude. A file with other keys is refused at
 install, and the install queue names the reason: Z-Image's original ComfyUI module names (`attention.qkv`,
 `attention.out`, `x_embedder`, `final_layer`), LoKr, LoHa or full-diff layers in dotted names, keys under no prefix
-Z-Image LoRAs use, half a pair, a layer whose shape does not fit the Linear it names, or tensors that are no LoRA
-parameters (a full weight, a bias, a norm). musubi-tuner's `lora_unet_layers_N_attention_qkv` files use the original
-names and are not recognized as Z-Image LoRAs. A Z-Image LoRA installed earlier that is refused now fails with the same
-reason when a generation uses it. A file in which no layer names a Linear of Z-Image's transformer or encoder with the right shape, such as one with only `attention.qkv` and `attention.out`, is not recognized as a Z-Image LoRA at all.
+Z-Image LoRAs use that do not name a module of the diffusers transformer, half a pair, a layer whose shape does not fit
+the Linear it names, or tensors that are no LoRA parameters (a full weight, a bias, a norm). A file with only Z-Image's
+original names at Z-Image's width, such as one with only `attention.qkv` and `attention.out`, is refused with that
+reason too. musubi-tuner's `lora_unet_layers_N_attention_qkv` files use the original names and are not recognized as
+Z-Image LoRAs. A file with only unprefixed keys (`layers.0.attention.to_q`) is not recognized either; filed by hand as a
+Z-Image LoRA, it applies. A Z-Image LoRA that is already installed but would be refused at install applies the layers
+that fit when a generation uses it, and the log gives the reason with an example key.
 
 DoRA LoRAs apply with their magnitudes in the `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) as well as in the kohya layout. DoRA runs on the GGUF, SDNQ, NVFP4, fp8 and int8 builds, but not on bitsandbytes NF4 or LLM.int8 weights.

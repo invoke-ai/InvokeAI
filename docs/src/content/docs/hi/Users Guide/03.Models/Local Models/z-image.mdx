@@ -158,10 +158,13 @@ File की हर key को Z-Image के diffusers transformer या उस
 `alpha` और वैकल्पिक DoRA magnitude वाले पूरे low-rank pair के हिस्से के रूप में। अन्य keys वाली file install पर अस्वीकार की
 जाती है, और install queue कारण बताती है: Z-Image के मूल ComfyUI module नाम (`attention.qkv`, `attention.out`,
 `x_embedder`, `final_layer`), dotted नामों में LoKr, LoHa या full-diff layers, ऐसे prefix के बिना keys जिन्हें Z-Image LoRAs
-उपयोग करते हैं, आधा pair, ऐसी layer जिसकी shape उसकी बताई Linear से मेल नहीं खाती, या ऐसे tensors जो LoRA parameters नहीं
-हैं (पूरा weight, bias, norm)। musubi-tuner की `lora_unet_layers_N_attention_qkv` files मूल नामों का उपयोग करती हैं और
-Z-Image LoRAs के रूप में पहचानी नहीं जातीं। पहले install किया गया Z-Image LoRA, जो अब अस्वीकार होता है, उसी कारण के साथ
-विफल होता है जब कोई generation उसे उपयोग करता है। जिस file में कोई layer Z-Image के transformer या encoder की सही shape वाली Linear का नाम नहीं लेती, जैसे वह जिसमें केवल `attention.qkv` और `attention.out` हों, वह Z-Image LoRA के रूप में बिल्कुल नहीं पहचानी जाती।
+उपयोग करते हैं और जो diffusers transformer के किसी module का नाम नहीं लेतीं, आधा pair, ऐसी layer जिसकी shape उसकी बताई
+Linear से मेल नहीं खाती, या ऐसे tensors जो LoRA parameters नहीं हैं (पूरा weight, bias, norm)। केवल Z-Image के मूल नामों
+वाली file, Z-Image की चौड़ाई पर, जैसे वह जिसमें केवल `attention.qkv` और `attention.out` हों, भी इसी कारण के साथ अस्वीकार की
+जाती है। musubi-tuner की `lora_unet_layers_N_attention_qkv` files मूल नामों का उपयोग करती हैं और Z-Image LoRAs के रूप में
+पहचानी नहीं जातीं। केवल बिना prefix वाली keys (`layers.0.attention.to_q`) की file भी नहीं पहचानी जाती; हाथ से Z-Image LoRA के
+रूप में दर्ज करने पर वह लागू होती है। पहले से install किया गया Z-Image LoRA, जो install पर अस्वीकार होता, जब कोई generation उसे
+उपयोग करता है तो जो layers फिट होती हैं उन्हें लागू करता है, और log कारण एक उदाहरण key के साथ बताता है।
 
 DoRA LoRAs अपने magnitudes के साथ `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) में भी और kohya layout में भी लागू होते हैं। DoRA, GGUF, SDNQ, NVFP4, fp8 और int8 builds पर चलता है, लेकिन bitsandbytes NF4 या LLM.int8 weights पर नहीं।

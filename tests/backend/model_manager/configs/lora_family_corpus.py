@@ -857,6 +857,12 @@ def _built_cases() -> list[Case]:
             },
             z_image,
         ),
+        # Bare diffusers paths do not make a file Z-Image's, but beside a prefixed layer they are read as the module's.
+        Case(
+            "z-image-with-bare-module",
+            _keys("z_image_lora_aitoolkit_format") | _pair("layers.1.attention.to_q", 3840, 3840, rank=16),
+            z_image,
+        ),
         Case("z-image-kohya-with-alpha", {**_kohya_z_image(), "lora_unet__layers_0_attention_to_q.alpha": []}, z_image),
         Case(
             "z-image-ai-toolkit-dora",
@@ -905,8 +911,13 @@ def _built_cases() -> list[Case]:
                 ),
                 (
                     "no-prefix",
-                    _pair("layers.1.attention.to_q", 3840, 3840, rank=16),
+                    _pair("layers.1.attention.qkv", 11520, 3840, rank=16),
                     "are not under a prefix Z-Image LoRAs use",
+                ),
+                (
+                    "layer-bare-and-prefixed",
+                    _pair("layers.0.attention.to_q", 3840, 3840, rank=16),
+                    "name one layer more than once",
                 ),
                 (
                     "norm-weight",
@@ -943,11 +954,25 @@ def _built_cases() -> list[Case]:
             | _pair("diffusion_model.layers.0.feed_forward.w1", 6144, 2304, rank=16),
             UNCLAIMED,
         ),
-        # The original names alone: no layer of the diffusers transformer, so no Z-Image LoRA.
+        # The original names alone: no layer of the diffusers transformer applies, but their shapes (the width the
+        # diffusers transformer cannot apply) say it is a Z-Image LoRA, so the refusal is final and the reason shown.
         Case(
             "z-image-original-names-only",
             _pair("diffusion_model.layers.0.attention.qkv", 11520, 3840, rank=16)
             | _pair("diffusion_model.layers.0.attention.out", 3840, 3840, rank=16),
+            refused(B.ZImage, "original (ComfyUI) names", "'diffusion_model.layers.0.attention.out."),
+        ),
+        Case(
+            "z-image-original-names-only-kohya",
+            _pair("lora_unet__layers_0_attention_qkv", 11520, 3840, peft=False, rank=16)
+            | _pair("lora_unet__layers_0_attention_out", 3840, 3840, peft=False, rank=16),
+            refused(B.ZImage, "original (ComfyUI) names", "'lora_unet__layers_0_attention_out."),
+        ),
+        # Lumina 2's width: the same names are not Z-Image's, and the file stays an unknown model.
+        Case(
+            "z-image-original-names-lumina-width",
+            _pair("diffusion_model.layers.0.attention.qkv", 3840, 2304, rank=16)
+            | _pair("diffusion_model.layers.0.attention.out", 2304, 2304, rank=16),
             UNCLAIMED,
         ),
         Case("z-image-checkpoint", {"diffusion_model.layers.0.attention.to_q.weight": [3840, 3840]}, UNCLAIMED),

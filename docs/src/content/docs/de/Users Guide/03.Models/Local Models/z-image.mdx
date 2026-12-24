@@ -155,11 +155,15 @@ Jeder Schlüssel einer Datei muss einen Linear-Layer von Z-Images diffusers-Tran
 benennen, als Teil eines vollständigen Low-Rank-Paars mit optionalem `alpha` und optionaler DoRA-Magnitude. Eine Datei
 mit anderen Schlüsseln wird bei der Installation abgelehnt, und die Installationswarteschlange nennt den Grund: Z-Images
 ursprüngliche ComfyUI-Modulnamen (`attention.qkv`, `attention.out`, `x_embedder`, `final_layer`), LoKr-, LoHa- oder
-Full-Diff-Layer in Punkt-Namen, Schlüssel ohne ein Präfix, das Z-Image-LoRAs verwenden, ein halbes Paar, ein Layer, dessen
-Shape nicht zum benannten Linear passt, oder Tensoren, die keine LoRA-Parameter sind (ein volles Gewicht, ein Bias, eine
-Norm). Die Dateien `lora_unet_layers_N_attention_qkv` von musubi-tuner nutzen die ursprünglichen Namen und werden nicht als
-Z-Image-LoRAs erkannt. Eine früher installierte Z-Image-LoRA, die jetzt abgelehnt wird, scheitert mit demselben Grund,
-sobald eine Generierung sie verwendet. Eine Datei, in der kein Layer einen Linear von Z-Images Transformer oder Encoder in passender Shape benennt, etwa eine mit nur `attention.qkv` und `attention.out`, wird gar nicht als Z-Image-LoRA erkannt.
+Full-Diff-Layer in Punkt-Namen, Schlüssel ohne ein Präfix, das Z-Image-LoRAs verwenden und die kein Modul des
+diffusers-Transformers benennen, ein halbes Paar, ein Layer, dessen Shape nicht zum benannten Linear passt, oder Tensoren,
+die keine LoRA-Parameter sind (ein volles Gewicht, ein Bias, eine Norm). Eine Datei mit nur Z-Images ursprünglichen
+Namen in Z-Images Breite, etwa eine mit nur `attention.qkv` und `attention.out`, wird ebenfalls mit diesem Grund
+abgelehnt. Die Dateien `lora_unet_layers_N_attention_qkv` von musubi-tuner nutzen die ursprünglichen Namen und werden
+nicht als Z-Image-LoRAs erkannt. Eine Datei mit nur unpräfixierten Schlüsseln (`layers.0.attention.to_q`) wird ebenfalls
+nicht erkannt; von Hand als Z-Image-LoRA angelegt, wird sie angewendet. Eine bereits installierte Z-Image-LoRA, die bei der
+Installation abgelehnt würde, wendet die passenden Layer an, sobald eine Generierung sie verwendet, und das Log nennt
+den Grund mit einem Beispielschlüssel.
 
 DoRA-LoRAs werden mit ihren Magnituden im Layout `lora_A`/`lora_B` angewendet (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) sowie im kohya-Layout. DoRA läuft auf den GGUF-, SDNQ-, NVFP4-, fp8- und int8-Builds, aber nicht auf bitsandbytes-NF4- oder LLM.int8-Gewichten.

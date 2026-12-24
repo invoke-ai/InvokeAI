@@ -105,6 +105,7 @@ from invokeai.backend.patches.lora_conversions.wan_lora_constants import (
     has_wan_peft_keys,
 )
 from invokeai.backend.patches.lora_conversions.z_image_lora_constants import (
+    names_original_z_image_layer,
     names_z_image_module,
     read_z_image_lora_keys,
 )
@@ -382,7 +383,12 @@ def _owns_z_image(p: LoRAProbe) -> bool:
 def _judge_z_image(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     if p.flat_family == "z_image":
         return BaseModelType.ZImage
-    return _judge_keys("Z-Image", read_z_image_lora_keys(p.state_dict)) or BaseModelType.ZImage
+    keys = read_z_image_lora_keys(p.state_dict)
+    # Maps no layer, so `_judge_keys` would let the file fall through to an unknown model, which re-identifying an
+    # installed Z-Image LoRA would replace its record with. Its names and shapes say it is one.
+    if not keys.layers and names_original_z_image_layer(p.state_dict):
+        return LoRARefusal(describe_refusal("Z-Image", keys.refused), final=True)
+    return _judge_keys("Z-Image", keys) or BaseModelType.ZImage
 
 
 def _owns_qwen_image(p: LoRAProbe) -> bool:

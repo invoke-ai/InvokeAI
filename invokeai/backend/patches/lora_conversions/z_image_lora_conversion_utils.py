@@ -10,6 +10,9 @@ from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.lora_conversions.lora_key_parse import describe_refusal
 from invokeai.backend.patches.lora_conversions.z_image_lora_constants import read_z_image_lora_keys
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.util.logging import InvokeAILogger
+
+logger = InvokeAILogger.get_logger(__name__)
 
 
 def lora_model_from_z_image_state_dict(
@@ -22,22 +25,25 @@ def lora_model_from_z_image_state_dict(
 
     Args:
         state_dict: The LoRA state dict
-        name: The LoRA's name, put first in the error message.
+        name: The LoRA's name, put first in the warning about keys left out.
         alpha: The alpha value for LoRA scaling of a layer stored as PEFT's `lora_A`/`lora_B` without an `alpha` of its
             own. A file's `alpha` always wins; every other layer without one uses its rank as alpha.
 
+    Keys that keep the file from applying in full are left out with a warning; the layers that fit are applied.
+
     Returns:
         A ModelPatchRaw containing the LoRA layers
-
-    Raises:
-        ValueError: If a key keeps the file from applying in full.
     """
     keys = read_z_image_lora_keys(state_dict)
     if keys.refused:
-        # Identification refuses these files at install; one reaches here when it was installed earlier. Applying the
-        # rest would make a partial LoRA that passes for a whole one.
-        reason = describe_refusal("Z-Image", keys.refused)
-        raise ValueError(f"LoRA '{name}': {reason}" if name else reason)
+        # Identification refuses these files at install, so one reaches here only through a record that predates that
+        # check. Applying the layers that fit keeps its generations as they were; the log says what is left out.
+        applied = (
+            f"Only the {len(keys.layers)} layer(s) that fit are applied."
+            if keys.layers
+            else "No layer fits, so the LoRA has no effect."
+        )
+        logger.warning(f"{f'LoRA {name!r}: ' if name else ''}{describe_refusal('Z-Image', keys.refused)} {applied}")
 
     layers: dict[str, BaseLayerPatch] = {}
     for layer_key, sources in keys.layers.items():
