@@ -6,9 +6,13 @@ back without its data: identification reads nothing else, and each config sees t
 """
 
 from pathlib import Path
+from threading import Thread
+from typing import Any
 
 import pytest
+from torch import nn
 
+from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
 from invokeai.backend.model_manager.configs.controlnet import ControlNet_Checkpoint_ZImage_Config
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError
@@ -54,8 +58,18 @@ def test_each_published_layout_is_a_z_image_controlnet(tmp_path: Path, keys: Key
             {**keys_2_1_lite, "control_layers.0.attention.to_q.weight": ([1920, 3840], "BF16")},
             "size mismatch for control_layers.0.attention.to_q.weight",
         ),
+        (
+            {**keys_2_1_lite, "control_layers.0.attention.to_q.scale_weight": ([1], "F32")},
+            "carries a quantization side channel (1 key(s), e.g. control_layers.0.attention.to_q.scale_weight)",
+        ),
     ],
-    ids=["2.0 repack without its refiner", "fewer control blocks", "an extra key", "a reshaped weight"],
+    ids=[
+        "2.0 repack without its refiner",
+        "fewer control blocks",
+        "an extra key",
+        "a reshaped weight",
+        "a quantization scale",
+    ],
 )
 def test_a_layout_the_loader_refuses_is_refused_at_install(tmp_path: Path, keys: Keys, reason: str) -> None:
     path = write_header_only_safetensors(tmp_path / "z_image_control.safetensors", keys)
@@ -67,3 +81,26 @@ def test_a_layout_the_loader_refuses_is_refused_at_install(tmp_path: Path, keys:
     refusal = result.details[ControlNet_Checkpoint_ZImage_Config.__name__]
     assert isinstance(refusal, InvalidMatchError)
     assert reason in str(refusal)
+
+
+def test_identification_leaves_modules_built_on_other_threads_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Identification holds no model-load lock, so its build may not put another thread's parameters on `meta`."""
+    path = write_header_only_safetensors(tmp_path / "z_image_control.safetensors", keys_2_1)
+    built_elsewhere: list[nn.Linear] = []
+    init = ZImageFunControl.__init__
+
+    def init_beside_another_build(self: ZImageFunControl, *args: Any, **kwargs: Any) -> None:
+        other = Thread(target=lambda: built_elsewhere.append(nn.Linear(2, 2)))
+        other.start()
+        other.join()
+        init(self, *args, **kwargs)
+        assert all(parameter.is_meta for parameter in self.parameters())
+
+    monkeypatch.setattr(ZImageFunControl, "__init__", init_beside_another_build)
+
+    ModelConfigFactory.from_model_on_disk(path, hash_algo="random", allow_unknown=False)
+
+    assert len(built_elsewhere) == 1
+    assert not built_elsewhere[0].weight.is_meta

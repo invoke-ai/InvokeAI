@@ -180,7 +180,10 @@ class ZImageFunControl(FunControl):
         if variant.refiner_chain == "main":
             sd = {key: tensor for key, tensor in sd.items() if not key.startswith("control_noise_refiner.")}
 
-        with accelerate.init_empty_weights():
+        # `init_empty_weights` patches `nn.Module` for the whole process, so only the loader, which builds under
+        # `MODEL_LOAD_LOCK`, may use it. Identification takes no lock and can run beside a generation; the device
+        # context affects this thread alone.
+        with accelerate.init_empty_weights() if read_values else torch.device("meta"):
             control = cls(variant, hidden_size=hidden_size, num_attention_heads=hidden_size // attention_head_dim)
         missing, unexpected = control.load_state_dict(dict(sd), strict=False, assign=True)
         if missing or unexpected:

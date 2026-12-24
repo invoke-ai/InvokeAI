@@ -288,8 +288,11 @@ class ControlNet_Checkpoint_ZImage_Config(Checkpoint_Config_Base, Config_Base):
         if not _has_z_image_control_keys(state_dict):
             raise NotAMatchError("state dict does not look like a Z-Image Control model")
         from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
+        from invokeai.backend.quantization.fp8_scaled import reject_quantized_side_channel
 
         try:
+            # The loader's two checks, in its order: a scale key would otherwise be reported as an unexpected key.
+            reject_quantized_side_channel(state_dict, f"Z-Image ControlNet checkpoint {mod.path.name}")
             ZImageFunControl.check_layout(state_dict)
         except (ValueError, RuntimeError) as e:
             # Recognised and refused with the loader's own reason, instead of installing a model every generation
