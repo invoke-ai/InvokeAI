@@ -183,9 +183,10 @@ const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort =>
         queueItemIds.forEach((queueItemId) =>
           store.commands.queue.cancel(projectId, queueItemId, quiet ? null : undefined)
         ),
+      // Once another project is active, this one's timeline is gone and an edit made on it is never saved.
       readPending: () => {
-        const project = store.queries.getProject(projectId);
-        return project ? pendingRuns(project) : [];
+        const project = store.getSnapshot().activeProject;
+        return project.id === projectId ? pendingRuns(project) : [];
       },
       runProgress: createRunProgress(store, projectId),
     }),
