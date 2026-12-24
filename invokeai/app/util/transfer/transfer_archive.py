@@ -8,7 +8,7 @@ import re
 import shutil
 import stat
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 from zipfile import ZIP_STORED, ZipFile
@@ -116,6 +116,11 @@ def encode_json(data: dict) -> bytes:
     return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
+def _check_output_path(path: Path, root: Path) -> None:
+    if path.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Choose a ZIP path outside the model being exported")
+
+
 def check_workflow_bytes(total: int) -> None:
     if total > MAX_WORKFLOW_BYTES:
         raise ValueError(f"Workflows exceed the {WORKFLOW_LIMIT} transfer limit")
@@ -142,8 +147,7 @@ def write_archive(path: Path, items: list[dict], report: Callable[[str], None]) 
                     record = {key: item[key] for key in _MODEL_FIELDS}
                     files = {}
                     root = item["path"]
-                    if path.resolve().is_relative_to(root.resolve()):
-                        raise ValueError("Choose a ZIP path outside the model being exported")
+                    _check_output_path(path, root)
                     for source in _model_files(root):
                         if len(archive.filelist) >= _MAX_MEMBERS - 1:
                             raise ValueError("Too many files to transfer in one ZIP")
@@ -166,6 +170,24 @@ def write_archive(path: Path, items: list[dict], report: Callable[[str], None]) 
         if path.exists() and os.path.samestat(created, path.lstat()):
             path.unlink()
         raise
+
+
+def preflight_export(path: Path, items: list[dict], report: Callable[[str], None]) -> list[dict]:
+    """Remove export items that cannot be represented safely before asking for confirmation."""
+    valid = []
+    for item in items:
+        if item["kind"] == "model":
+            _check_output_path(path, item["path"])
+        try:
+            if item["kind"] == "workflow":
+                _workflow(item["workflow"], item["name"])
+            else:
+                root = item["path"]
+                _model_paths(file.relative_to(root.parent).as_posix() for file in _model_files(root))
+            valid.append(item)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError, OverflowError) as error:
+            report(f"Cannot export {item.get('name', 'item')} ({error}).")
+    return valid
 
 
 def _object(pairs: list) -> dict:
@@ -225,15 +247,17 @@ def _workflow(body: dict, name: str) -> None:
             raise ValueError("Broken workflow connection")
 
 
-def _model_root(files: dict) -> str:
-    if not isinstance(files, dict) or not any(name.endswith(WEIGHT_SUFFIXES) for name in files):
-        raise ValueError("No safetensors or GGUF weights in model")
+def _model_paths(files: Iterable[str]) -> str:
     roots = set()
     paths = {}
-    for relative, digest in files.items():
+    weight_count = 0
+    for count, relative in enumerate(files, 1):
+        if count >= _MAX_MEMBERS:
+            raise ValueError("Too many files to transfer in one ZIP")
         parts = relative.split("/")
-        if len(parts) > 17 or not _supported(parts[-1]) or not re.fullmatch("[0-9a-f]{64}", digest):
+        if len(parts) > 17 or not _supported(parts[-1]):
             raise ValueError("Invalid model payload")
+        weight_count += parts[-1].endswith(WEIGHT_SUFFIXES)
         roots.add(parts[0])
         for index, part in enumerate(parts, 1):
             _safe_name(part)
@@ -242,9 +266,21 @@ def _model_root(files: dict) -> str:
             entry = (prefix, index == len(parts))
             if paths.setdefault(key, entry) != entry:
                 raise ValueError("Conflicting model paths")
+    if not weight_count:
+        raise ValueError("No safetensors or GGUF weights in model")
     if len(roots) != 1:
         raise ValueError("A model must have a single file or directory root")
     return roots.pop()
+
+
+def _model_root(files: dict) -> str:
+    if not isinstance(files, dict):
+        raise ValueError("No safetensors or GGUF weights in model")
+    root = _model_paths(files)
+    for digest in files.values():
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid model payload")
+    return root
 
 
 def _check_index(path: Path, files: dict, relative: str) -> None:

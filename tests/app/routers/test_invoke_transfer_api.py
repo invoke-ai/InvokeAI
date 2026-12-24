@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import re
+import sys
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.app.util.transfer import __main__ as transfer_tui
 from invokeai.app.util.transfer import transfer_archive
 from invokeai.app.util.transfer import transfer_invoke as transfer
 from tests.app.routers.conftest import _auth
@@ -63,6 +66,14 @@ def _node(value):
 def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retry(
     invoke, client, admin_token, user1_token, user2_token, monkeypatch
 ):
+    schema_source = (
+        Path(__file__).resolve().parents[3] / "invokeai/frontend/webv2/src/workbench/projects/documentSchemaVersion.ts"
+    )
+    schema_match = re.search(
+        r"PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION = (\d+)", schema_source.read_text(encoding="utf-8")
+    )
+    assert schema_match is not None, "PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION must be a numeric constant"
+    schema_version = int(schema_match.group(1))
     shared = create_workflow(client, user1_token, {**WORKFLOW_BODY, "name": "Public"})
     create_workflow(client, user1_token, {**WORKFLOW_BODY, "name": "Private"})
     assert client.patch(
@@ -85,16 +96,23 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
         {"document": {**doc, "id": "example"}, "source": {"libraryWorkflowId": "default_example"}},
         {"document": {**doc, "id": "blank", "nodes": []}},
     ]
-    data = {"workflows": {"entries": entries}, "documentSchemaVersion": 4, "canvas": {"private": "secret"}}
+    pending = _node("")
+    pending["data"]["callSavedWorkflowFieldsFrom"] = {"workflow_id": "selection"}
+    entries.append({"document": {**doc, "id": "pending", "name": "Pending edits", "nodes": [pending]}})
+    data = {
+        "workflows": {"entries": entries},
+        "documentSchemaVersion": schema_version,
+        "canvas": {"private": "secret"},
+    }
     project = client.post(
         "/api/v1/projects/",
         json={
             "name": "Current",
             "data": data,
-            "minimum_document_schema_version": 4,
-            "max_document_schema_version": 4,
-            "minimum_canvas_schema_version": 8,
-            "max_canvas_schema_version": 8,
+            "minimum_document_schema_version": schema_version,
+            "max_document_schema_version": schema_version,
+            "minimum_canvas_schema_version": 9,
+            "max_canvas_schema_version": 9,
         },
         headers=_auth(admin_token),
     )
@@ -108,9 +126,15 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
     owner.login("user1@test.com", "TestPass123")
     assert {item["origin"] for item in transfer.catalog(owner, print)} == {"My library"}
     choices = transfer.catalog(invoke, print)
-    assert sorted(item["name"] for item in choices) == ["My edits", "Older", "Public"]
+    assert sorted(item["name"] for item in choices) == ["My edits", "Older", "Pending edits", "Public"]
     selected = [item for item in choices if item["name"] != "Older"]
-    items = transfer.prepare_export(invoke, selected)
+    with pytest.raises(ValueError, match="Reopen Pending edits"):
+        transfer.prepare_export(invoke, selected)
+    warnings = []
+    items = transfer.prepare_export(invoke, selected, warnings.append)
+    assert (
+        len(warnings) == 1 and "Pending edits" in warnings[0] and "finish its saved workflow selection" in warnings[0]
+    )
     graph = next(item for item in items if item["name"] == "My edits")["workflow"]
     assert "secret" not in str(items) and "libraryWorkflowId" not in str(items)
     assert graph["version"] == "1.2.3" and "id" not in graph and graph["form"] == doc["form"]
@@ -119,7 +143,7 @@ def test_transfer_respects_private_boundaries_and_preserves_project_call_on_retr
     with monkeypatch.context() as limits:
         limits.setattr(transfer_archive, "MAX_WORKFLOW_BYTES", len(json.dumps(graph, separators=(",", ":")).encode()))
         with pytest.raises(ValueError, match="transfer limit"):
-            transfer.prepare_export(invoke, selected)
+            transfer.prepare_export(invoke, selected, warnings.append)
 
     def mine():
         rows = invoke.get("/api/v1/workflows/?categories=user")["items"]
@@ -201,6 +225,88 @@ def test_import_installs_and_relinks_nested_model_reuses_on_retry_and_refuses_mi
     installed["path"].unlink()
     with pytest.raises(ValueError, match="missing"):
         transfer.plan_import(invoke, items)
+
+
+def test_workflow_only_import_resolves_unselected_model_aliases_from_manifest(
+    installer_api, embedding_file, user2_token, tmp_path, monkeypatch, capsys
+):
+    payload = embedding_file.read_bytes()
+    models = []
+    for key, name, model_payload, model_hash in (
+        ("original", "Embedding", payload, "random:source"),
+        ("copy", "Embedding copy", payload, "random:source"),
+        ("unrelated", "Unrelated", b"unrelated", "random:other"),
+    ):
+        path = tmp_path / f"{key}.safetensors"
+        path.write_bytes(model_payload)
+        models.append(
+            {
+                "kind": "model",
+                "name": name,
+                "key": key,
+                "hash": model_hash,
+                "base": "sd-1",
+                "type": "embedding",
+                "path": path,
+                "files": {path.name: hashlib.sha256(model_payload).hexdigest()},
+                "size": len(model_payload),
+            }
+        )
+    identifier = {key: models[1][key] for key in transfer_archive.MODEL_IDENTIFIER_FIELDS}
+    node = _node("")
+    node["data"] = {"type": "embedding_loader", "inputs": {"model": {"value": identifier}}}
+    workflow = WorkflowWithoutID.model_validate({**WORKFLOW_BODY, "nodes": [node]}).model_dump(mode="json")
+    workflow_item = {
+        "kind": "workflow",
+        "source_id": "with-model",
+        "name": workflow["name"],
+        "origin": "Shared",
+        "workflow": workflow,
+    }
+    archive = tmp_path / "transfer.zip"
+    transfer_archive.write_archive(archive, [workflow_item, *models], print)
+
+    admin_items = transfer_archive.read_archive(archive)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    selected_models = [item for item in admin_items if item.get("key") in {"original", "copy"}]
+    transfer_archive.stage_archive(archive, selected_models, stage, print)
+    plan = transfer.plan_import(installer_api, selected_models)
+    assert len(plan.installs) == 1
+    assert any(message.startswith("Embedding copy: Reuse model Embedding (") for message in plan.messages)
+    transfer.apply_import(installer_api, selected_models, plan, print)
+    alias_plan = transfer.plan_import(installer_api, [selected_models[1]], manifest=admin_items)
+    assert not alias_plan.installs
+    [installed] = installer_api.get("/api/v2/models/")["models"]
+    capsys.readouterr()
+
+    def import_as_non_admin(*answers):
+        responses = iter(answers)
+        monkeypatch.setattr(sys, "argv", ["invoke-transfer"])
+        monkeypatch.setattr("builtins.input", lambda prompt: next(responses))
+        monkeypatch.setattr(transfer_tui.getpass, "getpass", lambda prompt: "TestPass123")
+        return transfer_tui.main()
+
+    assert import_as_non_admin("i", "", "user2@test.com", str(archive), "1", "", "yes") == 0
+    output = capsys.readouterr().out
+    assert all(message not in output for message in ("Model data to transfer", "Installing", "Verifying"))
+    visitor = transfer.Client(9090)
+    visitor.login("user2@test.com", "TestPass123")
+    [record] = visitor.get("/api/v1/workflows/?categories=user")["items"]
+    copied = visitor.get("/api/v1/workflows/i/" + record["workflow_id"])["workflow"]
+    reference = copied["nodes"][0]["data"]["inputs"]["model"]["value"]
+    assert reference["key"] == installed["key"]
+    assert reference["hash"] == installed["hash"]
+
+    assert import_as_non_admin("i", "", "user2@test.com", str(archive), "1", "") == 0
+    assert "Everything selected is already present" in capsys.readouterr().out
+
+    bad_manifest = transfer_archive.read_archive(archive)
+    next(item for item in bad_manifest if item["kind"] == "model" and item["key"] == "original")["type"] = "main"
+    bad_workflow = next(item for item in bad_manifest if item["kind"] == "workflow")
+    bad_workflow["workflow"]["nodes"][0]["data"]["inputs"]["model"]["value"]["key"] = "original"
+    with pytest.raises(ValueError, match="identity conflict"):
+        transfer.plan_import(visitor, [bad_workflow], manifest=bad_manifest)
 
 
 @pytest.mark.parametrize("problem", [KeyboardInterrupt(), TimeoutError()])
@@ -373,6 +479,16 @@ def test_ambiguous_encoder_installs_as_selected_and_reuses_only_verified_roles(i
         "files": {path.name: digest},
         "path": path,
     }
+
+    def workflow_item(reference, source_id):
+        node = _node("")
+        node["data"] = {"type": "model_loader", "inputs": {"model": {"value": reference}}}
+        workflow = {**WORKFLOW_BODY, "name": source_id, "nodes": [node]}
+        return {"kind": "workflow", "source_id": source_id, "name": source_id, "workflow": workflow}
+
+    pending_workflow = workflow_item({"key": "old", "type": "text_llm"}, "pending")
+    assert len(transfer.plan_import(installer_api, [model, pending_workflow]).installs) == 1
+
     duplicate = {**model, "key": "copy", "name": "Copy", "files": {"copy.safetensors": digest}}
     plan = transfer.plan_import(installer_api, [model, duplicate])
     assert len(plan.installs) == 1
@@ -393,6 +509,21 @@ def test_ambiguous_encoder_installs_as_selected_and_reuses_only_verified_roles(i
     assert not transfer.plan_import(installer_api, [model, alternate]).installs
     exact_role = {**alternate, "key": "text-copy", "files": model["files"]}
     assert not transfer.plan_import(installer_api, [exact_role, alternate]).installs
+
+    def plan_reference(reference):
+        workflow = workflow_item(reference, "reference")
+        return transfer.plan_import(installer_api, [workflow], manifest=[workflow, model])
+
+    for reference in (
+        {"key": "old", "hash": model["hash"], "name": model["name"], "base": "wrong", "type": "text_llm"},
+        {"key": "old", "type": "unsupported"},
+        {"key": "old", "type": 7},
+    ):
+        with pytest.raises(ValueError, match="identity conflict"):
+            plan_reference(reference)
+    role_plan = plan_reference({"key": "old", "type": "text_llm"})
+    role_reference = role_plan.posts[0]["workflow"]["nodes"][0]["data"]["inputs"]["model"]["value"]
+    assert role_reference["key"] == installed["key"]
     with pytest.raises(ValueError, match="conflict"):
         transfer.plan_import(installer_api, [{**model, "type": "main"}])
 

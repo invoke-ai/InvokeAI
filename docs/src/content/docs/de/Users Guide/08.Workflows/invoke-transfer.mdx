@@ -18,7 +18,7 @@ Für die Übertragung von Modellen benötigen Sie Administratorrechte. Das Tool 
 3. Wählen Sie die gewünschten Modelle und drücken Sie **Enter**. Geben Sie bei jeder Frage mit `[y/N]` entweder `y` oder `yes` ein, um die Einträge hinzuzufügen. Mit **Enter** überspringen Sie sie.
 4. Wenn Nodes vom Typ **Call Saved Workflow** auf weitere gespeicherte Workflows verweisen, können Sie diese ebenfalls aufnehmen. Das Tool folgt verschachtelten Aufrufen und fügt jeden für Sie zugänglichen Workflow einmal hinzu. Mitgelieferte Vorlagen überspringt es.
 5. Als Administrator können Sie auch die verwendeten Modelle hinzufügen. Die Suche berücksichtigt Modelle aus verschachtelten Aufrufen, selbst wenn Sie die aufgerufenen Workflows übersprungen haben.
-6. Prüfen Sie die Liste und alle Warnungen zu nicht verfügbaren Workflows sowie fehlenden oder nicht eindeutig zugeordneten Modellen. Die Suche endet nach 256 weiteren Workflows. Geben Sie `yes` ein, um die ZIP-Datei zu erstellen.
+6. Prüfen Sie die Liste und alle Warnungen zu nicht verfügbaren Workflows, fehlenden oder mehrdeutigen Modellen, nicht unterstützten Modellen oder ungültigen Workflows. Nicht unterstützte Modelle und ungültige Workflows werden übersprungen, gültige Einträge bleiben im Export. Die Suche endet nach 256 weiteren Workflows. Geben Sie `yes` ein, um die ZIP-Datei zu erstellen.
 
 Für die Auswahl beim Export und Import gelten dieselben Eingaben.
 
@@ -48,7 +48,7 @@ Bricht die Übertragung ab, bleiben bereits importierte Einträge in Invoke erha
 
 ### Wenn ein Modell bereits installiert ist
 
-Prüfen Sie vor dem Bestätigen, ob die Vorschau **Reuse model** (wiederverwenden) oder **Install model** (installieren) anzeigt. Bei der Wiederverwendung verknüpft das Tool importierte Workflows mit dem vorhandenen Modell. Dessen lokaler Name und Schlüssel bleiben erhalten, auch wenn das Modell in der ZIP-Datei anders heißt. Das installierte Modell bleibt unverändert. Stimmen mehrere ausgewählte Einträge nach einer der beiden folgenden Regeln überein, installiert das Tool das Modell nur einmal.
+Prüfen Sie vor dem Bestätigen, ob die Vorschau **Reuse model** (wiederverwenden) oder **Install model** (installieren) anzeigt. Für jeden ausgewählten Modelleintrag bleibt das installierte Modell unverändert. Importierte Workflows werden mit seinem lokalen Namen und Schlüssel verknüpft, auch wenn das Modell in der ZIP-Datei anders heißt. Die Vorschau zeigt den Modellnamen aus der ZIP-Datei und das Zielmodell, mit dem der Workflow verknüpft wird. Ein Administrator kann Modelle einmal installieren; andere Konten können anschließend ausgewählte Workflows aus derselben ZIP-Datei importieren und mit diesen installierten Modellen verknüpfen. Übertragungs-IDs ermöglichen dies auch bei unterschiedlichen Hash-Einstellungen. Stimmen mehrere ausgewählte Einträge nach einer der beiden folgenden Regeln überein, installiert das Tool das Modell nur einmal.
 
 - **Erneute Übertragung.** Aus den relativen Dateipfaden und Prüfsummen des Modells ergibt sich eine feste Übertragungs-ID. So erkennt das Tool einen früheren Import auch dann, wenn die beiden Installationen unterschiedliche Hash-Einstellungen verwenden.
 - **Abgleich per Hash.** Ohne bekannte Übertragungs-ID sucht das Tool nach genau einem Modell mit gleichem Invoke-Hash, Basismodell und Typ. Der gesuchte Typ kann auch als unterstützte Rolle des Modells aufgeführt sein. Der Name allein reicht nicht aus.
@@ -58,7 +58,7 @@ Bei zufälligen Hashwerten oder unterschiedlichen Hash-Verfahren ist kein Vergle
 ## Inhalt und Grenzen der ZIP-Datei
 
 - **Modelle.** Die ZIP-Datei enthält Namen, Gewichte im Format `.safetensors` oder `.gguf` sowie unterstützte Konfigurations- und Tokenizer-Dateien einschließlich Chat-Vorlagen. Änderungen an Beschreibungen, Trigger-Phrasen, Standardeinstellungen und Vorschaubildern im Model Manager bleiben auf dem Quellcomputer. Invoke kann einige Metadaten aus den Gewichten auslesen.
-- **Ausgeschlossene Dateien.** Das Tool überspringt externe Anbieter und über symbolische Links eingebundene Modelle. Sichtbare symbolische Links, Python-Quelldateien oder mit Pickle gespeicherte Gewichte in einem Modellordner stoppen den Export.
+- **Ausgeschlossene Dateien.** Das Tool überspringt externe Anbieter und über symbolische Links eingebundene Modelle. Sichtbare symbolische Links, Python-Quelldateien und mit Pickle gespeicherte Gewichte in einem Modellordner führen zu einer Warnung und das betroffene Modell wird übersprungen. Andere Begleitdateien werden stillschweigend ignoriert.
 - **Medien und eigene Nodes.** Beides fehlt in der ZIP-Datei. Installieren Sie eigene Nodes separat und verbinden Sie fehlende Eingaben, bevor Sie den Workflow ausführen. Ein ganzes Projekt mit Medien übertragen Sie per [Projektexport und -import](/users-guide/projects/introduction/#exporting-and-importing) als `.invk`-Datei.
 
 Das Tool akzeptiert nur ZIP-Dateien von Invoke Transfer. Eine ZIP-Datei darf bis zu 10.000 Dateien einschließlich Manifest und insgesamt bis zu 32 MiB Workflow-JSON enthalten. Für das Manifest und das zentrale Verzeichnis der ZIP-Datei gilt jeweils eine Grenze von 4 MiB. Teilen Sie größere Auswahlen auf mehrere ZIP-Dateien auf.

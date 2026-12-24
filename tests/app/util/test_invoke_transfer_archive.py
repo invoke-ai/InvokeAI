@@ -6,7 +6,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
-from invokeai.app.util.transfer.transfer_archive import read_archive, stage_archive, write_archive
+from invokeai.app.util.transfer import transfer_archive
+from invokeai.app.util.transfer.transfer_archive import preflight_export, read_archive, stage_archive, write_archive
 
 
 def _model(path: Path) -> dict:
@@ -120,6 +121,26 @@ def test_export_never_overwrites_an_existing_file_or_leaves_a_cancelled_zip(tmp_
     with pytest.raises(KeyboardInterrupt):
         write_archive(partial, [_workflow()], cancel)
     assert not partial.exists()
+
+
+def test_preflight_skips_model_with_case_colliding_paths_before_export(tmp_path: Path, monkeypatch):
+    invalid = tmp_path / "pipeline"
+    colliding = [invalid / folder / "model.safetensors" for folder in ("weights.safetensors", "Weights.safetensors")]
+    valid_path = tmp_path / "valid.safetensors"
+    valid_path.write_bytes(b"v")
+    valid = _model(valid_path)
+    invalid_item = _model(invalid)
+    path = tmp_path / "transfer.zip"
+    monkeypatch.setattr(
+        transfer_archive,
+        "_model_files",
+        lambda root: iter(colliding if root == invalid else [valid_path]),
+    )
+
+    selected = preflight_export(path, [invalid_item, valid], print)
+    assert selected == [valid]
+    write_archive(path, selected, print)
+    assert [item["name"] for item in read_archive(path)] == ["valid"]
 
 
 def test_export_refuses_links_to_unrelated_model_files(tmp_path: Path):

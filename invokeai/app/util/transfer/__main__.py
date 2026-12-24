@@ -142,7 +142,13 @@ def _choose_related(client: transfer_invoke.Client, prepared: list[dict], catalo
     )
 
 
-def _import(client: transfer_invoke.Client, path: Path, items: list[dict], plan: transfer_invoke.ImportPlan) -> None:
+def _import(
+    client: transfer_invoke.Client,
+    path: Path,
+    items: list[dict],
+    plan: transfer_invoke.ImportPlan,
+    manifest: list[dict],
+) -> None:
     payloads = [item for item in items if item["kind"] == "workflow"]
     parent = None
     if plan.installs:
@@ -152,7 +158,7 @@ def _import(client: transfer_invoke.Client, path: Path, items: list[dict], plan:
     pending = False
     try:
         transfer_archive.stage_archive(path, payloads, stage, report)
-        transfer_invoke.apply_import(client, items, plan, report)
+        transfer_invoke.apply_import(client, items, plan, report, manifest)
     except transfer_invoke.InstallPendingError:
         pending = True
         report(f"Staging retained at {stage}")
@@ -189,10 +195,14 @@ def main() -> int:
             return 0
         manual_count = len(items)
         if export:
-            prepared = transfer_invoke.prepare_export(client, items)
-            related = _choose_related(client, prepared, catalog)
-            items.extend(related)
-            prepared.extend(related)
+            items = transfer_archive.preflight_export(
+                path, transfer_invoke.prepare_export(client, items, report), report
+            )
+            if not items:
+                print("No valid items to export.")
+                return 0
+            manual_count = len(items)
+            items.extend(transfer_archive.preflight_export(path, _choose_related(client, items, catalog), report))
 
         print(f"\n  Review {'export' if export else 'import'}  |  {len(items)} selected")
         report(str(path))
@@ -203,7 +213,7 @@ def main() -> int:
             if export and item["kind"] == "model":
                 report(f"          {item['path']}")
         print("\n  Media and custom nodes are not included.")
-        plan = None if export else transfer_invoke.plan_import(client, items)
+        plan = None if export else transfer_invoke.plan_import(client, items, catalog)
         if plan is None:
             size = sum(item.get("size", 0) for item in items if item["kind"] == "model")
             print("  The ZIP is unencrypted. Check workflows for sensitive inputs.")
@@ -222,11 +232,11 @@ def main() -> int:
             print("  Cancelled. No changes made.")
             return 0
         if plan is None:
-            transfer_archive.write_archive(path, prepared, report)
+            transfer_archive.write_archive(path, items, report)
             report(f"ZIP created at {path}")
         else:
             importing = True
-            _import(client, path, items, plan)
+            _import(client, path, items, plan, catalog)
             print("  Import complete.")
         return 0
     except (EOFError, KeyboardInterrupt):

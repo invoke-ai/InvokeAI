@@ -91,6 +91,61 @@ def test_export_shows_local_model_path_and_requires_confirmation(tmp_path, monke
         assert not destination.exists()
 
 
+def test_export_preflights_invalid_items_before_confirmation_and_creates_no_empty_zip(tmp_path, monkeypatch, capsys):
+    destination = tmp_path / "transfer.zip"
+    workflow = {"kind": "workflow", "name": "Broken", "origin": "Shared", "source_id": "broken", "revision": 1}
+    invalid_path = tmp_path / "vae"
+    invalid_path.mkdir()
+    (invalid_path / "pytorch_model.bin").write_bytes(b"weights")
+    invalid = {**_model(tmp_path / "placeholder.safetensors"), "path": invalid_path, "name": "VAE"}
+
+    def get(path):
+        if path == "/api/v1/auth/status":
+            return {"multiuser_enabled": False, "setup_required": False}
+        return {
+            "workflow": {
+                "id": "broken",
+                "name": "Broken",
+                "nodes": "not a list",
+                "meta": {"category": "user"},
+            },
+            "revision": 1,
+            "is_public": True,
+            "user_id": "system",
+        }
+
+    client = SimpleNamespace(get=get, user_id="system", is_admin=True)
+    monkeypatch.setattr(tui.transfer_invoke, "Client", lambda port: client)
+    monkeypatch.setattr(tui.transfer_invoke, "catalog", lambda client, report: [invalid, workflow])
+    answer(monkeypatch, "e", "", str(destination), "1-2", "")
+
+    assert tui.main() == 0
+    output = capsys.readouterr().out
+    assert "Cannot export VAE" in output and "Cannot export Broken" in output
+    assert "No valid items to export" in output
+    assert not destination.exists()
+
+
+def test_export_rejects_zip_inside_any_selected_model_before_confirmation(tmp_path, monkeypatch, capsys):
+    containing = tmp_path / "pipeline"
+    containing.mkdir()
+    (containing / "weights.safetensors").write_bytes(b"weights")
+    model = {**_model(tmp_path / "placeholder.safetensors"), "name": "pipeline", "path": containing}
+    valid = _model(tmp_path / "valid.safetensors")
+    destination = containing / "transfer.zip"
+    client = SimpleNamespace(
+        get=lambda path: {"multiuser_enabled": False, "setup_required": False}, user_id="system", is_admin=True
+    )
+    monkeypatch.setattr(tui.transfer_invoke, "Client", lambda port: client)
+    monkeypatch.setattr(tui.transfer_invoke, "catalog", lambda client, report: [model, valid])
+    answer(monkeypatch, "e", "", str(destination), "1-2", "")
+
+    assert tui.main() != 0
+    output = capsys.readouterr().out
+    assert "Choose a ZIP path outside the model" in output
+    assert not destination.exists()
+
+
 def _destination(tmp_path, monkeypatch, existing):
     models = tmp_path / "models"
     models.mkdir()
@@ -127,7 +182,7 @@ def test_only_new_install_staged_and_only_unsettled_install_retained(tmp_path, m
     tui.transfer_archive.write_archive(archive, [_model(source), existing], print)
     staged = []
 
-    def apply(client, items, plan, report):
+    def apply(client, items, plan, report, manifest=None):
         assert "path" not in items[1]
         [(model, _)] = plan.installs
         path = model["path"]
@@ -161,21 +216,29 @@ def test_do_not_prompt_for_credentials_on_unrecognized_server(monkeypatch, capsy
 
 # None means no such prompt, because all calls are already selected or the account cannot export models.
 @pytest.mark.parametrize(
-    ("nested", "models", "confirm"),
+    ("nested", "models", "confirm", "bad_related"),
     [
-        ("", "", "yes"),
-        ("y", "", "yes"),
-        ("", "yes", "yes"),
-        ("yes", "yes", "yes"),
-        ("yes", None, "yes"),
-        (None, "", "yes"),
-        ("y", "y", ""),
+        ("", "", "yes", False),
+        ("y", "", "yes", False),
+        ("", "yes", "yes", False),
+        ("yes", "yes", "yes", False),
+        ("yes", None, "yes", False),
+        (None, "", "yes", False),
+        ("y", "y", "", False),
+        ("yes", "yes", "yes", True),
     ],
 )
-def test_workflow_and_model_discovery_are_independent(tmp_path, monkeypatch, capsys, nested, models, confirm):
+def test_workflow_and_model_discovery_are_independent(
+    tmp_path, monkeypatch, capsys, nested, models, confirm, bad_related
+):
     archive = tmp_path / "transfer.zip"
     manual = _model(tmp_path / "manual.safetensors")
     used = _model(tmp_path / "used.safetensors")
+    if bad_related:
+        used_path = tmp_path / "used-vae"
+        used_path.mkdir()
+        (used_path / "pytorch_model.bin").write_bytes(b"weights")
+        used["path"] = used_path
     unrelated = _model(tmp_path / "unrelated.safetensors")
     identifier = {key: used[key] for key in ("key", "hash", "name", "base", "type")}
     catalog = [
@@ -224,14 +287,17 @@ def test_workflow_and_model_discovery_are_independent(tmp_path, monkeypatch, cap
         expected.update(("child", "leaf"))
     if models is not None:
         expected.add("manual")
-    if models:
+    if models and not bad_related:
         expected.add("used")
     if confirm:
         names = {item["name"] for item in tui.transfer_archive.read_archive(archive)}
         assert names == expected
     else:
         assert not archive.exists()
-    review = capsys.readouterr().out.split("Review export")[-1]
+    output = capsys.readouterr().out
+    review = output.split("Review export")[-1]
     assert ("Workflow  leaf" in review) == ("leaf" in expected)
     assert (str(used["path"]) in review) == ("used" in expected)
     assert str(unrelated["path"]) not in review
+    if bad_related:
+        assert "Cannot export used" in output

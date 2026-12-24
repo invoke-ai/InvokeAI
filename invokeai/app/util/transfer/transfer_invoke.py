@@ -98,9 +98,9 @@ def _library(client: Client) -> dict[str, dict]:
 
 
 def _project_graphs(client: Client, project_id: str):
-    record = client.get(
-        PROJECTS + quote(project_id, safe="") + "?max_document_schema_version=4&max_canvas_schema_version=8"
-    )
+    # The transfer tool only reads workflows, so it is safe to accept any canvas version here.
+    query = urlencode({"max_document_schema_version": 4, "max_canvas_schema_version": (1 << 63) - 1})
+    record = client.get(PROJECTS + quote(project_id, safe="") + "?" + query)
     data = record["data"]
     if data.get("documentSchemaVersion", 1) in (1, 2):
         doc = data.get("projectGraph")
@@ -239,7 +239,7 @@ def _workflow_item(item: dict, workflow: dict) -> dict:
     return {k: item[k] for k in transfer_archive.WORKFLOW_FIELDS} | {"workflow": workflow}
 
 
-def prepare_export(client: Client, items: list[dict]) -> list[dict]:
+def prepare_export(client: Client, items: list[dict], report: Callable[[str], None] | None = None) -> list[dict]:
     output = []
     projects: dict[str, dict] = {}
     workflow_bytes = 0
@@ -254,7 +254,7 @@ def prepare_export(client: Client, items: list[dict]) -> list[dict]:
         if item["kind"] == "model":
             if not client.is_admin:
                 raise ValueError("Only administrators can export models.")
-            output.append({k: item[k] for k in (*transfer_archive.MODEL_IDENTIFIER_FIELDS, "kind", "path")})
+            output.append(item)
         elif "project_id" in item:
             projects.setdefault(item["project_id"], {})[item["source_id"]] = item
         else:
@@ -264,7 +264,14 @@ def prepare_export(client: Client, items: list[dict]) -> list[dict]:
         for summary, doc in _project_graphs(client, project_id):
             if chosen.get(summary["source_id"]) == summary:
                 item = chosen.pop(summary["source_id"])
-                add_workflow(item, _portable(doc))
+                try:
+                    workflow = _portable(doc)
+                except (ValueError, KeyError, TypeError) as error:
+                    if report is None:
+                        raise
+                    report(f"Skipped project workflow {summary['name']} ({error}).")
+                    continue
+                add_workflow(item, workflow)
         if chosen:
             raise ValueError("A project changed. Select its workflows again.")
     return output
@@ -475,6 +482,12 @@ def _workflow_id(client: Client, source_id: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"invoke-transfer:workflow:{client.user_id}:{source_id}"))
 
 
+def _raise_model_identity_conflict(source: dict, actual: dict) -> None:
+    raise ValueError(
+        f"Model identity conflict for {source.get('name', actual['name'])}. Check the installed model in Invoke."
+    )
+
+
 def _check_model(source: dict, actual: dict) -> None:
     expected, found = source["hash"], actual["hash"]
     # Invoke's hash setting can differ across installations. A random hash is a per-registration ID.
@@ -484,7 +497,17 @@ def _check_model(source: dict, actual: dict) -> None:
         or source["type"] not in _model_types(actual)
         or (comparable and expected != found)
     ):
-        raise ValueError(f"Model identity conflict for {source['name']}. Check the installed model in Invoke.")
+        _raise_model_identity_conflict(source, actual)
+
+
+def _check_model_reference(reference: dict, actual: dict, *, allow_unknown_type: bool = False) -> None:
+    if "base" in reference and (not isinstance(reference["base"], str) or reference["base"] != actual["base"]):
+        _raise_model_identity_conflict(reference, actual)
+    if "type" in reference and (
+        not isinstance(reference["type"], str)
+        or (reference["type"] not in _model_types(actual) and not allow_unknown_type)
+    ):
+        _raise_model_identity_conflict(reference, actual)
 
 
 @dataclass
@@ -494,10 +517,13 @@ class ImportPlan:
     posts: list[dict]
 
 
-def _plan_models(client: Client, selected: dict, references: list[dict], plan: ImportPlan) -> None:
+def _plan_models(client: Client, selected: dict, manifest: dict, references: list[dict], plan: ImportPlan) -> None:
     existing = {model["key"]: model for model in client.get(MODELS)["models"]}
     missing = {model["key"] for model in client.get(MODELS + "missing")["models"]}
     by_hash = _index_models(model for key, model in existing.items() if key not in missing)
+
+    def transfer_key(model: dict) -> str:
+        return str(uuid5(NAMESPACE_URL, "invoke-transfer:model:" + json.dumps(model["files"], sort_keys=True)))
 
     def by_signature(model: dict) -> dict | None:
         matches = by_hash[_signature(model)]
@@ -505,24 +531,25 @@ def _plan_models(client: Client, selected: dict, references: list[dict], plan: I
             raise ValueError(f"Multiple installed models match {model['name']}. Resolve the ambiguity in Invoke.")
         return next(iter(matches.values()), None)
 
-    # A previous transfer may have been rehashed by Invoke. Index its source signature before
-    # resolving any same-content aliases, whose filenames (and thus transfer IDs) can differ.
-    transfers = []
-    for model in selected.values():
-        key = str(uuid5(NAMESPACE_URL, "invoke-transfer:model:" + json.dumps(model["files"], sort_keys=True)))
-        transfers.append((model, key))
+    transfer_keys = {}
+    for source_key, model in manifest.items():
+        key = transfer_keys[source_key] = transfer_key(model)
         if key in existing and key not in missing:
-            by_hash[_signature(model)][key] = existing[key]
+            for model_type in _model_types(existing[key]):
+                by_hash[model["hash"], model["base"], model_type][key] = existing[key]
 
+    # Exact transfer IDs let same-content aliases resolve despite different filenames.
     names = {(m["name"].casefold(), m["base"], m["type"]) for m in existing.values()}
     destinations = {}
-    for model, key in transfers:
+    install_keys = set()
+    for model in selected.values():
+        key = transfer_keys[model["key"]]
         target = existing.get(key) or by_signature(model)
         if target:
             if target["key"] in missing:
                 raise ValueError(f"Files for {model['name']} are missing in Invoke. Repair the record first.")
             _check_model(model, target)
-            plan.messages.append(f"Reuse model {target['name']} ({target['key']}).")
+            plan.messages.append(f"{model['name']}: Reuse model {target['name']} ({target['key']}).")
         else:
             name = model["name"].casefold(), model["base"], model["type"]
             if name in names:
@@ -531,15 +558,26 @@ def _plan_models(client: Client, selected: dict, references: list[dict], plan: I
             plan.messages.append(f"Install model {model['name']}.")
             target = {**model, "key": key}
             plan.installs.append((model, key))
+            install_keys.add(key)
             existing[key] = target
             by_hash[_signature(model)][key] = target
         destinations[model["key"]] = target
 
     for ref in references:
-        if ref["key"] in selected and "hash" in ref and ref["hash"] != selected[ref["key"]]["hash"]:
+        source = manifest.get(ref["key"])
+        if source and "hash" in ref and ref["hash"] != source["hash"]:
             raise ValueError(f"Workflow and selected model disagree on the hash of {ref.get('name', ref['key'])}.")
-        target = destinations.get(ref["key"]) or by_signature(ref)
+        target = destinations.get(ref["key"])
+        if target is None and source:
+            key = transfer_keys[source["key"]]
+            if key in existing and key in missing:
+                raise ValueError(f"Files for {source['name']} are missing in Invoke. Repair the record first.")
+            target = existing.get(key) or by_signature(source)
+        elif target is None:
+            target = by_signature(ref)
         if target:
+            _check_model(source or ref, target)
+            _check_model_reference(ref, target, allow_unknown_type=target["key"] in install_keys)
             ref.update({key: target[key] for key in ("key", "name", "hash") if key in ref})
         elif ref["key"] in existing:
             raise ValueError(
@@ -549,17 +587,20 @@ def _plan_models(client: Client, selected: dict, references: list[dict], plan: I
             plan.messages.append(f"Check model {ref.get('name', ref['key'])}: no matching model selected or installed.")
 
 
-def plan_import(client: Client, items: list[dict]) -> ImportPlan:
+def plan_import(client: Client, items: list[dict], manifest: list[dict] | None = None) -> ImportPlan:
     """Resolve every reference and conflict before submitting any installation or creation."""
     models = {item["key"]: item for item in items if item["kind"] == "model"}
     if models and not client.is_admin:
         raise ValueError("Only administrators can import models.")
+    manifest_models = {
+        item["key"]: item for item in (items if manifest is None else manifest) if item["kind"] == "model"
+    } | models
     workflows = {item["source_id"]: deepcopy(item["workflow"]) for item in items if item["kind"] == "workflow"}
     plan = ImportPlan([], [], [])
     library = _library(client) if workflows else {}
     references = []
     for workflow in workflows.values():
-        refs, calls = _dependencies(workflow, models)
+        refs, calls = _dependencies(workflow, manifest_models)
         references.extend(refs)
         omitted = set()
         for field in calls:
@@ -583,7 +624,7 @@ def plan_import(client: Client, items: list[dict]) -> ImportPlan:
                 )
 
     if models or references:
-        _plan_models(client, models, references, plan)
+        _plan_models(client, models, manifest_models, references, plan)
     if workflows:
         sample = library.values() or client.get(WORKFLOWS + "?categories=default&per_page=1")["items"]
         if any("revision" not in row for row in sample):
@@ -636,8 +677,14 @@ def _install(client: Client, model: dict, key: str) -> dict:
     return actual
 
 
-def apply_import(client: Client, items: list[dict], plan: ImportPlan, report: Callable[[str], None]) -> None:
-    current = plan_import(client, items)
+def apply_import(
+    client: Client,
+    items: list[dict],
+    plan: ImportPlan,
+    report: Callable[[str], None],
+    manifest: list[dict] | None = None,
+) -> None:
+    current = plan_import(client, items, manifest)
     if current != plan:
         raise ValueError("The destination changed. Review the import again.")
     installed = {}
@@ -651,7 +698,10 @@ def apply_import(client: Client, items: list[dict], plan: ImportPlan, report: Ca
             refs, _ = _dependencies(workflow, installed)
             for ref in refs:
                 if actual := installed.get(ref["key"]):
+                    _check_model_reference(ref, actual)
                     ref.update({k: actual[k] for k in ("hash", "name") if k in ref})
+    for post in current.posts:
+        workflow = post["workflow"]
         result = client.post(WORKFLOWS, post)
         if result["workflow_id"] != post["workflow_id"]:
             raise RuntimeError("This Invoke version does not support reserved workflow IDs. Check the created copy.")

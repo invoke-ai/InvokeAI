@@ -18,7 +18,7 @@ To transfer models, you need administrator access and the tool must see the same
 3. Select any models you want to include and press **Enter**. At each `[y/N]` prompt, type `y` or `yes` to add items, or press **Enter** to skip them.
 4. If **Call Saved Workflow** nodes reference other saved workflows, you can include them too. The tool follows nested calls and adds each accessible workflow once. It skips bundled templates.
 5. Administrators can also add the models the workflows use. This search includes models from nested calls even if you skipped the called workflows.
-6. Review the list and any warnings about unavailable workflows, missing models or multiple matches. The search stops at 256 additional workflows. Type `yes` to write the ZIP.
+6. Review the list and any warnings about unavailable workflows, missing or ambiguous models, unsupported models or invalid workflows. Unsupported models and invalid workflows are skipped, while valid entries stay in the export. The search stops at 256 additional workflows. Type `yes` to write the ZIP.
 
 The export and import lists use the same controls.
 
@@ -48,7 +48,7 @@ If the transfer stops, completed imports remain in Invoke. Check the Model Manag
 
 ### When a model is already installed
 
-Check the preview for **Reuse model** or **Install model** before confirming. Reuse leaves the installed model untouched and links imported workflows to its local name and key, even if the ZIP uses a different name. If several selected entries match by either rule below, the tool installs the model only once.
+Check the preview for **Reuse model** or **Install model** before confirming. For each selected model entry, reuse leaves the installed model untouched and links imported workflows to its local name and key, even if the ZIP uses a different name. The preview identifies the model name from the ZIP and the destination model it will link to. An administrator can install models once, then other accounts can import selected workflows from the same ZIP and link them to those installed models. Transfer IDs support this across different hash settings. If several selected entries match by either rule below, the tool installs the model only once.
 
 - **Repeat transfer.** The model's relative file paths and checksums give it a stable transfer ID. The tool can recognize a previous import even when the two installations use different hash settings.
 - **Matching by hash.** Without a known transfer ID, the tool looks for a single model with the same Invoke hash, base and type. A model that lists the requested type as a supported role also qualifies. A name alone is insufficient.
@@ -58,7 +58,7 @@ If the hashes cannot be compared because they are random or use different algori
 ## ZIP contents and limits
 
 - **Models.** The ZIP includes names, `.safetensors` or `.gguf` weights and supported configuration and tokenizer files, including chat templates. Model Manager edits to descriptions, trigger phrases, default settings and previews stay behind. Invoke may recover some metadata from the weights.
-- **Excluded files.** The tool skips external providers and symlinked models. Visible symbolic links, Python source files or pickled weights inside a model folder stop export.
+- **Excluded files.** The tool skips external providers and symlinked models. Visible symbolic links, Python source files and pickled weights inside a model folder cause a warning and the tool skips that model. Unrelated sidecar files are silently ignored.
 - **Media and custom nodes.** The ZIP omits both. Install custom nodes separately and reconnect missing inputs before running a workflow. To move a whole project with its media, use [project export and import](/users-guide/projects/introduction/#exporting-and-importing) with an `.invk` file.
 
 The tool accepts only Invoke Transfer ZIPs. Each ZIP can contain up to 10,000 files including the manifest and up to 32 MiB of workflow JSON in total. The manifest and ZIP central directory each have a 4 MiB limit. Split larger selections across ZIPs.

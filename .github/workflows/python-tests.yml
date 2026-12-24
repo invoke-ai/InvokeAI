@@ -224,6 +224,8 @@ jobs:
               # test_shared_numerical_fixtures.py checks the Python image adjustments against the
               # canvas spatial-adjustment kernels' shared fixtures.
               - 'invokeai/frontend/webv2/src/workbench/canvas-engine/render/spatial/__fixtures__/**'
+              # test_invoke_transfer_api.py reads the current project document schema version.
+              - 'invokeai/frontend/webv2/src/workbench/projects/documentSchemaVersion.ts'
               # test_ideogram4_frontend_bounds.py reads the Ideogram 4 control bounds from here.
               - 'invokeai/frontend/webv2/src/features/generation/core/settings.ts'
               # test_params_slice_migration_chain.py reads the legacy params slice's version chain.
