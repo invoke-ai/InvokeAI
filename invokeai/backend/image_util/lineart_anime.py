@@ -10,15 +10,9 @@ import numpy as np
 import torch
 import torch.nn as nn
 from einops import rearrange
-from huggingface_hub import hf_hub_download
 from PIL import Image
 
-from invokeai.backend.image_util.util import (
-    normalize_image_channel_count,
-    np_to_pil,
-    pil_to_np,
-    resize_image_to_resolution,
-)
+from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 
 
@@ -140,70 +134,6 @@ class UnetSkipConnectionBlock(nn.Module):
             return self.model(x)
         else:  # add skip connections
             return torch.cat([x, self.model(x)], 1)
-
-
-class LineartAnimeProcessor:
-    """Processes an image to detect lineart."""
-
-    def __init__(self):
-        model_path = hf_hub_download("lllyasviel/Annotators", "netG.pth")
-        norm_layer = functools.partial(nn.InstanceNorm2d, affine=False, track_running_stats=False)
-        self.model = UnetGenerator(3, 1, 8, 64, norm_layer=norm_layer, use_dropout=False)
-        ckpt = torch.load(model_path)
-        for key in list(ckpt.keys()):
-            if "module." in key:
-                ckpt[key.replace("module.", "")] = ckpt[key]
-                del ckpt[key]
-        self.model.load_state_dict(ckpt)
-        self.model.eval()
-
-    def to(self, device: torch.device):
-        self.model.to(device)
-        return self
-
-    def run(self, input_image: Image.Image, detect_resolution: int = 512, image_resolution: int = 512) -> Image.Image:
-        """Processes an image to detect lineart.
-
-        Args:
-            input_image: The input image.
-            detect_resolution: The resolution to use for detection.
-            image_resolution: The resolution to use for the output image.
-
-        Returns:
-            The detected lineart.
-        """
-        device = get_effective_device(self.model)
-        np_image = pil_to_np(input_image)
-
-        np_image = normalize_image_channel_count(np_image)
-        np_image = resize_image_to_resolution(np_image, detect_resolution)
-
-        H, W, C = np_image.shape
-        Hn = 256 * int(np.ceil(float(H) / 256.0))
-        Wn = 256 * int(np.ceil(float(W) / 256.0))
-        img = cv2.resize(np_image, (Wn, Hn), interpolation=cv2.INTER_CUBIC)
-        with torch.no_grad():
-            image_feed = torch.from_numpy(img).float().to(device)
-            image_feed = image_feed / 127.5 - 1.0
-            image_feed = rearrange(image_feed, "h w c -> 1 c h w")
-
-            line = self.model(image_feed)[0, 0] * 127.5 + 127.5
-            line = line.cpu().numpy()
-
-            line = cv2.resize(line, (W, H), interpolation=cv2.INTER_CUBIC)
-            line = line.clip(0, 255).astype(np.uint8)
-
-        detected_map = line
-
-        detected_map = normalize_image_channel_count(detected_map)
-
-        img = resize_image_to_resolution(np_image, image_resolution)
-        H, W, C = img.shape
-
-        detected_map = cv2.resize(detected_map, (W, H), interpolation=cv2.INTER_LINEAR)
-        detected_map = 255 - detected_map
-
-        return np_to_pil(detected_map)
 
 
 class LineartAnimeEdgeDetector:
