@@ -281,7 +281,11 @@ const getConditioningClip = (metadata: Record<string, unknown>): VideoRecallCond
   return {
     name,
     role,
-    trim: role === 'video' && startFrame !== null && endFrame !== null ? { endFrame, startFrame } : null,
+    // Our graph never records a reversed or negative range; recall drops one rather than clamping it into another.
+    trim:
+      role === 'video' && startFrame !== null && endFrame !== null && startFrame >= 0 && startFrame <= endFrame
+        ? { endFrame, startFrame }
+        : null,
   };
 };
 
