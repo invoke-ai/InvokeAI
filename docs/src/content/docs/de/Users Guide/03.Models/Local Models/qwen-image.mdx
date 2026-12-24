@@ -101,6 +101,11 @@ benötigt keines von beiden.
 Bei Single-File- und GGUF-Installationen wird die Edit-Variante an einem Marker-Tensor in der Datei erkannt oder,
 bei Konvertern, die den Marker nicht schreiben, am Wort „edit“ im Dateinamen. Behalten Sie die veröffentlichten
 Dateinamen bei, wenn Sie einen konvertierten Edit-Checkpoint installieren.
+
+Derselbe Marker unterscheidet Edit 2511 von den älteren Versionen 2508 und 2509, die das Referenzbild anders
+konditionieren. Eine 2511-Datei ohne Marker (mehrere fp8- und Lightning-Exporte) wird an `2511` im Datei- oder
+Modellnamen erkannt. Ein Edit-Modell ohne beides läuft als 2508/2509 und meldet das in einer Logzeile; benennen Sie
+ein 2511-Modell so um, dass sein Name `2511` enthält.
 :::
 
 ## Generierungseinstellungen
@@ -118,9 +123,10 @@ Steuerelement **Scheduler** ausgeblendet.
 Qwen Image legt umso mehr seiner Schritte auf hohes Rauschen, je größer das Bild ist, bis zu einer Fläche von etwa 1448×1448
 (2,1 Megapixel). Größere Bilder behalten diesen Zeitplan. Ohne diese Grenze würde ein Bild-zu-Bild-Durchgang mit Stärke
 0.5 bei einem 2048×2048-Bild mit 77 % Rauschen beginnen und bei einem 4096×4096-Bild mit 95 %, also fast reinem Rauschen;
-er würde das Bild ersetzen, statt es zu verfeinern. Um mit einem anderen Zeitplan zu samplen, setzen Sie **Shift** am
-Node **Denoise - Qwen Image** im Workflow-Editor (Generate und Canvas senden diesen Wert nicht). An diesem Node
-ist Shift der exponentielle Shift e^mu, nicht mu wie bei Krea-2: Etwa 3.72 reproduziert den unbegrenzten Zeitplan bei
+er würde das Bild ersetzen, statt es zu verfeinern. Um mit einem anderen Zeitplan zu samplen, schalten Sie die
+Überschreibung **Shift** im Render-Abschnitt des Generate-Panels ein, die Generate und Canvas senden, oder setzen Sie
+**Shift** am Node **Denoise - Qwen Image** im Workflow-Editor. Der Detail-Durchgang von Upscale sendet den Wert nicht.
+Shift ist der exponentielle Shift e^mu, nicht mu wie bei Krea-2: Etwa 3.72 reproduziert den unbegrenzten Zeitplan bei
 2048×2048, und größere Bilder benötigen größere Werte, etwa 44 bei 4096×4096.
 :::
 
@@ -178,7 +184,7 @@ Datei als FLUX-LoRA, die Schreibweise, die OneTrainer für FLUX verwendet. Ein g
 im Kohya-Layout (`lora_unet_transformer_blocks_`) werden unter dieser Bedingung auch LoHA-Dateien und LoKR-Dateien mit faktorisierten Matrizen
 (`lokr_w1_a`, `lokr_w2_a`) erkannt, während LoRAs und LoKR-Dateien mit ganzen Matrizen
 (`lokr_w1`, `lokr_w2`) wie bisher erkannt werden. Eine LoHA oder LoKR, die zusätzlich DoRA-Magnituden
-(`dora_scale`) enthält, wird ohne diese angewendet, als einfache LoHA oder LoKR, und kann daher anders aussehen als die Beispielbilder des Trainers.
+(`dora_scale`) enthält, wendet sie an, auf denselben Gewichtsformaten wie DoRA.
 Die Stärke eines rohen PEFT-Adapters wird in
 seiner `adapter_config.json` festgelegt, die nicht gelesen wird. Ein Adapter, der mit einem von `r` abweichenden `lora_alpha` oder
 mit rsLoRA trainiert wurde, wird daher mit einer anderen Stärke angewendet.
