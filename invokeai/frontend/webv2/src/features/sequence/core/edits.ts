@@ -201,7 +201,10 @@ const withFormat = (doc: SequenceDocument, media: MediaFormat): SequenceDocument
   return (
     fps && {
       ...doc,
-      clips: doc.clips.map((clip) => snapClip(clip, fps)),
+      // Sound under half a frame (a sliver left by a split or trim) snaps to nothing and would collide; it goes.
+      clips: doc.clips
+        .filter((clip) => snapToFrame(clipEnd(clip), fps) > snapToFrame(clip.start, fps))
+        .map((clip) => snapClip(clip, fps)),
       format: { fps, height: media.height, width: media.width },
     }
   );
